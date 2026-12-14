@@ -128,6 +128,7 @@ interface LiquidSegmentTabsProps<T extends string> {
   size?: 'sm' | 'md' | 'lg';
   ariaLabel?: string;
   onDarkOverlay?: boolean;
+  wrapOnMobile?: boolean;
 }
 
 /** 带 WebGL2 光学放大透镜的液态玻璃分段控制器 */
@@ -138,6 +139,7 @@ export function LiquidSegmentTabs<T extends string>({
   size = 'sm',
   ariaLabel = '分段切换',
   onDarkOverlay = false,
+  wrapOnMobile = false,
 }: LiquidSegmentTabsProps<T>) {
   const mapped: GlassTabOption<T>[] = options.map((o) => ({
     value: o.value,
@@ -152,11 +154,11 @@ export function LiquidSegmentTabs<T extends string>({
       options={mapped}
       size={size}
       aria-label={ariaLabel}
-      className={
+      className={`${
         onDarkOverlay
           ? '!bg-white/14 !border-white/20 text-white'
           : '!bg-black/[0.06] dark:!bg-white/[0.08] border border-black/[0.07] dark:border-white/[0.12]'
-      }
+      } ${wrapOnMobile ? 'max-sm:flex-wrap max-sm:!rounded-[20px]' : ''}`}
       highlightClassName={
         onDarkOverlay ? '!bg-white/25' : '!bg-white dark:!bg-white/18 shadow-sm'
       }

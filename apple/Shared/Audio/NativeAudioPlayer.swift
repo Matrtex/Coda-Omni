@@ -1,4 +1,4 @@
-// Apple 端原生 AVPlayer 音频管线、队列状态机、Bridge 流媒体播放、歌词偏移、睡眠定时与听歌报告。
+// Apple 端原生 AVPlayer 音频管线、队列状态机、封面四色流光取色、评论、歌词偏移、睡眠定时与跨端同步。
 
 import AVFoundation
 import Foundation
@@ -14,6 +14,8 @@ public final class NativeAudioPlayer: ObservableObject {
     @Published public private(set) var durationMs = 0
     @Published public private(set) var qualityLabel = "标准"
     @Published public private(set) var lyrics: [LyricLineModel] = []
+    @Published public private(set) var comments: [CommentItemModel] = []
+    @Published public private(set) var fluidPalette: ArtworkFluidPalette = .fallback
     @Published public var lyricOffsetMs = 0
     @Published public var loopMode: LoopMode = .repeatAll
     @Published public private(set) var sleepMinutesLeft = 0
@@ -180,6 +182,26 @@ public final class NativeAudioPlayer: ObservableObject {
         persistLibrary()
     }
 
+    public func pushCloudSync() async -> Bool {
+        let ok = await bridge.pushSyncSnapshot(likedSongs: favorites)
+        statusText = ok ? "已同步 \(favorites.count) 首喜欢曲目至 Bridge" : "推送跨端同步失败"
+        return ok
+    }
+
+    public func pullCloudSync() async -> Int {
+        let pulled = await bridge.pullSyncLikedSongs()
+        guard !pulled.isEmpty else {
+            statusText = "云端快照暂无可合并的喜欢曲目"
+            return 0
+        }
+        let existingKeys = Set(favorites.map { $0.songKey })
+        let added = pulled.filter { !existingKeys.contains($0.songKey) }
+        favorites.insert(contentsOf: added, at: 0)
+        persistLibrary()
+        statusText = "已从跨端快照合并 \(added.count) 首喜欢曲目"
+        return added.count
+    }
+
     private func loadCurrent() async {
         guard cursor >= 0, cursor < queue.count else { return }
         let song = queue[cursor]
@@ -187,7 +209,11 @@ public final class NativeAudioPlayer: ObservableObject {
         positionMs = 0
         durationMs = song.durationMs
         lyrics = []
+        comments = []
+        fluidPalette = ArtworkFluidPalette.seeded(for: song.songKey)
         sessionStartDate = Date()
+
+        Task { await loadPalette(for: song) }
 
         if let localUrl = song.localFileUrl {
             qualityLabel = "无损 · 本地离线"
@@ -212,13 +238,26 @@ public final class NativeAudioPlayer: ObservableObject {
             statusText = "正在播放：\(song.title) · \(resolved.qualityLabel)"
             updateNowPlayingInfo()
 
-            let (lrc, trans) = await bridge.resolveLyrics(song: song)
+            let (lrc, trans, roman) = await bridge.resolveLyrics(song: song)
             if let lrc, !lrc.isEmpty {
-                lyrics = LyricParser.parseLrc(lrc, translationLrc: trans)
+                lyrics = LyricParser.parseLrc(lrc, translationLrc: trans, romanizationLrc: roman)
             }
+            comments = await bridge.fetchComments(song: song)
         } else {
             isPlaying = false
             statusText = "未能解析音频流：\(song.title)"
+        }
+    }
+
+    private func loadPalette(for song: SongModel) async {
+        guard let coverStr = song.coverUrl, let url = URL(string: coverStr) else { return }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            if let extracted = ArtworkFluidPalette.extract(fromImageData: data), currentSong?.songKey == song.songKey {
+                fluidPalette = extracted
+            }
+        } catch {
+            // 保留种子色板
         }
     }
 

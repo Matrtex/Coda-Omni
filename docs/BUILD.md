@@ -73,6 +73,7 @@ xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniWatch -sdk watchsimulator
 ```bash
 python tools/build_miniapp_targets.py          # 自动派生 miniapps/alipay 与 miniapps/douyin
 python tools/build_miniapp_targets.py --check  # 校验派生目录是否与主源完全一致
+node --test tools/test_miniapps.mjs            # 运行微信/支付宝/抖音与快应用运行时逻辑及 Bridge 联调测试
 ```
 
 随后分别使用微信开发者工具、支付宝小程序开发者工具、抖音开发者工具导入对应目录调试。

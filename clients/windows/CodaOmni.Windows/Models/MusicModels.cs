@@ -100,6 +100,14 @@ public sealed class ReportSummary
     public List<(SongItem Song, int Count)> TopSongs { get; set; } = new();
 }
 
+public sealed class CommentItem
+{
+    public string Id { get; set; } = string.Empty;
+    public string Nickname { get; set; } = "听友";
+    public string Content { get; set; } = string.Empty;
+    public int LikedCount { get; set; }
+}
+
 public enum PlaybackLoopMode
 {
     RepeatAll,

@@ -3,11 +3,12 @@
 import audio from '@system.audio'
 import storage from '@system.storage'
 import prompt from '@system.prompt'
-import { resolveTrackUrl, fetchLyrics } from './api'
+import { resolveTrackUrl, fetchLyrics, pushSyncSnapshot, pullSyncLikedSongs } from './api'
 import { parseLrc, findLyricIndex, formatTime } from './lyrics'
 
 const KEY_LIBRARY = 'coda_omni_quickapp_library'
 const listeners = []
+let sleepTimerId = null
 
 const state = {
   queue: [],
@@ -18,6 +19,7 @@ const state = {
   duration: 0,
   playMode: 'sequence',
   lyricOffsetSec: 0,
+  sleepMinutesLeft: 0,
   lyrics: [],
   activeLyricIndex: -1,
   favorites: [],
@@ -43,6 +45,7 @@ function snapshot() {
     durationText: formatTime(state.duration),
     playMode: state.playMode,
     lyricOffsetSec: state.lyricOffsetSec,
+    sleepMinutesLeft: state.sleepMinutesLeft,
     lyrics: state.lyrics,
     activeLyricIndex: state.activeLyricIndex,
     favorites: state.favorites,
@@ -163,7 +166,9 @@ function playTrack(track, queueList) {
   notify()
 
   fetchLyrics(track).then((res) => {
-    state.lyrics = parseLrc((res && (res.lrc || res.lyric || res.raw)) || '')
+    const raw = (res && (res.lrc || res.lyric || res.raw)) || ''
+    const trans = (res && res.translation) || ''
+    state.lyrics = parseLrc(raw, trans, true)
     state.activeLyricIndex = findLyricIndex(state.lyrics, state.currentTime, state.lyricOffsetSec)
     notify()
   }).catch(() => {})
@@ -252,6 +257,51 @@ function toggleFavorite(track) {
   notify()
 }
 
+function setSleepTimer(minutes) {
+  if (sleepTimerId) {
+    clearTimeout(sleepTimerId)
+    sleepTimerId = null
+  }
+  state.sleepMinutesLeft = minutes || 0
+  if (minutes > 0) {
+    sleepTimerId = setTimeout(() => {
+      if (state.isPlaying) audio.pause()
+      state.sleepMinutesLeft = 0
+      sleepTimerId = null
+      notify()
+    }, minutes * 60 * 1000)
+    prompt.showToast({ message: '已设置 ' + minutes + ' 分钟后暂停' })
+  } else {
+    prompt.showToast({ message: '已关闭睡眠定时' })
+  }
+  notify()
+}
+
+function pushSync() {
+  return pushSyncSnapshot(state.favorites).then(() => {
+    prompt.showToast({ message: '已推送我喜欢至跨端快照' })
+    return true
+  }).catch(() => {
+    prompt.showToast({ message: '跨端推送失败' })
+    return false
+  })
+}
+
+function pullSync() {
+  return pullSyncLikedSongs().then((pulled) => {
+    const exists = {}
+    state.favorites.forEach((f) => { exists[f.id] = true })
+    const added = pulled.filter((t) => t.id && !exists[t.id])
+    if (added.length) {
+      state.favorites = added.concat(state.favorites)
+      saveLibrary()
+      notify()
+    }
+    prompt.showToast({ message: '已合并 ' + added.length + ' 首喜欢曲目' })
+    return added.length
+  })
+}
+
 export default {
   init,
   subscribe,
@@ -263,5 +313,8 @@ export default {
   playPrev,
   cyclePlayMode,
   adjustOffset,
-  toggleFavorite
+  setSleepTimer,
+  toggleFavorite,
+  pushSync,
+  pullSync
 }

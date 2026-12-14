@@ -195,6 +195,61 @@ export const Sidebar: React.FC = () => {
   );
 };
 
+export const MobileTopBar: React.FC = () => {
+  const { activeTab, setActiveTab, isDarkTheme, updatePreferences } = useApp();
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = () => setIsMobile(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  if (!isMobile) return null;
+
+  return (
+    <header className="mobile-topbar">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <img src="/icon.svg" alt="Coda-Omni" className="brand-logo" />
+        <span className="brand-title">Coda-Omni</span>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <button
+          className={`btn-icon ${activeTab === 'coverflow' ? 'active' : ''}`}
+          title="封面流"
+          aria-label="封面流"
+          onClick={() => setActiveTab('coverflow')}
+        >
+          <Disc3 size={17} />
+        </button>
+        <button
+          className={`btn-icon ${activeTab === 'report' ? 'active' : ''}`}
+          title="听歌报告"
+          aria-label="听歌报告"
+          onClick={() => setActiveTab('report')}
+        >
+          <BarChart3 size={17} />
+        </button>
+        <button
+          className={`btn-icon ${activeTab === 'settings' ? 'active' : ''}`}
+          title="设置"
+          aria-label="设置"
+          onClick={() => setActiveTab('settings')}
+        >
+          <Settings size={17} />
+        </button>
+        <GlassThemeSwitchButton
+          isDark={isDarkTheme}
+          onToggle={(next) => updatePreferences({ themeMode: next })}
+        />
+      </div>
+    </header>
+  );
+};
+
 export const MobileTabBar: React.FC = () => {
   const { activeTab, setActiveTab } = useApp();
   const [isMobile, setIsMobile] = useState(

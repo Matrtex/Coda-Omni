@@ -55,5 +55,13 @@ Page({
     if (track) {
       player.playTrack(track, this.data.displayTracks);
     }
+  },
+
+  onPushSync() {
+    player.pushSync();
+  },
+
+  onPullSync() {
+    player.pullSync();
   }
 });

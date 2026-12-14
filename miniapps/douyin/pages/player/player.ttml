@@ -23,6 +23,11 @@
         data-panel="queue"
         bindtap="onSwitchPanel"
       >队列 ({{playerState.queue.length}})</view>
+      <view
+        class="glass-pill {{activePanel === 'comments' ? 'glass-pill-active' : ''}}"
+        data-panel="comments"
+        bindtap="onSwitchPanel"
+      >评论 ({{playerState.comments.length}})</view>
     </view>
 
     <view class="cover-stage" tt:if="{{activePanel === 'cover'}}">
@@ -68,7 +73,22 @@
           tt:key="time"
           id="lrc-{{index}}"
           class="lyric-line {{index === playerState.activeLyricIndex ? 'lyric-line-active' : ''}}"
-        >{{item.text}}</view>
+        >
+          <view>{{item.text}}</view>
+          <view tt:if="{{item.translation}}" class="lyric-trans">{{item.translation}}</view>
+        </view>
+      </scroll-view>
+    </view>
+
+    <view class="queue-stage glass-card" tt:if="{{activePanel === 'comments'}}">
+      <scroll-view class="queue-scroll" scroll-y="true">
+        <view tt:if="{{playerState.comments.length === 0}}" class="empty-state">
+          暂无评论，或所选插件未提供评论能力
+        </view>
+        <view class="queue-row" tt:for="{{playerState.comments}}" tt:key="id">
+          <view class="queue-title">{{item.nickname}} · ♥{{item.likedCount}}</view>
+          <view class="queue-artist">{{item.content}}</view>
+        </view>
       </scroll-view>
     </view>
 

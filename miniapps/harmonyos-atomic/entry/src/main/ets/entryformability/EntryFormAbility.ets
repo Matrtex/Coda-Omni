@@ -1,11 +1,33 @@
-// 鸿蒙元服务桌面卡片扩展 Ability：响应卡片创建与播控消息交互。
+// 鸿蒙元服务桌面卡片扩展 Ability：持久化追踪卡片 ID 并在状态变更时调用 formProvider 实时更新桌面卡片。
 
-import { FormExtensionAbility, formBindingData, formInfo } from '@kit.FormKit';
+import { FormExtensionAbility, formBindingData, formInfo, formProvider } from '@kit.FormKit';
 import { Want } from '@kit.AbilityKit';
 import { audioPlayerService } from '../services/AudioPlayerService';
 
 export default class EntryFormAbility extends FormExtensionAbility {
-  public onAddForm(_want: Want): formBindingData.FormBindingData {
+  private activeFormIds: Set<string> = new Set();
+
+  private pushCardUpdate(title: string, artist: string, isPlaying: boolean): void {
+    const data: Record<string, Object> = {
+      'title': title,
+      'artist': artist,
+      'isPlaying': isPlaying
+    };
+    const binding = formBindingData.createFormBindingData(data);
+    this.activeFormIds.forEach((formId: string) => {
+      formProvider.updateForm(formId, binding).catch(() => {});
+    });
+  }
+
+  public onAddForm(want: Want): formBindingData.FormBindingData {
+    const formId = want.parameters?.['ohos.extra.param.key.form_identity'] as string | undefined;
+    if (formId) {
+      this.activeFormIds.add(formId);
+    }
+    audioPlayerService.registerCardHook((title: string, artist: string, isPlaying: boolean) => {
+      this.pushCardUpdate(title, artist, isPlaying);
+    });
+
     const snap = audioPlayerService.getSnapshot();
     const data: Record<string, Object> = {
       'title': snap.currentTrack ? snap.currentTrack.title : 'Coda-Omni',
@@ -15,7 +37,12 @@ export default class EntryFormAbility extends FormExtensionAbility {
     return formBindingData.createFormBindingData(data);
   }
 
-  public onFormEvent(_formId: string, message: string): void {
+  public onRemoveForm(formId: string): void {
+    this.activeFormIds.delete(formId);
+  }
+
+  public onFormEvent(formId: string, message: string): void {
+    this.activeFormIds.add(formId);
     if (message.includes('toggle')) {
       audioPlayerService.togglePlay();
     } else if (message.includes('next')) {

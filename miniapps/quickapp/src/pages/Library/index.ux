@@ -26,6 +26,8 @@
       <text class="pill {{tab === 'history' ? 'pill-active' : ''}}" onclick="setTab('history')">
         最近播放 ({{playerState.history.length}})
       </text>
+      <text class="pill" onclick="onPushSync">推送同步</text>
+      <text class="pill" onclick="onPullSync">拉取合并</text>
     </div>
 
     <list class="track-list">
@@ -98,6 +100,14 @@ export default {
     if (!track) return
     player.playTrack(track, this.displayList)
     router.replace({ uri: 'pages/Player' })
+  },
+
+  onPushSync() {
+    player.pushSync()
+  },
+
+  onPullSync() {
+    player.pullSync()
   },
 
   goPage(uri) {

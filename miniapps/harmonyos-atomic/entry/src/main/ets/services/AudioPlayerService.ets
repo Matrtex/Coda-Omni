@@ -1,7 +1,8 @@
-// 鸿蒙元服务原生音频引擎：封装 @kit.MediaKit AVPlayer、队列状态机、实时歌词与听歌报告。
+// 鸿蒙元服务原生音频引擎：封装 AVPlayer、队列状态机、实时歌词、评论、睡眠定时、跨端同步与桌面卡片回刷。
 
 import { media } from '@kit.MediaKit';
 import {
+  CommentBrief,
   LyricLine,
   PlayMode,
   PlayStats,
@@ -20,7 +21,9 @@ export interface PlayerSnapshot {
   durationSec: number;
   playMode: PlayMode;
   lyricOffsetSec: number;
+  sleepMinutesLeft: number;
   lyrics: LyricLine[];
+  comments: CommentBrief[];
   activeLyricIndex: number;
   favorites: TrackItem[];
   history: TrackItem[];
@@ -28,11 +31,14 @@ export interface PlayerSnapshot {
 }
 
 type StateListener = (snap: PlayerSnapshot) => void;
+type CardSyncHook = (title: string, artist: string, isPlaying: boolean) => void;
 
 export class AudioPlayerService {
   private avPlayer: media.AVPlayer | null = null;
   private listeners: StateListener[] = [];
+  private cardHooks: CardSyncHook[] = [];
   private artistCounter: Map<string, number> = new Map();
+  private sleepTimerId: number = -1;
 
   private queue: TrackItem[] = [];
   private currentIndex: number = -1;
@@ -42,12 +48,18 @@ export class AudioPlayerService {
   private durationSec: number = 0;
   private playMode: PlayMode = 'sequence';
   private lyricOffsetSec: number = 0;
+  private sleepMinutesLeft: number = 0;
   private lyrics: LyricLine[] = [];
+  private comments: CommentBrief[] = [];
   private activeLyricIndex: number = -1;
   private favorites: TrackItem[] = [];
   private history: TrackItem[] = [];
   private totalPlays: number = 0;
   private totalSeconds: number = 0;
+
+  public registerCardHook(hook: CardSyncHook): void {
+    this.cardHooks.push(hook);
+  }
 
   public subscribe(fn: StateListener): () => void {
     this.listeners.push(fn);
@@ -68,7 +80,9 @@ export class AudioPlayerService {
       durationSec: this.durationSec,
       playMode: this.playMode,
       lyricOffsetSec: this.lyricOffsetSec,
+      sleepMinutesLeft: this.sleepMinutesLeft,
       lyrics: this.lyrics,
+      comments: this.comments,
       activeLyricIndex: this.activeLyricIndex,
       favorites: [...this.favorites],
       history: [...this.history],
@@ -84,6 +98,11 @@ export class AudioPlayerService {
     const snap = this.getSnapshot();
     for (let i = 0; i < this.listeners.length; i++) {
       this.listeners[i](snap);
+    }
+    const title = snap.currentTrack ? snap.currentTrack.title : 'Coda-Omni';
+    const artist = snap.currentTrack ? snap.currentTrack.artist : '免安装原生音乐宿主';
+    for (let i = 0; i < this.cardHooks.length; i++) {
+      this.cardHooks[i](title, artist, snap.isPlaying);
     }
   }
 
@@ -144,6 +163,7 @@ export class AudioPlayerService {
     this.currentTimeSec = 0;
     this.durationSec = track.duration || 0;
     this.lyrics = [];
+    this.comments = [];
     this.activeLyricIndex = -1;
 
     this.totalPlays += 1;
@@ -152,9 +172,14 @@ export class AudioPlayerService {
     this.history = [track, ...this.history.filter((t: TrackItem) => t.id !== track.id)].slice(0, 50);
     this.emit();
 
-    bridgeService.fetchLyrics(track).then((raw: string) => {
-      this.lyrics = parseLrcText(raw);
+    bridgeService.fetchLyrics(track).then((pair: string[]) => {
+      this.lyrics = parseLrcText(pair[0] ?? '', pair[1] ?? '');
       this.activeLyricIndex = locateLyricIndex(this.lyrics, this.currentTimeSec, this.lyricOffsetSec);
+      this.emit();
+    }).catch(() => {});
+
+    bridgeService.fetchComments(track).then((cmts: CommentBrief[]) => {
+      this.comments = cmts;
       this.emit();
     }).catch(() => {});
 
@@ -216,6 +241,40 @@ export class AudioPlayerService {
     this.lyricOffsetSec = Math.round((this.lyricOffsetSec + deltaSec) * 10) / 10;
     this.activeLyricIndex = locateLyricIndex(this.lyrics, this.currentTimeSec, this.lyricOffsetSec);
     this.emit();
+  }
+
+  public setSleepTimer(minutes: number): void {
+    if (this.sleepTimerId >= 0) {
+      clearTimeout(this.sleepTimerId);
+      this.sleepTimerId = -1;
+    }
+    this.sleepMinutesLeft = Math.max(0, minutes);
+    if (this.sleepMinutesLeft > 0) {
+      this.sleepTimerId = setTimeout(() => {
+        if (this.isPlaying && this.avPlayer !== null) {
+          this.avPlayer.pause();
+        }
+        this.sleepMinutesLeft = 0;
+        this.sleepTimerId = -1;
+        this.emit();
+      }, this.sleepMinutesLeft * 60 * 1000);
+    }
+    this.emit();
+  }
+
+  public async pushSync(): Promise<boolean> {
+    return bridgeService.pushSyncSnapshot(this.favorites);
+  }
+
+  public async pullSync(): Promise<number> {
+    const pulled = await bridgeService.pullSyncLikedSongs();
+    const keys = new Set<string>(this.favorites.map((f: TrackItem) => f.id));
+    const added = pulled.filter((t: TrackItem) => !keys.has(t.id));
+    if (added.length > 0) {
+      this.favorites = [...added, ...this.favorites];
+      this.emit();
+    }
+    return added.length;
   }
 
   public isFavorite(trackId: string): boolean {

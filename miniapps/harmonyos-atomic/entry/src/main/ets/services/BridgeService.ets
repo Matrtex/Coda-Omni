@@ -1,7 +1,7 @@
 // 鸿蒙元服务 Bridge 网络客户端：100% 对齐 server/bridge 真实路由与响应结构。
 
 import { http } from '@kit.NetworkKit';
-import { PluginBrief, TrackItem } from '../models/MusicModels';
+import { CommentBrief, PluginBrief, TrackItem } from '../models/MusicModels';
 
 interface RawSongItem {
   id?: string;
@@ -48,6 +48,14 @@ interface PlaybackResolveResponse {
 
 interface LyricResolveResponse {
   lyrics?: Record<string, Object>;
+}
+
+interface CommentsResolveResponse {
+  items?: Array<Record<string, Object>>;
+}
+
+interface SyncResponse {
+  snapshot?: Record<string, Object>;
 }
 
 export class BridgeService {
@@ -200,7 +208,7 @@ export class BridgeService {
     return typeof urlVal === 'string' ? urlVal : '';
   }
 
-  public async fetchLyrics(track: TrackItem): Promise<string> {
+  public async fetchLyrics(track: TrackItem): Promise<string[]> {
     const songObj: Record<string, Object> = {
       'id': track.id,
       'sourceId': track.pluginId,
@@ -214,8 +222,95 @@ export class BridgeService {
     };
     const res = await this.requestJson<LyricResolveResponse>('/api/lyrics/resolve', http.RequestMethod.POST, payload);
     const lyr = res.lyrics ?? {};
-    const lrcVal = lyr['lrc'];
-    return typeof lrcVal === 'string' ? lrcVal : '';
+    const mainObj = lyr['main'] as Record<string, Object> | undefined;
+    const mainTxt = mainObj && typeof mainObj['text'] === 'string' ? mainObj['text'] as string : '';
+    const lrcVal = mainTxt || (typeof lyr['lrc'] === 'string' ? lyr['lrc'] as string : '');
+    const transVal = typeof lyr['translation'] === 'string' ? lyr['translation'] as string : '';
+    return [lrcVal, transVal];
+  }
+
+  public async fetchComments(track: TrackItem): Promise<CommentBrief[]> {
+    try {
+      const songObj: Record<string, Object> = {
+        'id': track.id,
+        'sourceId': track.pluginId,
+        'title': track.title,
+        'artists': track.artist
+      };
+      const payload: Record<string, Object> = { 'song': songObj, 'limit': 20, 'offset': 0 };
+      const res = await this.requestJson<CommentsResolveResponse>('/api/comments', http.RequestMethod.POST, payload);
+      const items = res.items ?? [];
+      const out: CommentBrief[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const row = items[i];
+        const user = row['user'] as Record<string, Object> | undefined;
+        out.push({
+          id: typeof row['id'] === 'string' ? row['id'] as string : `${i}`,
+          nickname: user && typeof user['nickname'] === 'string' ? user['nickname'] as string : '听友',
+          content: typeof row['content'] === 'string' ? row['content'] as string : '',
+          likedCount: typeof row['likedCount'] === 'number' ? row['likedCount'] as number : 0
+        });
+      }
+      return out;
+    } catch (_err) {
+      return [];
+    }
+  }
+
+  public async pushSyncSnapshot(favorites: TrackItem[]): Promise<boolean> {
+    try {
+      const likedArr: Array<Record<string, Object>> = favorites.map((t: TrackItem) => {
+        const obj: Record<string, Object> = {
+          'id': t.id,
+          'sourceId': t.pluginId,
+          'title': t.title,
+          'artists': t.artist,
+          'durationMs': t.duration * 1000
+        };
+        return obj;
+      });
+      const prefs: Record<string, Object> = {
+        'preferredQuality': 'lossless',
+        'alwaysHighestQuality': false,
+        'preferSpatialAudio': false,
+        'autoMixEnabled': true,
+        'crossfadeSeconds': 4,
+        'lyricsShowTranslation': true,
+        'lyricsShowRomanization': true,
+        'lyricsFilterMetadata': true,
+        'lyricsFontScale': 1,
+        'themeMode': 'dark',
+        'volume': 0.85
+      };
+      const snapshot: Record<string, Object> = {
+        'version': 1,
+        'updatedAt': Date.now(),
+        'deviceId': 'harmonyos-atomic',
+        'likedSongs': likedArr,
+        'playlists': [],
+        'history': [],
+        'preferences': prefs,
+        'pluginSources': []
+      };
+      const body: Record<string, Object> = { 'snapshot': snapshot };
+      await this.requestJson<Object>('/api/sync', http.RequestMethod.PUT, body);
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  public async pullSyncLikedSongs(): Promise<TrackItem[]> {
+    try {
+      const res = await this.requestJson<SyncResponse>('/api/sync');
+      const snap = res.snapshot;
+      if (!snap) return [];
+      const arr = snap['likedSongs'] as RawSongItem[] | undefined;
+      if (!arr) return [];
+      return arr.map((r: RawSongItem) => this.normalizeTrack(r, 'sync', '跨端同步'));
+    } catch (_err) {
+      return [];
+    }
   }
 }
 

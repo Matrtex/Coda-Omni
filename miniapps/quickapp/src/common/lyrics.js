@@ -1,8 +1,91 @@
-// 快应用原生 LRC 歌词解析器与时间轴二分查找。
+// 快应用原生 LRC / YRC / TTML 歌词解析器、片头过滤、双语对齐与时间轴二分查找。
 
 const LRC_TIME_RE = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g
+const YRC_LINE_RE = /^\[(\d+),(\d+)\](.*)$/
+const YRC_WORD_RE = /\((\d+),(\d+),\d+\)([^(]*)/g
+const TTML_P_RE = /<p\b([^>]*)>([\s\S]*?)<\/p>/gi
+const TTML_SPAN_RE = /<span\b([^>]*)>([\s\S]*?)<\/span>/gi
+const META_RE = /^\s*(作词|作曲|编曲|词|曲|制作人|混音|母带|出品|版权|Lyrics|Composed|Arranged)\s*[:：]/i
 
-export function parseLrc(raw) {
+function parseTimestampMs(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return 0
+  if (s.endsWith('ms')) return Math.round(parseFloat(s.slice(0, -2)) || 0)
+  if (s.endsWith('s')) return Math.round((parseFloat(s.slice(0, -1)) || 0) * 1000)
+  const parts = s.split(':')
+  if (parts.length === 3) {
+    return Math.round(((parseFloat(parts[0]) || 0) * 3600 + (parseFloat(parts[1]) || 0) * 60 + (parseFloat(parts[2]) || 0)) * 1000)
+  }
+  if (parts.length === 2) {
+    return Math.round(((parseFloat(parts[0]) || 0) * 60 + (parseFloat(parts[1]) || 0)) * 1000)
+  }
+  return Math.round((parseFloat(s) || 0) * 1000)
+}
+
+function getXmlAttr(attrs, name) {
+  const re = new RegExp('(?:^|\\s)' + name + '\\s*=\\s*"([^"]*)"', 'i')
+  const m = re.exec(attrs)
+  return m ? m[1] : null
+}
+
+function parseYrc(rawText) {
+  const rows = []
+  const lines = String(rawText || '').split(/\r?\n/)
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim()
+    if (!trimmed || trimmed.startsWith('{')) continue
+    const lm = YRC_LINE_RE.exec(trimmed)
+    if (!lm) continue
+    const startSec = (parseInt(lm[1], 10) || 0) / 1000
+    const body = lm[3] || ''
+    YRC_WORD_RE.lastIndex = 0
+    let text = ''
+    let wm = YRC_WORD_RE.exec(body)
+    while (wm) {
+      text += wm[3] || ''
+      wm = YRC_WORD_RE.exec(body)
+    }
+    text = text.trim()
+    if (text) rows.push({ time: startSec, text, translation: '' })
+  }
+  rows.sort((a, b) => a.time - b.time)
+  return rows
+}
+
+function parseTtml(xmlText) {
+  const rows = []
+  TTML_P_RE.lastIndex = 0
+  let pm = TTML_P_RE.exec(xmlText)
+  while (pm) {
+    const pAttrs = pm[1] || ''
+    const pInner = pm[2] || ''
+    const begin = getXmlAttr(pAttrs, 'begin')
+    if (begin) {
+      const startSec = parseTimestampMs(begin) / 1000
+      let translation = ''
+      let mainText = ''
+      TTML_SPAN_RE.lastIndex = 0
+      let sm = TTML_SPAN_RE.exec(pInner)
+      while (sm) {
+        const role = getXmlAttr(sm[1] || '', 'ttm:role')
+        const content = (sm[2] || '').replace(/<[^>]+>/g, '')
+        if (role === 'x-translation') {
+          translation = (translation ? translation + ' ' : '') + content.trim()
+        } else if (role !== 'x-roman' && role !== 'x-bg') {
+          mainText += content
+        }
+        sm = TTML_SPAN_RE.exec(pInner)
+      }
+      const cleanMain = (mainText || pInner.replace(/<[^>]+>/g, '')).trim()
+      if (cleanMain) rows.push({ time: startSec, text: cleanMain, translation })
+    }
+    pm = TTML_P_RE.exec(xmlText)
+  }
+  rows.sort((a, b) => a.time - b.time)
+  return rows
+}
+
+function parseRawLrc(raw) {
   if (!raw || typeof raw !== 'string') return []
   const out = []
   const lines = raw.split(/\r?\n/)
@@ -22,11 +105,48 @@ export function parseLrc(raw) {
     const text = line.replace(LRC_TIME_RE, '').trim()
     if (!stamps.length || !text) continue
     for (let j = 0; j < stamps.length; j += 1) {
-      out.push({ time: stamps[j], text })
+      out.push({ time: stamps[j], text, translation: '' })
     }
   }
   out.sort((a, b) => a.time - b.time)
   return out
+}
+
+export function parseLrc(raw, translationRaw, filterMetadata = true) {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return []
+  let rows = []
+  if (trimmed.indexOf('<tt') >= 0 || trimmed.indexOf('<p ') >= 0) {
+    rows = parseTtml(trimmed)
+  } else if (trimmed.indexOf('](') >= 0 && trimmed.indexOf(',') >= 0) {
+    rows = parseYrc(trimmed)
+  }
+  if (!rows.length) rows = parseRawLrc(trimmed)
+
+  if (translationRaw) {
+    const trans = parseRawLrc(translationRaw)
+    rows.forEach((line) => {
+      let best = null
+      let minDiff = 0.36
+      for (let i = 0; i < trans.length; i += 1) {
+        const diff = Math.abs(trans[i].time - line.time)
+        if (diff < minDiff) {
+          minDiff = diff
+          best = trans[i]
+        }
+      }
+      if (best && best.text && best.text !== '//') line.translation = best.text
+    })
+  }
+
+  if (filterMetadata && rows.length > 3) {
+    let start = 0
+    while (start < Math.min(rows.length - 1, 8) && META_RE.test(rows[start].text)) {
+      start += 1
+    }
+    rows = rows.slice(start)
+  }
+  return rows
 }
 
 export function findLyricIndex(lyrics, currentTime, offsetSec) {

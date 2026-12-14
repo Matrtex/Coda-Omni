@@ -1,4 +1,4 @@
-// Windows 原生主窗口 MVVM 视图模型：统筹六大页面导航、播放控制、进度定位、歌词偏移、睡眠定时、插件管理与听歌报告。
+// Windows 原生主窗口 MVVM 视图模型：统筹六大页面导航、队列/评论、跨端同步、歌词偏移、睡眠定时、插件管理与听歌报告。
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -21,6 +21,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _activePage = "home";
     private string _statusMessage = "就绪 · 拖入本地音频或连接自托管 Bridge 开始聆听";
     private string _bridgeUrl = "http://127.0.0.1:4318";
+    private string _lxScriptInput = string.Empty;
     private bool _bridgeOnline;
     private SongItem? _currentSong;
     private bool _isPlaying;
@@ -44,6 +45,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public ObservableCollection<SongItem> SearchResults { get; } = new();
     public ObservableCollection<PluginSummary> Plugins { get; } = new();
     public ObservableCollection<LyricLineItem> LyricLines { get; } = new();
+    public ObservableCollection<CommentItem> Comments { get; } = new();
     public ObservableCollection<ListeningRecordItem> RecentRecords { get; } = new();
 
     public List<ListeningRecordItem> History { get; private set; } = new();
@@ -77,11 +79,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _bridgeUrl;
         set
         {
-            if (SetField(ref _bridgeUrl, value))
-            {
-                _bridge.BaseUrl = value;
-            }
+            if (SetField(ref _bridgeUrl, value)) _bridge.BaseUrl = value;
         }
+    }
+
+    public string LxScriptInput
+    {
+        get => _lxScriptInput;
+        set => SetField(ref _lxScriptInput, value);
     }
 
     public string StatusMessage
@@ -201,10 +206,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _volume;
         set
         {
-            if (SetField(ref _volume, Math.Clamp(value, 0, 1)))
-            {
-                _audio.Volume = _volume;
-            }
+            if (SetField(ref _volume, Math.Clamp(value, 0, 1))) _audio.Volume = _volume;
         }
     }
 
@@ -267,15 +269,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public async Task RefreshPluginsAsync()
     {
         Plugins.Clear();
-        var list = await _bridge.ListPluginsAsync();
-        foreach (var p in list) Plugins.Add(p);
+        foreach (var p in await _bridge.ListPluginsAsync()) Plugins.Add(p);
     }
 
     public async Task RefreshRecommendAsync()
     {
         RecommendTracks.Clear();
-        var list = await _bridge.FetchRecommendAsync();
-        foreach (var t in list) RecommendTracks.Add(t);
+        foreach (var t in await _bridge.FetchRecommendAsync()) RecommendTracks.Add(t);
     }
 
     public async Task InstallPluginZipAsync(string zipPath)
@@ -290,6 +290,42 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             StatusMessage = "插件安装失败，请检查 .codaplugin 文件与 Bridge 服务状态";
         }
+    }
+
+    public async Task InstallLxScriptAsync()
+    {
+        var code = LxScriptInput.Trim();
+        if (string.IsNullOrEmpty(code)) return;
+        var ok = await _bridge.InstallLxScriptAsync(code);
+        if (ok)
+        {
+            LxScriptInput = string.Empty;
+            StatusMessage = "已成功导入洛雪自定义音源脚本";
+        }
+        else
+        {
+            StatusMessage = "导入洛雪音源脚本失败，请检查 Bridge 连接状态";
+        }
+    }
+
+    public async Task PushSyncAsync()
+    {
+        var ok = await _bridge.PushSyncSnapshotAsync(LikedSongs);
+        StatusMessage = ok ? $"已推送 {LikedSongs.Count} 首喜欢曲目到跨端快照" : "跨端同步推送失败";
+    }
+
+    public async Task PullSyncAsync()
+    {
+        var pulled = await _bridge.PullSyncLikedSongsAsync();
+        var keys = LikedSongs.Select(s => s.SongKey).ToHashSet();
+        var added = 0;
+        foreach (var s in pulled.Where(s => keys.Add(s.SongKey)))
+        {
+            LikedSongs.Insert(0, s);
+            added++;
+        }
+        if (added > 0) _library.SaveLikedSongs(LikedSongs);
+        StatusMessage = $"已从跨端快照合并 {added} 首我喜欢的曲目";
     }
 
     public void ImportFiles(IEnumerable<string> paths)
@@ -314,8 +350,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         if (BridgeOnline)
         {
-            var remote = await _bridge.AggregateSearchSongsAsync(kw);
-            foreach (var r in remote) SearchResults.Add(r);
+            foreach (var r in await _bridge.AggregateSearchSongsAsync(kw)) SearchResults.Add(r);
         }
         StatusMessage = $"搜索“{kw}”找到 {SearchResults.Count} 首结果";
     }
@@ -324,10 +359,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         if (songs.Count == 0) return;
         _audio.SetQueue(songs, startIndex);
-        if (_audio.CurrentSong is not null)
-        {
-            await LoadAndPlayAsync(_audio.CurrentSong);
-        }
+        if (_audio.CurrentSong is not null) await LoadAndPlayAsync(_audio.CurrentSong);
     }
 
     public void TogglePlayPause() => _audio.TogglePlayPause();
@@ -411,6 +443,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         DurationMs = song.DurationMs;
         _lyrics.Clear();
         LyricLines.Clear();
+        Comments.Clear();
         CurrentLyricLine = "正在加载歌词...";
         CurrentLyricTranslation = string.Empty;
 
@@ -443,12 +476,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         if (BridgeOnline)
         {
-            var (lrc, trans) = await _bridge.ResolveLyricsAsync(song);
+            var (lrc, trans, roman) = await _bridge.ResolveLyricsAsync(song);
             if (!string.IsNullOrWhiteSpace(lrc))
             {
-                ApplyParsedLyrics(LyricParser.ParseLrc(lrc, trans));
-                return;
+                ApplyParsedLyrics(LyricParser.ParseLrc(lrc, trans, filterMetadata: true, roman));
             }
+            else
+            {
+                CurrentLyricLine = "暂无同步歌词";
+            }
+            foreach (var c in await _bridge.FetchCommentsAsync(song)) Comments.Add(c);
+            return;
         }
         CurrentLyricLine = "暂无同步歌词";
     }

@@ -1,6 +1,7 @@
-// 鸿蒙元服务纯原生主界面：四标签页（推荐、聚合搜索、沉浸正在播放与听歌报告），零 Web 套壳。
+// 鸿蒙元服务纯原生主界面：四标签页（推荐、聚合搜索、沉浸正在播放与睡眠定时/评论/队列、听歌报告与跨端同步）。
 
 import {
+  CommentBrief,
   LyricLine,
   PluginBrief,
   TrackItem,
@@ -14,14 +15,17 @@ import { PlayerSnapshot, audioPlayerService } from '../services/AudioPlayerServi
 @Component
 struct Index {
   @State currentTab: number = 0;
+  @State playerSubTab: number = 0;
   @State bridgeUrl: string = bridgeService.getBaseUrl();
   @State bridgeOnline: boolean = false;
   @State plugins: PluginBrief[] = [];
   @State recommendTracks: TrackItem[] = [];
   @State searchKeyword: string = '';
   @State searchResults: TrackItem[] = [];
+  @State syncTip: string = '';
   @State playerState: PlayerSnapshot = audioPlayerService.getSnapshot();
 
+  private readonly sleepPresets: number[] = [0, 15, 30, 60];
   private unsubscribe: (() => void) | null = null;
 
   aboutToAppear(): void {
@@ -66,6 +70,23 @@ struct Index {
   @Builder
   TrackRow(track: TrackItem, list: TrackItem[]) {
     Row({ space: 12 }) {
+      if (track.coverUrl.length > 0) {
+        Image(track.coverUrl)
+          .width(46)
+          .height(46)
+          .borderRadius(10)
+          .objectFit(ImageFit.Cover)
+      } else {
+        Column() {
+          Text('♪').fontSize(18).fontColor('#8E96A8')
+        }
+        .width(46)
+        .height(46)
+        .borderRadius(10)
+        .backgroundColor('#23293D')
+        .justifyContent(FlexAlign.Center)
+      }
+
       Column({ space: 4 }) {
         Text(track.title)
           .fontSize(15)
@@ -90,7 +111,7 @@ struct Index {
         .borderRadius(8)
     }
     .width('100%')
-    .padding(14)
+    .padding(12)
     .backgroundColor('#161A28')
     .borderRadius(16)
     .onClick(() => {
@@ -212,22 +233,29 @@ struct Index {
 
   @Builder
   PlayerTab() {
-    Column({ space: 14 }) {
+    Column({ space: 12 }) {
       if (this.playerState.currentTrack === null) {
         Text('暂无正在播放的曲目，请从“推荐”或“搜索”点播。')
           .fontSize(14)
           .fontColor('#9AA3B8')
           .margin({ top: 120 })
       } else {
-        Row() {
+        Row({ space: 10 }) {
+          if (this.playerState.currentTrack.coverUrl.length > 0) {
+            Image(this.playerState.currentTrack.coverUrl)
+              .width(52)
+              .height(52)
+              .borderRadius(12)
+              .objectFit(ImageFit.Cover)
+          }
           Column({ space: 4 }) {
             Text(this.playerState.currentTrack.title)
-              .fontSize(20)
+              .fontSize(19)
               .fontWeight(FontWeight.Bold)
               .fontColor('#FFFFFF')
               .maxLines(1)
-            Text(`${this.playerState.currentTrack.artist} · ${this.playerState.currentTrack.album || '单曲'}`)
-              .fontSize(13)
+            Text(`${this.playerState.currentTrack.artist} · ${formatQualityLabel(this.playerState.currentTrack.quality)}`)
+              .fontSize(12)
               .fontColor('#AAB3C7')
               .maxLines(1)
           }
@@ -243,10 +271,22 @@ struct Index {
         .width('100%')
 
         Row({ space: 8 }) {
-          Text(`歌词偏移 ${this.playerState.lyricOffsetSec}s`)
-            .fontSize(12)
-            .fontColor('#9AA3B8')
-            .layoutWeight(1)
+          Button('歌词')
+            .height(28)
+            .fontSize(11)
+            .backgroundColor(this.playerSubTab === 0 ? '#FA2D48' : '#22273A')
+            .onClick(() => { this.playerSubTab = 0; })
+          Button(`队列 (${this.playerState.queue.length})`)
+            .height(28)
+            .fontSize(11)
+            .backgroundColor(this.playerSubTab === 1 ? '#FA2D48' : '#22273A')
+            .onClick(() => { this.playerSubTab = 1; })
+          Button(`评论 (${this.playerState.comments.length})`)
+            .height(28)
+            .fontSize(11)
+            .backgroundColor(this.playerSubTab === 2 ? '#FA2D48' : '#22273A')
+            .onClick(() => { this.playerSubTab = 2; })
+          Blank()
           Button('-0.5s')
             .height(28)
             .fontSize(11)
@@ -260,23 +300,66 @@ struct Index {
         }
         .width('100%')
 
-        List({ space: 10 }) {
-          ForEach(this.playerState.lyrics, (line: LyricLine, idx: number) => {
-            ListItem() {
-              Text(line.text)
-                .width('100%')
-                .textAlign(TextAlign.Center)
-                .fontSize(idx === this.playerState.activeLyricIndex ? 17 : 14)
-                .fontWeight(idx === this.playerState.activeLyricIndex ? FontWeight.Bold : FontWeight.Normal)
-                .fontColor(idx === this.playerState.activeLyricIndex ? '#FFFFFF' : '#7E879E')
-            }
-          }, (line: LyricLine) => `${line.time}-${line.text}`)
+        if (this.playerSubTab === 1) {
+          List({ space: 8 }) {
+            ForEach(this.playerState.queue, (item: TrackItem, idx: number) => {
+              ListItem() {
+                Row() {
+                  Text(`${idx + 1}. ${item.title}`)
+                    .fontSize(14)
+                    .fontColor(idx === this.playerState.currentIndex ? '#FA2D48' : '#FFFFFF')
+                    .layoutWeight(1)
+                    .maxLines(1)
+                  Text(item.artist).fontSize(12).fontColor('#9AA3B8')
+                }
+                .padding(10)
+                .backgroundColor('#1B2032')
+                .borderRadius(10)
+                .onClick(() => audioPlayerService.playTrack(item, this.playerState.queue))
+              }
+            }, (item: TrackItem) => item.id)
+          }
+          .layoutWeight(1).width('100%').padding(12).backgroundColor('#131724').borderRadius(18)
+        } else if (this.playerSubTab === 2) {
+          List({ space: 8 }) {
+            ForEach(this.playerState.comments, (cmt: CommentBrief) => {
+              ListItem() {
+                Column({ space: 4 }) {
+                  Row() {
+                    Text(cmt.nickname).fontSize(12).fontColor('#AAB3C7').layoutWeight(1)
+                    Text(`♥ ${cmt.likedCount}`).fontSize(11).fontColor('#7E879E')
+                  }
+                  Text(cmt.content).fontSize(13).fontColor('#FFFFFF')
+                }
+                .width('100%').padding(10).backgroundColor('#1B2032').borderRadius(10)
+              }
+            }, (cmt: CommentBrief) => cmt.id)
+          }
+          .layoutWeight(1).width('100%').padding(12).backgroundColor('#131724').borderRadius(18)
+        } else {
+          List({ space: 10 }) {
+            ForEach(this.playerState.lyrics, (line: LyricLine, idx: number) => {
+              ListItem() {
+                Column({ space: 2 }) {
+                  Text(line.text)
+                    .width('100%')
+                    .textAlign(TextAlign.Center)
+                    .fontSize(idx === this.playerState.activeLyricIndex ? 17 : 14)
+                    .fontWeight(idx === this.playerState.activeLyricIndex ? FontWeight.Bold : FontWeight.Normal)
+                    .fontColor(idx === this.playerState.activeLyricIndex ? '#FFFFFF' : '#7E879E')
+                  if (line.translation.length > 0) {
+                    Text(line.translation)
+                      .width('100%')
+                      .textAlign(TextAlign.Center)
+                      .fontSize(12)
+                      .fontColor('#9AA3B8')
+                  }
+                }
+              }
+            }, (line: LyricLine) => `${line.time}-${line.text}`)
+          }
+          .layoutWeight(1).width('100%').padding(14).backgroundColor('#131724').borderRadius(18)
         }
-        .layoutWeight(1)
-        .width('100%')
-        .padding(14)
-        .backgroundColor('#131724')
-        .borderRadius(18)
 
         Column({ space: 4 }) {
           Slider({
@@ -287,9 +370,7 @@ struct Index {
             .selectedColor('#FA2D48')
             .trackColor('#2C3349')
             .onChange((val: number, mode: SliderChangeMode) => {
-              if (mode === SliderChangeMode.End) {
-                audioPlayerService.seekTo(val);
-              }
+              if (mode === SliderChangeMode.End) audioPlayerService.seekTo(val);
             })
 
           Row() {
@@ -300,25 +381,33 @@ struct Index {
           .width('100%')
         }
 
-        Row({ space: 12 }) {
+        Row({ space: 8 }) {
           Button(this.playerState.playMode)
-            .height(36)
-            .fontSize(12)
+            .height(34)
+            .fontSize(11)
             .backgroundColor('#202537')
             .onClick(() => audioPlayerService.cyclePlayMode())
           Button('上一首')
-            .height(40)
+            .height(38)
             .backgroundColor('#23293D')
             .onClick(() => audioPlayerService.playPrev())
           Button(this.playerState.isPlaying ? '暂停' : '播放')
-            .height(46)
+            .height(44)
             .backgroundColor('#FA2D48')
             .fontColor('#FFFFFF')
             .onClick(() => audioPlayerService.togglePlay())
           Button('下一首')
-            .height(40)
+            .height(38)
             .backgroundColor('#23293D')
             .onClick(() => audioPlayerService.playNext(false))
+          Button(this.playerState.sleepMinutesLeft > 0 ? `${this.playerState.sleepMinutesLeft}m` : '定时')
+            .height(34)
+            .fontSize(11)
+            .backgroundColor('#202537')
+            .onClick(() => {
+              const idx = this.sleepPresets.indexOf(this.playerState.sleepMinutesLeft);
+              audioPlayerService.setSleepTimer(this.sleepPresets[(idx + 1) % this.sleepPresets.length]);
+            })
         }
         .justifyContent(FlexAlign.Center)
         .width('100%')
@@ -358,6 +447,25 @@ struct Index {
       .padding(16)
       .backgroundColor('#161B2B')
       .borderRadius(20)
+
+      Row({ space: 10 }) {
+        Button('推送跨端快照')
+          .height(34).fontSize(12).backgroundColor('#FA2D48')
+          .onClick(async () => {
+            const ok = await audioPlayerService.pushSync();
+            this.syncTip = ok ? '已推送喜欢曲目至 Bridge' : '推送失败';
+          })
+        Button('拉取合并快照')
+          .height(34).fontSize(12).backgroundColor('#23293D')
+          .onClick(async () => {
+            const count = await audioPlayerService.pullSync();
+            this.syncTip = `已从跨端快照合并 ${count} 首`;
+          })
+        if (this.syncTip.length > 0) {
+          Text(this.syncTip).fontSize(11).fontColor('#9AA3B8').layoutWeight(1)
+        }
+      }
+      .width('100%')
 
       Text(`我喜欢 (${this.playerState.favorites.length})`)
         .fontSize(16)

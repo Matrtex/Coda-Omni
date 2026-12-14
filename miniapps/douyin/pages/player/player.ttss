@@ -170,6 +170,13 @@
   color: #ffffff;
 }
 
+.lyric-trans {
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.68);
+}
+
 .queue-row {
   padding: 18rpx 16rpx;
   border-radius: 18rpx;

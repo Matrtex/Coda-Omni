@@ -1,4 +1,4 @@
-"""Linux 原生 GTK4 + Libadwaita 多页面主应用界面（推荐与本地、聚合搜索、同步歌词偏移、听歌报告、插件中心与 MPRIS 集成）。"""
+"""Linux 原生 GTK4 + Libadwaita 多页面主应用界面（推荐与本地、聚合搜索、同步歌词+桌面浮窗+评论、听歌报告、跨端同步与插件中心）。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .audio_engine import NativeGStreamerEngine
 from .bridge_client import BridgeClient
+from .lyrics_window import DesktopLyricsWindowController
 from .models import (
     ListeningRecord,
     LyricLine,
@@ -47,6 +48,7 @@ def main() -> int:
             self.history: list[ListeningRecord] = []
             self._session_started_ms = 0
             self._active_lists: dict[str, list[Song]] = {}
+            self.desktop_lyrics = DesktopLyricsWindowController(self)
             self.mpris = MprisController(
                 on_play_pause=self._toggle_play,
                 on_next=self._play_next,
@@ -70,16 +72,15 @@ def main() -> int:
             nav_items = [
                 ('home', '推荐与本地离线'),
                 ('search', '聚合搜索'),
-                ('lyrics', '同步歌词与偏移'),
+                ('lyrics', '同步歌词与评论'),
                 ('report', '听歌报告与收藏'),
-                ('plugins', '插件中心 (.codaplugin)'),
+                ('plugins', '插件中心与跨端同步'),
             ]
             nav_list = Gtk.ListBox()
             for page_id, title in nav_items:
                 row = Gtk.ListBoxRow()
                 row.page_id = page_id  # type: ignore[attr-defined]
-                lbl = Gtk.Label(label=title, xalign=0, margin_top=10, margin_bottom=10, margin_start=12)
-                row.set_child(lbl)
+                row.set_child(Gtk.Label(label=title, xalign=0, margin_top=10, margin_bottom=10, margin_start=12))
                 nav_list.append(row)
             nav_list.connect('row-activated', self._on_nav_changed)
             sidebar_box.append(nav_list)
@@ -99,24 +100,21 @@ def main() -> int:
             self.stack.add_named(self._build_plugins_page(), 'plugins')
             content_wrap.append(self.stack)
 
-            # 底部原生播放控制栏（含时间进度显示、循环模式、喜欢与播控）
             player_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             self.now_playing_label = Gtk.Label(label='未在播放 · GTK4 + GStreamer 原生引擎', xalign=0, hexpand=True)
             self.time_label = Gtk.Label(label='0:00 / 0:00')
             prev_btn = Gtk.Button(label='上一首')
             prev_btn.connect('clicked', lambda _b: self._play_prev())
-            self.play_btn = Gtk.Button(label='播放 / 暂停')
-            self.play_btn.connect('clicked', lambda _b: self._toggle_play())
+            play_btn = Gtk.Button(label='播放 / 暂停')
+            play_btn.connect('clicked', lambda _b: self._toggle_play())
             next_btn = Gtk.Button(label='下一首')
             next_btn.connect('clicked', lambda _b: self._play_next())
             fav_btn = Gtk.Button(label='喜欢')
             fav_btn.connect('clicked', lambda _b: self._toggle_favorite())
-            player_bar.append(self.now_playing_label)
-            player_bar.append(self.time_label)
-            player_bar.append(prev_btn)
-            player_bar.append(self.play_btn)
-            player_bar.append(next_btn)
-            player_bar.append(fav_btn)
+            lrc_win_btn = Gtk.Button(label='桌面歌词')
+            lrc_win_btn.connect('clicked', lambda _b: self.desktop_lyrics.toggle())
+            for w in (self.now_playing_label, self.time_label, prev_btn, play_btn, next_btn, fav_btn, lrc_win_btn):
+                player_bar.append(w)
             content_wrap.append(player_bar)
 
             split.set_content(Adw.NavigationPage.new(content_wrap, '音乐空间'))
@@ -174,9 +172,12 @@ def main() -> int:
 
             self.lyric_label = Gtk.Label(label='暂无同步歌词', xalign=0)
             box.append(self.lyric_label)
-
             self.lyrics_list = Gtk.ListBox(vexpand=True)
             box.append(Gtk.ScrolledWindow(child=self.lyrics_list, vexpand=True))
+
+            box.append(Gtk.Label(label='歌曲评论', xalign=0))
+            self.comments_list = Gtk.ListBox()
+            box.append(Gtk.ScrolledWindow(child=self.comments_list, min_content_height=150))
             return box
 
         def _build_report_page(self) -> Gtk.Widget:
@@ -202,11 +203,28 @@ def main() -> int:
             bar.append(install_btn)
             box.append(bar)
 
+            sync_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            push_btn = Gtk.Button(label='推送喜欢到跨端快照')
+            push_btn.connect('clicked', lambda _b: self.bridge.push_sync_snapshot(self.favorites))
+            pull_btn = Gtk.Button(label='拉取合并跨端快照')
+            pull_btn.connect('clicked', self._on_pull_sync)
+            sync_bar.append(push_btn)
+            sync_bar.append(pull_btn)
+            box.append(sync_bar)
+
             self.plugin_status_label = Gtk.Label(label='插件桥接状态：检测中...', xalign=0)
             box.append(self.plugin_status_label)
             self.plugins_list = Gtk.ListBox(vexpand=True)
             box.append(Gtk.ScrolledWindow(child=self.plugins_list, vexpand=True))
             return box
+
+        def _on_pull_sync(self, _btn: object) -> None:
+            pulled = self.bridge.pull_sync_liked_songs()
+            existing = {s.song_key for s in self.favorites}
+            added = [s for s in pulled if s.song_key not in existing]
+            self.favorites = added + self.favorites
+            self._refresh_report_view()
+            self.plugin_status_label.set_text(f'已从跨端快照合并 {len(added)} 首我喜欢的曲目')
 
         def _on_nav_changed(self, _lb: object, row: object) -> None:
             page_id = getattr(row, 'page_id', 'home')
@@ -311,12 +329,14 @@ def main() -> int:
                     self.lyrics = parse_lrc(Path(song.local_lrc_path).read_text(encoding='utf-8'))
                 else:
                     self.lyrics = []
+                self._render_comments([])
             else:
                 resolved = self.bridge.resolve_audio(song)
                 if resolved:
                     self.engine.play_uri(resolved[0])
-                lrc, trans = self.bridge.resolve_lyrics(song)
-                self.lyrics = parse_lrc(lrc or '', trans)
+                lrc, trans, roman = self.bridge.resolve_lyrics(song)
+                self.lyrics = parse_lrc(lrc or '', trans, romanization_lrc=roman)
+                self._render_comments(self.bridge.fetch_comments(song))
             self._render_lyrics_list()
             self.now_playing_label.set_text(f'{song.title} — {song.artist_text}')
             self.mpris.update_state(song.title, song.artist_text, True)
@@ -329,6 +349,14 @@ def main() -> int:
                 txt = f'{line.text}  ({line.translation})' if line.translation else line.text
                 row.set_child(Gtk.Label(label=txt, xalign=0, margin_top=4, margin_bottom=4, margin_start=8))
                 self.lyrics_list.append(row)
+
+        def _render_comments(self, items: list[object]) -> None:
+            while child := self.comments_list.get_first_child():
+                self.comments_list.remove(child)
+            for c in items:
+                row = Gtk.ListBoxRow()
+                row.set_child(Gtk.Label(label=f'{c.nickname} (♥{c.liked_count}): {c.content}', xalign=0, margin_top=4, margin_bottom=4, margin_start=8))  # type: ignore[attr-defined]
+                self.comments_list.append(row)
 
         def _adjust_offset(self, delta_ms: int) -> None:
             self.lyric_offset_ms += delta_ms
@@ -359,7 +387,7 @@ def main() -> int:
             elapsed = now_ms - self._session_started_ms
             self._session_started_ms = 0
             if elapsed >= 3000:
-                self.history.insert(0, ListeningRecord(song_key=song.song_key, song=song, played_at=now_ms, listened_ms=elapsed))
+                self.history.insert(0, ListeningRecord(song_key=song.song_key, song=song, played_at_ms=now_ms, listened_ms=elapsed))
 
         def _toggle_play(self) -> None:
             playing = self.engine.toggle_play_pause()
@@ -391,6 +419,7 @@ def main() -> int:
                     line = self.lyrics[idx]
                     text = f'{line.text}\n{line.translation}' if line.translation else line.text
                     self.lyric_label.set_text(text)
+                    self.desktop_lyrics.update_lyric(line.text, line.translation or '')
             return True
 
     app = CodaOmniLinuxApp()

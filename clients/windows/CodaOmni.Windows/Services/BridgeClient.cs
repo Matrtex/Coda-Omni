@@ -1,4 +1,4 @@
-// Windows 端本地插件桥接服务 HTTP 客户端：支持插件安装、聚合搜索、音频与歌词解析及跨端同步。
+// Windows 端本地插件桥接服务 HTTP 客户端：支持插件安装、模式切换、洛雪脚本、推荐搜索、音频歌词评论与跨端同步。
 
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -22,29 +22,6 @@ public sealed class BridgeClient
     {
         _baseUrl = baseUrl.TrimEnd('/');
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-    }
-
-    public async Task<List<SongItem>> FetchRecommendAsync()
-    {
-        var list = new List<SongItem>();
-        using var res = await _http.GetAsync($"{_baseUrl}/api/recommend");
-        if (!res.IsSuccessStatusCode) return list;
-        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
-        if (!doc.RootElement.TryGetProperty("tracks", out var arr)) return list;
-
-        foreach (var s in arr.EnumerateArray())
-        {
-            list.Add(new SongItem
-            {
-                Id = s.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? string.Empty : string.Empty,
-                SourceId = s.TryGetProperty("sourceId", out var srcEl) ? srcEl.GetString() ?? "plugin" : "plugin",
-                Title = s.TryGetProperty("title", out var tEl) ? tEl.GetString() ?? string.Empty : string.Empty,
-                ArtistText = ExtractArtists(s),
-                DurationMs = s.TryGetProperty("durationMs", out var dur) && dur.ValueKind == JsonValueKind.Number ? dur.GetInt64() : 0,
-                CoverUrl = s.TryGetProperty("coverUrl", out var cov) ? cov.GetString() : null
-            });
-        }
-        return list;
     }
 
     public async Task<bool> CheckHealthAsync()
@@ -83,7 +60,7 @@ public sealed class BridgeClient
                 Version = manifest.GetProperty("version").GetString() ?? "1.0.0",
                 Mode = item.GetProperty("mode").GetString() ?? "enabled",
                 Active = item.GetProperty("active").GetBoolean(),
-                Sha256 = item.GetProperty("sha256").GetString() ?? string.Empty
+                Sha256 = item.TryGetProperty("sha256", out var sha) ? sha.GetString() ?? string.Empty : string.Empty
             });
         }
         return result;
@@ -95,6 +72,33 @@ public sealed class BridgeClient
         using var content = new ByteArrayContent(bytes);
         using var res = await _http.PostAsync($"{_baseUrl}/api/plugins/install-zip", content);
         return res.IsSuccessStatusCode;
+    }
+
+    public async Task<bool> SetPluginModeAsync(string pluginId, string mode)
+    {
+        using var res = await _http.PatchAsJsonAsync($"{_baseUrl}/api/plugins/{Uri.EscapeDataString(pluginId)}/mode", new { mode });
+        return res.IsSuccessStatusCode;
+    }
+
+    public async Task<bool> InstallLxScriptAsync(string code, string filename = "custom-lx.js")
+    {
+        using var res = await _http.PostAsJsonAsync($"{_baseUrl}/api/lx-sources", new { code, filename });
+        return res.IsSuccessStatusCode;
+    }
+
+    public async Task<List<SongItem>> FetchRecommendAsync()
+    {
+        var list = new List<SongItem>();
+        using var res = await _http.GetAsync($"{_baseUrl}/api/recommend");
+        if (!res.IsSuccessStatusCode) return list;
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        if (!doc.RootElement.TryGetProperty("tracks", out var arr)) return list;
+
+        foreach (var s in arr.EnumerateArray())
+        {
+            list.Add(ParseSongElement(s, "plugin"));
+        }
+        return list;
     }
 
     public async Task<List<SongItem>> AggregateSearchSongsAsync(string keyword)
@@ -117,15 +121,7 @@ public sealed class BridgeClient
             if (!b.TryGetProperty("items", out var items)) continue;
             foreach (var s in items.EnumerateArray())
             {
-                list.Add(new SongItem
-                {
-                    Id = s.GetProperty("id").GetString() ?? string.Empty,
-                    SourceId = srcId,
-                    Title = s.GetProperty("title").GetString() ?? string.Empty,
-                    ArtistText = ExtractArtists(s),
-                    DurationMs = s.TryGetProperty("durationMs", out var dur) && dur.ValueKind == JsonValueKind.Number ? dur.GetInt64() : 0,
-                    CoverUrl = s.TryGetProperty("coverUrl", out var cov) ? cov.GetString() : null
-                });
+                list.Add(ParseSongElement(s, srcId));
             }
         }
         return list;
@@ -148,22 +144,110 @@ public sealed class BridgeClient
         return (url, FormatHelpers.FormatQualityLabel(q, br));
     }
 
-    public async Task<(string? Lrc, string? Translation)> ResolveLyricsAsync(SongItem song)
+    public async Task<(string? Lrc, string? Translation, string? Romanization)> ResolveLyricsAsync(SongItem song)
     {
         using var res = await _http.PostAsJsonAsync($"{_baseUrl}/api/lyrics/resolve", new
         {
             song = new { id = song.Id, sourceId = song.SourceId, title = song.Title, artists = song.ArtistText, durationMs = song.DurationMs },
             allowCommunityFallback = true
         });
-        if (!res.IsSuccessStatusCode) return (null, null);
+        if (!res.IsSuccessStatusCode) return (null, null, null);
         using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
         if (!doc.RootElement.TryGetProperty("lyrics", out var lyr) || lyr.ValueKind != JsonValueKind.Object)
         {
-            return (null, null);
+            return (null, null, null);
         }
-        var lrc = lyr.TryGetProperty("lrc", out var l) ? l.GetString() : null;
+        string? lrc = null;
+        if (lyr.TryGetProperty("main", out var mainObj) && mainObj.ValueKind == JsonValueKind.Object && mainObj.TryGetProperty("text", out var mTxt))
+        {
+            lrc = mTxt.GetString();
+        }
+        if (string.IsNullOrWhiteSpace(lrc) && lyr.TryGetProperty("lrc", out var l)) lrc = l.GetString();
         var trans = lyr.TryGetProperty("translation", out var t) ? t.GetString() : null;
-        return (lrc, trans);
+        var roman = lyr.TryGetProperty("romanization", out var r) ? r.GetString() : null;
+        return (lrc, trans, roman);
+    }
+
+    public async Task<List<CommentItem>> FetchCommentsAsync(SongItem song)
+    {
+        var list = new List<CommentItem>();
+        using var res = await _http.PostAsJsonAsync($"{_baseUrl}/api/comments", new
+        {
+            song = new { id = song.Id, sourceId = song.SourceId, title = song.Title, artists = song.ArtistText, durationMs = song.DurationMs },
+            limit = 20,
+            offset = 0
+        });
+        if (!res.IsSuccessStatusCode) return list;
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        if (!doc.RootElement.TryGetProperty("items", out var arr)) return list;
+
+        foreach (var row in arr.EnumerateArray())
+        {
+            var nick = row.TryGetProperty("user", out var u) && u.TryGetProperty("nickname", out var n) ? n.GetString() ?? "听友" : "听友";
+            list.Add(new CommentItem
+            {
+                Id = row.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? string.Empty : string.Empty,
+                Nickname = nick,
+                Content = row.TryGetProperty("content", out var cEl) ? cEl.GetString() ?? string.Empty : string.Empty,
+                LikedCount = row.TryGetProperty("likedCount", out var lc) && lc.ValueKind == JsonValueKind.Number ? lc.GetInt32() : 0
+            });
+        }
+        return list;
+    }
+
+    public async Task<bool> PushSyncSnapshotAsync(IEnumerable<SongItem> likedSongs)
+    {
+        var snapshot = new
+        {
+            version = 1,
+            updatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            deviceId = "windows-native",
+            likedSongs = likedSongs.Select(s => new { id = s.Id, sourceId = s.SourceId, title = s.Title, artists = s.ArtistText, durationMs = s.DurationMs }),
+            playlists = Array.Empty<object>(),
+            history = Array.Empty<object>(),
+            preferences = new
+            {
+                preferredQuality = "lossless",
+                alwaysHighestQuality = false,
+                preferSpatialAudio = false,
+                autoMixEnabled = true,
+                crossfadeSeconds = 4,
+                lyricsShowTranslation = true,
+                lyricsShowRomanization = true,
+                lyricsFilterMetadata = true,
+                lyricsFontScale = 1,
+                themeMode = "dark",
+                volume = 0.85
+            },
+            pluginSources = Array.Empty<string>()
+        };
+        using var res = await _http.PutAsJsonAsync($"{_baseUrl}/api/sync", new { snapshot });
+        return res.IsSuccessStatusCode;
+    }
+
+    public async Task<List<SongItem>> PullSyncLikedSongsAsync()
+    {
+        var list = new List<SongItem>();
+        using var res = await _http.GetAsync($"{_baseUrl}/api/sync");
+        if (!res.IsSuccessStatusCode) return list;
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        if (!doc.RootElement.TryGetProperty("snapshot", out var snap) || snap.ValueKind != JsonValueKind.Object) return list;
+        if (!snap.TryGetProperty("likedSongs", out var arr)) return list;
+        foreach (var s in arr.EnumerateArray()) list.Add(ParseSongElement(s, "sync"));
+        return list;
+    }
+
+    private static SongItem ParseSongElement(JsonElement s, string fallbackSource)
+    {
+        return new SongItem
+        {
+            Id = s.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? string.Empty : string.Empty,
+            SourceId = s.TryGetProperty("sourceId", out var srcEl) ? srcEl.GetString() ?? fallbackSource : fallbackSource,
+            Title = s.TryGetProperty("title", out var tEl) ? tEl.GetString() ?? string.Empty : string.Empty,
+            ArtistText = ExtractArtists(s),
+            DurationMs = s.TryGetProperty("durationMs", out var dur) && dur.ValueKind == JsonValueKind.Number ? dur.GetInt64() : 0,
+            CoverUrl = s.TryGetProperty("coverUrl", out var cov) ? cov.GetString() : null
+        };
     }
 
     private static string ExtractArtists(JsonElement song)

@@ -8,6 +8,11 @@ import type { AudioSource, LyricsPayload, Quality, Song, SyncSnapshot } from '@c
 import { formatArtists, QUALITY_ORDER, SourceError } from '@coda-omni/core';
 import { PluginHostManager } from './runtime/pluginHost.js';
 import { LxCustomSourceManager } from './lx/lxRuntime.js';
+import {
+  handleCommentsResolve,
+  handleDetailResolve,
+  handleRecommendAggregation,
+} from './routes/extraRoutes.js';
 
 export interface BridgeServerOptions {
   port?: number;
@@ -230,32 +235,22 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
       // === 聚合推荐（汇总已启用插件的推荐曲目与歌单，未安装插件时返回空列表） ===
       if (method === 'GET' && pathname === '/api/recommend') {
         const filterPlugin = url.searchParams.get('pluginId') || '';
-        const targetSources = pluginManager
-          .listSources()
-          .filter((s) => s.mode === 'enabled' && s.capabilities.includes('recommend@1'))
-          .filter((s) => !filterPlugin || s.id === filterPlugin);
+        const payload = await handleRecommendAggregation(pluginManager, filterPlugin);
+        return sendJson(res, 200, payload);
+      }
 
-        const tracks: Record<string, unknown>[] = [];
-        const playlists: Record<string, unknown>[] = [];
-        for (const src of targetSources) {
-          try {
-            const payload = (await pluginManager.invokeCapability(
-              src.id,
-              'recommend@1',
-              'getHome',
-              []
-            )) as { songs?: Record<string, unknown>[]; tracks?: Record<string, unknown>[]; playlists?: Record<string, unknown>[] };
-            for (const s of payload?.songs ?? payload?.tracks ?? []) {
-              tracks.push({ ...s, sourceId: src.id, sourceName: src.name });
-            }
-            for (const p of payload?.playlists ?? []) {
-              playlists.push({ ...p, sourceId: src.id, sourceName: src.name });
-            }
-          } catch {
-            // 单个插件推荐失败不影响其余音源
-          }
-        }
-        return sendJson(res, 200, { tracks, playlists });
+      // === 歌曲评论转发 ===
+      if (method === 'POST' && pathname === '/api/comments') {
+        const body = await readJson<{ song: Song; limit?: number; offset?: number }>(req);
+        const page = await handleCommentsResolve(pluginManager, body.song, body.limit ?? 20, body.offset ?? 0);
+        return sendJson(res, 200, page);
+      }
+
+      // === 歌单 / 专辑 / 歌手详情转发 ===
+      if (method === 'POST' && pathname === '/api/detail') {
+        const body = await readJson<{ sourceId: string; kind: 'playlist' | 'album' | 'artist'; id: string }>(req);
+        const detail = await handleDetailResolve(pluginManager, body.sourceId, body.kind, body.id);
+        return sendJson(res, 200, { detail });
       }
 
       // === 聚合搜索 ===

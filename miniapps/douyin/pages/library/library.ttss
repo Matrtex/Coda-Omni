@@ -46,6 +46,24 @@
   margin-bottom: 20rpx;
 }
 
+.sync-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20rpx;
+}
+
+.sync-label {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.sync-ops {
+  display: flex;
+  gap: 12rpx;
+}
+
 .license-card {
   margin-top: 28rpx;
 }

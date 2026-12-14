@@ -1,4 +1,4 @@
-// Apple 全端 Bridge 协议网络客户端：100% 对齐 server/bridge 真实路由与响应结构。
+// Apple 全端 Bridge 协议网络客户端：100% 对齐 server/bridge 路由（含插件管理、洛雪脚本、评论、推荐与跨端同步）。
 
 import Foundation
 
@@ -16,11 +16,15 @@ public final class BridgeClient {
         }
     }
 
-    public init(baseUrl: String? = nil) {
-        let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 10
-        cfg.timeoutIntervalForResource = 15
-        self.session = URLSession(configuration: cfg)
+    public init(baseUrl: String? = nil, session: URLSession? = nil) {
+        if let session {
+            self.session = session
+        } else {
+            let cfg = URLSessionConfiguration.default
+            cfg.timeoutIntervalForRequest = 10
+            cfg.timeoutIntervalForResource = 15
+            self.session = URLSession(configuration: cfg)
+        }
         let saved = UserDefaults.standard.string(forKey: Self.bridgeUrlKey)
         self.baseUrl = Self.normalizeUrl(baseUrl ?? saved ?? "http://127.0.0.1:4318")
     }
@@ -55,6 +59,19 @@ public final class BridgeClient {
         }
     }
 
+    public func setPluginMode(pluginId: String, mode: String) async -> Bool {
+        let encoded = pluginId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pluginId
+        return await sendJson(method: "PATCH", path: "/api/plugins/\(encoded)/mode", payload: ["mode": mode]) != nil
+    }
+
+    public func installPluginFromUrl(_ pluginUrl: String) async -> Bool {
+        await sendJson(method: "POST", path: "/api/plugins/install-url", payload: ["url": pluginUrl]) != nil
+    }
+
+    public func installLxScript(code: String, filename: String = "custom-lx.js") async -> Bool {
+        await sendJson(method: "POST", path: "/api/lx-sources", payload: ["code": code, "filename": filename]) != nil
+    }
+
     public func fetchRecommend(pluginId: String = "") async -> [SongModel] {
         let query = pluginId.isEmpty ? "" : "?pluginId=\(encodeQuery(pluginId))"
         guard let json = await getJson(path: "/api/recommend\(query)") else { return [] }
@@ -65,13 +82,8 @@ public final class BridgeClient {
     public func aggregateSearchSongs(keyword: String) async -> [SongModel] {
         let kw = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !kw.isEmpty else { return [] }
-        let body: [String: Any] = [
-            "keyword": kw,
-            "type": "songs",
-            "limit": 25,
-            "offset": 0,
-        ]
-        guard let json = await postJson(path: "/api/aggregate/search", payload: body) else { return [] }
+        let body: [String: Any] = ["keyword": kw, "type": "songs", "limit": 25, "offset": 0]
+        guard let json = await sendJson(method: "POST", path: "/api/aggregate/search", payload: body) else { return [] }
         let buckets = (json["results"] as? [[String: Any]]) ?? []
         var out: [SongModel] = []
         for bucket in buckets {
@@ -101,7 +113,7 @@ public final class BridgeClient {
             ],
             "quality": quality,
         ]
-        guard let json = await postJson(path: "/api/playback/resolve", payload: body),
+        guard let json = await sendJson(method: "POST", path: "/api/playback/resolve", payload: body),
               let audio = json["audio"] as? [String: Any],
               let urlStr = audio["url"] as? String, !urlStr.isEmpty else {
             return nil
@@ -111,7 +123,7 @@ public final class BridgeClient {
         return (urlStr, MusicFormatters.formatQualityLabel(quality: q, bitrate: br))
     }
 
-    public func resolveLyrics(song: SongModel) async -> (lrc: String?, translation: String?) {
+    public func resolveLyrics(song: SongModel) async -> (lrc: String?, translation: String?, romanization: String?) {
         let body: [String: Any] = [
             "song": [
                 "id": song.id,
@@ -122,13 +134,71 @@ public final class BridgeClient {
             ],
             "allowCommunityFallback": true,
         ]
-        guard let json = await postJson(path: "/api/lyrics/resolve", payload: body),
+        guard let json = await sendJson(method: "POST", path: "/api/lyrics/resolve", payload: body),
               let lyr = json["lyrics"] as? [String: Any] else {
-            return (nil, nil)
+            return (nil, nil, nil)
         }
-        let lrc = (lyr["lrc"] as? String) ?? (lyr["lyric"] as? String)
+        let mainObj = lyr["main"] as? [String: Any]
+        let mainText = mainObj?["text"] as? String
+        let lrc = mainText ?? (lyr["lrc"] as? String) ?? (lyr["lyric"] as? String)
         let trans = (lyr["translation"] as? String) ?? (lyr["tlyric"] as? String)
-        return (lrc, trans)
+        let roman = lyr["romanization"] as? String
+        return (lrc, trans, roman)
+    }
+
+    public func fetchComments(song: SongModel) async -> [CommentItemModel] {
+        let body: [String: Any] = [
+            "song": ["id": song.id, "sourceId": song.sourceId, "title": song.title, "artists": song.artistText],
+            "limit": 20,
+            "offset": 0,
+        ]
+        guard let json = await sendJson(method: "POST", path: "/api/comments", payload: body) else { return [] }
+        let items = (json["items"] as? [[String: Any]]) ?? []
+        return items.compactMap { row in
+            guard let id = row["id"] as? String, let content = row["content"] as? String else { return nil }
+            let user = row["user"] as? [String: Any]
+            let nick = (user?["nickname"] as? String) ?? "听友"
+            let likes = (row["likedCount"] as? Int) ?? 0
+            return CommentItemModel(id: id, nickname: nick, content: content, likedCount: likes)
+        }
+    }
+
+    public func pushSyncSnapshot(likedSongs: [SongModel]) async -> Bool {
+        let songDicts = likedSongs.map { s -> [String: Any] in
+            ["id": s.id, "sourceId": s.sourceId, "title": s.title, "artists": s.artistText, "durationMs": s.durationMs]
+        }
+        let snapshot: [String: Any] = [
+            "version": 1,
+            "updatedAt": Int(Date().timeIntervalSince1970 * 1000),
+            "deviceId": "apple-native",
+            "likedSongs": songDicts,
+            "playlists": [],
+            "history": [],
+            "preferences": [
+                "preferredQuality": "lossless",
+                "alwaysHighestQuality": false,
+                "preferSpatialAudio": false,
+                "autoMixEnabled": true,
+                "crossfadeSeconds": 4,
+                "lyricsShowTranslation": true,
+                "lyricsShowRomanization": true,
+                "lyricsFilterMetadata": true,
+                "lyricsFontScale": 1,
+                "themeMode": "dark",
+                "volume": 0.85,
+            ],
+            "pluginSources": [],
+        ]
+        return await sendJson(method: "PUT", path: "/api/sync", payload: ["snapshot": snapshot]) != nil
+    }
+
+    public func pullSyncLikedSongs() async -> [SongModel] {
+        guard let json = await getJson(path: "/api/sync"),
+              let snapshot = json["snapshot"] as? [String: Any],
+              let liked = snapshot["likedSongs"] as? [[String: Any]] else {
+            return []
+        }
+        return liked.compactMap { Self.parseSongRow($0, fallbackSource: "sync") }
     }
 
     private func getJson(path: String) async -> [String: Any]? {
@@ -142,15 +212,15 @@ public final class BridgeClient {
         }
     }
 
-    private func postJson(path: String, payload: [String: Any]) async -> [String: Any]? {
+    private func sendJson(method: String, path: String, payload: [String: Any]) async -> [String: Any]? {
         guard let url = URL(string: "\(baseUrl)\(path)") else { return nil }
         var req = URLRequest(url: url)
-        req.httpMethod = "POST"
+        req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         do {
             let (data, resp) = try await session.data(for: req)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            guard let status = (resp as? HTTPURLResponse)?.statusCode, (200...299).contains(status) else { return nil }
             return try JSONSerialization.jsonObject(with: data) as? [String: Any]
         } catch {
             return nil

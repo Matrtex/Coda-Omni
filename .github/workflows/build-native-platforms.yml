@@ -62,10 +62,14 @@ jobs:
         with:
           node-version: "22"
 
-      - name: 校验支付宝与抖音派生同步以及小程序 JS 语法
+      - name: 安装依赖并构建 Bridge 运行时
+        run: npm ci && npm run build:core && npm run build:bridge
+
+      - name: 校验支付宝与抖音派生同步、小程序 JS 语法及端到端联调单测
         run: |
           python tools/build_miniapp_targets.py --check
           find miniapps/wechat miniapps/alipay miniapps/douyin -name "*.js" -exec node --check {} +
+          node --test tools/test_miniapps.mjs
 
   android-wear-native:
     name: Android 与 Wear OS 原生端 (Kotlin + Compose)

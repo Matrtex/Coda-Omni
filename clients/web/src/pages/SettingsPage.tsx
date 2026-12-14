@@ -60,11 +60,12 @@ export const SettingsPage: React.FC = () => {
         </h2>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
-          <div>
+          <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 10 }}>期望音质档位</div>
             <LiquidSegmentTabs
               value={qualityTabValue}
               ariaLabel="期望音质"
+              wrapOnMobile
               onChange={(val) => {
                 if (val === 'highest') updatePreferences({ alwaysHighestQuality: true });
                 else updatePreferences({ preferredQuality: val as Quality, alwaysHighestQuality: false });
@@ -112,7 +113,7 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {preferences.autoMixEnabled && (
-            <div style={{ maxWidth: 420 }}>
+            <div style={{ width: '100%', maxWidth: 420, minWidth: 0, overflow: 'hidden', paddingInline: 6 }}>
               <RangeSlider
                 value={preferences.crossfadeSeconds}
                 min={0}
@@ -170,6 +171,38 @@ export const SettingsPage: React.FC = () => {
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
             <div>
+              <div style={{ fontSize: 14, fontWeight: 500 }}>显示双语歌词翻译</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                外文曲目自动在原文下方显示对照中文翻译
+              </div>
+            </div>
+            <Switch
+              checked={preferences.lyricsShowTranslation}
+              onChange={(v) => updatePreferences({ lyricsShowTranslation: v })}
+              label=""
+              color="#fc3c44"
+              theme={controlTheme}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 500 }}>显示日/韩/外文歌词罗马音</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                解析 TTML 或双语注音轨道中的罗马音辅读行
+              </div>
+            </div>
+            <Switch
+              checked={preferences.lyricsShowRomanization}
+              onChange={(v) => updatePreferences({ lyricsShowRomanization: v })}
+              label=""
+              color="#fc3c44"
+              theme={controlTheme}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
+            <div>
               <div style={{ fontSize: 14, fontWeight: 500 }}>自动过滤片头作词/作曲与版权声明行</div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
                 让歌词界面只保留纯净正文
@@ -184,7 +217,7 @@ export const SettingsPage: React.FC = () => {
             />
           </div>
 
-          <div style={{ maxWidth: 420 }}>
+          <div style={{ width: '100%', maxWidth: 420, minWidth: 0, overflow: 'hidden', paddingInline: 6 }}>
             <RangeSlider
               value={Math.round(preferences.lyricsFontScale * 100)}
               min={80}

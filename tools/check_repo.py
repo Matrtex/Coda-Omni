@@ -149,6 +149,14 @@ def check_miniapp_sync(errors: list[str]) -> None:
         detail = (proc.stdout or proc.stderr).strip()
         errors.append(f'小程序自动派生一致性校验失败:\n{detail}')
 
+    # 校验快应用 manifest.json 引用的图标资产存在且有效
+    qa_manifest = ROOT / 'miniapps' / 'quickapp' / 'src' / 'manifest.json'
+    if qa_manifest.exists():
+        data = json.loads(qa_manifest.read_text(encoding='utf-8'))
+        icon_rel = str(data.get('icon', '')).lstrip('/')
+        if icon_rel and not (ROOT / 'miniapps' / 'quickapp' / 'src' / icon_rel).is_file():
+            errors.append(f'快应用 manifest.json 引用的图标不存在: miniapps/quickapp/src/{icon_rel}')
+
 
 def check_source_files(errors: list[str]) -> int:
     checked = 0

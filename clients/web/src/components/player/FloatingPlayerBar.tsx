@@ -86,7 +86,7 @@ export const FloatingPlayerBar: React.FC = () => {
         title={currentSong ? '展开正在播放页' : undefined}
       >
         <img className="player-bar-cover" src={cover} alt={currentSong?.title || 'Coda-Omni'} />
-        <div style={{ minWidth: 0 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
           <div
             style={{
               fontSize: 13.5,
@@ -102,15 +102,23 @@ export const FloatingPlayerBar: React.FC = () => {
             style={{
               fontSize: 12,
               color: 'var(--text-secondary)',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
+              minWidth: 0,
             }}
           >
-            <span>{currentSong ? formatArtists(currentSong.artists) : '拖入本地音频或安装插件'}</span>
+            <span
+              style={{
+                minWidth: 0,
+                flex: 1,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {currentSong ? formatArtists(currentSong.artists) : '拖入本地音频或安装插件'}
+            </span>
             {qualityBadge && (
               <span className="track-tag" style={{ fontSize: 10 }}>
                 {qualityBadge.split(' · ')[0]}
@@ -123,7 +131,7 @@ export const FloatingPlayerBar: React.FC = () => {
       {/* 中间核心控制区（液态玻璃按压弹性按钮） */}
       <div className="player-bar-controls">
         <button
-          className={`btn-icon ${queue.mode !== 'sequence' ? 'active' : ''}`}
+          className={`btn-icon mode-toggle-btn ${queue.mode !== 'sequence' ? 'active' : ''}`}
           title="切换播放模式"
           onClick={cyclePlayMode}
         >

@@ -22,6 +22,7 @@ const state = {
   playMode: 'sequence',
   lyricOffsetSec: 0,
   lyrics: [],
+  comments: [],
   activeLyricIndex: -1,
   sleepMinutesLeft: 0,
   favorites: [],
@@ -146,6 +147,7 @@ function getState() {
     playMode: state.playMode,
     lyricOffsetSec: state.lyricOffsetSec,
     lyrics: state.lyrics,
+    comments: state.comments,
     activeLyricIndex: state.activeLyricIndex,
     sleepMinutesLeft: state.sleepMinutesLeft,
     favorites: state.favorites,
@@ -165,10 +167,12 @@ function recordPlayStats(track) {
 
 function loadLyricsForTrack(track) {
   state.lyrics = [];
+  state.comments = [];
   state.activeLyricIndex = -1;
   api.fetchLyrics(track).then((res) => {
     const raw = (res && (res.lrc || res.lyric || res.raw)) || '';
-    state.lyrics = lyricsUtil.parseLrc(raw);
+    const trans = (res && res.translation) || '';
+    state.lyrics = lyricsUtil.parseLrc(raw, trans, true);
     state.activeLyricIndex = lyricsUtil.findActiveLyricIndex(
       state.lyrics,
       state.currentTime,
@@ -178,6 +182,38 @@ function loadLyricsForTrack(track) {
   }).catch(() => {
     state.lyrics = [];
     notify();
+  });
+
+  api.fetchComments(track).then((list) => {
+    state.comments = list || [];
+    notify();
+  }).catch(() => {
+    state.comments = [];
+  });
+}
+
+function pushSync() {
+  return api.pushSyncSnapshot(state.favorites).then(() => {
+    platform.showToast('已推送至跨端快照');
+    return true;
+  }).catch((err) => {
+    platform.showToast(err.message || '推送同步失败');
+    return false;
+  });
+}
+
+function pullSync() {
+  return api.pullSyncLikedSongs().then((pulled) => {
+    const exists = {};
+    state.favorites.forEach((f) => { exists[f.id] = true; });
+    const added = pulled.filter((t) => t.id && !exists[t.id]);
+    if (added.length) {
+      state.favorites = added.concat(state.favorites);
+      persistLibrary();
+      notify();
+    }
+    platform.showToast('已合并 ' + added.length + ' 首喜欢曲目');
+    return added.length;
   });
 }
 
@@ -351,5 +387,7 @@ module.exports = {
   adjustLyricOffset,
   setSleepTimer,
   isFavorite,
-  toggleFavorite
+  toggleFavorite,
+  pushSync,
+  pullSync
 };

@@ -22,7 +22,31 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => DwmGlassHelper.ApplyNativeBackdrop(this, darkMode: true);
         Loaded += async (_, _) => await _vm.InitializeAsync();
         Closed += (_, _) => _lyricsWindow?.Close();
+        PreviewKeyDown += OnWindowPreviewKeyDown;
     }
+
+    private async void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.MediaPlayPause:
+                _vm.TogglePlayPause();
+                e.Handled = true;
+                break;
+            case Key.MediaNextTrack:
+                await _vm.PlayNextAsync(true);
+                e.Handled = true;
+                break;
+            case Key.MediaPreviousTrack:
+                await _vm.PlayPreviousAsync();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private async void OnInstallLxClick(object sender, RoutedEventArgs e) => await _vm.InstallLxScriptAsync();
+    private async void OnPushSyncClick(object sender, RoutedEventArgs e) => await _vm.PushSyncAsync();
+    private async void OnPullSyncClick(object sender, RoutedEventArgs e) => await _vm.PullSyncAsync();
 
     private void OnNavClick(object sender, RoutedEventArgs e)
     {

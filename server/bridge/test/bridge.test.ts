@@ -1,4 +1,4 @@
-// 桥接服务与 .codaplugin 兼容性单元测试（仅使用纯内存 Mock 插件，绝不请求任何商业音乐接口）
+// 桥接服务与 .codaplugin / 洛雪脚本 / 跨端同步全链路集成测试（仅使用纯内存 Mock 插件，绝不请求任何商业音乐接口）
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,14 +8,26 @@ import path from 'node:path';
 import { createZipBuffer } from '../src/installer/zip.js';
 import { createBridgeServer } from '../src/server.js';
 
-test('.codaplugin ZIP 安装、沙盒运行、coda.crypto/storage 与聚合搜索全链路验证', async () => {
+function createTempBridge() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coda-omni-bridge-test-'));
-  const bridge = await createBridgeServer({ port: 0, host: '127.0.0.1', dataDir: tmpDir });
-  const { port } = await bridge.start();
-  const baseUrl = `http://127.0.0.1:${port}`;
+  return {
+    tmpDir,
+    async boot() {
+      const bridge = await createBridgeServer({ port: 0, host: '127.0.0.1', dataDir: tmpDir });
+      const { port } = await bridge.start();
+      return { bridge, baseUrl: `http://127.0.0.1:${port}` };
+    },
+    cleanup() {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('1. .codaplugin ZIP 安装、沙盒能力、推荐/搜索/音质降级/歌词/评论与卸载全链路验证', async () => {
+  const ctx = createTempBridge();
+  const { bridge, baseUrl } = await ctx.boot();
 
   try {
-    // 构造一个符合 .codaplugin 格式 1 的纯本地内存测试插件
     const mockManifest = {
       coda: 1,
       id: 'unit-test-mock',
@@ -28,7 +40,7 @@ test('.codaplugin ZIP 安装、沙盒运行、coda.crypto/storage 与聚合搜�
           id: 'mock-source',
           name: { 'zh-Hans': '模拟音乐源' },
           shortName: '模拟',
-          requires: ['search@1', 'playback.audio@1', 'lyrics@1'],
+          requires: ['recommend@1', 'search@1', 'playback.audio@1', 'lyrics@1', 'comments@1'],
         },
       ],
     };
@@ -40,6 +52,14 @@ test('.codaplugin ZIP 安装、沙盒运行、coda.crypto/storage 与聚合搜�
         coda.sources.register({
           id: 'mock-source',
           capabilities: {
+            'recommend@1': {
+              async getHome() {
+                return {
+                  songs: [{ id: 'rec-1', title: '今日推荐测试曲', artists: [{ name: '测试歌手' }], durationMs: 210000 }],
+                  playlists: [{ id: 'pl-1', title: '测试精选歌单', trackCount: 1 }]
+                };
+              }
+            },
             'search@1': {
               async searchSongs(keyword) {
                 return {
@@ -56,14 +76,24 @@ test('.codaplugin ZIP 安装、沙盒运行、coda.crypto/storage 与聚合搜�
               }
             },
             'playback.audio@1': {
-              qualities: ['lossless', 'exhigh'],
+              qualities: ['high', 'exhigh'],
               async getAudioSource(song, quality) {
-                return { url: 'https://example.invalid/' + song.id + '.flac', quality, bitrate: 920000 };
+                if (quality === 'lossless') throw new Error('无损暂不可用');
+                return { url: 'https://example.invalid/' + song.id + '-' + quality + '.mp3', quality, bitrate: 320000 };
               }
             },
             'lyrics@1': {
               async getLyrics() {
                 return { lrc: '[00:01.00]测试歌词第一行\\n[00:05.00]测试歌词第二行' };
+              }
+            },
+            'comments@1': {
+              async getSongComments() {
+                return {
+                  items: [{ id: 'c1', content: '旋律真好听', time: 1700000000000, likedCount: 42, user: { nickname: '听友甲' } }],
+                  total: 1,
+                  hasMore: false
+                };
               }
             }
           }
@@ -76,7 +106,7 @@ test('.codaplugin ZIP 安装、沙盒运行、coda.crypto/storage 与聚合搜�
       { name: 'index.js', data: mockIndexJs },
     ]);
 
-    // 1. 上传 .codaplugin 安装
+    // 安装插件
     const installRes = await fetch(`${baseUrl}/api/plugins/install-zip`, {
       method: 'POST',
       body: new Uint8Array(zipBuf),
@@ -86,7 +116,15 @@ test('.codaplugin ZIP 安装、沙盒运行、coda.crypto/storage 与聚合搜�
     assert.equal(installJson.plugin.id, 'unit-test-mock');
     assert.equal(installJson.plugin.active, true);
 
-    // 2. 聚合搜索验证
+    // 推荐聚合验证
+    const recRes = await fetch(`${baseUrl}/api/recommend`);
+    assert.equal(recRes.status, 200);
+    const recJson = (await recRes.json()) as { tracks: Array<{ id: string }>; playlists: Array<{ id: string }> };
+    assert.equal(recJson.tracks.length, 1);
+    assert.equal(recJson.tracks[0]!.id, 'rec-1');
+    assert.equal(recJson.playlists.length, 1);
+
+    // 聚合搜索验证
     const searchRes = await fetch(`${baseUrl}/api/aggregate/search`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -99,17 +137,19 @@ test('.codaplugin ZIP 安装、沙盒运行、coda.crypto/storage 与聚合搜�
     assert.equal(searchJson.results[0]!.items[0]!.title, '测试曲目 - 晴天');
     assert.equal(searchJson.results[0]!.items[0]!.data?.hash?.length, 64);
 
-    // 3. 音频解析与歌词解析验证
+    // 请求 lossless 自动平滑降级到 exhigh
     const song = searchJson.results[0]!.items[0]!;
     const playRes = await fetch(`${baseUrl}/api/playback/resolve`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ song: { ...song, sourceId: 'mock-source' }, quality: 'lossless' }),
     });
+    assert.equal(playRes.status, 200);
     const playJson = (await playRes.json()) as { audio: { url: string; quality: string } };
-    assert.equal(playJson.audio.url, 'https://example.invalid/track-101.flac');
-    assert.equal(playJson.audio.quality, 'lossless');
+    assert.equal(playJson.audio.quality, 'exhigh');
+    assert.ok(playJson.audio.url.endsWith('-exhigh.mp3'));
 
+    // 歌词与评论转发验证
     const lyrRes = await fetch(`${baseUrl}/api/lyrics/resolve`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -118,11 +158,143 @@ test('.codaplugin ZIP 安装、沙盒运行、coda.crypto/storage 与聚合搜�
     const lyrJson = (await lyrRes.json()) as { lyrics: { lrc: string } };
     assert.ok(lyrJson.lyrics.lrc.includes('测试歌词第一行'));
 
-    // 4. 卸载插件
+    const cmtRes = await fetch(`${baseUrl}/api/comments`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ song: { ...song, sourceId: 'mock-source' } }),
+    });
+    const cmtJson = (await cmtRes.json()) as { items: Array<{ content: string }> };
+    assert.equal(cmtJson.items[0]!.content, '旋律真好听');
+
+    // 模式切换为 match-only 后应从聚合搜索过滤
+    const modeRes = await fetch(`${baseUrl}/api/plugins/unit-test-mock/mode`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'match-only' }),
+    });
+    assert.equal(modeRes.status, 200);
+
+    const searchAfterMode = await fetch(`${baseUrl}/api/aggregate/search`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ keyword: '晴天', type: 'songs' }),
+    });
+    const searchAfterJson = (await searchAfterMode.json()) as { results: unknown[] };
+    assert.equal(searchAfterJson.results.length, 0);
+
+    // 卸载插件
     const delRes = await fetch(`${baseUrl}/api/plugins/unit-test-mock`, { method: 'DELETE' });
     assert.equal(delRes.status, 200);
   } finally {
     await bridge.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    ctx.cleanup();
+  }
+});
+
+test('2. 洛雪脚本 globalThis.lx 安装、md5 工具调用与跨源音源解析验证', async () => {
+  const ctx = createTempBridge();
+  const { bridge, baseUrl } = await ctx.boot();
+
+  try {
+    const lxCode = `
+      /*!
+       * @name 测试洛雪源
+       * @version 2.1.0
+       * @author CodaOmniTest
+       */
+      const { EVENT_NAMES, on, send, utils } = globalThis.lx;
+      on(EVENT_NAMES.request, async ({ source, action, info }) => {
+        if (action === 'musicUrl') {
+          const sig = utils.crypto.md5(source + ':' + info.musicInfo.id);
+          return 'https://lx.example.invalid/' + sig + '.flac';
+        }
+      });
+      send(EVENT_NAMES.inited, {
+        sources: { wy: { name: '模拟源', type: 'music', actions: ['musicUrl'], qualitys: ['320k', 'flac'] } }
+      });
+    `;
+
+    const installRes = await fetch(`${baseUrl}/api/lx-sources`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: lxCode, filename: 'test-lx.js' }),
+    });
+    assert.equal(installRes.status, 200);
+    const installData = (await installRes.json()) as { source: { id: string; supportedPlatforms: string[] } };
+    assert.deepEqual(installData.source.supportedPlatforms, ['wy']);
+
+    const resolveRes = await fetch(`${baseUrl}/api/playback/resolve`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        song: { id: '888', sourceId: 'netease', title: 'LX 测试曲', artists: 'Tester' },
+        quality: 'lossless',
+      }),
+    });
+    assert.equal(resolveRes.status, 200);
+    const resolveData = (await resolveRes.json()) as { audio: { url: string; resolvedBy: string } };
+    assert.equal(resolveData.audio.resolvedBy, '测试洛雪源');
+    assert.ok(resolveData.audio.url.startsWith('https://lx.example.invalid/'));
+  } finally {
+    await bridge.close();
+    ctx.cleanup();
+  }
+});
+
+test('3. SSRF 安全拦截与跨端同步快照 /api/sync 读写验证', async () => {
+  const ctx = createTempBridge();
+  const { bridge, baseUrl } = await ctx.boot();
+
+  try {
+    // 验证内网与云元数据地址必须被代理拦截
+    for (const forbidden of [
+      'http://127.0.0.1:4318/api/health',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://192.168.1.1/secret',
+      'file:///etc/passwd',
+    ]) {
+      const res = await fetch(`${baseUrl}/api/proxy/audio?url=${encodeURIComponent(forbidden)}`);
+      assert.equal(res.status, 400);
+    }
+
+    // 验证同步快照上传与拉取
+    const emptySync = await fetch(`${baseUrl}/api/sync`);
+    assert.equal(((await emptySync.json()) as { snapshot: unknown }).snapshot, null);
+
+    const snapshot = {
+      version: 1,
+      updatedAt: Date.now(),
+      deviceId: 'test-device',
+      likedSongs: [{ id: 's1', sourceId: 'local', title: '测试歌', artists: '测试者' }],
+      playlists: [],
+      history: [],
+      preferences: {
+        preferredQuality: 'lossless',
+        alwaysHighestQuality: false,
+        preferSpatialAudio: false,
+        autoMixEnabled: true,
+        crossfadeSeconds: 4,
+        lyricsShowTranslation: true,
+        lyricsShowRomanization: true,
+        lyricsFilterMetadata: true,
+        lyricsFontScale: 1,
+        themeMode: 'dark',
+        volume: 0.85,
+      },
+      pluginSources: [],
+    };
+    const putRes = await fetch(`${baseUrl}/api/sync`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ snapshot }),
+    });
+    assert.equal(putRes.status, 200);
+
+    const getRes = await fetch(`${baseUrl}/api/sync`);
+    const loaded = (await getRes.json()) as { snapshot: typeof snapshot };
+    assert.equal(loaded.snapshot.likedSongs[0]!.title, '测试歌');
+  } finally {
+    await bridge.close();
+    ctx.cleanup();
   }
 });

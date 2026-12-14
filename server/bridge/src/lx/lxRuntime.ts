@@ -273,6 +273,7 @@ export class LxCustomSourceManager {
       if (!item.meta.enabled || !item.requestHandler) continue;
       if (item.supportedPlatforms.length > 0 && !item.supportedPlatforms.includes(lxSource)) continue;
       try {
+        let timeoutId: ReturnType<typeof setTimeout> | undefined;
         const url = await Promise.race([
           item.requestHandler({
             source: lxSource,
@@ -289,8 +290,13 @@ export class LxCustomSourceManager {
               },
             },
           }),
-          new Promise<string>((_, rej) => setTimeout(() => rej(new Error('自定义音源请求超时')), 12_000)),
-        ]);
+          new Promise<string>((_, rej) => {
+            timeoutId = setTimeout(() => rej(new Error('自定义音源请求超时')), 12_000);
+            timeoutId.unref?.();
+          }),
+        ]).finally(() => {
+          if (timeoutId !== undefined) clearTimeout(timeoutId);
+        });
         if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
           return { url, quality, resolvedBy: item.meta.name };
         }

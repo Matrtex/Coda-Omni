@@ -1,4 +1,4 @@
-// Wear OS 安卓手表纯原生客户端 Gradle 构建配置（Compose for Wear OS）。
+// Wear OS 安卓手表纯原生客户端 Gradle 构建配置（Compose for Wear OS + Media3 ExoPlayer 真播放）。
 
 plugins {
     id("com.android.application")
@@ -33,4 +33,5 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.wear.compose:compose-material:1.4.0")
     implementation("androidx.wear.compose:compose-foundation:1.4.0")
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
 }

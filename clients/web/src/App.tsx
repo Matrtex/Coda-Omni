@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { AppProvider, useApp } from './state/AppContext';
-import { MobileTabBar, Sidebar } from './components/layout/NavigationShell';
+import { MobileTabBar, MobileTopBar, Sidebar } from './components/layout/NavigationShell';
 import { FloatingPlayerBar } from './components/player/FloatingPlayerBar';
 import { NowPlayingOverlay } from './components/player/NowPlayingOverlay';
 import { HomePage } from './pages/HomePage';
@@ -99,7 +99,10 @@ const AppShell: React.FC = () => {
 
       <Sidebar />
 
-      <main className="main-viewport">{renderPage()}</main>
+      <main className="main-viewport">
+        <MobileTopBar />
+        {renderPage()}
+      </main>
 
       <FloatingPlayerBar />
       <MobileTabBar />

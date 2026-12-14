@@ -31,6 +31,14 @@
     >最近播放 ({{playerState.history.length}})</view>
   </view>
 
+  <view class="sync-row glass-card">
+    <view class="sync-label">开放跨端同步</view>
+    <view class="sync-ops">
+      <view class="glass-pill" bindtap="onPushSync">推送喜欢</view>
+      <view class="glass-pill glass-pill-active" bindtap="onPullSync">拉取合并</view>
+    </view>
+  </view>
+
   <view wx:if="{{displayTracks.length > 0}}">
     <view
       class="track-item"

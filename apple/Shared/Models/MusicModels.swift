@@ -1,4 +1,4 @@
-// Apple 全端共享音乐领域模型、插件摘要、听歌报告与统一音质格式化（干净室实现）。
+// Apple 全端共享音乐领域模型、评论模型、跨端同步快照、听歌报告与统一音质格式化（干净室实现）。
 
 import Foundation
 
@@ -41,6 +41,20 @@ public struct SongModel: Identifiable, Codable, Equatable, Hashable {
     }
 }
 
+public struct CommentItemModel: Identifiable, Equatable {
+    public let id: String
+    public let nickname: String
+    public let content: String
+    public let likedCount: Int
+
+    public init(id: String, nickname: String, content: String, likedCount: Int = 0) {
+        self.id = id
+        self.nickname = nickname
+        self.content = content
+        self.likedCount = likedCount
+    }
+}
+
 public struct PluginSummaryModel: Identifiable, Codable, Equatable {
     public let id: String
     public let name: String
@@ -54,22 +68,6 @@ public struct PluginSummaryModel: Identifiable, Codable, Equatable {
         self.version = version
         self.mode = mode
         self.active = active
-    }
-}
-
-public struct LyricLineModel: Identifiable, Equatable {
-    public let id: String
-    public let startMs: Int
-    public let endMs: Int
-    public let text: String
-    public let translation: String?
-
-    public init(id: String, startMs: Int, endMs: Int, text: String, translation: String? = nil) {
-        self.id = id
-        self.startMs = startMs
-        self.endMs = endMs
-        self.text = text
-        self.translation = translation
     }
 }
 

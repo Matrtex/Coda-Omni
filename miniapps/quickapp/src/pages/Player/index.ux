@@ -55,6 +55,7 @@
         <text class="ctrl-btn" onclick="onPrev">上一首</text>
         <text class="ctrl-main" onclick="onTogglePlay">{{playerState.isPlaying ? '暂停' : '播放'}}</text>
         <text class="ctrl-btn" onclick="onNext">下一首</text>
+        <text class="ctrl-minor" onclick="onCycleSleep">{{playerState.sleepMinutesLeft > 0 ? (playerState.sleepMinutesLeft + 'm') : '定时'}}</text>
       </div>
     </div>
 
@@ -72,6 +73,7 @@ import router from '@system.router'
 import player from '../../common/player'
 
 const MODE_MAP = { sequence: '循环', single: '单曲', shuffle: '随机' }
+const SLEEP_PRESETS = [0, 15, 30, 60]
 
 export default {
   private: {
@@ -112,6 +114,11 @@ export default {
 
   onOffset(delta) {
     player.adjustOffset(delta)
+  },
+
+  onCycleSleep() {
+    const idx = SLEEP_PRESETS.indexOf(this.playerState.sleepMinutesLeft || 0)
+    player.setSleepTimer(SLEEP_PRESETS[(idx + 1) % SLEEP_PRESETS.length])
   },
 
   onSeek(e) {

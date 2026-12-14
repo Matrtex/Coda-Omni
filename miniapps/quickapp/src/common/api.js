@@ -171,8 +171,48 @@ export function fetchLyrics(track) {
       allowCommunityFallback: true
     }
   }).then((res) => ({
-    lrc: (res && res.lyrics && res.lyrics.lrc) || ''
+    lrc: (res && res.lyrics && (res.lyrics.lrc || (res.lyrics.main && res.lyrics.main.text))) || '',
+    translation: (res && res.lyrics && res.lyrics.translation) || ''
   }))
+}
+
+export function pushSyncSnapshot(likedSongs) {
+  const snapshot = {
+    version: 1,
+    updatedAt: Date.now(),
+    deviceId: 'quickapp-native',
+    likedSongs: (likedSongs || []).map((t) => ({
+      id: t.id,
+      sourceId: t.sourceId || 'local',
+      title: t.title,
+      artists: t.artist || '未知歌手',
+      durationMs: t.durationMs || 0
+    })),
+    playlists: [],
+    history: [],
+    preferences: {
+      preferredQuality: 'lossless',
+      alwaysHighestQuality: false,
+      preferSpatialAudio: false,
+      autoMixEnabled: true,
+      crossfadeSeconds: 4,
+      lyricsShowTranslation: true,
+      lyricsShowRomanization: true,
+      lyricsFilterMetadata: true,
+      lyricsFontScale: 1,
+      themeMode: 'dark',
+      volume: 0.85
+    },
+    pluginSources: []
+  }
+  return requestJson('/api/sync', { method: 'PUT', body: { snapshot } })
+}
+
+export function pullSyncLikedSongs() {
+  return requestJson('/api/sync').then((res) => {
+    const arr = (res && res.snapshot && res.snapshot.likedSongs) || []
+    return arr.map((t) => normalizeTrack(t, t.sourceId, '跨端同步'))
+  }).catch(() => [])
 }
 
 export function formatQuality(q) {

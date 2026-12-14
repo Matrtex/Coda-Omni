@@ -1,8 +1,9 @@
-"""Linux 原生端领域模型、音质格式化、LRC 歌词解析与多周期听歌报告引擎。"""
+"""Linux 原生端领域模型、音质格式化、LRC/YRC/TTML 歌词解析、评论与多周期听歌报告引擎。"""
 
 from __future__ import annotations
 
 import bisect
+import html
 import re
 import time
 from dataclasses import dataclass, field
@@ -20,7 +21,12 @@ QUALITY_NAMES: dict[str, str] = {
 }
 
 LRC_TIME_RE = re.compile(r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]')
-META_LINE_RE = re.compile(r'^\s*(作词|作曲|编曲|制作人|混音|母带|出品|版权|Lyrics|Composed)\s*[:：]', re.I)
+YRC_LINE_RE = re.compile(r'^\[(\d+),(\d+)\](.*)$')
+YRC_WORD_RE = re.compile(r'\((\d+),(\d+),\d+\)([^(]*)')
+TTML_P_RE = re.compile(r'<p\b([^>]*)>([\s\S]*?)</p>', re.I)
+TTML_SPAN_RE = re.compile(r'<span\b([^>]*)>([\s\S]*?)</span>', re.I)
+HTML_TAG_RE = re.compile(r'<[^>]+>')
+META_LINE_RE = re.compile(r'^\s*(作词|作曲|编曲|词|曲|制作人|混音|母带|出品|版权|Lyrics|Composed|Arranged)\s*[:：]', re.I)
 
 
 @dataclass
@@ -41,11 +47,29 @@ class Song:
 
 
 @dataclass
+class LyricWord:
+    text: str
+    start_ms: int
+    end_ms: int
+
+
+@dataclass
 class LyricLine:
     start_ms: int
     end_ms: int
     text: str
+    words: list[LyricWord] = field(default_factory=list)
     translation: str | None = None
+    romanization: str | None = None
+    is_secondary_agent: bool = False
+
+
+@dataclass
+class CommentItem:
+    id: str
+    nickname: str
+    content: str
+    liked_count: int = 0
 
 
 @dataclass
@@ -86,6 +110,107 @@ def format_quality_label(quality: str, bitrate: float | None = None) -> str:
     return name
 
 
+def _parse_timestamp_ms(raw: str) -> int:
+    s = raw.strip()
+    if s.endswith('ms'):
+        return int(float(s[:-2] or 0))
+    if s.endswith('s'):
+        return int(round(float(s[:-1] or 0) * 1000))
+    parts = s.split(':')
+    if len(parts) == 3:
+        return int(round((float(parts[0]) * 3600 + float(parts[1]) * 60 + float(parts[2])) * 1000))
+    if len(parts) == 2:
+        return int(round((float(parts[0]) * 60 + float(parts[1])) * 1000))
+    return int(round(float(s or 0) * 1000))
+
+
+def _get_attr(attrs: str, name: str) -> str | None:
+    m = re.search(rf'(?:^|\s){re.escape(name)}\s*=\s*"([^"]*)"', attrs, re.I)
+    return html.unescape(m.group(1)) if m else None
+
+
+def parse_yrc(yrc_text: str) -> list[LyricLine]:
+    lines: list[LyricLine] = []
+    for raw in yrc_text.splitlines():
+        trimmed = raw.strip()
+        if not trimmed or trimmed.startswith('{'):
+            continue
+        lm = YRC_LINE_RE.match(trimmed)
+        if not lm:
+            continue
+        start_ms = int(lm.group(1))
+        dur_ms = int(lm.group(2))
+        body = lm.group(3)
+        words: list[LyricWord] = []
+        for wm in YRC_WORD_RE.finditer(body):
+            ws = int(wm.group(1))
+            wd = int(wm.group(2))
+            wt = wm.group(3)
+            if wt:
+                words.append(LyricWord(text=wt, start_ms=ws, end_ms=ws + max(wd, 1)))
+        text = ''.join(w.text for w in words).strip()
+        if text:
+            lines.append(LyricLine(start_ms=start_ms, end_ms=start_ms + max(dur_ms, 1), text=text, words=words))
+    lines.sort(key=lambda item: item.start_ms)
+    return lines
+
+
+def parse_ttml(xml_text: str) -> list[LyricLine]:
+    lines: list[LyricLine] = []
+    for pm in TTML_P_RE.finditer(xml_text):
+        p_attrs, p_inner = pm.group(1), pm.group(2)
+        begin_raw = _get_attr(p_attrs, 'begin')
+        if not begin_raw:
+            continue
+        start_ms = _parse_timestamp_ms(begin_raw)
+        end_raw = _get_attr(p_attrs, 'end')
+        end_ms = _parse_timestamp_ms(end_raw) if end_raw else start_ms + 4000
+        is_secondary = 'v2' in (_get_attr(p_attrs, 'ttm:agent') or '')
+
+        words: list[LyricWord] = []
+        translation: str | None = None
+        romanization: str | None = None
+
+        for sm in TTML_SPAN_RE.finditer(p_inner):
+            s_attrs = sm.group(1)
+            content = html.unescape(HTML_TAG_RE.sub('', sm.group(2)))
+            role = _get_attr(s_attrs, 'ttm:role')
+            if role == 'x-translation':
+                clean = content.strip()
+                if clean:
+                    translation = f'{translation} {clean}' if translation else clean
+                continue
+            if role == 'x-roman':
+                clean = content.strip()
+                if clean:
+                    romanization = f'{romanization} {clean}' if romanization else clean
+                continue
+            if role == 'x-bg':
+                continue
+            wb = _get_attr(s_attrs, 'begin')
+            if wb and content:
+                ws = _parse_timestamp_ms(wb)
+                we_raw = _get_attr(s_attrs, 'end')
+                we = _parse_timestamp_ms(we_raw) if we_raw else ws + 200
+                words.append(LyricWord(text=content, start_ms=ws, end_ms=max(we, ws + 1)))
+
+        plain = ''.join(w.text for w in words).strip() if words else html.unescape(HTML_TAG_RE.sub('', p_inner)).strip()
+        if plain:
+            lines.append(
+                LyricLine(
+                    start_ms=start_ms,
+                    end_ms=max(end_ms, start_ms + 100),
+                    text=plain,
+                    words=words,
+                    translation=translation,
+                    romanization=romanization,
+                    is_secondary_agent=is_secondary,
+                )
+            )
+    lines.sort(key=lambda item: item.start_ms)
+    return lines
+
+
 def _parse_lrc_raw(raw: str) -> list[LyricLine]:
     result: list[LyricLine] = []
     if not raw:
@@ -101,34 +226,41 @@ def _parse_lrc_raw(raw: str) -> list[LyricLine]:
             minute = int(m.group(1))
             sec = int(m.group(2))
             frac = m.group(3) or '0'
-            if len(frac) == 1:
-                frac_ms = int(frac) * 100
-            elif len(frac) == 2:
-                frac_ms = int(frac) * 10
-            else:
-                frac_ms = int(frac[:3])
+            frac_ms = int(frac) * 100 if len(frac) == 1 else (int(frac) * 10 if len(frac) == 2 else int(frac[:3]))
             start_ms = minute * 60_000 + sec * 1000 + frac_ms
             result.append(LyricLine(start_ms=start_ms, end_ms=start_ms + 4000, text=text))
 
     result.sort(key=lambda item: item.start_ms)
     for idx, item in enumerate(result):
-        if idx + 1 < len(result):
-            item.end_ms = max(item.start_ms + 200, result[idx + 1].start_ms)
-        else:
-            item.end_ms = item.start_ms + 5000
+        item.end_ms = max(item.start_ms + 200, result[idx + 1].start_ms) if idx + 1 < len(result) else item.start_ms + 5000
     return result
 
 
-def parse_lrc(raw_lrc: str, translation_lrc: str | None = None, filter_metadata: bool = True) -> list[LyricLine]:
-    lines = _parse_lrc_raw(raw_lrc)
-    if translation_lrc:
-        trans = _parse_lrc_raw(translation_lrc)
+def parse_lrc(
+    raw_lrc: str,
+    translation_lrc: str | None = None,
+    filter_metadata: bool = True,
+    romanization_lrc: str | None = None,
+) -> list[LyricLine]:
+    trimmed = (raw_lrc or '').strip()
+    lines: list[LyricLine] = []
+    if '<tt' in trimmed or '<p ' in trimmed:
+        lines = parse_ttml(trimmed)
+    elif '](' in trimmed and ',' in trimmed:
+        lines = parse_yrc(trimmed)
+    if not lines:
+        lines = _parse_lrc_raw(trimmed)
+
+    for aux_raw, attr in ((translation_lrc, 'translation'), (romanization_lrc, 'romanization')):
+        if not aux_raw:
+            continue
+        aux = _parse_lrc_raw(aux_raw)
         for line in lines:
-            candidates = [t for t in trans if abs(t.start_ms - line.start_ms) <= 350]
+            candidates = [t for t in aux if abs(t.start_ms - line.start_ms) <= 350]
             if candidates:
                 best = min(candidates, key=lambda t: abs(t.start_ms - line.start_ms))
                 if best.text and best.text != '//':
-                    line.translation = best.text
+                    setattr(line, attr, best.text)
 
     if filter_metadata and len(lines) > 3:
         start = 0

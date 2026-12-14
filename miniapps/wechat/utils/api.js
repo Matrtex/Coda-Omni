@@ -175,11 +175,99 @@ function fetchLyrics(track) {
     }
   }).then((res) => {
     const lyr = (res && res.lyrics) || {};
+    const mainObj = lyr.main;
+    const mainText = mainObj && typeof mainObj === 'object' ? mainObj.text : '';
     return {
-      lrc: lyr.lrc || '',
+      lrc: mainText || lyr.lrc || '',
       translation: lyr.translation || ''
     };
   });
+}
+
+function fetchComments(track) {
+  return platform.requestJson({
+    url: buildUrl('/api/comments'),
+    method: 'POST',
+    data: {
+      song: {
+        id: track.id,
+        sourceId: track.sourceId || track.pluginId || 'plugin',
+        title: track.title || '',
+        artists: track.artist || '',
+        durationMs: track.durationMs || 0
+      },
+      limit: 20,
+      offset: 0
+    }
+  }).then((res) => {
+    const items = (res && res.items) || [];
+    return items.map((c) => ({
+      id: String(c.id || ''),
+      nickname: (c.user && c.user.nickname) || '听友',
+      content: c.content || '',
+      likedCount: Number(c.likedCount) || 0
+    }));
+  }).catch(() => []);
+}
+
+function setPluginMode(pluginId, mode) {
+  return platform.requestJson({
+    url: buildUrl('/api/plugins/' + encodeURIComponent(pluginId) + '/mode'),
+    method: 'PATCH',
+    data: { mode }
+  });
+}
+
+function installLxScript(code, filename) {
+  return platform.requestJson({
+    url: buildUrl('/api/lx-sources'),
+    method: 'POST',
+    data: { code, filename: filename || 'custom-lx.js' }
+  });
+}
+
+function pushSyncSnapshot(likedSongs) {
+  const snapshot = {
+    version: 1,
+    updatedAt: Date.now(),
+    deviceId: 'miniapp-native',
+    likedSongs: (likedSongs || []).map((t) => ({
+      id: t.id,
+      sourceId: t.sourceId || t.pluginId || 'local',
+      title: t.title,
+      artists: t.artist || '未知歌手',
+      durationMs: t.durationMs || 0
+    })),
+    playlists: [],
+    history: [],
+    preferences: {
+      preferredQuality: 'lossless',
+      alwaysHighestQuality: false,
+      preferSpatialAudio: false,
+      autoMixEnabled: true,
+      crossfadeSeconds: 4,
+      lyricsShowTranslation: true,
+      lyricsShowRomanization: true,
+      lyricsFilterMetadata: true,
+      lyricsFontScale: 1,
+      themeMode: 'dark',
+      volume: 0.85
+    },
+    pluginSources: []
+  };
+  return platform.requestJson({
+    url: buildUrl('/api/sync'),
+    method: 'PUT',
+    data: { snapshot }
+  });
+}
+
+function pullSyncLikedSongs() {
+  return platform.requestJson({ url: buildUrl('/api/sync') }).then((res) => {
+    const snap = res && res.snapshot;
+    const arr = (snap && snap.likedSongs) || [];
+    return arr.map((t) => normalizeTrack(t, t.sourceId, '跨端同步'));
+  }).catch(() => []);
 }
 
 function formatQualityBadge(quality) {
@@ -200,9 +288,14 @@ module.exports = {
   setBridgeUrl,
   checkHealth,
   listPlugins,
+  setPluginMode,
+  installLxScript,
   fetchHomeRecommend,
   searchTracks,
   resolveTrackUrl,
   fetchLyrics,
+  fetchComments,
+  pushSyncSnapshot,
+  pullSyncLikedSongs,
   formatQualityBadge
 };

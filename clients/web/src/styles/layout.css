@@ -155,7 +155,6 @@
   font-size: 13.5px;
   font-weight: 500;
   color: var(--text-secondary);
-  transition: color 0.1s ease;
   text-align: left;
 }
 
@@ -185,7 +184,7 @@
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: var(--space-page) var(--space-page) calc(var(--player-bar-height) + 42px);
+  padding: var(--space-page) var(--space-page) calc(var(--player-bar-height) + 64px);
   position: relative;
 }
 
@@ -236,7 +235,8 @@
   letter-spacing: -0.015em;
 }
 
-.mobile-tabbar {
+.mobile-tabbar,
+.mobile-topbar {
   display: none;
 }
 
@@ -281,7 +281,16 @@
   }
 
   .main-viewport {
-    padding: 20px 20px 156px;
+    padding: 14px 16px 176px;
+  }
+
+  .mobile-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 4px 14px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .mobile-tabbar {

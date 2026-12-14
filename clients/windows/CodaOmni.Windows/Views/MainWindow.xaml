@@ -136,13 +136,29 @@
                             </StackPanel>
                         </Border>
 
-                        <ListBox ItemsSource="{Binding LyricLines}" Background="#12FFFFFF" BorderBrush="#1EFFFFFF" Foreground="#FFFFFF" Height="360"
+                        <ListBox ItemsSource="{Binding LyricLines}" Background="#12FFFFFF" BorderBrush="#1EFFFFFF" Foreground="#FFFFFF" Height="240"
                                  MouseDoubleClick="OnLyricLineDoubleClick">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <StackPanel Margin="6,6">
                                         <TextBlock Text="{Binding Text}" FontSize="15" Foreground="#E6FFFFFF" />
                                         <TextBlock Text="{Binding Translation}" FontSize="12" Foreground="#88FFFFFF" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <TextBlock Text="歌曲评论" FontSize="17" FontWeight="SemiBold" Margin="0,18,0,8" />
+                        <ListBox ItemsSource="{Binding Comments}" Background="#12FFFFFF" BorderBrush="#1EFFFFFF" Foreground="#FFFFFF" Height="160">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="6,6">
+                                        <TextBlock FontSize="12" Foreground="#A0FFFFFF">
+                                            <Run Text="{Binding Nickname}" FontWeight="SemiBold" />
+                                            <Run Text=" · ♥ " />
+                                            <Run Text="{Binding LikedCount}" />
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding Content}" FontSize="13.5" Foreground="#FFFFFF" TextWrapping="Wrap" Margin="0,2,0,0" />
                                     </StackPanel>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
@@ -196,13 +212,13 @@
                         </ListBox>
                     </StackPanel>
 
-                    <!-- 6. 插件中心与 Bridge 网关页 -->
+                    <!-- 6. 插件中心、跨端同步与 Bridge 网关页 -->
                     <StackPanel Visibility="{Binding PluginsVisibility}">
-                        <TextBlock Text="插件中心 (.codaplugin) 与网关配置" FontSize="24" FontWeight="Bold" Margin="0,0,0,16" />
-                        <Border CornerRadius="16" Background="#16FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" Padding="18" Margin="0,0,0,18">
+                        <TextBlock Text="插件中心 (.codaplugin)、同步与网关" FontSize="24" FontWeight="Bold" Margin="0,0,0,16" />
+                        <Border CornerRadius="16" Background="#16FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" Padding="18" Margin="0,0,0,14">
                             <StackPanel>
                                 <TextBlock Text="自托管 Coda-Omni Bridge 地址" FontSize="13" Foreground="#B0FFFFFF" Margin="0,0,0,8" />
-                                <Grid>
+                                <Grid Margin="0,0,0,12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -215,6 +231,24 @@
                                     <Button Grid.Column="2" Content="安装 .codaplugin" Click="OnInstallPluginClick" Margin="8,0,0,0" Padding="16,0" Height="38"
                                             Background="#24FFFFFF" Foreground="#FFFFFF" BorderThickness="0" />
                                 </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Text="{Binding LxScriptInput, UpdateSourceTrigger=PropertyChanged}" Height="36" Padding="12,8"
+                                             Background="#1AFFFFFF" Foreground="#FFFFFF" BorderBrush="#2EFFFFFF" VerticalContentAlignment="Center" />
+                                    <Button Grid.Column="1" Content="导入洛雪脚本 (globalThis.lx)" Click="OnInstallLxClick" Margin="8,0,0,0" Padding="14,0" Height="36"
+                                            Background="#24FFFFFF" Foreground="#FFFFFF" BorderThickness="0" />
+                                </Grid>
+
+                                <WrapPanel>
+                                    <Button Content="推送我喜欢到跨端快照" Click="OnPushSyncClick" Padding="14,8" Margin="0,0,10,0"
+                                            Background="#26FC3C44" Foreground="#FFFFFF" BorderThickness="0" />
+                                    <Button Content="拉取合并跨端快照" Click="OnPullSyncClick" Padding="14,8"
+                                            Background="#22FFFFFF" Foreground="#FFFFFF" BorderThickness="0" />
+                                </WrapPanel>
                                 <TextBlock Text="纯净宿主合规声明：本客户端不内置或分发任何商业平台插件，遵循 PolyForm Noncommercial License 1.0.0。"
                                            FontSize="12" Foreground="#88FFFFFF" Margin="0,10,0,0" TextWrapping="Wrap" />
                             </StackPanel>
