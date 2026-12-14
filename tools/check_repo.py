@@ -1,0 +1,159 @@
+"""Coda-Omni 仓库自动化静态门禁脚本：校验目录边界、编码换行、单文件行数、中文文件头与版本一致性。"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# 允许存在的顶层业务目录与标准配置文件白名单
+ALLOWED_TOP_DIRS = {
+    '.git',
+    '.github',
+    '.vscode',
+    'node_modules',
+    '.coda-omni-data',
+    'core',
+    'server',
+    'apple',
+    'clients',
+    'miniapps',
+    'tools',
+    'docs',
+}
+
+ALLOWED_TOP_FILES = {
+    '.editorconfig',
+    '.gitattributes',
+    '.gitignore',
+    '.prettierignore',
+    '.prettierrc.json',
+    'AGENTS.md',
+    'CODE_OF_CONDUCT.md',
+    'CONTRIBUTING.md',
+    'LICENSE',
+    'PRIVACY.md',
+    'README.md',
+    'SECURITY.md',
+    'THIRD_PARTY_LICENSES.md',
+    'TODO.md',
+    'package.json',
+    'package-lock.json',
+    'tsconfig.base.json',
+}
+
+SOURCE_EXTS = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.css', '.py', '.kt', '.swift', '.cs', '.ets', '.ux'}
+TEXT_EXTS = SOURCE_EXTS | {'.json', '.yml', '.yaml', '.html', '.md', '.webmanifest', '.svg'}
+IGNORED_DIR_NAMES = {'node_modules', 'dist', 'build', '.git', '.coda-omni-data', '__pycache__', '.vite'}
+
+MAX_SOURCE_LINES = 600
+
+
+def should_skip(path: Path) -> bool:
+    return any(part in IGNORED_DIR_NAMES for part in path.parts)
+
+
+def check_top_level_layout(errors: list[str]) -> None:
+    for item in ROOT.iterdir():
+        name = item.name
+        if item.is_dir():
+            if name not in ALLOWED_TOP_DIRS:
+                errors.append(f'根目录存在未授权顶层目录（违反分类铁律）: {name}/')
+        else:
+            if name not in ALLOWED_TOP_FILES:
+                errors.append(f'根目录存在未授权平铺文件: {name}')
+
+
+def check_workspace_versions(errors: list[str]) -> None:
+    pkg_paths = [
+        ROOT / 'package.json',
+        ROOT / 'core' / 'package.json',
+        ROOT / 'server' / 'bridge' / 'package.json',
+        ROOT / 'clients' / 'web' / 'package.json',
+    ]
+    versions: dict[str, str] = {}
+    for p in pkg_paths:
+        if not p.exists():
+            errors.append(f'缺少必要配置文件: {p.relative_to(ROOT)}')
+            continue
+        data = json.loads(p.read_text(encoding='utf-8'))
+        versions[str(p.relative_to(ROOT))] = str(data.get('version', ''))
+
+    unique = set(versions.values())
+    if len(unique) > 1:
+        errors.append(f'工作区版本号不一致: {versions}')
+
+
+def check_source_files(errors: list[str]) -> int:
+    checked = 0
+    for path in ROOT.rglob('*'):
+        if not path.is_file() or should_skip(path):
+            continue
+        ext = path.suffix.lower()
+        if ext not in TEXT_EXTS:
+            continue
+
+        rel = path.relative_to(ROOT).as_posix()
+        raw = path.read_bytes()
+
+        # 1. 严禁 UTF-8 BOM
+        if raw.startswith(b'\xef\xbb\xbf'):
+            errors.append(f'文件包含 UTF-8 BOM（应为无 BOM UTF-8）: {rel}')
+
+        # 2. 强制 LF 换行
+        if b'\r\n' in raw:
+            errors.append(f'文件包含 CRLF 换行符（必须统一 LF）: {rel}')
+
+        try:
+            text = raw.decode('utf-8')
+        except UnicodeDecodeError as exc:
+            errors.append(f'文件非有效 UTF-8 编码: {rel} ({exc})')
+            continue
+
+        if text and not text.endswith('\n'):
+            errors.append(f'文件末尾缺少单换行符: {rel}')
+
+        lines = text.splitlines()
+        if ext in SOURCE_EXTS:
+            checked += 1
+            # 3. 业务源码体积红线 <= 600 行
+            if len(lines) > MAX_SOURCE_LINES:
+                errors.append(f'文件超过 {MAX_SOURCE_LINES} 行红线（当前 {len(lines)} 行）: {rel}')
+
+            # 4. 检查首行是否存在中文模块职责说明注释
+            if lines:
+                first = lines[0].strip()
+                has_comment = first.startswith('//') or first.startswith('/*') or first.startswith('"""')
+                has_cjk = any('\u4e00' <= ch <= '\u9fff' for ch in first)
+                if not (has_comment and has_cjk):
+                    errors.append(f'首行缺少简体中文模块职责说明注释: {rel}')
+
+            # 5. 检查行尾多余空格
+            for idx, line in enumerate(lines, start=1):
+                if line.endswith(' ') or line.endswith('\t'):
+                    errors.append(f'存在行尾多余空格: {rel}:{idx}')
+                    break
+
+    return checked
+
+
+def main() -> int:
+    errors: list[str] = []
+    check_top_level_layout(errors)
+    check_workspace_versions(errors)
+    checked_count = check_source_files(errors)
+
+    if errors:
+        print(f'[FAIL] Coda-Omni 仓库门禁检查未通过（共 {len(errors)} 项问题）：')
+        for err in errors:
+            print(f'  - {err}')
+        return 1
+
+    print(f'[OK] Coda-Omni 仓库门禁检查全部通过（已校验 {checked_count} 个业务源码文件）。')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

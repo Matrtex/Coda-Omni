@@ -1,0 +1,385 @@
+// .codaplugin 插件生命周期管理、安装校验、插件源订阅与能力统一调用器。
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { URL } from 'node:url';
+import { SourceError, validatePluginManifest } from '@coda-omni/core';
+import type {
+  InstalledPluginRecord,
+  PluginEnableMode,
+  PluginLogEntry,
+  PluginRepoFeed,
+} from '@coda-omni/core';
+import { extractZipBuffer } from '../installer/zip.js';
+import { activatePluginInSandbox, type RegisteredSourceRuntime } from './sandboxBuilder.js';
+
+interface PluginMetadataFile {
+  plugins: Array<{
+    id: string;
+    mode: PluginEnableMode;
+    installedAt: number;
+    sha256: string;
+    directory: string;
+    isDevFolder?: boolean;
+  }>;
+  repos: string[];
+}
+
+const DEFAULT_CALL_TIMEOUT_MS = 20_000;
+
+export class PluginHostManager {
+  private readonly dataDir: string;
+  private readonly pluginsDir: string;
+  private readonly storageDir: string;
+  private readonly secretsDir: string;
+  private readonly cookiesDir: string;
+  private readonly metaPath: string;
+
+  private meta: PluginMetadataFile = { plugins: [], repos: [] };
+  private records = new Map<string, InstalledPluginRecord>();
+  private sources = new Map<string, RegisteredSourceRuntime>();
+  private cleanupFns = new Map<string, () => void>();
+  private logs: PluginLogEntry[] = [];
+
+  constructor(dataDir: string) {
+    this.dataDir = dataDir;
+    this.pluginsDir = path.join(dataDir, 'plugins');
+    this.storageDir = path.join(dataDir, 'plugin-storage');
+    this.secretsDir = path.join(dataDir, 'plugin-secrets');
+    this.cookiesDir = path.join(dataDir, 'plugin-cookies');
+    this.metaPath = path.join(dataDir, 'plugins-registry.json');
+
+    for (const dir of [this.dataDir, this.pluginsDir, this.storageDir, this.secretsDir, this.cookiesDir]) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    this.loadRegistry();
+  }
+
+  private addLog(pluginId: string, level: PluginLogEntry['level'], args: unknown[]): void {
+    const message = args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
+    this.logs.unshift({ timestamp: Date.now(), pluginId, level, message });
+    if (this.logs.length > 300) this.logs.length = 300;
+  }
+
+  public getLogs(pluginId?: string): PluginLogEntry[] {
+    return pluginId ? this.logs.filter((l) => l.pluginId === pluginId) : [...this.logs];
+  }
+
+  private loadRegistry(): void {
+    if (!fs.existsSync(this.metaPath)) return;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.metaPath, 'utf8')) as PluginMetadataFile;
+      this.meta = {
+        plugins: Array.isArray(parsed.plugins) ? parsed.plugins : [],
+        repos: Array.isArray(parsed.repos) ? parsed.repos : [],
+      };
+    } catch {
+      this.meta = { plugins: [], repos: [] };
+    }
+  }
+
+  private saveRegistry(): void {
+    fs.writeFileSync(this.metaPath, JSON.stringify(this.meta, null, 2), 'utf8');
+  }
+
+  /** 启动时加载已安装插件及环境变量指定的本机开发插件目录 */
+  public async initialize(): Promise<void> {
+    for (const entry of this.meta.plugins) {
+      if (!fs.existsSync(entry.directory)) continue;
+      await this.loadPluginFromEntry(entry);
+    }
+    const devDir = process.env.CODA_PLUGIN_DEV_DIR;
+    if (devDir && fs.existsSync(devDir)) {
+      await this.scanAndLoadDevDir(devDir);
+    }
+  }
+
+  private async scanAndLoadDevDir(dir: string): Promise<void> {
+    if (fs.existsSync(path.join(dir, 'plugin.json'))) {
+      await this.installFromDirectory(dir, true);
+      return;
+    }
+    for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!item.isDirectory()) continue;
+      const sub = path.join(dir, item.name);
+      if (fs.existsSync(path.join(sub, 'plugin.json'))) {
+        await this.installFromDirectory(sub, true);
+      }
+    }
+  }
+
+  public listPlugins(): InstalledPluginRecord[] {
+    return Array.from(this.records.values());
+  }
+
+  public listSources() {
+    return Array.from(this.sources.values())
+      .map((s) => {
+        const rec = this.records.get(s.pluginId);
+        return {
+          id: s.sourceId,
+          pluginId: s.pluginId,
+          name: s.name,
+          shortName: s.shortName,
+          mode: rec?.mode ?? ('disabled' as PluginEnableMode),
+          capabilities: Object.keys(s.capabilities),
+          palette: s.palette,
+          glyph: s.glyph,
+        };
+      })
+      .filter((s) => s.mode !== 'disabled');
+  }
+
+  public getSourceRuntime(sourceId: string): RegisteredSourceRuntime | undefined {
+    const rt = this.sources.get(sourceId);
+    if (!rt) return undefined;
+    const rec = this.records.get(rt.pluginId);
+    if (!rec || rec.mode === 'disabled') return undefined;
+    return rt;
+  }
+
+  public async installFromZip(zipBuffer: Buffer, expectedSha256?: string): Promise<InstalledPluginRecord> {
+    const sha256 = crypto.createHash('sha256').update(zipBuffer).digest('hex');
+    if (expectedSha256 && expectedSha256.toLowerCase() !== sha256.toLowerCase()) {
+      throw new Error(`插件包 SHA-256 校验失败：期望 ${expectedSha256}，实际 ${sha256}`);
+    }
+
+    const entries = extractZipBuffer(zipBuffer);
+    const manifestEntry = entries.find((e) => e.name === 'plugin.json' || e.name.endsWith('/plugin.json'));
+    if (!manifestEntry) throw new Error('压缩包中未找到 plugin.json');
+
+    const prefix =
+      manifestEntry.name === 'plugin.json'
+        ? ''
+        : manifestEntry.name.slice(0, manifestEntry.name.length - 'plugin.json'.length);
+
+    let parsedManifest: unknown;
+    try {
+      parsedManifest = JSON.parse(manifestEntry.data.toString('utf8'));
+    } catch {
+      throw new Error('plugin.json 不是有效的 JSON');
+    }
+
+    const validation = validatePluginManifest(parsedManifest);
+    if (!validation.valid || !validation.manifest) {
+      throw new Error(`plugin.json 校验失败：${validation.errors.join('；')}`);
+    }
+
+    const manifest = validation.manifest;
+    const targetDir = path.join(this.pluginsDir, manifest.id);
+    if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
+    fs.mkdirSync(targetDir, { recursive: true });
+
+    for (const entry of entries) {
+      if (prefix && !entry.name.startsWith(prefix)) continue;
+      const rel = prefix ? entry.name.slice(prefix.length) : entry.name;
+      if (!rel) continue;
+      const dest = path.resolve(targetDir, rel);
+      if (!dest.startsWith(path.resolve(targetDir))) throw new Error(`非法释放路径: ${rel}`);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, entry.data);
+    }
+
+    const entryMeta = {
+      id: manifest.id,
+      mode: 'enabled' as PluginEnableMode,
+      installedAt: Date.now(),
+      sha256,
+      directory: targetDir,
+      isDevFolder: false,
+    };
+    this.meta.plugins = this.meta.plugins.filter((p) => p.id !== manifest.id);
+    this.meta.plugins.push(entryMeta);
+    this.saveRegistry();
+    return this.loadPluginFromEntry(entryMeta);
+  }
+
+  public async installFromUrl(url: string, expectedSha256?: string): Promise<InstalledPluginRecord> {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('仅支持 http/https 插件下载地址');
+    }
+    const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error(`下载插件失败: HTTP ${res.status}`);
+    return this.installFromZip(Buffer.from(await res.arrayBuffer()), expectedSha256);
+  }
+
+  public async installFromDirectory(dirPath: string, isDevFolder = true): Promise<InstalledPluginRecord> {
+    const resolved = path.resolve(dirPath);
+    const manifestPath = path.join(resolved, 'plugin.json');
+    if (!fs.existsSync(manifestPath)) throw new Error(`目录下未找到 plugin.json: ${resolved}`);
+
+    const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const validation = validatePluginManifest(raw);
+    if (!validation.valid || !validation.manifest) {
+      throw new Error(`plugin.json 校验失败：${validation.errors.join('；')}`);
+    }
+
+    const manifest = validation.manifest;
+    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(manifestPath)).digest('hex');
+    const entryMeta = {
+      id: manifest.id,
+      mode: 'enabled' as PluginEnableMode,
+      installedAt: Date.now(),
+      sha256,
+      directory: resolved,
+      isDevFolder,
+    };
+    this.meta.plugins = this.meta.plugins.filter((p) => p.id !== manifest.id);
+    this.meta.plugins.push(entryMeta);
+    this.saveRegistry();
+    return this.loadPluginFromEntry(entryMeta);
+  }
+
+  public async setPluginMode(pluginId: string, mode: PluginEnableMode): Promise<InstalledPluginRecord> {
+    const metaItem = this.meta.plugins.find((p) => p.id === pluginId);
+    if (!metaItem) throw new Error(`插件不存在: ${pluginId}`);
+    metaItem.mode = mode;
+    this.saveRegistry();
+
+    if (mode === 'disabled') {
+      this.unloadPlugin(pluginId);
+      const rec = this.records.get(pluginId);
+      if (rec) {
+        rec.mode = 'disabled';
+        rec.active = false;
+        return rec;
+      }
+    }
+    return this.loadPluginFromEntry(metaItem);
+  }
+
+  public uninstallPlugin(pluginId: string): void {
+    this.unloadPlugin(pluginId);
+    const metaItem = this.meta.plugins.find((p) => p.id === pluginId);
+    this.meta.plugins = this.meta.plugins.filter((p) => p.id !== pluginId);
+    this.saveRegistry();
+    this.records.delete(pluginId);
+    if (metaItem && !metaItem.isDevFolder && fs.existsSync(metaItem.directory)) {
+      fs.rmSync(metaItem.directory, { recursive: true, force: true });
+    }
+  }
+
+  public listRepoUrls(): string[] {
+    return [...this.meta.repos];
+  }
+
+  public addRepoUrl(url: string): string[] {
+    const normalized = url.trim();
+    new URL(normalized);
+    if (!this.meta.repos.includes(normalized)) {
+      this.meta.repos.push(normalized);
+      this.saveRegistry();
+    }
+    return this.listRepoUrls();
+  }
+
+  public removeRepoUrl(url: string): string[] {
+    this.meta.repos = this.meta.repos.filter((r) => r !== url);
+    this.saveRegistry();
+    return this.listRepoUrls();
+  }
+
+  public async fetchRepoFeed(url: string): Promise<PluginRepoFeed> {
+    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`拉取插件源失败: HTTP ${res.status}`);
+    const data = (await res.json()) as { name?: string; plugins?: PluginRepoFeed['plugins'] };
+    return {
+      name: data.name || new URL(url).hostname,
+      url,
+      plugins: Array.isArray(data.plugins) ? data.plugins : [],
+      fetchedAt: Date.now(),
+    };
+  }
+
+  private unloadPlugin(pluginId: string): void {
+    const cleanup = this.cleanupFns.get(pluginId);
+    if (cleanup) {
+      try {
+        cleanup();
+      } catch {
+        // 忽略清理异常
+      }
+      this.cleanupFns.delete(pluginId);
+    }
+    for (const [sid, s] of this.sources.entries()) {
+      if (s.pluginId === pluginId) this.sources.delete(sid);
+    }
+  }
+
+  private async loadPluginFromEntry(entry: PluginMetadataFile['plugins'][number]): Promise<InstalledPluginRecord> {
+    this.unloadPlugin(entry.id);
+    const manifestPath = path.join(entry.directory, 'plugin.json');
+    const rawManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const validation = validatePluginManifest(rawManifest);
+    if (!validation.valid || !validation.manifest) {
+      throw new Error(`插件清单无效: ${validation.errors.join('；')}`);
+    }
+
+    const manifest = validation.manifest;
+    const record: InstalledPluginRecord = {
+      id: manifest.id,
+      manifest,
+      mode: entry.mode,
+      installedAt: entry.installedAt,
+      sha256: entry.sha256,
+      directory: entry.directory,
+      isDevFolder: entry.isDevFolder,
+      active: false,
+      registeredSources: [],
+    };
+    this.records.set(manifest.id, record);
+    if (entry.mode === 'disabled') return record;
+
+    try {
+      const cleanup = await activatePluginInSandbox({
+        manifest,
+        directory: entry.directory,
+        record,
+        dirs: { storageDir: this.storageDir, secretsDir: this.secretsDir, cookiesDir: this.cookiesDir },
+        onLog: (pid, lv, a) => this.addLog(pid, lv, a),
+        onRegisterSource: (rt) => this.sources.set(rt.sourceId, rt),
+      });
+      if (cleanup) this.cleanupFns.set(manifest.id, cleanup);
+      record.active = true;
+      record.lastError = undefined;
+      this.addLog(manifest.id, 'info', [`插件激活成功，注册音源数量: ${record.registeredSources.length}`]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      record.active = false;
+      record.lastError = msg;
+      this.addLog(manifest.id, 'error', [`插件激活失败: ${msg}`]);
+    }
+    return record;
+  }
+
+  public async invokeCapability(
+    sourceId: string,
+    capability: string,
+    method: string,
+    args: unknown[] = [],
+    timeoutMs = DEFAULT_CALL_TIMEOUT_MS
+  ): Promise<unknown> {
+    const rt = this.getSourceRuntime(sourceId);
+    if (!rt) throw new SourceError('not-found', `音源未启用或不存在: ${sourceId}`);
+    const cap = rt.capabilities[capability];
+    if (!cap) throw new SourceError('unsupported', `音源 ${sourceId} 不支持能力 ${capability}`);
+    const fn = cap[method];
+    if (typeof fn !== 'function') throw new SourceError('unsupported', `能力 ${capability} 未实现方法 ${method}`);
+
+    let timer: NodeJS.Timeout | undefined;
+    return Promise.race([
+      Promise.resolve((fn as (...a: unknown[]) => unknown)(...args)),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new SourceError('timeout', `调用 ${sourceId}.${capability}.${method} 超时`)),
+          timeoutMs
+        );
+        timer.unref();
+      }),
+    ]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  }
+}

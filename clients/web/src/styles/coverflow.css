@@ -1,0 +1,56 @@
+/* 3D Cover Flow 封面流透视舞台、倒影与背面曲目翻转样式。 */
+
+.coverflow-stage {
+  position: relative;
+  height: 460px;
+  perspective: 1200px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  user-select: none;
+}
+
+.coverflow-item {
+  position: absolute;
+  width: 270px;
+  height: 270px;
+  transform-style: preserve-3d;
+  transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s ease;
+  cursor: pointer;
+}
+
+.coverflow-card-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.coverflow-card-inner.flipped {
+  transform: rotateY(180deg);
+}
+
+.coverflow-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  overflow: hidden;
+  backface-visibility: hidden;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.coverflow-face-front {
+  -webkit-box-reflect: below 10px linear-gradient(transparent 55%, rgba(0, 0, 0, 0.34));
+}
+
+.coverflow-face-back {
+  transform: rotateY(180deg);
+  background: rgba(18, 20, 28, 0.94);
+  backdrop-filter: blur(22px);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+}

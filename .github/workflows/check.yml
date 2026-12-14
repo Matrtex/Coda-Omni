@@ -1,0 +1,41 @@
+name: Coda-Omni Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    name: 静态门禁、类型检查、单测与构建
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 配置 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 运行仓库静态门禁
+        run: python tools/check_repo.py
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 全量类型检查
+        run: npm run typecheck
+
+      - name: 运行单元测试与集成测试
+        run: npm test
+
+      - name: 生产构建
+        run: npm run build

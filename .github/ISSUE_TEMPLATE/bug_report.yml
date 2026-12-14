@@ -1,0 +1,25 @@
+name: 问题反馈 / Bug Report
+description: 反馈播放器功能缺陷、插件兼容性问题或界面异常
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 所属平台
+      options:
+        - Web / PWA
+        - Windows 原生
+        - Linux 原生
+        - Android 原生
+        - Wear OS / watchOS
+        - 小程序 / 轻应用
+        - Bridge 插件桥接服务
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      placeholder: 请说明问题现象、复现路径以及期望行为（请勿上传商业版权音频或侵权插件包）
+    validations:
+      required: true

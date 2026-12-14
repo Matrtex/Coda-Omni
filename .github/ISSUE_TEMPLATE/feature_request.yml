@@ -1,0 +1,11 @@
+name: 功能建议 / Feature Request
+description: 提出新平台适配建议、插件宿主能力增强或交互优化想法
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 需求说明与使用场景
+      placeholder: 请描述你希望新增的功能（注意：本仓库不接受内置任何第三方音乐平台插件的请求）
+    validations:
+      required: true

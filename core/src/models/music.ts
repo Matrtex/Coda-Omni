@@ -1,0 +1,307 @@
+// 核心音乐领域模型与统一格式化工具（干净室独立实现）
+
+export type JSONPrimitive = null | boolean | number | string;
+export type JSONValue = JSONPrimitive | JSONValue[] | { [key: string]: JSONValue };
+
+/** 统一音质档位标识（与 .codaplugin 协议兼容） */
+export type Quality =
+  | 'standard'
+  | 'higher'
+  | 'exhigh'
+  | 'lossless'
+  | 'hires'
+  | 'jyeffect'
+  | 'sky'
+  | 'jymaster';
+
+/** 音质档位顺序（从低到高） */
+export const QUALITY_ORDER: readonly Quality[] = [
+  'standard',
+  'higher',
+  'exhigh',
+  'lossless',
+  'hires',
+  'jyeffect',
+  'sky',
+  'jymaster',
+];
+
+/** 统一音质中文展示名称 */
+export const QUALITY_DISPLAY_NAME: Record<Quality, string> = {
+  standard: '标准',
+  higher: '较高',
+  exhigh: '极高',
+  lossless: '无损',
+  hires: 'Hi-Res',
+  jyeffect: '高清臻音',
+  sky: '全景声',
+  jymaster: '母带',
+};
+
+export interface ArtistCredit {
+  id?: string;
+  name: string;
+  coverUrl?: string;
+}
+
+export interface AlbumRef {
+  id?: string;
+  name: string;
+}
+
+export interface Song {
+  /** 平台内唯一 ID */
+  id: string;
+  /** 来源平台 ID，例如插件 source id 或 'local' */
+  sourceId: string;
+  title: string;
+  artists: ArtistCredit[] | string;
+  album?: AlbumRef | string;
+  durationMs?: number;
+  coverUrl?: string;
+  /** 1 表示需要会员权限 */
+  fee?: number;
+  kind?: 'song' | 'cloud' | 'local';
+  /** 插件私有扩展数据，宿主原样保存并在后续回传 */
+  data?: Record<string, JSONValue>;
+}
+
+export interface Playlist {
+  id: string;
+  sourceId: string;
+  title: string;
+  coverUrl?: string;
+  trackCount?: number;
+  playCount?: number;
+  copywriter?: string;
+  creatorName?: string;
+  creatorAvatarUrl?: string;
+  description?: string;
+  type?: 'playlist' | 'chart' | 'radio';
+  isLiked?: boolean;
+  isDaily?: boolean;
+  ownerId?: string;
+  isOwned?: boolean;
+  isSubscribed?: boolean;
+  data?: Record<string, JSONValue>;
+}
+
+export interface Album {
+  id: string;
+  sourceId: string;
+  title: string;
+  artists?: ArtistCredit[] | string;
+  coverUrl?: string;
+  trackCount?: number;
+  releaseType?: string;
+  releaseDate?: number;
+  description?: string;
+  company?: string;
+}
+
+export interface Artist {
+  id: string;
+  sourceId: string;
+  name: string;
+  coverUrl?: string;
+  description?: string;
+  aliases?: string[];
+  songCount?: number;
+  albumCount?: number;
+}
+
+export interface PageResult<T> {
+  items: T[];
+  total?: number;
+  hasMore?: boolean;
+}
+
+export interface AudioSource {
+  url: string;
+  quality?: Quality;
+  title?: string;
+  format?: string;
+  /** 码率（单位可为 bps 或 kbps） */
+  bitrate?: number;
+  /** 文件大小（字节） */
+  size?: number;
+  durationMs?: number;
+  encryption?: { scheme: 'qmc' | 'qishui'; key: string };
+  /** 解析来源说明（例如平台名或自定义音源名） */
+  resolvedBy?: string;
+}
+
+export interface QualityOption {
+  quality: Quality;
+  title?: string;
+  restriction?: string;
+  actual?: Quality;
+  bitrate?: number;
+  size?: number;
+}
+
+export interface LyricsPayload {
+  instrumental?: boolean;
+  lrc?: string;
+  main?: {
+    format: 'yrc' | 'qrc' | 'krc' | 'lrcx' | 'ttml';
+    text: string;
+    encrypted?: boolean;
+  };
+  translation?: string;
+  romanization?: string;
+  provider?: string;
+}
+
+export interface CommentItem {
+  id: string;
+  sourceId?: string;
+  content: string;
+  time: number;
+  likedCount?: number;
+  liked?: boolean;
+  user: {
+    id?: number | string;
+    nickname: string;
+    avatarUrl?: string;
+  };
+  replyTo?: {
+    nickname: string;
+    content: string;
+  };
+}
+
+export interface PlatformProfile {
+  userId: string;
+  nickname?: string;
+  avatarUrl?: string;
+  vipType?: number;
+}
+
+export type PlayMode = 'sequence' | 'repeat-all' | 'repeat-one' | 'shuffle';
+
+export interface ListeningRecord {
+  id: string;
+  songKey: string;
+  song: Song;
+  playedAt: number;
+  listenedMs: number;
+  completed: boolean;
+}
+
+export interface LocalPlaylist {
+  id: string;
+  title: string;
+  description?: string;
+  coverUrl?: string;
+  createdAt: number;
+  updatedAt: number;
+  songs: Song[];
+}
+
+export interface UserPreferences {
+  preferredQuality: Quality;
+  alwaysHighestQuality: boolean;
+  preferSpatialAudio: boolean;
+  autoMixEnabled: boolean;
+  crossfadeSeconds: number;
+  lyricsShowTranslation: boolean;
+  lyricsShowRomanization: boolean;
+  lyricsFilterMetadata: boolean;
+  lyricsFontScale: number;
+  themeMode: 'system' | 'dark' | 'light';
+  volume: number;
+}
+
+export const DEFAULT_PREFERENCES: UserPreferences = {
+  preferredQuality: 'lossless',
+  alwaysHighestQuality: false,
+  preferSpatialAudio: false,
+  autoMixEnabled: true,
+  crossfadeSeconds: 4,
+  lyricsShowTranslation: true,
+  lyricsShowRomanization: true,
+  lyricsFilterMetadata: true,
+  lyricsFontScale: 1,
+  themeMode: 'dark',
+  volume: 0.85,
+};
+
+export interface SyncSnapshot {
+  version: 1;
+  updatedAt: number;
+  deviceId: string;
+  likedSongs: Song[];
+  playlists: LocalPlaylist[];
+  history: ListeningRecord[];
+  preferences: UserPreferences;
+  pluginSources: string[];
+  playbackCheckpoint?: {
+    song: Song;
+    positionMs: number;
+    updatedAt: number;
+  };
+}
+
+/** 生成歌曲全局唯一键 */
+export function getSongKey(song: Pick<Song, 'sourceId' | 'id' | 'kind'>): string {
+  const prefix = song.kind === 'cloud' ? 'cloud:' : '';
+  return `${song.sourceId}:${prefix}${song.id}`;
+}
+
+/** 将歌手数组或字符串格式化为可读文本 */
+export function formatArtists(artists?: ArtistCredit[] | string): string {
+  if (!artists) return '未知歌手';
+  if (typeof artists === 'string') return artists.trim() || '未知歌手';
+  const names = artists.map((a) => a.name.trim()).filter(Boolean);
+  return names.length > 0 ? names.join(' / ') : '未知歌手';
+}
+
+/** 获取专辑名称 */
+export function formatAlbumName(album?: AlbumRef | string): string {
+  if (!album) return '';
+  return typeof album === 'string' ? album : album.name;
+}
+
+/** 将毫秒格式化为 mm:ss 或 hh:mm:ss */
+export function formatDuration(ms?: number): string {
+  if (!ms || !Number.isFinite(ms) || ms < 0) return '0:00';
+  const totalSec = Math.floor(ms / 1000);
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${minutes}:${pad(seconds)}`;
+}
+
+/** 格式化码率数值（自动识别 bps 与 kbps，最多保留 1 位小数） */
+export function formatKbps(rawBitrate?: number): string | null {
+  if (!rawBitrate || !Number.isFinite(rawBitrate) || rawBitrate <= 0) return null;
+  const kbps = rawBitrate > 10000 ? rawBitrate / 1000 : rawBitrate;
+  const rounded = Math.round(kbps * 10) / 10;
+  const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  return `${text} kbps`;
+}
+
+/** 生成统一音质展示标签（名称 · 码率） */
+export function formatQualityLabel(
+  quality: Quality,
+  options?: { bitrate?: number; sizeBytes?: number; durationMs?: number; brandName?: string }
+): string {
+  const baseName = QUALITY_DISPLAY_NAME[quality] ?? quality;
+  const displayName =
+    options?.brandName && options.brandName !== baseName
+      ? `${baseName}（${options.brandName}）`
+      : baseName;
+
+  const direct = formatKbps(options?.bitrate);
+  if (direct) return `${displayName} · ${direct}`;
+
+  if (options?.sizeBytes && options?.durationMs && options.durationMs > 1000) {
+    const estBps = (options.sizeBytes * 8) / (options.durationMs / 1000);
+    const est = formatKbps(estBps);
+    if (est) return `${displayName} · 约${est}`;
+  }
+
+  return displayName;
+}

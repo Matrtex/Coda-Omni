@@ -1,0 +1,151 @@
+// Coda-Omni Web 端根应用：整合动态环境光、三态布局、拖拽导入、悬浮播放器与全屏正在播放页
+
+import React, { useState } from 'react';
+import { AppProvider, useApp } from './state/AppContext';
+import { MobileTabBar, Sidebar } from './components/layout/NavigationShell';
+import { FloatingPlayerBar } from './components/player/FloatingPlayerBar';
+import { NowPlayingOverlay } from './components/player/NowPlayingOverlay';
+import { HomePage } from './pages/HomePage';
+import { ExplorePage } from './pages/ExplorePage';
+import { SearchPage } from './pages/SearchPage';
+import { CoverFlowPage } from './pages/CoverFlowPage';
+import { LibraryPage } from './pages/LibraryPage';
+import { ReportPage } from './pages/ReportPage';
+import { PluginsPage } from './pages/PluginsPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { DetailPage } from './pages/DetailPage';
+import { bridgeApi } from './services/bridgeApi';
+
+const AppShell: React.FC = () => {
+  const {
+    activeTab,
+    detailRoute,
+    toasts,
+    importLocalAudioFiles,
+    refreshBridgeState,
+    notify,
+  } = useApp();
+
+  const [draggingFile, setDraggingFile] = useState(false);
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setDraggingFile(false);
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length === 0) return;
+
+    // 自动识别拖入的 .codaplugin 插件包与音频/歌词文件
+    const pluginZips = files.filter((f) => f.name.toLowerCase().endsWith('.codaplugin'));
+    const otherFiles = files.filter((f) => !f.name.toLowerCase().endsWith('.codaplugin'));
+
+    for (const zip of pluginZips) {
+      try {
+        await bridgeApi.installPluginZip(zip);
+        await refreshBridgeState();
+        notify(`已通过拖拽安装插件：${zip.name}`);
+      } catch (err) {
+        notify(`安装插件失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    if (otherFiles.length > 0) {
+      await importLocalAudioFiles(otherFiles);
+    }
+  };
+
+  const renderPage = () => {
+    if (detailRoute) return <DetailPage route={detailRoute} />;
+    switch (activeTab) {
+      case 'home':
+        return <HomePage />;
+      case 'explore':
+        return <ExplorePage />;
+      case 'search':
+        return <SearchPage />;
+      case 'coverflow':
+        return <CoverFlowPage />;
+      case 'library':
+        return <LibraryPage />;
+      case 'report':
+        return <ReportPage />;
+      case 'plugins':
+        return <PluginsPage />;
+      case 'settings':
+        return <SettingsPage />;
+      default:
+        return <HomePage />;
+    }
+  };
+
+  return (
+    <div
+      className="app-shell"
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!draggingFile) setDraggingFile(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDraggingFile(false);
+      }}
+      onDrop={(e) => void handleDrop(e)}
+    >
+      {/* 随封面动态变色的全局环境光 */}
+      <div className="ambient-backdrop" aria-hidden="true">
+        <div className="ambient-orb orb-1" />
+        <div className="ambient-orb orb-2" />
+        <div className="ambient-orb orb-3" />
+      </div>
+
+      <Sidebar />
+
+      <main className="main-viewport">{renderPage()}</main>
+
+      <FloatingPlayerBar />
+      <MobileTabBar />
+      <NowPlayingOverlay />
+
+      {/* 全局文件拖拽导入浮层 */}
+      {draggingFile && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 16,
+            zIndex: 110,
+            borderRadius: 24,
+            border: '2px dashed var(--accent)',
+            background: 'rgba(12, 14, 20, 0.82)',
+            backdropFilter: 'blur(14px)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#fff',
+            pointerEvents: 'none',
+          }}
+        >
+          <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 8 }}>松开以导入文件</div>
+          <div style={{ fontSize: 14, opacity: 0.78 }}>
+            支持本地音频（MP3 / FLAC / M4A / WAV）、歌词（.lrc / .ttml）或 .codaplugin 插件包
+          </div>
+        </div>
+      )}
+
+      {/* Toast 提示气泡 */}
+      <div className="toast-container">
+        {toasts.map((t) => (
+          <div key={t.id} className="toast-item">
+            {t.message}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+export const App: React.FC = () => (
+  <AppProvider>
+    <AppShell />
+  </AppProvider>
+);
+
+export default App;

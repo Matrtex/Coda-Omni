@@ -1,0 +1,27 @@
+{
+  "name": "coda-omni",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Coda-Omni — 全平台原生非商业音乐播放器宿主（干净室重写，兼容 .codaplugin 扩展协议，严禁商用）",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "workspaces": [
+    "core",
+    "server/bridge",
+    "clients/web"
+  ],
+  "scripts": {
+    "dev": "node tools/dev_web.mjs",
+    "dev:bridge": "npm --workspace=@coda-omni/bridge run dev",
+    "dev:web": "npm --workspace=@coda-omni/web run dev",
+    "build": "npm run build:core && npm run build:bridge && npm run build:web",
+    "build:core": "npm --workspace=@coda-omni/core run build",
+    "build:bridge": "npm --workspace=@coda-omni/bridge run build",
+    "build:web": "npm --workspace=@coda-omni/web run build",
+    "test": "npm --workspace=@coda-omni/core run test && npm --workspace=@coda-omni/bridge run test",
+    "typecheck": "npm run build:core && npm --workspace=@coda-omni/bridge run typecheck && npm --workspace=@coda-omni/web run typecheck",
+    "check": "python tools/check_repo.py && npm run typecheck && npm test && npm run build"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "Coda-Omni 音乐播放器",
+  "short_name": "Coda-Omni",
+  "description": "跨平台开源非商业音乐播放器宿主，兼容 .codaplugin 插件体系",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c0d11",
+  "theme_color": "#0c0d11",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

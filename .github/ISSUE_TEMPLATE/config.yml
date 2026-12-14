@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 工程与代码规范（AGENTS.md）
+    url: https://github.com/Matrtex/Coda-Omni/blob/main/AGENTS.md
+    about: 查阅目录铁律、全端原生原则、纯净宿主边界与非商业协议说明
