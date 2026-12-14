@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 class SharedCoreTests {
@@ -104,8 +105,7 @@ class SharedCoreTests {
     @Test
     fun testBridgeApiClientEndToEndWithSocketServer() = runBlocking {
         val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
-        @Volatile
-        var syncedJson = "{\"snapshot\":null}"
+        val syncedJson = AtomicReference("{\"snapshot\":null}")
         val worker = thread(isDaemon = true) {
             while (!serverSocket.isClosed) {
                 val sock = runCatching { serverSocket.accept() }.getOrNull() ?: break
@@ -118,10 +118,10 @@ class SharedCoreTests {
                         path == "/api/recommend" -> "{\"tracks\":[{\"id\":\"r1\",\"sourceId\":\"m\",\"title\":\"推荐曲\",\"artists\":[{\"name\":\"测试歌手\"}]}]}"
                         path == "/api/comments" -> "{\"items\":[{\"id\":\"c1\",\"content\":\"评论不错\",\"likedCount\":12,\"user\":{\"nickname\":\"评委\"}}]}"
                         path == "/api/sync" && method == "PUT" -> {
-                            syncedJson = reqBody
+                            syncedJson.set(reqBody)
                             "{\"ok\":true}"
                         }
-                        path == "/api/sync" && method == "GET" -> syncedJson
+                        path == "/api/sync" && method == "GET" -> syncedJson.get()
                         else -> "{}"
                     }
                     val bodyBytes = respJson.toByteArray(Charsets.UTF_8)
