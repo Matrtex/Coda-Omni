@@ -20,7 +20,7 @@
 │   └── test/                   # 核心单元测试
 ├── server/
 │   └── bridge/                 # 本地/自托管 Node.js 插件桥接与代理服务（@coda-omni/bridge）
-├── apple/                      # Apple 全端纯原生工程（iOS / iPadOS / macOS / watchOS，干净室 SwiftUI）
+├── apple/                      # Apple 全端纯原生工程（iOS / iPadOS / iPod touch / macOS / watchOS，最低 iOS 15.0）
 ├── clients/                    # 非 Apple 全端纯原生客户端（严禁任何 WebView / Electron 套壳）
 │   ├── web/                    # Phase 1：原生 Web 端（React 19 + Vite + PWA）
 │   ├── windows/                # Phase 2：WinUI 3 / WPF (.NET) 纯原生桌面端

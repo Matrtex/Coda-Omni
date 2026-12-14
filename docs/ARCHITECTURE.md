@@ -14,7 +14,7 @@
 | **Linux** | `clients/linux/` | GTK4 + Libadwaita | PipeWire / GStreamer + MPRIS D-Bus + 桌面歌词 | 嵌入式 QuickJS / JavaScriptCoreGTK 本机沙盒 |
 | **Android** | `clients/android/` | Kotlin + Jetpack Compose | Media3 / ExoPlayer + MediaSessionService + 车载媒体 | 嵌入式 QuickJS（JNI）本机沙盒 |
 | **Wear OS** | `clients/android/wear/` | Kotlin + Compose for Wear OS | 原生 Media3 / DataLayer 手机联动播控 | 手机端/Bridge 联动或本地离线播放 |
-| **iOS / iPadOS / macOS** | `apple/` | 原生 SwiftUI（干净室独立实现） | AVAudioEngine + NowPlaying + Cover Flow | 系统原生 JavaScriptCore 隔离沙盒 |
+| **iOS / iPadOS / iPod touch / macOS** | `apple/` | 原生 SwiftUI（最低 iOS 15.0，专项适配 iPod touch 7 代 4 英寸小屏与 2GB 内存降级） | AVAudioEngine + NowPlaying + 横屏 Cover Flow | 系统原生 JavaScriptCore 隔离沙盒 |
 | **watchOS** | `apple/CodaOmniWatch/` | SwiftUI + WatchKit | AVAudioPlayer / WatchConnectivity | 手机端/Bridge 联动或本地离线播放 |
 | **全平台小程序** | `miniapps/{wechat,alipay,douyin}/` | 原生 WXML / AXML / TTML | `BackgroundAudioManager` | 连接用户自托管 `server/bridge` 网关 |
 | **轻应用** | `miniapps/{quickapp,harmonyos-atomic}/` | 快应用 `.ux` / ArkTS 原生卡片 | 平台原生 Audio API | 连接用户自托管 `server/bridge` 网关或本地播放 |

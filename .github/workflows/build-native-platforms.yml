@@ -1,0 +1,108 @@
+name: Coda-Omni Native Platforms CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows-native:
+    name: Windows 原生端 (.NET 10 WPF)
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: 编译 Windows 原生端与测试工程
+        run: dotnet build clients/windows/CodaOmni.Windows.sln -c Release
+
+      - name: 运行 Windows 行为回归测试
+        run: dotnet run --project clients/windows/CodaOmni.Windows.Tests/CodaOmni.Windows.Tests.csproj -c Release --no-build
+
+  linux-native:
+    name: Linux 原生端 (Python / GTK4 核心单测)
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 校验 Linux 端字节码语法与核心单测
+        env:
+          PYTHONPATH: clients/linux/src
+        run: |
+          python -m compileall -q clients/linux/src clients/linux/tests
+          python -m unittest discover -s clients/linux/tests -v
+
+  miniapps-verify:
+    name: 小程序与轻应用原生校验
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 配置 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 校验支付宝与抖音派生同步以及 JS 语法
+        run: |
+          python tools/build_miniapp_targets.py --check
+          find miniapps/wechat miniapps/alipay miniapps/douyin -name "*.js" -exec node --check {} +
+
+  android-wear-native:
+    name: Android 与 Wear OS 原生端 (Kotlin + Compose)
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 配置 Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: 编译 Android :shared / :app / :wear Debug 包
+        working-directory: clients/android
+        run: gradle :shared:test :app:assembleDebug :wear:assembleDebug
+
+  apple-native:
+    name: Apple 全端原生工程 (iOS 15+ / iPod touch / macOS / watchOS)
+    runs-on: macos-15
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 XcodeGen
+        run: brew install xcodegen
+
+      - name: 生成 Xcode 工程并编译 iOS 与 macOS 目标
+        working-directory: apple
+        run: |
+          xcodegen generate
+          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmni-macOS -configuration Debug CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmni-iOS -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmni-watchOS -sdk watchsimulator -destination "generic/platform=watchOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build

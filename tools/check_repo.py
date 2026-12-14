@@ -1,8 +1,10 @@
-"""Coda-Omni 仓库自动化静态门禁脚本：校验目录边界、编码换行、单文件行数、中文文件头与版本一致性。"""
+"""Coda-Omni 仓库自动化静态门禁脚本：校验目录边界、编码换行、单文件行数、中文文件头、防套壳红线与小程序派生一致性。"""
 
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -44,15 +46,60 @@ ALLOWED_TOP_FILES = {
     'tsconfig.base.json',
 }
 
-SOURCE_EXTS = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.css', '.py', '.kt', '.swift', '.cs', '.ets', '.ux'}
-TEXT_EXTS = SOURCE_EXTS | {'.json', '.yml', '.yaml', '.html', '.md', '.webmanifest', '.svg'}
-IGNORED_DIR_NAMES = {'node_modules', 'dist', 'build', '.git', '.coda-omni-data', '__pycache__', '.vite'}
+SOURCE_EXTS = {
+    '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.css', '.py', '.kt', '.kts',
+    '.swift', '.cs', '.ets', '.ux', '.wxml', '.wxss', '.axml', '.acss', '.ttml', '.ttss',
+}
+TEXT_EXTS = SOURCE_EXTS | {
+    '.json', '.json5', '.yml', '.yaml', '.html', '.md', '.webmanifest', '.svg',
+    '.xml', '.xaml', '.csproj', '.sln', '.toml', '.properties', '.desktop',
+}
+IGNORED_DIR_NAMES = {
+    'node_modules', 'dist', 'build', 'bin', 'obj', '.gradle', '.git',
+    '.coda-omni-data', '__pycache__', '.vite',
+}
+
+# 非 Web 原生客户端严禁出现的 WebView 套壳特征（正则匹配代码行，忽略注释）
+FORBIDDEN_WEBVIEW_PATTERNS = [
+    (re.compile(r'<\s*web-view\b', re.IGNORECASE), '<web-view> 套壳标签'),
+    (re.compile(r'\bWebView2\b'), 'WebView2 套壳控件'),
+    (re.compile(r'\bWKWebView\b'), 'WKWebView 套壳控件'),
+    (re.compile(r'\bandroid\.webkit\.WebView\b'), 'Android WebView 套壳控件'),
+    (re.compile(r'\bWeb\s*\(\s*\{'), '鸿蒙 ArkUI Web 套壳组件'),
+]
+
+NATIVE_ONLY_ROOTS = {
+    'apple',
+    'miniapps',
+}
+NATIVE_CLIENT_SUBDIRS = {'windows', 'linux', 'android'}
 
 MAX_SOURCE_LINES = 600
 
 
 def should_skip(path: Path) -> bool:
     return any(part in IGNORED_DIR_NAMES for part in path.parts)
+
+
+def is_native_only_file(rel_parts: tuple[str, ...]) -> bool:
+    if not rel_parts:
+        return False
+    if rel_parts[0] in NATIVE_ONLY_ROOTS:
+        return True
+    if rel_parts[0] == 'clients' and len(rel_parts) >= 2 and rel_parts[1] in NATIVE_CLIENT_SUBDIRS:
+        return True
+    return False
+
+
+def is_comment_line(stripped: str) -> bool:
+    return (
+        stripped.startswith('//')
+        or stripped.startswith('/*')
+        or stripped.startswith('*')
+        or stripped.startswith('#')
+        or stripped.startswith('<!--')
+        or stripped.startswith('"""')
+    )
 
 
 def check_top_level_layout(errors: list[str]) -> None:
@@ -72,6 +119,7 @@ def check_workspace_versions(errors: list[str]) -> None:
         ROOT / 'core' / 'package.json',
         ROOT / 'server' / 'bridge' / 'package.json',
         ROOT / 'clients' / 'web' / 'package.json',
+        ROOT / 'miniapps' / 'quickapp' / 'package.json',
     ]
     versions: dict[str, str] = {}
     for p in pkg_paths:
@@ -86,6 +134,22 @@ def check_workspace_versions(errors: list[str]) -> None:
         errors.append(f'工作区版本号不一致: {versions}')
 
 
+def check_miniapp_sync(errors: list[str]) -> None:
+    script = ROOT / 'tools' / 'build_miniapp_targets.py'
+    if not script.exists():
+        errors.append('缺少小程序多端自动派生脚本: tools/build_miniapp_targets.py')
+        return
+    proc = subprocess.run(
+        [sys.executable, str(script), '--check'],
+        capture_output=True,
+        text=True,
+        cwd=str(ROOT),
+    )
+    if proc.returncode != 0:
+        detail = (proc.stdout or proc.stderr).strip()
+        errors.append(f'小程序自动派生一致性校验失败:\n{detail}')
+
+
 def check_source_files(errors: list[str]) -> int:
     checked = 0
     for path in ROOT.rglob('*'):
@@ -95,7 +159,8 @@ def check_source_files(errors: list[str]) -> int:
         if ext not in TEXT_EXTS:
             continue
 
-        rel = path.relative_to(ROOT).as_posix()
+        rel_path = path.relative_to(ROOT)
+        rel = rel_path.as_posix()
         raw = path.read_bytes()
 
         # 1. 严禁 UTF-8 BOM
@@ -115,8 +180,16 @@ def check_source_files(errors: list[str]) -> int:
         if text and not text.endswith('\n'):
             errors.append(f'文件末尾缺少单换行符: {rel}')
 
+        # 校验标准 JSON 文件合法性
+        if ext == '.json':
+            try:
+                json.loads(text)
+            except json.JSONDecodeError as exc:
+                errors.append(f'JSON 语法解析失败: {rel} ({exc})')
+
         lines = text.splitlines()
-        if ext in SOURCE_EXTS:
+        is_vendor = 'vendor' in path.parts
+        if ext in SOURCE_EXTS and not is_vendor:
             checked += 1
             # 3. 业务源码体积红线 <= 600 行
             if len(lines) > MAX_SOURCE_LINES:
@@ -125,7 +198,12 @@ def check_source_files(errors: list[str]) -> int:
             # 4. 检查首行是否存在中文模块职责说明注释
             if lines:
                 first = lines[0].strip()
-                has_comment = first.startswith('//') or first.startswith('/*') or first.startswith('"""')
+                has_comment = (
+                    first.startswith('//')
+                    or first.startswith('/*')
+                    or first.startswith('"""')
+                    or first.startswith('<!--')
+                )
                 has_cjk = any('\u4e00' <= ch <= '\u9fff' for ch in first)
                 if not (has_comment and has_cjk):
                     errors.append(f'首行缺少简体中文模块职责说明注释: {rel}')
@@ -136,6 +214,16 @@ def check_source_files(errors: list[str]) -> int:
                     errors.append(f'存在行尾多余空格: {rel}:{idx}')
                     break
 
+            # 6. 非 Web 原生端严禁 WebView 套壳
+            if is_native_only_file(rel_path.parts):
+                for idx, line in enumerate(lines, start=1):
+                    stripped = line.strip()
+                    if not stripped or is_comment_line(stripped):
+                        continue
+                    for pattern, label in FORBIDDEN_WEBVIEW_PATTERNS:
+                        if pattern.search(stripped):
+                            errors.append(f'检测到违规 WebView 套壳（{label}）: {rel}:{idx}')
+
     return checked
 
 
@@ -144,6 +232,7 @@ def main() -> int:
     check_top_level_layout(errors)
     check_workspace_versions(errors)
     checked_count = check_source_files(errors)
+    check_miniapp_sync(errors)
 
     if errors:
         print(f'[FAIL] Coda-Omni 仓库门禁检查未通过（共 {len(errors)} 项问题）：')
@@ -151,7 +240,7 @@ def main() -> int:
             print(f'  - {err}')
         return 1
 
-    print(f'[OK] Coda-Omni 仓库门禁检查全部通过（已校验 {checked_count} 个业务源码文件）。')
+    print(f'[OK] Coda-Omni 仓库门禁检查全部通过（已校验 {checked_count} 个业务源码文件，含全端防套壳与小程序派生校验）。')
     return 0
 
 

@@ -1,31 +1,82 @@
-# 构建与验证指南
+# 全平台原生构建与验证指南
 
-## 环境要求（Phase 1：Core / Bridge / Web）
-- `Node.js >= 20.0.0`（推荐 22 LTS）
-- `Python >= 3.10`（用于运行仓库静态门禁 `tools/check_repo.py`）
+本指南覆盖 `Coda-Omni` 全部原生端点的环境要求、构建命令与自动化校验方式。
 
-## 本地开发与联调
+## 1. 全仓统一门禁与 Core / Bridge / Web（Node.js >= 20、Python >= 3.10）
 
 ```bash
 # 安装工作区依赖
 npm install
 
-# 一键启动本地插件桥接服务（http://127.0.0.1:4318）与 Web 端（http://127.0.0.1:5173）
+# 启动本地插件桥接网关（http://127.0.0.1:4318）与原生 Web 端（http://127.0.0.1:5173）
 npm run dev
-```
 
-## 全量检查与生产构建
-
-```bash
-# 运行完整门禁（静态规范检查 + TypeScript 类型检查 + 单元测试 + 生产构建）
+# 一键运行全仓门禁（check_repo.py + TypeScript 类型检查 + core/bridge 测试 + Web 构建）
 npm run check
 ```
 
-分别运行各项任务：
+分步执行命令：
 
 ```bash
-python tools/check_repo.py   # 目录边界、600 行体积红线、LF/UTF-8、中文文件头与版本一致性检查
-npm run typecheck            # core / server/bridge / clients/web 类型检查
-npm test                     # core 单元测试 + bridge 插件沙盒全链路集成测试
-npm run build                # 构建全部工作区生产产物
+python tools/check_repo.py           # 目录边界、600 行红线、LF/UTF-8、中文头、防 WebView 套壳、小程序派生同步
+npm run typecheck                    # core / server/bridge / clients/web 类型检查
+npm test                             # core 单元测试 + bridge 插件沙盒全链路集成测试
+npm run build                        # 构建 core、bridge 与 web 生产产物
 ```
+
+## 2. Windows 原生桌面端（`clients/windows/` · .NET 10 SDK）
+
+```powershell
+dotnet build clients/windows/CodaOmni.Windows.sln -c Release
+# 运行核心行为回归测试
+dotnet run --project clients/windows/CodaOmni.Windows.Tests/CodaOmni.Windows.Tests.csproj -c Release --no-build
+# 启动桌面客户端
+dotnet run --project clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj
+```
+
+## 3. Linux 原生桌面端（`clients/linux/` · Python 3.10+ / GTK4 / Libadwaita / GStreamer）
+
+```bash
+# 校验语法与核心单元测试（无需桌面会话）
+PYTHONPATH=clients/linux/src python -m compileall -q clients/linux/src clients/linux/tests
+PYTHONPATH=clients/linux/src python -m unittest discover -s clients/linux/tests -v
+
+# 在安装 python3-gi / gir1.2-adw-1 / gir1.2-gst-plugins-base-1.0 的 Linux 桌面环境启动
+PYTHONPATH=clients/linux/src python -m coda_omni_linux.app
+```
+
+## 4. Android 与 Wear OS 原生端（`clients/android/` · JDK 17 + Android SDK 35 + Gradle 8.10+）
+
+```bash
+cd clients/android
+gradle :shared:test :app:assembleDebug :wear:assembleDebug
+```
+
+## 5. Apple 全端原生工程（`apple/` · macOS + Xcode 15+ + XcodeGen）
+
+支持 **iOS / iPadOS / iPod touch（最低 iOS 15.0，完整兼容末代 iPod touch 7 代）**、**macOS 13.0+** 与 **watchOS 9.0+**。
+
+```bash
+cd apple
+brew install xcodegen
+xcodegen generate
+xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmni-macOS -configuration Debug CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmni-iOS -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmni-watchOS -sdk watchsimulator -destination "generic/platform=watchOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build
+```
+
+## 6. 全平台原生小程序（`miniapps/{wechat,alipay,douyin}/`）
+
+`miniapps/wechat/` 为唯一手工维护主源，修改后执行派生工具自动同步支付宝与抖音工程：
+
+```bash
+python tools/build_miniapp_targets.py          # 自动派生 miniapps/alipay 与 miniapps/douyin
+python tools/build_miniapp_targets.py --check  # 校验派生目录是否与主源完全一致
+```
+
+随后分别使用微信开发者工具、支付宝小程序开发者工具、抖音开发者工具导入对应目录调试。
+
+## 7. 全平台原生轻应用（`miniapps/{quickapp,harmonyos-atomic}/`）
+
+- **安卓快应用（`miniapps/quickapp/`）**：使用 `hap-toolkit` 或「快应用 IDE」打开并运行 `npm install && npm run build`。
+- **鸿蒙元服务（`miniapps/harmonyos-atomic/`）**：使用 **DevEco Studio 5.0+（HarmonyOS NEXT API 12+）** 打开工程、配置签名并运行至模拟器或真机（同步支持 2×4 桌面元服务播控卡片）。

@@ -2,13 +2,18 @@
 node_modules/
 dist/
 build/
+bin/
+obj/
+.gradle/
 .turbo/
 .vite/
 *.tsbuildinfo
+__pycache__/
+*.pyc
 
 # 本地用户运行数据与插件（绝不纳入版本控制）
 .coda-omni-data/
-data/
+/data/
 *.codaplugin
 *.log
 
