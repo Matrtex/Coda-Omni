@@ -1,15 +1,18 @@
-// Android 与 Wear OS 共享核心单元测试：覆盖 YRC/TTML 逐字歌词、听歌报告、队列状态机及本地 HttpServer 端到端 Bridge 协议联调。
+// Android 与 Wear OS 共享核心单元测试：覆盖 YRC/TTML 逐字歌词、听歌报告、队列状态机及标准 ServerSocket 端到端 HTTP 联调。
 
 package dev.codaomni.shared
 
-import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.net.InetSocketAddress
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 
 class SharedCoreTests {
     @Test
@@ -99,39 +102,63 @@ class SharedCoreTests {
     }
 
     @Test
-    fun testBridgeApiClientEndToEndWithLocalHttpServer() = runBlocking {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    fun testBridgeApiClientEndToEndWithSocketServer() = runBlocking {
+        val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         var syncedJson = "{\"snapshot\":null}"
+        val worker = thread(isDaemon = true) {
+            while (!serverSocket.isClosed) {
+                val sock = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                sock.use { conn ->
+                    val reader = BufferedReader(InputStreamReader(conn.getInputStream(), Charsets.UTF_8))
+                    val reqLine = reader.readLine() ?: return@use
+                    val parts = reqLine.split(" ")
+                    val method = parts.getOrNull(0) ?: "GET"
+                    val path = parts.getOrNull(1) ?: "/"
+                    var contentLength = 0
+                    while (true) {
+                        val h = reader.readLine() ?: break
+                        if (h.isEmpty()) break
+                        if (h.startsWith("Content-Length:", ignoreCase = true)) {
+                            contentLength = h.substringAfter(':').trim().toIntOrNull() ?: 0
+                        }
+                    }
+                    val reqBody = if (contentLength > 0) {
+                        val buf = CharArray(contentLength)
+                        var read = 0
+                        while (read < contentLength) {
+                            val n = reader.read(buf, read, contentLength - read)
+                            if (n <= 0) break
+                            read += n
+                        }
+                        String(buf, 0, read)
+                    } else {
+                        ""
+                    }
 
-        server.createContext("/api/health") { ex ->
-            val body = "{\"ok\":true}".toByteArray()
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
-        }
-        server.createContext("/api/recommend") { ex ->
-            val body = "{\"tracks\":[{\"id\":\"r1\",\"sourceId\":\"m\",\"title\":\"推荐曲\",\"artists\":[{\"name\":\"测试歌手\"}]}]}".toByteArray()
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
-        }
-        server.createContext("/api/comments") { ex ->
-            val body = "{\"items\":[{\"id\":\"c1\",\"content\":\"评论不错\",\"likedCount\":12,\"user\":{\"nickname\":\"评委\"}}]}".toByteArray()
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
-        }
-        server.createContext("/api/sync") { ex ->
-            val resp = if (ex.requestMethod == "PUT") {
-                syncedJson = ex.requestBody.bufferedReader().readText()
-                "{\"ok\":true}".toByteArray()
-            } else {
-                syncedJson.toByteArray()
+                    val respJson = when {
+                        path == "/api/health" -> "{\"ok\":true}"
+                        path == "/api/recommend" -> "{\"tracks\":[{\"id\":\"r1\",\"sourceId\":\"m\",\"title\":\"推荐曲\",\"artists\":[{\"name\":\"测试歌手\"}]}]}"
+                        path == "/api/comments" -> "{\"items\":[{\"id\":\"c1\",\"content\":\"评论不错\",\"likedCount\":12,\"user\":{\"nickname\":\"评委\"}}]}"
+                        path == "/api/sync" && method == "PUT" -> {
+                            syncedJson = reqBody
+                            "{\"ok\":true}"
+                        }
+                        path == "/api/sync" && method == "GET" -> syncedJson
+                        else -> "{}"
+                    }
+                    val bodyBytes = respJson.toByteArray(Charsets.UTF_8)
+                    val header = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bodyBytes.size}\r\nConnection: close\r\n\r\n"
+                    conn.getOutputStream().apply {
+                        write(header.toByteArray(Charsets.UTF_8))
+                        write(bodyBytes)
+                        flush()
+                    }
+                }
             }
-            ex.sendResponseHeaders(200, resp.size.toLong())
-            ex.responseBody.use { it.write(resp) }
         }
-        server.start()
 
         try {
-            val client = BridgeApiClient("http://127.0.0.1:${server.address.port}")
+            val client = BridgeApiClient("http://127.0.0.1:${serverSocket.localPort}")
             assertTrue(client.checkHealth())
             val rec = client.fetchRecommend()
             assertEquals("推荐曲", rec.firstOrNull()?.title)
@@ -142,7 +169,8 @@ class SharedCoreTests {
             assertEquals(1, pulled.size)
             assertEquals("推荐曲", pulled[0].title)
         } finally {
-            server.stop(0)
+            serverSocket.close()
+            worker.join(1000)
         }
     }
 }

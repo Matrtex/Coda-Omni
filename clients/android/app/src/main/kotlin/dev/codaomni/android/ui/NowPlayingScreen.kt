@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -28,7 +29,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
@@ -137,7 +137,7 @@ fun NowPlayingScreen(
                     Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = "评论", tint = if (activePanel == PlayerSubPanel.COMMENTS) fluidColors.accent else Color.White)
                 }
                 IconButton(onClick = { activePanel = if (activePanel == PlayerSubPanel.QUEUE) PlayerSubPanel.LYRICS else PlayerSubPanel.QUEUE }) {
-                    Icon(Icons.Rounded.QueueMusic, contentDescription = "队列", tint = if (activePanel == PlayerSubPanel.QUEUE) fluidColors.accent else Color.White)
+                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "队列", tint = if (activePanel == PlayerSubPanel.QUEUE) fluidColors.accent else Color.White)
                 }
             }
         }
