@@ -13,7 +13,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 安装 .NET 10 SDK
         uses: actions/setup-dotnet@v4
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 配置 Python 3.12
         uses: actions/setup-python@v5
@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 配置 Python 3.12
         uses: actions/setup-python@v5
@@ -58,11 +58,11 @@ jobs:
           python-version: "3.12"
 
       - name: 配置 Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
 
-      - name: 校验支付宝与抖音派生同步以及 JS 语法
+      - name: 校验支付宝与抖音派生同步以及小程序 JS 语法
         run: |
           python tools/build_miniapp_targets.py --check
           find miniapps/wechat miniapps/alipay miniapps/douyin -name "*.js" -exec node --check {} +
@@ -72,10 +72,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 配置 JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -85,24 +85,38 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: 编译 Android :shared / :app / :wear Debug 包
+      - name: 运行共享单测并编译 Android & Wear OS Debug 包
         working-directory: clients/android
-        run: gradle :shared:test :app:assembleDebug :wear:assembleDebug
+        run: gradle :shared:testDebugUnitTest :app:assembleDebug :wear:assembleDebug
 
   apple-native:
     name: Apple 全端原生工程 (iOS 15+ / iPod touch / macOS / watchOS)
     runs-on: macos-15
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 安装 XcodeGen
         run: brew install xcodegen
 
-      - name: 生成 Xcode 工程并编译 iOS 与 macOS 目标
+      - name: 生成 Xcode 工程并列出全部 Scheme
         working-directory: apple
         run: |
           xcodegen generate
-          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmni-macOS -configuration Debug CODE_SIGNING_ALLOWED=NO build
-          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmni-iOS -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build
-          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmni-watchOS -sdk watchsimulator -destination "generic/platform=watchOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project CodaOmni.xcodeproj -list
+
+      - name: 编译 macOS 原生端并运行 Swift XCTest 单元测试
+        working-directory: apple
+        run: |
+          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniMac -configuration Debug CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniTests -destination "platform=macOS" -configuration Debug CODE_SIGNING_ALLOWED=NO test
+
+      - name: 编译 iOS / iPadOS / iPod touch (iOS 15+) 模拟器目标
+        working-directory: apple
+        run: |
+          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniIOS -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build
+
+      - name: 编译 watchOS 原生伴侣端模拟器目标
+        working-directory: apple
+        run: |
+          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniWatch -sdk watchsimulator -destination "generic/platform=watchOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build

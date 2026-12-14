@@ -8,8 +8,37 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-class BridgeApiClient(private val baseUrl: String = "http://10.0.2.2:4318") {
-    private val normalizedBase = baseUrl.trimEnd('/')
+class BridgeApiClient(initialBaseUrl: String = "http://10.0.2.2:4318") {
+    private var normalizedBase = initialBaseUrl.trim().trimEnd('/')
+
+    var baseUrl: String
+        get() = normalizedBase
+        set(value) {
+            val clean = value.trim().trimEnd('/')
+            normalizedBase = clean.ifEmpty { "http://10.0.2.2:4318" }
+        }
+
+    suspend fun fetchRecommend(): List<SongModel> = withContext(Dispatchers.IO) {
+        runCatching {
+            val root = request("GET", "/api/recommend")
+            val arr = root.optJSONArray("tracks") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val s = arr.getJSONObject(i)
+                    add(
+                        SongModel(
+                            id = s.optString("id"),
+                            sourceId = s.optString("sourceId", "plugin"),
+                            title = s.optString("title"),
+                            artistText = extractArtistText(s),
+                            durationMs = s.optLong("durationMs", 0L),
+                            coverUrl = s.optString("coverUrl").ifBlank { null },
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
 
     suspend fun checkHealth(): Boolean = withContext(Dispatchers.IO) {
         runCatching {

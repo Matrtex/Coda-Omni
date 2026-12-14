@@ -1,4 +1,4 @@
-// Coda-Omni Bridge 协议客户端：负责自托管网关配置、健康检测、搜索与播放地址获取。
+// Coda-Omni Bridge 协议客户端：100% 对齐 server/bridge 真实路由（插件、推荐、聚合搜索、音频与歌词解析）。
 
 const platform = require('./platform');
 
@@ -34,53 +34,151 @@ function buildUrl(path, query) {
   return pairs.length ? base + path + '?' + pairs.join('&') : base + path;
 }
 
+function extractLocalizedName(raw, fallback) {
+  if (typeof raw === 'string' && raw) return raw;
+  if (raw && typeof raw === 'object') {
+    return raw['zh-Hans'] || raw.en || fallback;
+  }
+  return fallback;
+}
+
+function extractArtists(raw) {
+  if (typeof raw === 'string' && raw) return raw;
+  if (Array.isArray(raw)) {
+    const names = raw
+      .map((a) => (typeof a === 'string' ? a : (a && a.name) || ''))
+      .filter(Boolean);
+    if (names.length) return names.join(' / ');
+  }
+  return '未知歌手';
+}
+
+function normalizeTrack(item, sourceId, sourceName) {
+  const albumRaw = item.album;
+  const albumName = typeof albumRaw === 'string'
+    ? albumRaw
+    : (albumRaw && albumRaw.name) || item.albumName || '';
+  return {
+    id: String(item.id || ''),
+    sourceId: item.sourceId || item.pluginId || sourceId || 'plugin',
+    pluginId: item.sourceId || item.pluginId || sourceId || 'plugin',
+    sourceName: item.sourceName || sourceName || sourceId || '插件音源',
+    title: item.title || item.name || '未命名曲目',
+    artist: extractArtists(item.artists || item.artist || item.artistText),
+    album: albumName,
+    coverUrl: item.coverUrl || item.cover || '',
+    duration: item.durationMs ? Math.round(item.durationMs / 1000) : (Number(item.duration) || 0),
+    durationMs: Number(item.durationMs) || ((Number(item.duration) || 0) * 1000),
+    quality: item.quality || 'high',
+    audioUrl: item.url || item.audioUrl || ''
+  };
+}
+
 function checkHealth() {
   return platform.requestJson({ url: buildUrl('/api/health') });
 }
 
 function listPlugins() {
-  return platform.requestJson({ url: buildUrl('/api/plugins') });
+  return platform.requestJson({ url: buildUrl('/api/plugins') }).then((res) => {
+    const rawList = (res && res.plugins) || [];
+    const normalized = rawList.map((p) => {
+      const manifest = p.manifest || {};
+      return {
+        id: p.id,
+        name: extractLocalizedName(manifest.name, p.name || p.id),
+        version: manifest.version || p.version || '1.0.0',
+        mode: p.mode || 'enabled',
+        enabled: p.active !== false && p.mode !== 'disabled'
+      };
+    });
+    return { plugins: normalized };
+  });
 }
 
 function fetchHomeRecommend(pluginId) {
   return platform.requestJson({
     url: buildUrl('/api/recommend', { pluginId: pluginId || '' })
+  }).then((res) => {
+    const rawTracks = (res && res.tracks) || [];
+    return {
+      tracks: rawTracks.map((t) => normalizeTrack(t, t.sourceId, t.sourceName))
+    };
   });
 }
 
 function searchTracks(keyword, pluginId, page) {
+  const limit = 25;
+  const offset = Math.max(0, ((page || 1) - 1) * limit);
+  const body = {
+    keyword,
+    type: 'songs',
+    limit,
+    offset
+  };
+  if (pluginId) {
+    body.sourceIds = [pluginId];
+  }
   return platform.requestJson({
-    url: buildUrl('/api/search', {
-      keyword,
-      type: 'song',
-      pluginId: pluginId || '',
-      page: page || 1,
-      limit: 30
-    })
+    url: buildUrl('/api/aggregate/search'),
+    method: 'POST',
+    data: body
+  }).then((res) => {
+    const buckets = (res && res.results) || [];
+    const merged = [];
+    buckets.forEach((b) => {
+      const items = b.items || [];
+      items.forEach((item) => {
+        merged.push(normalizeTrack(item, b.sourceId, b.sourceName));
+      });
+    });
+    return { tracks: merged };
   });
 }
 
 function resolveTrackUrl(track, quality) {
   return platform.requestJson({
-    url: buildUrl('/api/track/url'),
+    url: buildUrl('/api/playback/resolve'),
     method: 'POST',
     data: {
-      pluginId: track.pluginId || track.platform || '',
-      trackId: track.id,
-      quality: quality || 'high',
-      track
+      song: {
+        id: track.id,
+        sourceId: track.sourceId || track.pluginId || 'plugin',
+        title: track.title,
+        artists: track.artist,
+        album: track.album || '',
+        durationMs: track.durationMs || 0
+      },
+      quality: quality || 'lossless'
     }
+  }).then((res) => {
+    const audio = (res && res.audio) || {};
+    return {
+      url: audio.url || '',
+      quality: audio.quality || quality || 'high'
+    };
   });
 }
 
 function fetchLyrics(track) {
   return platform.requestJson({
-    url: buildUrl('/api/lyrics', {
-      pluginId: track.pluginId || track.platform || '',
-      trackId: track.id,
-      title: track.title || '',
-      artist: track.artist || ''
-    })
+    url: buildUrl('/api/lyrics/resolve'),
+    method: 'POST',
+    data: {
+      song: {
+        id: track.id,
+        sourceId: track.sourceId || track.pluginId || 'plugin',
+        title: track.title || '',
+        artists: track.artist || '',
+        durationMs: track.durationMs || 0
+      },
+      allowCommunityFallback: true
+    }
+  }).then((res) => {
+    const lyr = (res && res.lyrics) || {};
+    return {
+      lrc: lyr.lrc || '',
+      translation: lyr.translation || ''
+    };
   });
 }
 
@@ -89,6 +187,7 @@ function formatQualityBadge(quality) {
     hires: 'Hi-Res',
     lossless: 'FLAC',
     flac: 'FLAC',
+    exhigh: '320k',
     high: '320k',
     standard: '128k'
   };

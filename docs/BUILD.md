@@ -60,9 +60,10 @@ gradle :shared:test :app:assembleDebug :wear:assembleDebug
 cd apple
 brew install xcodegen
 xcodegen generate
-xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmni-macOS -configuration Debug CODE_SIGNING_ALLOWED=NO build
-xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmni-iOS -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build
-xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmni-watchOS -sdk watchsimulator -destination "generic/platform=watchOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniMac -configuration Debug CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniTests -destination "platform=macOS" -configuration Debug CODE_SIGNING_ALLOWED=NO test
+xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniIOS -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniWatch -sdk watchsimulator -destination "generic/platform=watchOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build
 ```
 
 ## 6. 全平台原生小程序（`miniapps/{wechat,alipay,douyin}/`）

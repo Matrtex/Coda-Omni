@@ -1,4 +1,4 @@
-// Windows 原生主窗口后台逻辑：接入 Win11 DWM Mica 材质、拖放导入音频与独立桌面歌词窗控制。
+// Windows 原生主窗口后台逻辑：接入 Win11 DWM Mica 材质、六大页面切换、进度拖动、歌词偏移与独立桌面歌词窗控制。
 
 using System.Windows;
 using System.Windows.Controls;
@@ -28,21 +28,6 @@ public partial class MainWindow : Window
     {
         if (sender is not Button btn || btn.Tag is not string page) return;
         _vm.ActivePage = page;
-        TracksListBox.ItemsSource = page switch
-        {
-            "search" => _vm.SearchResults,
-            "liked" => _vm.LikedSongs,
-            _ => _vm.LocalTracks
-        };
-        if (page == "report")
-        {
-            var r = _vm.Report;
-            _vm.StatusMessage = $"近 30 天听歌报告：累计 {r.TotalMinutes} 分钟 · {r.TotalPlays} 次播放 · {r.UniqueSongs} 首不同曲目 · 偏爱 {r.PeakHour:D2}:00";
-        }
-        else if (page == "plugins")
-        {
-            _vm.StatusMessage = $"已安装 {_vm.Plugins.Count} 个 .codaplugin 插件（纯净宿主，不内置任何平台插件）";
-        }
     }
 
     private void OnImportAudioClick(object sender, RoutedEventArgs e)
@@ -56,7 +41,7 @@ public partial class MainWindow : Window
         if (dlg.ShowDialog() == true)
         {
             _vm.ImportFiles(dlg.FileNames);
-            TracksListBox.ItemsSource = _vm.LocalTracks;
+            _vm.ActivePage = "home";
         }
     }
 
@@ -78,14 +63,30 @@ public partial class MainWindow : Window
     private async void OnSearchClick(object sender, RoutedEventArgs e)
     {
         await _vm.SearchAsync();
-        TracksListBox.ItemsSource = _vm.SearchResults;
+        _vm.ActivePage = "search";
     }
 
-    private async void OnTrackDoubleClick(object sender, MouseButtonEventArgs e)
+    private async void OnSongListDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (TracksListBox.ItemsSource is IList<SongItem> list && TracksListBox.SelectedIndex >= 0)
+        if (sender is ListBox lb && lb.ItemsSource is IList<SongItem> list && lb.SelectedIndex >= 0)
         {
-            await _vm.PlaySongsAsync(list, TracksListBox.SelectedIndex);
+            await _vm.PlaySongsAsync(list, lb.SelectedIndex);
+        }
+    }
+
+    private void OnLyricLineDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is ListBox lb && lb.SelectedItem is LyricLineItem line)
+        {
+            _vm.SeekToMs(line.StartMs);
+        }
+    }
+
+    private void OnProgressSeekCompleted(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is Slider slider)
+        {
+            _vm.SeekToMs((long)(slider.Value * 1000.0));
         }
     }
 
@@ -96,6 +97,14 @@ public partial class MainWindow : Window
     private async void OnNextClick(object sender, RoutedEventArgs e) => await _vm.PlayNextAsync(true);
 
     private void OnLikeClick(object sender, RoutedEventArgs e) => _vm.ToggleLikeCurrent();
+
+    private void OnCycleLoopClick(object sender, RoutedEventArgs e) => _vm.CycleLoopMode();
+
+    private void OnCycleSleepClick(object sender, RoutedEventArgs e) => _vm.CycleSleepTimer();
+
+    private void OnLyricOffsetMinus(object sender, RoutedEventArgs e) => _vm.AdjustLyricOffset(-500);
+
+    private void OnLyricOffsetPlus(object sender, RoutedEventArgs e) => _vm.AdjustLyricOffset(500);
 
     private void OnToggleDesktopLyrics(object sender, RoutedEventArgs e)
     {
@@ -114,7 +123,7 @@ public partial class MainWindow : Window
             e.Data.GetData(DataFormats.FileDrop) is string[] files)
         {
             _vm.ImportFiles(files);
-            TracksListBox.ItemsSource = _vm.LocalTracks;
+            _vm.ActivePage = "home";
         }
     }
 }

@@ -1,4 +1,4 @@
-// Android 原生客户端主 Activity（Jetpack Compose 液态玻璃质感导航 + Media3 ExoPlayer 绑定）。
+// Android 原生客户端主 Activity（Jetpack Compose 液态玻璃导航、Media3 播放、音乐库与听歌报告、插件网关配置）。
 
 package dev.codaomni.android
 
@@ -12,7 +12,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +56,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
 import dev.codaomni.android.ui.NowPlayingScreen
 import dev.codaomni.shared.BridgeApiClient
+import dev.codaomni.shared.LoopMode
 import dev.codaomni.shared.LyricLineModel
 import dev.codaomni.shared.LyricParser
 import dev.codaomni.shared.MusicFormatters
@@ -87,6 +88,7 @@ private fun CodaOmniAndroidApp() {
     var activeTab by remember { mutableStateOf("home") }
     var nowPlayingOpen by remember { mutableStateOf(false) }
     var bridgeOnline by remember { mutableStateOf(false) }
+    var bridgeUrlInput by remember { mutableStateOf(bridge.baseUrl) }
     var currentSong by remember { mutableStateOf<SongModel?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var positionMs by remember { mutableLongStateOf(0L) }
@@ -94,30 +96,45 @@ private fun CodaOmniAndroidApp() {
     var qualityLabel by remember { mutableStateOf("标准") }
     var searchKeyword by remember { mutableStateOf("") }
     var lyrics by remember { mutableStateOf<List<LyricLineModel>>(emptyList()) }
+    var lyricOffsetMs by remember { mutableLongStateOf(0L) }
+    var loopMode by remember { mutableStateOf(LoopMode.REPEAT_ALL) }
+    var totalPlays by remember { mutableIntStateOf(0) }
+    var totalListenedMs by remember { mutableLongStateOf(0L) }
 
     val localTracks = remember { mutableStateListOf<SongModel>() }
+    val recommendTracks = remember { mutableStateListOf<SongModel>() }
+    val likedTracks = remember { mutableStateListOf<SongModel>() }
     val searchResults = remember { mutableStateListOf<SongModel>() }
     val plugins = remember { mutableStateListOf<PluginSummaryModel>() }
 
-    // 绑定 Media3 后台播放服务
+    suspend fun refreshBridgeData() {
+        bridgeOnline = bridge.checkHealth()
+        plugins.clear()
+        recommendTracks.clear()
+        if (bridgeOnline) {
+            plugins.addAll(bridge.listPlugins())
+            recommendTracks.addAll(bridge.fetchRecommend())
+        }
+    }
+
     LaunchedEffect(Unit) {
         val token = SessionToken(context, ComponentName(context, CodaPlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         future.addListener({ mediaController = future.get() }, MoreExecutors.directExecutor())
-
-        bridgeOnline = bridge.checkHealth()
-        if (bridgeOnline) {
-            plugins.clear()
-            plugins.addAll(bridge.listPlugins())
-        }
+        refreshBridgeData()
     }
 
-    // 定期同步进度与歌词游标
     LaunchedEffect(mediaController) {
+        var lastPos = 0L
         while (true) {
             mediaController?.let { ctrl ->
                 isPlaying = ctrl.isPlaying
-                positionMs = ctrl.currentPosition.coerceAtLeast(0L)
+                val nowPos = ctrl.currentPosition.coerceAtLeast(0L)
+                if (isPlaying && nowPos > lastPos && nowPos - lastPos < 2000L) {
+                    totalListenedMs += (nowPos - lastPos)
+                }
+                lastPos = nowPos
+                positionMs = nowPos
                 if (ctrl.duration > 0L) durationMs = ctrl.duration
             }
             delay(200L)
@@ -128,6 +145,7 @@ private fun CodaOmniAndroidApp() {
         queue.setQueue(songs, startIndex)
         val song = queue.currentSong ?: return
         currentSong = song
+        totalPlays += 1
         scope.launch {
             val playUri = if (!song.localUri.isNullOrBlank()) {
                 qualityLabel = "无损 · 本地文件"
@@ -143,7 +161,7 @@ private fun CodaOmniAndroidApp() {
                     MediaMetadata.Builder()
                         .setTitle(song.title)
                         .setArtist(song.artistText)
-                        .build()
+                        .build(),
                 )
                 .build()
             mediaController?.apply {
@@ -153,6 +171,15 @@ private fun CodaOmniAndroidApp() {
             }
             val (lrc, trans) = bridge.resolveLyrics(song)
             lyrics = if (!lrc.isNullOrBlank()) LyricParser.parseLrc(lrc, trans) else emptyList()
+        }
+    }
+
+    fun toggleLike(song: SongModel) {
+        val existing = likedTracks.indexOfFirst { it.songKey == song.songKey }
+        if (existing >= 0) {
+            likedTracks.removeAt(existing)
+        } else {
+            likedTracks.add(0, song)
         }
     }
 
@@ -167,25 +194,36 @@ private fun CodaOmniAndroidApp() {
                     title = name.substringBeforeLast('.'),
                     artistText = "本机音频",
                     localUri = uri.toString(),
-                )
+                ),
             )
         }
     }
 
     if (nowPlayingOpen && currentSong != null) {
-        val activeIdx = LyricParser.findActiveIndex(lyrics, positionMs)
+        val song = currentSong!!
+        val activeIdx = LyricParser.findActiveIndex(lyrics, positionMs, lyricOffsetMs)
+        val isLiked = likedTracks.any { it.songKey == song.songKey }
         NowPlayingScreen(
-            song = currentSong!!,
+            song = song,
             isPlaying = isPlaying,
+            isLiked = isLiked,
+            loopMode = loopMode,
             positionMs = positionMs,
             durationMs = durationMs,
             qualityLabel = qualityLabel,
             lyrics = lyrics,
             activeLyricIndex = activeIdx,
+            lyricOffsetMs = lyricOffsetMs,
             onDismiss = { nowPlayingOpen = false },
-            onTogglePlay = {
-                mediaController?.let { if (it.isPlaying) it.pause() else it.play() }
+            onTogglePlay = { mediaController?.let { if (it.isPlaying) it.pause() else it.play() } },
+            onToggleLike = { toggleLike(song) },
+            onCycleLoopMode = {
+                val all = LoopMode.entries
+                val nextMode = all[(all.indexOf(loopMode) + 1) % all.size]
+                loopMode = nextMode
+                queue.loopMode = nextMode
             },
+            onAdjustLyricOffset = { delta -> lyricOffsetMs += delta },
             onPrev = {
                 queue.movePrevious()?.let { playSongList(queue.allTracks, queue.allTracks.indexOf(it)) }
             },
@@ -201,7 +239,6 @@ private fun CodaOmniAndroidApp() {
         containerColor = Color(0xFF0C0D12),
         bottomBar = {
             Column {
-                // 底部 64dp 悬浮圆角迷你播放条
                 currentSong?.let { song ->
                     Row(
                         modifier = Modifier
@@ -250,21 +287,21 @@ private fun CodaOmniAndroidApp() {
             Text(
                 text = when (activeTab) {
                     "search" -> "聚合搜索"
-                    "library" -> "本地与音乐库"
-                    "plugins" -> "插件中心 (.codaplugin)"
+                    "library" -> "音乐库与听歌报告"
+                    "plugins" -> "插件中心与网关"
                     else -> "Coda-Omni"
                 },
                 color = Color.White,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = if (bridgeOnline) "纯原生 Android 客户端 · 桥接服务在线（${plugins.size} 个插件）" else "纯原生 Android 离线模式 · 不内置第三方平台插件",
+                text = if (bridgeOnline) "纯原生 Android 客户端 · 桥接在线（${plugins.size} 插件）" else "纯原生 Android 离线模式 · 不内置第三方平台插件",
                 color = Color.White.copy(alpha = 0.65f),
                 fontSize = 12.5.sp,
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             when (activeTab) {
                 "search" -> {
@@ -280,7 +317,13 @@ private fun CodaOmniAndroidApp() {
                             onClick = {
                                 scope.launch {
                                     searchResults.clear()
-                                    if (bridgeOnline) searchResults.addAll(bridge.aggregateSearchSongs(searchKeyword))
+                                    val kw = searchKeyword.trim()
+                                    if (kw.isNotEmpty()) {
+                                        searchResults.addAll(localTracks.filter {
+                                            it.title.contains(kw, ignoreCase = true) || it.artistText.contains(kw, ignoreCase = true)
+                                        })
+                                        if (bridgeOnline) searchResults.addAll(bridge.aggregateSearchSongs(kw))
+                                    }
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFC3C44)),
@@ -292,13 +335,44 @@ private fun CodaOmniAndroidApp() {
                     TrackLazyList(searchResults) { idx -> playSongList(searchResults, idx) }
                 }
 
+                "library" -> {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ReportStatCard("累计播放次", "$totalPlays", Modifier.weight(1f))
+                        ReportStatCard("收听分钟", "${totalListenedMs / 60_000L}", Modifier.weight(1f))
+                        ReportStatCard("我喜欢", "${likedTracks.size}", Modifier.weight(1f))
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text("我喜欢的音乐", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TrackLazyList(likedTracks) { idx -> playSongList(likedTracks, idx) }
+                }
+
                 "plugins" -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = bridgeUrlInput,
+                            onValueChange = { bridgeUrlInput = it },
+                            placeholder = { Text("自托管 Bridge 地址") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                        )
+                        Button(
+                            onClick = {
+                                bridge.baseUrl = bridgeUrlInput
+                                scope.launch { refreshBridgeData() }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFC3C44)),
+                        ) {
+                            Text("连接")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Coda-Omni 严守纯净宿主原则，不内置或发布任何第三方音乐平台插件。已安装插件列表如下：",
-                        color = Color.White.copy(alpha = 0.75f),
-                        fontSize = 13.sp,
+                        text = "纯净宿主原则：不内置或发布第三方商业平台插件。已启用插件：",
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 12.5.sp,
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         itemsIndexed(plugins) { _, p ->
                             Column(
@@ -316,17 +390,40 @@ private fun CodaOmniAndroidApp() {
                 }
 
                 else -> {
-                    Button(
-                        onClick = { audioPicker.launch(arrayOf("audio/*")) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFC3C44)),
-                    ) {
-                        Text("导入本机离线音频")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { audioPicker.launch(arrayOf("audio/*")) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFC3C44)),
+                        ) {
+                            Text("导入本机离线音频")
+                        }
+                        Button(
+                            onClick = { scope.launch { refreshBridgeData() } },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF23283A)),
+                        ) {
+                            Text("刷新推荐")
+                        }
                     }
                     Spacer(modifier = Modifier.height(14.dp))
-                    TrackLazyList(localTracks) { idx -> playSongList(localTracks, idx) }
+                    val merged = remember(localTracks.size, recommendTracks.size) { localTracks + recommendTracks }
+                    TrackLazyList(merged) { idx -> playSongList(merged, idx) }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReportStatCard(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .padding(vertical = 12.dp, horizontal = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(value, color = Color(0xFFFC3C44), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp)
     }
 }
 

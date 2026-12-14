@@ -29,6 +29,35 @@ class BridgeClient:
         except (urllib.error.URLError, TimeoutError, ValueError):
             return False
 
+    def set_base_url(self, base_url: str) -> str:
+        clean = base_url.strip().rstrip('/')
+        self.base_url = clean or 'http://127.0.0.1:4318'
+        return self.base_url
+
+    def fetch_recommend(self) -> list[Song]:
+        try:
+            data = self._request_json('GET', '/api/recommend')
+        except Exception:
+            return []
+        songs: list[Song] = []
+        for item in data.get('tracks', []):
+            artists_raw = item.get('artists')
+            if isinstance(artists_raw, list):
+                artist_text = ' / '.join(str(a.get('name', '')) for a in artists_raw if a.get('name')) or '未知歌手'
+            else:
+                artist_text = str(artists_raw or '未知歌手')
+            songs.append(
+                Song(
+                    id=str(item.get('id', '')),
+                    source_id=str(item.get('sourceId', 'plugin')),
+                    title=str(item.get('title', '')),
+                    artist_text=artist_text,
+                    duration_ms=int(item.get('durationMs') or 0),
+                    cover_url=item.get('coverUrl'),
+                )
+            )
+        return songs
+
     def list_plugins(self) -> list[dict[str, Any]]:
         try:
             return list(self._request_json('GET', '/api/plugins').get('plugins', []))

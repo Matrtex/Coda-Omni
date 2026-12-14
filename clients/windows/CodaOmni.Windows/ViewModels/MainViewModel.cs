@@ -1,9 +1,11 @@
-// Windows 原生主窗口 MVVM 视图模型：统筹导航、播放控制、歌词同步、插件管理与听歌报告。
+// Windows 原生主窗口 MVVM 视图模型：统筹六大页面导航、播放控制、进度定位、歌词偏移、睡眠定时、插件管理与听歌报告。
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Threading;
 using CodaOmni.Windows.Models;
 using CodaOmni.Windows.Services;
 
@@ -14,9 +16,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private readonly BridgeClient _bridge = new();
     private readonly LocalLibraryService _library = new();
     private readonly NativeAudioEngine _audio = new();
+    private readonly DispatcherTimer _sleepTimer = new();
 
     private string _activePage = "home";
-    private string _statusMessage = "就绪 · 拖入本地音频或导入 .codaplugin 开始聆听";
+    private string _statusMessage = "就绪 · 拖入本地音频或连接自托管 Bridge 开始聆听";
+    private string _bridgeUrl = "http://127.0.0.1:4318";
     private bool _bridgeOnline;
     private SongItem? _currentSong;
     private bool _isPlaying;
@@ -25,6 +29,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _qualityLabel = "标准";
     private string _currentLyricLine = "暂无同步歌词";
     private string _currentLyricTranslation = string.Empty;
+    private long _lyricOffsetMs;
+    private int _sleepMinutesLeft;
     private double _volume = 0.85;
     private string _searchKeyword = string.Empty;
     private long _sessionStartedAt;
@@ -33,17 +39,49 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public ObservableCollection<SongItem> LocalTracks { get; } = new();
+    public ObservableCollection<SongItem> RecommendTracks { get; } = new();
     public ObservableCollection<SongItem> LikedSongs { get; } = new();
     public ObservableCollection<SongItem> SearchResults { get; } = new();
     public ObservableCollection<PluginSummary> Plugins { get; } = new();
     public ObservableCollection<LyricLineItem> LyricLines { get; } = new();
+    public ObservableCollection<ListeningRecordItem> RecentRecords { get; } = new();
 
     public List<ListeningRecordItem> History { get; private set; } = new();
 
     public string ActivePage
     {
         get => _activePage;
-        set => SetField(ref _activePage, value);
+        set
+        {
+            if (SetField(ref _activePage, value))
+            {
+                OnPropertyChanged(nameof(HomeVisibility));
+                OnPropertyChanged(nameof(SearchVisibility));
+                OnPropertyChanged(nameof(LikedVisibility));
+                OnPropertyChanged(nameof(LyricsVisibility));
+                OnPropertyChanged(nameof(ReportVisibility));
+                OnPropertyChanged(nameof(PluginsVisibility));
+            }
+        }
+    }
+
+    public Visibility HomeVisibility => ActivePage == "home" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SearchVisibility => ActivePage == "search" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility LikedVisibility => ActivePage == "liked" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility LyricsVisibility => ActivePage == "lyrics" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ReportVisibility => ActivePage == "report" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility PluginsVisibility => ActivePage == "plugins" ? Visibility.Visible : Visibility.Collapsed;
+
+    public string BridgeUrl
+    {
+        get => _bridgeUrl;
+        set
+        {
+            if (SetField(ref _bridgeUrl, value))
+            {
+                _bridge.BaseUrl = value;
+            }
+        }
     }
 
     public string StatusMessage
@@ -67,15 +105,24 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool IsPlaying
     {
         get => _isPlaying;
-        private set => SetField(ref _isPlaying, value);
+        private set
+        {
+            if (SetField(ref _isPlaying, value)) OnPropertyChanged(nameof(PlayButtonText));
+        }
     }
+
+    public string PlayButtonText => IsPlaying ? "暂停" : "播放";
 
     public long PositionMs
     {
         get => _positionMs;
         private set
         {
-            if (SetField(ref _positionMs, value)) OnPropertyChanged(nameof(PositionLabel));
+            if (SetField(ref _positionMs, value))
+            {
+                OnPropertyChanged(nameof(PositionLabel));
+                OnPropertyChanged(nameof(ProgressSeconds));
+            }
         }
     }
 
@@ -84,10 +131,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _durationMs;
         private set
         {
-            if (SetField(ref _durationMs, value)) OnPropertyChanged(nameof(DurationLabel));
+            if (SetField(ref _durationMs, value))
+            {
+                OnPropertyChanged(nameof(DurationLabel));
+                OnPropertyChanged(nameof(DurationSeconds));
+            }
         }
     }
 
+    public double ProgressSeconds => PositionMs / 1000.0;
+    public double DurationSeconds => Math.Max(1.0, DurationMs / 1000.0);
     public string PositionLabel => FormatHelpers.FormatDuration(PositionMs);
     public string DurationLabel => FormatHelpers.FormatDuration(DurationMs);
 
@@ -108,6 +161,40 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _currentLyricTranslation;
         private set => SetField(ref _currentLyricTranslation, value);
     }
+
+    public long LyricOffsetMs
+    {
+        get => _lyricOffsetMs;
+        private set
+        {
+            if (SetField(ref _lyricOffsetMs, value))
+            {
+                OnPropertyChanged(nameof(LyricOffsetLabel));
+                UpdateActiveLyric(PositionMs);
+            }
+        }
+    }
+
+    public string LyricOffsetLabel => $"歌词偏移：{LyricOffsetMs / 1000.0:+0.0;-0.0;0.0}s";
+
+    public string LoopModeLabel => _audio.LoopMode switch
+    {
+        PlaybackLoopMode.RepeatAll => "列表循环",
+        PlaybackLoopMode.Shuffle => "随机播放",
+        PlaybackLoopMode.RepeatOne => "单曲循环",
+        _ => "顺序播放"
+    };
+
+    public int SleepMinutesLeft
+    {
+        get => _sleepMinutesLeft;
+        private set
+        {
+            if (SetField(ref _sleepMinutesLeft, value)) OnPropertyChanged(nameof(SleepButtonLabel));
+        }
+    }
+
+    public string SleepButtonLabel => SleepMinutesLeft > 0 ? $"定时 {SleepMinutesLeft}m" : "睡眠定时";
 
     public double Volume
     {
@@ -133,6 +220,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         foreach (var s in _library.LoadLikedSongs()) LikedSongs.Add(s);
         History = _library.LoadHistory();
+        RefreshRecentRecords();
 
         _audio.PlayStateChanged += playing => IsPlaying = playing;
         _audio.ProgressUpdated += (pos, dur) =>
@@ -142,19 +230,37 @@ public sealed class MainViewModel : INotifyPropertyChanged
             UpdateActiveLyric(pos);
         };
         _audio.TrackEnded += () => _ = PlayNextAsync(false);
+
+        _sleepTimer.Interval = TimeSpan.FromMinutes(1);
+        _sleepTimer.Tick += (_, _) =>
+        {
+            if (SleepMinutesLeft <= 1)
+            {
+                _sleepTimer.Stop();
+                SleepMinutesLeft = 0;
+                if (IsPlaying) _audio.TogglePlayPause();
+                StatusMessage = "睡眠定时结束，已自动暂停播放";
+            }
+            else
+            {
+                SleepMinutesLeft -= 1;
+            }
+        };
     }
 
     public async Task InitializeAsync()
     {
+        _bridge.BaseUrl = BridgeUrl;
         BridgeOnline = await _bridge.CheckHealthAsync();
         if (BridgeOnline)
         {
             await RefreshPluginsAsync();
-            StatusMessage = $"已连接本地插件桥接服务 · 已安装 {Plugins.Count} 个插件";
+            await RefreshRecommendAsync();
+            StatusMessage = $"已连接插件桥接服务 ({BridgeUrl}) · 已安装 {Plugins.Count} 个插件";
         }
         else
         {
-            StatusMessage = "离线本地模式（支持直接拖入本地音频播放，启动 Bridge 后可使用插件）";
+            StatusMessage = "离线本地模式（可直接拖入本地音频播放，启动 Bridge 后自动启用插件）";
         }
     }
 
@@ -163,6 +269,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
         Plugins.Clear();
         var list = await _bridge.ListPluginsAsync();
         foreach (var p in list) Plugins.Add(p);
+    }
+
+    public async Task RefreshRecommendAsync()
+    {
+        RecommendTracks.Clear();
+        var list = await _bridge.FetchRecommendAsync();
+        foreach (var t in list) RecommendTracks.Add(t);
     }
 
     public async Task InstallPluginZipAsync(string zipPath)
@@ -219,7 +332,45 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public void TogglePlayPause() => _audio.TogglePlayPause();
 
-    public void SeekToMs(long ms) => _audio.SeekToMs(ms);
+    public void SeekToMs(long ms)
+    {
+        _audio.SeekToMs(ms);
+        PositionMs = Math.Max(0, ms);
+        UpdateActiveLyric(PositionMs);
+    }
+
+    public void AdjustLyricOffset(long deltaMs) => LyricOffsetMs += deltaMs;
+
+    public void CycleLoopMode()
+    {
+        _audio.LoopMode = _audio.LoopMode switch
+        {
+            PlaybackLoopMode.RepeatAll => PlaybackLoopMode.Shuffle,
+            PlaybackLoopMode.Shuffle => PlaybackLoopMode.RepeatOne,
+            PlaybackLoopMode.RepeatOne => PlaybackLoopMode.Sequence,
+            _ => PlaybackLoopMode.RepeatAll
+        };
+        OnPropertyChanged(nameof(LoopModeLabel));
+        StatusMessage = $"播放模式：{LoopModeLabel}";
+    }
+
+    public void CycleSleepTimer()
+    {
+        var presets = new[] { 0, 15, 30, 60 };
+        var idx = Array.IndexOf(presets, SleepMinutesLeft);
+        var next = presets[(idx + 1) % presets.Length];
+        SleepMinutesLeft = next;
+        _sleepTimer.Stop();
+        if (next > 0)
+        {
+            _sleepTimer.Start();
+            StatusMessage = $"已开启睡眠定时：{next} 分钟后暂停";
+        }
+        else
+        {
+            StatusMessage = "已关闭睡眠定时";
+        }
+    }
 
     public async Task PlayNextAsync(bool manual = true)
     {
@@ -313,7 +464,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void UpdateActiveLyric(long posMs)
     {
-        var idx = LyricParser.FindActiveLineIndex(_lyrics, posMs);
+        var idx = LyricParser.FindActiveLineIndex(_lyrics, posMs, LyricOffsetMs);
         if (idx >= 0 && idx < _lyrics.Count)
         {
             CurrentLyricLine = _lyrics[idx].Text;
@@ -337,7 +488,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
             Completed = completed
         });
         _library.SaveHistory(History);
+        RefreshRecentRecords();
         OnPropertyChanged(nameof(Report));
+    }
+
+    private void RefreshRecentRecords()
+    {
+        RecentRecords.Clear();
+        foreach (var item in History.Take(30)) RecentRecords.Add(item);
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? name = null)

@@ -1,4 +1,4 @@
-// 快应用原生 Bridge 协议客户端：基于 @system.fetch 与 @system.storage。
+// 快应用原生 Bridge 协议客户端：100% 对齐 server/bridge 真实路由（@system.fetch + @system.storage）。
 
 import fetch from '@system.fetch'
 import storage from '@system.storage'
@@ -11,6 +11,32 @@ let cachedBridgeUrl = DEFAULT_BRIDGE_URL
 function normalizeUrl(raw) {
   const s = String(raw || '').trim()
   return s ? s.replace(/\/+$/, '') : DEFAULT_BRIDGE_URL
+}
+
+function extractArtists(raw) {
+  if (typeof raw === 'string' && raw) return raw
+  if (Array.isArray(raw)) {
+    const names = raw.map((a) => (typeof a === 'string' ? a : (a && a.name) || '')).filter(Boolean)
+    if (names.length) return names.join(' / ')
+  }
+  return '未知歌手'
+}
+
+function normalizeTrack(item, sourceId, sourceName) {
+  const albumRaw = item.album
+  return {
+    id: String(item.id || ''),
+    sourceId: item.sourceId || sourceId || 'plugin',
+    sourceName: item.sourceName || sourceName || sourceId || '插件音源',
+    title: item.title || item.name || '未命名曲目',
+    artist: extractArtists(item.artists || item.artist || item.artistText),
+    album: typeof albumRaw === 'string' ? albumRaw : ((albumRaw && albumRaw.name) || ''),
+    coverUrl: item.coverUrl || '',
+    duration: item.durationMs ? Math.round(item.durationMs / 1000) : (Number(item.duration) || 0),
+    durationMs: Number(item.durationMs) || 0,
+    quality: item.quality || 'high',
+    audioUrl: item.url || item.audioUrl || ''
+  }
 }
 
 export function loadBridgeUrl() {
@@ -94,39 +120,62 @@ export function listPlugins() {
 }
 
 export function fetchRecommend(pluginId) {
-  return requestJson('/api/recommend', { query: { pluginId: pluginId || '' } })
+  return requestJson('/api/recommend', { query: { pluginId: pluginId || '' } }).then((res) => ({
+    tracks: ((res && res.tracks) || []).map((t) => normalizeTrack(t, t.sourceId, t.sourceName))
+  }))
 }
 
 export function searchTracks(keyword, pluginId) {
-  return requestJson('/api/search', {
-    query: { keyword, type: 'song', pluginId: pluginId || '', page: 1, limit: 30 }
+  const body = { keyword, type: 'songs', limit: 25, offset: 0 }
+  if (pluginId) body.sourceIds = [pluginId]
+  return requestJson('/api/aggregate/search', { method: 'POST', body }).then((res) => {
+    const merged = []
+    ;((res && res.results) || []).forEach((b) => {
+      ;(b.items || []).forEach((item) => {
+        merged.push(normalizeTrack(item, b.sourceId, b.sourceName))
+      })
+    })
+    return { tracks: merged }
   })
 }
 
 export function resolveTrackUrl(track) {
-  return requestJson('/api/track/url', {
+  return requestJson('/api/playback/resolve', {
     method: 'POST',
     body: {
-      pluginId: track.pluginId || track.platform || '',
-      trackId: track.id,
-      quality: 'high',
-      track
+      song: {
+        id: track.id,
+        sourceId: track.sourceId || 'plugin',
+        title: track.title,
+        artists: track.artist,
+        durationMs: track.durationMs || 0
+      },
+      quality: 'lossless'
     }
-  })
+  }).then((res) => ({
+    url: (res && res.audio && res.audio.url) || ''
+  }))
 }
 
 export function fetchLyrics(track) {
-  return requestJson('/api/lyrics', {
-    query: {
-      pluginId: track.pluginId || track.platform || '',
-      trackId: track.id,
-      title: track.title || '',
-      artist: track.artist || ''
+  return requestJson('/api/lyrics/resolve', {
+    method: 'POST',
+    body: {
+      song: {
+        id: track.id,
+        sourceId: track.sourceId || 'plugin',
+        title: track.title || '',
+        artists: track.artist || '',
+        durationMs: track.durationMs || 0
+      },
+      allowCommunityFallback: true
     }
-  })
+  }).then((res) => ({
+    lrc: (res && res.lyrics && res.lyrics.lrc) || ''
+  }))
 }
 
 export function formatQuality(q) {
-  const map = { hires: 'Hi-Res', lossless: 'FLAC', flac: 'FLAC', high: '320k', standard: '128k' }
+  const map = { hires: 'Hi-Res', lossless: 'FLAC', flac: 'FLAC', exhigh: '320k', high: '320k', standard: '128k' }
   return map[String(q || '').toLowerCase()] || 'HQ'
 }

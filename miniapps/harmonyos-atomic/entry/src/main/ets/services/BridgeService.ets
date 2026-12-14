@@ -1,26 +1,53 @@
-// 鸿蒙元服务 Bridge 网络客户端：基于 @kit.NetworkKit 原生 http 协议直连自托管网关。
+// 鸿蒙元服务 Bridge 网络客户端：100% 对齐 server/bridge 真实路由与响应结构。
 
 import { http } from '@kit.NetworkKit';
 import { PluginBrief, TrackItem } from '../models/MusicModels';
 
-interface RecommendResponse {
-  tracks?: TrackItem[];
-  songs?: TrackItem[];
-  items?: TrackItem[];
-}
-
-interface PluginListResponse {
-  plugins?: PluginBrief[];
-}
-
-interface TrackUrlResponse {
+interface RawSongItem {
+  id?: string;
+  sourceId?: string;
+  sourceName?: string;
+  title?: string;
+  artists?: string | Array<Record<string, string>>;
+  artist?: string;
+  album?: string | Record<string, string>;
+  coverUrl?: string;
+  durationMs?: number;
+  quality?: string;
   url?: string;
 }
 
-interface LyricResponse {
-  lrc?: string;
-  lyric?: string;
-  raw?: string;
+interface RecommendResponse {
+  tracks?: RawSongItem[];
+}
+
+interface SearchBucket {
+  sourceId?: string;
+  sourceName?: string;
+  items?: RawSongItem[];
+}
+
+interface AggregateSearchResponse {
+  results?: SearchBucket[];
+}
+
+interface RawPluginRecord {
+  id?: string;
+  mode?: string;
+  active?: boolean;
+  manifest?: Record<string, Object>;
+}
+
+interface PluginListResponse {
+  plugins?: RawPluginRecord[];
+}
+
+interface PlaybackResolveResponse {
+  audio?: Record<string, Object>;
+}
+
+interface LyricResolveResponse {
+  lyrics?: Record<string, Object>;
 }
 
 export class BridgeService {
@@ -60,6 +87,38 @@ export class BridgeService {
     }
   }
 
+  private normalizeTrack(raw: RawSongItem, fallbackSource: string, fallbackName: string): TrackItem {
+    let artistText = raw.artist ?? '未知歌手';
+    if (typeof raw.artists === 'string' && raw.artists.length > 0) {
+      artistText = raw.artists;
+    } else if (Array.isArray(raw.artists)) {
+      const names: string[] = [];
+      for (let i = 0; i < raw.artists.length; i++) {
+        const n = raw.artists[i]['name'];
+        if (n) names.push(n);
+      }
+      if (names.length > 0) artistText = names.join(' / ');
+    }
+    let albumName = '';
+    if (typeof raw.album === 'string') {
+      albumName = raw.album;
+    } else if (raw.album && raw.album['name']) {
+      albumName = raw.album['name'];
+    }
+    return {
+      id: raw.id ?? '',
+      title: raw.title ?? '未命名曲目',
+      artist: artistText,
+      album: albumName,
+      coverUrl: raw.coverUrl ?? '',
+      duration: raw.durationMs ? Math.round(raw.durationMs / 1000) : 0,
+      quality: raw.quality ?? 'high',
+      pluginId: raw.sourceId ?? fallbackSource,
+      sourceName: raw.sourceName ?? fallbackName,
+      audioUrl: raw.url
+    };
+  }
+
   public async checkHealth(): Promise<boolean> {
     try {
       await this.requestJson<Object>('/api/health');
@@ -72,37 +131,91 @@ export class BridgeService {
   public async listPlugins(): Promise<PluginBrief[]> {
     const res = await this.requestJson<PluginListResponse>('/api/plugins');
     const items = res.plugins ?? [];
-    return items.filter((p: PluginBrief) => p.enabled !== false);
+    const out: PluginBrief[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const p = items[i];
+      const id = p.id ?? '';
+      if (!id) continue;
+      const manifest = p.manifest ?? {};
+      const nameVal = manifest['name'];
+      const name = typeof nameVal === 'string' ? nameVal : id;
+      const versionVal = manifest['version'];
+      const version = typeof versionVal === 'string' ? versionVal : '1.0.0';
+      const enabled = p.active !== false && p.mode !== 'disabled';
+      if (enabled) {
+        out.push({ id, name, version, enabled });
+      }
+    }
+    return out;
   }
 
   public async fetchRecommend(pluginId: string = ''): Promise<TrackItem[]> {
     const q = pluginId ? `?pluginId=${encodeURIComponent(pluginId)}` : '';
     const res = await this.requestJson<RecommendResponse>(`/api/recommend${q}`);
-    return res.tracks ?? res.songs ?? res.items ?? [];
+    const rows = res.tracks ?? [];
+    return rows.map((r: RawSongItem) => this.normalizeTrack(r, 'plugin', '插件推荐'));
   }
 
   public async searchTracks(keyword: string, pluginId: string = ''): Promise<TrackItem[]> {
-    const q = `?keyword=${encodeURIComponent(keyword)}&type=song&pluginId=${encodeURIComponent(pluginId)}&page=1&limit=30`;
-    const res = await this.requestJson<RecommendResponse>(`/api/search${q}`);
-    return res.tracks ?? res.songs ?? res.items ?? [];
+    const payload: Record<string, Object> = {
+      'keyword': keyword,
+      'type': 'songs',
+      'limit': 25,
+      'offset': 0
+    };
+    if (pluginId) {
+      payload['sourceIds'] = [pluginId];
+    }
+    const res = await this.requestJson<AggregateSearchResponse>('/api/aggregate/search', http.RequestMethod.POST, payload);
+    const buckets = res.results ?? [];
+    const merged: TrackItem[] = [];
+    for (let i = 0; i < buckets.length; i++) {
+      const b = buckets[i];
+      const srcId = b.sourceId ?? 'plugin';
+      const srcName = b.sourceName ?? srcId;
+      const items = b.items ?? [];
+      for (let j = 0; j < items.length; j++) {
+        merged.push(this.normalizeTrack(items[j], srcId, srcName));
+      }
+    }
+    return merged;
   }
 
   public async resolveTrackUrl(track: TrackItem): Promise<string> {
     if (track.audioUrl) return track.audioUrl;
-    const payload: Record<string, Object> = {
-      'pluginId': track.pluginId,
-      'trackId': track.id,
-      'quality': 'high',
-      'track': track
+    const songObj: Record<string, Object> = {
+      'id': track.id,
+      'sourceId': track.pluginId,
+      'title': track.title,
+      'artists': track.artist,
+      'durationMs': track.duration * 1000
     };
-    const res = await this.requestJson<TrackUrlResponse>('/api/track/url', http.RequestMethod.POST, payload);
-    return res.url ?? '';
+    const payload: Record<string, Object> = {
+      'song': songObj,
+      'quality': 'lossless'
+    };
+    const res = await this.requestJson<PlaybackResolveResponse>('/api/playback/resolve', http.RequestMethod.POST, payload);
+    const audio = res.audio ?? {};
+    const urlVal = audio['url'];
+    return typeof urlVal === 'string' ? urlVal : '';
   }
 
   public async fetchLyrics(track: TrackItem): Promise<string> {
-    const q = `?pluginId=${encodeURIComponent(track.pluginId)}&trackId=${encodeURIComponent(track.id)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`;
-    const res = await this.requestJson<LyricResponse>(`/api/lyrics${q}`);
-    return res.lrc ?? res.lyric ?? res.raw ?? '';
+    const songObj: Record<string, Object> = {
+      'id': track.id,
+      'sourceId': track.pluginId,
+      'title': track.title,
+      'artists': track.artist,
+      'durationMs': track.duration * 1000
+    };
+    const payload: Record<string, Object> = {
+      'song': songObj,
+      'allowCommunityFallback': true
+    };
+    const res = await this.requestJson<LyricResolveResponse>('/api/lyrics/resolve', http.RequestMethod.POST, payload);
+    const lyr = res.lyrics ?? {};
+    const lrcVal = lyr['lrc'];
+    return typeof lrcVal === 'string' ? lrcVal : '';
   }
 }
 

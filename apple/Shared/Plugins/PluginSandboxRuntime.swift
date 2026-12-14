@@ -10,13 +10,21 @@ public struct PluginManifestModel: Codable, Identifiable {
     public let version: String
     public let main: String
     public let hosts: [String]?
+
+    public init(coda: Int, id: String, version: String, main: String, hosts: [String]? = nil) {
+        self.coda = coda
+        self.id = id
+        self.version = version
+        self.main = main
+        self.hosts = hosts
+    }
 }
 
 public final class PluginSandboxRuntime {
     private let context: JSContext
     public let manifest: PluginManifestModel
     private let allowedHosts: [String]
-    private(set) var registeredSourceIds: [String] = []
+    public private(set) var registeredSourceIds: [String] = []
 
     public init(manifest: PluginManifestModel, scriptSource: String) throws {
         guard manifest.coda == 1 else {

@@ -10,12 +10,41 @@ namespace CodaOmni.Windows.Services;
 public sealed class BridgeClient
 {
     private readonly HttpClient _http;
-    private readonly string _baseUrl;
+    private string _baseUrl;
+
+    public string BaseUrl
+    {
+        get => _baseUrl;
+        set => _baseUrl = string.IsNullOrWhiteSpace(value) ? "http://127.0.0.1:4318" : value.Trim().TrimEnd('/');
+    }
 
     public BridgeClient(string baseUrl = "http://127.0.0.1:4318")
     {
         _baseUrl = baseUrl.TrimEnd('/');
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+    }
+
+    public async Task<List<SongItem>> FetchRecommendAsync()
+    {
+        var list = new List<SongItem>();
+        using var res = await _http.GetAsync($"{_baseUrl}/api/recommend");
+        if (!res.IsSuccessStatusCode) return list;
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        if (!doc.RootElement.TryGetProperty("tracks", out var arr)) return list;
+
+        foreach (var s in arr.EnumerateArray())
+        {
+            list.Add(new SongItem
+            {
+                Id = s.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? string.Empty : string.Empty,
+                SourceId = s.TryGetProperty("sourceId", out var srcEl) ? srcEl.GetString() ?? "plugin" : "plugin",
+                Title = s.TryGetProperty("title", out var tEl) ? tEl.GetString() ?? string.Empty : string.Empty,
+                ArtistText = ExtractArtists(s),
+                DurationMs = s.TryGetProperty("durationMs", out var dur) && dur.ValueKind == JsonValueKind.Number ? dur.GetInt64() : 0,
+                CoverUrl = s.TryGetProperty("coverUrl", out var cov) ? cov.GetString() : null
+            });
+        }
+        return list;
     }
 
     public async Task<bool> CheckHealthAsync()

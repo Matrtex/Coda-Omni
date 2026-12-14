@@ -227,6 +227,37 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
         return sendJson(res, 200, { result });
       }
 
+      // === 聚合推荐（汇总已启用插件的推荐曲目与歌单，未安装插件时返回空列表） ===
+      if (method === 'GET' && pathname === '/api/recommend') {
+        const filterPlugin = url.searchParams.get('pluginId') || '';
+        const targetSources = pluginManager
+          .listSources()
+          .filter((s) => s.mode === 'enabled' && s.capabilities.includes('recommend@1'))
+          .filter((s) => !filterPlugin || s.id === filterPlugin);
+
+        const tracks: Record<string, unknown>[] = [];
+        const playlists: Record<string, unknown>[] = [];
+        for (const src of targetSources) {
+          try {
+            const payload = (await pluginManager.invokeCapability(
+              src.id,
+              'recommend@1',
+              'getHome',
+              []
+            )) as { songs?: Record<string, unknown>[]; tracks?: Record<string, unknown>[]; playlists?: Record<string, unknown>[] };
+            for (const s of payload?.songs ?? payload?.tracks ?? []) {
+              tracks.push({ ...s, sourceId: src.id, sourceName: src.name });
+            }
+            for (const p of payload?.playlists ?? []) {
+              playlists.push({ ...p, sourceId: src.id, sourceName: src.name });
+            }
+          } catch {
+            // 单个插件推荐失败不影响其余音源
+          }
+        }
+        return sendJson(res, 200, { tracks, playlists });
+      }
+
       // === 聚合搜索 ===
       if (method === 'POST' && pathname === '/api/aggregate/search') {
         const body = await readJson<{

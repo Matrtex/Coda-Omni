@@ -1,4 +1,4 @@
-// Android 原生主界面全屏正在播放视图：流光渐变背景、同步歌词滚动与播控区。
+// Android 原生全屏正在播放视图：流光渐变背景、同步歌词滚动、偏移微调、喜欢收藏、循环模式与进度拖动。
 
 package dev.codaomni.android.ui
 
@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -39,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.shared.LoopMode
 import dev.codaomni.shared.LyricLineModel
 import dev.codaomni.shared.MusicFormatters
 import dev.codaomni.shared.SongModel
@@ -47,13 +50,19 @@ import dev.codaomni.shared.SongModel
 fun NowPlayingScreen(
     song: SongModel,
     isPlaying: Boolean,
+    isLiked: Boolean,
+    loopMode: LoopMode,
     positionMs: Long,
     durationMs: Long,
     qualityLabel: String,
     lyrics: List<LyricLineModel>,
     activeLyricIndex: Int,
+    lyricOffsetMs: Long,
     onDismiss: () -> Unit,
     onTogglePlay: () -> Unit,
+    onToggleLike: () -> Unit,
+    onCycleLoopMode: () -> Unit,
+    onAdjustLyricOffset: (Long) -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onSeek: (Long) -> Unit,
@@ -61,6 +70,12 @@ fun NowPlayingScreen(
     val fluidBrush = Brush.verticalGradient(
         colors = listOf(Color(0xFF2B224C), Color(0xFF1A162D), Color(0xFF0C0D12)),
     )
+    val modeLabel = when (loopMode) {
+        LoopMode.REPEAT_ALL -> "循环"
+        LoopMode.SHUFFLE -> "随机"
+        LoopMode.REPEAT_ONE -> "单曲"
+        LoopMode.SEQUENCE -> "顺序"
+    }
 
     Column(
         modifier = Modifier
@@ -78,17 +93,23 @@ fun NowPlayingScreen(
             }
             Text(
                 text = qualityLabel,
-                color = Color.White.copy(alpha = 0.8f),
+                color = Color.White.copy(alpha = 0.85f),
                 fontSize = 12.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(99.dp))
                     .background(Color.White.copy(alpha = 0.14f))
                     .padding(horizontal = 12.dp, vertical = 5.dp),
             )
-            Spacer(modifier = Modifier.size(48.dp))
+            IconButton(onClick = onToggleLike) {
+                Icon(
+                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = "喜欢",
+                    tint = if (isLiked) Color(0xFFFC3C44) else Color.White,
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         Text(
             text = song.title,
             color = Color.White,
@@ -105,9 +126,43 @@ fun NowPlayingScreen(
             overflow = TextOverflow.Ellipsis,
         )
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "歌词偏移 %.1fs".format(lyricOffsetMs / 1000.0),
+                color = Color.White.copy(alpha = 0.68f),
+                fontSize = 12.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "-0.5s",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable { onAdjustLyricOffset(-500L) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+                Text(
+                    text = "+0.5s",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable { onAdjustLyricOffset(500L) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
 
-        // 实时同步歌词滚动区
+        Spacer(modifier = Modifier.height(12.dp))
+
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
@@ -174,9 +229,19 @@ fun NowPlayingScreen(
         Spacer(modifier = Modifier.height(12.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Text(
+                text = modeLabel,
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 12.5.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable(onClick = onCycleLoopMode)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
             IconButton(onClick = onPrev) {
                 Icon(Icons.Rounded.SkipPrevious, contentDescription = "上一首", tint = Color.White, modifier = Modifier.size(34.dp))
             }
@@ -198,6 +263,7 @@ fun NowPlayingScreen(
             IconButton(onClick = onNext) {
                 Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(34.dp))
             }
+            Spacer(modifier = Modifier.size(44.dp))
         }
     }
 }

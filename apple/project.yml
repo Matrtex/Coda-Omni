@@ -10,6 +10,7 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.9"
+    GENERATE_INFOPLIST_FILE: YES
 
 targets:
   CodaOmniIOS:
@@ -24,8 +25,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.codaomni.ios
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_KEY_CFBundleDisplayName: Coda-Omni
-        INFOPLIST_KEY_UILaunchScreen_Generation: true
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIBackgroundModes: audio
+        INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads: YES
 
   CodaOmniMac:
     type: application
@@ -38,6 +40,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.codaomni.macos
         INFOPLIST_KEY_CFBundleDisplayName: Coda-Omni
+        INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads: YES
 
   CodaOmniWatch:
     type: application
@@ -45,8 +48,44 @@ targets:
     deploymentTarget: "9.0"
     sources:
       - path: Shared/Models
+      - path: Shared/Network
       - path: CodaOmniWatch
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.codaomni.watchos
         INFOPLIST_KEY_CFBundleDisplayName: Coda-Omni Watch
+        INFOPLIST_KEY_WKApplication: YES
+        INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp: YES
+
+  CodaOmniTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources:
+      - path: Shared
+      - path: Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.codaomni.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  CodaOmniIOS:
+    build:
+      targets:
+        CodaOmniIOS: all
+  CodaOmniMac:
+    build:
+      targets:
+        CodaOmniMac: all
+  CodaOmniWatch:
+    build:
+      targets:
+        CodaOmniWatch: all
+  CodaOmniTests:
+    build:
+      targets:
+        CodaOmniTests: [test]
+    test:
+      targets:
+        - CodaOmniTests
