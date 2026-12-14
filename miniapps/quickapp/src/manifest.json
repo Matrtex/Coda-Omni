@@ -1,0 +1,45 @@
+{
+  "package": "dev.codaomni.quickapp",
+  "name": "Coda-Omni",
+  "versionName": "0.1.0",
+  "versionCode": 1,
+  "minPlatformVersion": 1100,
+  "icon": "/common/logo.png",
+  "features": [
+    { "name": "system.prompt" },
+    { "name": "system.router" },
+    { "name": "system.fetch" },
+    { "name": "system.storage" },
+    { "name": "system.audio" }
+  ],
+  "permissions": [
+    { "origin": "*" }
+  ],
+  "config": {
+    "logLevel": "log",
+    "designWidth": 750
+  },
+  "router": {
+    "entry": "pages/Home",
+    "pages": {
+      "pages/Home": {
+        "component": "index"
+      },
+      "pages/Search": {
+        "component": "index"
+      },
+      "pages/Player": {
+        "component": "index"
+      },
+      "pages/Library": {
+        "component": "index"
+      }
+    }
+  },
+  "display": {
+    "titleBarBackgroundColor": "#0B0D14",
+    "titleBarTextColor": "#FFFFFF",
+    "backgroundColor": "#0B0D14",
+    "menu": false
+  }
+}

@@ -1,0 +1,285 @@
+<!-- 安卓快应用正在播放页：封面展示、同步时间轴歌词、偏移微调与进度拖拽 -->
+<template>
+  <div class="page">
+    <div class="empty-box" if="{{!playerState.currentTrack}}">
+      <text class="empty-title">暂无正在播放的曲目</text>
+      <text class="empty-sub">请先从“推荐”或“搜索”页点播任意歌曲</text>
+    </div>
+
+    <div class="player-body" if="{{playerState.currentTrack}}">
+      <div class="header-row">
+        <div class="header-text">
+          <text class="now-title">{{playerState.currentTrack.title}}</text>
+          <text class="now-artist">{{playerState.currentTrack.artist}} · {{playerState.currentTrack.album || '单曲'}}</text>
+        </div>
+        <text class="fav-btn {{playerState.isFavorite ? 'fav-on' : ''}}" onclick="onToggleFav">
+          {{playerState.isFavorite ? '♥' : '♡'}}
+        </text>
+      </div>
+
+      <div class="lyric-bar">
+        <text class="offset-info">歌词偏移 {{playerState.lyricOffsetSec}}s</text>
+        <div class="offset-ops">
+          <text class="chip" onclick="onOffset(-0.5)">-0.5s</text>
+          <text class="chip" onclick="onOffset(0.5)">+0.5s</text>
+        </div>
+      </div>
+
+      <list class="lyric-list">
+        <list-item type="lrc" for="{{playerState.lyrics}}" class="lrc-row">
+          <text class="lrc-text {{$idx === playerState.activeLyricIndex ? 'lrc-active' : ''}}">
+            {{$item.text}}
+          </text>
+        </list-item>
+        <list-item type="nolrc" if="{{playerState.lyrics.length === 0}}" class="lrc-row">
+          <text class="lrc-text">当前曲目暂无时间轴歌词</text>
+        </list-item>
+      </list>
+
+      <div class="slider-wrap">
+        <slider
+          class="slider"
+          min="0"
+          max="{{playerState.duration > 0 ? playerState.duration : 100}}"
+          value="{{playerState.currentTime}}"
+          onchange="onSeek"
+        ></slider>
+        <div class="time-row">
+          <text class="time-txt">{{playerState.currentTimeText}}</text>
+          <text class="time-txt">{{playerState.durationText}}</text>
+        </div>
+      </div>
+
+      <div class="controls">
+        <text class="ctrl-minor" onclick="onMode">{{modeLabel}}</text>
+        <text class="ctrl-btn" onclick="onPrev">上一首</text>
+        <text class="ctrl-main" onclick="onTogglePlay">{{playerState.isPlaying ? '暂停' : '播放'}}</text>
+        <text class="ctrl-btn" onclick="onNext">下一首</text>
+      </div>
+    </div>
+
+    <div class="tab-bar">
+      <text class="tab-item" onclick="goPage('pages/Home')">推荐</text>
+      <text class="tab-item" onclick="goPage('pages/Search')">搜索</text>
+      <text class="tab-item tab-active">播放</text>
+      <text class="tab-item" onclick="goPage('pages/Library')">音乐库</text>
+    </div>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+import player from '../../common/player'
+
+const MODE_MAP = { sequence: '循环', single: '单曲', shuffle: '随机' }
+
+export default {
+  private: {
+    playerState: player.getState(),
+    modeLabel: '循环'
+  },
+
+  onInit() {
+    this._unsub = player.subscribe((st) => {
+      this.playerState = st
+      this.modeLabel = MODE_MAP[st.playMode] || '循环'
+    })
+  },
+
+  onDestroy() {
+    if (this._unsub) this._unsub()
+  },
+
+  onTogglePlay() {
+    player.togglePlay()
+  },
+
+  onPrev() {
+    player.playPrev()
+  },
+
+  onNext() {
+    player.playNext(false)
+  },
+
+  onMode() {
+    player.cyclePlayMode()
+  },
+
+  onToggleFav() {
+    player.toggleFavorite()
+  },
+
+  onOffset(delta) {
+    player.adjustOffset(delta)
+  },
+
+  onSeek(e) {
+    player.seekTo(Number(e.progress) || 0)
+  },
+
+  goPage(uri) {
+    router.replace({ uri })
+  }
+}
+</script>
+
+<style>
+.page {
+  flex-direction: column;
+  background-color: #0b0d14;
+  padding: 28px 32px 0;
+}
+.empty-box {
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+.empty-title {
+  color: #ffffff;
+  font-size: 32px;
+  font-weight: bold;
+}
+.empty-sub {
+  color: #9aa3b8;
+  font-size: 24px;
+  margin-top: 12px;
+}
+.player-body {
+  flex: 1;
+  flex-direction: column;
+}
+.header-row {
+  justify-content: space-between;
+  align-items: center;
+}
+.header-text {
+  flex-direction: column;
+  flex: 1;
+  margin-right: 16px;
+}
+.now-title {
+  color: #ffffff;
+  font-size: 36px;
+  font-weight: bold;
+  lines: 1;
+}
+.now-artist {
+  color: #aeb7cb;
+  font-size: 25px;
+  margin-top: 6px;
+  lines: 1;
+}
+.fav-btn {
+  width: 80px;
+  height: 80px;
+  line-height: 80px;
+  text-align: center;
+  border-radius: 999px;
+  background-color: #1c2132;
+  color: #cfd6e6;
+  font-size: 36px;
+}
+.fav-on {
+  color: #fa2d48;
+}
+.lyric-bar {
+  margin-top: 24px;
+  justify-content: space-between;
+  align-items: center;
+}
+.offset-info {
+  color: #9aa3b8;
+  font-size: 23px;
+}
+.offset-ops {
+  align-items: center;
+}
+.chip {
+  padding: 6px 18px;
+  margin-left: 10px;
+  border-radius: 999px;
+  background-color: #1c2132;
+  color: #ffffff;
+  font-size: 22px;
+}
+.lyric-list {
+  flex: 1;
+  margin: 20px 0;
+  background-color: #131724;
+  border-radius: 24px;
+  padding: 20px;
+}
+.lrc-row {
+  justify-content: center;
+  padding: 14px 8px;
+}
+.lrc-text {
+  color: #7c869d;
+  font-size: 26px;
+  text-align: center;
+}
+.lrc-active {
+  color: #ffffff;
+  font-size: 32px;
+  font-weight: bold;
+}
+.slider-wrap {
+  flex-direction: column;
+}
+.slider {
+  selected-color: #fa2d48;
+  color: #2f364c;
+}
+.time-row {
+  justify-content: space-between;
+  margin-top: 4px;
+}
+.time-txt {
+  color: #9aa3b8;
+  font-size: 22px;
+}
+.controls {
+  margin: 24px 0 28px;
+  justify-content: space-between;
+  align-items: center;
+}
+.ctrl-minor {
+  padding: 12px 20px;
+  border-radius: 999px;
+  background-color: #1b2030;
+  color: #d6dceb;
+  font-size: 23px;
+}
+.ctrl-btn {
+  padding: 16px 24px;
+  border-radius: 999px;
+  background-color: #1e2436;
+  color: #ffffff;
+  font-size: 25px;
+}
+.ctrl-main {
+  padding: 22px 42px;
+  border-radius: 999px;
+  background-color: #fa2d48;
+  color: #ffffff;
+  font-size: 28px;
+  font-weight: bold;
+}
+.tab-bar {
+  height: 96px;
+  background-color: #111420;
+  justify-content: space-around;
+  align-items: center;
+  margin: 0 -32px;
+}
+.tab-item {
+  color: #8e96a8;
+  font-size: 26px;
+}
+.tab-active {
+  color: #fa2d48;
+  font-weight: bold;
+}
+</style>

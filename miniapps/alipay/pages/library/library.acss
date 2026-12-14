@@ -1,0 +1,69 @@
+/* 支付宝小程序音乐库与听歌报告页样式 */
+
+.report-card {
+  margin-bottom: 24rpx;
+}
+
+.report-title {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #ffffff;
+  margin-bottom: 20rpx;
+}
+
+.stats-grid {
+  display: flex;
+  justify-content: space-between;
+  gap: 14rpx;
+}
+
+.stat-box {
+  flex: 1;
+  padding: 20rpx 12rpx;
+  border-radius: 20rpx;
+  background: rgba(255, 255, 255, 0.05);
+  text-align: center;
+}
+
+.stat-val {
+  font-size: 30rpx;
+  font-weight: 800;
+  color: #ff6982;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stat-key {
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #9aa3b8;
+}
+
+.tab-row {
+  display: flex;
+  gap: 16rpx;
+  margin-bottom: 20rpx;
+}
+
+.license-card {
+  margin-top: 28rpx;
+}
+
+.license-heading {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.license-body {
+  margin-top: 10rpx;
+  font-size: 23rpx;
+  color: #9aa3b8;
+  line-height: 1.6;
+}
+
+.cover-img {
+  width: 100%;
+  height: 100%;
+}

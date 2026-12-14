@@ -1,0 +1,64 @@
+<!-- 微信小程序音乐库与听歌报告页：本地喜欢、播放历史、实时统计与非商业合规说明 -->
+<view class="page-shell">
+  <view class="glass-card report-card">
+    <view class="report-title">我的听歌报告</view>
+    <view class="stats-grid">
+      <view class="stat-box">
+        <view class="stat-val">{{playerState.stats.totalPlays}}</view>
+        <view class="stat-key">累计播放次</view>
+      </view>
+      <view class="stat-box">
+        <view class="stat-val">{{totalMinutes}}</view>
+        <view class="stat-key">累计收听分钟</view>
+      </view>
+      <view class="stat-box">
+        <view class="stat-val">{{topArtist}}</view>
+        <view class="stat-key">最常听歌手</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="tab-row">
+    <view
+      class="glass-pill {{section === 'favorites' ? 'glass-pill-active' : ''}}"
+      data-sec="favorites"
+      bindtap="onSwitchSection"
+    >我喜欢 ({{playerState.favorites.length}})</view>
+    <view
+      class="glass-pill {{section === 'history' ? 'glass-pill-active' : ''}}"
+      data-sec="history"
+      bindtap="onSwitchSection"
+    >最近播放 ({{playerState.history.length}})</view>
+  </view>
+
+  <view wx:if="{{displayTracks.length > 0}}">
+    <view
+      class="track-item"
+      wx:for="{{displayTracks}}"
+      wx:key="id"
+      data-index="{{index}}"
+      bindtap="onPlayItem"
+    >
+      <view class="track-cover">
+        <image wx:if="{{item.coverUrl}}" class="cover-img" src="{{item.coverUrl}}" mode="aspectFill" />
+        <text wx:else>♪</text>
+      </view>
+      <view class="track-meta">
+        <view class="track-title">{{item.title}}</view>
+        <view class="track-artist">{{item.artist}}</view>
+      </view>
+      <view class="quality-tag">播放</view>
+    </view>
+  </view>
+
+  <view class="glass-card empty-state" wx:if="{{displayTracks.length === 0}}">
+    当前列表为空，点击“正在播放”页面的红心按钮或播放任意曲目即可自动记录。
+  </view>
+
+  <view class="glass-card license-card">
+    <view class="license-heading">关于 Coda-Omni 原生小程序</view>
+    <view class="license-body">
+      本应用遵循 PolyForm Noncommercial License 1.0.0（严禁商业使用），采用全端原生架构、零 web-view 套壳，不内置亦不分发任何第三方商业音乐插件。
+    </view>
+  </view>
+</view>

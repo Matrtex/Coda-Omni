@@ -1,0 +1,24 @@
+{
+  "forms": [
+    {
+      "name": "coda_omni_card",
+      "displayName": "Coda-Omni 正在播放",
+      "description": "展示当前曲目并提供快捷播放暂停与切歌",
+      "src": "./ets/widgets/CodaOmniCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "isDefault": true,
+      "updateEnabled": true,
+      "scheduledUpdateTime": "10:30",
+      "updateDuration": 1,
+      "defaultDimension": "2*4",
+      "supportDimensions": [
+        "2*2",
+        "2*4"
+      ]
+    }
+  ]
+}

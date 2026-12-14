@@ -1,0 +1,74 @@
+<!-- 微信小程序聚合搜索页：多插件并行检索、搜索历史、音质徽章与加入下一首队列 -->
+<view class="page-shell">
+  <view class="search-bar glass-card">
+    <input
+      class="search-input"
+      value="{{keyword}}"
+      placeholder="搜索曲目、歌手或专辑"
+      placeholder-style="color: #828ca3;"
+      confirm-type="search"
+      bindinput="onKeywordInput"
+      bindconfirm="onDoSearch"
+    />
+    <view class="search-btn" bindtap="onDoSearch">搜索</view>
+  </view>
+
+  <view wx:if="{{historyKeywords.length > 0 && results.length === 0}}">
+    <view class="section-header">
+      <view class="section-title">最近搜索</view>
+      <view class="section-sub" bindtap="onClearHistory">清空</view>
+    </view>
+    <view class="chip-wrap">
+      <view
+        class="glass-pill"
+        wx:for="{{historyKeywords}}"
+        wx:key="*this"
+        data-kw="{{item}}"
+        bindtap="onPickHistory"
+      >{{item}}</view>
+    </view>
+  </view>
+
+  <view class="section-header" wx:if="{{searching || searched}}">
+    <view class="section-title">搜索结果</view>
+    <view class="section-sub">{{searching ? '检索中...' : ('共 ' + results.length + ' 首')}}</view>
+  </view>
+
+  <view wx:if="{{results.length > 0}}">
+    <view
+      class="track-item"
+      wx:for="{{results}}"
+      wx:key="id"
+      data-index="{{index}}"
+      bindtap="onPlayResult"
+    >
+      <view class="track-cover">
+        <image wx:if="{{item.coverUrl}}" class="cover-img" src="{{item.coverUrl}}" mode="aspectFill" />
+        <text wx:else>♫</text>
+      </view>
+      <view class="track-meta">
+        <view class="track-title">{{item.title}}</view>
+        <view class="track-artist">{{item.artist}} · {{item.sourceName || item.pluginId || '插件音源'}}</view>
+      </view>
+      <view class="result-ops">
+        <view class="quality-tag">{{item.qualityBadge}}</view>
+        <view class="next-btn" data-index="{{index}}" catchtap="onEnqueueNext">+队</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="glass-card empty-state" wx:if="{{searched && !searching && results.length === 0}}">
+    未检索到匹配结果，请检查自托管 Bridge 是否运行且已启用对应外部插件。
+  </view>
+
+  <view class="mini-player-bar" wx:if="{{playerState.currentTrack}}" bindtap="onOpenPlayer">
+    <view class="mini-cover">
+      <image wx:if="{{playerState.currentTrack.coverUrl}}" class="cover-img" src="{{playerState.currentTrack.coverUrl}}" mode="aspectFill" />
+    </view>
+    <view class="mini-info">
+      <view class="mini-title">{{playerState.currentTrack.title}}</view>
+      <view class="mini-sub">{{playerState.currentTrack.artist}}</view>
+    </view>
+    <view class="mini-action" catchtap="onTogglePlay">{{playerState.isPlaying ? '❚❚' : '▶'}}</view>
+  </view>
+</view>

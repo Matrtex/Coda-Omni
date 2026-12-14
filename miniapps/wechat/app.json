@@ -1,0 +1,44 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/search/search",
+    "pages/player/player",
+    "pages/library/library"
+  ],
+  "window": {
+    "navigationBarBackgroundColor": "#0B0D14",
+    "navigationBarTitleText": "Coda-Omni",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#0B0D14",
+    "backgroundTextStyle": "light"
+  },
+  "tabBar": {
+    "color": "#8E96A8",
+    "selectedColor": "#FA2D48",
+    "backgroundColor": "#111420",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "推荐"
+      },
+      {
+        "pagePath": "pages/search/search",
+        "text": "搜索"
+      },
+      {
+        "pagePath": "pages/player/player",
+        "text": "正在播放"
+      },
+      {
+        "pagePath": "pages/library/library",
+        "text": "音乐库"
+      }
+    ]
+  },
+  "requiredBackgroundModes": [
+    "audio"
+  ],
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

@@ -1,0 +1,6 @@
+{
+  "modelVersion": "5.0.0",
+  "description": "Coda-Omni 鸿蒙元服务原生工程依赖声明",
+  "dependencies": {},
+  "devDependencies": {}
+}

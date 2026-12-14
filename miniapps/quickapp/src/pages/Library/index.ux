@@ -1,0 +1,220 @@
+<!-- 安卓快应用音乐库与听歌报告页：展示收藏曲目、历史播放与实时统计 -->
+<template>
+  <div class="page">
+    <div class="report-card">
+      <text class="report-title">我的听歌报告</text>
+      <div class="stats-row">
+        <div class="stat-item">
+          <text class="stat-val">{{playerState.stats.totalPlays}}</text>
+          <text class="stat-key">累计播放次</text>
+        </div>
+        <div class="stat-item">
+          <text class="stat-val">{{totalMinutes}}</text>
+          <text class="stat-key">累计分钟</text>
+        </div>
+        <div class="stat-item">
+          <text class="stat-val">{{topArtist}}</text>
+          <text class="stat-key">最常听歌手</text>
+        </div>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <text class="pill {{tab === 'favorites' ? 'pill-active' : ''}}" onclick="setTab('favorites')">
+        我喜欢 ({{playerState.favorites.length}})
+      </text>
+      <text class="pill {{tab === 'history' ? 'pill-active' : ''}}" onclick="setTab('history')">
+        最近播放 ({{playerState.history.length}})
+      </text>
+    </div>
+
+    <list class="track-list">
+      <list-item type="row" class="track-item" for="{{displayList}}" onclick="onPlay($idx)">
+        <div class="track-info">
+          <text class="track-title">{{$item.title}}</text>
+          <text class="track-artist">{{$item.artist}}</text>
+        </div>
+        <text class="play-tag">播放</text>
+      </list-item>
+      <list-item type="empty" if="{{displayList.length === 0}}" class="empty-box">
+        <text class="empty-text">列表暂无曲目，播放或红心收藏后会自动记录。</text>
+      </list-item>
+    </list>
+
+    <div class="tab-bar">
+      <text class="tab-item" onclick="goPage('pages/Home')">推荐</text>
+      <text class="tab-item" onclick="goPage('pages/Search')">搜索</text>
+      <text class="tab-item" onclick="goPage('pages/Player')">播放</text>
+      <text class="tab-item tab-active">音乐库</text>
+    </div>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+import player from '../../common/player'
+
+function findTopArtist(map) {
+  let best = '暂无'
+  let max = 0
+  Object.keys(map || {}).forEach((k) => {
+    if ((map[k] || 0) > max) {
+      max = map[k]
+      best = k
+    }
+  })
+  return best
+}
+
+export default {
+  private: {
+    tab: 'favorites',
+    playerState: player.getState(),
+    totalMinutes: 0,
+    topArtist: '暂无',
+    displayList: []
+  },
+
+  onInit() {
+    this._unsub = player.subscribe((st) => {
+      this.playerState = st
+      this.totalMinutes = Math.round((st.stats.totalSeconds || 0) / 60)
+      this.topArtist = findTopArtist(st.stats.artistCounts)
+      this.displayList = this.tab === 'favorites' ? st.favorites : st.history
+    })
+  },
+
+  onDestroy() {
+    if (this._unsub) this._unsub()
+  },
+
+  setTab(t) {
+    this.tab = t
+    this.displayList = t === 'favorites' ? this.playerState.favorites : this.playerState.history
+  },
+
+  onPlay(idx) {
+    const track = this.displayList[idx]
+    if (!track) return
+    player.playTrack(track, this.displayList)
+    router.replace({ uri: 'pages/Player' })
+  },
+
+  goPage(uri) {
+    router.replace({ uri })
+  }
+}
+</script>
+
+<style>
+.page {
+  flex-direction: column;
+  background-color: #0b0d14;
+  padding: 24px 28px 0;
+}
+.report-card {
+  flex-direction: column;
+  background-color: #161a27;
+  border-radius: 26px;
+  padding: 24px;
+  margin-bottom: 20px;
+}
+.report-title {
+  color: #ffffff;
+  font-size: 32px;
+  font-weight: bold;
+  margin-bottom: 18px;
+}
+.stats-row {
+  justify-content: space-between;
+}
+.stat-item {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  background-color: #1d2233;
+  padding: 18px 8px;
+  margin: 0 6px;
+  border-radius: 18px;
+}
+.stat-val {
+  color: #ff6b84;
+  font-size: 30px;
+  font-weight: bold;
+  lines: 1;
+}
+.stat-key {
+  color: #9aa3b8;
+  font-size: 22px;
+  margin-top: 6px;
+}
+.tabs {
+  margin-bottom: 16px;
+}
+.pill {
+  padding: 10px 24px;
+  margin-right: 14px;
+  border-radius: 999px;
+  background-color: #1a1f2e;
+  color: #cfd6e6;
+  font-size: 24px;
+}
+.pill-active {
+  background-color: #461b29;
+  color: #ffffff;
+}
+.track-list {
+  flex: 1;
+}
+.track-item {
+  justify-content: space-between;
+  align-items: center;
+  padding: 20px;
+  margin-bottom: 14px;
+  border-radius: 20px;
+  background-color: #151926;
+}
+.track-info {
+  flex-direction: column;
+  flex: 1;
+}
+.track-title {
+  color: #ffffff;
+  font-size: 28px;
+  font-weight: bold;
+  lines: 1;
+}
+.track-artist {
+  color: #9aa3b8;
+  font-size: 23px;
+  margin-top: 4px;
+  lines: 1;
+}
+.play-tag {
+  color: #ff7f95;
+  font-size: 24px;
+}
+.empty-box {
+  padding: 48px 24px;
+  justify-content: center;
+}
+.empty-text {
+  color: #8e96a8;
+  font-size: 24px;
+}
+.tab-bar {
+  height: 96px;
+  background-color: #111420;
+  justify-content: space-around;
+  align-items: center;
+  margin: 0 -28px;
+}
+.tab-item {
+  color: #8e96a8;
+  font-size: 26px;
+}
+.tab-active {
+  color: #fa2d48;
+  font-weight: bold;
+}
+</style>

@@ -1,0 +1,322 @@
+<!-- 安卓快应用推荐首页：Bridge 网关配置、插件列表、推荐曲目流与底部原生导航 -->
+<template>
+  <div class="page">
+    <div class="hero-card">
+      <div class="hero-top">
+        <div class="hero-titles">
+          <text class="brand">Coda-Omni</text>
+          <text class="subtitle">安卓快应用纯原生轻应用</text>
+        </div>
+        <text class="badge {{bridgeOnline ? 'badge-ok' : 'badge-off'}}">
+          {{bridgeOnline ? '桥接在线' : '未连接'}}
+        </text>
+      </div>
+
+      <div class="bridge-row">
+        <input
+          class="bridge-input"
+          type="text"
+          value="{{bridgeUrl}}"
+          placeholder="自托管 Bridge 地址 (http://127.0.0.1:4318)"
+          onchange="onBridgeChange"
+        />
+        <text class="accent-btn" onclick="onSaveBridge">连接</text>
+      </div>
+
+      <text class="notice">
+        纯净宿主：不内置亦不分发第三方商业音乐插件，所有在线能力均由您自托管的 Bridge 加载。
+      </text>
+    </div>
+
+    <div class="section-row">
+      <text class="section-title">为你推荐（{{tracks.length}}）</text>
+      <text class="section-action" onclick="refreshAll">刷新</text>
+    </div>
+
+    <list class="track-list">
+      <list-item type="track" class="track-item" for="{{tracks}}" onclick="onPlay($idx)">
+        <div class="track-info">
+          <text class="track-title">{{$item.title}}</text>
+          <text class="track-artist">{{$item.artist}} · {{$item.album || '单曲'}}</text>
+        </div>
+        <text class="quality-pill">{{$item.qualityBadge}}</text>
+      </list-item>
+      <list-item type="empty" if="{{tracks.length === 0}}" class="empty-box">
+        <text class="empty-text">暂无推荐曲目，请连接自托管 Bridge 或前往“搜索”页聚合检索。</text>
+      </list-item>
+    </list>
+
+    <div class="mini-bar" if="{{playerState.currentTrack}}" onclick="goPage('pages/Player')">
+      <div class="mini-info">
+        <text class="mini-title">{{playerState.currentTrack.title}}</text>
+        <text class="mini-sub">{{playerState.currentTrack.artist}} · {{playerState.currentTimeText}}</text>
+      </div>
+      <text class="mini-btn" onclick="onTogglePlay">{{playerState.isPlaying ? '暂停' : '播放'}}</text>
+    </div>
+
+    <div class="tab-bar">
+      <text class="tab-item tab-active">推荐</text>
+      <text class="tab-item" onclick="goPage('pages/Search')">搜索</text>
+      <text class="tab-item" onclick="goPage('pages/Player')">播放</text>
+      <text class="tab-item" onclick="goPage('pages/Library')">音乐库</text>
+    </div>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+import prompt from '@system.prompt'
+import {
+  loadBridgeUrl,
+  saveBridgeUrl,
+  checkHealth,
+  fetchRecommend,
+  formatQuality
+} from '../../common/api'
+import player from '../../common/player'
+
+export default {
+  private: {
+    bridgeUrl: 'http://127.0.0.1:4318',
+    bridgeOnline: false,
+    tracks: [],
+    playerState: player.getState()
+  },
+
+  onInit() {
+    this._unsub = player.subscribe((st) => {
+      this.playerState = st
+    })
+    loadBridgeUrl().then((url) => {
+      this.bridgeUrl = url
+      this.refreshAll()
+    })
+  },
+
+  onDestroy() {
+    if (this._unsub) this._unsub()
+  },
+
+  onBridgeChange(e) {
+    this.bridgeUrl = e.value
+  },
+
+  onSaveBridge() {
+    saveBridgeUrl(this.bridgeUrl).then((saved) => {
+      this.bridgeUrl = saved
+      prompt.showToast({ message: '已保存网关地址' })
+      this.refreshAll()
+    })
+  },
+
+  refreshAll() {
+    checkHealth().then(() => {
+      this.bridgeOnline = true
+      return fetchRecommend('')
+    }).then((res) => {
+      const list = (res && (res.tracks || res.songs || res.items)) || []
+      this.tracks = list.map((t) => Object.assign({}, t, {
+        qualityBadge: formatQuality(t.quality)
+      }))
+    }).catch(() => {
+      this.bridgeOnline = false
+      this.tracks = []
+    })
+  },
+
+  onPlay(idx) {
+    const track = this.tracks[idx]
+    if (track) player.playTrack(track, this.tracks)
+  },
+
+  onTogglePlay(e) {
+    if (e && e.stopPropagation) e.stopPropagation()
+    player.togglePlay()
+  },
+
+  goPage(uri) {
+    router.replace({ uri })
+  }
+}
+</script>
+
+<style>
+.page {
+  flex-direction: column;
+  background-color: #0b0d14;
+  padding: 24px 28px 0;
+}
+.hero-card {
+  flex-direction: column;
+  background-color: #161a27;
+  border-radius: 26px;
+  border: 1px solid #2b3248;
+  padding: 24px;
+}
+.hero-top {
+  justify-content: space-between;
+  align-items: center;
+}
+.hero-titles {
+  flex-direction: column;
+}
+.brand {
+  color: #ffffff;
+  font-size: 38px;
+  font-weight: bold;
+}
+.subtitle {
+  color: #9aa3b8;
+  font-size: 24px;
+  margin-top: 4px;
+}
+.badge {
+  padding: 8px 18px;
+  border-radius: 999px;
+  font-size: 22px;
+}
+.badge-ok {
+  background-color: #1c3a29;
+  color: #67e68d;
+}
+.badge-off {
+  background-color: #3d2c14;
+  color: #ffbe5c;
+}
+.bridge-row {
+  margin-top: 20px;
+  align-items: center;
+}
+.bridge-input {
+  flex: 1;
+  height: 74px;
+  background-color: #0e111a;
+  color: #ffffff;
+  font-size: 24px;
+  padding: 0 20px;
+  border-radius: 16px;
+}
+.accent-btn {
+  height: 74px;
+  line-height: 74px;
+  padding: 0 28px;
+  margin-left: 14px;
+  border-radius: 16px;
+  background-color: #fa2d48;
+  color: #ffffff;
+  font-size: 26px;
+  font-weight: bold;
+}
+.notice {
+  margin-top: 16px;
+  color: #8e96a8;
+  font-size: 22px;
+  line-height: 32px;
+}
+.section-row {
+  justify-content: space-between;
+  align-items: center;
+  margin: 24px 0 14px;
+}
+.section-title {
+  color: #ffffff;
+  font-size: 32px;
+  font-weight: bold;
+}
+.section-action {
+  color: #fa2d48;
+  font-size: 26px;
+}
+.track-list {
+  flex: 1;
+}
+.track-item {
+  justify-content: space-between;
+  align-items: center;
+  padding: 20px;
+  margin-bottom: 14px;
+  border-radius: 20px;
+  background-color: #151926;
+}
+.track-info {
+  flex-direction: column;
+  flex: 1;
+  margin-right: 16px;
+}
+.track-title {
+  color: #ffffff;
+  font-size: 28px;
+  font-weight: bold;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.track-artist {
+  color: #9aa3b8;
+  font-size: 23px;
+  margin-top: 6px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.quality-pill {
+  padding: 6px 14px;
+  border-radius: 10px;
+  background-color: #361926;
+  color: #ff7f95;
+  font-size: 20px;
+}
+.empty-box {
+  padding: 48px 24px;
+  justify-content: center;
+}
+.empty-text {
+  color: #8e96a8;
+  font-size: 25px;
+  text-align: center;
+}
+.mini-bar {
+  height: 98px;
+  padding: 0 24px;
+  margin-bottom: 12px;
+  border-radius: 999px;
+  background-color: #1d2233;
+  align-items: center;
+  justify-content: space-between;
+}
+.mini-info {
+  flex-direction: column;
+  flex: 1;
+}
+.mini-title {
+  color: #ffffff;
+  font-size: 26px;
+  font-weight: bold;
+  lines: 1;
+}
+.mini-sub {
+  color: #9aa3b8;
+  font-size: 22px;
+  lines: 1;
+}
+.mini-btn {
+  padding: 10px 24px;
+  border-radius: 999px;
+  background-color: #fa2d48;
+  color: #ffffff;
+  font-size: 24px;
+}
+.tab-bar {
+  height: 96px;
+  background-color: #111420;
+  justify-content: space-around;
+  align-items: center;
+  margin: 0 -28px;
+}
+.tab-item {
+  color: #8e96a8;
+  font-size: 26px;
+}
+.tab-active {
+  color: #fa2d48;
+  font-weight: bold;
+}
+</style>

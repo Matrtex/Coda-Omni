@@ -1,0 +1,117 @@
+<!-- 微信小程序正在播放页：封面流光视觉、实时同步歌词、偏移微调、睡眠定时与队列管理 -->
+<view class="player-shell">
+  <view class="empty-player glass-card" wx:if="{{!playerState.currentTrack}}">
+    <view class="empty-note">♪</view>
+    <view class="empty-title">暂无正在播放的曲目</view>
+    <view class="empty-desc">前往“推荐”或“搜索”页点选曲目即可开启后台原生音频播放。</view>
+  </view>
+
+  <view wx:if="{{playerState.currentTrack}}">
+    <view class="mode-tabs">
+      <view
+        class="glass-pill {{activePanel === 'cover' ? 'glass-pill-active' : ''}}"
+        data-panel="cover"
+        bindtap="onSwitchPanel"
+      >封面</view>
+      <view
+        class="glass-pill {{activePanel === 'lyrics' ? 'glass-pill-active' : ''}}"
+        data-panel="lyrics"
+        bindtap="onSwitchPanel"
+      >歌词</view>
+      <view
+        class="glass-pill {{activePanel === 'queue' ? 'glass-pill-active' : ''}}"
+        data-panel="queue"
+        bindtap="onSwitchPanel"
+      >队列 ({{playerState.queue.length}})</view>
+    </view>
+
+    <view class="cover-stage" wx:if="{{activePanel === 'cover'}}">
+      <view class="artwork-frame">
+        <image
+          wx:if="{{playerState.currentTrack.coverUrl}}"
+          class="artwork-img"
+          src="{{playerState.currentTrack.coverUrl}}"
+          mode="aspectFill"
+        />
+        <view wx:else class="artwork-placeholder">♫</view>
+      </view>
+      <view class="track-header">
+        <view class="track-heading">
+          <view class="now-title">{{playerState.currentTrack.title}}</view>
+          <view class="now-artist">{{playerState.currentTrack.artist}} · {{playerState.currentTrack.album || '单曲'}}</view>
+        </view>
+        <view class="fav-btn {{playerState.isCurrentFavorite ? 'fav-active' : ''}}" bindtap="onToggleFavorite">
+          {{playerState.isCurrentFavorite ? '♥' : '♡'}}
+        </view>
+      </view>
+    </view>
+
+    <view class="lyrics-stage glass-card" wx:if="{{activePanel === 'lyrics'}}">
+      <view class="lyric-toolbar">
+        <view class="lyric-offset-label">歌词偏移：{{playerState.lyricOffsetSec}}s</view>
+        <view class="lyric-offset-btns">
+          <view class="offset-chip" data-delta="-0.5" bindtap="onAdjustOffset">-0.5s</view>
+          <view class="offset-chip" data-delta="0.5" bindtap="onAdjustOffset">+0.5s</view>
+        </view>
+      </view>
+      <scroll-view
+        class="lyric-scroll"
+        scroll-y="true"
+        scroll-into-view="{{lyricScrollTarget}}"
+        scroll-with-animation="true"
+      >
+        <view wx:if="{{playerState.lyrics.length === 0}}" class="empty-state">
+          当前曲目暂无时间轴歌词
+        </view>
+        <view
+          wx:for="{{playerState.lyrics}}"
+          wx:key="time"
+          id="lrc-{{index}}"
+          class="lyric-line {{index === playerState.activeLyricIndex ? 'lyric-line-active' : ''}}"
+        >{{item.text}}</view>
+      </scroll-view>
+    </view>
+
+    <view class="queue-stage glass-card" wx:if="{{activePanel === 'queue'}}">
+      <scroll-view class="queue-scroll" scroll-y="true">
+        <view
+          class="queue-row {{index === playerState.currentIndex ? 'queue-row-active' : ''}}"
+          wx:for="{{playerState.queue}}"
+          wx:key="id"
+          data-index="{{index}}"
+          bindtap="onPickQueueTrack"
+        >
+          <view class="queue-title">{{item.title}}</view>
+          <view class="queue-artist">{{item.artist}}</view>
+        </view>
+      </scroll-view>
+    </view>
+
+    <view class="progress-block">
+      <slider
+        class="progress-slider"
+        min="0"
+        max="{{playerState.duration > 0 ? playerState.duration : 100}}"
+        value="{{playerState.currentTime}}"
+        activeColor="#FA2D48"
+        backgroundColor="rgba(255,255,255,0.18)"
+        block-size="14"
+        bindchange="onSeekChange"
+      />
+      <view class="time-row">
+        <text>{{playerState.currentTimeText}}</text>
+        <text>{{playerState.durationText}}</text>
+      </view>
+    </view>
+
+    <view class="controls-row">
+      <view class="ctrl-minor" bindtap="onCycleMode">{{playModeLabel}}</view>
+      <view class="ctrl-btn" bindtap="onPrev">⏮</view>
+      <view class="ctrl-main" bindtap="onTogglePlay">{{playerState.isPlaying ? '❚❚' : '▶'}}</view>
+      <view class="ctrl-btn" bindtap="onNext">⏭</view>
+      <view class="ctrl-minor" bindtap="onCycleSleep">
+        {{playerState.sleepMinutesLeft > 0 ? (playerState.sleepMinutesLeft + 'm') : '定时'}}
+      </view>
+    </view>
+  </view>
+</view>

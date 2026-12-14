@@ -1,0 +1,253 @@
+/* 支付宝小程序正在播放页样式：液态流光渐变与沉浸歌词视觉 */
+
+.player-shell {
+  min-height: 100vh;
+  padding: 28rpx 32rpx 48rpx;
+  background: radial-gradient(circle at 20% 10%, rgba(250, 45, 72, 0.34), transparent 52%),
+    radial-gradient(circle at 82% 24%, rgba(92, 128, 255, 0.28), transparent 48%),
+    linear-gradient(180deg, #131726 0%, #090b12 100%);
+}
+
+.empty-player {
+  margin-top: 140rpx;
+  text-align: center;
+  padding: 72rpx 36rpx;
+}
+
+.empty-note {
+  font-size: 84rpx;
+  color: #fa2d48;
+}
+
+.empty-title {
+  margin-top: 16rpx;
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.empty-desc {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #9aa3b8;
+}
+
+.mode-tabs {
+  display: flex;
+  justify-content: center;
+  gap: 16rpx;
+  margin-bottom: 32rpx;
+}
+
+.cover-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.artwork-frame {
+  width: 520rpx;
+  height: 520rpx;
+  border-radius: 36rpx;
+  overflow: hidden;
+  background: linear-gradient(145deg, #272e44, #141824);
+  box-shadow: 0 28rpx 72rpx rgba(0, 0, 0, 0.55);
+  border: 1rpx solid rgba(255, 255, 255, 0.16);
+}
+
+.artwork-img {
+  width: 100%;
+  height: 100%;
+}
+
+.artwork-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 132rpx;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.track-header {
+  width: 100%;
+  margin-top: 40rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.track-heading {
+  flex: 1;
+  min-width: 0;
+  margin-right: 20rpx;
+}
+
+.now-title {
+  font-size: 38rpx;
+  font-weight: 800;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.now-artist {
+  margin-top: 8rpx;
+  font-size: 26rpx;
+  color: #aeb7cb;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fav-btn {
+  width: 84rpx;
+  height: 84rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 40rpx;
+  color: #cfd6e6;
+}
+
+.fav-active {
+  color: #fa2d48;
+  background: rgba(250, 45, 72, 0.2);
+}
+
+.lyrics-stage,
+.queue-stage {
+  height: 640rpx;
+  display: flex;
+  flex-direction: column;
+}
+
+.lyric-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16rpx;
+}
+
+.lyric-offset-label {
+  font-size: 24rpx;
+  color: #a6afc4;
+}
+
+.lyric-offset-btns {
+  display: flex;
+  gap: 12rpx;
+}
+
+.offset-chip {
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-size: 22rpx;
+}
+
+.lyric-scroll,
+.queue-scroll {
+  flex: 1;
+  height: 520rpx;
+}
+
+.lyric-line {
+  padding: 16rpx 8rpx;
+  text-align: center;
+  font-size: 28rpx;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.lyric-line-active {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.queue-row {
+  padding: 18rpx 16rpx;
+  border-radius: 18rpx;
+  margin-bottom: 12rpx;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.queue-row-active {
+  background: rgba(250, 45, 72, 0.22);
+  border: 1rpx solid rgba(250, 45, 72, 0.5);
+}
+
+.queue-title {
+  font-size: 28rpx;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.queue-artist {
+  font-size: 22rpx;
+  color: #9aa3b8;
+  margin-top: 4rpx;
+}
+
+.progress-block {
+  margin-top: 36rpx;
+}
+
+.progress-slider {
+  margin: 0;
+}
+
+.time-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 22rpx;
+  color: #9aa3b8;
+  margin-top: 8rpx;
+}
+
+.controls-row {
+  margin-top: 32rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ctrl-minor {
+  min-width: 96rpx;
+  text-align: center;
+  padding: 12rpx 16rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.08);
+  color: #d6dceb;
+  font-size: 22rpx;
+}
+
+.ctrl-btn {
+  width: 92rpx;
+  height: 92rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 36rpx;
+  color: #ffffff;
+}
+
+.ctrl-main {
+  width: 128rpx;
+  height: 128rpx;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ff3b5c 0%, #fa2d48 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 46rpx;
+  color: #ffffff;
+  box-shadow: 0 18rpx 38rpx rgba(250, 45, 72, 0.45);
+}

@@ -1,0 +1,10 @@
+<!-- 安卓快应用应用级入口：初始化原生音频控制器与全局共享状态 -->
+<script>
+import player from './common/player'
+
+export default {
+  onCreate() {
+    player.init()
+  }
+}
+</script>

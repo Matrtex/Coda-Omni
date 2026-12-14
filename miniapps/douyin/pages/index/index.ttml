@@ -1,0 +1,97 @@
+<!-- 抖音小程序推荐首页：网关配置、已安装插件概览、推荐曲目流与悬浮迷你播控条 -->
+<view class="page-shell">
+  <view class="hero-card glass-card">
+    <view class="hero-top">
+      <view>
+        <view class="hero-brand">Coda-Omni</view>
+        <view class="hero-sub">全平台纯原生音乐宿主 · {{platformLabel}}</view>
+      </view>
+      <view class="status-badge {{bridgeOnline ? 'status-online' : 'status-offline'}}">
+        {{bridgeOnline ? '桥接在线' : '未连接网关'}}
+      </view>
+    </view>
+
+    <view class="bridge-row">
+      <input
+        class="bridge-input"
+        value="{{bridgeInput}}"
+        placeholder="输入自托管 Bridge 地址，如 http://127.0.0.1:4318"
+        placeholder-style="color: #7e879c;"
+        bindinput="onBridgeInput"
+        bindconfirm="onSaveBridge"
+      />
+      <view class="bridge-save" bindtap="onSaveBridge">连接</view>
+    </view>
+
+    <view class="notice-text">
+      纯净宿主模式：本客户端不内置或分发任何商业平台插件，所有在线能力均来自您自托管 Bridge 中手动导入的 .codaplugin 或洛雪音源。
+    </view>
+  </view>
+
+  <view class="section-header">
+    <view class="section-title">已启用插件（{{plugins.length}}）</view>
+    <view class="section-sub" bindtap="onRefresh">刷新</view>
+  </view>
+
+  <scroll-view class="plugin-scroll" scroll-x="true" tt:if="{{plugins.length > 0}}">
+    <view class="plugin-row">
+      <view
+        class="glass-pill {{selectedPluginId === '' ? 'glass-pill-active' : ''}}"
+        data-id=""
+        bindtap="onSelectPlugin"
+      >全部音源</view>
+      <view
+        tt:for="{{plugins}}"
+        tt:key="id"
+        class="glass-pill {{selectedPluginId === item.id ? 'glass-pill-active' : ''}}"
+        data-id="{{item.id}}"
+        bindtap="onSelectPlugin"
+      >{{item.name}}</view>
+    </view>
+  </scroll-view>
+
+  <view class="glass-card empty-state" tt:if="{{plugins.length === 0}}">
+    当前 Bridge 尚未加载外部插件，请在桌面端或 Web 端插件中心手动导入本地插件包。
+  </view>
+
+  <view class="section-header">
+    <view class="section-title">为你推荐</view>
+    <view class="section-sub">{{loading ? '加载中...' : (tracks.length + ' 首曲目')}}</view>
+  </view>
+
+  <view tt:if="{{tracks.length > 0}}">
+    <view
+      class="track-item"
+      tt:for="{{tracks}}"
+      tt:key="id"
+      data-index="{{index}}"
+      bindtap="onPlayTrack"
+    >
+      <view class="track-cover">
+        <image tt:if="{{item.coverUrl}}" class="cover-img" src="{{item.coverUrl}}" mode="aspectFill" />
+        <text tt:else>♪</text>
+      </view>
+      <view class="track-meta">
+        <view class="track-title">{{item.title}}</view>
+        <view class="track-artist">{{item.artist}} · {{item.album || '单曲'}}</view>
+      </view>
+      <view class="quality-tag">{{item.qualityBadge}}</view>
+    </view>
+  </view>
+
+  <view class="glass-card empty-state" tt:if="{{!loading && tracks.length === 0}}">
+    暂无推荐曲目。请先启动并连接 Coda-Omni Bridge，或前往“搜索”页按关键词聚合检索。
+  </view>
+
+  <view class="mini-player-bar" tt:if="{{playerState.currentTrack}}" bindtap="onOpenPlayer">
+    <view class="mini-cover">
+      <image tt:if="{{playerState.currentTrack.coverUrl}}" class="cover-img" src="{{playerState.currentTrack.coverUrl}}" mode="aspectFill" />
+    </view>
+    <view class="mini-info">
+      <view class="mini-title">{{playerState.currentTrack.title}}</view>
+      <view class="mini-sub">{{playerState.currentTrack.artist}} · {{playerState.currentTimeText}}</view>
+    </view>
+    <view class="mini-action" catchtap="onTogglePlay">{{playerState.isPlaying ? '❚❚' : '▶'}}</view>
+    <view class="mini-action" catchtap="onPlayNext">⏭</view>
+  </view>
+</view>

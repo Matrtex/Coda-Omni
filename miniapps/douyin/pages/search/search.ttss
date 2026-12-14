@@ -1,0 +1,52 @@
+/* 抖音小程序聚合搜索页样式 */
+
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 16rpx 18rpx;
+}
+
+.search-input {
+  flex: 1;
+  height: 72rpx;
+  padding: 0 20rpx;
+  color: #ffffff;
+  font-size: 28rpx;
+}
+
+.search-btn {
+  height: 72rpx;
+  line-height: 72rpx;
+  padding: 0 32rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(135deg, #ff3b5c 0%, #fa2d48 100%);
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14rpx;
+}
+
+.result-ops {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.next-btn {
+  padding: 6rpx 14rpx;
+  border-radius: 12rpx;
+  background: rgba(255, 255, 255, 0.09);
+  color: #dfe6f6;
+  font-size: 22rpx;
+}
+
+.cover-img {
+  width: 100%;
+  height: 100%;
+}
