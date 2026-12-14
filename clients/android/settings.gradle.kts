@@ -1,0 +1,20 @@
+// Android 多模块 Gradle 工程配置：聚合共享层、手机端与 Wear OS 手表端。
+
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "CodaOmniAndroid"
+include(":shared", ":app", ":wear")

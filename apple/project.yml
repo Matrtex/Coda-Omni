@@ -1,0 +1,52 @@
+name: CodaOmni
+options:
+  bundleIdPrefix: dev.codaomni
+  deploymentTarget:
+    iOS: "15.0"
+    macOS: "13.0"
+    watchOS: "9.0"
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.9"
+
+targets:
+  CodaOmniIOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: Shared
+      - path: CodaOmniApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.codaomni.ios
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_KEY_CFBundleDisplayName: Coda-Omni
+        INFOPLIST_KEY_UILaunchScreen_Generation: true
+        INFOPLIST_KEY_UIBackgroundModes: audio
+
+  CodaOmniMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources:
+      - path: Shared
+      - path: CodaOmniApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.codaomni.macos
+        INFOPLIST_KEY_CFBundleDisplayName: Coda-Omni
+
+  CodaOmniWatch:
+    type: application
+    platform: watchOS
+    deploymentTarget: "9.0"
+    sources:
+      - path: Shared/Models
+      - path: CodaOmniWatch
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.codaomni.watchos
+        INFOPLIST_KEY_CFBundleDisplayName: Coda-Omni Watch
