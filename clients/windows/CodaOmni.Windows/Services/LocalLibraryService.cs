@@ -1,0 +1,127 @@
+// Windows 原生本地音频导入、JSON 资料持久化与多周期听歌报告聚合服务。
+
+using System.IO;
+using System.Text.Json;
+using CodaOmni.Windows.Models;
+
+namespace CodaOmni.Windows.Services;
+
+public sealed class LocalLibraryService
+{
+    private readonly string _dataRoot;
+    private readonly string _likedPath;
+    private readonly string _historyPath;
+
+    public LocalLibraryService()
+    {
+        _dataRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "CodaOmni"
+        );
+        Directory.CreateDirectory(_dataRoot);
+        _likedPath = Path.Combine(_dataRoot, "liked.json");
+        _historyPath = Path.Combine(_dataRoot, "history.json");
+    }
+
+    public List<SongItem> LoadLikedSongs() => ReadJson<List<SongItem>>(_likedPath) ?? new();
+
+    public void SaveLikedSongs(IEnumerable<SongItem> songs) => WriteJson(_likedPath, songs.ToList());
+
+    public List<ListeningRecordItem> LoadHistory() => ReadJson<List<ListeningRecordItem>>(_historyPath) ?? new();
+
+    public void SaveHistory(IEnumerable<ListeningRecordItem> records) => WriteJson(_historyPath, records.Take(1000).ToList());
+
+    public static List<SongItem> ImportAudioFiles(IEnumerable<string> filePaths)
+    {
+        var imported = new List<SongItem>();
+        foreach (var fullPath in filePaths)
+        {
+            if (!File.Exists(fullPath)) continue;
+            var ext = Path.GetExtension(fullPath).ToLowerInvariant();
+            if (ext is not (".mp3" or ".flac" or ".m4a" or ".wav" or ".aac" or ".ogg" or ".wma")) continue;
+
+            var stem = Path.GetFileNameWithoutExtension(fullPath);
+            var parts = stem.Split(" - ", 2, StringSplitOptions.TrimEntries);
+            var artist = parts.Length == 2 ? parts[0] : "本地音乐";
+            var title = parts.Length == 2 ? parts[1] : stem;
+
+            var lrcCandidate = Path.ChangeExtension(fullPath, ".lrc");
+            imported.Add(new SongItem
+            {
+                Id = $"win-{Guid.NewGuid():N}",
+                SourceId = "local",
+                Title = title,
+                ArtistText = artist,
+                AlbumName = "本地离线曲库",
+                LocalPath = fullPath,
+                LocalLrcPath = File.Exists(lrcCandidate) ? lrcCandidate : null
+            });
+        }
+        return imported;
+    }
+
+    public static ReportSummary BuildReport(IEnumerable<ListeningRecordItem> records, int? windowDays = null)
+    {
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var cutoff = windowDays.HasValue ? nowMs - windowDays.Value * 86_400_000L : 0L;
+        var filtered = records.Where(r => r.PlayedAt >= cutoff && r.ListenedMs > 0).ToList();
+
+        var hourCounts = new int[24];
+        var bySong = new Dictionary<string, (SongItem Song, int Count)>();
+        long totalMs = 0;
+
+        foreach (var rec in filtered)
+        {
+            totalMs += rec.ListenedMs;
+            var hour = DateTimeOffset.FromUnixTimeMilliseconds(rec.PlayedAt).ToLocalTime().Hour;
+            hourCounts[hour]++;
+            if (bySong.TryGetValue(rec.SongKey, out var entry))
+            {
+                bySong[rec.SongKey] = (entry.Song, entry.Count + 1);
+            }
+            else
+            {
+                bySong[rec.SongKey] = (rec.Song, 1);
+            }
+        }
+
+        var peakHour = 21;
+        var peakVal = -1;
+        for (var h = 0; h < 24; h++)
+        {
+            if (hourCounts[h] > peakVal)
+            {
+                peakVal = hourCounts[h];
+                peakHour = h;
+            }
+        }
+
+        return new ReportSummary
+        {
+            TotalPlays = filtered.Count,
+            TotalMinutes = (int)Math.Round(totalMs / 60_000.0),
+            UniqueSongs = bySong.Count,
+            PeakHour = peakHour,
+            TopSongs = bySong.Values.OrderByDescending(v => v.Count).Take(10).ToList()
+        };
+    }
+
+    private static T? ReadJson<T>(string path)
+    {
+        if (!File.Exists(path)) return default;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(File.ReadAllText(path));
+        }
+        catch
+        {
+            return default;
+        }
+    }
+
+    private static void WriteJson<T>(string path, T data)
+    {
+        var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(path, json);
+    }
+}
