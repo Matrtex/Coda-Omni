@@ -1,4 +1,4 @@
-// 3D 带倒影 Cover Flow 封面流：支持滚轮、方向键、点击切换及翻转查看歌单曲目
+// 3D 带倒影 Cover Flow 封面流：液态玻璃舞台与控制按钮，支持滚轮、方向键及点击翻转。
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Disc3, Play, RotateCw } from 'lucide-react';
@@ -7,6 +7,7 @@ import type { Song } from '@coda-omni/core';
 import { useApp } from '../state/AppContext';
 import { buildProxiedImageUrl } from '../services/bridgeApi';
 import { generateCoverDataUri } from '../services/localAudio';
+import { GlassButton, GlassCard } from '../components/common/LiquidGlassUI';
 
 interface CoverFlowDeck {
   id: string;
@@ -29,9 +30,7 @@ export const CoverFlowPage: React.FC = () => {
         id: 'deck-liked',
         title: '我喜欢的音乐',
         subtitle: `${likedSongs.length} 首收藏`,
-        coverUrl:
-          buildProxiedImageUrl(likedSongs[0]?.coverUrl) ||
-          generateCoverDataUri('喜欢', 'Liked Songs'),
+        coverUrl: buildProxiedImageUrl(likedSongs[0]?.coverUrl) || generateCoverDataUri('喜欢', 'Liked Songs'),
         songs: likedSongs,
       });
     }
@@ -41,9 +40,7 @@ export const CoverFlowPage: React.FC = () => {
         id: 'deck-local',
         title: '本地离线曲库',
         subtitle: `${localTracks.length} 首离线音频`,
-        coverUrl:
-          buildProxiedImageUrl(localTracks[0]?.coverUrl) ||
-          generateCoverDataUri('本地', 'Local Audio'),
+        coverUrl: buildProxiedImageUrl(localTracks[0]?.coverUrl) || generateCoverDataUri('本地', 'Local Audio'),
         songs: localTracks,
       });
     }
@@ -54,23 +51,17 @@ export const CoverFlowPage: React.FC = () => {
         title: pl.title,
         subtitle: `${pl.songs.length} 首歌曲`,
         coverUrl:
-          buildProxiedImageUrl(pl.coverUrl || pl.songs[0]?.coverUrl) ||
-          generateCoverDataUri(pl.title, 'Playlist'),
+          buildProxiedImageUrl(pl.coverUrl || pl.songs[0]?.coverUrl) || generateCoverDataUri(pl.title, 'Playlist'),
         songs: pl.songs,
       });
     }
 
-    // 按最近播放的专辑聚合出封面卡片
     const albumGroups = new Map<string, Song[]>();
     for (const rec of history) {
       const albumName =
-        typeof rec.song.album === 'string'
-          ? rec.song.album
-          : rec.song.album?.name || rec.song.title;
+        typeof rec.song.album === 'string' ? rec.song.album : rec.song.album?.name || rec.song.title;
       const arr = albumGroups.get(albumName) ?? [];
-      if (!arr.some((s) => s.id === rec.song.id && s.sourceId === rec.song.sourceId)) {
-        arr.push(rec.song);
-      }
+      if (!arr.some((s) => s.id === rec.song.id && s.sourceId === rec.song.sourceId)) arr.push(rec.song);
       albumGroups.set(albumName, arr);
     }
     for (const [albumName, songs] of Array.from(albumGroups.entries()).slice(0, 12)) {
@@ -116,18 +107,20 @@ export const CoverFlowPage: React.FC = () => {
       </div>
 
       {decks.length === 0 ? (
-        <div className="empty-state">
-          <Disc3 size={42} style={{ opacity: 0.45, marginBottom: 14 }} />
-          <h3 style={{ margin: '0 0 8px' }}>封面流还没有唱片</h3>
-          <p style={{ margin: '0 0 20px', color: 'var(--text-secondary)', fontSize: 13.5, maxWidth: 420 }}>
-            收藏喜欢的歌曲、创建歌单或导入本地离线音频后，你的音乐库会自动汇聚成带倒影的 3D 封面流。
-          </p>
-          <button className="btn btn-primary" onClick={() => setActiveTab('library')}>
-            前往音乐库
-          </button>
-        </div>
+        <GlassCard className="p-12 text-center rounded-[26px]">
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+            <Disc3 size={42} style={{ opacity: 0.45, marginBottom: 14 }} />
+            <h3 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700 }}>封面流还没有唱片</h3>
+            <p style={{ margin: '0 0 20px', color: 'var(--text-secondary)', fontSize: 13.5, maxWidth: 420 }}>
+              收藏喜欢的歌曲、创建歌单或导入本地离线音频后，你的音乐库会自动汇聚成带倒影的 3D 封面流。
+            </p>
+            <GlassButton material="tinted" className="bg-[#fc3c44] text-white" onClick={() => setActiveTab('library')}>
+              前往音乐库
+            </GlassButton>
+          </div>
+        </GlassCard>
       ) : (
-        <div className="glass-panel" style={{ padding: '24px 16px 32px', overflow: 'hidden' }}>
+        <GlassCard live className="px-4 py-6 rounded-[28px] overflow-hidden">
           <div
             className="coverflow-stage"
             onWheel={(e) => {
@@ -219,7 +212,6 @@ export const CoverFlowPage: React.FC = () => {
             })}
           </div>
 
-          {/* 底部当前聚焦唱片信息与操控 */}
           {activeDeck && (
             <div style={{ textAlign: 'center', marginTop: 8 }}>
               <h2 style={{ margin: '0 0 4px', fontSize: 20, fontWeight: 700 }}>{activeDeck.title}</h2>
@@ -228,8 +220,9 @@ export const CoverFlowPage: React.FC = () => {
               </div>
 
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                <button
-                  className="btn btn-glass"
+                <GlassButton
+                  size="sm"
+                  className="!w-9 !px-0"
                   disabled={safeIndex === 0}
                   onClick={() => {
                     setFlippedId(null);
@@ -237,24 +230,27 @@ export const CoverFlowPage: React.FC = () => {
                   }}
                 >
                   <ChevronLeft size={16} />
-                </button>
-                <button
-                  className="btn btn-primary"
+                </GlassButton>
+                <GlassButton
+                  material="tinted"
+                  className="bg-[#fc3c44] text-white"
+                  icon={<Play size={15} fill="currentColor" />}
+                  iconPosition="start"
                   disabled={activeDeck.songs.length === 0}
                   onClick={() => void playTracks(activeDeck.songs, 0)}
                 >
-                  <Play size={15} fill="currentColor" />
-                  <span>播放全部</span>
-                </button>
-                <button
-                  className="btn btn-glass"
+                  播放全部
+                </GlassButton>
+                <GlassButton
+                  icon={<RotateCw size={14} />}
+                  iconPosition="start"
                   onClick={() => setFlippedId((prev) => (prev === activeDeck.id ? null : activeDeck.id))}
                 >
-                  <RotateCw size={15} />
-                  <span>翻转曲目</span>
-                </button>
-                <button
-                  className="btn btn-glass"
+                  翻转曲目
+                </GlassButton>
+                <GlassButton
+                  size="sm"
+                  className="!w-9 !px-0"
                   disabled={safeIndex >= decks.length - 1}
                   onClick={() => {
                     setFlippedId(null);
@@ -262,11 +258,11 @@ export const CoverFlowPage: React.FC = () => {
                   }}
                 >
                   <ChevronRight size={16} />
-                </button>
+                </GlassButton>
               </div>
             </div>
           )}
-        </div>
+        </GlassCard>
       )}
     </div>
   );

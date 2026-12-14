@@ -118,6 +118,7 @@ interface AppContextValue {
   history: ListeningRecord[];
 
   preferences: UserPreferences;
+  isDarkTheme: boolean;
   updatePreferences: (patch: Partial<UserPreferences>) => void;
   syncToBridge: () => Promise<void>;
   syncFromBridge: () => Promise<void>;
@@ -571,6 +572,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     importLocalAudioFiles: lib.importLocalAudioFiles,
     history: lib.history,
     preferences: lib.preferences,
+    isDarkTheme:
+      lib.preferences.themeMode === 'system'
+        ? typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
+        : lib.preferences.themeMode === 'dark',
     updatePreferences: lib.updatePreferences,
     syncToBridge: () => lib.syncToBridge(bridge.pluginRepos, currentSong, positionMs),
     syncFromBridge: lib.syncFromBridge,

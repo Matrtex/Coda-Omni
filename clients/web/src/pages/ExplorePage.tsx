@@ -1,4 +1,4 @@
-// 探索页：按分类歌单、排行榜与新碟陈列已安装插件的曲库资源
+// 探索页：液态玻璃平台筛选、排行榜、分类歌单与新碟上架。
 
 import React, { useEffect, useState } from 'react';
 import { Compass, Puzzle } from 'lucide-react';
@@ -7,6 +7,7 @@ import { formatArtists } from '@coda-omni/core';
 import { useApp } from '../state/AppContext';
 import { bridgeApi } from '../services/bridgeApi';
 import { MediaCard } from '../components/common/MediaCard';
+import { GlassButton, GlassCard, LiquidSegmentTabs } from '../components/common/LiquidGlassUI';
 
 export const ExplorePage: React.FC = () => {
   const { activeSources, openDetail, setActiveTab } = useApp();
@@ -77,12 +78,7 @@ export const ExplorePage: React.FC = () => {
 
           if (src.capabilities.includes('coda.browse@1')) {
             try {
-              const albums = await bridgeApi.invokeSource<Album[]>(
-                src.id,
-                'coda.browse@1',
-                'getNewAlbums',
-                [12, 0]
-              );
+              const albums = await bridgeApi.invokeSource<Album[]>(src.id, 'coda.browse@1', 'getNewAlbums', [12, 0]);
               for (const a of albums ?? []) {
                 nextAlbums.push({ ...a, sourceId: src.id });
               }
@@ -115,43 +111,42 @@ export const ExplorePage: React.FC = () => {
         </div>
 
         {activeSources.length > 0 && (
-          <div className="pill-tabs">
-            <button
-              className={`pill-tab ${sourceFilter === 'all' ? 'active' : ''}`}
-              onClick={() => setSourceFilter('all')}
-            >
-              全部平台
-            </button>
-            {activeSources.map((s) => (
-              <button
-                key={s.id}
-                className={`pill-tab ${sourceFilter === s.id ? 'active' : ''}`}
-                onClick={() => setSourceFilter(s.id)}
-              >
-                {s.shortName}
-              </button>
-            ))}
-          </div>
+          <LiquidSegmentTabs
+            value={sourceFilter}
+            onChange={setSourceFilter}
+            ariaLabel="筛选探索平台"
+            options={[
+              { value: 'all', label: '全部平台' },
+              ...activeSources.map((s) => ({ value: s.id, label: s.shortName })),
+            ]}
+          />
         )}
       </div>
 
       {activeSources.length === 0 ? (
-        <div className="empty-state">
-          <Compass size={38} style={{ opacity: 0.45, marginBottom: 14 }} />
-          <h3 style={{ margin: '0 0 8px' }}>尚未接入任何在线平台插件</h3>
-          <p style={{ margin: '0 0 20px', color: 'var(--text-secondary)', fontSize: 13.5, maxWidth: 440 }}>
-            探索页会自动聚合已启用插件提供的排行榜、分类货架与新碟上架。请先导入你自己的{' '}
-            <code>.codaplugin</code> 插件。
-          </p>
-          <button className="btn btn-primary" onClick={() => setActiveTab('plugins')}>
-            <Puzzle size={16} />
-            <span>管理插件</span>
-          </button>
-        </div>
+        <GlassCard className="p-12 text-center rounded-[24px]">
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+            <Compass size={38} style={{ opacity: 0.45, marginBottom: 14 }} />
+            <h3 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700 }}>尚未接入任何在线平台插件</h3>
+            <p style={{ margin: '0 0 20px', color: 'var(--text-secondary)', fontSize: 13.5, maxWidth: 440 }}>
+              探索页会自动聚合已启用插件提供的排行榜、分类货架与新碟上架。请先导入你自己的{' '}
+              <code>.codaplugin</code> 插件。
+            </p>
+            <GlassButton
+              material="tinted"
+              className="bg-[#fc3c44] text-white"
+              icon={<Puzzle size={16} />}
+              iconPosition="start"
+              onClick={() => setActiveTab('plugins')}
+            >
+              管理插件
+            </GlassButton>
+          </div>
+        </GlassCard>
       ) : loading ? (
-        <div className="glass-panel" style={{ textAlign: 'center', padding: 48, color: 'var(--text-secondary)' }}>
-          正在从已启用插件加载探索内容...
-        </div>
+        <GlassCard className="p-12 text-center rounded-[22px]">
+          <span style={{ color: 'var(--text-secondary)' }}>正在从已启用插件加载探索内容...</span>
+        </GlassCard>
       ) : (
         <>
           {charts.length > 0 && (
@@ -213,11 +208,11 @@ export const ExplorePage: React.FC = () => {
           )}
 
           {charts.length === 0 && shelves.length === 0 && newAlbums.length === 0 && (
-            <div className="empty-state">
+            <GlassCard className="p-10 text-center rounded-[22px]">
               <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
                 当前已启用的插件未返回榜单或分类内容，请试试使用「聚合搜索」。
               </p>
-            </div>
+            </GlassCard>
           )}
         </>
       )}

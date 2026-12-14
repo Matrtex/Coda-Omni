@@ -1,20 +1,98 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
   <defs>
-    <linearGradient id="bg" x1="20" y1="16" x2="236" y2="240" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ff4d6d" />
-      <stop offset="52%" stop-color="#d9387a" />
-      <stop offset="100%" stop-color="#5a38d9" />
+    <!-- Apple 风格平滑超级椭圆裁剪路径 -->
+    <clipPath id="squircle">
+      <path d="M128 8C204 8 248 24 248 128C248 232 204 248 128 248C52 248 8 232 8 128C8 24 52 8 128 8Z" />
+    </clipPath>
+
+    <!-- 深邃夜空基底 -->
+    <linearGradient id="base-bg" x1="24" y1="16" x2="232" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#19162B" />
+      <stop offset="52%" stop-color="#141322" />
+      <stop offset="100%" stop-color="#0B0C14" />
     </linearGradient>
-    <radialGradient id="glow" cx="30%" cy="24%" r="65%">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32" />
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+
+    <!-- 封面流光感三色环境极光 -->
+    <radialGradient id="aurora-coral" cx="24%" cy="22%" r="64%">
+      <stop offset="0%" stop-color="#FF3B6B" stop-opacity="0.95" />
+      <stop offset="48%" stop-color="#E11D74" stop-opacity="0.52" />
+      <stop offset="100%" stop-color="#E11D74" stop-opacity="0" />
     </radialGradient>
+    <radialGradient id="aurora-violet" cx="82%" cy="76%" r="68%">
+      <stop offset="0%" stop-color="#6D28D9" stop-opacity="0.92" />
+      <stop offset="55%" stop-color="#4F46E5" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#4F46E5" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="aurora-cyan" cx="84%" cy="18%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- 液态玻璃顶部漫反射高光 -->
+    <linearGradient id="top-sheen" x1="128" y1="8" x2="128" y2="124" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28" />
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+
+    <!-- 外框玻璃倒角高光描边 -->
+    <linearGradient id="rim-stroke" x1="36" y1="12" x2="220" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55" />
+      <stop offset="32%" stop-color="#FFFFFF" stop-opacity="0.16" />
+      <stop offset="68%" stop-color="#A5B4FC" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.34" />
+    </linearGradient>
+
+    <!-- 中心悬浮玻璃唱片环 -->
+    <linearGradient id="glass-disc" x1="56" y1="48" x2="200" y2="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24" />
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.18" />
+    </linearGradient>
+    <linearGradient id="disc-ring" x1="60" y1="48" x2="196" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.62" />
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#FBCFE8" stop-opacity="0.42" />
+    </linearGradient>
+
+    <!-- 纯净通透音符渐变 -->
+    <linearGradient id="note-fill" x1="94" y1="68" x2="176" y2="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="72%" stop-color="#F5F7FF" />
+      <stop offset="100%" stop-color="#DCE4FF" />
+    </linearGradient>
+
+    <!-- 音符柔和立体阴影 -->
+    <filter id="soft-shadow" x="48" y="48" width="168" height="172" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#090714" flood-opacity="0.46" />
+    </filter>
   </defs>
-  <rect width="256" height="256" rx="60" fill="url(#bg)" />
-  <rect width="256" height="256" rx="60" fill="url(#glow)" />
+
+  <!-- 基底与多层流光 -->
+  <g clip-path="url(#squircle)">
+    <rect x="8" y="8" width="240" height="240" fill="url(#base-bg)" />
+    <rect x="8" y="8" width="240" height="240" fill="url(#aurora-coral)" />
+    <rect x="8" y="8" width="240" height="240" fill="url(#aurora-violet)" />
+    <rect x="8" y="8" width="240" height="240" fill="url(#aurora-cyan)" />
+    <ellipse cx="128" cy="34" rx="118" ry="64" fill="url(#top-sheen)" />
+
+    <!-- 中央悬浮液态玻璃声场环 -->
+    <circle cx="128" cy="128" r="82" fill="url(#glass-disc)" stroke="url(#disc-ring)" stroke-width="2" />
+    <circle cx="128" cy="128" r="64" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.2" />
+
+    <!-- 优雅流体双连音符（原创黄金比例） -->
+    <g filter="url(#soft-shadow)">
+      <path
+        d="M168 75.5C168 71.2 164.1 68 159.9 68.8L108.5 79.2C104.7 80 102 83.3 102 87.2V153.4C98.3 151.1 93.6 150.1 88.6 150.8C77.7 152.3 69.9 161.2 71.2 170.7C72.5 180.2 82.4 186.6 93.3 185.1C103.5 183.7 111.5 175.9 111.5 166.8V100.8L158.5 91.3V141.4C154.8 139.1 150.1 138.1 145.1 138.8C134.2 140.3 126.4 149.2 127.7 158.7C129 168.2 138.9 174.6 149.8 173.1C160 171.7 168 163.9 168 154.8V75.5Z"
+        fill="url(#note-fill)"
+      />
+    </g>
+  </g>
+
+  <!-- 玻璃倒角内高光描边 -->
   <path
-    d="M168 62c-16 0-31 6.5-42 17.5A62 62 0 1 0 189 171a14 14 0 1 0-22.4-16.8A34 34 0 1 1 168 90c7.8 0 14-6.2 14-14s-6.2-14-14-14Z"
-    fill="#ffffff"
+    d="M128 9.25C203.2 9.25 246.75 25 246.75 128C246.75 231 203.2 246.75 128 246.75C52.8 246.75 9.25 231 9.25 128C9.25 25 52.8 9.25 128 9.25Z"
+    stroke="url(#rim-stroke)"
+    stroke-width="2.5"
   />
-  <circle cx="174" cy="128" r="16" fill="#ffffff" fill-opacity="0.92" />
 </svg>

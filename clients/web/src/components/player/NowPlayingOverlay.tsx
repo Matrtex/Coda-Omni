@@ -1,4 +1,4 @@
-// 全屏「正在播放」沉浸页：整合封面动态流光背景、主播控、睡眠定时与歌词/评论/队列切换。
+// 全屏「正在播放」沉浸页：封面动态流光背景 + WebGL2 液态玻璃播控、光学滑块与分栏切换。
 
 import React, { useState } from 'react';
 import {
@@ -22,6 +22,7 @@ import { formatArtists, formatDuration, formatQualityLabel } from '@coda-omni/co
 import { useApp } from '../../state/AppContext';
 import { buildProxiedImageUrl } from '../../services/bridgeApi';
 import { generateCoverDataUri } from '../../services/localAudio';
+import { GlassButton, LiquidSegmentTabs, RangeSlider } from '../common/LiquidGlassUI';
 import { LyricsPanel } from './LyricsPanel';
 import { CommentsPanel, QueuePanel } from './CommentsQueuePanel';
 
@@ -74,7 +75,7 @@ export const NowPlayingOverlay: React.FC = () => {
     : null;
 
   return (
-    <div className="now-playing-overlay" role="dialog" aria-label="正在播放">
+    <div className="now-playing-overlay dark" role="dialog" aria-label="正在播放">
       <div className="fluid-bg">
         <div className="fluid-blob b0" style={{ background: palette.blobs[0] }} />
         <div className="fluid-blob b1" style={{ background: palette.blobs[1] }} />
@@ -85,14 +86,16 @@ export const NowPlayingOverlay: React.FC = () => {
 
       <div className="np-content">
         <div className="np-topbar">
-          <button
-            className="btn"
-            style={{ background: 'rgba(255,255,255,0.12)', color: '#fff', height: 36, padding: '0 14px' }}
+          <GlassButton
+            size="sm"
+            material="clear"
+            icon={<ChevronDown size={16} />}
+            iconPosition="start"
+            className="!text-white"
             onClick={() => setNowPlayingOpen(false)}
           >
-            <ChevronDown size={18} />
-            <span>收起</span>
-          </button>
+            收起
+          </GlassButton>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span
@@ -100,8 +103,8 @@ export const NowPlayingOverlay: React.FC = () => {
                 fontSize: 12,
                 padding: '5px 12px',
                 borderRadius: 999,
-                background: 'rgba(255,255,255,0.13)',
-                backdropFilter: 'blur(12px)',
+                background: 'rgba(255,255,255,0.14)',
+                backdropFilter: 'blur(14px)',
               }}
             >
               {qualityText}
@@ -125,20 +128,16 @@ export const NowPlayingOverlay: React.FC = () => {
             )}
 
             <div style={{ position: 'relative' }}>
-              <button
-                className="btn"
-                style={{
-                  height: 34,
-                  padding: '0 12px',
-                  background: sleepRemainMin ? 'var(--accent)' : 'rgba(255,255,255,0.12)',
-                  color: '#fff',
-                  fontSize: 12,
-                }}
+              <GlassButton
+                size="sm"
+                material={sleepRemainMin ? 'tinted' : 'clear'}
+                icon={<Clock size={14} />}
+                iconPosition="start"
+                className={sleepRemainMin ? 'bg-[#fc3c44] !text-white' : '!text-white'}
                 onClick={() => setSleepMenuOpen((v) => !v)}
               >
-                <Clock size={14} />
-                <span>{sleepRemainMin ? `${sleepRemainMin}m` : '定时'}</span>
-              </button>
+                {sleepRemainMin ? `${sleepRemainMin}m` : '定时'}
+              </GlassButton>
               {sleepMenuOpen && (
                 <div
                   style={{
@@ -187,29 +186,17 @@ export const NowPlayingOverlay: React.FC = () => {
             </div>
           </div>
 
-          <div className="pill-tabs" style={{ background: 'rgba(255,255,255,0.12)', borderColor: 'rgba(255,255,255,0.14)' }}>
-            <button
-              className={`pill-tab ${rightTab === 'lyrics' ? 'active' : ''}`}
-              style={{ color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 5 }}
-              onClick={() => setRightTab('lyrics')}
-            >
-              <Music size={14} /> 歌词
-            </button>
-            <button
-              className={`pill-tab ${rightTab === 'comments' ? 'active' : ''}`}
-              style={{ color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 5 }}
-              onClick={() => setRightTab('comments')}
-            >
-              <MessageSquare size={14} /> 评论
-            </button>
-            <button
-              className={`pill-tab ${rightTab === 'queue' ? 'active' : ''}`}
-              style={{ color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 5 }}
-              onClick={() => setRightTab('queue')}
-            >
-              <ListMusic size={14} /> 队列
-            </button>
-          </div>
+          <LiquidSegmentTabs<RightPanelTab>
+            value={rightTab}
+            onChange={setRightTab}
+            onDarkOverlay
+            ariaLabel="右侧内容切换"
+            options={[
+              { value: 'lyrics', label: '歌词', icon: <Music size={14} /> },
+              { value: 'comments', label: '评论', icon: <MessageSquare size={14} /> },
+              { value: 'queue', label: '队列', icon: <ListMusic size={14} /> },
+            ]}
+          />
         </div>
 
         <div className="np-grid">
@@ -245,30 +232,37 @@ export const NowPlayingOverlay: React.FC = () => {
                   {formatArtists(currentSong.artists)}
                 </div>
               </div>
-              <button
-                className="btn-icon"
-                style={{ color: liked ? '#ff4d6d' : 'rgba(255,255,255,0.8)', background: 'rgba(255,255,255,0.12)' }}
+              <GlassButton
+                size="sm"
+                material="clear"
+                className={`!h-10 !w-10 !p-0 rounded-full ${liked ? '!text-[#ff4d6d]' : '!text-white'}`}
                 onClick={() => toggleLikeSong(currentSong)}
               >
-                <Heart size={19} fill={liked ? 'currentColor' : 'none'} />
-              </button>
+                <Heart size={18} fill={liked ? 'currentColor' : 'none'} />
+              </GlassButton>
             </div>
 
+            {/* 液态玻璃光学放大进度条 */}
             <div>
-              <input
-                type="range"
-                className="np-scrubber"
+              <RangeSlider
+                value={Math.min(positionMs, Math.max(durationMs, 1))}
                 min={0}
-                max={Math.max(durationMs, 1)}
-                value={Math.min(positionMs, durationMs || 1)}
-                onChange={(e) => seekToMs(Number(e.target.value))}
+                max={Math.max(durationMs, 1000)}
+                step={500}
+                size="sm"
+                label=""
+                showValue={false}
+                color="#ffffff"
+                theme="dark"
+                lensScale={0.82}
+                onChange={(val) => seekToMs(val)}
               />
               <div
                 className="tabular-nums"
                 style={{
                   display: 'flex',
                   justifyContent: 'space-between',
-                  marginTop: 6,
+                  marginTop: 4,
                   fontSize: 12,
                   color: 'rgba(255,255,255,0.68)',
                 }}
@@ -278,6 +272,7 @@ export const NowPlayingOverlay: React.FC = () => {
               </div>
             </div>
 
+            {/* 液态玻璃弹性主播控按钮 */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <button className="btn-icon" style={{ color: '#fff' }} onClick={cyclePlayMode} title="循环模式">
                 {queue.mode === 'shuffle' ? (
@@ -288,21 +283,18 @@ export const NowPlayingOverlay: React.FC = () => {
                   <Repeat size={19} />
                 )}
               </button>
-              <button className="btn-icon" style={{ color: '#fff', width: 46, height: 46 }} onClick={() => void playPrevious()}>
-                <SkipBack size={26} fill="currentColor" />
-              </button>
-              <button
-                style={{
-                  width: 62,
-                  height: 62,
-                  borderRadius: '50%',
-                  background: '#fff',
-                  color: '#111',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  boxShadow: '0 12px 30px rgba(0,0,0,0.35)',
-                }}
+              <GlassButton
+                size="md"
+                material="clear"
+                className="!h-12 !w-12 !p-0 rounded-full !text-white"
+                onClick={() => void playPrevious()}
+              >
+                <SkipBack size={22} fill="currentColor" />
+              </GlassButton>
+              <GlassButton
+                size="lg"
+                material="clear"
+                className="!h-16 !w-16 !p-0 rounded-full !text-white shadow-xl"
                 onClick={togglePlayPause}
               >
                 {isPlaying ? (
@@ -310,21 +302,32 @@ export const NowPlayingOverlay: React.FC = () => {
                 ) : (
                   <Play size={26} fill="currentColor" style={{ marginLeft: 3 }} />
                 )}
-              </button>
-              <button className="btn-icon" style={{ color: '#fff', width: 46, height: 46 }} onClick={() => void playNext(true)}>
-                <SkipForward size={26} fill="currentColor" />
-              </button>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: 92 }}>
-                <Volume2 size={16} style={{ opacity: 0.78 }} />
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={preferences.volume}
-                  style={{ width: 66, accentColor: '#fff' }}
-                  onChange={(e) => updatePreferences({ volume: parseFloat(e.target.value) })}
-                />
+              </GlassButton>
+              <GlassButton
+                size="md"
+                material="clear"
+                className="!h-12 !w-12 !p-0 rounded-full !text-white"
+                onClick={() => void playNext(true)}
+              >
+                <SkipForward size={22} fill="currentColor" />
+              </GlassButton>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: 108 }}>
+                <Volume2 size={15} style={{ opacity: 0.78, flexShrink: 0 }} />
+                <div style={{ flex: 1 }}>
+                  <RangeSlider
+                    value={Math.round(preferences.volume * 100)}
+                    min={0}
+                    max={100}
+                    step={1}
+                    size="sm"
+                    label=""
+                    showValue={false}
+                    color="#ffffff"
+                    theme="dark"
+                    lensScale={0.72}
+                    onChange={(v) => updatePreferences({ volume: v / 100 })}
+                  />
+                </div>
               </div>
             </div>
           </div>

@@ -1,4 +1,7 @@
-/* 设计系统变量、深浅主题配色、全局 Reset 与滚动条样式。 */
+/* 设计系统变量、Tailwind CSS v4 接入、深浅主题配色与全局基础样式。 */
+
+@import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
 
 :root {
   --space-micro: 2px;
@@ -11,7 +14,7 @@
   --space-discovery: 32px;
 
   --sidebar-width: 248px;
-  --player-bar-height: 64px;
+  --player-bar-height: 68px;
   --mobile-tab-height: 62px;
 
   --bg-base: #0b0c10;
@@ -19,8 +22,8 @@
   --bg-surface: rgba(255, 255, 255, 0.055);
   --bg-surface-hover: rgba(255, 255, 255, 0.1);
   --bg-surface-active: rgba(255, 255, 255, 0.14);
-  --glass-bg: rgba(22, 24, 32, 0.66);
-  --glass-border: rgba(255, 255, 255, 0.11);
+  --glass-bg: rgba(22, 24, 32, 0.62);
+  --glass-border: rgba(255, 255, 255, 0.12);
   --border-subtle: rgba(255, 255, 255, 0.08);
 
   --text-primary: rgba(255, 255, 255, 0.94);
@@ -48,12 +51,12 @@
 }
 
 [data-theme="light"] {
-  --bg-base: #f5f5f7;
-  --bg-elevated: rgba(255, 255, 255, 0.82);
+  --bg-base: #f2f3f7;
+  --bg-elevated: rgba(255, 255, 255, 0.84);
   --bg-surface: rgba(0, 0, 0, 0.042);
   --bg-surface-hover: rgba(0, 0, 0, 0.075);
   --bg-surface-active: rgba(0, 0, 0, 0.11);
-  --glass-bg: rgba(248, 248, 252, 0.78);
+  --glass-bg: rgba(248, 248, 252, 0.72);
   --glass-border: rgba(0, 0, 0, 0.09);
   --border-subtle: rgba(0, 0, 0, 0.07);
 
@@ -64,40 +67,35 @@
   --shadow-card: 0 8px 22px rgba(0, 0, 0, 0.08);
 }
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
+@layer base {
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--bg-base);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 
-html,
-body,
-#root {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  background-color: var(--bg-base);
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+    color: inherit;
+  }
 
-button,
-input,
-select,
-textarea {
-  font-family: inherit;
-  color: inherit;
-}
-
-button {
-  cursor: pointer;
-  border: none;
-  background: transparent;
-  padding: 0;
+  button {
+    cursor: pointer;
+    border: none;
+    background: transparent;
+  }
 }
 
 .tabular-nums {

@@ -1,4 +1,4 @@
-// 插件与自定义音源管理中心：兼容 .codaplugin（格式 1）与洛雪脚本，宿主绝不预置任何商业插件
+// 插件与自定义音源中心：采用液态玻璃卡片与三态透镜，兼容 .codaplugin 与洛雪脚本。
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -17,16 +17,10 @@ import { resolveLocalizedText } from '@coda-omni/core';
 import type { PluginEnableMode, PluginLogEntry, PluginRepoFeed } from '@coda-omni/core';
 import { useApp } from '../state/AppContext';
 import { bridgeApi } from '../services/bridgeApi';
+import { GlassButton, GlassCard, LiquidSegmentTabs } from '../components/common/LiquidGlassUI';
 
 export const PluginsPage: React.FC = () => {
-  const {
-    bridgeOnline,
-    plugins,
-    lxSources,
-    pluginRepos,
-    refreshBridgeState,
-    notify,
-  } = useApp();
+  const { bridgeOnline, plugins, lxSources, pluginRepos, refreshBridgeState, notify } = useApp();
 
   const [devDirInput, setDevDirInput] = useState('');
   const [repoUrlInput, setRepoUrlInput] = useState('');
@@ -134,14 +128,12 @@ export const PluginsPage: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', gap: 10 }}>
-          <button className="btn btn-glass" onClick={() => setShowLogs((v) => !v)}>
-            <Terminal size={15} />
-            <span>{showLogs ? '隐藏日志' : '运行日志'}</span>
-          </button>
-          <button className="btn btn-glass" onClick={() => void refreshBridgeState()}>
-            <RefreshCw size={15} />
-            <span>刷新</span>
-          </button>
+          <GlassButton size="sm" icon={<Terminal size={14} />} iconPosition="start" onClick={() => setShowLogs((v) => !v)}>
+            {showLogs ? '隐藏日志' : '运行日志'}
+          </GlassButton>
+          <GlassButton size="sm" icon={<RefreshCw size={14} />} iconPosition="start" onClick={() => void refreshBridgeState()}>
+            刷新
+          </GlassButton>
         </div>
       </div>
 
@@ -169,13 +161,12 @@ export const PluginsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 导入操作区 */}
+      {/* 液态玻璃三列导入区 */}
       <div
         className="section-block"
         style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 16 }}
       >
-        {/* 1. 上传 .codaplugin */}
-        <div className="glass-panel">
+        <GlassCard className="p-6 rounded-[22px]">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <Upload size={17} style={{ color: 'var(--accent)' }} />
             <strong>安装 .codaplugin 插件包</strong>
@@ -183,14 +174,16 @@ export const PluginsPage: React.FC = () => {
           <p style={{ margin: '0 0 14px', fontSize: 12.5, color: 'var(--text-secondary)' }}>
             上传本地的 <code>.codaplugin</code> 或标准 <code>.zip</code> 压缩包，自动校验清单与 SHA-256 摘要。
           </p>
-          <button
-            className="btn btn-primary"
+          <GlassButton
+            material="tinted"
+            className="bg-[#fc3c44] text-white"
+            icon={<Upload size={15} />}
+            iconPosition="start"
             disabled={!bridgeOnline || busy}
             onClick={() => zipInputRef.current?.click()}
           >
-            <Upload size={15} />
-            <span>选择 .codaplugin 文件</span>
-          </button>
+            选择 .codaplugin 文件
+          </GlassButton>
           <input
             ref={zipInputRef}
             type="file"
@@ -202,10 +195,9 @@ export const PluginsPage: React.FC = () => {
               e.target.value = '';
             }}
           />
-        </div>
+        </GlassCard>
 
-        {/* 2. 本地插件目录加载 */}
-        <div className="glass-panel">
+        <GlassCard className="p-6 rounded-[22px]">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <FolderOpen size={17} style={{ color: 'var(--accent)' }} />
             <strong>加载本地插件文件夹</strong>
@@ -221,19 +213,18 @@ export const PluginsPage: React.FC = () => {
                 onChange={(e) => setDevDirInput(e.target.value)}
               />
             </div>
-            <button
-              className="btn btn-glass"
-              style={{ height: 38 }}
+            <GlassButton
+              size="sm"
+              className="!h-[38px]"
               disabled={!bridgeOnline || busy || !devDirInput.trim()}
               onClick={() => void handleLoadDevDir()}
             >
               加载
-            </button>
+            </GlassButton>
           </div>
-        </div>
+        </GlassCard>
 
-        {/* 3. 导入洛雪自定义音源脚本 */}
-        <div className="glass-panel">
+        <GlassCard className="p-6 rounded-[22px]">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <FileCode2 size={17} style={{ color: 'var(--accent)' }} />
             <strong>导入自定义音源脚本（LX）</strong>
@@ -241,14 +232,14 @@ export const PluginsPage: React.FC = () => {
           <p style={{ margin: '0 0 14px', fontSize: 12.5, color: 'var(--text-secondary)' }}>
             支持标准 <code>globalThis.lx</code> 协议的 <code>.js</code> 自定义音源脚本，用于播放解析与自动换源。
           </p>
-          <button
-            className="btn btn-glass"
+          <GlassButton
+            icon={<Plus size={15} />}
+            iconPosition="start"
             disabled={!bridgeOnline || busy}
             onClick={() => lxInputRef.current?.click()}
           >
-            <Plus size={15} />
-            <span>选择 .js 音源脚本</span>
-          </button>
+            选择 .js 音源脚本
+          </GlassButton>
           <input
             ref={lxInputRef}
             type="file"
@@ -260,113 +251,120 @@ export const PluginsPage: React.FC = () => {
               e.target.value = '';
             }}
           />
-        </div>
+        </GlassCard>
       </div>
 
-      {/* 已安装 .codaplugin 列表 */}
+      {/* 已安装插件列表 */}
       <section className="section-block">
         <div className="section-header">
           <h2 className="section-title">已安装插件（{plugins.length}）</h2>
         </div>
 
         {plugins.length === 0 ? (
-          <div className="empty-state" style={{ padding: 36 }}>
-            <Puzzle size={32} style={{ opacity: 0.4, marginBottom: 10 }} />
-            <div style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-              尚未安装任何 .codaplugin 插件，可通过上方入口导入或添加自定义插件源
+          <GlassCard className="p-9 text-center rounded-[22px]">
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+              <Puzzle size={32} style={{ opacity: 0.4, marginBottom: 10 }} />
+              <div style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
+                尚未安装任何 .codaplugin 插件，可通过上方入口导入或添加自定义插件源
+              </div>
             </div>
-          </div>
+          </GlassCard>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {plugins.map((p) => (
-              <div key={p.id} className="glass-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <strong style={{ fontSize: 16 }}>{resolveLocalizedText(p.manifest.name)}</strong>
-                      <span className="track-tag">v{p.manifest.version}</span>
-                      <span
-                        className="track-tag"
-                        style={{
-                          background: p.active ? 'rgba(74, 222, 128, 0.16)' : 'rgba(248, 113, 113, 0.18)',
-                          color: p.active ? '#4ade80' : '#f87171',
-                        }}
-                      >
-                        {p.mode === 'disabled' ? '已停用' : p.active ? '运行中' : '激活失败'}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>
-                      {resolveLocalizedText(p.manifest.description) || p.id}
-                      {p.manifest.author ? ` · 作者：${p.manifest.author}` : ''}
-                    </div>
-                    {p.lastError && (
-                      <div style={{ fontSize: 12, color: '#f87171', marginTop: 6 }}>错误：{p.lastError}</div>
-                    )}
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <div className="pill-tabs">
-                      {(
-                        [
-                          ['enabled', '启用'],
-                          ['match-only', '仅匹配'],
-                          ['disabled', '停用'],
-                        ] as Array<[PluginEnableMode, string]>
-                      ).map(([m, label]) => (
-                        <button
-                          key={m}
-                          className={`pill-tab ${p.mode === m ? 'active' : ''}`}
-                          onClick={async () => {
-                            await bridgeApi.setPluginMode(p.id, m);
-                            await refreshBridgeState();
-                            notify(`已切换插件状态：${label}`);
+              <GlassCard key={p.id} className="p-5 rounded-[20px]">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'flex-start',
+                      gap: 12,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <strong style={{ fontSize: 16 }}>{resolveLocalizedText(p.manifest.name)}</strong>
+                        <span className="track-tag">v{p.manifest.version}</span>
+                        <span
+                          className="track-tag"
+                          style={{
+                            background: p.active ? 'rgba(74, 222, 128, 0.16)' : 'rgba(248, 113, 113, 0.18)',
+                            color: p.active ? '#4ade80' : '#f87171',
                           }}
                         >
-                          {label}
-                        </button>
-                      ))}
+                          {p.mode === 'disabled' ? '已停用' : p.active ? '运行中' : '激活失败'}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>
+                        {resolveLocalizedText(p.manifest.description) || p.id}
+                        {p.manifest.author ? ` · 作者：${p.manifest.author}` : ''}
+                      </div>
+                      {p.lastError && <div style={{ fontSize: 12, color: '#f87171', marginTop: 6 }}>错误：{p.lastError}</div>}
                     </div>
 
-                    <button
-                      className="btn-icon"
-                      title="卸载插件"
-                      onClick={async () => {
-                        await bridgeApi.uninstallPlugin(p.id);
-                        await refreshBridgeState();
-                        notify(`已卸载插件 ${p.id}`);
-                      }}
-                    >
-                      <Trash2 size={16} />
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <LiquidSegmentTabs<PluginEnableMode>
+                        value={p.mode}
+                        ariaLabel="插件状态"
+                        onChange={async (m) => {
+                          const labels: Record<PluginEnableMode, string> = {
+                            enabled: '启用',
+                            'match-only': '仅匹配',
+                            disabled: '停用',
+                          };
+                          await bridgeApi.setPluginMode(p.id, m);
+                          await refreshBridgeState();
+                          notify(`已切换插件状态：${labels[m]}`);
+                        }}
+                        options={[
+                          { value: 'enabled', label: '启用' },
+                          { value: 'match-only', label: '仅匹配' },
+                          { value: 'disabled', label: '停用' },
+                        ]}
+                      />
+
+                      <button
+                        className="btn-icon"
+                        title="卸载插件"
+                        onClick={async () => {
+                          await bridgeApi.uninstallPlugin(p.id);
+                          await refreshBridgeState();
+                          notify(`已卸载插件 ${p.id}`);
+                        }}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    {p.registeredSources.flatMap((s) =>
+                      s.capabilities.map((cap) => (
+                        <span key={`${s.id}-${cap}`} className="track-tag">
+                          {s.shortName}:{cap}
+                        </span>
+                      ))
+                    )}
+                    <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-tertiary)' }}>
+                      SHA-256: {p.sha256.slice(0, 14)}…
+                    </span>
                   </div>
                 </div>
-
-                {/* 能力清单与摘要 */}
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                  {p.registeredSources.flatMap((s) =>
-                    s.capabilities.map((cap) => (
-                      <span key={`${s.id}-${cap}`} className="track-tag">
-                        {s.shortName}:{cap}
-                      </span>
-                    ))
-                  )}
-                  <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-tertiary)' }}>
-                    SHA-256: {p.sha256.slice(0, 14)}…
-                  </span>
-                </div>
-              </div>
+              </GlassCard>
             ))}
           </div>
         )}
       </section>
 
-      {/* 用户自定义插件源 */}
+      {/* 自定义插件源 */}
       <section className="section-block">
         <div className="section-header">
           <h2 className="section-title">自定义插件源</h2>
         </div>
 
-        <div className="glass-panel">
+        <GlassCard className="p-6 rounded-[22px]">
           <div style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
             <div className="search-box" style={{ flex: 1 }}>
               <Globe size={16} style={{ color: 'var(--text-tertiary)' }} />
@@ -376,19 +374,20 @@ export const PluginsPage: React.FC = () => {
                 onChange={(e) => setRepoUrlInput(e.target.value)}
               />
             </div>
-            <button
-              className="btn btn-primary"
-              style={{ height: 44 }}
+            <GlassButton
+              material="tinted"
+              className="!h-11 bg-[#fc3c44] text-white"
               disabled={!bridgeOnline || busy || !repoUrlInput.trim()}
               onClick={() => void handleAddRepo()}
             >
               添加源
-            </button>
+            </GlassButton>
           </div>
 
           {pluginRepos.length === 0 ? (
             <div style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>
-              暂未添加任何插件源。插件源格式完全兼容 Coda 规范（<code>{`{ name, plugins: [{ id, name, version, url, sha256 }] }`}</code>）。
+              暂未添加任何插件源。插件源格式完全兼容 Coda 规范（
+              <code>{`{ name, plugins: [{ id, name, version, url, sha256 }] }`}</code>）。
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -401,9 +400,9 @@ export const PluginsPage: React.FC = () => {
                         <strong>{feed?.name || repoUrl}</strong>
                       </div>
                       <div style={{ display: 'flex', gap: 8 }}>
-                        <button className="btn btn-glass" style={{ height: 32, fontSize: 12 }} onClick={() => void handleFetchRepo(repoUrl)}>
+                        <GlassButton size="sm" onClick={() => void handleFetchRepo(repoUrl)}>
                           拉取列表
-                        </button>
+                        </GlassButton>
                         <button
                           className="btn-icon"
                           onClick={async () => {
@@ -438,9 +437,10 @@ export const PluginsPage: React.FC = () => {
                                 <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{item.description}</div>
                               )}
                             </div>
-                            <button
-                              className="btn btn-primary"
-                              style={{ height: 32, fontSize: 12 }}
+                            <GlassButton
+                              size="sm"
+                              material="tinted"
+                              className="bg-[#fc3c44] text-white"
                               disabled={busy}
                               onClick={async () => {
                                 setBusy(true);
@@ -456,7 +456,7 @@ export const PluginsPage: React.FC = () => {
                               }}
                             >
                               安装
-                            </button>
+                            </GlassButton>
                           </div>
                         ))}
                       </div>
@@ -466,10 +466,9 @@ export const PluginsPage: React.FC = () => {
               })}
             </div>
           )}
-        </div>
+        </GlassCard>
       </section>
 
-      {/* 已导入洛雪脚本 */}
       {lxSources.length > 0 && (
         <section className="section-block">
           <h2 className="section-title" style={{ marginBottom: 14 }}>
@@ -477,56 +476,64 @@ export const PluginsPage: React.FC = () => {
           </h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {lxSources.map((lx) => (
-              <div
-                key={lx.id}
-                className="glass-panel"
-                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
-              >
-                <div>
-                  <strong>{lx.name}</strong> <span className="track-tag">v{lx.version || '1.0'}</span>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
-                    {lx.description || '洛雪协议音源脚本'}
-                    {lx.supportedPlatforms.length > 0 ? ` · 支持：${lx.supportedPlatforms.join(', ')}` : ''}
+              <GlassCard key={lx.id} className="p-5 rounded-[20px]">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                  <div>
+                    <strong>{lx.name}</strong> <span className="track-tag">v{lx.version || '1.0'}</span>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                      {lx.description || '洛雪协议音源脚本'}
+                      {lx.supportedPlatforms.length > 0 ? ` · 支持：${lx.supportedPlatforms.join(', ')}` : ''}
+                    </div>
+                    {lx.lastError && <div style={{ fontSize: 12, color: '#f87171', marginTop: 4 }}>{lx.lastError}</div>}
                   </div>
-                  {lx.lastError && <div style={{ fontSize: 12, color: '#f87171', marginTop: 4 }}>{lx.lastError}</div>}
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <GlassButton
+                      size="sm"
+                      material={lx.enabled ? 'tinted' : 'clear'}
+                      className={lx.enabled ? 'bg-[#fc3c44] text-white' : ''}
+                      onClick={async () => {
+                        await bridgeApi.toggleLxSource(lx.id, !lx.enabled);
+                        await refreshBridgeState();
+                      }}
+                    >
+                      {lx.enabled ? '已启用' : '已停用'}
+                    </GlassButton>
+                    <button
+                      className="btn-icon"
+                      onClick={async () => {
+                        await bridgeApi.removeLxSource(lx.id);
+                        await refreshBridgeState();
+                      }}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <button
-                    className={`btn ${lx.enabled ? 'btn-primary' : 'btn-glass'}`}
-                    style={{ height: 34, fontSize: 12.5 }}
-                    onClick={async () => {
-                      await bridgeApi.toggleLxSource(lx.id, !lx.enabled);
-                      await refreshBridgeState();
-                    }}
-                  >
-                    {lx.enabled ? '已启用' : '已停用'}
-                  </button>
-                  <button
-                    className="btn-icon"
-                    onClick={async () => {
-                      await bridgeApi.removeLxSource(lx.id);
-                      await refreshBridgeState();
-                    }}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              </div>
+              </GlassCard>
             ))}
           </div>
         </section>
       )}
 
-      {/* 运行日志 */}
       {showLogs && (
-        <section className="glass-panel section-block">
+        <GlassCard className="section-block p-5 rounded-[20px]">
           <div className="section-header" style={{ marginBottom: 10 }}>
             <h3 style={{ margin: 0, fontSize: 15 }}>插件沙盒运行日志</h3>
-            <button className="btn btn-glass" style={{ height: 30, fontSize: 12 }} onClick={() => void loadLogs()}>
+            <GlassButton size="sm" onClick={() => void loadLogs()}>
               刷新日志
-            </button>
+            </GlassButton>
           </div>
-          <div style={{ maxHeight: 240, overflowY: 'auto', fontFamily: 'monospace', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div
+            style={{
+              maxHeight: 240,
+              overflowY: 'auto',
+              fontFamily: 'monospace',
+              fontSize: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+            }}
+          >
             {logs.length === 0 ? (
               <div style={{ color: 'var(--text-tertiary)' }}>暂无插件日志</div>
             ) : (
@@ -537,7 +544,7 @@ export const PluginsPage: React.FC = () => {
               ))
             )}
           </div>
-        </section>
+        </GlassCard>
       )}
     </div>
   );

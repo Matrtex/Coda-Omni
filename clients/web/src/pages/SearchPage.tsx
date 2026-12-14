@@ -1,4 +1,4 @@
-// 聚合搜索页：跨全部已启用插件 + 本地曲库并行检索歌曲、专辑、歌手、歌单
+// 聚合搜索页：跨全部已启用插件与本地曲库并行检索，配液态玻璃分段切换与按钮。
 
 import React, { useMemo, useState } from 'react';
 import { Clock, Search as SearchIcon, X } from 'lucide-react';
@@ -8,6 +8,7 @@ import { useApp } from '../state/AppContext';
 import { bridgeApi, type AggregateSearchBucket } from '../services/bridgeApi';
 import { TrackList } from '../components/common/TrackList';
 import { MediaCard } from '../components/common/MediaCard';
+import { GlassButton, LiquidSegmentTabs } from '../components/common/LiquidGlassUI';
 
 type SearchTab = 'songs' | 'albums' | 'artists' | 'playlists';
 const HISTORY_KEY = 'coda-omni:search-history';
@@ -28,7 +29,6 @@ export const SearchPage: React.FC = () => {
     }
   });
 
-  // 同步检索本地已导入歌曲与我喜欢列表
   const localMatches = useMemo(() => {
     const q = searchedKeyword.trim().toLowerCase();
     if (!q || searchType !== 'songs') return [];
@@ -38,10 +38,7 @@ export const SearchPage: React.FC = () => {
       const k = `${s.sourceId}:${s.id}`;
       if (seen.has(k)) return false;
       seen.add(k);
-      return (
-        s.title.toLowerCase().includes(q) ||
-        formatArtists(s.artists).toLowerCase().includes(q)
-      );
+      return s.title.toLowerCase().includes(q) || formatArtists(s.artists).toLowerCase().includes(q);
     });
   }, [likedSongs, localTracks, searchType, searchedKeyword]);
 
@@ -91,9 +88,7 @@ export const SearchPage: React.FC = () => {
       <div className="page-header">
         <div>
           <h1 className="page-title">聚合搜索</h1>
-          <p className="page-subtitle">
-            在所有已启用的插件平台与本地资料库之间一次检索
-          </p>
+          <p className="page-subtitle">在所有已启用的插件平台与本地资料库之间一次检索</p>
         </div>
       </div>
 
@@ -117,92 +112,91 @@ export const SearchPage: React.FC = () => {
             </button>
           )}
         </div>
-        <button type="submit" className="btn btn-primary" style={{ height: 44, padding: '0 22px' }}>
+        <GlassButton type="submit" material="tinted" className="!h-11 bg-[#fc3c44] px-6 text-white">
           {loading ? '搜索中...' : '搜索'}
-        </button>
+        </GlassButton>
       </form>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 22, flexWrap: 'wrap' }}>
-        <div className="pill-tabs">
-          {(
-            [
-              ['songs', '单曲'],
-              ['albums', '专辑'],
-              ['artists', '歌手'],
-              ['playlists', '歌单'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              className={`pill-tab ${searchType === id ? 'active' : ''}`}
-              onClick={() => {
-                setSearchType(id);
-                if (searchedKeyword) void executeSearch(searchedKeyword, id);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 12,
+          marginBottom: 22,
+          flexWrap: 'wrap',
+        }}
+      >
+        <LiquidSegmentTabs<SearchTab>
+          value={searchType}
+          onChange={(id) => {
+            setSearchType(id);
+            if (searchedKeyword) void executeSearch(searchedKeyword, id);
+          }}
+          ariaLabel="搜索结果分类"
+          options={[
+            { value: 'songs', label: '单曲' },
+            { value: 'albums', label: '专辑' },
+            { value: 'artists', label: '歌手' },
+            { value: 'playlists', label: '歌单' },
+          ]}
+        />
 
         {activeSources.length > 0 && (
-          <div className="pill-tabs">
-            <button
-              className={`pill-tab ${selectedSource === 'all' ? 'active' : ''}`}
-              onClick={() => setSelectedSource('all')}
-            >
-              全平台
-            </button>
-            {activeSources.map((s) => (
-              <button
-                key={s.id}
-                className={`pill-tab ${selectedSource === s.id ? 'active' : ''}`}
-                onClick={() => setSelectedSource(s.id)}
-              >
-                {s.shortName}
-              </button>
-            ))}
-          </div>
+          <LiquidSegmentTabs
+            value={selectedSource}
+            onChange={setSelectedSource}
+            ariaLabel="筛选搜索平台"
+            options={[
+              { value: 'all', label: '全平台' },
+              ...activeSources.map((s) => ({ value: s.id, label: s.shortName })),
+            ]}
+          />
         )}
       </div>
 
-      {/* 搜索历史胶囊 */}
       {!searchedKeyword && recentQueries.length > 0 && (
         <div className="section-block">
           <div className="section-header">
-            <h3 style={{ margin: 0, fontSize: 15, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <h3
+              style={{
+                margin: 0,
+                fontSize: 15,
+                color: 'var(--text-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
               <Clock size={15} /> 最近搜索
             </h3>
-            <button
-              className="btn-glass"
-              style={{ fontSize: 12, padding: '4px 10px', borderRadius: 999 }}
+            <GlassButton
+              size="sm"
               onClick={() => {
                 setRecentQueries([]);
                 localStorage.removeItem(HISTORY_KEY);
               }}
             >
               清空
-            </button>
+            </GlassButton>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {recentQueries.map((q) => (
-              <button
+              <GlassButton
                 key={q}
-                className="btn btn-glass"
-                style={{ height: 34, fontSize: 13 }}
+                size="sm"
                 onClick={() => {
                   setKeyword(q);
                   void executeSearch(q, searchType);
                 }}
               >
                 {q}
-              </button>
+              </GlassButton>
             ))}
           </div>
         </div>
       )}
 
-      {/* 结果区 */}
       {searchedKeyword && (
         <>
           {searchType === 'songs' && (
@@ -261,9 +255,7 @@ export const SearchPage: React.FC = () => {
                     subtitle={playlist.creatorName || b.sourceName}
                     coverUrl={playlist.coverUrl}
                     badge={b.sourceName}
-                    onClick={() =>
-                      openDetail({ kind: 'playlist', playlist: { ...playlist, sourceId: b.sourceId } })
-                    }
+                    onClick={() => openDetail({ kind: 'playlist', playlist: { ...playlist, sourceId: b.sourceId } })}
                   />
                 ))
               )}

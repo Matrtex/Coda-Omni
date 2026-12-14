@@ -64,12 +64,13 @@ export function useLibraryStore(notify: (message: string) => void) {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (preferences.themeMode === 'system') {
-      const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      root.setAttribute('data-theme', dark ? 'dark' : 'light');
-    } else {
-      root.setAttribute('data-theme', preferences.themeMode);
-    }
+    const isDark =
+      preferences.themeMode === 'system'
+        ? window.matchMedia('(prefers-color-scheme: dark)').matches
+        : preferences.themeMode === 'dark';
+    root.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    root.classList.toggle('dark', isDark);
+    root.style.colorScheme = isDark ? 'dark' : 'light';
   }, [preferences.themeMode]);
 
   const appendListeningRecord = useCallback((record: ListeningRecord) => {

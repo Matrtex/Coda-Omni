@@ -15,6 +15,7 @@ import { PluginsPage } from './pages/PluginsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { DetailPage } from './pages/DetailPage';
 import { bridgeApi } from './services/bridgeApi';
+import { GlassStyles } from './components/common/LiquidGlassUI';
 
 const AppShell: React.FC = () => {
   const {
@@ -144,6 +145,7 @@ const AppShell: React.FC = () => {
 
 export const App: React.FC = () => (
   <AppProvider>
+    <GlassStyles />
     <AppShell />
   </AppProvider>
 );

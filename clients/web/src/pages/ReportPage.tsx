@@ -1,10 +1,11 @@
-// 听歌报告页：周/月/年/全部统计、24 小时听歌热力图、Top 歌曲与歌手，以及可导出 PNG 分享卡片
+// 听歌报告页：液态玻璃统计卡片、多周期透镜切换、24 小时热力图与 PNG 分享卡片导出。
 
 import React, { useMemo, useState } from 'react';
 import { BarChart3, Download, Play } from 'lucide-react';
 import { formatArtists, generateListeningReport } from '@coda-omni/core';
 import type { ReportPeriod } from '@coda-omni/core';
 import { useApp } from '../state/AppContext';
+import { GlassButton, GlassCard, LiquidSegmentTabs } from '../components/common/LiquidGlassUI';
 
 const PERIOD_LABELS: Record<ReportPeriod, string> = {
   week: '最近一周',
@@ -21,7 +22,6 @@ export const ReportPage: React.FC = () => {
   const totalMinutes = Math.round(report.totalMs / 60_000);
   const maxHourVal = Math.max(1, ...report.hourlyDistribution);
 
-  /** 使用离屏 Canvas 生成高清 PNG 分享卡片并下载 */
   const downloadShareCard = () => {
     const canvas = document.createElement('canvas');
     canvas.width = 900;
@@ -36,7 +36,6 @@ export const ReportPage: React.FC = () => {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 900, 1200);
 
-    // 柔光装饰球
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.beginPath();
     ctx.arc(720, 180, 220, 0, Math.PI * 2);
@@ -50,7 +49,6 @@ export const ReportPage: React.FC = () => {
     ctx.font = '26px system-ui, sans-serif';
     ctx.fillText(`统计周期：${PERIOD_LABELS[period]}`, 64, 168);
 
-    // 核心数字卡片
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
     ctx.beginPath();
     ctx.roundRect(64, 218, 772, 180, 26);
@@ -71,7 +69,6 @@ export const ReportPage: React.FC = () => {
       ctx.fillText(s.val, x, 348);
     });
 
-    // Top 5 歌曲
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 30px system-ui, sans-serif';
     ctx.fillText('最常聆听的歌曲', 64, 480);
@@ -116,32 +113,41 @@ export const ReportPage: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div className="pill-tabs">
-            {(Object.keys(PERIOD_LABELS) as ReportPeriod[]).map((p) => (
-              <button key={p} className={`pill-tab ${period === p ? 'active' : ''}`} onClick={() => setPeriod(p)}>
-                {PERIOD_LABELS[p]}
-              </button>
-            ))}
-          </div>
+          <LiquidSegmentTabs<ReportPeriod>
+            value={period}
+            onChange={setPeriod}
+            ariaLabel="听歌报告统计周期"
+            options={(Object.keys(PERIOD_LABELS) as ReportPeriod[]).map((p) => ({
+              value: p,
+              label: PERIOD_LABELS[p],
+            }))}
+          />
 
-          <button className="btn btn-primary" disabled={report.totalPlays === 0} onClick={downloadShareCard}>
-            <Download size={15} />
-            <span>导出分享卡片</span>
-          </button>
+          <GlassButton
+            material="tinted"
+            className="bg-[#fc3c44] text-white"
+            icon={<Download size={15} />}
+            iconPosition="start"
+            disabled={report.totalPlays === 0}
+            onClick={downloadShareCard}
+          >
+            导出分享卡片
+          </GlassButton>
         </div>
       </div>
 
       {report.totalPlays === 0 ? (
-        <div className="empty-state">
-          <BarChart3 size={38} style={{ opacity: 0.45, marginBottom: 12 }} />
-          <h3 style={{ margin: '0 0 8px' }}>该时间段内暂无听歌记录</h3>
-          <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 13.5 }}>
-            聆听任意歌曲超过 4 秒后会自动累积到此报告中。
-          </p>
-        </div>
+        <GlassCard className="p-12 text-center rounded-[26px]">
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+            <BarChart3 size={38} style={{ opacity: 0.45, marginBottom: 12 }} />
+            <h3 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700 }}>该时间段内暂无听歌记录</h3>
+            <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 13.5 }}>
+              聆听任意歌曲超过 4 秒后会自动累积到此报告中。
+            </p>
+          </div>
+        </GlassCard>
       ) : (
         <>
-          {/* 核心概览指标 */}
           <div
             className="section-block"
             style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16 }}
@@ -152,17 +158,16 @@ export const ReportPage: React.FC = () => {
               { label: '听过不同歌曲', value: `${report.uniqueSongs} 首` },
               { label: '最爱听歌时段', value: `${String(report.peakHour).padStart(2, '0')}:00` },
             ].map((stat) => (
-              <div key={stat.label} className="glass-panel">
+              <GlassCard key={stat.label} className="p-5 rounded-[20px]">
                 <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginBottom: 8 }}>{stat.label}</div>
                 <div className="tabular-nums" style={{ fontSize: 26, fontWeight: 700 }}>
                   {stat.value}
                 </div>
-              </div>
+              </GlassCard>
             ))}
           </div>
 
-          {/* 24 小时听歌时段柱状图 */}
-          <section className="glass-panel section-block">
+          <GlassCard className="section-block p-6 rounded-[22px]">
             <h2 className="section-title" style={{ fontSize: 17, marginBottom: 16 }}>
               24 小时听歌节奏分布
             </h2>
@@ -189,22 +194,22 @@ export const ReportPage: React.FC = () => {
                 </div>
               ))}
             </div>
-          </section>
+          </GlassCard>
 
-          {/* Top 歌曲与歌手双栏 */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 20 }}>
-            <section className="glass-panel">
+            <GlassCard className="p-6 rounded-[22px]">
               <div className="section-header" style={{ marginBottom: 12 }}>
                 <h2 className="section-title" style={{ fontSize: 17 }}>
                   最常听的歌曲
                 </h2>
-                <button
-                  className="btn btn-glass"
-                  style={{ height: 32, fontSize: 12 }}
+                <GlassButton
+                  size="sm"
+                  icon={<Play size={13} fill="currentColor" />}
+                  iconPosition="start"
                   onClick={() => void playTracks(report.topSongs.map((s) => s.song), 0)}
                 >
-                  <Play size={13} fill="currentColor" /> 播放榜单
-                </button>
+                  播放榜单
+                </GlassButton>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {report.topSongs.slice(0, 10).map((item, idx) => (
@@ -221,7 +226,10 @@ export const ReportPage: React.FC = () => {
                     }}
                     onClick={() => void playTracks([item.song], 0)}
                   >
-                    <span className="tabular-nums" style={{ width: 24, fontWeight: 700, color: idx < 3 ? 'var(--accent)' : 'var(--text-tertiary)' }}>
+                    <span
+                      className="tabular-nums"
+                      style={{ width: 24, fontWeight: 700, color: idx < 3 ? 'var(--accent)' : 'var(--text-tertiary)' }}
+                    >
                       {idx + 1}
                     </span>
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -234,9 +242,9 @@ export const ReportPage: React.FC = () => {
                   </div>
                 ))}
               </div>
-            </section>
+            </GlassCard>
 
-            <section className="glass-panel">
+            <GlassCard className="p-6 rounded-[22px]">
               <h2 className="section-title" style={{ fontSize: 17, marginBottom: 12 }}>
                 最常听的歌手
               </h2>
@@ -254,7 +262,10 @@ export const ReportPage: React.FC = () => {
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span className="tabular-nums" style={{ width: 22, fontWeight: 700, color: idx < 3 ? 'var(--accent)' : 'var(--text-tertiary)' }}>
+                      <span
+                        className="tabular-nums"
+                        style={{ width: 22, fontWeight: 700, color: idx < 3 ? 'var(--accent)' : 'var(--text-tertiary)' }}
+                      >
                         {idx + 1}
                       </span>
                       <span style={{ fontSize: 14, fontWeight: 600 }}>{artist.name}</span>
@@ -265,7 +276,7 @@ export const ReportPage: React.FC = () => {
                   </div>
                 ))}
               </div>
-            </section>
+            </GlassCard>
           </div>
         </>
       )}

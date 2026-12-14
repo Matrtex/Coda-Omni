@@ -1,10 +1,11 @@
-// Web 端 Vite 构建与开发代理配置（将 /api 代理到本地 Bridge 服务）。
+// Web 端 Vite 构建与开发代理配置（集成 Tailwind CSS v4 与 /api Bridge 代理）。
 
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   server: {
     host: '127.0.0.1',
     port: 5173,

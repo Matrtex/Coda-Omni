@@ -1,4 +1,4 @@
-// 首页推荐：支持聚合与单平台切换；无插件时展示纯净宿主引导与本地音乐快速导入
+// 首页推荐：支持聚合与单平台液态玻璃切换；无插件时展示纯净宿主液态玻璃引导卡片。
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Disc3, FolderUp, Play, Puzzle, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
@@ -7,6 +7,7 @@ import { useApp } from '../state/AppContext';
 import { bridgeApi } from '../services/bridgeApi';
 import { MediaCard } from '../components/common/MediaCard';
 import { TrackList } from '../components/common/TrackList';
+import { GlassButton, GlassCard, LiquidSegmentTabs } from '../components/common/LiquidGlassUI';
 
 interface HomeFeedBlock {
   key: string;
@@ -49,7 +50,6 @@ export const HomePage: React.FC = () => {
 
     await Promise.all(
       enabled.map(async (src) => {
-        // 1. 每日推荐歌曲 / 推荐歌单
         if (src.capabilities.includes('recommendations@1')) {
           try {
             const cols = await bridgeApi.invokeSource<Playlist[]>(
@@ -69,7 +69,7 @@ export const HomePage: React.FC = () => {
               });
             }
           } catch {
-            // 忽略未实现或需要登录的块
+            // 忽略未实现或需登录的块
           }
 
           try {
@@ -94,15 +94,9 @@ export const HomePage: React.FC = () => {
           }
         }
 
-        // 2. 排行榜预览
         if (src.capabilities.includes('coda.charts@1')) {
           try {
-            const charts = await bridgeApi.invokeSource<Playlist[]>(
-              src.id,
-              'coda.charts@1',
-              'getToplists',
-              []
-            );
+            const charts = await bridgeApi.invokeSource<Playlist[]>(src.id, 'coda.charts@1', 'getToplists', []);
             if (Array.isArray(charts) && charts.length > 0) {
               collected.push({
                 key: `${src.id}-charts`,
@@ -146,106 +140,117 @@ export const HomePage: React.FC = () => {
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           {activeSources.length > 0 && (
-            <div className="pill-tabs">
-              <button
-                className={`pill-tab ${selectedSourceId === 'aggregate' ? 'active' : ''}`}
-                onClick={() => setSelectedSourceId('aggregate')}
-              >
-                聚合
-              </button>
-              {activeSources.map((src) => (
-                <button
-                  key={src.id}
-                  className={`pill-tab ${selectedSourceId === src.id ? 'active' : ''}`}
-                  onClick={() => setSelectedSourceId(src.id)}
-                >
-                  {src.shortName}
-                </button>
-              ))}
-            </div>
+            <LiquidSegmentTabs
+              value={selectedSourceId}
+              onChange={setSelectedSourceId}
+              ariaLabel="选择推荐平台"
+              options={[
+                { value: 'aggregate', label: '聚合' },
+                ...activeSources.map((src) => ({ value: src.id, label: src.shortName })),
+              ]}
+            />
           )}
 
           {activeSources.length > 0 && (
-            <button className="btn btn-glass" onClick={() => void loadFeed()} disabled={loading}>
-              <RefreshCw size={15} />
-              <span>{loading ? '刷新中...' : '刷新'}</span>
-            </button>
+            <GlassButton
+              size="sm"
+              icon={<RefreshCw size={14} />}
+              iconPosition="start"
+              disabled={loading}
+              onClick={() => void loadFeed()}
+            >
+              {loading ? '刷新中...' : '刷新'}
+            </GlassButton>
           )}
         </div>
       </div>
 
-      {/* 无插件时的纯净宿主欢迎引导卡片 */}
+      {/* 无插件时的纯净宿主液态玻璃欢迎卡片 */}
       {activeSources.length === 0 && (
-        <div
-          className="glass-panel section-block"
-          style={{
-            padding: 32,
-            borderRadius: 24,
-            background:
-              'linear-gradient(135deg, rgba(252,60,68,0.16) 0%, rgba(90,56,217,0.14) 55%, rgba(255,255,255,0.03) 100%)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-            <Sparkles size={20} style={{ color: 'var(--accent)' }} />
-            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent)' }}>
-              Coda-Omni 纯净全平台宿主 · 零内置第三方平台
-            </span>
-          </div>
-          <h2 style={{ margin: '0 0 10px', fontSize: 24, fontWeight: 700, letterSpacing: '-0.02em' }}>
-            好的音乐，没有“围墙”。
-          </h2>
-          <p style={{ margin: '0 0 22px', fontSize: 14, color: 'var(--text-secondary)', maxWidth: 680, lineHeight: 1.65 }}>
-            Coda-Omni 不内置、不预置、不分发任何商业音乐平台插件。你可以前往「插件与音源」导入你已有的{' '}
-            <code>.codaplugin</code> 插件包或洛雪自定义音源脚本；也可以现在就拖入本机 MP3 / FLAC / M4A 音频与{' '}
-            <code>.lrc</code> 歌词文件，即刻体验封面流光背景、逐字同步歌词与 3D Cover Flow。
-          </p>
+        <GlassCard live blur={4} className="section-block p-8 rounded-[28px]">
+          <div style={{ position: 'relative', zIndex: 2 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+              <Sparkles size={20} style={{ color: 'var(--accent)' }} />
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent)' }}>
+                Coda-Omni 纯净全平台宿主 · 零内置第三方平台
+              </span>
+            </div>
+            <h2 style={{ margin: '0 0 10px', fontSize: 25, fontWeight: 700, letterSpacing: '-0.02em' }}>
+              好的音乐，没有“围墙”。
+            </h2>
+            <p
+              style={{
+                margin: '0 0 22px',
+                fontSize: 14,
+                color: 'var(--text-secondary)',
+                maxWidth: 680,
+                lineHeight: 1.65,
+              }}
+            >
+              Coda-Omni 不内置、不预置、不分发任何商业音乐平台插件。你可以前往「插件与音源」导入你已有的{' '}
+              <code>.codaplugin</code> 插件包或洛雪自定义音源脚本；也可以现在就拖入本机 MP3 / FLAC / M4A 音频与{' '}
+              <code>.lrc</code> 歌词文件，即刻体验物理折射液态玻璃、封面流光背景、逐字同步歌词与 3D Cover Flow。
+            </p>
 
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-            <button className="btn btn-primary" onClick={() => setActiveTab('plugins')}>
-              <Puzzle size={16} />
-              <span>前往安装 .codaplugin 插件</span>
-            </button>
-            <button className="btn btn-glass" onClick={() => fileInputRef.current?.click()}>
-              <FolderUp size={16} />
-              <span>导入本地音频 / 歌词立即播放</span>
-            </button>
-            <button className="btn btn-glass" onClick={() => setActiveTab('coverflow')}>
-              <Disc3 size={16} />
-              <span>预览 3D Cover Flow</span>
-            </button>
-          </div>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <GlassButton
+                material="tinted"
+                className="bg-[#fc3c44] text-white"
+                icon={<Puzzle size={16} />}
+                iconPosition="start"
+                onClick={() => setActiveTab('plugins')}
+              >
+                前往安装 .codaplugin 插件
+              </GlassButton>
+              <GlassButton
+                material="clear"
+                icon={<FolderUp size={16} />}
+                iconPosition="start"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                导入本地音频 / 歌词立即播放
+              </GlassButton>
+              <GlassButton
+                material="clear"
+                icon={<Disc3 size={16} />}
+                iconPosition="start"
+                onClick={() => setActiveTab('coverflow')}
+              >
+                预览 3D Cover Flow
+              </GlassButton>
+            </div>
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept="audio/*,.lrc,.ttml"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              if (e.target.files) void importLocalAudioFiles(e.target.files);
-              e.target.value = '';
-            }}
-          />
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="audio/*,.lrc,.ttml"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                if (e.target.files) void importLocalAudioFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
 
-          <div
-            style={{
-              marginTop: 22,
-              paddingTop: 16,
-              borderTop: '1px solid var(--border-subtle)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 12,
-              color: 'var(--text-tertiary)',
-            }}
-          >
-            <ShieldCheck size={15} />
-            <span>以 PolyForm Noncommercial 1.0.0 开源发布 · 仅限非商业个人使用与学习研究</span>
+            <div
+              style={{
+                marginTop: 22,
+                paddingTop: 16,
+                borderTop: '1px solid var(--border-subtle)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12,
+                color: 'var(--text-tertiary)',
+              }}
+            >
+              <ShieldCheck size={15} />
+              <span>以 PolyForm Noncommercial 1.0.0 开源发布 · 仅限非商业个人使用与学习研究</span>
+            </div>
           </div>
-        </div>
+        </GlassCard>
       )}
 
-      {/* 已加载插件推荐块 */}
       {blocks.map((block) => (
         <section key={block.key} className="section-block">
           <div className="section-header">
@@ -272,15 +277,18 @@ export const HomePage: React.FC = () => {
         </section>
       ))}
 
-      {/* 本地离线与我喜欢快捷回放区块 */}
       {localTracks.length > 0 && (
         <section className="section-block">
           <div className="section-header">
             <h2 className="section-title">本地离线音乐</h2>
-            <button className="btn btn-glass" onClick={() => void playTracks(localTracks, 0)}>
-              <Play size={15} fill="currentColor" />
-              <span>播放全部（{localTracks.length}）</span>
-            </button>
+            <GlassButton
+              size="sm"
+              icon={<Play size={14} fill="currentColor" />}
+              iconPosition="start"
+              onClick={() => void playTracks(localTracks, 0)}
+            >
+              播放全部（{localTracks.length}）
+            </GlassButton>
           </div>
           <TrackList songs={localTracks.slice(0, 10)} />
         </section>
@@ -290,10 +298,14 @@ export const HomePage: React.FC = () => {
         <section className="section-block">
           <div className="section-header">
             <h2 className="section-title">我喜欢的音乐</h2>
-            <button className="btn btn-glass" onClick={() => void playTracks(likedSongs, 0)}>
-              <Play size={15} fill="currentColor" />
-              <span>播放全部（{likedSongs.length}）</span>
-            </button>
+            <GlassButton
+              size="sm"
+              icon={<Play size={14} fill="currentColor" />}
+              iconPosition="start"
+              onClick={() => void playTracks(likedSongs, 0)}
+            >
+              播放全部（{likedSongs.length}）
+            </GlassButton>
           </div>
           <TrackList songs={likedSongs.slice(0, 8)} showSourceTag />
         </section>

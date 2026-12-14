@@ -1,6 +1,6 @@
-// 桌面/平板磨砂侧边栏 + 手机端液态毛玻璃底栏导航
+// 桌面/平板液态玻璃侧边栏 + 手机端 WebGL2 光学透镜液态玻璃导航底栏。
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BarChart3,
   Compass,
@@ -14,6 +14,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useApp, type NavTab } from '../../state/AppContext';
+import { GlassCard, GlassLens, GlassThemeSwitchButton } from '../common/LiquidGlassUI';
 
 const DISCOVER_ITEMS: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
   { id: 'home', label: '推荐', icon: <Home size={18} /> },
@@ -44,16 +45,22 @@ export const Sidebar: React.FC = () => {
     localTracks,
     localPlaylists,
     openDetail,
+    isDarkTheme,
+    updatePreferences,
   } = useApp();
 
   return (
     <aside className="sidebar">
       <div className="brand-header">
         <img src="/icon.svg" alt="Coda-Omni" className="brand-logo" />
-        <div>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div className="brand-title">Coda-Omni</div>
         </div>
         <span className="brand-badge">Web</span>
+        <GlassThemeSwitchButton
+          isDark={isDarkTheme}
+          onToggle={(next) => updatePreferences({ themeMode: next })}
+        />
       </div>
 
       <div className="nav-group">
@@ -163,9 +170,7 @@ export const Sidebar: React.FC = () => {
           >
             {item.icon}
             <span>{item.label}</span>
-            {item.id === 'plugins' && (
-              <span className="nav-item-badge">{activeSources.length}</span>
-            )}
+            {item.id === 'plugins' && <span className="nav-item-badge">{activeSources.length}</span>}
           </button>
         ))}
 
@@ -173,7 +178,7 @@ export const Sidebar: React.FC = () => {
           style={{
             marginTop: 10,
             padding: '8px 10px',
-            borderRadius: 10,
+            borderRadius: 12,
             background: 'var(--bg-surface)',
             display: 'flex',
             alignItems: 'center',
@@ -192,6 +197,19 @@ export const Sidebar: React.FC = () => {
 
 export const MobileTabBar: React.FC = () => {
   const { activeTab, setActiveTab } = useApp();
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = () => setIsMobile(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  if (!isMobile) return null;
+
   const items: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
     { id: 'home', label: '推荐', icon: <Home size={18} /> },
     { id: 'explore', label: '探索', icon: <Compass size={18} /> },
@@ -201,17 +219,40 @@ export const MobileTabBar: React.FC = () => {
   ];
 
   return (
-    <nav className="mobile-tabbar" aria-label="主导航">
-      {items.map((item) => (
-        <button
-          key={item.id}
-          className={`mobile-tab-btn ${activeTab === item.id ? 'active' : ''}`}
-          onClick={() => setActiveTab(item.id)}
-        >
-          {item.icon}
-          <span>{item.label}</span>
-        </button>
-      ))}
-    </nav>
+    <GlassCard
+      live
+      blur={4}
+      className="mobile-tabbar !p-1.5 rounded-[26px]"
+      role="tablist"
+      aria-label="主导航"
+    >
+      <div data-glass-host="" className="relative isolate grid w-full grid-cols-5 items-center">
+        <GlassLens value={activeTab} />
+        {items.map((item) => {
+          const selected = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              role="tab"
+              aria-selected={selected}
+              className={`mobile-tab-btn relative ${selected ? 'active' : ''}`}
+              onClick={() => setActiveTab(item.id)}
+            >
+              {selected && (
+                <span
+                  aria-hidden
+                  data-glass-highlight=""
+                  className="absolute inset-0 rounded-[18px] bg-[#fc3c44]/18 [[data-glass-moving]_&]:opacity-0"
+                />
+              )}
+              <span className="relative z-20 flex flex-col items-center gap-0.5">
+                {item.icon}
+                <span>{item.label}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </GlassCard>
   );
 };
