@@ -8,8 +8,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.concurrent.thread
@@ -104,36 +104,14 @@ class SharedCoreTests {
     @Test
     fun testBridgeApiClientEndToEndWithSocketServer() = runBlocking {
         val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        @Volatile
         var syncedJson = "{\"snapshot\":null}"
         val worker = thread(isDaemon = true) {
             while (!serverSocket.isClosed) {
                 val sock = runCatching { serverSocket.accept() }.getOrNull() ?: break
                 sock.use { conn ->
-                    val reader = BufferedReader(InputStreamReader(conn.getInputStream(), Charsets.UTF_8))
-                    val reqLine = reader.readLine() ?: return@use
-                    val parts = reqLine.split(" ")
-                    val method = parts.getOrNull(0) ?: "GET"
-                    val path = parts.getOrNull(1) ?: "/"
-                    var contentLength = 0
-                    while (true) {
-                        val h = reader.readLine() ?: break
-                        if (h.isEmpty()) break
-                        if (h.startsWith("Content-Length:", ignoreCase = true)) {
-                            contentLength = h.substringAfter(':').trim().toIntOrNull() ?: 0
-                        }
-                    }
-                    val reqBody = if (contentLength > 0) {
-                        val buf = CharArray(contentLength)
-                        var read = 0
-                        while (read < contentLength) {
-                            val n = reader.read(buf, read, contentLength - read)
-                            if (n <= 0) break
-                            read += n
-                        }
-                        String(buf, 0, read)
-                    } else {
-                        ""
-                    }
+                    val parsed = readHttpRequest(conn.getInputStream()) ?: return@use
+                    val (method, path, reqBody) = parsed
 
                     val respJson = when {
                         path == "/api/health" -> "{\"ok\":true}"
@@ -159,12 +137,12 @@ class SharedCoreTests {
 
         try {
             val client = BridgeApiClient("http://127.0.0.1:${serverSocket.localPort}")
-            assertTrue(client.checkHealth())
+            assertTrue("health 应返回 true", client.checkHealth())
             val rec = client.fetchRecommend()
             assertEquals("推荐曲", rec.firstOrNull()?.title)
             val cmts = client.fetchComments(rec[0])
             assertEquals("评论不错", cmts.firstOrNull()?.content)
-            assertTrue(client.pushSyncSnapshot(rec))
+            assertTrue("同步推送应返回 true", client.pushSyncSnapshot(rec))
             val pulled = client.pullSyncLikedSongs()
             assertEquals(1, pulled.size)
             assertEquals("推荐曲", pulled[0].title)
@@ -172,5 +150,44 @@ class SharedCoreTests {
             serverSocket.close()
             worker.join(1000)
         }
+    }
+
+    // 按纯字节精确解析 HTTP 请求头与 UTF-8 定长 Body，避免 BufferedReader 将字节长度误作字符数读取。
+    private fun readHttpRequest(input: InputStream): Triple<String, String, String>? {
+        val headerBuf = ByteArrayOutputStream()
+        var state = 0
+        while (true) {
+            val b = input.read()
+            if (b == -1) return null
+            headerBuf.write(b)
+            state = when {
+                state == 0 && b == '\r'.code -> 1
+                state == 1 && b == '\n'.code -> 2
+                state == 2 && b == '\r'.code -> 3
+                state == 3 && b == '\n'.code -> 4
+                b == '\r'.code -> 1
+                else -> 0
+            }
+            if (state == 4) break
+        }
+        val headerLines = headerBuf.toByteArray().toString(Charsets.UTF_8).split("\r\n")
+        val reqParts = headerLines.firstOrNull()?.split(" ") ?: return null
+        val method = reqParts.getOrNull(0) ?: "GET"
+        val path = (reqParts.getOrNull(1) ?: "/").substringBefore('?')
+        val contentLength = headerLines
+            .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+            ?.substringAfter(':')
+            ?.trim()
+            ?.toIntOrNull()
+            ?: 0
+        if (contentLength <= 0) return Triple(method, path, "")
+        val bodyBytes = ByteArray(contentLength)
+        var offset = 0
+        while (offset < contentLength) {
+            val n = input.read(bodyBytes, offset, contentLength - offset)
+            if (n <= 0) break
+            offset += n
+        }
+        return Triple(method, path, String(bodyBytes, 0, offset, Charsets.UTF_8))
     }
 }
