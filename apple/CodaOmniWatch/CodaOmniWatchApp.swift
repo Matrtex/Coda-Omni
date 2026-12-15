@@ -179,14 +179,16 @@ private struct WatchPlayerRootView: View {
         }
         .padding(.horizontal, 6)
         .onAppear {
-            if ProcessInfo.processInfo.arguments.contains("-DEMO_SHOWCASE") {
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-DEMO_SHOWCASE") {
                 ctrl.tracks = [
                     SongModel(id: "w1", sourceId: "local", title: "极光漫步 (Aurora Walk)", artistText: "Linnea", durationMs: 224_000, quality: "lossless"),
                     SongModel(id: "w2", sourceId: "local", title: "玻璃海湾 (Glass Cove)", artistText: "Coda Synth Lab", durationMs: 198_000, quality: "lossless"),
                 ]
-                ctrl.cursor = 0
+                let second = args.contains("-DEMO_WATCH_TRACK2")
+                ctrl.cursor = second ? 1 : 0
                 ctrl.isPlaying = true
-                ctrl.lyricPreview = "让每一段旋律 · 跨越所有边界"
+                ctrl.lyricPreview = second ? "玻璃折射微光 · 无损音质" : "让每一段旋律 · 跨越所有边界"
             } else {
                 Task { await ctrl.syncFromBridge() }
             }

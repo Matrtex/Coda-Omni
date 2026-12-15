@@ -15,8 +15,9 @@ on:
         description: "抓取设备集合"
         required: false
         type: choice
-        default: iphone_watch
+        default: watch_only
         options:
+          - watch_only
           - iphone_watch
           - all
 
@@ -36,12 +37,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - kind: iphone
-            label: iPhone
-            mode_tag: all_or_iw
           - kind: watch
             label: Apple Watch
-            mode_tag: all_or_iw
+            mode_tag: watch_group
+          - kind: iphone
+            label: iPhone
+            mode_tag: iw_group
           - kind: ipod
             label: iPod touch
             mode_tag: all_only
@@ -52,9 +53,9 @@ jobs:
       - name: 判断是否需要抓取当前设备
         id: guard
         run: |
-          TARGETS="${{ inputs.targets || 'iphone_watch' }}"
+          TARGETS="${{ inputs.targets || 'watch_only' }}"
           TAG="${{ matrix.mode_tag }}"
-          if [[ "$TARGETS" == "all" || "$TAG" == "all_or_iw" ]]; then
+          if [[ "$TARGETS" == "all" ]] || [[ "$TARGETS" == "iphone_watch" && ("$TAG" == "watch_group" || "$TAG" == "iw_group") ]] || [[ "$TARGETS" == "watch_only" && "$TAG" == "watch_group" ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -154,10 +155,13 @@ jobs:
               -destination "generic/platform=watchOS Simulator" -derivedDataPath /tmp/dd -configuration Debug CODE_SIGNING_ALLOWED=NO build
             APP_PATH=$(find /tmp/dd/Build/Products/Debug-watchsimulator -maxdepth 2 -name "*.app" | head -n 1)
             xcrun simctl install "$UDID" "$APP_PATH"
-            xcrun simctl launch "$UDID" dev.codaomni.watchos -DEMO_SHOWCASE 1
+            xcrun simctl launch "$UDID" dev.codaomni.ios.watchkitapp -DEMO_SHOWCASE 1
             sleep 4
             xcrun simctl io "$UDID" screenshot "/tmp/raw-shots/watch-player-light.png"
-            cp "/tmp/raw-shots/watch-player-light.png" "/tmp/raw-shots/watch-player-dark.png"
+            xcrun simctl terminate "$UDID" dev.codaomni.ios.watchkitapp || true
+            xcrun simctl launch "$UDID" dev.codaomni.ios.watchkitapp -DEMO_SHOWCASE 1 -DEMO_WATCH_TRACK2 1
+            sleep 3.5
+            xcrun simctl io "$UDID" screenshot "/tmp/raw-shots/watch-player-dark.png"
             exit 0
           fi
 
