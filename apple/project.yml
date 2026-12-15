@@ -61,6 +61,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.codaomni.watchos
         INFOPLIST_KEY_CFBundleDisplayName: Coda-Omni Watch
         INFOPLIST_KEY_WKApplication: YES
+        INFOPLIST_KEY_WKCompanionAppBundleIdentifier: dev.codaomni.ios
         INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp: YES
 
   CodaOmniTests:

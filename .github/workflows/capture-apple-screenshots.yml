@@ -11,6 +11,14 @@ on:
         options:
           - macos-15
           - macos-26
+      targets:
+        description: "抓取设备集合"
+        required: false
+        type: choice
+        default: iphone_watch
+        options:
+          - iphone_watch
+          - all
 
 permissions:
   contents: read
@@ -23,30 +31,48 @@ jobs:
   capture-device:
     name: 抓取 ${{ matrix.label }} 实机截图
     runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 12
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
           - kind: iphone
             label: iPhone
-          - kind: ipod
-            label: iPod touch
-          - kind: ipad
-            label: iPad Pro
+            mode_tag: all_or_iw
           - kind: watch
             label: Apple Watch
+            mode_tag: all_or_iw
+          - kind: ipod
+            label: iPod touch
+            mode_tag: all_only
+          - kind: ipad
+            label: iPad Pro
+            mode_tag: all_only
     steps:
+      - name: 判断是否需要抓取当前设备
+        id: guard
+        run: |
+          TARGETS="${{ inputs.targets || 'iphone_watch' }}"
+          TAG="${{ matrix.mode_tag }}"
+          if [[ "$TARGETS" == "all" || "$TAG" == "all_or_iw" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: 检出代码
+        if: steps.guard.outputs.run == 'true'
         uses: actions/checkout@v5
 
       - name: 安装 XcodeGen 并生成工程
+        if: steps.guard.outputs.run == 'true'
         run: |
           brew install xcodegen
           cd apple
           xcodegen generate
 
       - name: 挑选并预热 ${{ matrix.label }} 单台模拟器
+        if: steps.guard.outputs.run == 'true'
         id: sim
         run: |
           set -euo pipefail
@@ -91,10 +117,7 @@ jobs:
                   "Apple Watch Ultra 2 (49mm)", "Apple Watch Ultra (49mm)", "Apple Watch Series 10 (46mm)", "Apple Watch Series 9 (45mm)"
               ])
 
-          if not chosen:
-              print("|")
-          else:
-              print(f"{chosen[2]}|{chosen[1]}")
+          print(f"{chosen[2]}|{chosen[1]}" if chosen else "|")
           PY
           )
           IFS='|' read -r UDID NAME <<< "$PICKED"
@@ -106,24 +129,23 @@ jobs:
           xcrun simctl boot "$UDID" || true
           python3 - "$UDID" <<'PY'
           import subprocess, sys
-          udid = sys.argv[1]
           try:
-              subprocess.run(["xcrun", "simctl", "bootstatus", udid, "-b"], timeout=150, check=False)
+              subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=False)
           except subprocess.TimeoutExpired:
-              print("bootstatus timeout after 150s, proceeding with current simulator state")
+              print("bootstatus timeout, continuing")
           PY
           xcrun simctl status_bar "$UDID" override \
             --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 \
             --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
 
       - name: 编译并截取 ${{ matrix.label }} 实机图片
+        if: steps.guard.outputs.run == 'true'
         run: |
           set -euo pipefail
           UDID="${{ steps.sim.outputs.udid }}"
           KIND="${{ matrix.kind }}"
           mkdir -p /tmp/raw-shots
           if [[ -z "$UDID" ]]; then
-            echo "当前 Runner 无可用 $KIND 模拟器，跳过"
             exit 0
           fi
           cd apple
@@ -151,7 +173,7 @@ jobs:
             xcrun simctl terminate "$UDID" dev.codaomni.ios || true
             xcrun simctl ui "$UDID" appearance "$mode" || true
             xcrun simctl launch "$UDID" dev.codaomni.ios "$@" -DEMO_SHOWCASE 1 -COLOR_SCHEME "$mode"
-            sleep 3.5
+            sleep 2.8
             xcrun simctl io "$UDID" screenshot "/tmp/raw-shots/${out}"
             echo "Captured ${out}"
           }
@@ -179,7 +201,7 @@ jobs:
           fi
 
       - name: 上传 ${{ matrix.label }} 截图 Artifact
-        if: always()
+        if: always() && steps.guard.outputs.run == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: apple-shots-${{ matrix.kind }}
