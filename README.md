@@ -7,6 +7,7 @@
 
   <p>
     <a href="docs/ARCHITECTURE.md"><img alt="全平台" src="https://img.shields.io/badge/全平台-Apple_·_Android_·_桌面_·_Web_·_小程序-34424F?style=flat-square"></a>
+    <a href="https://github.com/Matrtex/Coda-Omni/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Matrtex/Coda-Omni?style=flat-square&amp;color=27796C"></a>
     <a href="https://github.com/Matrtex/Coda-Omni/actions/workflows/check.yml"><img alt="Check Status" src="https://img.shields.io/github/actions/workflow/status/Matrtex/Coda-Omni/check.yml?branch=main&amp;style=flat-square&amp;label=Check"></a>
     <a href="https://github.com/Matrtex/Coda-Omni/actions/workflows/build-native-platforms.yml"><img alt="Native CI" src="https://img.shields.io/github/actions/workflow/status/Matrtex/Coda-Omni/build-native-platforms.yml?branch=main&amp;style=flat-square&amp;label=Native%20CI"></a>
     <a href="docs/PLUGIN_PROTOCOL.md"><img alt="插件兼容" src="https://img.shields.io/badge/扩展-兼容_.codaplugin_与_LX_脚本-0F766E?style=flat-square"></a>
@@ -14,6 +15,7 @@
   </p>
 
   <p>
+    <a href="https://github.com/Matrtex/Coda-Omni/releases/latest"><strong>下载客户端</strong></a> ·
     <a href="#界面预览">界面预览</a> ·
     <a href="#全平台原生进度">全平台矩阵</a> ·
     <a href="#核心特性">核心特性</a> ·

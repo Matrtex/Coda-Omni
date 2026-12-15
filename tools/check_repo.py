@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import subprocess
@@ -38,6 +39,7 @@ ALLOWED_TOP_FILES = {
     'LICENSE',
     'PRIVACY.md',
     'README.md',
+    'RELEASE_NOTES.md',
     'SECURITY.md',
     'THIRD_PARTY_LICENSES.md',
     'TODO.md',
@@ -113,25 +115,60 @@ def check_top_level_layout(errors: list[str]) -> None:
                 errors.append(f'根目录存在未授权平铺文件: {name}')
 
 
-def check_workspace_versions(errors: list[str]) -> None:
-    pkg_paths = [
+def _extract_regex_version(path: Path, pattern: str) -> str:
+    text = path.read_text(encoding='utf-8')
+    m = re.search(pattern, text)
+    return m.group(1) if m else ''
+
+
+def check_workspace_versions(errors: list[str], expected_version: str | None = None) -> None:
+    versions: dict[str, str] = {}
+    json_pkg_paths = [
         ROOT / 'package.json',
         ROOT / 'core' / 'package.json',
         ROOT / 'server' / 'bridge' / 'package.json',
         ROOT / 'clients' / 'web' / 'package.json',
         ROOT / 'miniapps' / 'quickapp' / 'package.json',
+        ROOT / 'miniapps' / 'harmonyos-atomic' / 'entry' / 'oh-package.json5',
     ]
-    versions: dict[str, str] = {}
-    for p in pkg_paths:
+    for p in json_pkg_paths:
         if not p.exists():
             errors.append(f'缺少必要配置文件: {p.relative_to(ROOT)}')
             continue
         data = json.loads(p.read_text(encoding='utf-8'))
-        versions[str(p.relative_to(ROOT))] = str(data.get('version', ''))
+        versions[str(p.relative_to(ROOT).as_posix())] = str(data.get('version', ''))
+
+    qa_manifest = ROOT / 'miniapps' / 'quickapp' / 'src' / 'manifest.json'
+    if qa_manifest.exists():
+        versions['miniapps/quickapp/src/manifest.json'] = str(
+            json.loads(qa_manifest.read_text(encoding='utf-8')).get('versionName', '')
+        )
+    hm_scope = ROOT / 'miniapps' / 'harmonyos-atomic' / 'AppScope' / 'app.json5'
+    if hm_scope.exists():
+        versions['miniapps/harmonyos-atomic/AppScope/app.json5'] = str(
+            json.loads(hm_scope.read_text(encoding='utf-8')).get('app', {}).get('versionName', '')
+        )
+
+    regex_targets = [
+        ('apple/project.yml', r'MARKETING_VERSION:\s*"([^"]+)"'),
+        ('clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj', r'<Version>([^<]+)</Version>'),
+        ('clients/linux/pyproject.toml', r'version\s*=\s*"([^"]+)"'),
+        ('clients/linux/src/coda_omni_linux/__init__.py', r"__version__\s*=\s*'([^']+)'"),
+        ('clients/android/app/build.gradle.kts', r'versionName\s*=\s*"([^"]+)"'),
+        ('clients/android/wear/build.gradle.kts', r'versionName\s*=\s*"([^"]+)"'),
+        ('miniapps/wechat/app.js', r"version:\s*'([^']+)'"),
+        ('server/bridge/src/server.ts', r"version:\s*'([^']+)'"),
+    ]
+    for rel_str, pattern in regex_targets:
+        fpath = ROOT / rel_str
+        if fpath.exists():
+            versions[rel_str] = _extract_regex_version(fpath, pattern)
 
     unique = set(versions.values())
-    if len(unique) > 1:
-        errors.append(f'工作区版本号不一致: {versions}')
+    if len(unique) > 1 or '' in unique:
+        errors.append(f'全平台版本号不一致或存在缺失: {versions}')
+    elif expected_version and next(iter(unique), '') != expected_version:
+        errors.append(f'仓库版本号 {next(iter(unique))} 与目标发布版本号 {expected_version} 不一致')
 
 
 def check_miniapp_sync(errors: list[str]) -> None:
@@ -236,9 +273,13 @@ def check_source_files(errors: list[str]) -> int:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description='Coda-Omni 仓库全量门禁与版本号校验')
+    parser.add_argument('--expected-version', help='要求全端版本号严格等于指定版本（如 0.0.1）')
+    args = parser.parse_args()
+
     errors: list[str] = []
     check_top_level_layout(errors)
-    check_workspace_versions(errors)
+    check_workspace_versions(errors, expected_version=args.expected_version)
     checked_count = check_source_files(errors)
     check_miniapp_sync(errors)
 
@@ -248,7 +289,7 @@ def main() -> int:
             print(f'  - {err}')
         return 1
 
-    print(f'[OK] Coda-Omni 仓库门禁检查全部通过（已校验 {checked_count} 个业务源码文件，含全端防套壳与小程序派生校验）。')
+    print(f'[OK] Coda-Omni 仓库门禁检查全部通过（已校验 {checked_count} 个业务源码文件，含全端版本与防套壳校验）。')
     return 0
 
 
