@@ -16,6 +16,7 @@ export const LyricsPanel: React.FC<{ visible: boolean }> = ({ visible }) => {
     updatePreferences,
   } = useApp();
 
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const lineRefs = useRef<Array<HTMLDivElement | null>>([]);
   const userScrollingUntilRef = useRef(0);
 
@@ -27,8 +28,12 @@ export const LyricsPanel: React.FC<{ visible: boolean }> = ({ visible }) => {
   useEffect(() => {
     if (!visible || cursor.lineIndex < 0) return;
     if (Date.now() < userScrollingUntilRef.current) return;
+    const container = scrollContainerRef.current;
     const el = lineRefs.current[cursor.lineIndex];
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (container && el) {
+      const targetTop = el.offsetTop - container.clientHeight / 2 + el.clientHeight / 2;
+      container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+    }
   }, [cursor.lineIndex, visible]);
 
   return (
@@ -127,6 +132,7 @@ export const LyricsPanel: React.FC<{ visible: boolean }> = ({ visible }) => {
         </div>
       ) : (
         <div
+          ref={scrollContainerRef}
           className="lyrics-scroll"
           onWheel={() => {
             userScrollingUntilRef.current = Date.now() + 3000;

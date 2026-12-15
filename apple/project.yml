@@ -20,8 +20,10 @@ targets:
     sources:
       - path: Shared
       - path: CodaOmniApp
+      - path: Resources/Assets.xcassets
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: dev.codaomni.ios
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_KEY_CFBundleDisplayName: Coda-Omni
@@ -36,8 +38,10 @@ targets:
     sources:
       - path: Shared
       - path: CodaOmniApp
+      - path: Resources/Assets.xcassets
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: dev.codaomni.macos
         INFOPLIST_KEY_CFBundleDisplayName: Coda-Omni
         INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads: YES
@@ -50,8 +54,10 @@ targets:
       - path: Shared/Models
       - path: Shared/Network
       - path: CodaOmniWatch
+      - path: Resources/Assets.xcassets
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: WatchAppIcon
         PRODUCT_BUNDLE_IDENTIFIER: dev.codaomni.watchos
         INFOPLIST_KEY_CFBundleDisplayName: Coda-Omni Watch
         INFOPLIST_KEY_WKApplication: YES

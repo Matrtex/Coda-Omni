@@ -250,6 +250,47 @@ public sealed class MainViewModel : INotifyPropertyChanged
         };
     }
 
+    public void ApplyDemoShowcase(
+        IList<SongItem> tracks,
+        List<LyricLineItem> lyrics,
+        IList<CommentItem> comments,
+        IList<PluginSummary> plugins)
+    {
+        LocalTracks.Clear();
+        RecommendTracks.Clear();
+        LikedSongs.Clear();
+        Comments.Clear();
+        Plugins.Clear();
+        foreach (var song in tracks)
+        {
+            LocalTracks.Add(song);
+            RecommendTracks.Add(song);
+        }
+        foreach (var fav in tracks.Take(3)) LikedSongs.Add(fav);
+        foreach (var c in comments) Comments.Add(c);
+        foreach (var p in plugins) Plugins.Add(p);
+
+        BridgeOnline = true;
+        CurrentSong = tracks.FirstOrDefault();
+        DurationMs = CurrentSong?.DurationMs ?? 224_000;
+        PositionMs = 22_500;
+        IsPlaying = true;
+        QualityLabel = "母带 · 24bit";
+        History = tracks.Select((song, idx) => new ListeningRecordItem
+        {
+            SongKey = song.SongKey,
+            Song = song,
+            PlayedAt = DateTimeOffset.UtcNow.AddMinutes(-idx * 25).ToUnixTimeMilliseconds(),
+            ListenedMs = 185_000 + idx * 14_000,
+            Completed = true
+        }).ToList();
+        RefreshRecentRecords();
+        OnPropertyChanged(nameof(Report));
+        ApplyParsedLyrics(lyrics);
+        UpdateActiveLyric(PositionMs);
+        StatusMessage = "演示模式 · Windows 原生 WPF + DWM Mica";
+    }
+
     public async Task InitializeAsync()
     {
         _bridge.BaseUrl = BridgeUrl;

@@ -10,7 +10,20 @@ struct CodaOmniApp: App {
         WindowGroup {
             MainRootView()
                 .environmentObject(audioPlayer)
-                .preferredColorScheme(.dark)
+                .modifier(OptionalColorSchemeModifier(scheme: ShowcaseLaunchOptions.forcedColorScheme))
+        }
+    }
+}
+
+private struct OptionalColorSchemeModifier: ViewModifier {
+    let scheme: ColorScheme?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let scheme {
+            content.preferredColorScheme(scheme)
+        } else {
+            content
         }
     }
 }

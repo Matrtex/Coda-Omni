@@ -64,7 +64,10 @@ struct NowPlayingSheetView: View {
                     }
 
                     if let song = audio.currentSong {
-                        HStack {
+                        HStack(spacing: 12) {
+                            ArtworkThumbnailView(urlString: song.coverUrl, cornerRadius: 14)
+                                .frame(width: compact ? 46 : 60, height: compact ? 46 : 60)
+                                .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(song.title)
                                     .font(compact ? .headline : .title2.bold())

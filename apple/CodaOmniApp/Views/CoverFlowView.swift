@@ -3,18 +3,22 @@
 import SwiftUI
 
 struct CoverFlowView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let tracks: [SongModel]
     let onSelectIndex: (Int) -> Void
+
+    private var primaryInk: Color { colorScheme == .light ? Color(red: 0.09, green: 0.10, blue: 0.14) : .white }
+    private var secondaryInk: Color { colorScheme == .light ? Color(red: 0.35, green: 0.38, blue: 0.45) : .white.opacity(0.62) }
 
     var body: some View {
         if tracks.isEmpty {
             VStack(spacing: 10) {
                 Image(systemName: "opticaldisc")
                     .font(.largeTitle)
-                    .foregroundColor(.white.opacity(0.5))
+                    .foregroundColor(secondaryInk)
                 Text("导入本地音乐或连接 Bridge 后体验 3D Cover Flow")
                     .font(.subheadline)
-                    .foregroundColor(.white.opacity(0.7))
+                    .foregroundColor(secondaryInk)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -25,19 +29,18 @@ struct CoverFlowView: View {
                             let midX = cardGeo.frame(in: .global).midX
                             let angle = Double((midX - 180) / -10).clamped(to: -45...45)
                             VStack(spacing: 8) {
-                                artworkView(song: song)
+                                ArtworkThumbnailView(urlString: song.coverUrl, cornerRadius: 18)
                                     .frame(width: 170, height: 170)
-                                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                                     .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0))
-                                    .shadow(radius: 12)
+                                    .shadow(color: Color.black.opacity(colorScheme == .light ? 0.18 : 0.45), radius: 14, y: 8)
 
                                 Text(song.title)
                                     .font(.caption.weight(.semibold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(primaryInk)
                                     .lineLimit(1)
                                 Text(song.artistText)
                                     .font(.caption2)
-                                    .foregroundColor(.white.opacity(0.62))
+                                    .foregroundColor(secondaryInk)
                                     .lineLimit(1)
                             }
                             .onTapGesture { onSelectIndex(idx) }
@@ -49,34 +52,6 @@ struct CoverFlowView: View {
                 .padding(.vertical, 24)
             }
         }
-    }
-
-    @ViewBuilder
-    private func artworkView(song: SongModel) -> some View {
-        if let cover = song.coverUrl, let url = URL(string: cover) {
-            AsyncImage(url: url) { phase in
-                if case .success(let img) = phase {
-                    img.resizable().scaledToFill()
-                } else {
-                    defaultGradientArtwork
-                }
-            }
-        } else {
-            defaultGradientArtwork
-        }
-    }
-
-    private var defaultGradientArtwork: some View {
-        LinearGradient(
-            colors: [Color.pink.opacity(0.78), Color.indigo.opacity(0.82)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-        .overlay(
-            Image(systemName: "music.note")
-                .font(.system(size: 44, weight: .semibold))
-                .foregroundColor(.white.opacity(0.88))
-        )
     }
 }
 

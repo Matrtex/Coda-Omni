@@ -179,7 +179,17 @@ private struct WatchPlayerRootView: View {
         }
         .padding(.horizontal, 6)
         .onAppear {
-            Task { await ctrl.syncFromBridge() }
+            if ProcessInfo.processInfo.arguments.contains("-DEMO_SHOWCASE") {
+                ctrl.tracks = [
+                    SongModel(id: "w1", sourceId: "local", title: "极光漫步 (Aurora Walk)", artistText: "Linnea", durationMs: 224_000, quality: "lossless"),
+                    SongModel(id: "w2", sourceId: "local", title: "玻璃海湾 (Glass Cove)", artistText: "Coda Synth Lab", durationMs: 198_000, quality: "lossless"),
+                ]
+                ctrl.cursor = 0
+                ctrl.isPlaying = true
+                ctrl.lyricPreview = "让每一段旋律 · 跨越所有边界"
+            } else {
+                Task { await ctrl.syncFromBridge() }
+            }
         }
     }
 }

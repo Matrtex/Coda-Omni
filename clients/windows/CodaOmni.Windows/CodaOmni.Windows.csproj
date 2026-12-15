@@ -11,5 +11,9 @@
     <Version>0.1.0</Version>
     <Company>Coda-Omni Contributors (Noncommercial)</Company>
     <Product>Coda-Omni Windows Native</Product>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
 </Project>

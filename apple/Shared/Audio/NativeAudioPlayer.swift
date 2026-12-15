@@ -3,6 +3,7 @@
 import AVFoundation
 import Foundation
 import MediaPlayer
+import SwiftUI
 
 @MainActor
 public final class NativeAudioPlayer: ObservableObject {
@@ -81,6 +82,30 @@ public final class NativeAudioPlayer: ObservableObject {
         nextQueue.insert(song, at: insertIndex)
         queue = nextQueue
         statusText = "已加入下一首：\(song.title)"
+    }
+
+    public func applyDemoShowcase(songs: [SongModel]) {
+        guard let first = songs.first else { return }
+        queue = songs
+        cursor = 0
+        currentSong = first
+        durationMs = first.durationMs
+        positionMs = 22_800
+        isPlaying = true
+        qualityLabel = "母带 · 24bit"
+        lyrics = ShowcaseSeed.demoYrcLyrics()
+        comments = ShowcaseSeed.demoComments()
+        favorites = Array(songs.prefix(3))
+        history = songs.enumerated().map { idx, song in
+            ListeningRecordModel(song: song, playedAt: Date().addingTimeInterval(Double(-idx * 1800)), listenedMs: 185_000 + idx * 12_000)
+        }
+        fluidPalette = ArtworkFluidPalette(
+            primary: SwiftUI.Color(red: 0.72, green: 0.16, blue: 0.38),
+            secondary: SwiftUI.Color(red: 0.34, green: 0.18, blue: 0.68),
+            deep: SwiftUI.Color(red: 0.08, green: 0.09, blue: 0.18),
+            accent: SwiftUI.Color(red: 1.0, green: 0.34, blue: 0.48)
+        )
+        statusText = "演示模式 · 正在播放 \(first.title)"
     }
 
     public func togglePlayPause() {

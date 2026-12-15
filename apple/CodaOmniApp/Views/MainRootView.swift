@@ -4,6 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct MainRootView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var audio: NativeAudioPlayer
     @State private var localTracks: [SongModel] = []
     @State private var recommendTracks: [SongModel] = []
@@ -17,6 +18,13 @@ struct MainRootView: View {
     @State private var selectedTab = 0
 
     private let accentColor = Color(red: 0.988, green: 0.235, blue: 0.267)
+    private var pageBg: Color {
+        colorScheme == .light ? Color(red: 0.949, green: 0.957, blue: 0.976) : Color(red: 0.047, green: 0.051, blue: 0.071)
+    }
+    private var primaryInk: Color { colorScheme == .light ? Color(red: 0.09, green: 0.10, blue: 0.14) : .white }
+    private var secondaryInk: Color { colorScheme == .light ? Color(red: 0.36, green: 0.39, blue: 0.46) : .white.opacity(0.65) }
+    private var cardBg: Color { colorScheme == .light ? Color.white.opacity(0.88) : Color.white.opacity(0.06) }
+    private var chipBg: Color { colorScheme == .light ? Color.black.opacity(0.07) : Color.white.opacity(0.12) }
 
     private var allLibraryTracks: [SongModel] {
         localTracks + recommendTracks
@@ -30,7 +38,7 @@ struct MainRootView: View {
             let pagePad = DeviceProfile.horizontalPagePadding(width: geo.size.width)
 
             ZStack(alignment: .bottom) {
-                Color(red: 0.047, green: 0.051, blue: 0.071).ignoresSafeArea()
+                pageBg.ignoresSafeArea()
 
                 if isLandscapeCompact && !allLibraryTracks.isEmpty {
                     CoverFlowView(tracks: allLibraryTracks) { idx in
@@ -39,7 +47,7 @@ struct MainRootView: View {
                 } else if isWide {
                     HStack(spacing: 0) {
                         sidebarView
-                        Divider().background(Color.white.opacity(0.08))
+                        Divider().background(colorScheme == .light ? Color.black.opacity(0.08) : Color.white.opacity(0.08))
                         activePageContent(pagePadding: pagePad)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -85,7 +93,20 @@ struct MainRootView: View {
         }
         .onAppear {
             bridgeInput = audio.bridge.baseUrl
-            Task { await refreshBridge() }
+            if ShowcaseLaunchOptions.isDemoShowcase {
+                let demos = ShowcaseSeed.demoSongs()
+                localTracks = demos
+                plugins = ShowcaseSeed.demoPlugins()
+                audio.applyDemoShowcase(songs: demos)
+                selectedTab = ShowcaseLaunchOptions.initialTab
+                if ShowcaseLaunchOptions.openNowPlayingOnLaunch {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        showNowPlaying = true
+                    }
+                }
+            } else {
+                Task { await refreshBridge() }
+            }
         }
         .sheet(isPresented: $showNowPlaying) {
             NowPlayingSheetView()
@@ -113,10 +134,10 @@ struct MainRootView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Coda-Omni")
                     .font(.title2.bold())
-                    .foregroundColor(.white)
+                    .foregroundColor(primaryInk)
                 Text(bridgeOnline ? "桥接在线 · \(plugins.count) 插件" : "离线本地模式")
                     .font(.caption)
-                    .foregroundColor(bridgeOnline ? .green : .white.opacity(0.6))
+                    .foregroundColor(bridgeOnline ? .green : secondaryInk)
             }
             .padding(.bottom, 12)
 
@@ -130,12 +151,12 @@ struct MainRootView: View {
 
             Text(audio.statusText)
                 .font(.caption2)
-                .foregroundColor(.white.opacity(0.58))
+                .foregroundColor(secondaryInk)
                 .lineLimit(3)
         }
         .padding(18)
         .frame(width: 224)
-        .background(Color.white.opacity(0.04))
+        .background(colorScheme == .light ? Color.black.opacity(0.035) : Color.white.opacity(0.04))
     }
 
     private func navItem(title: String, icon: String, tag: Int) -> some View {
@@ -147,11 +168,11 @@ struct MainRootView: View {
                     .font(.subheadline.weight(.medium))
                 Spacer()
             }
-            .foregroundColor(selectedTab == tag ? .white : .white.opacity(0.72))
+            .foregroundColor(selectedTab == tag ? (colorScheme == .light ? accentColor : .white) : primaryInk.opacity(0.74))
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .background(
-                selectedTab == tag ? accentColor.opacity(0.28) : Color.clear,
+                selectedTab == tag ? accentColor.opacity(colorScheme == .light ? 0.14 : 0.28) : Color.clear,
                 in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
         }
@@ -187,15 +208,15 @@ struct MainRootView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Coda-Omni")
                     .font(.system(size: 28, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(primaryInk)
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("好的音乐，没有“围墙”。")
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundColor(primaryInk)
                     Text("Apple 全端原生（支持 iPhone / iPad / iPod touch iOS 15+ / macOS）。纯净宿主，不内置任何第三方商业平台插件。")
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.72))
+                        .foregroundColor(secondaryInk)
 
                     HStack(spacing: 10) {
                         Button(action: { showImporter = true }) {
@@ -214,8 +235,8 @@ struct MainRootView: View {
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 9)
-                                .background(Color.white.opacity(0.12))
-                                .foregroundColor(.white)
+                                .background(chipBg)
+                                .foregroundColor(primaryInk)
                                 .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -233,7 +254,7 @@ struct MainRootView: View {
                 if localTracks.isEmpty {
                     Text("暂未导入本地音频，可点击上方按钮选择 MP3 / FLAC / M4A / WAV 文件离线播放。")
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.55))
+                        .foregroundColor(secondaryInk)
                 } else {
                     trackListView(tracks: localTracks)
                 }
@@ -249,15 +270,15 @@ struct MainRootView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("聚合搜索")
                     .font(.title2.bold())
-                    .foregroundColor(.white)
+                    .foregroundColor(primaryInk)
 
                 HStack(spacing: 10) {
                     TextField("搜索曲目、歌手或专辑...", text: $searchKeyword)
                         .textFieldStyle(.plain)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-                        .foregroundColor(.white)
+                        .background(chipBg, in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundColor(primaryInk)
                         .onSubmit { Task { await performSearch() } }
 
                     Button(action: { Task { await performSearch() } }) {
@@ -274,7 +295,7 @@ struct MainRootView: View {
                 if searchResults.isEmpty {
                     Text("输入关键词搜索本机曲库及自托管 Bridge 中已启用的外部插件音源。")
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.55))
+                        .foregroundColor(secondaryInk)
                 } else {
                     trackListView(tracks: searchResults)
                 }
@@ -291,7 +312,7 @@ struct MainRootView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("音乐库与听歌报告")
                     .font(.title2.bold())
-                    .foregroundColor(.white)
+                    .foregroundColor(primaryInk)
 
                 HStack(spacing: 12) {
                     statBox(value: "\(report.totalPlays)", label: "累计播放次")
@@ -303,7 +324,7 @@ struct MainRootView: View {
                 if audio.favorites.isEmpty {
                     Text("在正在播放页面点击红心即可收藏喜爱的曲目。")
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.55))
+                        .foregroundColor(secondaryInk)
                 } else {
                     trackListView(tracks: audio.favorites)
                 }
@@ -312,7 +333,7 @@ struct MainRootView: View {
                 if audio.history.isEmpty {
                     Text("播放超过 3 秒的曲目将自动计入听歌报告。")
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.55))
+                        .foregroundColor(secondaryInk)
                 } else {
                     trackListView(tracks: audio.history.map { $0.song })
                 }
@@ -326,7 +347,7 @@ struct MainRootView: View {
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
             .font(.headline)
-            .foregroundColor(.white)
+            .foregroundColor(primaryInk)
     }
 
     private func statBox(value: String, label: String) -> some View {
@@ -337,12 +358,12 @@ struct MainRootView: View {
                 .lineLimit(1)
             Text(label)
                 .font(.caption2)
-                .foregroundColor(.white.opacity(0.68))
+                .foregroundColor(secondaryInk)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 14)
         .padding(.horizontal, 8)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+        .background(cardBg, in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func trackListView(tracks: [SongModel]) -> some View {
@@ -351,18 +372,16 @@ struct MainRootView: View {
                 HStack(spacing: 12) {
                     Button(action: { audio.playTracks(tracks, startIndex: idx) }) {
                         HStack(spacing: 12) {
-                            Text("\(idx + 1)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundColor(.white.opacity(0.5))
-                                .frame(width: 24)
+                            ArtworkThumbnailView(urlString: song.coverUrl, cornerRadius: 9)
+                                .frame(width: 40, height: 40)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(song.title)
                                     .font(.subheadline.weight(.medium))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(primaryInk)
                                     .lineLimit(1)
                                 Text(song.artistText)
                                     .font(.caption)
-                                    .foregroundColor(.white.opacity(0.62))
+                                    .foregroundColor(secondaryInk)
                                     .lineLimit(1)
                             }
                             Spacer()
@@ -373,28 +392,30 @@ struct MainRootView: View {
                     Button(action: { audio.enqueueNext(song) }) {
                         Image(systemName: "text.badge.plus")
                             .font(.caption)
-                            .foregroundColor(.white.opacity(0.72))
+                            .foregroundColor(secondaryInk)
                             .padding(8)
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(.vertical, 8)
                 .padding(.horizontal, 12)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                .background(cardBg, in: RoundedRectangle(cornerRadius: 12))
             }
         }
     }
 
     private func floatingMiniBar(song: SongModel, compact: Bool) -> some View {
         HStack(spacing: 10) {
+            ArtworkThumbnailView(urlString: song.coverUrl, cornerRadius: 9)
+                .frame(width: compact ? 34 : 40, height: compact ? 34 : 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.title)
                     .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(primaryInk)
                     .lineLimit(1)
                 Text("\(song.artistText) · \(audio.qualityLabel)")
                     .font(.caption2)
-                    .foregroundColor(.white.opacity(0.68))
+                    .foregroundColor(secondaryInk)
                     .lineLimit(1)
             }
             Spacer()
@@ -407,7 +428,7 @@ struct MainRootView: View {
             .buttonStyle(.plain)
             Button(action: { audio.playNext(manual: true) }) {
                 Image(systemName: "forward.fill")
-                    .foregroundColor(.white)
+                    .foregroundColor(primaryInk)
                     .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)

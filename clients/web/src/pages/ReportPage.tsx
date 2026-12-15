@@ -184,7 +184,7 @@ export const ReportPage: React.FC = () => {
                       borderRadius: 6,
                       minHeight: 4,
                       height: `${Math.max(5, Math.round((val / maxHourVal) * 96))}%`,
-                      background: hour === report.peakHour ? 'var(--accent)' : 'rgba(255,255,255,0.22)',
+                      background: hour === report.peakHour ? 'var(--accent)' : 'var(--bg-surface-active)',
                       transition: 'height 0.3s ease',
                     }}
                   />
