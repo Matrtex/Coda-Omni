@@ -86,9 +86,8 @@ jobs:
           cat /tmp/picked_sims.env
 
           source /tmp/picked_sims.env
-          TARGET_UDID="${IPHONE_UDID:-$IPAD_UDID}"
           xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniIOS -sdk iphonesimulator \
-            -destination "id=${TARGET_UDID}" -derivedDataPath /tmp/dd_ios -configuration Debug CODE_SIGNING_ALLOWED=NO build
+            -destination "generic/platform=iOS Simulator" -derivedDataPath /tmp/dd_ios -configuration Debug CODE_SIGNING_ALLOWED=NO build
 
       - name: 抓取 iPhone / iPad / iPod touch 深浅双色截图
         run: |

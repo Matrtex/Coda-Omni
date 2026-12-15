@@ -102,8 +102,8 @@ public final class NativeAudioPlayer: ObservableObject {
         fluidPalette = ArtworkFluidPalette(
             primary: SwiftUI.Color(red: 0.72, green: 0.16, blue: 0.38),
             secondary: SwiftUI.Color(red: 0.34, green: 0.18, blue: 0.68),
-            deep: SwiftUI.Color(red: 0.08, green: 0.09, blue: 0.18),
-            accent: SwiftUI.Color(red: 1.0, green: 0.34, blue: 0.48)
+            accent: SwiftUI.Color(red: 1.0, green: 0.34, blue: 0.48),
+            deep: SwiftUI.Color(red: 0.08, green: 0.09, blue: 0.18)
         )
         statusText = "演示模式 · 正在播放 \(first.title)"
     }
