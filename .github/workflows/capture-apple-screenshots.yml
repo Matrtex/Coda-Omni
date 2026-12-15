@@ -20,10 +20,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  capture-apple:
-    name: 编译并抓取 Apple 全端实机模拟器截图
+  capture-device:
+    name: 抓取 ${{ matrix.label }} 实机截图
     runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 30
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: iphone
+            label: iPhone
+          - kind: ipod
+            label: iPod touch
+          - kind: ipad
+            label: iPad Pro
+          - kind: watch
+            label: Apple Watch
     steps:
       - name: 检出代码
         uses: actions/checkout@v5
@@ -33,148 +45,143 @@ jobs:
           brew install xcodegen
           cd apple
           xcodegen generate
-          xcodebuild -project CodaOmni.xcodeproj -list
 
-      - name: 编译 iOS (含 iPhone / iPad / iPod touch) 并检查可用模拟器
+      - name: 挑选并预热 ${{ matrix.label }} 单台模拟器
+        id: sim
         run: |
           set -euo pipefail
-          cd apple
-          mkdir -p /tmp/raw-shots
-          python3 - <<'PY' > /tmp/picked_sims.env
-          import json, subprocess
+          PICKED=$(python3 - "${{ matrix.kind }}" <<'PY'
+          import json, subprocess, sys
 
+          kind = sys.argv[1]
           raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True)
           data = json.loads(raw)
-          ios_devs = []
-          watch_devs = []
+          pool = []
           for rt, devs in data.get("devices", {}).items():
+              target_rt = "watchOS" if kind == "watch" else "iOS"
+              if target_rt not in rt:
+                  continue
               for d in devs:
                   if not d.get("isAvailable"):
                       continue
-                  name = d.get("name", "")
-                  if "iOS" in rt:
-                      ios_devs.append((rt, name, d["udid"]))
-                  elif "watchOS" in rt:
-                      watch_devs.append((rt, name, d["udid"]))
+                  pool.append((rt, d.get("name", ""), d["udid"]))
 
-          def pick(pool, prefs):
+          def pick(sub, prefs):
               for p in prefs:
-                  m = [x for x in pool if x[1] == p]
+                  m = [x for x in sub if x[1] == p]
                   if m:
                       return sorted(m, reverse=True)[0]
-              return sorted(pool, reverse=True)[0] if pool else None
+              return sorted(sub, reverse=True)[0] if sub else None
 
-          iphone = pick([d for d in ios_devs if "iPhone" in d[1] and "SE" not in d[1]], [
-              "iPhone 16 Pro Max", "iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro Max", "iPhone 15"
-          ]) or pick([d for d in ios_devs if "iPhone" in d[1]], [])
-          ipod_proxy = pick([d for d in ios_devs if "SE" in d[1] or "mini" in d[1]], [
-              "iPhone SE (3rd generation)", "iPhone 13 mini"
-          ]) or iphone
-          ipad = pick([d for d in ios_devs if "iPad" in d[1]], [
-              "iPad Pro 13-inch (M4)", "iPad Pro (12.9-inch) (6th generation)", "iPad Air 13-inch (M2)", "iPad Air 11-inch (M2)"
-          ])
-          watch = pick(watch_devs, [
-              "Apple Watch Ultra 2 (49mm)", "Apple Watch Ultra (49mm)", "Apple Watch Series 10 (46mm)", "Apple Watch Series 9 (45mm)"
-          ])
+          chosen = None
+          if kind == "iphone":
+              chosen = pick([d for d in pool if "iPhone" in d[1] and "SE" not in d[1]], [
+                  "iPhone 16 Pro Max", "iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro Max", "iPhone 15"
+              ]) or pick([d for d in pool if "iPhone" in d[1]], [])
+          elif kind == "ipod":
+              chosen = pick([d for d in pool if "SE" in d[1] or "mini" in d[1]], [
+                  "iPhone SE (3rd generation)", "iPhone 13 mini"
+              ]) or pick([d for d in pool if "iPhone" in d[1]], [])
+          elif kind == "ipad":
+              chosen = pick([d for d in pool if "iPad" in d[1]], [
+                  "iPad Pro 13-inch (M4)", "iPad Pro (12.9-inch) (6th generation)", "iPad Air 13-inch (M2)", "iPad Air 11-inch (M2)"
+              ])
+          elif kind == "watch":
+              chosen = pick(pool, [
+                  "Apple Watch Ultra 2 (49mm)", "Apple Watch Ultra (49mm)", "Apple Watch Series 10 (46mm)", "Apple Watch Series 9 (45mm)"
+              ])
 
-          print(f'IPHONE_UDID="{iphone[2] if iphone else ""}"')
-          print(f'IPOD_UDID="{ipod_proxy[2] if ipod_proxy else ""}"')
-          print(f'IPAD_UDID="{ipad[2] if ipad else ""}"')
-          print(f'WATCH_UDID="{watch[2] if watch else ""}"')
-          print(f'# Selected: iphone={iphone}, ipod={ipod_proxy}, ipad={ipad}, watch={watch}')
+          if not chosen:
+              print("|")
+          else:
+              print(f"{chosen[2]}|{chosen[1]}")
           PY
-          cat /tmp/picked_sims.env
+          )
+          IFS='|' read -r UDID NAME <<< "$PICKED"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "Selected ${{ matrix.label }}: $NAME ($UDID)"
+          if [[ -z "$UDID" ]]; then
+            exit 0
+          fi
+          xcrun simctl boot "$UDID" || true
+          python3 - "$UDID" <<'PY'
+          import subprocess, sys
+          udid = sys.argv[1]
+          try:
+              subprocess.run(["xcrun", "simctl", "bootstatus", udid, "-b"], timeout=150, check=False)
+          except subprocess.TimeoutExpired:
+              print("bootstatus timeout after 150s, proceeding with current simulator state")
+          PY
+          xcrun simctl status_bar "$UDID" override \
+            --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 \
+            --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
 
-          source /tmp/picked_sims.env
-          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniIOS -sdk iphonesimulator \
-            -destination "generic/platform=iOS Simulator" -derivedDataPath /tmp/dd_ios -configuration Debug CODE_SIGNING_ALLOWED=NO build
-
-      - name: 抓取 iPhone / iPad / iPod touch 深浅双色截图
+      - name: 编译并截取 ${{ matrix.label }} 实机图片
         run: |
           set -euo pipefail
-          source /tmp/picked_sims.env
-          APP_PATH=$(find /tmp/dd_ios/Build/Products/Debug-iphonesimulator -maxdepth 2 -name "*.app" | head -n 1)
-          echo "Built iOS app: $APP_PATH"
-
-          capture_shots() {
-            local udid="$1"
-            local mode="$2"
-            local out="$3"
-            shift 3
-            xcrun simctl terminate "$udid" dev.codaomni.ios || true
-            xcrun simctl ui "$udid" appearance "$mode" || true
-            xcrun simctl launch "$udid" dev.codaomni.ios "$@" -DEMO_SHOWCASE 1 -COLOR_SCHEME "$mode"
-            sleep 3.5
-            xcrun simctl io "$udid" screenshot "/tmp/raw-shots/${out}"
-            echo "Captured ${out}"
-          }
-
-          boot_clean() {
-            local udid="$1"
-            xcrun simctl boot "$udid" || true
-            xcrun simctl bootstatus "$udid" -b
-            xcrun simctl status_bar "$udid" override \
-              --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 \
-              --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
-            xcrun simctl install "$udid" "$APP_PATH"
-          }
-
-          if [[ -n "$IPHONE_UDID" ]]; then
-            boot_clean "$IPHONE_UDID"
-            for mode in light dark; do
-              capture_shots "$IPHONE_UDID" "$mode" "ios-home-${mode}.png" -DEMO_TAB 0
-              capture_shots "$IPHONE_UDID" "$mode" "ios-nowplaying-${mode}.png" -DEMO_TAB 0 -DEMO_NOW_PLAYING 1
-              capture_shots "$IPHONE_UDID" "$mode" "ios-coverflow-${mode}.png" -DEMO_TAB 2
-              capture_shots "$IPHONE_UDID" "$mode" "ios-library-${mode}.png" -DEMO_TAB 3
-              capture_shots "$IPHONE_UDID" "$mode" "ios-plugins-${mode}.png" -DEMO_TAB 4
-            done
-            xcrun simctl shutdown "$IPHONE_UDID" || true
-          fi
-
-          if [[ -n "$IPOD_UDID" ]]; then
-            boot_clean "$IPOD_UDID"
-            for mode in light dark; do
-              capture_shots "$IPOD_UDID" "$mode" "touch-home-${mode}.png" -DEMO_TAB 0
-              capture_shots "$IPOD_UDID" "$mode" "touch-nowplaying-${mode}.png" -DEMO_TAB 0 -DEMO_NOW_PLAYING 1
-            done
-            xcrun simctl shutdown "$IPOD_UDID" || true
-          fi
-
-          if [[ -n "$IPAD_UDID" ]]; then
-            boot_clean "$IPAD_UDID"
-            for mode in light dark; do
-              capture_shots "$IPAD_UDID" "$mode" "ipad-home-${mode}.png" -DEMO_TAB 0
-              capture_shots "$IPAD_UDID" "$mode" "ipad-coverflow-${mode}.png" -DEMO_TAB 2
-              capture_shots "$IPAD_UDID" "$mode" "ipad-library-${mode}.png" -DEMO_TAB 3
-              capture_shots "$IPAD_UDID" "$mode" "ipad-nowplaying-${mode}.png" -DEMO_TAB 0 -DEMO_NOW_PLAYING 1
-            done
-            xcrun simctl shutdown "$IPAD_UDID" || true
-          fi
-
-      - name: 尝试编译并抓取 watchOS 原生伴侣端截图
-        run: |
-          set -euo pipefail
-          source /tmp/picked_sims.env
-          if [[ -z "$WATCH_UDID" ]]; then
-            echo "当前 Runner 未预装可用 watchOS Simulator 运行时，跳过 Watch 实机截屏"
+          UDID="${{ steps.sim.outputs.udid }}"
+          KIND="${{ matrix.kind }}"
+          mkdir -p /tmp/raw-shots
+          if [[ -z "$UDID" ]]; then
+            echo "当前 Runner 无可用 $KIND 模拟器，跳过"
             exit 0
           fi
           cd apple
-          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniWatch -sdk watchsimulator \
-            -destination "id=${WATCH_UDID}" -derivedDataPath /tmp/dd_watch -configuration Debug CODE_SIGNING_ALLOWED=NO build
-          WATCH_APP=$(find /tmp/dd_watch/Build/Products/Debug-watchsimulator -maxdepth 2 -name "*.app" | head -n 1)
-          xcrun simctl boot "$WATCH_UDID" || true
-          xcrun simctl bootstatus "$WATCH_UDID" -b
-          xcrun simctl install "$WATCH_UDID" "$WATCH_APP"
-          xcrun simctl launch "$WATCH_UDID" dev.codaomni.watchos -DEMO_SHOWCASE 1
-          sleep 3.5
-          xcrun simctl io "$WATCH_UDID" screenshot "/tmp/raw-shots/watch-player-light.png"
-          cp "/tmp/raw-shots/watch-player-light.png" "/tmp/raw-shots/watch-player-dark.png"
-          xcrun simctl shutdown "$WATCH_UDID" || true
+          if [[ "$KIND" == "watch" ]]; then
+            xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniWatch -sdk watchsimulator \
+              -destination "generic/platform=watchOS Simulator" -derivedDataPath /tmp/dd -configuration Debug CODE_SIGNING_ALLOWED=NO build
+            APP_PATH=$(find /tmp/dd/Build/Products/Debug-watchsimulator -maxdepth 2 -name "*.app" | head -n 1)
+            xcrun simctl install "$UDID" "$APP_PATH"
+            xcrun simctl launch "$UDID" dev.codaomni.watchos -DEMO_SHOWCASE 1
+            sleep 4
+            xcrun simctl io "$UDID" screenshot "/tmp/raw-shots/watch-player-light.png"
+            cp "/tmp/raw-shots/watch-player-light.png" "/tmp/raw-shots/watch-player-dark.png"
+            exit 0
+          fi
 
-      - name: 上传原始截图 Artifact
+          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniIOS -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath /tmp/dd -configuration Debug CODE_SIGNING_ALLOWED=NO build
+          APP_PATH=$(find /tmp/dd/Build/Products/Debug-iphonesimulator -maxdepth 2 -name "*.app" | head -n 1)
+          xcrun simctl install "$UDID" "$APP_PATH"
+
+          snap() {
+            local mode="$1"
+            local out="$2"
+            shift 2
+            xcrun simctl terminate "$UDID" dev.codaomni.ios || true
+            xcrun simctl ui "$UDID" appearance "$mode" || true
+            xcrun simctl launch "$UDID" dev.codaomni.ios "$@" -DEMO_SHOWCASE 1 -COLOR_SCHEME "$mode"
+            sleep 3.5
+            xcrun simctl io "$UDID" screenshot "/tmp/raw-shots/${out}"
+            echo "Captured ${out}"
+          }
+
+          if [[ "$KIND" == "iphone" ]]; then
+            for mode in light dark; do
+              snap "$mode" "ios-home-${mode}.png" -DEMO_TAB 0
+              snap "$mode" "ios-nowplaying-${mode}.png" -DEMO_TAB 0 -DEMO_NOW_PLAYING 1
+              snap "$mode" "ios-coverflow-${mode}.png" -DEMO_TAB 2
+              snap "$mode" "ios-library-${mode}.png" -DEMO_TAB 3
+              snap "$mode" "ios-plugins-${mode}.png" -DEMO_TAB 4
+            done
+          elif [[ "$KIND" == "ipod" ]]; then
+            for mode in light dark; do
+              snap "$mode" "touch-home-${mode}.png" -DEMO_TAB 0
+              snap "$mode" "touch-nowplaying-${mode}.png" -DEMO_TAB 0 -DEMO_NOW_PLAYING 1
+            done
+          elif [[ "$KIND" == "ipad" ]]; then
+            for mode in light dark; do
+              snap "$mode" "ipad-home-${mode}.png" -DEMO_TAB 0
+              snap "$mode" "ipad-coverflow-${mode}.png" -DEMO_TAB 2
+              snap "$mode" "ipad-library-${mode}.png" -DEMO_TAB 3
+              snap "$mode" "ipad-nowplaying-${mode}.png" -DEMO_TAB 0 -DEMO_NOW_PLAYING 1
+            done
+          fi
+
+      - name: 上传 ${{ matrix.label }} 截图 Artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: apple-raw-screenshots
+          name: apple-shots-${{ matrix.kind }}
           path: /tmp/raw-shots
-          if-no-files-found: error
+          if-no-files-found: ignore
