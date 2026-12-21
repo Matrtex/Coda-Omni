@@ -54,9 +54,33 @@
     当前 Bridge 尚未加载外部插件，请在桌面端或 Web 端插件中心手动导入本地插件包。
   </view>
 
-  <view class="section-header">
-    <view class="section-title">为你推荐</view>
+  <view class="section-header" wx:if="{{tracks.length > 0}}">
+    <view class="section-title">为你精选</view>
     <view class="section-sub">{{loading ? '加载中...' : (tracks.length + ' 首曲目')}}</view>
+  </view>
+
+  <scroll-view class="editorial-scroll" scroll-x="true" wx:if="{{tracks.length > 0}}">
+    <view class="editorial-row">
+      <view
+        class="editorial-card"
+        wx:for="{{tracks}}"
+        wx:key="id"
+        data-index="{{index}}"
+        bindtap="onPlayTrack"
+      >
+        <image wx:if="{{item.coverUrl}}" class="editorial-cover" src="{{item.coverUrl}}" mode="aspectFill" />
+        <view wx:else class="editorial-cover-fallback">♪</view>
+        <view class="editorial-footer">
+          <view class="editorial-title">{{item.title}}</view>
+          <view class="editorial-sub">{{item.artist}}</view>
+        </view>
+      </view>
+    </view>
+  </scroll-view>
+
+  <view class="section-header">
+    <view class="section-title">为你挑选</view>
+    <view class="section-sub">{{loading ? '加载中...' : (tracks.length + ' 首')}}</view>
   </view>
 
   <view wx:if="{{tracks.length > 0}}">

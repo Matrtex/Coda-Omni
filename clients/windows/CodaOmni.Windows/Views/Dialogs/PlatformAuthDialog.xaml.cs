@@ -1,0 +1,221 @@
+// Windows 原生平台账号登录弹窗后台逻辑：零 WebView2，纯 WPF 原生渲染二维码 PNG 并自动轮询确认登录。
+
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using CodaOmni.Windows.Models;
+using CodaOmni.Windows.Services;
+
+namespace CodaOmni.Windows.Views;
+
+public partial class PlatformAuthDialog : Window
+{
+    private readonly BridgeAuthClient _client;
+    private readonly PlatformAccountItem _platform;
+    private readonly DispatcherTimer _pollTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+    private string _activeQrKey = string.Empty;
+    private bool _isInitializing = true;
+
+    public string? LoggedInNickname { get; private set; }
+
+    public PlatformAuthDialog(BridgeAuthClient client, PlatformAccountItem platform, bool lightTheme)
+    {
+        _client = client;
+        _platform = platform;
+        InitializeComponent();
+        TitleText.Text = $"登录 {platform.Name}";
+        Title = $"登录 {platform.Name} · Coda-Omni";
+
+        BtnTabQr.Visibility = platform.SupportsQr ? Visibility.Visible : Visibility.Collapsed;
+        BtnTabSms.Visibility = platform.SupportsSms ? Visibility.Visible : Visibility.Collapsed;
+        BtnTabCookie.Visibility = (platform.SupportsCookie || (!platform.SupportsQr && !platform.SupportsSms))
+            ? Visibility.Visible : Visibility.Collapsed;
+
+        if (platform.QrChannels.Count > 1)
+        {
+            ChannelCombo.ItemsSource = platform.QrChannels;
+            ChannelCombo.SelectedIndex = 0;
+            ChannelPanel.Visibility = Visibility.Visible;
+        }
+
+        _pollTimer.Tick += async (_, _) => await PollQrAsync();
+        SourceInitialized += (_, _) => DwmGlassHelper.ApplyNativeBackdrop(this, darkMode: !lightTheme);
+        Closed += async (_, _) =>
+        {
+            _pollTimer.Stop();
+            if (!string.IsNullOrEmpty(_activeQrKey))
+            {
+                await _client.CancelQrAsync(_platform.SourceId, _activeQrKey);
+            }
+        };
+
+        _isInitializing = false;
+        var initialTab = platform.SupportsQr ? "qr" : (platform.SupportsSms ? "sms" : "cookie");
+        SwitchTab(initialTab);
+    }
+
+    private void OnSwitchTab(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string tab }) SwitchTab(tab);
+    }
+
+    private void SwitchTab(string tab)
+    {
+        ErrorText.Text = string.Empty;
+        PanelQr.Visibility = tab == "qr" ? Visibility.Visible : Visibility.Collapsed;
+        PanelSms.Visibility = tab == "sms" ? Visibility.Visible : Visibility.Collapsed;
+        PanelCookie.Visibility = tab == "cookie" ? Visibility.Visible : Visibility.Collapsed;
+
+        var primary = (Style)FindResource("PrimaryPillButtonStyle");
+        var glass = (Style)FindResource("GlassPillButtonStyle");
+        BtnTabQr.Style = tab == "qr" ? primary : glass;
+        BtnTabSms.Style = tab == "sms" ? primary : glass;
+        BtnTabCookie.Style = tab == "cookie" ? primary : glass;
+
+        if (tab == "qr")
+        {
+            _ = RefreshQrAsync();
+        }
+        else
+        {
+            _pollTimer.Stop();
+        }
+    }
+
+    private void OnChannelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isInitializing && PanelQr.Visibility == Visibility.Visible)
+        {
+            _ = RefreshQrAsync();
+        }
+    }
+
+    private async void OnRefreshQrClick(object sender, RoutedEventArgs e) => await RefreshQrAsync();
+
+    private async Task RefreshQrAsync()
+    {
+        _pollTimer.Stop();
+        ErrorText.Text = string.Empty;
+        QrStatusText.Text = "正在生成二维码…";
+        try
+        {
+            if (!string.IsNullOrEmpty(_activeQrKey))
+            {
+                await _client.CancelQrAsync(_platform.SourceId, _activeQrKey);
+                _activeQrKey = string.Empty;
+            }
+            var channel = ChannelCombo.SelectedValue as string;
+            var res = await _client.CreateQrAsync(_platform.SourceId, channel);
+            _activeQrKey = res.Key;
+            QrStatusText.Text = string.IsNullOrWhiteSpace(res.Prompt)
+                ? "请打开手机客户端扫描二维码并确认登录"
+                : res.Prompt;
+
+            if (!string.IsNullOrWhiteSpace(res.ImageBase64))
+            {
+                var bytes = Convert.FromBase64String(res.ImageBase64);
+                var bmp = new BitmapImage();
+                using var ms = new MemoryStream(bytes);
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.StreamSource = ms;
+                bmp.EndInit();
+                bmp.Freeze();
+                QrImage.Source = bmp;
+            }
+            if (!string.IsNullOrEmpty(_activeQrKey)) _pollTimer.Start();
+        }
+        catch (Exception ex)
+        {
+            QrStatusText.Text = "生成二维码失败";
+            ErrorText.Text = ex.Message;
+        }
+    }
+
+    private async Task PollQrAsync()
+    {
+        if (string.IsNullOrEmpty(_activeQrKey)) return;
+        try
+        {
+            var poll = await _client.PollQrAsync(_platform.SourceId, _activeQrKey);
+            if (poll.Status == "scanned")
+            {
+                QrStatusText.Text = poll.Message ?? "已扫码，请在手机端点击确认";
+            }
+            else if (poll.Status == "expired")
+            {
+                _pollTimer.Stop();
+                QrStatusText.Text = "二维码已过期，请点击下方按钮重新生成";
+            }
+            else if (poll.Status == "confirmed")
+            {
+                _pollTimer.Stop();
+                _activeQrKey = string.Empty;
+                LoggedInNickname = poll.Nickname;
+                DialogResult = true;
+                Close();
+            }
+            else if (poll.Status == "error")
+            {
+                ErrorText.Text = poll.Message ?? "扫码状态异常";
+            }
+        }
+        catch
+        {
+            // 忽略单次轮询网络抖动
+        }
+    }
+
+    private async void OnSendSmsClick(object sender, RoutedEventArgs e)
+    {
+        ErrorText.Text = string.Empty;
+        try
+        {
+            BtnSendSms.IsEnabled = false;
+            await _client.SendSmsCodeAsync(_platform.SourceId, TxtPhone.Text.Trim(), TxtCountryCode.Text.Trim());
+            BtnSendSms.Content = "已发送";
+        }
+        catch (Exception ex)
+        {
+            ErrorText.Text = ex.Message;
+            BtnSendSms.IsEnabled = true;
+        }
+    }
+
+    private async void OnSmsLoginClick(object sender, RoutedEventArgs e)
+    {
+        ErrorText.Text = string.Empty;
+        try
+        {
+            LoggedInNickname = await _client.SmsLoginAsync(
+                _platform.SourceId,
+                TxtPhone.Text.Trim(),
+                TxtSmsCode.Text.Trim(),
+                TxtCountryCode.Text.Trim()
+            );
+            DialogResult = true;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            ErrorText.Text = ex.Message;
+        }
+    }
+
+    private async void OnCookieLoginClick(object sender, RoutedEventArgs e)
+    {
+        ErrorText.Text = string.Empty;
+        try
+        {
+            LoggedInNickname = await _client.CookieLoginAsync(_platform.SourceId, TxtCookie.Text.Trim());
+            DialogResult = true;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            ErrorText.Text = ex.Message;
+        }
+    }
+}

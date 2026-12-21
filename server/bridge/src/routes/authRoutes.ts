@@ -1,0 +1,303 @@
+// Node Bridge 平台账号登录、会话持久化与资料库同步路由（与 Rust Bridge 完全协议对齐）。
+
+import fs from 'node:fs';
+import path from 'node:path';
+import type http from 'node:http';
+import type { PluginHostManager } from '../runtime/pluginHost.js';
+
+interface SavedSession {
+  credentials: Record<string, string>;
+  profile?: unknown;
+  membership?: unknown;
+  updatedAt: number;
+}
+
+export class NodeAuthSessionStore {
+  private readonly filePath: string;
+  private sessions: Record<string, SavedSession> = {};
+
+  constructor(dataDir: string) {
+    this.filePath = path.join(dataDir, 'auth-sessions.json');
+    try {
+      if (fs.existsSync(this.filePath)) {
+        this.sessions = JSON.parse(fs.readFileSync(this.filePath, 'utf-8')) as Record<string, SavedSession>;
+      }
+    } catch {
+      this.sessions = {};
+    }
+  }
+
+  private persist(): void {
+    try {
+      fs.writeFileSync(this.filePath, JSON.stringify(this.sessions, null, 2), 'utf-8');
+    } catch {
+      // 忽略持久化错误
+    }
+  }
+
+  get(sourceId: string): SavedSession | undefined {
+    return this.sessions[sourceId];
+  }
+
+  listIds(): string[] {
+    return Object.keys(this.sessions);
+  }
+
+  save(sourceId: string, credentials: Record<string, string>, profile?: unknown, membership?: unknown): void {
+    this.sessions[sourceId] = { credentials, profile, membership, updatedAt: Date.now() };
+    this.persist();
+  }
+
+  remove(sourceId: string): void {
+    delete this.sessions[sourceId];
+    this.persist();
+  }
+}
+
+function toStringMap(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (typeof raw === 'string' && raw.trim()) {
+    out.cookie = raw.trim();
+  } else if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (v !== undefined && v !== null) out[k] = String(v);
+    }
+  }
+  return out;
+}
+
+function stripDataUrl(raw?: string): string | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  const idx = raw.indexOf('base64,');
+  return idx >= 0 ? raw.slice(idx + 7).trim() : raw.trim();
+}
+
+export async function restoreNodeSavedSessions(
+  pluginManager: PluginHostManager,
+  authStore: NodeAuthSessionStore
+): Promise<void> {
+  for (const id of authStore.listIds()) {
+    const sess = authStore.get(id);
+    if (!sess || !pluginManager.getSourceRuntime(id)) continue;
+    await pluginManager.invokeCapability(id, 'auth@1', 'restoreSession', [sess.credentials]).catch(() => undefined);
+  }
+}
+
+async function buildAuthState(
+  pluginManager: PluginHostManager,
+  authStore: NodeAuthSessionStore,
+  sourceId: string
+): Promise<Record<string, unknown>> {
+  const rt = pluginManager.getSourceRuntime(sourceId);
+  const auth = rt?.capabilities?.['auth@1'] as Record<string, unknown> | undefined;
+  const saved = authStore.get(sourceId);
+  const hasProfile = typeof auth?.getProfile === 'function';
+  let profile: unknown = saved?.profile ?? null;
+  let membership: unknown = saved?.membership ?? null;
+  let loggedIn = Boolean(saved);
+
+  if (saved && !profile && hasProfile) {
+    profile = await pluginManager
+      .invokeCapability(sourceId, 'auth@1', 'getProfile', [saved.credentials])
+      .catch(() => null);
+    membership = await pluginManager
+      .invokeCapability(sourceId, 'auth@1', 'getMembership', [saved.credentials])
+      .catch(() => null);
+    if (profile || membership) authStore.save(sourceId, saved.credentials, profile, membership);
+  }
+
+  return {
+    sourceId,
+    supported: Boolean(auth),
+    loggedIn,
+    qr: typeof auth?.createQr === 'function' && typeof auth?.checkLogin === 'function',
+    sms: typeof auth?.sendSmsCode === 'function' && typeof auth?.smsLogin === 'function',
+    cookie: typeof auth?.restoreSession === 'function' || typeof auth?.credentialLogin === 'function',
+    qrChannels: Array.isArray(auth?.qrChannels) ? auth.qrChannels : [],
+    hasLibrary: Boolean(rt?.capabilities?.['library@1']),
+    hasLogout: typeof auth?.logout === 'function',
+    profile,
+    membership,
+    updatedAt: saved?.updatedAt ?? null,
+  };
+}
+
+export async function tryHandleAuthRoutes(
+  method: string,
+  pathname: string,
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  pluginManager: PluginHostManager,
+  authStore: NodeAuthSessionStore,
+  readJson: <T = Record<string, unknown>>(r: http.IncomingMessage) => Promise<T>,
+  sendJson: (r: http.ServerResponse, status: number, payload: unknown) => void
+): Promise<boolean> {
+  if (method === 'GET' && pathname === '/api/auth/summary') {
+    const sources = pluginManager.listSources();
+    const platforms = await Promise.all(
+      sources.map(async (source) => ({ source, auth: await buildAuthState(pluginManager, authStore, source.id) }))
+    );
+    sendJson(res, 200, { platforms });
+    return true;
+  }
+
+  const stateMatch = /^\/api\/sources\/([^/]+)\/auth\/state$/.exec(pathname);
+  if (method === 'GET' && stateMatch) {
+    const id = decodeURIComponent(stateMatch[1]!);
+    if (!pluginManager.getSourceRuntime(id)) {
+      sendJson(res, 404, { error: `音源未启用或不存在: ${id}` });
+      return true;
+    }
+    sendJson(res, 200, await buildAuthState(pluginManager, authStore, id));
+    return true;
+  }
+
+  const qrCreateMatch = /^\/api\/sources\/([^/]+)\/auth\/qr\/create$/.exec(pathname);
+  if (method === 'POST' && qrCreateMatch) {
+    const id = decodeURIComponent(qrCreateMatch[1]!);
+    const body = await readJson<{ channel?: string }>(req).catch(() => ({} as { channel?: string }));
+    const raw = (await pluginManager.invokeCapability(
+      id,
+      'auth@1',
+      'createQr',
+      body.channel ? [body.channel] : []
+    )) as Record<string, unknown>;
+    const imageBase64 = stripDataUrl((raw?.imageBase64 ?? raw?.qrImageBase64) as string | undefined);
+    sendJson(res, 200, {
+      key: String(raw?.key ?? raw?.sessionId ?? ''),
+      url: (raw?.url ?? raw?.qrUrl ?? raw?.qrcode ?? null) as string | null,
+      imageBase64: imageBase64 ?? null,
+      imageDataUrl: imageBase64 ? `data:image/png;base64,${imageBase64}` : null,
+      qrSvg: null,
+      prompt: (raw?.prompt ?? raw?.message ?? null) as string | null,
+    });
+    return true;
+  }
+
+  const qrPollMatch = /^\/api\/sources\/([^/]+)\/auth\/qr\/poll$/.exec(pathname);
+  if (method === 'POST' && qrPollMatch) {
+    const id = decodeURIComponent(qrPollMatch[1]!);
+    const body = await readJson<{ key: string }>(req);
+    const raw = (await pluginManager.invokeCapability(id, 'auth@1', 'checkLogin', [body.key])) as Record<
+      string,
+      unknown
+    >;
+    const status = String(raw?.status ?? 'waiting');
+    if (status === 'confirmed' || status === 'success') {
+      const creds = toStringMap(raw?.credentials);
+      await pluginManager.invokeCapability(id, 'auth@1', 'restoreSession', [creds]).catch(() => undefined);
+      const profile =
+        (await pluginManager.invokeCapability(id, 'auth@1', 'getProfile', [creds]).catch(() => null)) ??
+        (raw?.nickname ? { nickname: String(raw.nickname) } : null);
+      const membership = await pluginManager
+        .invokeCapability(id, 'auth@1', 'getMembership', [creds])
+        .catch(() => null);
+      authStore.save(id, creds, profile, membership);
+      sendJson(res, 200, { status: 'confirmed', nickname: raw?.nickname ?? null, profile, membership });
+      return true;
+    }
+    sendJson(res, 200, { status, nickname: raw?.nickname ?? null, message: raw?.message ?? null });
+    return true;
+  }
+
+  const qrCancelMatch = /^\/api\/sources\/([^/]+)\/auth\/qr\/cancel$/.exec(pathname);
+  if (method === 'POST' && qrCancelMatch) {
+    const id = decodeURIComponent(qrCancelMatch[1]!);
+    const body = await readJson<{ key: string }>(req);
+    await pluginManager.invokeCapability(id, 'auth@1', 'cancelQr', [body.key]).catch(() => undefined);
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  const smsSendMatch = /^\/api\/sources\/([^/]+)\/auth\/sms\/send$/.exec(pathname);
+  if (method === 'POST' && smsSendMatch) {
+    const id = decodeURIComponent(smsSendMatch[1]!);
+    const body = await readJson<{ phone: string; countryCode?: string }>(req);
+    const result = await pluginManager.invokeCapability(id, 'auth@1', 'sendSmsCode', [
+      { phone: body.phone.trim(), countryCode: body.countryCode || '86' },
+    ]);
+    sendJson(res, 200, { ok: true, result });
+    return true;
+  }
+
+  const smsLoginMatch = /^\/api\/sources\/([^/]+)\/auth\/sms\/login$/.exec(pathname);
+  if (method === 'POST' && smsLoginMatch) {
+    const id = decodeURIComponent(smsLoginMatch[1]!);
+    const body = await readJson<{ phone: string; countryCode?: string; code: string }>(req);
+    const raw = (await pluginManager.invokeCapability(id, 'auth@1', 'smsLogin', [
+      { phone: body.phone.trim(), countryCode: body.countryCode || '86', code: body.code.trim() },
+    ])) as Record<string, unknown>;
+    const creds = toStringMap(raw?.credentials ?? raw);
+    await pluginManager.invokeCapability(id, 'auth@1', 'restoreSession', [creds]).catch(() => undefined);
+    const profile =
+      (await pluginManager.invokeCapability(id, 'auth@1', 'getProfile', [creds]).catch(() => null)) ??
+      (raw?.nickname ? { nickname: String(raw.nickname) } : null);
+    const membership = await pluginManager
+      .invokeCapability(id, 'auth@1', 'getMembership', [creds])
+      .catch(() => null);
+    authStore.save(id, creds, profile, membership);
+    sendJson(res, 200, { ok: true, loggedIn: true, profile, membership });
+    return true;
+  }
+
+  const cookieMatch = /^\/api\/sources\/([^/]+)\/auth\/cookie$/.exec(pathname);
+  if (method === 'POST' && cookieMatch) {
+    const id = decodeURIComponent(cookieMatch[1]!);
+    const body = await readJson<{ cookie?: string; credentials?: Record<string, string> }>(req);
+    const creds = toStringMap(body.credentials);
+    if (body.cookie?.trim()) creds.cookie = body.cookie.trim();
+    if (Object.keys(creds).length === 0) {
+      sendJson(res, 400, { error: '请填写有效的 Cookie 或凭据内容' });
+      return true;
+    }
+    await pluginManager.invokeCapability(id, 'auth@1', 'restoreSession', [creds]);
+    const valid = await pluginManager.invokeCapability(id, 'auth@1', 'validate', [creds]).catch(() => true);
+    if (valid === false) {
+      sendJson(res, 401, { error: '凭据校验未通过或已失效' });
+      return true;
+    }
+    const profile = await pluginManager.invokeCapability(id, 'auth@1', 'getProfile', [creds]).catch(() => null);
+    const membership = await pluginManager
+      .invokeCapability(id, 'auth@1', 'getMembership', [creds])
+      .catch(() => null);
+    authStore.save(id, creds, profile, membership);
+    sendJson(res, 200, { ok: true, loggedIn: true, profile, membership });
+    return true;
+  }
+
+  const logoutMatch = /^\/api\/sources\/([^/]+)\/auth\/logout$/.exec(pathname);
+  if (method === 'POST' && logoutMatch) {
+    const id = decodeURIComponent(logoutMatch[1]!);
+    const saved = authStore.get(id);
+    if (saved) await pluginManager.invokeCapability(id, 'auth@1', 'revoke', [saved.credentials]).catch(() => undefined);
+    await pluginManager.invokeCapability(id, 'auth@1', 'logout', []).catch(() => undefined);
+    authStore.remove(id);
+    sendJson(res, 200, { ok: true, loggedIn: false });
+    return true;
+  }
+
+  const libMatch = /^\/api\/sources\/([^/]+)\/library$/.exec(pathname);
+  if (method === 'GET' && libMatch) {
+    const id = decodeURIComponent(libMatch[1]!);
+    const rt = pluginManager.getSourceRuntime(id);
+    if (!rt) {
+      sendJson(res, 404, { error: `音源未启用或不存在: ${id}` });
+      return true;
+    }
+    const tag = (v: unknown) =>
+      (Array.isArray(v) ? v : []).map((x) =>
+        x && typeof x === 'object' ? { ...(x as Record<string, unknown>), sourceId: id, sourceName: rt.name } : x
+      );
+    const [playlists, likedSongs, albums, artists, recentSongs] = await Promise.all([
+      pluginManager.invokeCapability(id, 'library@1', 'getUserPlaylists', []).then(tag).catch(() => []),
+      pluginManager.invokeCapability(id, 'library@1', 'getLikedSongs', []).then(tag).catch(() => []),
+      pluginManager.invokeCapability(id, 'library@1', 'getUserAlbums', []).then(tag).catch(() => []),
+      pluginManager.invokeCapability(id, 'library@1', 'getFollowedArtists', []).then(tag).catch(() => []),
+      pluginManager.invokeCapability(id, 'library@1', 'getRecentSongs', [50]).then(tag).catch(() => []),
+    ]);
+    sendJson(res, 200, { sourceId: id, playlists, likedSongs, albums, artists, recentSongs });
+    return true;
+  }
+
+  return false;
+}

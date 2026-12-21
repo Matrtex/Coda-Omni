@@ -1,4 +1,4 @@
-"""Coda-Omni 全平台高清应用图标生成器：输出透明 Squircle 主图标及 Apple、Android、Windows、Linux、Web、轻应用资产。"""
+"""Coda-Omni 全平台高清应用图标生成器：支持灵动韵律版（流体渐细 C 弧 + 跃动五阶音波 + 绯红点睛）与极简曜石版。"""
 
 from __future__ import annotations
 
@@ -10,69 +10,53 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
 MASTER_SIZE = 1024
-SS_SIZE = 2048  # 2x 超采样，保证弧线与音符边缘零锯齿
+SS_SIZE = 2048  # 2x 超采样，保证流体弧线零锯齿
 
-# 原创主配色方案（极光珊瑚紫 / 玄墨深空 / 翡翠湖光 / 经典单色）
+# 极简高级单色 + 克制点睛配色（绝无五颜六色渐变）
 PALETTES = {
-    "aurora": {
-        "bg_top": (25, 22, 43),
-        "bg_bot": (11, 12, 20),
-        "glows": [
-            ((0.24, 0.22), 0.56, (255, 59, 107, 238)),
-            ((0.82, 0.76), 0.62, (109, 40, 217, 232)),
-            ((0.84, 0.18), 0.44, (56, 189, 248, 150)),
-        ],
-        "note_top": (255, 255, 255),
-        "note_bot": (220, 228, 255),
-        "rim_alpha": 148,
-        "tinted": False,
+    "lively": {
+        "bg_top": (250, 250, 252),
+        "bg_bot": (235, 236, 241),
+        "arc_top": (24, 25, 31),
+        "arc_bot": (54, 56, 66),
+        "wave_main": (24, 25, 31),
+        "accent_dot": (250, 45, 72),
+        "subtle_ring": (24, 25, 31, 18),
+        "rim_alpha": 168,
+        "shadow_rgba": (16, 18, 28, 36),
     },
     "dark": {
-        "bg_top": (16, 18, 28),
-        "bg_bot": (7, 8, 13),
-        "glows": [
-            ((0.26, 0.24), 0.52, (252, 60, 104, 155)),
-            ((0.80, 0.78), 0.56, (124, 58, 237, 145)),
-            ((0.80, 0.22), 0.36, (56, 189, 248, 92)),
-        ],
-        "note_top": (255, 115, 148),
-        "note_bot": (196, 181, 253),
-        "rim_alpha": 120,
-        "tinted": False,
+        "bg_top": (28, 29, 35),
+        "bg_bot": (13, 14, 18),
+        "arc_top": (252, 252, 254),
+        "arc_bot": (198, 202, 212),
+        "wave_main": (246, 247, 251),
+        "accent_dot": (255, 56, 84),
+        "subtle_ring": (255, 255, 255, 22),
+        "rim_alpha": 82,
+        "shadow_rgba": (0, 0, 0, 148),
     },
-    "jade": {
-        "bg_top": (12, 54, 48),
-        "bg_bot": (8, 24, 28),
-        "glows": [
-            ((0.26, 0.22), 0.58, (16, 185, 129, 228)),
-            ((0.80, 0.76), 0.58, (14, 116, 144, 218)),
-            ((0.82, 0.20), 0.44, (110, 231, 183, 135)),
-        ],
-        "note_top": (255, 255, 255),
-        "note_bot": (209, 250, 229),
-        "rim_alpha": 140,
-        "tinted": False,
-    },
-    "ink": {
-        "bg_top": (24, 27, 36),
-        "bg_bot": (10, 11, 16),
-        "glows": [
-            ((0.26, 0.24), 0.52, (99, 102, 241, 140)),
-            ((0.78, 0.76), 0.52, (71, 85, 105, 140)),
-        ],
-        "note_top": (248, 250, 252),
-        "note_bot": (203, 213, 225),
-        "rim_alpha": 128,
-        "tinted": False,
+    "obsidian": {
+        "bg_top": (30, 31, 36),
+        "bg_bot": (14, 15, 18),
+        "arc_top": (252, 252, 254),
+        "arc_bot": (212, 214, 222),
+        "wave_main": (245, 246, 250),
+        "accent_dot": (245, 246, 250),
+        "subtle_ring": (255, 255, 255, 24),
+        "rim_alpha": 82,
+        "shadow_rgba": (0, 0, 0, 136),
     },
     "tinted": {
-        "bg_top": (92, 92, 96),
-        "bg_bot": (18, 18, 20),
-        "glows": [],
-        "note_top": (255, 255, 255),
-        "note_bot": (214, 214, 218),
-        "rim_alpha": 100,
-        "tinted": True,
+        "bg_top": (84, 84, 88),
+        "bg_bot": (20, 20, 22),
+        "arc_top": (255, 255, 255),
+        "arc_bot": (222, 222, 226),
+        "wave_main": (255, 255, 255),
+        "accent_dot": (255, 255, 255),
+        "subtle_ring": (255, 255, 255, 24),
+        "rim_alpha": 80,
+        "shadow_rgba": (0, 0, 0, 100),
     },
 }
 
@@ -82,19 +66,8 @@ def lerp_color(c0: tuple[int, ...], c1: tuple[int, ...], t: float) -> tuple[int,
     return tuple(round(c0[i] + (c1[i] - c0[i]) * k) for i in range(len(c0)))
 
 
-def cubic_bezier(p0: tuple[float, float], p1: tuple[float, float], p2: tuple[float, float], p3: tuple[float, float], steps: int = 28) -> list[tuple[float, float]]:
-    pts = []
-    for i in range(1, steps + 1):
-        t = i / steps
-        u = 1.0 - t
-        x = u**3 * p0[0] + 3 * u**2 * t * p1[0] + 3 * u * t**2 * p2[0] + t**3 * p3[0]
-        y = u**3 * p0[1] + 3 * u**2 * t * p1[1] + 3 * u * t**2 * p2[1] + t**3 * p3[1]
-        pts.append((x, y))
-    return pts
-
-
 def build_squircle_polygon(size: int, margin_ratio: float = 0.03125, steps: int = 360) -> list[tuple[float, float]]:
-    """构造 Apple 超椭圆（Lamé n=4.6）轮廓多边形，使图标圆角过渡柔顺自然。"""
+    """构造 Apple 超椭圆（Lamé n=4.6）轮廓多边形。"""
     cx = cy = size / 2.0
     radius = size * (0.5 - margin_ratio)
     exponent = 2.0 / 4.6
@@ -109,40 +82,6 @@ def build_squircle_polygon(size: int, margin_ratio: float = 0.03125, steps: int 
     return pts
 
 
-def build_beamed_note_polygon(size: int) -> list[tuple[float, float]]:
-    """按 256x256 黄金比例几何路径采样液态流体双连音符顶点。"""
-    scale = size / 256.0
-    cur = (168.0, 75.5)
-    raw_pts = [cur]
-    commands = [
-        ("C", (168.0, 71.2), (164.1, 68.0), (159.9, 68.8)),
-        ("L", (108.5, 79.2)),
-        ("C", (104.7, 80.0), (102.0, 83.3), (102.0, 87.2)),
-        ("L", (102.0, 153.4)),
-        ("C", (98.3, 151.1), (93.6, 150.1), (88.6, 150.8)),
-        ("C", (77.7, 152.3), (69.9, 161.2), (71.2, 170.7)),
-        ("C", (72.5, 180.2), (82.4, 186.6), (93.3, 185.1)),
-        ("C", (103.5, 183.7), (111.5, 175.9), (111.5, 166.8)),
-        ("L", (111.5, 100.8)),
-        ("L", (158.5, 91.3)),
-        ("L", (158.5, 141.4)),
-        ("C", (154.8, 139.1), (150.1, 138.1), (145.1, 138.8)),
-        ("C", (134.2, 140.3), (126.4, 149.2), (127.7, 158.7)),
-        ("C", (129.0, 168.2), (138.9, 174.6), (149.8, 173.1)),
-        ("C", (160.0, 171.7), (168.0, 163.9), (168.0, 154.8)),
-        ("L", (168.0, 75.5)),
-    ]
-    for cmd in commands:
-        if cmd[0] == "L":
-            cur = cmd[1]
-            raw_pts.append(cur)
-        else:
-            _, p1, p2, p3 = cmd
-            raw_pts.extend(cubic_bezier(cur, p1, p2, p3, steps=32))
-            cur = p3
-    return [(x * scale, y * scale) for x, y in raw_pts]
-
-
 def render_vertical_gradient(w: int, h: int, top: tuple[int, ...], bot: tuple[int, ...]) -> Image.Image:
     strip = Image.new("RGBA", (1, h))
     px = strip.load()
@@ -152,83 +91,166 @@ def render_vertical_gradient(w: int, h: int, top: tuple[int, ...], bot: tuple[in
     return strip.resize((w, h), Image.Resampling.BILINEAR)
 
 
-def render_icon(palette_name: str = "aurora", size: int = MASTER_SIZE, squircle: bool = True, inset_ratio: float = 0.03125) -> Image.Image:
-    """在 2048px 超采样画布上渲染高精度 Coda-Omni 图标并缩放输出。"""
+def draw_tapered_arc_mask(
+    size: int,
+    cx: float,
+    cy: float,
+    radius: float,
+    min_thick: float,
+    max_thick: float,
+    start_deg: float,
+    end_deg: float,
+    steps: int = 420,
+) -> Image.Image:
+    """绘制笔锋粗细渐变的灵动开放 C 弧（左侧饱满、两端灵巧收窄圆润）。"""
+    mask = Image.new("L", (size, size), 0)
+    draw = ImageDraw.Draw(mask)
+    outer_pts = []
+    inner_pts = []
+
+    for i in range(steps + 1):
+        u = i / steps
+        deg = start_deg + (end_deg - start_deg) * u
+        rad = math.radians(deg)
+        # 用正弦包络产生中段饱满、两端轻盈收细的灵动韵律感
+        weight = math.sin(math.pi * u) ** 0.72
+        half_t = (min_thick + (max_thick - min_thick) * weight) / 2.0
+        outer_pts.append((cx + math.cos(rad) * (radius + half_t), cy + math.sin(rad) * (radius + half_t)))
+        inner_pts.append((cx + math.cos(rad) * (radius - half_t), cy + math.sin(rad) * (radius - half_t)))
+
+    draw.polygon(outer_pts + list(reversed(inner_pts)), fill=255)
+    cap_r = min_thick / 2.0
+    for deg in (start_deg, end_deg):
+        rad = math.radians(deg)
+        ex = cx + math.cos(rad) * radius
+        ey = cy + math.sin(rad) * radius
+        draw.ellipse((ex - cap_r, ey - cap_r, ex + cap_r, ey + cap_r), fill=255)
+
+    return mask
+
+
+def draw_slanted_pill(
+    mask: Image.Image,
+    cx: float,
+    cy: float,
+    width: float,
+    height: float,
+    tilt_deg: float = -10.0,
+) -> None:
+    """绘制带有轻盈微倾角的圆头音波柱，赋予图形律动向前感。"""
+    draw = ImageDraw.Draw(mask)
+    rad = math.radians(tilt_deg)
+    ux, uy = math.sin(rad), math.cos(rad)
+    half_len = max(0.0, (height - width) / 2.0)
+    r = width / 2.0
+    p1 = (cx - ux * half_len, cy - uy * half_len)
+    p2 = (cx + ux * half_len, cy + uy * half_len)
+
+    nx, ny = math.cos(rad) * r, -math.sin(rad) * r
+    poly = [
+        (p1[0] - nx, p1[1] - ny),
+        (p1[0] + nx, p1[1] + ny),
+        (p2[0] + nx, p2[1] + ny),
+        (p2[0] - nx, p2[1] - ny),
+    ]
+    draw.polygon(poly, fill=255)
+    draw.ellipse((p1[0] - r, p1[1] - r, p1[0] + r, p1[1] + r), fill=255)
+    draw.ellipse((p2[0] - r, p2[1] - r, p2[0] + r, p2[1] + r), fill=255)
+
+
+def render_icon(
+    palette_name: str = "lively",
+    size: int = MASTER_SIZE,
+    squircle: bool = True,
+    inset_ratio: float = 0.03125,
+) -> Image.Image:
+    """在 2048px 超采样画布上渲染灵动韵律版 Coda-Omni 图标。"""
     pal = PALETTES[palette_name]
     s = SS_SIZE if size <= MASTER_SIZE else size
+    cx = cy = s * 0.5
 
+    # 1. 纯净单色微纵深陶瓷/曜石底板
     canvas = render_vertical_gradient(s, s, pal["bg_top"], pal["bg_bot"])
 
-    # 1. 多层封面流光环境极光
-    if pal["glows"]:
-        glow_layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-        gd = ImageDraw.Draw(glow_layer)
-        for (fx, fy), fr, rgba in pal["glows"]:
-            cx, cy, r = fx * s, fy * s, fr * s * 0.68
-            gd.ellipse((cx - r, cy - r, cx + r, cy + r), fill=rgba)
-        glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(radius=s * 0.22))
-        canvas = Image.alpha_composite(canvas, glow_layer)
-
-    # 2. 顶部液态玻璃漫反射微高光
+    # 2. 顶部极细腻漫反射光泽
     sheen = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     sd = ImageDraw.Draw(sheen)
-    sd.ellipse((s * 0.04, -s * 0.14, s * 0.96, s * 0.36), fill=(255, 255, 255, 42 if not pal["tinted"] else 28))
-    sheen = sheen.filter(ImageFilter.GaussianBlur(radius=s * 0.08))
+    sd.ellipse((s * 0.12, -s * 0.18, s * 0.88, s * 0.24), fill=(255, 255, 255, 42))
+    sheen = sheen.filter(ImageFilter.GaussianBlur(radius=s * 0.06))
     canvas = Image.alpha_composite(canvas, sheen)
 
-    # 3. 中央悬浮玻璃声场唱片双环
-    cx = cy = s * 0.5
-    outer_r = s * (82.0 / 256.0)
-    inner_r = s * (64.0 / 256.0)
-    disc_layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    dd = ImageDraw.Draw(disc_layer)
-    dd.ellipse(
-        (cx - outer_r, cy - outer_r, cx + outer_r, cy + outer_r),
-        fill=(255, 255, 255, 26),
-        outline=(255, 255, 255, 118 if not pal["tinted"] else 86),
-        width=max(2, round(s * 0.0082)),
+    # 3. 轻盈外层呼应微弧（声波外扩感）
+    echo_mask = draw_tapered_arc_mask(
+        s, cx, cy, radius=s * 0.365, min_thick=s * 0.008, max_thick=s * 0.016, start_deg=62.0, end_deg=298.0
     )
-    dd.ellipse(
-        (cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r),
-        outline=(255, 255, 255, 38),
-        width=max(1, round(s * 0.0045)),
+    echo_layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    echo_fill = Image.new("RGBA", (s, s), pal["subtle_ring"])
+    echo_layer.paste(echo_fill, (0, 0), echo_mask)
+    canvas = Image.alpha_composite(canvas, echo_layer)
+
+    # 4. 主灵动图形：变粗细流体 C 弧 + 4 阶微倾跃动音浪 + 右上开口跃动绯红音点
+    c_mask = draw_tapered_arc_mask(
+        s, cx - s * 0.012, cy, radius=s * 0.282, min_thick=s * 0.034, max_thick=s * 0.072, start_deg=42.0, end_deg=312.0
     )
-    canvas = Image.alpha_composite(canvas, disc_layer)
 
-    # 4. 双连音符柔光阴影 + 冷白渐变实体填充
-    note_pts = build_beamed_note_polygon(s)
-    shadow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    sh_draw = ImageDraw.Draw(shadow)
-    offset_pts = [(x, y + s * 0.032) for x, y in note_pts]
-    sh_draw.polygon(offset_pts, fill=(9, 7, 20, 130))
-    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=s * 0.034))
-    canvas = Image.alpha_composite(canvas, shadow)
+    wave_mask = Image.new("L", (s, s), 0)
+    bar_specs = [
+        (-0.115, 0.025, 0.036, 0.145),
+        (-0.042, -0.028, 0.038, 0.275),
+        (0.032, 0.018, 0.038, 0.205),
+        (0.105, -0.016, 0.034, 0.125),
+    ]
+    for dx, dy, bw, bh in bar_specs:
+        draw_slanted_pill(wave_mask, cx + s * dx, cy + s * dy, s * bw, s * bh, tilt_deg=-11.0)
 
-    note_grad = render_vertical_gradient(s, s, pal["note_top"], pal["note_bot"])
-    note_mask = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(note_mask).polygon(note_pts, fill=255)
-    note_layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    note_layer.paste(note_grad, (0, 0), note_mask)
-    canvas = Image.alpha_composite(canvas, note_layer)
+    main_mask = ImageChops.lighter(c_mask, wave_mask)
 
-    # 5. 超级椭圆（Squircle）裁剪及平滑内倒角玻璃高光描边（使用双重 mask 差集消除多边形描边断点）
+    # 右侧开放口的一颗跃动音点（打破对称沉闷，注入瞬间生命力）
+    dot_mask = Image.new("L", (s, s), 0)
+    dot_x = cx + s * 0.228
+    dot_y = cy - s * 0.045
+    dot_r = s * 0.042
+    ImageDraw.Draw(dot_mask).ellipse((dot_x - dot_r, dot_y - dot_r, dot_x + dot_r, dot_y + dot_r), fill=255)
+
+    all_mask = ImageChops.lighter(main_mask, dot_mask)
+
+    # 柔和悬浮投影
+    shadow_layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    shadow_fill = Image.new("RGBA", (s, s), pal["shadow_rgba"])
+    shifted = ImageChops.offset(all_mask, 0, round(s * 0.018))
+    shadow_layer.paste(shadow_fill, (0, 0), shifted)
+    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=s * 0.022))
+    canvas = Image.alpha_composite(canvas, shadow_layer)
+
+    # 合成主弧 + 跃动音波
+    arc_grad = render_vertical_gradient(s, s, pal["arc_top"], pal["arc_bot"])
+    main_layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    main_layer.paste(arc_grad, (0, 0), main_mask)
+    canvas = Image.alpha_composite(canvas, main_layer)
+
+    # 合成绯红点睛音点
+    dot_layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    dot_fill = Image.new("RGBA", (s, s), pal["accent_dot"] + (255,))
+    dot_layer.paste(dot_fill, (0, 0), dot_mask)
+    canvas = Image.alpha_composite(canvas, dot_layer)
+
+    # 5. 超椭圆裁剪与细腻微高光内描边
     if squircle:
         sq_pts = build_squircle_polygon(s, margin_ratio=inset_ratio, steps=720)
         sq_mask = Image.new("L", (s, s), 0)
         ImageDraw.Draw(sq_mask).polygon(sq_pts, fill=255)
 
-        rim_inset = inset_ratio + 0.0046
+        rim_inset = inset_ratio + 0.0040
         inner_pts = build_squircle_polygon(s, margin_ratio=rim_inset, steps=720)
         inner_mask = Image.new("L", (s, s), 0)
         ImageDraw.Draw(inner_mask).polygon(inner_pts, fill=255)
         rim_ring_mask = ImageChops.subtract(sq_mask, inner_mask)
 
-        # 边框对角高光渐变（左上通透亮白 -> 中段淡冰蓝 -> 右下柔和白）
         rim_grad = render_vertical_gradient(
             s,
             s,
             (255, 255, 255, pal["rim_alpha"]),
-            (215, 224, 255, round(pal["rim_alpha"] * 0.55)),
+            (255, 255, 255, round(pal["rim_alpha"] * 0.35)),
         )
         rim_layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
         rim_layer.paste(rim_grad, (0, 0), rim_ring_mask)
@@ -252,15 +274,14 @@ def export_apple_assets() -> None:
     xcassets = ROOT / "apple" / "Resources" / "Assets.xcassets"
     write_json(xcassets / "Contents.json", {"info": {"author": "xcode", "version": 1}})
 
-    # iOS + macOS 主图标集（含浅色 / 深色 / 着色三套 1024 + macOS 标准多倍率尺寸）
     app_icon_dir = xcassets / "AppIcon.appiconset"
     app_icon_dir.mkdir(parents=True, exist_ok=True)
-    full_aurora = render_icon("aurora", MASTER_SIZE, squircle=False)
+    full_main = render_icon("lively", MASTER_SIZE, squircle=False)
     full_dark = render_icon("dark", MASTER_SIZE, squircle=False)
     full_tinted = render_icon("tinted", MASTER_SIZE, squircle=False)
-    squircle_aurora = render_icon("aurora", MASTER_SIZE, squircle=True)
+    squircle_main = render_icon("lively", MASTER_SIZE, squircle=True)
 
-    full_aurora.convert("RGB").save(app_icon_dir / "icon-1024.png", optimize=True)
+    full_main.convert("RGB").save(app_icon_dir / "icon-1024.png", optimize=True)
     full_dark.convert("RGB").save(app_icon_dir / "icon-dark.png", optimize=True)
     full_tinted.convert("RGB").save(app_icon_dir / "icon-tinted.png", optimize=True)
 
@@ -285,14 +306,13 @@ def export_apple_assets() -> None:
         for scale in (1, 2):
             px = pt * scale
             fname = f"mac-icon-{pt}@{scale}x.png"
-            squircle_aurora.resize((px, px), Image.Resampling.LANCZOS).save(app_icon_dir / fname, optimize=True)
+            squircle_main.resize((px, px), Image.Resampling.LANCZOS).save(app_icon_dir / fname, optimize=True)
             images.append({"filename": fname, "idiom": "mac", "scale": f"{scale}x", "size": f"{pt}x{pt}"})
     write_json(app_icon_dir / "Contents.json", {"images": images, "info": {"author": "xcode", "version": 1}})
 
-    # watchOS 独立图标集
     watch_dir = xcassets / "WatchAppIcon.appiconset"
     watch_dir.mkdir(parents=True, exist_ok=True)
-    full_aurora.convert("RGB").save(watch_dir / "icon-1024.png", optimize=True)
+    full_dark.convert("RGB").save(watch_dir / "icon-1024.png", optimize=True)
     write_json(
         watch_dir / "Contents.json",
         {
@@ -301,8 +321,7 @@ def export_apple_assets() -> None:
         },
     )
 
-    # 备用主题图标（Jade / Ink）
-    for set_name, pal in (("AppIconJade", "jade"), ("AppIconInk", "ink")):
+    for set_name, pal in (("AppIconJade", "dark"), ("AppIconInk", "obsidian")):
         alt_dir = xcassets / f"{set_name}.appiconset"
         alt_dir.mkdir(parents=True, exist_ok=True)
         render_icon(pal, MASTER_SIZE, squircle=False).convert("RGB").save(alt_dir / "icon-1024.png", optimize=True)
@@ -322,7 +341,6 @@ def export_android_mipmaps(res_dir: Path, square_master: Image.Image, squircle_m
         d_dir.mkdir(parents=True, exist_ok=True)
         squircle_master.resize((px, px), Image.Resampling.LANCZOS).save(d_dir / "ic_launcher.png", optimize=True)
 
-        # 生成标准圆形裁剪 ic_launcher_round.png
         circle_mask = Image.new("L", (px, px), 0)
         pad = max(1, round(px * 0.04))
         ImageDraw.Draw(circle_mask).ellipse((pad, pad, px - pad, px - pad), fill=255)
@@ -332,17 +350,17 @@ def export_android_mipmaps(res_dir: Path, square_master: Image.Image, squircle_m
 
 
 def export_all() -> None:
-    squircle_master = render_icon("aurora", MASTER_SIZE, squircle=True, inset_ratio=0.03125)
-    square_master = render_icon("aurora", MASTER_SIZE, squircle=False)
-    squircle_tight = render_icon("aurora", MASTER_SIZE, squircle=True, inset_ratio=0.04)
+    squircle_master = render_icon("lively", MASTER_SIZE, squircle=True, inset_ratio=0.03125)
+    square_master = render_icon("lively", MASTER_SIZE, squircle=False)
+    squircle_tight = render_icon("lively", MASTER_SIZE, squircle=True, inset_ratio=0.04)
+    squircle_dark = render_icon("dark", MASTER_SIZE, squircle=True, inset_ratio=0.03125)
 
-    # 1. 文档与 README 图标
     docs_img = ROOT / "docs" / "images"
     docs_img.mkdir(parents=True, exist_ok=True)
     squircle_master.save(docs_img / "logo-squircle.png", optimize=True)
+    squircle_dark.save(docs_img / "logo-squircle-dark.png", optimize=True)
     square_master.convert("RGB").save(docs_img / "coda-omni-icon.png", optimize=True)
 
-    # 2. Web / PWA 图标
     web_pub = ROOT / "clients" / "web" / "public"
     web_pub.mkdir(parents=True, exist_ok=True)
     square_master.convert("RGB").resize((180, 180), Image.Resampling.LANCZOS).save(web_pub / "apple-touch-icon.png", optimize=True)
@@ -350,14 +368,11 @@ def export_all() -> None:
     squircle_master.resize((512, 512), Image.Resampling.LANCZOS).save(web_pub / "pwa-icon-512.png", optimize=True)
     square_master.convert("RGB").resize((512, 512), Image.Resampling.LANCZOS).save(web_pub / "pwa-icon-maskable.png", optimize=True)
 
-    # 3. Apple 全端 Assets.xcassets
     export_apple_assets()
 
-    # 4. Android & Wear OS mipmaps
     export_android_mipmaps(ROOT / "clients" / "android" / "app" / "src" / "main" / "res", square_master, squircle_tight)
     export_android_mipmaps(ROOT / "clients" / "android" / "wear" / "src" / "main" / "res", square_master, squircle_tight)
 
-    # 5. Windows 多尺寸 ICO
     win_ico = ROOT / "clients" / "windows" / "CodaOmni.Windows" / "Assets" / "app.ico"
     win_ico.parent.mkdir(parents=True, exist_ok=True)
     squircle_tight.save(
@@ -366,12 +381,10 @@ def export_all() -> None:
         sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
     )
 
-    # 6. Linux 桌面图标
     linux_png = ROOT / "clients" / "linux" / "assets" / "coda-omni.png"
     linux_png.parent.mkdir(parents=True, exist_ok=True)
     squircle_tight.resize((256, 256), Image.Resampling.LANCZOS).save(linux_png, optimize=True)
 
-    # 7. 快应用 & 鸿蒙元服务图标
     qa_logo = ROOT / "miniapps" / "quickapp" / "src" / "common" / "logo.png"
     qa_logo.parent.mkdir(parents=True, exist_ok=True)
     squircle_tight.resize((192, 192), Image.Resampling.LANCZOS).save(qa_logo, optimize=True)
@@ -383,12 +396,12 @@ def export_all() -> None:
     squircle_tight.resize((256, 256), Image.Resampling.LANCZOS).save(hm_app, optimize=True)
     squircle_tight.resize((256, 256), Image.Resampling.LANCZOS).save(hm_start, optimize=True)
 
-    print("[OK] 已生成 Coda-Omni 全平台高清应用图标与 docs/images/logo-squircle.png。")
+    print("[OK] 已生成灵动韵律版（浅瓷白主版 + 暗曜石深色版）全平台应用图标资产。")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="生成 Coda-Omni 全平台应用图标资产")
-    parser.add_argument("--palette", choices=list(PALETTES.keys()), default="aurora")
+    parser.add_argument("--palette", choices=list(PALETTES.keys()), default="lively")
     parser.add_argument("--out", type=Path, help="仅导出单个指定路径（缺省生成全平台资产）")
     args = parser.parse_args()
     if args.out:

@@ -1,0 +1,51 @@
+[package]
+name = "coda-bridge"
+version = "0.0.1"
+edition = "2021"
+description = "Coda-Omni 轻量单文件 Rust 音源桥接内核（兼容 .codaplugin、.qplug 与洛雪 globalThis.lx）"
+license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "signal"] }
+tower-http = { version = "0.6", features = ["cors"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "deflate", "stream", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rquickjs = { version = "0.15", features = ["futures"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+bytes = "1"
+futures-util = "0.3"
+url = "2"
+urlencoding = "2"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+hex = "0.4"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+rand = "0.8"
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+aes = "0.8"
+des = "0.8"
+cipher = { version = "0.4", features = ["block-padding"] }
+cbc = { version = "0.1", features = ["alloc"] }
+ecb = { version = "0.1", features = ["alloc"] }
+ctr = "0.9"
+aes-gcm = "0.10"
+rsa = { version = "0.9", features = ["sha2"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+num-bigint = "0.4"
+http = "1"
+qrcode = { version = "0.14", default-features = false }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -125,7 +125,7 @@ export const ReportPage: React.FC = () => {
 
           <GlassButton
             material="tinted"
-            className="bg-[#fc3c44] text-white"
+            className="bg-[#fa2d48] text-white"
             icon={<Download size={15} />}
             iconPosition="start"
             disabled={report.totalPlays === 0}

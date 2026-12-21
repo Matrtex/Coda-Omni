@@ -4,6 +4,7 @@ dist/
 build/
 bin/
 obj/
+target/
 .gradle/
 .turbo/
 .vite/
@@ -15,6 +16,7 @@ __pycache__/
 .coda-omni-data/
 /data/
 *.codaplugin
+*.qplug
 *.log
 
 # 编辑器与系统文件

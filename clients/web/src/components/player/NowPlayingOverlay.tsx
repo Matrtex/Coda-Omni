@@ -1,13 +1,13 @@
-// 全屏「正在播放」沉浸页：封面动态流光背景 + WebGL2 液态玻璃播控、光学滑块与分栏切换。
+// 全屏影院级「正在播放」沉浸页：1:1 无外框纯白大图标播控、4px 极细进度/音量条、微描边音质徽章与景深大歌词。
 
 import React, { useState } from 'react';
 import {
-  ChevronDown,
   Clock,
   Heart,
+  Laptop,
   ListMusic,
   MessageSquare,
-  Music,
+  MessageSquareQuote,
   Pause,
   Play,
   Repeat,
@@ -15,14 +15,14 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
-  Sparkles,
+  Volume1,
   Volume2,
 } from 'lucide-react';
 import { formatArtists, formatDuration, formatQualityLabel } from '@coda-omni/core';
-import { useApp } from '../../state/AppContext';
+import { useApp, usePlaybackProgress } from '../../state/AppContext';
 import { buildProxiedImageUrl } from '../../services/bridgeApi';
 import { generateCoverDataUri } from '../../services/localAudio';
-import { GlassButton, LiquidSegmentTabs, RangeSlider } from '../common/LiquidGlassUI';
+import { LiquidGlassCapsule } from '../common/LiquidGlassUI';
 import { LyricsPanel } from './LyricsPanel';
 import { CommentsPanel, QueuePanel } from './CommentsQueuePanel';
 
@@ -35,8 +35,6 @@ export const NowPlayingOverlay: React.FC = () => {
     currentSong,
     currentAudio,
     isPlaying,
-    positionMs,
-    durationMs,
     palette,
     queue,
     togglePlayPause,
@@ -51,8 +49,10 @@ export const NowPlayingOverlay: React.FC = () => {
     sleepTimerEndsAt,
     setSleepTimerMinutes,
   } = useApp();
+  const { positionMs, durationMs } = usePlaybackProgress();
 
   const [rightTab, setRightTab] = useState<RightPanelTab>('lyrics');
+  const [mobileShowRight, setMobileShowRight] = useState(false);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
 
   if (!nowPlayingOpen || !currentSong) return null;
@@ -67,12 +67,25 @@ export const NowPlayingOverlay: React.FC = () => {
         bitrate: currentAudio.bitrate,
         sizeBytes: currentAudio.size,
         durationMs: currentAudio.durationMs ?? durationMs,
-      })
-    : '标准';
+      }).split(' · ')[0]
+    : '高品质';
 
+  const maxDur = Math.max(durationMs, 1000);
+  const safePos = Math.min(positionMs, maxDur);
+  const remainMs = Math.max(0, durationMs - positionMs);
+  const volPct = Math.round(preferences.volume * 100);
   const sleepRemainMin = sleepTimerEndsAt
     ? Math.max(1, Math.ceil((sleepTimerEndsAt - Date.now()) / 60_000))
     : null;
+
+  const switchPanel = (tab: RightPanelTab) => {
+    if (rightTab === tab && mobileShowRight) {
+      setMobileShowRight(false);
+    } else {
+      setRightTab(tab);
+      setMobileShowRight(true);
+    }
+  };
 
   return (
     <div className="now-playing-overlay dark" role="dialog" aria-label="正在播放">
@@ -85,122 +98,17 @@ export const NowPlayingOverlay: React.FC = () => {
       </div>
 
       <div className="np-content">
-        <div className="np-topbar">
-          <GlassButton
-            size="sm"
-            material="clear"
-            icon={<ChevronDown size={16} />}
-            iconPosition="start"
-            className="!text-white"
+        <div className="np-grabber-wrap">
+          <button
+            className="np-grabber"
+            aria-label="收起正在播放"
+            title="收起正在播放"
             onClick={() => setNowPlayingOpen(false)}
-          >
-            收起
-          </GlassButton>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span
-              style={{
-                fontSize: 12,
-                padding: '5px 12px',
-                borderRadius: 999,
-                background: 'rgba(255,255,255,0.14)',
-                backdropFilter: 'blur(14px)',
-              }}
-            >
-              {qualityText}
-              {currentAudio?.resolvedBy ? ` · ${currentAudio.resolvedBy}` : ''}
-            </span>
-
-            {preferences.autoMixEnabled && (
-              <span
-                style={{
-                  fontSize: 12,
-                  padding: '5px 10px',
-                  borderRadius: 999,
-                  background: 'rgba(255,255,255,0.12)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-              >
-                <Sparkles size={13} /> AutoMix
-              </span>
-            )}
-
-            <div style={{ position: 'relative' }}>
-              <GlassButton
-                size="sm"
-                material={sleepRemainMin ? 'tinted' : 'clear'}
-                icon={<Clock size={14} />}
-                iconPosition="start"
-                className={sleepRemainMin ? 'bg-[#fc3c44] !text-white' : '!text-white'}
-                onClick={() => setSleepMenuOpen((v) => !v)}
-              >
-                {sleepRemainMin ? `${sleepRemainMin}m` : '定时'}
-              </GlassButton>
-              {sleepMenuOpen && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    right: 0,
-                    top: 40,
-                    width: 150,
-                    background: 'rgba(18,20,28,0.92)',
-                    backdropFilter: 'blur(20px)',
-                    border: '1px solid rgba(255,255,255,0.15)',
-                    borderRadius: 14,
-                    padding: 6,
-                    zIndex: 20,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4,
-                  }}
-                >
-                  {[15, 30, 45, 60].map((m) => (
-                    <button
-                      key={m}
-                      className="nav-item"
-                      style={{ color: '#fff', height: 34 }}
-                      onClick={() => {
-                        setSleepTimerMinutes(m);
-                        setSleepMenuOpen(false);
-                      }}
-                    >
-                      {m} 分钟后暂停
-                    </button>
-                  ))}
-                  {sleepRemainMin && (
-                    <button
-                      className="nav-item"
-                      style={{ color: '#ff7b82', height: 34 }}
-                      onClick={() => {
-                        setSleepTimerMinutes(null);
-                        setSleepMenuOpen(false);
-                      }}
-                    >
-                      取消定时
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <LiquidSegmentTabs<RightPanelTab>
-            value={rightTab}
-            onChange={setRightTab}
-            onDarkOverlay
-            ariaLabel="右侧内容切换"
-            options={[
-              { value: 'lyrics', label: '歌词', icon: <Music size={14} /> },
-              { value: 'comments', label: '评论', icon: <MessageSquare size={14} /> },
-              { value: 'queue', label: '队列', icon: <ListMusic size={14} /> },
-            ]}
           />
         </div>
 
         <div className="np-grid">
-          <div className="np-left">
+          <div className={`np-left ${mobileShowRight ? 'mobile-hidden' : ''}`}>
             <div className={`np-cover-stage ${isPlaying ? '' : 'paused'}`}>
               <img src={cover} alt={currentSong.title} />
             </div>
@@ -210,8 +118,9 @@ export const NowPlayingOverlay: React.FC = () => {
                 <h2
                   style={{
                     margin: 0,
-                    fontSize: 22,
+                    fontSize: 21,
                     fontWeight: 700,
+                    letterSpacing: '-0.02em',
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
@@ -221,9 +130,9 @@ export const NowPlayingOverlay: React.FC = () => {
                 </h2>
                 <div
                   style={{
-                    marginTop: 4,
+                    marginTop: 3,
                     fontSize: 15,
-                    color: 'rgba(255,255,255,0.72)',
+                    color: 'rgba(255,255,255,0.68)',
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
@@ -232,107 +141,225 @@ export const NowPlayingOverlay: React.FC = () => {
                   {formatArtists(currentSong.artists)}
                 </div>
               </div>
-              <GlassButton
-                size="sm"
-                material="clear"
-                className={`!h-10 !w-10 !p-0 rounded-full ${liked ? '!text-[#ff4d6d]' : '!text-white'}`}
-                onClick={() => toggleLikeSong(currentSong)}
-              >
-                <Heart size={18} fill={liked ? 'currentColor' : 'none'} />
-              </GlassButton>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, position: 'relative' }}>
+                <button
+                  className={`np-panel-icon ${liked ? 'active' : ''}`}
+                  style={liked ? { color: '#fa2d48', background: 'transparent' } : undefined}
+                  aria-label={liked ? '取消喜欢' : '喜欢'}
+                  onClick={() => toggleLikeSong(currentSong)}
+                >
+                  <Heart size={20} fill={liked ? 'currentColor' : 'none'} />
+                </button>
+                <button
+                  className={`np-panel-icon ${sleepRemainMin ? 'active' : ''}`}
+                  aria-label="睡眠定时"
+                  title={sleepRemainMin ? `${sleepRemainMin} 分钟后暂停` : '睡眠定时'}
+                  onClick={() => setSleepMenuOpen((v) => !v)}
+                >
+                  <Clock size={18} />
+                </button>
+                {sleepMenuOpen && (
+                  <LiquidGlassCapsule overlay live className="np-sleep-popover rounded-[16px]">
+                    {[15, 30, 45, 60].map((m) => (
+                      <button
+                        key={m}
+                        className="nav-item"
+                        style={{ color: '#fff', height: 34 }}
+                        onClick={() => {
+                          setSleepTimerMinutes(m);
+                          setSleepMenuOpen(false);
+                        }}
+                      >
+                        {m} 分钟后暂停
+                      </button>
+                    ))}
+                    {sleepRemainMin && (
+                      <button
+                        className="nav-item"
+                        style={{ color: '#ff7b82', height: 34 }}
+                        onClick={() => {
+                          setSleepTimerMinutes(null);
+                          setSleepMenuOpen(false);
+                        }}
+                      >
+                        取消定时
+                      </button>
+                    )}
+                  </LiquidGlassCapsule>
+                )}
+              </div>
             </div>
 
-            {/* 液态玻璃光学放大进度条 */}
+            {/* 极简无粗点细轨进度条 + 居中细描边音质徽章 */}
             <div>
-              <RangeSlider
-                value={Math.min(positionMs, Math.max(durationMs, 1))}
+              <input
+                type="range"
+                className="coda-range"
+                aria-label="播放进度"
                 min={0}
-                max={Math.max(durationMs, 1000)}
+                max={maxDur}
                 step={500}
-                size="sm"
-                label=""
-                showValue={false}
-                color="#ffffff"
-                theme="dark"
-                lensScale={0.82}
-                onChange={(val) => seekToMs(val)}
+                value={safePos}
+                style={{
+                  ['--attr-min' as string]: 0,
+                  ['--attr-max' as string]: maxDur,
+                  ['--control-value' as string]: safePos,
+                }}
+                onChange={(e) => seekToMs(Number(e.target.value))}
               />
               <div
                 className="tabular-nums"
                 style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  marginTop: 4,
-                  fontSize: 12,
-                  color: 'rgba(255,255,255,0.68)',
+                  display: 'grid',
+                  gridTemplateColumns: '1fr auto 1fr',
+                  alignItems: 'center',
+                  marginTop: 2,
+                  fontSize: 11.5,
+                  color: 'rgba(255,255,255,0.62)',
                 }}
               >
                 <span>{formatDuration(positionMs)}</span>
-                <span>-{formatDuration(Math.max(0, durationMs - positionMs))}</span>
+                <span className="np-quality-badge">{qualityText}</span>
+                <span style={{ textAlign: 'right' }}>-{formatDuration(remainMs)}</span>
               </div>
             </div>
 
-            {/* 液态玻璃弹性主播控按钮 */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <button className="btn-icon" style={{ color: '#fff' }} onClick={cyclePlayMode} title="循环模式">
-                {queue.mode === 'shuffle' ? (
-                  <Shuffle size={19} />
-                ) : queue.mode === 'repeat-one' ? (
-                  <Repeat1 size={19} />
+            {/* 1:1 纯白无外框大符号播控 */}
+            <div className="np-transport">
+              <button
+                className={`np-transport-btn ${queue.mode === 'shuffle' ? 'active' : ''}`}
+                onClick={cyclePlayMode}
+                title="随机 / 循环模式"
+              >
+                <Shuffle size={18} />
+              </button>
+              <button className="np-transport-btn" onClick={() => void playPrevious()} title="上一首">
+                <SkipBack size={26} fill="currentColor" />
+              </button>
+              <button className="np-transport-btn play-hero" onClick={togglePlayPause} title={isPlaying ? '暂停' : '播放'}>
+                {isPlaying ? (
+                  <Pause size={36} fill="currentColor" />
                 ) : (
-                  <Repeat size={19} />
+                  <Play size={36} fill="currentColor" style={{ marginLeft: 4 }} />
                 )}
               </button>
-              <GlassButton
-                size="md"
-                material="clear"
-                className="!h-12 !w-12 !p-0 rounded-full !text-white"
-                onClick={() => void playPrevious()}
+              <button className="np-transport-btn" onClick={() => void playNext(true)} title="下一首">
+                <SkipForward size={26} fill="currentColor" />
+              </button>
+              <button
+                className={`np-transport-btn ${queue.mode !== 'sequence' ? 'active' : ''}`}
+                onClick={cyclePlayMode}
+                title="循环模式"
               >
-                <SkipBack size={22} fill="currentColor" />
-              </GlassButton>
-              <GlassButton
-                size="lg"
-                material="clear"
-                className="!h-16 !w-16 !p-0 rounded-full !text-white shadow-xl"
-                onClick={togglePlayPause}
+                {queue.mode === 'repeat-one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
+              </button>
+            </div>
+
+            {/* 极简无粗点双侧喇叭细轨音量条 */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Volume1 size={15} style={{ opacity: 0.65, flexShrink: 0 }} />
+              <input
+                type="range"
+                className="coda-range"
+                aria-label="音量"
+                min={0}
+                max={100}
+                step={1}
+                value={volPct}
+                style={{
+                  ['--attr-min' as string]: 0,
+                  ['--attr-max' as string]: 100,
+                  ['--control-value' as string]: volPct,
+                }}
+                onChange={(e) => updatePreferences({ volume: Number(e.target.value) / 100 })}
+              />
+              <Volume2 size={15} style={{ opacity: 0.65, flexShrink: 0 }} />
+            </div>
+
+            {/* 极简底部设备与评论 / 队列 / 歌词切换 */}
+            <div className="np-bottom-bar">
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 7,
+                  fontSize: 12,
+                  color: 'rgba(255,255,255,0.72)',
+                }}
               >
-                {isPlaying ? (
-                  <Pause size={26} fill="currentColor" />
-                ) : (
-                  <Play size={26} fill="currentColor" style={{ marginLeft: 3 }} />
-                )}
-              </GlassButton>
-              <GlassButton
-                size="md"
-                material="clear"
-                className="!h-12 !w-12 !p-0 rounded-full !text-white"
-                onClick={() => void playNext(true)}
-              >
-                <SkipForward size={22} fill="currentColor" />
-              </GlassButton>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: 108 }}>
-                <Volume2 size={15} style={{ opacity: 0.78, flexShrink: 0 }} />
-                <div style={{ flex: 1 }}>
-                  <RangeSlider
-                    value={Math.round(preferences.volume * 100)}
-                    min={0}
-                    max={100}
-                    step={1}
-                    size="sm"
-                    label=""
-                    showValue={false}
-                    color="#ffffff"
-                    theme="dark"
-                    lensScale={0.72}
-                    onChange={(v) => updatePreferences({ volume: v / 100 })}
-                  />
-                </div>
+                <Laptop size={14} />
+                <span>
+                  {preferences.autoMixEnabled ? 'AutoMix 已启用' : 'Web 原生音频'}
+                  {sleepRemainMin ? ` · ${sleepRemainMin}m` : ''}
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  className={`np-panel-icon ${rightTab === 'comments' ? 'active' : ''}`}
+                  title="听友评论"
+                  onClick={() => switchPanel('comments')}
+                >
+                  <MessageSquare size={17} />
+                </button>
+                <button
+                  className={`np-panel-icon ${rightTab === 'queue' ? 'active' : ''}`}
+                  title="播放队列"
+                  onClick={() => switchPanel('queue')}
+                >
+                  <ListMusic size={17} />
+                </button>
+                <button
+                  className={`np-panel-icon ${rightTab === 'lyrics' ? 'active' : ''}`}
+                  title="沉浸歌词"
+                  onClick={() => switchPanel('lyrics')}
+                >
+                  <MessageSquareQuote size={17} />
+                </button>
               </div>
             </div>
           </div>
 
-          <div className="np-right">
+          <div className={`np-right ${!mobileShowRight ? 'mobile-hidden' : ''}`}>
+            {mobileShowRight && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 12,
+                  marginBottom: 10,
+                  cursor: 'pointer',
+                }}
+                onClick={() => setMobileShowRight(false)}
+              >
+                <img
+                  src={cover}
+                  alt={currentSong.title}
+                  style={{ width: 46, height: 46, borderRadius: 10, objectFit: 'cover' }}
+                />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    style={{
+                      fontSize: 15,
+                      fontWeight: 700,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {currentSong.title}
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.68)' }}>
+                    {formatArtists(currentSong.artists)}
+                  </div>
+                </div>
+                <button className="np-panel-icon active" aria-label="返回封面视图">
+                  <MessageSquareQuote size={16} />
+                </button>
+              </div>
+            )}
+
             {rightTab === 'lyrics' && <LyricsPanel visible={nowPlayingOpen} />}
             {rightTab === 'comments' && <CommentsPanel visible={nowPlayingOpen} />}
             {rightTab === 'queue' && <QueuePanel />}

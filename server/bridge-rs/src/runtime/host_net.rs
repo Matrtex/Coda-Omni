@@ -1,0 +1,395 @@
+// QuickJS 异步网络宿主回调：实现 Coda (coda.net.fetch)、QPlayer (http.request) 与洛雪 (lx.request) 非阻塞 HTTP。
+
+use crate::domain::models::{ParsedManifest, PluginLogEntry};
+use crate::runtime::cookie_jar::{is_host_allowed, PluginCookie, PluginCookieJar};
+use crate::runtime::crypto_host::decode_b64_flexible;
+use crate::runtime::host_ops::SandboxState;
+use base64::{engine::general_purpose::STANDARD as B64_STD, Engine};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use url::Url;
+
+fn load_json_map(path: &Path) -> Map<String, Value> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn load_string_map(path: &Path) -> HashMap<String, String> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn load_cookies(path: &Path) -> Vec<PluginCookie> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// 根据已解析插件清单构造独立隔离的沙盒持久化状态。
+pub fn build_plugin_sandbox_state(
+    parsed: &ParsedManifest,
+    dir: &Path,
+    storage_dir: &Path,
+    secrets_dir: &Path,
+    cookies_dir: &Path,
+    logs: Arc<Mutex<Vec<PluginLogEntry>>>,
+    http_client: reqwest::Client,
+) -> Arc<SandboxState> {
+    let storage_file = storage_dir.join(format!("{}.json", parsed.id));
+    let secrets_file = secrets_dir.join(format!("{}.json", parsed.id));
+    let cookies_file = cookies_dir.join(format!("{}.json", parsed.id));
+
+    let mut storage_map = load_json_map(&storage_file);
+    let device_id = storage_map
+        .get("__coda_device_id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| {
+            let id = uuid::Uuid::new_v4().to_string();
+            storage_map.insert("__coda_device_id".to_string(), Value::String(id.clone()));
+            if let Ok(s) = serde_json::to_string(&storage_map) {
+                let _ = fs::write(&storage_file, s);
+            }
+            id
+        });
+
+    let mut locales = HashMap::new();
+    if let Some(loc_rel) = &parsed.locales {
+        let loc_dir = dir.join(loc_rel);
+        for cand in ["zh-Hans.json", "zh.json", "en.json"] {
+            let p = loc_dir.join(cand);
+            if p.exists() {
+                if let Ok(text) = fs::read_to_string(&p) {
+                    if let Ok(map) = serde_json::from_str::<HashMap<String, String>>(&text) {
+                        locales = map;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    Arc::new(SandboxState {
+        plugin_id: parsed.id.clone(),
+        format: parsed.format,
+        name: parsed.name.clone(),
+        version: parsed.version.clone(),
+        description: String::new(),
+        author: String::new(),
+        main_entry: parsed.main_entry.clone(),
+        raw_script: String::new(),
+        directory: dir.to_path_buf(),
+        permissions: parsed.permissions.iter().cloned().collect(),
+        hosts: parsed.hosts.clone(),
+        allowed_secrets: parsed
+            .secrets
+            .as_ref()
+            .map(|list| list.iter().cloned().collect::<HashSet<_>>()),
+        locales,
+        storage_file,
+        secrets_file: secrets_file.clone(),
+        cookies_file: cookies_file.clone(),
+        storage: Mutex::new(storage_map),
+        secrets: Mutex::new(load_string_map(&secrets_file)),
+        cookie_jar: Mutex::new(PluginCookieJar::new(load_cookies(&cookies_file))),
+        registered_sources: Mutex::new(Vec::new()),
+        lx_platforms: Mutex::new(Vec::new()),
+        logs,
+        http_client,
+        device_id,
+    })
+}
+
+fn ok_json(v: Value) -> String {
+    json!({ "ok": v }).to_string()
+}
+
+fn err_json(code: &str, msg: impl Into<String>) -> String {
+    json!({ "__err": true, "code": code, "message": msg.into() }).to_string()
+}
+
+/// 异步宿主 RPC 调度：非阻塞网络请求（coda_fetch / qplug_http / lx_http）与定时休眠。
+pub async fn handle_async_op(state: Arc<SandboxState>, op: String, args_json: String) -> String {
+    let args: Value = serde_json::from_str(&args_json).unwrap_or(Value::Null);
+    match dispatch_async(state, &op, args).await {
+        Ok(val) => ok_json(val),
+        Err((code, msg)) => err_json(code, msg),
+    }
+}
+
+async fn dispatch_async(
+    state: Arc<SandboxState>,
+    op: &str,
+    args: Value,
+) -> Result<Value, (&'static str, String)> {
+    match op {
+        "sleep" => {
+            let ms = args.get("ms").and_then(|v| v.as_u64()).unwrap_or(0).min(30_000);
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            Ok(Value::Null)
+        }
+        "coda_fetch" => run_coda_fetch(state, args).await,
+        "qplug_http" => run_qplug_http(state, args).await,
+        "lx_http" => run_lx_http(state, args).await,
+        other => Err(("unsupported", format!("未知宿主异步调用: {other}"))),
+    }
+}
+
+async fn run_coda_fetch(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
+    if !state.permissions.contains("net") {
+        return Err(("permission-denied", "插件未声明 net 权限".to_string()));
+    }
+    let raw_url = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
+    let mut parsed = Url::parse(raw_url).map_err(|e| ("invalid-url", e.to_string()))?;
+    if let Some(q) = args.get("query").and_then(|v| v.as_object()) {
+        let mut pairs = parsed.query_pairs_mut();
+        for (k, v) in q {
+            let s = v.as_str().map(|x| x.to_string()).unwrap_or_else(|| v.to_string());
+            pairs.append_pair(k, &s);
+        }
+    }
+    let final_url = parsed.to_string();
+    if !is_host_allowed(&final_url, &state.hosts, false) {
+        return Err((
+            "host-denied",
+            format!("目标主机不在 plugin.json 白名单中: {}", parsed.host_str().unwrap_or("")),
+        ));
+    }
+
+    let method = reqwest::Method::from_bytes(
+        args.get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or("GET")
+            .to_ascii_uppercase()
+            .as_bytes(),
+    )
+    .unwrap_or(reqwest::Method::GET);
+    let mut headers = HeaderMap::new();
+    if let Some(hmap) = args.get("headers").and_then(|v| v.as_object()) {
+        for (k, v) in hmap {
+            if let (Ok(hn), Some(vs)) = (HeaderName::from_bytes(k.as_bytes()), v.as_str()) {
+                if let Ok(hv) = HeaderValue::from_str(vs) {
+                    headers.insert(hn, hv);
+                }
+            }
+        }
+    }
+    if let Some(ua) = args.get("userAgent").and_then(|v| v.as_str()) {
+        if let Ok(hv) = HeaderValue::from_str(ua) {
+            headers.insert(reqwest::header::USER_AGENT, hv);
+        }
+    }
+    let use_cookies = args.get("cookies").and_then(|v| v.as_bool()).unwrap_or(true);
+    if use_cookies && !headers.contains_key(reqwest::header::COOKIE) {
+        if let Ok(mut jar) = state.cookie_jar.lock() {
+            let ch = jar.header_for_url(&final_url);
+            if !ch.is_empty() {
+                if let Ok(hv) = HeaderValue::from_str(&ch) {
+                    headers.insert(reqwest::header::COOKIE, hv);
+                }
+            }
+        }
+    }
+
+    let timeout_ms = args
+        .get("timeout")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(20_000)
+        .clamp(1000, 60_000);
+    let mut req = state
+        .http_client
+        .request(method, &final_url)
+        .headers(headers)
+        .timeout(Duration::from_millis(timeout_ms));
+
+    if let Some(j) = args.get("json") {
+        req = req.json(j);
+    } else if let Some(f) = args.get("form") {
+        if let Some(s) = f.as_str() {
+            req = req
+                .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(s.to_string());
+        } else if let Some(obj) = f.as_object() {
+            let pairs: Vec<(String, String)> = obj
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())))
+                .collect();
+            req = req.form(&pairs);
+        }
+    } else if let Some(b64) = args.get("bodyBase64").and_then(|v| v.as_str()) {
+        let bytes = decode_b64_flexible(b64).map_err(|e| ("codec", e))?;
+        req = req.body(bytes);
+    }
+
+    let res = req.send().await.map_err(|e| ("network", format!("网络请求失败: {e}")))?;
+    let status = res.status().as_u16();
+    let status_text = res.status().canonical_reason().unwrap_or("").to_string();
+    let res_url = res.url().to_string();
+    let redirected = res_url != final_url;
+
+    let mut out_headers = Map::new();
+    let mut set_cookies = Vec::new();
+    for (k, v) in res.headers() {
+        if let Ok(vs) = v.to_str() {
+            if k.as_str().eq_ignore_ascii_case("set-cookie") {
+                set_cookies.push(vs.to_string());
+            }
+            out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
+        }
+    }
+    if use_cookies && !set_cookies.is_empty() {
+        if let Ok(mut jar) = state.cookie_jar.lock() {
+            jar.ingest_set_cookie_headers(&res_url, &set_cookies);
+            let _ = state.persist_cookies(&mut jar);
+        }
+    }
+
+    let bytes = res.bytes().await.map_err(|e| ("network", e.to_string()))?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(json!({
+        "status": status,
+        "statusText": status_text,
+        "url": res_url,
+        "redirected": redirected,
+        "headers": out_headers,
+        "text": text,
+        "bodyBase64": B64_STD.encode(&bytes),
+    }))
+}
+
+async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
+    if !state.permissions.contains("network") {
+        return Err(("permission-denied", "QPlayer 插件未声明 network 权限".to_string()));
+    }
+    let raw_url = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
+    if !is_host_allowed(raw_url, &state.hosts, true) {
+        return Err(("host-denied", format!("目标地址不在 networkDomains 白名单中: {raw_url}")));
+    }
+    let method = reqwest::Method::from_bytes(
+        args.get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or("GET")
+            .to_ascii_uppercase()
+            .as_bytes(),
+    )
+    .unwrap_or(reqwest::Method::GET);
+    let mut headers = HeaderMap::new();
+    if let Some(hmap) = args.get("headers").and_then(|v| v.as_object()) {
+        for (k, v) in hmap {
+            let kl = k.to_ascii_lowercase();
+            if kl == "host" || kl == "content-length" || kl == "connection" {
+                continue;
+            }
+            if let (Ok(hn), Some(vs)) = (HeaderName::from_bytes(k.as_bytes()), v.as_str()) {
+                if let Ok(hv) = HeaderValue::from_str(vs) {
+                    headers.insert(hn, hv);
+                }
+            }
+        }
+    }
+    let timeout_ms = args
+        .get("timeoutMs")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(10_000)
+        .clamp(1000, 30_000);
+    let mut req = state
+        .http_client
+        .request(method, raw_url)
+        .headers(headers)
+        .timeout(Duration::from_millis(timeout_ms));
+    if let Some(b) = args.get("body").and_then(|v| v.as_str()) {
+        req = req.body(b.to_string());
+    } else if let Some(b64) = args.get("bodyBase64").and_then(|v| v.as_str()) {
+        let bytes = decode_b64_flexible(b64).map_err(|e| ("codec", e))?;
+        req = req.body(bytes);
+    }
+
+    let res = req.send().await.map_err(|e| ("network", format!("QPlayer HTTP 请求失败: {e}")))?;
+    let status = res.status().as_u16();
+    let final_url = res.url().to_string();
+    let mut out_headers = Map::new();
+    let mut set_cookies = Vec::new();
+    for (k, v) in res.headers() {
+        if let Ok(vs) = v.to_str() {
+            if k.as_str().eq_ignore_ascii_case("set-cookie") {
+                set_cookies.push(Value::String(vs.to_string()));
+            } else {
+                out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
+            }
+        }
+    }
+    let bytes = res.bytes().await.map_err(|e| ("network", e.to_string()))?;
+    let include_b64 = args.get("includeBase64").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut payload = json!({
+        "status": status,
+        "finalUrl": final_url,
+        "body": String::from_utf8_lossy(&bytes).into_owned(),
+        "headers": out_headers,
+        "setCookies": set_cookies,
+    });
+    if include_b64 {
+        payload["bodyBase64"] = Value::String(B64_STD.encode(&bytes));
+    }
+    Ok(payload)
+}
+
+async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
+    let raw_url = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
+    let method = reqwest::Method::from_bytes(
+        args.get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or("GET")
+            .to_ascii_uppercase()
+            .as_bytes(),
+    )
+    .unwrap_or(reqwest::Method::GET);
+    let mut headers = HeaderMap::new();
+    if let Some(hmap) = args.get("headers").and_then(|v| v.as_object()) {
+        for (k, v) in hmap {
+            if let (Ok(hn), Some(vs)) = (HeaderName::from_bytes(k.as_bytes()), v.as_str()) {
+                if let Ok(hv) = HeaderValue::from_str(vs) {
+                    headers.insert(hn, hv);
+                }
+            }
+        }
+    }
+    let timeout_ms = args
+        .get("timeout")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(15_000)
+        .clamp(1000, 30_000);
+    let mut req = state
+        .http_client
+        .request(method, raw_url)
+        .headers(headers)
+        .timeout(Duration::from_millis(timeout_ms));
+    if let Some(b) = args.get("body") {
+        if let Some(s) = b.as_str() {
+            req = req.body(s.to_string());
+        } else if !b.is_null() {
+            req = req.json(b);
+        }
+    }
+    let res = req.send().await.map_err(|e| ("network", format!("LX 请求失败: {e}")))?;
+    let status = res.status().as_u16();
+    let mut out_headers = Map::new();
+    for (k, v) in res.headers() {
+        if let Ok(vs) = v.to_str() {
+            out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
+        }
+    }
+    let text = res.text().await.unwrap_or_default();
+    let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+    Ok(json!({ "statusCode": status, "headers": out_headers, "body": parsed }))
+}

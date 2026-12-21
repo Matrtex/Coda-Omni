@@ -15,6 +15,11 @@ on:
         required: false
         type: boolean
         default: false
+      bootstrap_repo:
+        description: "可选：发布期注入的 C 端默认云端平台目录 URL（留空则发布开源纯净版）"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -32,6 +37,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
+      bootstrap_repo: ${{ steps.meta.outputs.bootstrap_repo }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -44,8 +50,10 @@ jobs:
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             raw_ver="${{ inputs.version }}"
             pre="${{ inputs.prerelease }}"
+            boot="${{ inputs.bootstrap_repo }}"
           else
             raw_ver="${GITHUB_REF_NAME}"
+            boot=""
             if [[ "$raw_ver" == *-* ]]; then pre="true"; else pre="false"; fi
           fi
           version="${raw_ver#v}"
@@ -57,7 +65,7 @@ jobs:
           tag="v$version"
           python3 tools/check_repo.py --expected-version "$version"
           python3 tools/extract_release_notes.py "$version" release-notes-generated.md
-          printf 'version=%s\ntag=%s\nprerelease=%s\n' "$version" "$tag" "$pre" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\ntag=%s\nprerelease=%s\nbootstrap_repo=%s\n' "$version" "$tag" "$pre" "$boot" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -65,8 +73,8 @@ jobs:
           path: release-notes-generated.md
           if-no-files-found: error
 
-  web-bridge-miniapps:
-    name: 打包 Web、Bridge、Linux 与小程序/轻应用产物
+  web-linux-miniapps:
+    name: 打包 Web、Linux 与小程序单一成品包
     needs: prepare
     runs-on: ubuntu-latest
     steps:
@@ -79,46 +87,48 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - name: 安装依赖、全量检查与打包
+      - name: 全量检查并生成每端唯一 C 端包
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           npm ci
           npm run check
+          python3 tools/build_miniapp_targets.py --check
           mkdir -p out-pkg
-          (cd clients/web/dist && zip -qry "../../../out-pkg/Coda-Omni-${VERSION}-web-dist.zip" .)
-          tar -czf "out-pkg/Coda-Omni-${VERSION}-bridge-runtime.tar.gz" package.json core/package.json core/dist server/bridge/package.json server/bridge/dist
-          tar -czf "out-pkg/Coda-Omni-${VERSION}-linux-gtk4-portable.tar.gz" -C clients/linux src assets pyproject.toml README.md
-          zip -qry "out-pkg/Coda-Omni-${VERSION}-miniapps-native.zip" miniapps/
+          (cd clients/web/dist && zip -qry "../../../out-pkg/Coda-Omni-${VERSION}-Web.zip" .)
+          tar -czf "out-pkg/Coda-Omni-${VERSION}-Linux-x64.tar.gz" -C clients/linux src assets pyproject.toml README.md
+          zip -qry "out-pkg/Coda-Omni-${VERSION}-Miniapps.zip" miniapps/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: web-bridge-linux-miniapps
+          name: web-linux-miniapps
           path: out-pkg/*
           if-no-files-found: error
 
   windows-release:
-    name: 打包 Windows 原生端 (.NET 10 WPF 便携版)
+    name: 打包 Windows 单文件开箱版（内嵌 Rust 引擎）
     needs: prepare
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
 
-      - name: 运行测试并发布 Windows 单文件与便携包
+      - name: 编译内嵌 Rust 引擎并打包单一 Windows EXE
         shell: pwsh
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          CODA_BOOTSTRAP_REPO_URL: ${{ needs.prepare.outputs.bootstrap_repo }}
         run: |
-          dotnet test clients/windows/CodaOmni.Windows.sln -c Release
+          cargo test --manifest-path server/bridge-rs/Cargo.toml
+          cargo build --release --manifest-path server/bridge-rs/Cargo.toml
+          dotnet run --project clients/windows/CodaOmni.Windows.Tests/CodaOmni.Windows.Tests.csproj -c Release
           dotnet publish clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o out-win-sc
-          dotnet publish clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj -c Release -r win-x64 --self-contained false -o out-win-fdd
           New-Item -ItemType Directory -Force out-pkg | Out-Null
-          Copy-Item out-win-sc/CodaOmni.exe "out-pkg/Coda-Omni-${env:VERSION}-windows-x86_64-portable.exe"
-          Compress-Archive -Path out-win-fdd/* -DestinationPath "out-pkg/Coda-Omni-${env:VERSION}-windows-x86_64-framework.zip"
+          Copy-Item out-win-sc/CodaOmni.exe "out-pkg/Coda-Omni-${env:VERSION}-Windows-x64.exe"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -127,7 +137,7 @@ jobs:
           if-no-files-found: error
 
   android-release:
-    name: 打包 Android & Wear OS 安装包 (APK)
+    name: 打包 Android & Wear OS 可直接安装 APK
     needs: prepare
     runs-on: ubuntu-latest
     steps:
@@ -140,19 +150,17 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: 单测并构建 Android / Wear OS APK
+      - name: 单测并构建已签名可直接安装的单一 APK
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           cd clients/android
-          gradle :shared:testDebugUnitTest :app:assembleRelease :wear:assembleRelease :app:assembleDebug :wear:assembleDebug
+          gradle :shared:testDebugUnitTest :app:assembleRelease :wear:assembleRelease
           cd ../..
           mkdir -p out-pkg
-          cp "$(find clients/android/app/build/outputs/apk/release -name '*.apk' | head -n 1)" "out-pkg/Coda-Omni-${VERSION}-android-universal-unsigned.apk"
-          cp "$(find clients/android/app/build/outputs/apk/debug -name '*.apk' | head -n 1)" "out-pkg/Coda-Omni-${VERSION}-android-universal-debug.apk"
-          cp "$(find clients/android/wear/build/outputs/apk/release -name '*.apk' | head -n 1)" "out-pkg/Coda-Omni-${VERSION}-wearos-universal-unsigned.apk"
-          cp "$(find clients/android/wear/build/outputs/apk/debug -name '*.apk' | head -n 1)" "out-pkg/Coda-Omni-${VERSION}-wearos-universal-debug.apk"
+          cp "$(find clients/android/app/build/outputs/apk/release -name '*.apk' | head -n 1)" "out-pkg/Coda-Omni-${VERSION}-Android.apk"
+          cp "$(find clients/android/wear/build/outputs/apk/release -name '*.apk' | head -n 1)" "out-pkg/Coda-Omni-${VERSION}-WearOS.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -161,12 +169,12 @@ jobs:
           if-no-files-found: error
 
   apple-release:
-    name: 打包 Apple 全端制品 (macOS DMG & iOS/iPad/iPod touch IPA)
+    name: 打包 Apple 全端制品 (macOS DMG & iOS/iPadOS IPA)
     needs: prepare
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
-      - name: 安装 XcodeGen 与全端编译打包
+      - name: 安装 XcodeGen 并编译打包 macOS 与 iOS 单一成品
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -177,22 +185,20 @@ jobs:
           xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniTests -destination "platform=macOS" -configuration Release CODE_SIGNING_ALLOWED=NO test
 
           mkdir -p ../out-pkg
-          # 1. macOS 原生 DMG
           xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniMac -configuration Release -derivedDataPath build/MacDD CODE_SIGNING_ALLOWED=NO build
           MAC_APP=$(find build/MacDD/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
           codesign --force --sign - --deep "$MAC_APP" || true
           mkdir -p dmg_stage
           cp -R "$MAC_APP" dmg_stage/Coda-Omni.app
           ln -s /Applications dmg_stage/Applications
-          hdiutil create -volname "Coda-Omni ${VERSION}" -srcfolder dmg_stage -ov -format UDZO "../out-pkg/Coda-Omni-${VERSION}-macos-arm64.dmg"
+          hdiutil create -volname "Coda-Omni ${VERSION}" -srcfolder dmg_stage -ov -format UDZO "../out-pkg/Coda-Omni-${VERSION}-macOS-arm64.dmg"
 
-          # 2. iOS / iPadOS / iPod touch (iOS 15.0+) ad-hoc IPA
           xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniIOS -sdk iphoneos -destination "generic/platform=iOS" -configuration Release -derivedDataPath build/iOSDD CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY="" build
           IOS_APP=$(find build/iOSDD/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
           codesign --force --sign - --deep "$IOS_APP" || true
           mkdir -p Payload
           cp -R "$IOS_APP" Payload/
-          zip -qry "../out-pkg/Coda-Omni-${VERSION}-ios-ipod-ipad-ios15-arm64-adhoc.ipa" Payload
+          zip -qry "../out-pkg/Coda-Omni-${VERSION}-iOS.ipa" Payload
           rm -rf Payload dmg_stage
 
       - uses: actions/upload-artifact@v4
@@ -203,7 +209,7 @@ jobs:
 
   publish:
     name: 发布 GitHub Release (${{ needs.prepare.outputs.tag }})
-    needs: [prepare, web-bridge-miniapps, windows-release, android-release, apple-release]
+    needs: [prepare, web-linux-miniapps, windows-release, android-release, apple-release]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -211,7 +217,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
     steps:
-      - name: 汇总多端产物并计算 SHA-256 校验和
+      - name: 汇总每平台单一成品并生成 SHA-256 校验和
         run: |
           set -euo pipefail
           mkdir -p artifacts release-files

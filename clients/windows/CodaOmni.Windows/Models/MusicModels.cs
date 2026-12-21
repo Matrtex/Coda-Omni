@@ -47,6 +47,9 @@ public sealed class SongItem
 
     [JsonIgnore]
     public string DurationLabel => FormatHelpers.FormatDuration(DurationMs);
+
+    [JsonIgnore]
+    public string EyebrowLabel { get; set; } = "每日精选";
 }
 
 public sealed class ListeningRecordItem

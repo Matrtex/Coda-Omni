@@ -1,23 +1,129 @@
 # Coda-Omni 全平台原生架构规范
 
-## 1. 核心架构理念（第一性原理）
-1. **全端原生体验，拒绝 Web 套壳**：桌面端（Windows / Linux）、移动端（Android）、手表端（Wear OS / watchOS）及小程序/快应用分别基于平台原生 UI 与音频管线开发，确保低内存占用、原生材质质感与系统级媒体控制集成。
-2. **共享行为基线（`core/`）**：将领域模型、统一音质命名与码率计算、`.codaplugin` 清单校验、LRC/YRC/TTML 歌词解析、队列洗牌算法、封面主色量化及听歌报告聚合沉淀在 `core/`，作为 Web 端直接运行库以及其他原生端对拍测试的黄金标准。
-3. **纯净宿主插件化**：任何平台本体均不硬编码第三方商业音乐服务接口，统一通过独立沙盒运行时加载用户自行导入的 `.codaplugin`（格式 1）与洛雪 `globalThis.lx` 脚本。
+## 1. 核心架构理念
+1. **每端独立成家，边界干净利落**：7 个顶层目录严格分工（`core/`、`server/`、`apple/`、`clients/`、`miniapps/`、`tools/`、`docs/`），客户端之间零跨目录源码耦合，所有端仅通过标准 Bridge HTTP 协议与本地原生能力交互。
+2. **全端纯原生，零 WebView 套壳**：桌面端（Windows WPF / Linux GTK4）、移动端（Android Compose / Apple SwiftUI）、手表端（Wear OS / watchOS）及小程序/元服务全部采用各自平台官方原生 UI 框架与原生音频管线。
+3. **单一行为基线（`core/`）**：将领域模型、音质命名、`.codaplugin` 清单校验、LRC/YRC/TTML 逐字歌词解析、队列洗牌、封面主色量化与听歌报告算法沉淀在 `@coda-omni/core`，作为全端对拍基准。
+4. **纯净宿主原则**：任何平台版本均不内置、不预置、不分发第三方商业音乐平台插件；宿主仅提供沙盒插件运行时（`.codaplugin` / `.qplug` / 洛雪 `globalThis.lx`）与本地离线播放。
 
-## 2. 各平台原生技术选型
+---
 
-| 平台 | 目录 | UI 框架 | 音频与系统集成 | 插件承载方式 |
+## 2. 顶层目录与模块地图（10 秒定位指南）
+
+```text
+Coda-Omni/
+├── core/                           # 跨端共享无平台依赖基准引擎 (@coda-omni/core)
+│   └── src/{models,plugin,lyrics,player,color,analytics,design}/
+│
+├── server/                         # 桥接引擎双实现（同一 HTTP 契约，零业务漂移）
+│   ├── bridge-rs/                  # Rust + QuickJS 单文件轻量引擎（供 Windows 内嵌与独立部署）
+│   │   └── src/
+│   │       ├── lib.rs, main.rs
+│   │       ├── domain/             # models.rs · auth_store.rs
+│   │       ├── runtime/            # js_runtime · plugin_manager · lx_manager · host_ops · host_net · crypto_host · cookie_jar · zip_util · shims/
+│   │       └── http/               # mod.rs（纯路由装配）· plugins · sources · auth · bootstrap · media · proxy · sync
+│   └── bridge/                     # Node.js + node:vm 桥接服务 (@coda-omni/bridge)
+│       └── src/
+│           ├── cli.ts, server.ts   # HTTP 服务入口装配
+│           ├── http/requestUtils.ts
+│           ├── routes/             # pluginRoutes · mediaRoutes · authRoutes · bootstrapRoutes · proxySyncRoutes
+│           ├── runtime/            # pluginHost · hostApi · sandboxBuilder
+│           ├── lx/lxRuntime.ts
+│           └── installer/zip.ts
+│
+├── clients/                        # 非 Apple 全平台纯原生客户端
+│   ├── web/                        # React 19 + 原生 CSS Design System + PWA
+│   │   └── src/
+│   │       ├── services/           # audioEngine.ts（双轨 Crossfade）· artworkColor · localAudio · bridge/{http,bootstrap,plugins,media,auth,index}.ts
+│   │       ├── state/              # NavigationContext · PlaybackProgressContext（60fps 隔离）· PlaybackContext · AppContext · useBridgeState · useLibraryStore
+│   │       ├── components/         # common/ · layout/ · player/ · plugins/{CloudCatalogSection,PlatformAccountsSection,PlatformAuthModal,AdvancedExtensionsPanel}
+│   │       ├── pages/              # Home · Explore · Search · CoverFlow · Library · Detail · Report · Plugins · Settings
+│   │       ├── styles/             # tokens · layout · controls · cards · surfaces · home · liquid-glass · floating-bar · player · coverflow
+│   │       └── vendor/liquid-glass/# 仅保留实际引用的 WebGL2 光学引擎与主题波浪切换原语
+│   │
+│   ├── windows/                    # .NET 10 WPF 原生桌面端 + DWM Mica
+│   │   ├── CodaOmni.Windows/
+│   │   │   ├── Models/             # MusicModels · LyricModels · AuthModels
+│   │   │   ├── Services/
+│   │   │   │   ├── Bridge/         # BridgeHttpTransport · BridgeClient · BridgeMediaClient · BridgePluginClient · BridgeAuthClient · BridgeProcessHost
+│   │   │   │   ├── Audio/          # NativeAudioEngine
+│   │   │   │   ├── Library/        # LocalLibraryService · ShowcaseDemoService
+│   │   │   │   └── Platform/       # ArtworkBrushHelper · DwmGlassHelper
+│   │   │   ├── Styles/             # CodaTheme · CodaThemeLight · CodaTemplates
+│   │   │   ├── ViewModels/         # MainViewModel（按核心/Playback/Library/Auth 四域拆分为 partial）
+│   │   │   └── Views/
+│   │   │       ├── MainWindow.xaml(.cs)
+│   │   │       ├── Shell/          # SidebarView · FloatingPlayerBarView
+│   │   │       ├── Pages/          # HomePageView · SearchPageView · LibraryPageView · NowPlayingPageView · ReportPageView · PlatformsPageView
+│   │   │       └── Dialogs/        # PlatformAuthDialog · DesktopLyricsWindow
+│   │   └── CodaOmni.Windows.Tests/ # 18 项回归与本地 HttpListener 端到端测试
+│   │
+│   ├── android/                    # Kotlin + Jetpack Compose + Media3 原生端
+│   │   ├── shared/                 # 手机与 Wear OS 共享模型、歌词解析、队列与 Bridge 客户端
+│   │   ├── app/src/main/kotlin/dev/codaomni/android/
+│   │   │   ├── MainActivity.kt     # 精简主壳
+│   │   │   ├── playback/           # CodaPlaybackService · OemMediaCompat（全 8 厂商灵动岛/播控适配）· PlaybackCoordinator
+│   │   │   └── ui/
+│   │   │       ├── components/     # LiquidGlass · FloatingMiniPlayer · LibraryComponents · ArtworkLoader · PlatformAuthDialog
+│   │   │       ├── nowplaying/     # NowPlayingScreen · NowPlayingSubPanels
+│   │   │       └── screens/        # HomeScreen · SearchScreen · LibraryScreen · PlatformsScreen
+│   │   └── wear/                   # Wear OS 手表独立原生端
+│   │
+│   └── linux/                      # Python + GTK4 + Libadwaita + GStreamer + MPRIS 原生端
+│       ├── src/coda_omni_linux/
+│       │   ├── app.py              # GTK4 应用外壳与播放协调
+│       │   ├── core/               # models.py · bridge_client.py
+│       │   ├── media/              # audio_engine.py · mpris_service.py
+│       │   └── ui/                 # theme.py · lyrics_window.py · platform_auth_dialog.py · pages/{home,search,lyrics,report,platforms}_page.py
+│       └── tests/test_linux_core.py
+│
+├── apple/                          # Apple 全端纯原生 SwiftUI 工程（iOS 15+ / iPadOS / iPod touch / macOS / watchOS）
+│   ├── project.yml                 # XcodeGen 统一工程描述（自动覆盖全部分层子目录）
+│   ├── Shared/
+│   │   ├── Audio/                  # NativeAudioPlayer · SystemMediaSession（AVAudioSession / NowPlaying / RemoteCommand）
+│   │   ├── Library/                # LocalLibraryStore
+│   │   ├── Models/                 # MusicModels · LyricParser
+│   │   ├── Network/                # BridgeClient · BridgeAuthModels
+│   │   ├── Color/                  # ArtworkColorExtractor
+│   │   ├── Plugins/                # PluginSandboxRuntime
+│   │   └── Demo/                   # ShowcaseSeed
+│   ├── CodaOmniApp/
+│   │   ├── App/                    # CodaOmniApp · DeviceProfile
+│   │   └── Views/
+│   │       ├── Shell/              # MainRootView · SidebarView · FloatingMiniBarView · LiquidGlassLensTabBar
+│   │       ├── Pages/              # HomeView · SearchView · LibraryView · CoverFlowView
+│   │       ├── NowPlaying/         # NowPlayingSheetView · LyricsStageView
+│   │       ├── Platforms/          # PlatformsView · PlatformAuthSheetView
+│   │       └── Components/         # AppleMusicEditorialShelf · TrackListView · VisualComponents
+│   ├── CodaOmniWatch/              # watchOS 原生伴侣端
+│   └── Tests/                      # Swift XCTest 单元测试
+│
+├── miniapps/                       # 全平台原生小程序与轻应用（零 <web-view> 套壳）
+│   ├── wechat/                     # 微信小程序原生主源码（utils/{platform,http,auth,api,lyrics,player}.js）
+│   ├── alipay/                     # 由 tools/build_miniapp_targets.py 自动派生
+│   ├── douyin/                     # 由 tools/build_miniapp_targets.py 自动派生
+│   ├── quickapp/                   # 安卓快应用原生 .ux
+│   └── harmonyos-atomic/           # 鸿蒙元服务 ArkTS 原生（pages/Index.ets + components/{TrackRowItem,HomeTabView,SearchTabView,PlayerTabView,LibraryTabView}.ets）
+│
+├── tools/                          # 仓库静态门禁、开发联调、小程序派生与发行打包脚本
+└── docs/                           # 架构、设计系统、插件契约、构建与使用手册
+```
+
+---
+
+## 3. 各平台核心技术栈与隔离边界
+
+| 平台 | 目录 | UI 框架 | 音频与系统媒体集成 | 与 Bridge 交互边界 |
 | --- | --- | --- | --- | --- |
-| **Web / PWA** | `clients/web/` | React 19 + 原生 CSS Design System | 双轨 HTMLAudio / Web Audio API + Media Session API | 本地/自托管 `server/bridge`（`node:vm` 沙盒） |
-| **Windows** | `clients/windows/` | WinUI 3 / WPF (.NET 10) + Mica/Acrylic | WASAPI + SMTC 系统媒体控制 + 桌面悬浮歌词 | 嵌入式 JS 引擎（Jint / ClearScript V8）本机沙盒 |
-| **Linux** | `clients/linux/` | GTK4 + Libadwaita | PipeWire / GStreamer + MPRIS D-Bus + 桌面歌词 | 嵌入式 QuickJS / JavaScriptCoreGTK 本机沙盒 |
-| **Android** | `clients/android/` | Kotlin + Jetpack Compose | Media3 / ExoPlayer + MediaSessionService + 车载媒体 | 嵌入式 QuickJS（JNI）本机沙盒 |
-| **Wear OS** | `clients/android/wear/` | Kotlin + Compose for Wear OS | 原生 Media3 / DataLayer 手机联动播控 | 手机端/Bridge 联动或本地离线播放 |
-| **iOS / iPadOS / iPod touch / macOS** | `apple/` | 原生 SwiftUI（最低 iOS 15.0，专项适配 iPod touch 7 代 4 英寸小屏与 2GB 内存降级） | AVAudioEngine + NowPlaying + 横屏 Cover Flow | 系统原生 JavaScriptCore 隔离沙盒 |
-| **watchOS** | `apple/CodaOmniWatch/` | SwiftUI + WatchKit | AVAudioPlayer / WatchConnectivity | 手机端/Bridge 联动或本地离线播放 |
-| **全平台小程序** | `miniapps/{wechat,alipay,douyin}/` | 原生 WXML / AXML / TTML | `BackgroundAudioManager` | 连接用户自托管 `server/bridge` 网关 |
-| **轻应用** | `miniapps/{quickapp,harmonyos-atomic}/` | 快应用 `.ux` / ArkTS 原生卡片 | 平台原生 Audio API | 连接用户自托管 `server/bridge` 网关或本地播放 |
+| **Web / PWA** | `clients/web/` | React 19 + 原生 CSS Design System | 双轨 `DualDeckAudioEngine`（Crossfade）+ Media Session API | `services/bridge/*` 统一 REST 调用，高频进度由 `PlaybackProgressContext` 隔离 |
+| **Windows** | `clients/windows/` | WPF (.NET 10) + Win11 DWM Mica | `NativeAudioEngine` + 桌面悬浮歌词 + 媒体快捷键 | `Services/Bridge/*` 共享 `BridgeHttpTransport`；`BridgeProcessHost` 支持 `CODA_BRIDGE_EXE` 与单文件内嵌资源 |
+| **Linux** | `clients/linux/` | GTK4 + Libadwaita | GStreamer + MPRIS D-Bus + 桌面歌词窗 | `core/bridge_client.py` 零第三方依赖标准库 HTTP |
+| **Android & Wear OS** | `clients/android/` | Kotlin + Jetpack Compose | Media3 ExoPlayer + `MediaLibraryService` + `OemMediaCompat`（全 8 厂商适配） | `shared/` 共享 `BridgeApiClient`，`PlaybackCoordinator` 隔离状态 |
+| **Apple 全端** | `apple/` | SwiftUI（iOS 15+ / macOS 13+ / watchOS 9+） | `AVPlayer` + `SystemMediaSession`（锁屏/灵动岛/CarPlay） | `Shared/Network/BridgeClient.swift` + `LocalLibraryStore` 本地持久化 |
+| **微信 / 支付宝 / 抖音小程序** | `miniapps/{wechat,alipay,douyin}/` | 原生 WXML / AXML / TTML | `BackgroundAudioManager` | `utils/{http,auth,api}.js` 分层封装，主源改动后自动派生两端 |
+| **快应用 / 鸿蒙元服务** | `miniapps/{quickapp,harmonyos-atomic}/` | `.ux` / ArkTS 原生组件与服务卡片 | 原生 Audio / `AVPlayer` | 独立 `BridgeService` 对接标准 Bridge 路由 |
 
-## 3. 开放跨端数据同步架构
-原项目依赖 Apple 私有 iCloud（CloudKit），跨生态无法互通。Coda-Omni 统一定义 `SyncSnapshot`（v1）开放 JSON 快照契约，覆盖「我喜欢」、自建歌单、听歌记录、界面与音质偏好、用户插件源列表与播放检查点，通过 `server/bridge` 的 `/api/sync` 以及本地 JSON 导入/导出实现全平台无缝同步。
+---
+
+## 4. 开放跨端数据同步架构
+Coda-Omni 统一定义 `SyncSnapshot`（v1）开放 JSON 快照契约，覆盖「我喜欢」、自建歌单、听歌记录、界面与音质偏好、用户插件源列表与播放检查点，通过 `server/bridge` 与 `server/bridge-rs` 的 `/api/sync` 以及本地 JSON 导入/导出实现全平台无缝同步。

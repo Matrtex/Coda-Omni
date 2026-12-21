@@ -3,9 +3,7 @@
 .player-shell {
   min-height: 100vh;
   padding: 28rpx 32rpx 48rpx;
-  background: radial-gradient(circle at 20% 10%, rgba(250, 45, 72, 0.34), transparent 52%),
-    radial-gradient(circle at 82% 24%, rgba(92, 128, 255, 0.28), transparent 48%),
-    linear-gradient(180deg, #131726 0%, #090b12 100%);
+  background: #111216;
 }
 
 .empty-player {
@@ -46,13 +44,13 @@
 }
 
 .artwork-frame {
-  width: 520rpx;
-  height: 520rpx;
-  border-radius: 36rpx;
+  width: 540rpx;
+  height: 540rpx;
+  border-radius: 34rpx;
   overflow: hidden;
-  background: linear-gradient(145deg, #272e44, #141824);
-  box-shadow: 0 28rpx 72rpx rgba(0, 0, 0, 0.55);
-  border: 1rpx solid rgba(255, 255, 255, 0.16);
+  background: #1d1e24;
+  box-shadow: 0 28rpx 72rpx rgba(0, 0, 0, 0.52);
+  border: 1rpx solid rgba(255, 255, 255, 0.12);
 }
 
 .artwork-img {
@@ -106,7 +104,7 @@
   width: 84rpx;
   height: 84rpx;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -158,14 +156,15 @@
 }
 
 .lyric-line {
-  padding: 16rpx 8rpx;
-  text-align: center;
-  font-size: 28rpx;
-  color: rgba(255, 255, 255, 0.45);
+  padding: 18rpx 8rpx;
+  text-align: left;
+  font-size: 32rpx;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.34);
 }
 
 .lyric-line-active {
-  font-size: 34rpx;
+  font-size: 42rpx;
   font-weight: 700;
   color: #ffffff;
 }
@@ -238,23 +237,22 @@
   width: 92rpx;
   height: 92rpx;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.1);
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 36rpx;
+  font-size: 42rpx;
   color: #ffffff;
 }
 
 .ctrl-main {
-  width: 128rpx;
-  height: 128rpx;
+  width: 120rpx;
+  height: 120rpx;
   border-radius: 50%;
-  background: linear-gradient(135deg, #ff3b5c 0%, #fa2d48 100%);
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 46rpx;
+  font-size: 56rpx;
   color: #ffffff;
-  box-shadow: 0 18rpx 38rpx rgba(250, 45, 72, 0.45);
 }

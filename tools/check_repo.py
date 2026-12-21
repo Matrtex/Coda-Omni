@@ -50,14 +50,14 @@ ALLOWED_TOP_FILES = {
 
 SOURCE_EXTS = {
     '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.css', '.py', '.kt', '.kts',
-    '.swift', '.cs', '.ets', '.ux', '.wxml', '.wxss', '.axml', '.acss', '.ttml', '.ttss',
+    '.swift', '.cs', '.rs', '.ets', '.ux', '.wxml', '.wxss', '.axml', '.acss', '.ttml', '.ttss',
 }
 TEXT_EXTS = SOURCE_EXTS | {
     '.json', '.json5', '.yml', '.yaml', '.html', '.md', '.webmanifest', '.svg',
     '.xml', '.xaml', '.csproj', '.sln', '.toml', '.properties', '.desktop',
 }
 IGNORED_DIR_NAMES = {
-    'node_modules', 'dist', 'build', 'bin', 'obj', '.gradle', '.git',
+    'node_modules', 'dist', 'build', 'bin', 'obj', 'target', '.gradle', '.git',
     '.coda-omni-data', '__pycache__', '.vite',
 }
 
@@ -158,6 +158,7 @@ def check_workspace_versions(errors: list[str], expected_version: str | None = N
         ('clients/android/wear/build.gradle.kts', r'versionName\s*=\s*"([^"]+)"'),
         ('miniapps/wechat/app.js', r"version:\s*'([^']+)'"),
         ('server/bridge/src/server.ts', r"version:\s*'([^']+)'"),
+        ('server/bridge-rs/Cargo.toml', r'version\s*=\s*"([^"]+)"'),
     ]
     for rel_str, pattern in regex_targets:
         fpath = ROOT / rel_str

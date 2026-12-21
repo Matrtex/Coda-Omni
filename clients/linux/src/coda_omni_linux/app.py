@@ -1,4 +1,4 @@
-"""Linux 原生 GTK4 + Libadwaita 多页面主应用界面（推荐与本地、聚合搜索、同步歌词+桌面浮窗+评论、听歌报告、跨端同步与插件中心）。"""
+"""Linux 原生 GTK4 + Libadwaita 主应用外壳：装配侧栏导航、悬浮播控条、五大页面模块与播放状态调度。"""
 
 from __future__ import annotations
 
@@ -6,10 +6,8 @@ import sys
 import time
 from pathlib import Path
 
-from .audio_engine import NativeGStreamerEngine
-from .bridge_client import BridgeClient
-from .lyrics_window import DesktopLyricsWindowController
-from .models import (
+from .core.bridge_client import BridgeClient
+from .core.models import (
     ListeningRecord,
     LyricLine,
     Song,
@@ -19,7 +17,20 @@ from .models import (
     parse_lrc,
     scan_local_audio_files,
 )
-from .mpris_service import MprisController
+from .media.audio_engine import NativeGStreamerEngine
+from .media.mpris_service import MprisController
+from .ui.lyrics_window import DesktopLyricsWindowController
+from .ui.pages.home_page import build_home_page
+from .ui.pages.lyrics_page import build_lyrics_page
+from .ui.pages.platforms_page import (
+    build_platforms_page,
+    render_catalog_list,
+    render_platforms_list,
+    render_plugins_list,
+)
+from .ui.pages.report_page import build_report_page
+from .ui.pages.search_page import build_search_page
+from .ui.theme import apply_coda_css
 
 
 def main() -> int:
@@ -57,6 +68,7 @@ def main() -> int:
 
         def do_activate(self) -> None:
             Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+            apply_coda_css()
             self.win = Adw.ApplicationWindow(application=self, title='Coda-Omni · Linux 原生版')
             self.win.set_default_size(1200, 760)
 
@@ -64,161 +76,105 @@ def main() -> int:
             root_box.append(Adw.HeaderBar())
 
             split = Adw.NavigationSplitView(vexpand=True)
-            sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            sidebar_box.set_margin_top(12)
-            sidebar_box.set_margin_start(12)
-            sidebar_box.set_margin_end(12)
-
-            nav_items = [
-                ('home', '推荐与本地离线'),
-                ('search', '聚合搜索'),
-                ('lyrics', '同步歌词与评论'),
-                ('report', '听歌报告与收藏'),
-                ('plugins', '插件中心与跨端同步'),
-            ]
-            nav_list = Gtk.ListBox()
-            for page_id, title in nav_items:
-                row = Gtk.ListBoxRow()
-                row.page_id = page_id  # type: ignore[attr-defined]
-                row.set_child(Gtk.Label(label=title, xalign=0, margin_top=10, margin_bottom=10, margin_start=12))
-                nav_list.append(row)
-            nav_list.connect('row-activated', self._on_nav_changed)
-            sidebar_box.append(nav_list)
-            split.set_sidebar(Adw.NavigationPage.new(sidebar_box, 'Coda-Omni'))
+            split.set_sidebar(Adw.NavigationPage.new(self._build_sidebar(), 'Coda-Omni'))
 
             content_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-            content_wrap.set_margin_top(16)
+            content_wrap.set_margin_top(18)
             content_wrap.set_margin_bottom(14)
-            content_wrap.set_margin_start(22)
-            content_wrap.set_margin_end(22)
+            content_wrap.set_margin_start(24)
+            content_wrap.set_margin_end(24)
 
             self.stack = Gtk.Stack(vexpand=True, hexpand=True)
-            self.stack.add_named(self._build_home_page(), 'home')
-            self.stack.add_named(self._build_search_page(), 'search')
-            self.stack.add_named(self._build_lyrics_page(), 'lyrics')
-            self.stack.add_named(self._build_report_page(), 'report')
-            self.stack.add_named(self._build_plugins_page(), 'plugins')
+            self.stack.add_named(build_home_page(Gtk, self), 'home')
+            self.stack.add_named(build_search_page(Gtk, self), 'search')
+            self.stack.add_named(build_lyrics_page(Gtk, self), 'lyrics')
+            self.stack.add_named(build_report_page(Gtk, self), 'report')
+            self.stack.add_named(build_platforms_page(Gtk, self), 'plugins')
             content_wrap.append(self.stack)
-
-            player_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            self.now_playing_label = Gtk.Label(label='未在播放 · GTK4 + GStreamer 原生引擎', xalign=0, hexpand=True)
-            self.time_label = Gtk.Label(label='0:00 / 0:00')
-            prev_btn = Gtk.Button(label='上一首')
-            prev_btn.connect('clicked', lambda _b: self._play_prev())
-            play_btn = Gtk.Button(label='播放 / 暂停')
-            play_btn.connect('clicked', lambda _b: self._toggle_play())
-            next_btn = Gtk.Button(label='下一首')
-            next_btn.connect('clicked', lambda _b: self._play_next())
-            fav_btn = Gtk.Button(label='喜欢')
-            fav_btn.connect('clicked', lambda _b: self._toggle_favorite())
-            lrc_win_btn = Gtk.Button(label='桌面歌词')
-            lrc_win_btn.connect('clicked', lambda _b: self.desktop_lyrics.toggle())
-            for w in (self.now_playing_label, self.time_label, prev_btn, play_btn, next_btn, fav_btn, lrc_win_btn):
-                player_bar.append(w)
-            content_wrap.append(player_bar)
+            content_wrap.append(self._build_player_bar())
 
             split.set_content(Adw.NavigationPage.new(content_wrap, '音乐空间'))
             root_box.append(split)
             self.win.set_content(root_box)
             self.win.present()
 
-            self._refresh_bridge()
+            self.refresh_bridge()
             GLib.timeout_add(150, self._tick_playback)
 
-        def _build_home_page(self) -> Gtk.Widget:
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-            box.append(Gtk.Label(label='好的音乐，没有“围墙”。（Linux GTK4 纯原生宿主 · 不内置商业平台插件）', xalign=0))
-            bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            import_btn = Gtk.Button(label='导入本地音频')
-            import_btn.connect('clicked', lambda _b: self._open_audio_dialog())
-            refresh_btn = Gtk.Button(label='刷新 Bridge 推荐')
-            refresh_btn.connect('clicked', lambda _b: self._refresh_bridge())
-            bar.append(import_btn)
-            bar.append(refresh_btn)
-            box.append(bar)
+        def _build_sidebar(self) -> Gtk.Widget:
+            sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            sidebar_box.add_css_class('coda-sidebar')
+            sidebar_box.set_margin_top(12)
+            sidebar_box.set_margin_start(12)
+            sidebar_box.set_margin_end(12)
 
-            self.home_list = Gtk.ListBox(vexpand=True)
-            self.home_list.connect('row-activated', lambda _lb, row: self._play_from_list('home', row))
-            box.append(Gtk.ScrolledWindow(child=self.home_list, vexpand=True))
-            return box
+            nav_items = [
+                ('home', '主页', 'go-home-symbolic'),
+                ('search', '搜索', 'system-search-symbolic'),
+                ('lyrics', '正在播放与歌词', 'audio-x-generic-symbolic'),
+                ('report', '资料库与报告', 'emblem-favorite-symbolic'),
+                ('plugins', '插件与跨端同步', 'application-x-addon-symbolic'),
+            ]
+            nav_list = Gtk.ListBox()
+            for page_id, title, icon_name in nav_items:
+                row = Gtk.ListBoxRow()
+                row.page_id = page_id  # type: ignore[attr-defined]
+                item_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                item_box.set_margin_top(8)
+                item_box.set_margin_bottom(8)
+                item_box.set_margin_start(10)
+                item_box.set_valign(Gtk.Align.CENTER)
+                icon_img = Gtk.Image.new_from_icon_name(icon_name)
+                icon_img.set_pixel_size(16)
+                icon_img.set_valign(Gtk.Align.CENTER)
+                item_box.append(icon_img)
+                item_box.append(Gtk.Label(label=title, xalign=0, valign=Gtk.Align.CENTER))
+                row.set_child(item_box)
+                nav_list.append(row)
+            nav_list.connect('row-activated', self._on_nav_changed)
+            sidebar_box.append(nav_list)
+            return sidebar_box
 
-        def _build_search_page(self) -> Gtk.Widget:
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-            bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            self.search_entry = Gtk.Entry(placeholder_text='聚合搜索已启用插件与本地曲库...', hexpand=True)
-            search_btn = Gtk.Button(label='聚合搜索')
-            search_btn.connect('clicked', self._on_search)
-            bar.append(self.search_entry)
-            bar.append(search_btn)
-            box.append(bar)
+        def _build_player_bar(self) -> Gtk.Widget:
+            player_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            player_bar.add_css_class('coda-floating-bar')
+            self.now_playing_label = Gtk.Label(label='未在播放 · Coda-Omni', xalign=0, hexpand=True)
+            self.time_label = Gtk.Label(label='0:00 / 0:00')
+            self.time_label.add_css_class('coda-subtitle')
+            prev_btn = Gtk.Button(icon_name='media-skip-backward-symbolic', tooltip_text='上一首')
+            prev_btn.add_css_class('coda-icon-btn')
+            prev_btn.connect('clicked', lambda _b: self._play_prev())
+            play_btn = Gtk.Button(icon_name='media-playback-start-symbolic', tooltip_text='播放 / 暂停')
+            play_btn.add_css_class('coda-icon-btn')
+            play_btn.connect('clicked', lambda _b: self._toggle_play())
+            next_btn = Gtk.Button(icon_name='media-skip-forward-symbolic', tooltip_text='下一首')
+            next_btn.add_css_class('coda-icon-btn')
+            next_btn.connect('clicked', lambda _b: self._play_next())
+            fav_btn = Gtk.Button(icon_name='emblem-favorite-symbolic', tooltip_text='我喜欢')
+            fav_btn.add_css_class('coda-icon-btn')
+            fav_btn.connect('clicked', lambda _b: self._toggle_favorite())
+            lrc_win_btn = Gtk.Button(icon_name='view-list-symbolic', tooltip_text='切换桌面歌词')
+            lrc_win_btn.add_css_class('coda-icon-btn')
+            lrc_win_btn.connect('clicked', lambda _b: self.desktop_lyrics.toggle())
+            for w in (self.now_playing_label, self.time_label, fav_btn, prev_btn, play_btn, next_btn, lrc_win_btn):
+                player_bar.append(w)
+            return player_bar
 
-            self.search_list = Gtk.ListBox(vexpand=True)
-            self.search_list.connect('row-activated', lambda _lb, row: self._play_from_list('search', row))
-            box.append(Gtk.ScrolledWindow(child=self.search_list, vexpand=True))
-            return box
+        def on_install_repo_platforms(self, _btn: object) -> None:
+            url = self.repo_entry.get_text().strip()
+            if not url:
+                return
+            try:
+                boot = self.bridge.set_bootstrap_config(url)
+                self.repo_entry.set_text('')
+                self.plugin_status_label.set_text(
+                    f'已同步「{boot.get("catalogName", "云端平台目录")}」共 {len(boot.get("availablePlatforms", []))} 个平台'
+                )
+                self.refresh_bridge()
+            except Exception as exc:
+                self.plugin_status_label.set_text(f'同步目录失败：{exc}')
 
-        def _build_lyrics_page(self) -> Gtk.Widget:
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-            toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            self.offset_label = Gtk.Label(label='歌词偏移：0.0s', xalign=0, hexpand=True)
-            minus_btn = Gtk.Button(label='-0.5s')
-            minus_btn.connect('clicked', lambda _b: self._adjust_offset(-500))
-            plus_btn = Gtk.Button(label='+0.5s')
-            plus_btn.connect('clicked', lambda _b: self._adjust_offset(500))
-            toolbar.append(self.offset_label)
-            toolbar.append(minus_btn)
-            toolbar.append(plus_btn)
-            box.append(toolbar)
-
-            self.lyric_label = Gtk.Label(label='暂无同步歌词', xalign=0)
-            box.append(self.lyric_label)
-            self.lyrics_list = Gtk.ListBox(vexpand=True)
-            box.append(Gtk.ScrolledWindow(child=self.lyrics_list, vexpand=True))
-
-            box.append(Gtk.Label(label='歌曲评论', xalign=0))
-            self.comments_list = Gtk.ListBox()
-            box.append(Gtk.ScrolledWindow(child=self.comments_list, min_content_height=150))
-            return box
-
-        def _build_report_page(self) -> Gtk.Widget:
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-            self.report_summary_label = Gtk.Label(label='近 30 天听歌报告：0 分钟 · 0 次播放 · 0 首曲目', xalign=0)
-            box.append(self.report_summary_label)
-            box.append(Gtk.Label(label='我喜欢的音乐', xalign=0))
-            self.fav_list = Gtk.ListBox(vexpand=True)
-            self.fav_list.connect('row-activated', lambda _lb, row: self._play_from_list('favorites', row))
-            box.append(Gtk.ScrolledWindow(child=self.fav_list, vexpand=True))
-            return box
-
-        def _build_plugins_page(self) -> Gtk.Widget:
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-            bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            self.bridge_entry = Gtk.Entry(text=self.bridge.base_url, hexpand=True)
-            conn_btn = Gtk.Button(label='连接 Bridge')
-            conn_btn.connect('clicked', self._on_save_bridge)
-            install_btn = Gtk.Button(label='安装 .codaplugin')
-            install_btn.connect('clicked', lambda _b: self._open_plugin_dialog())
-            bar.append(self.bridge_entry)
-            bar.append(conn_btn)
-            bar.append(install_btn)
-            box.append(bar)
-
-            sync_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            push_btn = Gtk.Button(label='推送喜欢到跨端快照')
-            push_btn.connect('clicked', lambda _b: self.bridge.push_sync_snapshot(self.favorites))
-            pull_btn = Gtk.Button(label='拉取合并跨端快照')
-            pull_btn.connect('clicked', self._on_pull_sync)
-            sync_bar.append(push_btn)
-            sync_bar.append(pull_btn)
-            box.append(sync_bar)
-
-            self.plugin_status_label = Gtk.Label(label='插件桥接状态：检测中...', xalign=0)
-            box.append(self.plugin_status_label)
-            self.plugins_list = Gtk.ListBox(vexpand=True)
-            box.append(Gtk.ScrolledWindow(child=self.plugins_list, vexpand=True))
-            return box
-
-        def _on_pull_sync(self, _btn: object) -> None:
+        def on_pull_sync(self, _btn: object) -> None:
             pulled = self.bridge.pull_sync_liked_songs()
             existing = {s.song_key for s in self.favorites}
             added = [s for s in pulled if s.song_key not in existing]
@@ -226,43 +182,38 @@ def main() -> int:
             self._refresh_report_view()
             self.plugin_status_label.set_text(f'已从跨端快照合并 {len(added)} 首我喜欢的曲目')
 
-        def _on_nav_changed(self, _lb: object, row: object) -> None:
-            page_id = getattr(row, 'page_id', 'home')
-            self.stack.set_visible_child_name(page_id)
-            if page_id == 'report':
-                self._refresh_report_view()
-            elif page_id == 'plugins':
-                self._refresh_bridge()
-
-        def _on_save_bridge(self, _btn: object) -> None:
+        def on_save_bridge(self, _btn: object) -> None:
             self.bridge.set_base_url(self.bridge_entry.get_text())
-            self._refresh_bridge()
+            self.refresh_bridge()
 
-        def _refresh_bridge(self) -> None:
+        def refresh_bridge(self) -> None:
             online = self.bridge.check_health()
             if online:
                 plugins = self.bridge.list_plugins()
+                platforms = self.bridge.get_auth_summary()
+                boot = self.bridge.get_bootstrap()
                 self.recommend_tracks = self.bridge.fetch_recommend()
-                self.plugin_status_label.set_text(f'Bridge 在线 ({self.bridge.base_url}) · 已加载 {len(plugins)} 个插件')
-                self._render_plugins(plugins)
+                self.plugin_status_label.set_text(f'音乐引擎在线 · 已接入 {len(platforms)} 个平台')
+                render_platforms_list(Gtk, self, platforms)
+                render_catalog_list(Gtk, self, list(boot.get('availablePlatforms', [])))
+                render_plugins_list(Gtk, self, plugins)
             else:
                 self.recommend_tracks = []
-                self.plugin_status_label.set_text('Bridge 未连接 · 当前处于纯本地离线播放模式')
-                self._render_plugins([])
+                self.plugin_status_label.set_text('当前处于本地离线播放模式')
+                render_platforms_list(Gtk, self, [])
+                render_catalog_list(Gtk, self, [])
+                render_plugins_list(Gtk, self, [])
             self._render_song_list(self.home_list, 'home', self.local_tracks + self.recommend_tracks)
 
-        def _render_plugins(self, plugins: list[dict[str, object]]) -> None:
-            while child := self.plugins_list.get_first_child():
-                self.plugins_list.remove(child)
-            for p in plugins:
-                manifest = p.get('manifest') if isinstance(p.get('manifest'), dict) else {}
-                name = manifest.get('name', p.get('id', '未命名插件')) if isinstance(manifest, dict) else p.get('id')
-                version = manifest.get('version', '1.0.0') if isinstance(manifest, dict) else '1.0.0'
-                row = Gtk.ListBoxRow()
-                row.set_child(Gtk.Label(label=f'{name} v{version} ({p.get("mode", "enabled")})', xalign=0, margin_top=8, margin_bottom=8, margin_start=10))
-                self.plugins_list.append(row)
+        def sync_platform_liked(self, source_id: str, name: str) -> None:
+            liked = self.bridge.fetch_source_library_liked(source_id)
+            existing = {s.song_key for s in self.favorites}
+            added = [s for s in liked if s.song_key not in existing]
+            self.favorites = added + self.favorites
+            self._refresh_report_view()
+            self.plugin_status_label.set_text(f'已同步「{name}」喜欢曲目 {len(added)} 首')
 
-        def _open_audio_dialog(self) -> None:
+        def open_audio_dialog(self) -> None:
             dialog = Gtk.FileDialog(title='选择本地音频文件')
 
             def on_done(src: object, res: object) -> None:
@@ -276,20 +227,20 @@ def main() -> int:
 
             dialog.open_multiple(self.win, None, on_done)
 
-        def _open_plugin_dialog(self) -> None:
+        def open_plugin_dialog(self) -> None:
             dialog = Gtk.FileDialog(title='选择 .codaplugin 插件包')
 
             def on_done(src: object, res: object) -> None:
                 try:
                     f = src.open_finish(res)  # type: ignore[attr-defined]
                     if f and f.get_path() and self.bridge.install_plugin_zip(f.get_path()):
-                        self._refresh_bridge()
+                        self.refresh_bridge()
                 except Exception:
                     pass
 
             dialog.open(self.win, None, on_done)
 
-        def _on_search(self, _btn: object) -> None:
+        def on_search(self, _btn: object) -> None:
             kw = self.search_entry.get_text().strip()
             if not kw:
                 return
@@ -299,17 +250,7 @@ def main() -> int:
             self.search_tracks = matched
             self._render_song_list(self.search_list, 'search', matched)
 
-        def _render_song_list(self, listbox: object, key: str, songs: list[Song]) -> None:
-            self._active_lists[key] = songs
-            while child := listbox.get_first_child():  # type: ignore[attr-defined]
-                listbox.remove(child)  # type: ignore[attr-defined]
-            for idx, song in enumerate(songs):
-                row = Gtk.ListBoxRow()
-                row.song_index = idx  # type: ignore[attr-defined]
-                row.set_child(Gtk.Label(label=f'{idx + 1}. {song.title} — {song.artist_text}', xalign=0, margin_top=8, margin_bottom=8, margin_start=10))
-                listbox.append(row)  # type: ignore[attr-defined]
-
-        def _play_from_list(self, key: str, row: object) -> None:
+        def play_from_list(self, key: str, row: object) -> None:
             songs = self._active_lists.get(key, [])
             idx = getattr(row, 'song_index', 0)
             if not songs:
@@ -317,6 +258,36 @@ def main() -> int:
             self._flush_history()
             self.engine.set_queue(songs, idx)
             self._play_current()
+
+        def adjust_offset(self, delta_ms: int) -> None:
+            self.lyric_offset_ms += delta_ms
+            self.offset_label.set_text(f'歌词偏移：{self.lyric_offset_ms / 1000.0:+.1f}s')
+
+        def _on_nav_changed(self, _lb: object, row: object) -> None:
+            page_id = getattr(row, 'page_id', 'home')
+            self.stack.set_visible_child_name(page_id)
+            if page_id == 'report':
+                self._refresh_report_view()
+            elif page_id == 'plugins':
+                self.refresh_bridge()
+
+        def _render_song_list(self, listbox: object, key: str, songs: list[Song]) -> None:
+            self._active_lists[key] = songs
+            while child := listbox.get_first_child():  # type: ignore[attr-defined]
+                listbox.remove(child)  # type: ignore[attr-defined]
+            for idx, song in enumerate(songs):
+                row = Gtk.ListBoxRow()
+                row.song_index = idx  # type: ignore[attr-defined]
+                row.set_child(
+                    Gtk.Label(
+                        label=f'{idx + 1}. {song.title} — {song.artist_text}',
+                        xalign=0,
+                        margin_top=8,
+                        margin_bottom=8,
+                        margin_start=10,
+                    )
+                )
+                listbox.append(row)  # type: ignore[attr-defined]
 
         def _play_current(self) -> None:
             song = self.engine.current_song
@@ -355,12 +326,16 @@ def main() -> int:
                 self.comments_list.remove(child)
             for c in items:
                 row = Gtk.ListBoxRow()
-                row.set_child(Gtk.Label(label=f'{c.nickname} (♥{c.liked_count}): {c.content}', xalign=0, margin_top=4, margin_bottom=4, margin_start=8))  # type: ignore[attr-defined]
+                row.set_child(
+                    Gtk.Label(
+                        label=f'{c.nickname} (♥{c.liked_count}): {c.content}',  # type: ignore[attr-defined]
+                        xalign=0,
+                        margin_top=4,
+                        margin_bottom=4,
+                        margin_start=8,
+                    )
+                )
                 self.comments_list.append(row)
-
-        def _adjust_offset(self, delta_ms: int) -> None:
-            self.lyric_offset_ms += delta_ms
-            self.offset_label.set_text(f'歌词偏移：{self.lyric_offset_ms / 1000.0:+.1f}s')
 
         def _toggle_favorite(self) -> None:
             song = self.engine.current_song

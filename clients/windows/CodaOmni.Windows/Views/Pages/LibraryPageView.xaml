@@ -1,0 +1,12 @@
+<UserControl x:Class="CodaOmni.Windows.Views.Pages.LibraryPageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 我喜欢的音乐资料库页 -->
+    <StackPanel>
+        <TextBlock Text="我喜欢的音乐" FontSize="30" FontWeight="Bold" Margin="0,0,0,18" />
+        <ListBox ItemsSource="{Binding LikedSongs}"
+                 Style="{StaticResource ModernListBoxStyle}"
+                 ItemTemplate="{StaticResource SongRowTemplate}"
+                 MinHeight="440" MouseDoubleClick="OnSongListDoubleClick" />
+    </StackPanel>
+</UserControl>

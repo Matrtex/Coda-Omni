@@ -1,0 +1,169 @@
+// 平台账号登录与资料库同步客户端（共享 BridgeHttpTransport，对接 /api/auth/* 与 /api/sources/*/library）。
+
+using System.Text.Json;
+using CodaOmni.Windows.Models;
+
+namespace CodaOmni.Windows.Services;
+
+public sealed class BridgeAuthClient
+{
+    private readonly BridgeHttpTransport _transport;
+
+    public string BaseUrl
+    {
+        get => _transport.BaseUrl;
+        set => _transport.BaseUrl = value;
+    }
+
+    public BridgeAuthClient(BridgeHttpTransport? transport = null)
+    {
+        _transport = transport ?? new BridgeHttpTransport();
+    }
+
+    public async Task<List<PlatformAccountItem>> GetAuthSummaryAsync()
+    {
+        var result = new List<PlatformAccountItem>();
+        try
+        {
+            using var doc = await _transport.GetJsonAsync("/api/auth/summary");
+            if (doc is null || !doc.RootElement.TryGetProperty("platforms", out var list)) return result;
+            foreach (var item in list.EnumerateArray())
+            {
+                var src = item.GetProperty("source");
+                var auth = item.GetProperty("auth");
+                var channels = new List<QrChannelItem>();
+                if (auth.TryGetProperty("qrChannels", out var chArr) && chArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var ch in chArr.EnumerateArray())
+                    {
+                        var id = ch.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? string.Empty : string.Empty;
+                        var lbl = ch.TryGetProperty("label", out var lEl) ? lEl.GetString()
+                            : (ch.TryGetProperty("name", out var nEl) ? nEl.GetString() : id);
+                        if (!string.IsNullOrWhiteSpace(id))
+                        {
+                            channels.Add(new QrChannelItem { Id = id, Label = lbl ?? id });
+                        }
+                    }
+                }
+                var nickname = string.Empty;
+                if (auth.TryGetProperty("profile", out var prof) && prof.ValueKind == JsonValueKind.Object)
+                {
+                    if (prof.TryGetProperty("nickname", out var nk)) nickname = nk.GetString() ?? string.Empty;
+                }
+                var memberLabel = string.Empty;
+                if (auth.TryGetProperty("membership", out var mem) && mem.ValueKind == JsonValueKind.Object)
+                {
+                    if (mem.TryGetProperty("label", out var ml)) memberLabel = ml.GetString() ?? string.Empty;
+                }
+                result.Add(new PlatformAccountItem
+                {
+                    SourceId = src.GetProperty("id").GetString() ?? string.Empty,
+                    Name = src.GetProperty("name").GetString() ?? string.Empty,
+                    ShortName = src.TryGetProperty("shortName", out var sn) ? sn.GetString() ?? string.Empty : string.Empty,
+                    Supported = auth.TryGetProperty("supported", out var sup) && sup.GetBoolean(),
+                    LoggedIn = auth.TryGetProperty("loggedIn", out var li) && li.GetBoolean(),
+                    SupportsQr = auth.TryGetProperty("qr", out var qr) && qr.GetBoolean(),
+                    SupportsSms = auth.TryGetProperty("sms", out var sms) && sms.GetBoolean(),
+                    SupportsCookie = auth.TryGetProperty("cookie", out var ck) && ck.GetBoolean(),
+                    HasLibrary = auth.TryGetProperty("hasLibrary", out var hl) && hl.GetBoolean(),
+                    Nickname = nickname,
+                    MembershipLabel = memberLabel,
+                    QrChannels = channels,
+                });
+            }
+        }
+        catch
+        {
+            // 忽略离线异常
+        }
+        return result;
+    }
+
+    public async Task<QrSessionPayload> CreateQrAsync(string sourceId, string? channel = null)
+    {
+        object body = string.IsNullOrWhiteSpace(channel) ? new { } : new { channel };
+        var text = await _transport.PostJsonStrictAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/qr/create", body);
+        using var doc = JsonDocument.Parse(text);
+        var root = doc.RootElement;
+        return new QrSessionPayload(
+            root.TryGetProperty("key", out var k) ? k.GetString() ?? string.Empty : string.Empty,
+            root.TryGetProperty("url", out var u) ? u.GetString() : null,
+            root.TryGetProperty("imageBase64", out var b) ? b.GetString() : null,
+            root.TryGetProperty("prompt", out var p) ? p.GetString() : null
+        );
+    }
+
+    public async Task<QrPollPayload> PollQrAsync(string sourceId, string key)
+    {
+        var text = await _transport.PostJsonStrictAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/qr/poll", new { key });
+        using var doc = JsonDocument.Parse(text);
+        var root = doc.RootElement;
+        string? nick = root.TryGetProperty("nickname", out var n) ? n.GetString() : null;
+        if (string.IsNullOrWhiteSpace(nick) && root.TryGetProperty("profile", out var p) && p.ValueKind == JsonValueKind.Object)
+        {
+            if (p.TryGetProperty("nickname", out var pn)) nick = pn.GetString();
+        }
+        return new QrPollPayload(
+            root.TryGetProperty("status", out var s) ? s.GetString() ?? "waiting" : "waiting",
+            nick,
+            root.TryGetProperty("message", out var m) ? m.GetString() : null
+        );
+    }
+
+    public async Task CancelQrAsync(string sourceId, string key)
+    {
+        try
+        {
+            await _transport.PostJsonAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/qr/cancel", new { key });
+        }
+        catch
+        {
+            // 忽略取消异常
+        }
+    }
+
+    public async Task SendSmsCodeAsync(string sourceId, string phone, string countryCode)
+    {
+        await _transport.PostJsonStrictAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/sms/send", new { phone, countryCode });
+    }
+
+    public async Task<string?> SmsLoginAsync(string sourceId, string phone, string code, string countryCode)
+    {
+        var text = await _transport.PostJsonStrictAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/sms/login", new { phone, code, countryCode });
+        return ExtractProfileNickname(text);
+    }
+
+    public async Task<string?> CookieLoginAsync(string sourceId, string cookie)
+    {
+        var text = await _transport.PostJsonStrictAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/cookie", new { cookie });
+        return ExtractProfileNickname(text);
+    }
+
+    public async Task LogoutAsync(string sourceId)
+    {
+        await _transport.PostJsonAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/logout", new { });
+    }
+
+    public async Task<List<SongItem>> FetchLibraryLikedSongsAsync(string sourceId)
+    {
+        var songs = new List<SongItem>();
+        using var doc = await _transport.GetJsonAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/library");
+        if (doc is null || !doc.RootElement.TryGetProperty("likedSongs", out var arr) || arr.ValueKind != JsonValueKind.Array) return songs;
+        foreach (var el in arr.EnumerateArray())
+        {
+            var song = BridgeHttpTransport.ParseSongElement(el, sourceId);
+            if (!string.IsNullOrWhiteSpace(song.Id) && !string.IsNullOrWhiteSpace(song.Title))
+            {
+                songs.Add(song);
+            }
+        }
+        return songs;
+    }
+
+    private static string? ExtractProfileNickname(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.TryGetProperty("profile", out var p) && p.ValueKind == JsonValueKind.Object
+            && p.TryGetProperty("nickname", out var n) ? n.GetString() : null;
+    }
+}

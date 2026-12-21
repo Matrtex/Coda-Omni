@@ -1,4 +1,4 @@
-// watchOS 纯原生 SwiftUI 伴侣端：接入真实 AVPlayer 音频播放、Bridge 同步、LRC 实时歌词滚动与数码表冠控音量。
+// watchOS 纯原生 SwiftUI 伴侣端：流光表盘背景、AVPlayer 音频流播放、同步歌词与数码表冠控音量。
 
 import AVFoundation
 import SwiftUI
@@ -18,7 +18,7 @@ private final class WatchAudioController: ObservableObject {
     @Published var cursor = -1
     @Published var isPlaying = false
     @Published var lyricLines: [LyricLineModel] = []
-    @Published var lyricPreview = "点击同步连接自托管 Bridge"
+    @Published var lyricPreview = "轻点同步连接 Bridge"
     @Published var volume = 0.8
 
     private let bridge = BridgeClient()
@@ -62,7 +62,7 @@ private final class WatchAudioController: ObservableObject {
         let fetched = await bridge.fetchRecommend()
         tracks = fetched
         cursor = fetched.isEmpty ? -1 : 0
-        lyricPreview = fetched.isEmpty ? "已连 Bridge · 暂无推荐" : "已同步 \(fetched.count) 首曲目"
+        lyricPreview = fetched.isEmpty ? "Bridge 在线 · 暂无推荐" : "已同步 \(fetched.count) 首曲目"
     }
 
     func togglePlay() {
@@ -124,45 +124,94 @@ private struct WatchPlayerRootView: View {
     @State private var crownVolume = 0.8
 
     var body: some View {
-        VStack(spacing: 6) {
-            Text("Coda-Omni")
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(Color(red: 0.988, green: 0.235, blue: 0.267))
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.11, green: 0.115, blue: 0.14),
+                    Color.black,
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
 
-            Text(ctrl.currentTrack?.title ?? "未在播放")
-                .font(.headline)
-                .lineLimit(1)
+            VStack(spacing: 6) {
+                Text(ctrl.currentTrack?.title ?? "Coda-Omni")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
 
-            Text(ctrl.lyricPreview)
-                .font(.caption2)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
+                Text(ctrl.lyricPreview)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(.white.opacity(0.76))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
 
-            HStack(spacing: 10) {
-                Button(action: { ctrl.playPrevious() }) {
-                    Image(systemName: "backward.fill")
+                HStack(spacing: 14) {
+                    Button(action: { ctrl.playPrevious() }) {
+                        Image(systemName: "backward.fill")
+                            .font(.system(size: 15))
+                            .foregroundColor(.white)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: { ctrl.togglePlay() }) {
+                        Image(systemName: ctrl.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 20))
+                            .foregroundColor(.white)
+                            .offset(x: ctrl.isPlaying ? 0 : 1.5)
+                            .frame(width: 46, height: 46)
+                            .background(
+                                Circle()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color.white.opacity(0.26), Color.white.opacity(0.08)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                            )
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        LinearGradient(
+                                            colors: [Color.white.opacity(0.78), Color.white.opacity(0.1), Color.white.opacity(0.45)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        ),
+                                        lineWidth: 1.1
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: { ctrl.playNext() }) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 15))
+                            .foregroundColor(.white)
+                    }
+                    .buttonStyle(.plain)
                 }
-                Button(action: { ctrl.togglePlay() }) {
-                    Image(systemName: ctrl.isPlaying ? "pause.fill" : "play.fill")
+                .padding(.vertical, 4)
+
+                HStack {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(.white.opacity(0.6))
+                    Text("\(Int(crownVolume * 100))%")
+                        .font(.system(size: 10.5).monospacedDigit())
+                        .foregroundColor(.white.opacity(0.7))
+                    Spacer()
+                    Button(action: { Task { await ctrl.syncFromBridge() } }) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.82))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .tint(Color(red: 0.988, green: 0.235, blue: 0.267))
-                Button(action: { ctrl.playNext() }) {
-                    Image(systemName: "forward.fill")
-                }
+                .padding(.horizontal, 6)
             }
-            .padding(.top, 2)
-
-            HStack {
-                Text("音量 \(Int(crownVolume * 100))%")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundColor(.secondary)
-                Spacer()
-                Button("同步") {
-                    Task { await ctrl.syncFromBridge() }
-                }
-                .font(.caption2)
-            }
+            .padding(.horizontal, 8)
         }
         .focusable()
         .digitalCrownRotation(
@@ -177,7 +226,6 @@ private struct WatchPlayerRootView: View {
         .onChange(of: crownVolume) { newVal in
             ctrl.applyVolume(newVal)
         }
-        .padding(.horizontal, 6)
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
             if args.contains("-DEMO_SHOWCASE") {

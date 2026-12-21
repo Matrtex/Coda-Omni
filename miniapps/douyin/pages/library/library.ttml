@@ -39,6 +39,35 @@
     </view>
   </view>
 
+  <view class="glass-card report-card" tt:if="{{platforms.length > 0}}">
+    <view class="report-title">已接入平台与账号 ({{platforms.length}})</view>
+    <view class="sync-row" tt:for="{{platforms}}" tt:key="index">
+      <view class="sync-label">{{item.source.name}} · {{item.auth.loggedIn ? '已登录' : '访客音源就绪'}}</view>
+      <view class="sync-ops">
+        <view
+          tt:if="{{item.auth.qr && !item.auth.loggedIn}}"
+          class="glass-pill glass-pill-active"
+          data-id="{{item.source.id}}"
+          data-name="{{item.source.name}}"
+          bindtap="onStartPlatformQr"
+        >扫码登录</view>
+        <view
+          tt:if="{{item.auth.loggedIn}}"
+          class="glass-pill"
+          data-id="{{item.source.id}}"
+          bindtap="onLogoutPlatform"
+        >退出</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="glass-card report-card" tt:if="{{qrTargetId}}">
+    <view class="report-title">扫码登录 {{qrTargetName}}</view>
+    <image tt:if="{{qrImageDataUrl}}" src="{{qrImageDataUrl}}" mode="aspectFit" style="width: 340rpx; height: 340rpx; background: #fff; border-radius: 16rpx; margin: 12rpx auto; display: block;" />
+    <view class="license-body">{{qrStatusText}}</view>
+    <view class="glass-pill" bindtap="onCloseQr" style="margin-top: 12rpx; text-align: center;">关闭二维码</view>
+  </view>
+
   <view tt:if="{{displayTracks.length > 0}}">
     <view
       class="track-item"

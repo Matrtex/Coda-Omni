@@ -1,0 +1,222 @@
+/* Apple Music / macOS Tahoe 居中悬浮液态玻璃播放胶囊：左侧播控簇 · 中央唱片信息与极细进度轨 · 右侧音量与歌词队列。 */
+
+.floating-player-bar {
+  position: fixed !important;
+  left: calc(var(--sidebar-width) + 24px);
+  right: 24px;
+  width: min(860px, calc(100% - var(--sidebar-width) - 48px));
+  margin-inline: auto;
+  bottom: 14px;
+  height: 60px;
+  border-radius: 999px;
+  z-index: 40;
+  overflow: visible;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease;
+}
+
+.floating-player-bar[data-glass-tone="dark"] {
+  color: rgba(255, 255, 255, 0.96);
+}
+
+.floating-player-bar[data-glass-tone="dark"] .btn-icon:not(.active),
+.floating-player-bar[data-glass-tone="dark"] .player-bar-play-plain {
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.floating-player-bar .btn-icon.active {
+  color: var(--accent);
+}
+
+.floating-player-bar[data-glass-tone="dark"] .am-bar-artist,
+.floating-player-bar[data-glass-tone="dark"] .am-bar-scrubber-row {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.floating-player-bar[data-glass-tone="dark"] .coda-range.bar-tone {
+  --slider-track-color: rgba(255, 255, 255, 0.28);
+  --slider-fill-color: rgba(255, 255, 255, 0.95);
+}
+
+.floating-player-inner {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(260px, 1fr) auto;
+  align-items: center;
+  padding: 0 18px;
+  gap: 16px;
+}
+
+.am-bar-transport {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.am-bar-center-lcd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 2px 6px;
+  border-radius: 12px;
+  background: transparent;
+  border: none;
+}
+
+.floating-player-bar[data-glass-tone="dark"] .am-bar-title,
+.floating-player-bar[data-glass-tone="dark"] .am-bar-artist,
+.floating-player-bar[data-glass-tone="dark"] .am-bar-scrubber-row {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.floating-player-bar[data-glass-tone="light"] .btn-icon:not(.active),
+.floating-player-bar[data-glass-tone="light"] .player-bar-play-plain {
+  color: rgba(18, 19, 24, 0.9);
+}
+
+.player-bar-cover {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--bg-surface);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.24);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.am-bar-meta-track {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.am-bar-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.am-bar-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.am-bar-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.am-bar-artist {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.am-bar-scrubber-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  line-height: 1;
+}
+
+.am-mini-range {
+  --slider-track-size: 3.5px;
+  block-size: 12px;
+}
+
+.am-bar-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.am-bar-volume {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+}
+
+.am-vol-range {
+  --slider-track-size: 3.5px;
+  inline-size: 62px;
+  block-size: 16px;
+}
+
+.player-bar-play-plain {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  transition: transform 0.14s ease, background-color 0.14s ease;
+}
+
+.player-bar-play-plain:hover {
+  background: var(--bg-surface-hover);
+  transform: scale(1.06);
+}
+
+.player-bar-play-plain:active {
+  transform: scale(0.92);
+}
+
+@media (max-width: 1020px) and (min-width: 768px) {
+  .floating-player-inner {
+    grid-template-columns: auto minmax(180px, 1fr) auto;
+    gap: 10px;
+  }
+
+  .player-bar-extra {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .floating-player-bar {
+    left: 16px;
+    right: 16px;
+    width: auto;
+    bottom: 84px;
+    height: 58px;
+  }
+
+  .floating-player-inner {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .am-bar-center-lcd {
+    order: -1;
+    background: transparent;
+    border-color: transparent;
+    padding: 0;
+  }
+
+  .am-bar-scrubber-row,
+  .am-bar-tools,
+  .player-bar-extra {
+    display: none;
+  }
+}

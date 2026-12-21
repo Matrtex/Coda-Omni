@@ -8,30 +8,19 @@ export interface ImportedLocalTrack {
   lrcText?: string;
 }
 
-/** 为无封面的本地歌曲按曲名哈希生成柔和渐变矢量封面 */
-export function generateCoverDataUri(title: string, subtitle = ''): string {
-  let hash = 2166136261;
-  const seed = `${title}|${subtitle}`;
-  for (let i = 0; i < seed.length; i++) {
-    hash ^= seed.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const h1 = Math.abs(hash) % 360;
-  const h2 = (h1 + 48) % 360;
-  const h3 = (h1 + 112) % 360;
-  const initial = (title.trim()[0] || '♪').replace(/[<>&"']/g, '');
+/** 为无封面的本地歌曲生成统一极简炭灰黑胶占位封面（无花哨彩色） */
+export function generateCoverDataUri(_title: string, _subtitle = ''): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320">
     <defs>
-      <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="hsl(${h1},68%,46%)" />
-        <stop offset="55%" stop-color="hsl(${h2},62%,32%)" />
-        <stop offset="100%" stop-color="hsl(${h3},58%,22%)" />
+      <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#26272e" />
+        <stop offset="100%" stop-color="#17181d" />
       </linearGradient>
     </defs>
-    <rect width="320" height="320" fill="url(#g)" />
-    <circle cx="240" cy="84" r="96" fill="rgba(255,255,255,0.12)" />
-    <circle cx="76" cy="246" r="110" fill="rgba(0,0,0,0.16)" />
-    <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="rgba(255,255,255,0.86)" font-size="116" font-weight="700" font-family="system-ui,sans-serif">${initial}</text>
+    <rect width="320" height="320" fill="url(#bg)" />
+    <circle cx="160" cy="160" r="102" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="1.5" />
+    <circle cx="160" cy="160" r="76" fill="none" stroke="rgba(255,255,255,0.045)" stroke-width="1.2" />
+    <path d="M188 106V180C188 190 179 197 169 196C159 195 152 187 154 178C155 169 164 163 174 164C176 164 178 165 180 166V122L138 131V191C138 201 129 208 119 207C109 206 102 198 104 189C105 180 114 174 124 175C126 175 128 176 130 177V118L188 106Z" fill="rgba(255,255,255,0.28)" />
   </svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }

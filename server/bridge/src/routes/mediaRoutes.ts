@@ -1,0 +1,341 @@
+// Bridge 媒体聚合与解析路由：推荐、搜索、音源换源解析、歌词（含 LRCLIB 回退）、评论与详情。
+
+import type http from 'node:http';
+import type { URL } from 'node:url';
+import type { AudioSource, LyricsPayload, Quality, Song } from '@coda-omni/core';
+import { formatArtists, QUALITY_ORDER } from '@coda-omni/core';
+import type { LxCustomSourceManager } from '../lx/lxRuntime.js';
+import type { PluginHostManager } from '../runtime/pluginHost.js';
+import { readJson, sendJson } from '../http/requestUtils.js';
+
+/** 从公开免鉴权的 LRCLIB 社区歌词库回退检索歌词 */
+async function fetchCommunityLyrics(song: Song): Promise<LyricsPayload | null> {
+  try {
+    const params = new URLSearchParams({
+      track_name: song.title,
+      artist_name: formatArtists(song.artists).split('/')[0]?.trim() || '',
+    });
+    if (song.durationMs) params.set('duration', String(Math.round(song.durationMs / 1000)));
+    const res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
+      headers: { 'user-agent': 'Coda-Omni/0.1 (Noncommercial)' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      instrumental?: boolean;
+      syncedLyrics?: string;
+      plainLyrics?: string;
+    };
+    if (data.instrumental) return { instrumental: true, provider: 'LRCLIB' };
+    if (data.syncedLyrics) return { lrc: data.syncedLyrics, provider: 'LRCLIB' };
+    if (data.plainLyrics) return { lrc: data.plainLyrics, provider: 'LRCLIB' };
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function handleRecommendAggregation(
+  pluginManager: PluginHostManager,
+  filterPluginId: string
+): Promise<{ tracks: Record<string, unknown>[]; playlists: Record<string, unknown>[] }> {
+  const targetSources = pluginManager
+    .listSources()
+    .filter(
+      (s) =>
+        s.mode === 'enabled' &&
+        (s.capabilities.includes('recommendations@1') || s.capabilities.includes('recommend@1'))
+    )
+    .filter((s) => !filterPluginId || s.id === filterPluginId || s.pluginId === filterPluginId);
+
+  const tracks: Record<string, unknown>[] = [];
+  const playlists: Record<string, unknown>[] = [];
+
+  for (const src of targetSources) {
+    try {
+      const cap = src.capabilities.includes('recommendations@1') ? 'recommendations@1' : 'recommend@1';
+      let payload: {
+        songs?: Record<string, unknown>[];
+        tracks?: Record<string, unknown>[];
+        playlists?: Record<string, unknown>[];
+      } = {};
+      if (cap === 'recommendations@1') {
+        try {
+          payload = (await pluginManager.invokeCapability(
+            src.id,
+            'recommendations@1',
+            'getRecommendations',
+            []
+          )) as typeof payload;
+        } catch {
+          const songs = (await pluginManager
+            .invokeCapability(src.id, 'recommendations@1', 'getRecommendedSongs', [])
+            .catch(() => [])) as Record<string, unknown>[];
+          const pls = (await pluginManager
+            .invokeCapability(src.id, 'recommendations@1', 'getRecommendedPlaylists', [])
+            .catch(() => [])) as Record<string, unknown>[];
+          payload = { songs, playlists: pls };
+        }
+      } else {
+        payload = (await pluginManager.invokeCapability(src.id, 'recommend@1', 'getHome', [])) as typeof payload;
+      }
+      for (const s of payload?.songs ?? payload?.tracks ?? []) {
+        tracks.push({ ...s, sourceId: src.id, sourceName: src.name });
+      }
+      for (const p of payload?.playlists ?? []) {
+        playlists.push({ ...p, sourceId: src.id, sourceName: src.name });
+      }
+    } catch {
+      // 单个插件推荐失败不影响其余音源返回
+    }
+  }
+  return { tracks, playlists };
+}
+
+async function handleCommentsResolve(
+  pluginManager: PluginHostManager,
+  song: Song,
+  limit = 20,
+  offset = 0
+): Promise<{ items: Record<string, unknown>[]; total?: number; hasMore?: boolean }> {
+  const rt = pluginManager.getSourceRuntime(song.sourceId);
+  if (!rt) return { items: [], total: 0, hasMore: false };
+
+  let page:
+    | {
+        items?: Record<string, unknown>[];
+        comments?: Record<string, unknown>[];
+        hotComments?: Record<string, unknown>[];
+        total?: number;
+        hasMore?: boolean;
+      }
+    | undefined;
+  if (rt.capabilities['coda.comments@1']) {
+    page = (await pluginManager.invokeCapability(song.sourceId, 'coda.comments@1', 'getComments', [
+      song,
+      'hot',
+      offset,
+      limit,
+    ])) as typeof page;
+  } else if (rt.capabilities['comments@1']) {
+    page = (await pluginManager.invokeCapability(song.sourceId, 'comments@1', 'getSongComments', [
+      song,
+      limit,
+      offset,
+    ])) as typeof page;
+  } else {
+    return { items: [], total: 0, hasMore: false };
+  }
+
+  return {
+    items: page?.items ?? page?.comments ?? page?.hotComments ?? [],
+    total: page?.total,
+    hasMore: page?.hasMore,
+  };
+}
+
+async function handleDetailResolve(
+  pluginManager: PluginHostManager,
+  sourceId: string,
+  kind: 'playlist' | 'album' | 'artist',
+  id: string
+): Promise<unknown> {
+  const capMap = {
+    playlist: { cap: 'playlist@1', method: 'getPlaylistDetail' },
+    album: { cap: 'album@1', method: 'getAlbumDetail' },
+    artist: { cap: 'artist@1', method: 'getArtistDetail' },
+  } as const;
+  const spec = capMap[kind];
+  const rt = pluginManager.getSourceRuntime(sourceId);
+  if (!rt) return null;
+  if (rt.capabilities['catalog@1']) {
+    return pluginManager.invokeCapability(sourceId, 'catalog@1', spec.method, [{ id, sourceId }]);
+  }
+  if (rt.capabilities[spec.cap]) {
+    return pluginManager.invokeCapability(sourceId, spec.cap, spec.method, [id]);
+  }
+  return null;
+}
+
+export async function tryHandleMediaRoutes(
+  method: string,
+  pathname: string,
+  url: URL,
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  pluginManager: PluginHostManager,
+  lxManager: LxCustomSourceManager
+): Promise<boolean> {
+  if (method === 'GET' && pathname === '/api/recommend') {
+    const filterPlugin = url.searchParams.get('pluginId') || '';
+    const payload = await handleRecommendAggregation(pluginManager, filterPlugin);
+    sendJson(res, 200, payload);
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/comments') {
+    const body = await readJson<{ song: Song; limit?: number; offset?: number }>(req);
+    const page = await handleCommentsResolve(pluginManager, body.song, body.limit ?? 20, body.offset ?? 0);
+    sendJson(res, 200, page);
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/detail') {
+    const body = await readJson<{ sourceId: string; kind: 'playlist' | 'album' | 'artist'; id: string }>(req);
+    const detail = await handleDetailResolve(pluginManager, body.sourceId, body.kind, body.id);
+    sendJson(res, 200, { detail });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/aggregate/search') {
+    const body = await readJson<{
+      keyword: string;
+      type?: 'songs' | 'albums' | 'artists' | 'playlists';
+      sourceIds?: string[];
+      limit?: number;
+      offset?: number;
+    }>(req);
+
+    const searchType = body.type ?? 'songs';
+    const methodMap = {
+      songs: 'searchSongs',
+      albums: 'searchAlbums',
+      artists: 'searchArtists',
+      playlists: 'searchPlaylists',
+    } as const;
+    const limit = body.limit ?? 20;
+    const offset = body.offset ?? 0;
+
+    const targetSources = pluginManager
+      .listSources()
+      .filter((s) => s.mode === 'enabled' && s.capabilities.includes('search@1'))
+      .filter((s) => !body.sourceIds || body.sourceIds.length === 0 || body.sourceIds.includes(s.id));
+
+    const results = await Promise.all(
+      targetSources.map(async (src) => {
+        try {
+          const page = (await pluginManager.invokeCapability(
+            src.id,
+            'search@1',
+            methodMap[searchType],
+            [body.keyword, limit, offset]
+          )) as { items?: Record<string, unknown>[]; total?: number; hasMore?: boolean };
+
+          const items = (page?.items ?? []).map((item) => ({ ...item, sourceId: src.id }));
+          return { sourceId: src.id, sourceName: src.name, items, total: page?.total, hasMore: page?.hasMore };
+        } catch (err) {
+          return {
+            sourceId: src.id,
+            sourceName: src.name,
+            items: [],
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      })
+    );
+
+    sendJson(res, 200, { results });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/playback/resolve') {
+    const body = await readJson<{ song: Song; quality?: Quality }>(req);
+    const requestedQuality: Quality = body.quality ?? 'lossless';
+    const song = body.song;
+
+    const primaryRt = pluginManager.getSourceRuntime(song.sourceId);
+    if (primaryRt && primaryRt.capabilities['playback.audio@1']) {
+      const tiersToTry: Quality[] = [
+        requestedQuality,
+        ...QUALITY_ORDER.slice(0, QUALITY_ORDER.indexOf(requestedQuality)).reverse(),
+      ];
+      for (const tier of tiersToTry) {
+        try {
+          const audio = (await pluginManager.invokeCapability(
+            song.sourceId,
+            'playback.audio@1',
+            'getAudioSource',
+            [song, tier]
+          )) as AudioSource;
+          if (audio?.url) {
+            sendJson(res, 200, {
+              audio: { ...audio, quality: audio.quality ?? tier, resolvedBy: primaryRt.name },
+            });
+            return true;
+          }
+        } catch {
+          // 降级或进入回退
+        }
+      }
+    }
+
+    for (const src of pluginManager.listSources()) {
+      if (src.id === song.sourceId || !src.capabilities.includes('playback.audio@1')) continue;
+      const rt = pluginManager.getSourceRuntime(src.id);
+      const cap = rt?.capabilities['playback.audio@1'];
+      if (!cap?.foreignSongs) continue;
+      try {
+        const audio = (await pluginManager.invokeCapability(src.id, 'playback.audio@1', 'getAudioSource', [
+          {
+            source: song.sourceId,
+            id: song.id,
+            data: song.data,
+            title: song.title,
+            artists: formatArtists(song.artists).split(' / '),
+            album: typeof song.album === 'string' ? song.album : (song.album?.name ?? ''),
+            durationMs: song.durationMs ?? 0,
+          },
+          requestedQuality,
+        ])) as AudioSource;
+        if (audio?.url) {
+          sendJson(res, 200, { audio: { ...audio, resolvedBy: src.name } });
+          return true;
+        }
+      } catch {
+        // 继续尝试
+      }
+    }
+
+    const lxAudio = await lxManager.resolveUrl(song, requestedQuality);
+    if (lxAudio) {
+      sendJson(res, 200, { audio: lxAudio });
+      return true;
+    }
+
+    sendJson(res, 404, { error: '未能从已启用的插件或自定义音源解析到可用音频流' });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/lyrics/resolve') {
+    const body = await readJson<{ song: Song; allowCommunityFallback?: boolean }>(req);
+    const song = body.song;
+
+    const rt = pluginManager.getSourceRuntime(song.sourceId);
+    if (rt && rt.capabilities['lyrics@1']) {
+      try {
+        const payload = (await pluginManager.invokeCapability(song.sourceId, 'lyrics@1', 'getLyrics', [
+          song,
+        ])) as LyricsPayload;
+        if (payload && (payload.instrumental || payload.lrc || payload.main?.text)) {
+          sendJson(res, 200, { lyrics: { ...payload, provider: rt.name } });
+          return true;
+        }
+      } catch {
+        // 降级回退
+      }
+    }
+
+    if (body.allowCommunityFallback !== false) {
+      const fallback = await fetchCommunityLyrics(song);
+      if (fallback) {
+        sendJson(res, 200, { lyrics: fallback });
+        return true;
+      }
+    }
+
+    sendJson(res, 200, { lyrics: null });
+    return true;
+  }
+
+  return false;
+}

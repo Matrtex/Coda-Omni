@@ -127,6 +127,8 @@ export interface AudioSource {
   size?: number;
   durationMs?: number;
   encryption?: { scheme: 'qmc' | 'qishui'; key: string };
+  /** 需附带防盗链上游头时由 Bridge 签发的短时代理路径 */
+  proxiedUrl?: string;
   /** 解析来源说明（例如平台名或自定义音源名） */
   resolvedBy?: string;
 }

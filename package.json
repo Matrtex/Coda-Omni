@@ -12,8 +12,11 @@
   "scripts": {
     "dev": "node tools/dev_web.mjs",
     "dev:bridge": "npm --workspace=@coda-omni/bridge run dev",
+    "dev:bridge:rust": "cargo run --manifest-path server/bridge-rs/Cargo.toml --release",
     "dev:web": "npm --workspace=@coda-omni/web run dev",
     "build": "npm run build:core && npm run build:bridge && npm run build:web",
+    "build:bridge:rust": "cargo build --manifest-path server/bridge-rs/Cargo.toml --release",
+    "test:rust": "cargo test --manifest-path server/bridge-rs/Cargo.toml",
     "build:core": "npm --workspace=@coda-omni/core run build",
     "build:bridge": "npm --workspace=@coda-omni/bridge run build",
     "build:web": "npm --workspace=@coda-omni/web run build",

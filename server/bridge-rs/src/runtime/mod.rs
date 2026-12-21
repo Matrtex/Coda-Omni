@@ -1,0 +1,11 @@
+// 插件沙盒运行时入口：导出 QuickJS Actor 引擎、插件与洛雪管理器、宿主原语与安全工具。
+
+pub mod cookie_jar;
+pub mod crypto_host;
+pub mod host_net;
+pub mod host_ops;
+pub mod js_runtime;
+pub mod lx_manager;
+pub mod plugin_manager;
+pub mod shims;
+pub mod zip_util;

@@ -143,14 +143,14 @@ export default {
 <style>
 .page {
   flex-direction: column;
-  background-color: #0b0d14;
+  background-color: #111216;
   padding: 24px 28px 0;
 }
 .hero-card {
   flex-direction: column;
-  background-color: #161a27;
-  border-radius: 26px;
-  border: 1px solid #2b3248;
+  background-color: #17181d;
+  border-radius: 24px;
+  border: 1px solid #262830;
   padding: 24px;
 }
 .hero-top {
@@ -234,9 +234,9 @@ export default {
   justify-content: space-between;
   align-items: center;
   padding: 20px;
-  margin-bottom: 14px;
-  border-radius: 20px;
-  background-color: #151926;
+  margin-bottom: 12px;
+  border-radius: 18px;
+  background-color: #17181d;
 }
 .track-info {
   flex-direction: column;
@@ -278,7 +278,8 @@ export default {
   padding: 0 24px;
   margin-bottom: 12px;
   border-radius: 999px;
-  background-color: #1d2233;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(26, 28, 36, 0.88));
+  border: 1px solid rgba(255, 255, 255, 0.32);
   align-items: center;
   justify-content: space-between;
 }
@@ -306,7 +307,8 @@ export default {
 }
 .tab-bar {
   height: 96px;
-  background-color: #111420;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(22, 24, 30, 0.94));
+  border-top: 1px solid rgba(255, 255, 255, 0.24);
   justify-content: space-around;
   align-items: center;
   margin: 0 -28px;

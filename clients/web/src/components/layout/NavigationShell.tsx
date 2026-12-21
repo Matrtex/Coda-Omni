@@ -1,4 +1,4 @@
-// 桌面/平板液态玻璃侧边栏 + 手机端 WebGL2 光学透镜液态玻璃导航底栏。
+// Apple Music 布局风格液态玻璃侧边栏（顶部搜索栏 + 精炼主导航 + 封面缩略图歌单）与手机端光学透镜底栏。
 
 import React, { useEffect, useState } from 'react';
 import {
@@ -8,30 +8,65 @@ import {
   Home,
   Library,
   Puzzle,
+  Radio,
   Search,
   Settings,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
 import { useApp, type NavTab } from '../../state/AppContext';
-import { GlassCard, GlassLens, GlassThemeSwitchButton } from '../common/LiquidGlassUI';
+import { buildProxiedImageUrl } from '../../services/bridgeApi';
+import { generateCoverDataUri } from '../../services/localAudio';
+import {
+  GlassButton,
+  GlassLens,
+  GlassThemeSwitchButton,
+  LiquidGlassCapsule,
+} from '../common/LiquidGlassUI';
 
-const DISCOVER_ITEMS: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
-  { id: 'home', label: '推荐', icon: <Home size={18} /> },
-  { id: 'explore', label: '探索', icon: <Compass size={18} /> },
-  { id: 'search', label: '聚合搜索', icon: <Search size={18} /> },
-  { id: 'coverflow', label: '封面流', icon: <Disc3 size={18} /> },
+const PRIMARY_ITEMS: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
+  { id: 'home', label: '主页', icon: <Home size={17} /> },
+  { id: 'explore', label: '新发现', icon: <Compass size={17} /> },
+  { id: 'coverflow', label: '封面流', icon: <Disc3 size={17} /> },
 ];
 
 const LIBRARY_ITEMS: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
-  { id: 'library', label: '音乐库', icon: <Library size={18} /> },
-  { id: 'report', label: '听歌报告', icon: <BarChart3 size={18} /> },
+  { id: 'library', label: '音乐库', icon: <Library size={17} /> },
+  { id: 'report', label: '听歌报告', icon: <BarChart3 size={17} /> },
 ];
 
 const SYSTEM_ITEMS: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
-  { id: 'plugins', label: '插件与音源', icon: <Puzzle size={18} /> },
-  { id: 'settings', label: '设置', icon: <Settings size={18} /> },
+  { id: 'plugins', label: '平台与账号', icon: <Puzzle size={17} /> },
+  { id: 'settings', label: '设置', icon: <Settings size={17} /> },
 ];
+
+const CodaBrandMark: React.FC<{ isPlaying: boolean; isDark: boolean }> = ({ isPlaying, isDark }) => (
+  <span className={`brand-logo ${isPlaying ? 'is-playing' : ''}`} aria-hidden="true">
+    <svg viewBox="0 0 256 256" width="30" height="30" fill="none">
+      <rect
+        x="8"
+        y="8"
+        width="240"
+        height="240"
+        rx="58"
+        fill={isDark ? '#1c1d23' : '#f4f4f7'}
+        stroke={isDark ? 'rgba(255,255,255,0.14)' : 'rgba(18,19,24,0.1)'}
+        strokeWidth="4"
+      />
+      <path
+        d="M178.5 74.5 A72 72 0 1 0 173.5 182"
+        stroke={isDark ? '#f5f6fa' : '#18191f'}
+        strokeWidth="16"
+        strokeLinecap="round"
+      />
+      <g transform="rotate(-11 128 128)" fill={isDark ? '#f5f6fa' : '#18191f'}>
+        <rect className="wave-bar w1" x="95" y="114" width="10" height="37" rx="5" />
+        <rect className="wave-bar w2" x="114" y="86" width="10.5" height="70" rx="5.25" />
+        <rect className="wave-bar w3" x="133" y="106" width="10.5" height="52" rx="5.25" />
+        <rect className="wave-bar w4" x="152" y="108" width="9.5" height="32" rx="4.75" />
+      </g>
+      <circle cx="186" cy="116" r="11" fill="#fa2d48" />
+    </svg>
+  </span>
+);
 
 export const Sidebar: React.FC = () => {
   const {
@@ -41,154 +76,171 @@ export const Sidebar: React.FC = () => {
     activeSources,
     selectedSourceId,
     setSelectedSourceId,
-    likedSongs,
-    localTracks,
     localPlaylists,
     openDetail,
     isDarkTheme,
+    isPlaying,
     updatePreferences,
   } = useApp();
 
   return (
-    <aside className="sidebar">
-      <div className="brand-header">
-        <img src="/icon.svg" alt="Coda-Omni" className="brand-logo" />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="brand-title">Coda-Omni</div>
+    <aside
+      className="sidebar ios-crystal-panel"
+      aria-label="主导航栏"
+      onPointerMove={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        e.currentTarget.style.setProperty('--glass-mx', `${Math.round(e.clientX - rect.left)}px`);
+        e.currentTarget.style.setProperty('--glass-my', `${Math.round(e.clientY - rect.top)}px`);
+        e.currentTarget.style.setProperty('--glass-glow', '1');
+      }}
+      onPointerLeave={(e) => {
+        e.currentTarget.style.setProperty('--glass-glow', '0');
+      }}
+    >
+      <div className="sidebar-scroll">
+        <div className="brand-header">
+          <CodaBrandMark isPlaying={isPlaying} isDark={isDarkTheme} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="brand-title">Coda-Omni</div>
+          </div>
+          <GlassThemeSwitchButton
+            isDark={isDarkTheme}
+            onToggle={(next) => updatePreferences({ themeMode: next })}
+          />
         </div>
-        <span className="brand-badge">Web</span>
-        <GlassThemeSwitchButton
-          isDark={isDarkTheme}
-          onToggle={(next) => updatePreferences({ themeMode: next })}
-        />
-      </div>
 
-      <div className="nav-group">
-        <div className="nav-group-label">发现</div>
-        {DISCOVER_ITEMS.map((item) => (
-          <button
-            key={item.id}
-            className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
-            onClick={() => setActiveTab(item.id)}
-          >
-            {item.icon}
-            <span>{item.label}</span>
-          </button>
-        ))}
-      </div>
+        {/* Apple Music 经典侧栏顶部水感玻璃搜索入口 */}
+        <button
+          type="button"
+          className="sidebar-search"
+          aria-label="搜索歌曲、艺人或专辑"
+          onClick={() => setActiveTab('search')}
+        >
+          <Search size={14} />
+          <span>搜索</span>
+        </button>
 
-      <div className="nav-group">
-        <div className="nav-group-label">资料库</div>
-        {LIBRARY_ITEMS.map((item) => (
-          <button
-            key={item.id}
-            className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
-            onClick={() => setActiveTab(item.id)}
-          >
-            {item.icon}
-            <span>{item.label}</span>
-            {item.id === 'library' && likedSongs.length + localTracks.length > 0 && (
-              <span className="nav-item-badge">{likedSongs.length + localTracks.length}</span>
-            )}
-          </button>
-        ))}
-
-        {localPlaylists.slice(0, 6).map((pl) => (
-          <button
-            key={pl.id}
-            className="nav-item"
-            style={{ paddingLeft: 20, fontSize: 13 }}
-            onClick={() =>
-              openDetail({
-                kind: 'playlist',
-                localPlaylistId: pl.id,
-                playlist: {
-                  id: pl.id,
-                  sourceId: 'local',
-                  title: pl.title,
-                  description: pl.description,
-                  coverUrl: pl.coverUrl || pl.songs[0]?.coverUrl,
-                  trackCount: pl.songs.length,
-                },
-              })
-            }
-          >
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {pl.title}
-            </span>
-            <span className="nav-item-badge">{pl.songs.length}</span>
-          </button>
-        ))}
-      </div>
-
-      {activeSources.length > 0 && (
         <div className="nav-group">
-          <div className="nav-group-label">已接入插件平台</div>
-          <button
-            className={`nav-item ${selectedSourceId === 'aggregate' ? 'active' : ''}`}
-            onClick={() => {
-              setSelectedSourceId('aggregate');
-              setActiveTab('home');
-            }}
-          >
-            <span>聚合视图</span>
-            <span className="nav-item-badge">{activeSources.length}</span>
-          </button>
-          {activeSources.map((src) => (
+          {PRIMARY_ITEMS.map((item) => (
             <button
-              key={src.id}
-              className={`nav-item ${selectedSourceId === src.id ? 'active' : ''}`}
-              onClick={() => {
-                setSelectedSourceId(src.id);
-                setActiveTab('home');
-              }}
+              key={item.id}
+              className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
+              onClick={() => setActiveTab(item.id)}
             >
-              <span
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: '50%',
-                  background: src.palette?.[0] || 'var(--accent)',
-                  flexShrink: 0,
-                }}
-              />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {src.name}
-              </span>
+              {item.icon}
+              <span>{item.label}</span>
             </button>
           ))}
         </div>
-      )}
 
-      <div className="nav-group" style={{ marginTop: 'auto', marginBottom: 8 }}>
-        <div className="nav-group-label">系统</div>
-        {SYSTEM_ITEMS.map((item) => (
-          <button
-            key={item.id}
-            className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
-            onClick={() => setActiveTab(item.id)}
-          >
-            {item.icon}
-            <span>{item.label}</span>
-            {item.id === 'plugins' && <span className="nav-item-badge">{activeSources.length}</span>}
-          </button>
-        ))}
+        <div className="nav-group">
+          <div className="nav-group-label">资料库</div>
+          {LIBRARY_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
+              onClick={() => setActiveTab(item.id)}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
 
-        <div
-          style={{
-            marginTop: 10,
-            padding: '8px 10px',
-            borderRadius: 12,
-            background: 'var(--bg-surface)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            fontSize: 11.5,
-            color: bridgeOnline ? '#4ade80' : 'var(--text-tertiary)',
-          }}
-        >
-          {bridgeOnline ? <Wifi size={14} /> : <WifiOff size={14} />}
-          <span>{bridgeOnline ? '插件桥接服务在线' : '离线纯本地模式'}</span>
+        {activeSources.length > 0 && (
+          <div className="nav-group">
+            <div className="nav-group-label">音乐平台</div>
+            <button
+              className={`nav-item ${activeTab === 'home' && selectedSourceId === 'aggregate' ? 'active' : ''}`}
+              onClick={() => {
+                setSelectedSourceId('aggregate');
+                setActiveTab('home');
+              }}
+            >
+              <Radio size={15} />
+              <span>全部平台</span>
+            </button>
+            {activeSources.map((src) => (
+              <button
+                key={src.id}
+                className={`nav-item ${activeTab === 'home' && selectedSourceId === src.id ? 'active' : ''}`}
+                onClick={() => {
+                  setSelectedSourceId(src.id);
+                  setActiveTab('home');
+                }}
+              >
+                <span
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    background: src.palette?.[0] || '#fa2d48',
+                    flexShrink: 0,
+                  }}
+                />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {src.name}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {localPlaylists.length > 0 && (
+          <div className="nav-group">
+            <div className="nav-group-label">播放列表</div>
+            {localPlaylists.slice(0, 6).map((pl) => {
+              const thumb =
+                buildProxiedImageUrl(pl.coverUrl || pl.songs[0]?.coverUrl) ||
+                generateCoverDataUri(pl.title);
+              return (
+                <button
+                  key={pl.id}
+                  className="nav-item"
+                  style={{ fontSize: 13 }}
+                  onClick={() =>
+                    openDetail({
+                      kind: 'playlist',
+                      localPlaylistId: pl.id,
+                      playlist: {
+                        id: pl.id,
+                        sourceId: 'local',
+                        title: pl.title,
+                        description: pl.description,
+                        coverUrl: pl.coverUrl || pl.songs[0]?.coverUrl,
+                        trackCount: pl.songs.length,
+                      },
+                    })
+                  }
+                >
+                  <img className="sidebar-playlist-thumb" src={thumb} alt="" />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {pl.title}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="sidebar-footer">
+          {SYSTEM_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
+              onClick={() => setActiveTab(item.id)}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+              {item.id === 'plugins' && (
+                <span
+                  className="sidebar-status-dot"
+                  title={bridgeOnline ? '插件桥接服务在线' : '离线本地模式'}
+                  style={{ background: bridgeOnline ? '#34d399' : 'var(--text-tertiary)' }}
+                />
+              )}
+            </button>
+          ))}
         </div>
       </div>
     </aside>
@@ -196,7 +248,7 @@ export const Sidebar: React.FC = () => {
 };
 
 export const MobileTopBar: React.FC = () => {
-  const { activeTab, setActiveTab, isDarkTheme, updatePreferences } = useApp();
+  const { activeTab, setActiveTab, isDarkTheme, isPlaying, updatePreferences } = useApp();
   const [isMobile, setIsMobile] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
   );
@@ -213,7 +265,7 @@ export const MobileTopBar: React.FC = () => {
   return (
     <header className="mobile-topbar">
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <img src="/icon.svg" alt="Coda-Omni" className="brand-logo" />
+        <CodaBrandMark isPlaying={isPlaying} isDark={isDarkTheme} />
         <span className="brand-title">Coda-Omni</span>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -266,48 +318,64 @@ export const MobileTabBar: React.FC = () => {
   if (!isMobile) return null;
 
   const items: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
-    { id: 'home', label: '推荐', icon: <Home size={18} /> },
-    { id: 'explore', label: '探索', icon: <Compass size={18} /> },
-    { id: 'search', label: '搜索', icon: <Search size={18} /> },
+    { id: 'home', label: '主页', icon: <Home size={18} /> },
+    { id: 'explore', label: '新发现', icon: <Compass size={18} /> },
     { id: 'library', label: '音乐库', icon: <Library size={18} /> },
-    { id: 'plugins', label: '插件', icon: <Puzzle size={18} /> },
+    { id: 'plugins', label: '扩展', icon: <Puzzle size={18} /> },
   ];
 
+  const mainValue = items.some((i) => i.id === activeTab) ? activeTab : null;
+
   return (
-    <GlassCard
-      live
-      blur={4}
-      className="mobile-tabbar !p-1.5 rounded-[26px]"
-      role="tablist"
-      aria-label="主导航"
-    >
-      <div data-glass-host="" className="relative isolate grid w-full grid-cols-5 items-center">
-        <GlassLens value={activeTab} />
-        {items.map((item) => {
-          const selected = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              role="tab"
-              aria-selected={selected}
-              className={`mobile-tab-btn relative ${selected ? 'active' : ''}`}
-              onClick={() => setActiveTab(item.id)}
-            >
-              {selected && (
-                <span
-                  aria-hidden
-                  data-glass-highlight=""
-                  className="absolute inset-0 rounded-[18px] bg-[#fc3c44]/18 [[data-glass-moving]_&]:opacity-0"
-                />
-              )}
-              <span className="relative z-20 flex flex-col items-center gap-0.5">
-                {item.icon}
-                <span>{item.label}</span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    </GlassCard>
+    <div className="mobile-dock-wrap">
+      <LiquidGlassCapsule
+        live
+        className="mobile-tabbar !p-1.5 rounded-full"
+        role="tablist"
+        aria-label="主导航"
+      >
+        <div data-glass-host="" className="relative isolate grid w-full grid-cols-4 items-center">
+          <GlassLens value={mainValue} />
+          {items.map((item) => {
+            const selected = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                role="tab"
+                aria-selected={selected}
+                className={`mobile-tab-btn relative ${selected ? 'active' : ''}`}
+                onClick={() => setActiveTab(item.id)}
+              >
+                {selected && (
+                  <span
+                    aria-hidden
+                    data-glass-highlight=""
+                    className="absolute inset-0 rounded-full bg-white/16 dark:bg-white/14 [[data-glass-moving]_&]:opacity-0"
+                  />
+                )}
+                <span className="relative z-20 flex flex-col items-center gap-0.5">
+                  {item.icon}
+                  <span>{item.label}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </LiquidGlassCapsule>
+
+      {/* iOS 26 标志性独立圆形悬浮液态玻璃搜索球 */}
+      <GlassButton
+        size="lg"
+        material="clear"
+        className={`mobile-search-orb ios-liquid-orb ${
+          activeTab === 'search' ? '!text-[#fa2d48]' : 'text-neutral-800 dark:text-white/90'
+        }`}
+        aria-label="搜索"
+        title="搜索"
+        onClick={() => setActiveTab('search')}
+      >
+        <Search size={21} />
+      </GlassButton>
+    </div>
   );
 };

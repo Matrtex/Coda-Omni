@@ -114,8 +114,18 @@ public final class BridgeClient {
             "quality": quality,
         ]
         guard let json = await sendJson(method: "POST", path: "/api/playback/resolve", payload: body),
-              let audio = json["audio"] as? [String: Any],
-              let urlStr = audio["url"] as? String, !urlStr.isEmpty else {
+              let audio = json["audio"] as? [String: Any] else {
+            return nil
+        }
+        let proxied = audio["proxiedUrl"] as? String
+        let rawUrl = audio["url"] as? String
+        let resolvedUrl: String?
+        if let p = proxied, !p.isEmpty {
+            resolvedUrl = p.hasPrefix("http") ? p : "\(baseUrl)\(p)"
+        } else {
+            resolvedUrl = rawUrl
+        }
+        guard let urlStr = resolvedUrl, !urlStr.isEmpty else {
             return nil
         }
         let q = (audio["quality"] as? String) ?? quality
@@ -201,7 +211,7 @@ public final class BridgeClient {
         return liked.compactMap { Self.parseSongRow($0, fallbackSource: "sync") }
     }
 
-    private func getJson(path: String) async -> [String: Any]? {
+    func getJson(path: String) async -> [String: Any]? {
         guard let url = URL(string: "\(baseUrl)\(path)") else { return nil }
         do {
             let (data, resp) = try await session.data(from: url)
@@ -212,7 +222,7 @@ public final class BridgeClient {
         }
     }
 
-    private func sendJson(method: String, path: String, payload: [String: Any]) async -> [String: Any]? {
+    func sendJson(method: String, path: String, payload: [String: Any]) async -> [String: Any]? {
         guard let url = URL(string: "\(baseUrl)\(path)") else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = method
@@ -247,7 +257,7 @@ public final class BridgeClient {
         return "未知歌手"
     }
 
-    private static func parseSongRow(_ row: [String: Any], fallbackSource: String) -> SongModel? {
+    static func parseSongRow(_ row: [String: Any], fallbackSource: String) -> SongModel? {
         guard let id = (row["id"] as? String) ?? (row["id"] as? Int).map(String.init) else { return nil }
         let title = (row["title"] as? String) ?? (row["name"] as? String) ?? "未命名曲目"
         let artist = extractArtists(row["artists"] ?? row["artist"] ?? row["artistText"])
@@ -272,7 +282,7 @@ public final class BridgeClient {
         )
     }
 
-    private func encodeQuery(_ value: String) -> String {
+    func encodeQuery(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? value
     }
 }

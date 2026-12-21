@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
+import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 
-from coda_omni_linux.audio_engine import NativeGStreamerEngine
-from coda_omni_linux.bridge_client import BridgeClient
-from coda_omni_linux.models import (
+from coda_omni_linux.core.bridge_client import BridgeClient
+from coda_omni_linux.core.models import (
     ListeningRecord,
     Song,
     build_listening_report,
@@ -19,7 +21,8 @@ from coda_omni_linux.models import (
     format_quality_label,
     parse_lrc,
 )
-from coda_omni_linux.mpris_service import MprisController
+from coda_omni_linux.media.audio_engine import NativeGStreamerEngine
+from coda_omni_linux.media.mpris_service import MprisController
 
 
 class LinuxCoreParityTest(unittest.TestCase):
@@ -145,6 +148,210 @@ class LinuxCoreParityTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_gtk4_pages_and_callbacks_wiring(self) -> None:
+        """使用轻量 GTK4/Adw 桩对象实际执行 app.main()，验证拆分后的 5 个页面构建器与全部回调绑定。"""
+
+        class FakeWidget:
+            def __init__(self, **kwargs: object) -> None:
+                self.props = dict(kwargs)
+                self.children: list[FakeWidget] = []
+                self.signals: dict[str, list[object]] = {}
+                self.css_classes: list[str] = []
+                self.text = str(kwargs.get('text', kwargs.get('label', '')))
+                self.child: object = kwargs.get('child')
+
+            def append(self, child: object) -> None:
+                self.children.append(child)  # type: ignore[arg-type]
+
+            def remove(self, child: object) -> None:
+                if child in self.children:
+                    self.children.remove(child)  # type: ignore[arg-type]
+
+            def get_first_child(self) -> object | None:
+                return self.children[0] if self.children else None
+
+            def set_child(self, child: object) -> None:
+                self.child = child
+
+            def add_css_class(self, cls: str) -> None:
+                self.css_classes.append(cls)
+
+            def connect(self, sig: str, cb: object) -> None:
+                self.signals.setdefault(sig, []).append(cb)
+
+            def emit(self, sig: str, *args: object) -> None:
+                for cb in list(self.signals.get(sig, [])):
+                    cb(self, *args)  # type: ignore[operator]
+
+            def set_text(self, val: str) -> None:
+                self.text = val
+
+            def get_text(self) -> str:
+                return self.text
+
+            def set_margin_top(self, _v: int) -> None:
+                return
+
+            def set_margin_bottom(self, _v: int) -> None:
+                return
+
+            def set_margin_start(self, _v: int) -> None:
+                return
+
+            def set_margin_end(self, _v: int) -> None:
+                return
+
+            def set_valign(self, _v: object) -> None:
+                return
+
+            def set_pixel_size(self, _v: int) -> None:
+                return
+
+            def set_default_size(self, _w: int, _h: int) -> None:
+                return
+
+            def set_decorated(self, _v: bool) -> None:
+                return
+
+            def set_resizable(self, _v: bool) -> None:
+                return
+
+            def set_content(self, c: object) -> None:
+                self.child = c
+
+            def set_sidebar(self, c: object) -> None:
+                self.props['sidebar'] = c
+
+            def set_paintable(self, p: object) -> None:
+                self.props['paintable'] = p
+
+            def present(self) -> None:
+                self.props['visible'] = True
+
+            def hide(self) -> None:
+                self.props['visible'] = False
+
+            def close(self) -> None:
+                self.props['closed'] = True
+
+        class FakeStack(FakeWidget):
+            def __init__(self, **kwargs: object) -> None:
+                super().__init__(**kwargs)
+                self.pages: dict[str, object] = {}
+                self.visible: str = ''
+
+            def add_named(self, widget: object, name: str) -> None:
+                self.pages[name] = widget
+
+            def add_titled(self, widget: object, name: str, _title: str) -> None:
+                self.pages[name] = widget
+
+            def set_visible_child_name(self, name: str) -> None:
+                self.visible = name
+
+        class FakeImage(FakeWidget):
+            @staticmethod
+            def new_from_icon_name(name: str) -> FakeWidget:
+                return FakeWidget(icon_name=name)
+
+        class FakeStyleManager:
+            @staticmethod
+            def get_default() -> FakeStyleManager:
+                return FakeStyleManager()
+
+            def set_color_scheme(self, _scheme: object) -> None:
+                return
+
+        class FakeNavPage:
+            @staticmethod
+            def new(child: object, title: str) -> FakeWidget:
+                return FakeWidget(child=child, title=title)
+
+        created_app: list[object] = []
+
+        class FakeAdwApp:
+            def __init__(self, application_id: str = '') -> None:
+                self.application_id = application_id
+                created_app.append(self)
+
+            def run(self, _argv: object) -> int:
+                self.do_activate()  # type: ignore[attr-defined]
+                return 0
+
+        gtk_mod = types.SimpleNamespace(
+            Orientation=types.SimpleNamespace(VERTICAL=1, HORIZONTAL=0),
+            Align=types.SimpleNamespace(CENTER=1),
+            Box=FakeWidget,
+            Label=FakeWidget,
+            Button=FakeWidget,
+            Entry=FakeWidget,
+            ListBox=FakeWidget,
+            ListBoxRow=FakeWidget,
+            ScrolledWindow=FakeWidget,
+            Expander=FakeWidget,
+            Stack=FakeStack,
+            StackSwitcher=FakeWidget,
+            Window=FakeWidget,
+            Picture=FakeWidget,
+            Image=FakeImage,
+            FileDialog=FakeWidget,
+        )
+        adw_mod = types.SimpleNamespace(
+            Application=FakeAdwApp,
+            ApplicationWindow=FakeWidget,
+            HeaderBar=FakeWidget,
+            NavigationSplitView=FakeWidget,
+            NavigationPage=FakeNavPage,
+            StyleManager=FakeStyleManager,
+            ColorScheme=types.SimpleNamespace(FORCE_DARK=1),
+        )
+        glib_mod = types.SimpleNamespace(timeout_add=lambda _ms, _cb: 1, source_remove=lambda _id: True)
+        gi_repo = types.ModuleType('gi.repository')
+        gi_repo.Gtk = gtk_mod  # type: ignore[attr-defined]
+        gi_repo.Adw = adw_mod  # type: ignore[attr-defined]
+        gi_repo.GLib = glib_mod  # type: ignore[attr-defined]
+        gi_mod = types.ModuleType('gi')
+        gi_mod.require_version = lambda _n, _v: None  # type: ignore[attr-defined]
+        gi_mod.repository = gi_repo  # type: ignore[attr-defined]
+
+        from coda_omni_linux import app as linux_app
+        from coda_omni_linux.ui.pages.platforms_page import (
+            render_catalog_list,
+            render_platforms_list,
+            render_plugins_list,
+        )
+
+        with mock.patch.dict(sys.modules, {'gi': gi_mod, 'gi.repository': gi_repo}):
+            with mock.patch.object(linux_app, 'apply_coda_css', lambda: None):
+                rc = linux_app.main()
+
+            self.assertEqual(rc, 0)
+            app_inst = created_app[0]
+            self.assertEqual(set(app_inst.stack.pages.keys()), {'home', 'search', 'lyrics', 'report', 'plugins'})  # type: ignore[attr-defined]
+            app_inst.adjust_offset(500)  # type: ignore[attr-defined]
+            self.assertIn('+0.5s', app_inst.offset_label.get_text())  # type: ignore[attr-defined]
+            self.assertTrue(app_inst.desktop_lyrics.toggle())  # type: ignore[attr-defined]
+            app_inst.desktop_lyrics.update_lyric('测试主歌词', 'Test Trans')  # type: ignore[attr-defined]
+            self.assertFalse(app_inst.desktop_lyrics.toggle())  # type: ignore[attr-defined]
+            app_inst._tick_playback()  # type: ignore[attr-defined]
+            app_inst._refresh_report_view()  # type: ignore[attr-defined]
+            self.assertIn('近 30 天听歌报告', app_inst.report_summary_label.get_text())  # type: ignore[attr-defined]
+
+            render_catalog_list(gtk_mod, app_inst, [{'id': 'demo', 'name': '演示平台', 'installed': False}])
+            self.assertEqual(len(app_inst.catalog_list.children), 1)  # type: ignore[attr-defined]
+            render_platforms_list(
+                gtk_mod,
+                app_inst,
+                [{'source': {'id': 'demo', 'name': '演示平台'}, 'auth': {'supported': True, 'loggedIn': False}}],
+            )
+            self.assertEqual(len(app_inst.platforms_list.children), 1)  # type: ignore[attr-defined]
+            render_plugins_list(
+                gtk_mod,
+                app_inst,
+                [{'id': 'p1', 'mode': 'enabled', 'manifest': {'name': '测试插件', 'version': '1.0.0'}}],
+            )
+            self.assertEqual(len(app_inst.plugins_list.children), 1)  # type: ignore[attr-defined]
 
 
 if __name__ == '__main__':

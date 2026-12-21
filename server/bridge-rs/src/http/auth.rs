@@ -1,0 +1,471 @@
+// 平台账号登录、会话持久化恢复与资料库同步路由（统一驱动 Coda auth@1 / library@1 与 QPlayer 账号接口）。
+
+use super::{err_resp, ok, BridgeState};
+use crate::domain::auth_store::{render_qr_png_base64, render_qr_svg};
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+fn extract_string_map(val: &Value) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    if let Some(obj) = val.as_object() {
+        for (k, v) in obj {
+            if let Some(s) = v.as_str() {
+                out.insert(k.clone(), s.to_string());
+            } else if !v.is_null() {
+                out.insert(k.clone(), v.to_string());
+            }
+        }
+    } else if let Some(s) = val.as_str() {
+        if !s.trim().is_empty() {
+            out.insert("cookie".to_string(), s.trim().to_string());
+        }
+    }
+    out
+}
+
+fn strip_data_url_prefix(raw: &str) -> String {
+    if let Some(idx) = raw.find("base64,") {
+        raw[idx + 7..].trim().to_string()
+    } else {
+        raw.trim().to_string()
+    }
+}
+
+async fn fetch_profile_and_membership(
+    st: &BridgeState,
+    source_id: &str,
+    creds: &HashMap<String, String>,
+) -> (Option<Value>, Option<Value>) {
+    let creds_val = serde_json::to_value(creds).unwrap_or_else(|_| json!({}));
+    let profile = st
+        .plugin_manager
+        .invoke_capability(source_id, "auth@1", "getProfile", std::slice::from_ref(&creds_val))
+        .await
+        .ok()
+        .filter(|v| !v.is_null());
+    let membership = st
+        .plugin_manager
+        .invoke_capability(source_id, "auth@1", "getMembership", &[creds_val])
+        .await
+        .ok()
+        .filter(|v| !v.is_null());
+    (profile, membership)
+}
+
+async fn finalize_login_session(
+    st: &BridgeState,
+    source_id: &str,
+    creds: HashMap<String, String>,
+    fallback_nickname: Option<String>,
+) -> (Option<Value>, Option<Value>) {
+    let creds_val = serde_json::to_value(&creds).unwrap_or_else(|_| json!({}));
+    let _ = st
+        .plugin_manager
+        .invoke_capability(source_id, "auth@1", "restoreSession", &[creds_val])
+        .await;
+    let (mut profile, membership) = fetch_profile_and_membership(st, source_id, &creds).await;
+    if profile.is_none() {
+        if let Some(nick) = fallback_nickname.filter(|s| !s.trim().is_empty()) {
+            profile = Some(json!({ "nickname": nick }));
+        }
+    }
+    st.auth_store
+        .save(source_id, creds, profile.clone(), membership.clone());
+    (profile, membership)
+}
+
+/// 启动或插件安装后自动将已保存的平台凭据恢复到沙盒运行时。
+pub async fn restore_saved_sessions(st: &BridgeState) {
+    let ids = st.auth_store.list_ids();
+    for source_id in ids {
+        let Some(saved) = st.auth_store.get(&source_id) else {
+            continue;
+        };
+        if st.plugin_manager.get_source_runtime(&source_id).is_none() {
+            continue;
+        }
+        let creds_val = serde_json::to_value(&saved.credentials).unwrap_or_else(|_| json!({}));
+        let _ = st
+            .plugin_manager
+            .invoke_capability(&source_id, "auth@1", "restoreSession", &[creds_val])
+            .await;
+    }
+}
+
+async fn build_source_auth_state(st: &BridgeState, source_id: &str) -> Value {
+    let inspect = st.plugin_manager.inspect_auth(source_id).await;
+    let saved = st.auth_store.get(source_id);
+    let mut logged_in = saved.is_some();
+    let mut profile = saved.as_ref().and_then(|s| s.profile.clone());
+    let mut membership = saved.as_ref().and_then(|s| s.membership.clone());
+
+    if let Some(ref sess) = saved {
+        if profile.is_none() && inspect.get("hasProfile").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let (p, m) = fetch_profile_and_membership(st, source_id, &sess.credentials).await;
+            if p.is_some() || m.is_some() {
+                st.auth_store.update_profile(source_id, p.clone(), m.clone());
+                profile = p.or(profile);
+                membership = m.or(membership);
+            }
+        }
+    } else if inspect.get("hasProfile").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if let Ok(p) = st
+            .plugin_manager
+            .invoke_capability(source_id, "auth@1", "getProfile", &[json!({})])
+            .await
+        {
+            if !p.is_null() && p.get("nickname").and_then(|v| v.as_str()).is_some() {
+                logged_in = true;
+                profile = Some(p);
+            }
+        }
+    }
+
+    json!({
+        "sourceId": source_id,
+        "supported": inspect.get("supported").and_then(|v| v.as_bool()).unwrap_or(false),
+        "loggedIn": logged_in,
+        "qr": inspect.get("qr").and_then(|v| v.as_bool()).unwrap_or(false),
+        "sms": inspect.get("sms").and_then(|v| v.as_bool()).unwrap_or(false),
+        "cookie": inspect.get("cookie").and_then(|v| v.as_bool()).unwrap_or(false),
+        "qrChannels": inspect.get("qrChannels").cloned().unwrap_or_else(|| json!([])),
+        "hasLibrary": inspect.get("hasLibrary").and_then(|v| v.as_bool()).unwrap_or(false),
+        "hasLogout": inspect.get("hasLogout").and_then(|v| v.as_bool()).unwrap_or(false),
+        "profile": profile,
+        "membership": membership,
+        "updatedAt": saved.map(|s| s.updated_at),
+    })
+}
+
+pub(crate) async fn get_auth_summary(State(st): State<Arc<BridgeState>>) -> Response {
+    let sources = st.plugin_manager.list_sources();
+    let mut items = Vec::with_capacity(sources.len());
+    for src in sources {
+        let auth = build_source_auth_state(&st, &src.id).await;
+        items.push(json!({
+            "source": src,
+            "auth": auth,
+        }));
+    }
+    ok(json!({ "platforms": items }))
+}
+
+pub(crate) async fn get_source_auth_state(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+) -> Response {
+    if st.plugin_manager.get_source_runtime(&id).is_none() {
+        return err_resp(StatusCode::NOT_FOUND, format!("音源未启用或不存在: {id}"));
+    }
+    ok(build_source_auth_state(&st, &id).await)
+}
+
+#[derive(Deserialize, Default)]
+pub(crate) struct CreateQrBody {
+    channel: Option<String>,
+}
+
+pub(crate) async fn create_qr_login(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+    body: Option<Json<CreateQrBody>>,
+) -> Response {
+    let channel = body.and_then(|b| b.0.channel);
+    let args: Vec<Value> = match channel.filter(|c| !c.trim().is_empty()) {
+        Some(ch) => vec![Value::String(ch)],
+        None => Vec::new(),
+    };
+    let raw = match st
+        .plugin_manager
+        .invoke_capability(&id, "auth@1", "createQr", &args)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
+    };
+
+    let key = raw
+        .get("key")
+        .or_else(|| raw.get("sessionId"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let qr_url = raw
+        .get("url")
+        .or_else(|| raw.get("qrUrl"))
+        .or_else(|| raw.get("qrcode"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let prompt = raw
+        .get("prompt")
+        .or_else(|| raw.get("message"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let mut image_base64 = raw
+        .get("imageBase64")
+        .or_else(|| raw.get("qrImageBase64"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(strip_data_url_prefix);
+    let mut qr_svg: Option<String> = None;
+
+    if let Some(ref content) = qr_url {
+        qr_svg = render_qr_svg(content);
+        if image_base64.is_none() {
+            image_base64 = render_qr_png_base64(content);
+        }
+    }
+
+    let image_data_url = image_base64
+        .as_ref()
+        .map(|b64| format!("data:image/png;base64,{b64}"));
+
+    ok(json!({
+        "key": key,
+        "url": qr_url,
+        "imageBase64": image_base64,
+        "imageDataUrl": image_data_url,
+        "qrSvg": qr_svg,
+        "prompt": prompt,
+    }))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct QrKeyBody {
+    key: String,
+}
+
+pub(crate) async fn poll_qr_login(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+    Json(body): Json<QrKeyBody>,
+) -> Response {
+    let raw = match st
+        .plugin_manager
+        .invoke_capability(&id, "auth@1", "checkLogin", &[Value::String(body.key)])
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
+    };
+
+    let status = raw
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("waiting")
+        .to_string();
+    let nickname = raw
+        .get("nickname")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let message = raw
+        .get("message")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    if status == "confirmed" || status == "success" {
+        let creds = raw
+            .get("credentials")
+            .map(extract_string_map)
+            .unwrap_or_default();
+        let (profile, membership) = finalize_login_session(&st, &id, creds, nickname.clone()).await;
+        return ok(json!({
+            "status": "confirmed",
+            "nickname": nickname,
+            "message": message,
+            "profile": profile,
+            "membership": membership,
+        }));
+    }
+
+    ok(json!({
+        "status": status,
+        "nickname": nickname,
+        "message": message,
+    }))
+}
+
+pub(crate) async fn cancel_qr_login(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+    Json(body): Json<QrKeyBody>,
+) -> Response {
+    let _ = st
+        .plugin_manager
+        .invoke_capability(&id, "auth@1", "cancelQr", &[Value::String(body.key)])
+        .await;
+    ok(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SmsSendBody {
+    phone: String,
+    #[serde(rename = "countryCode")]
+    country_code: Option<String>,
+}
+
+pub(crate) async fn send_sms_code(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+    Json(body): Json<SmsSendBody>,
+) -> Response {
+    let payload = json!({
+        "phone": body.phone.trim(),
+        "countryCode": body.country_code.unwrap_or_else(|| "86".to_string()),
+    });
+    match st
+        .plugin_manager
+        .invoke_capability(&id, "auth@1", "sendSmsCode", &[payload])
+        .await
+    {
+        Ok(res) => ok(json!({ "ok": true, "result": res })),
+        Err(e) => err_resp(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SmsLoginBody {
+    phone: String,
+    #[serde(rename = "countryCode")]
+    country_code: Option<String>,
+    code: String,
+}
+
+pub(crate) async fn sms_login(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+    Json(body): Json<SmsLoginBody>,
+) -> Response {
+    let payload = json!({
+        "phone": body.phone.trim(),
+        "countryCode": body.country_code.unwrap_or_else(|| "86".to_string()),
+        "code": body.code.trim(),
+    });
+    let raw = match st
+        .plugin_manager
+        .invoke_capability(&id, "auth@1", "smsLogin", &[payload])
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
+    };
+
+    let creds = raw
+        .get("credentials")
+        .map(extract_string_map)
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| extract_string_map(&raw));
+    let nickname = raw
+        .get("nickname")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let (profile, membership) = finalize_login_session(&st, &id, creds, nickname).await;
+    ok(json!({
+        "ok": true,
+        "loggedIn": true,
+        "profile": profile,
+        "membership": membership,
+    }))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CookieLoginBody {
+    cookie: Option<String>,
+    credentials: Option<Value>,
+    #[serde(rename = "methodId")]
+    method_id: Option<String>,
+}
+
+pub(crate) async fn cookie_login(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+    Json(body): Json<CookieLoginBody>,
+) -> Response {
+    let mut creds = body
+        .credentials
+        .as_ref()
+        .map(extract_string_map)
+        .unwrap_or_default();
+    if let Some(ref c) = body.cookie {
+        let trimmed = c.trim();
+        if !trimmed.is_empty() {
+            creds.insert("cookie".to_string(), trimmed.to_string());
+        }
+    }
+    if creds.is_empty() {
+        return err_resp(StatusCode::BAD_REQUEST, "请填写有效的 Cookie 或凭据内容");
+    }
+
+    // 优先兼容 QPlayer credentialLogin，否则走 Coda 标准 restoreSession + validate/getProfile。
+    let raw_cookie = creds.get("cookie").cloned().unwrap_or_default();
+    let method_val = body
+        .method_id
+        .map(Value::String)
+        .unwrap_or(Value::Null);
+    if !raw_cookie.is_empty() {
+        let _ = st
+            .plugin_manager
+            .invoke_capability(
+                &id,
+                "auth@1",
+                "credentialLogin",
+                &[Value::String(raw_cookie), method_val],
+            )
+            .await;
+    }
+
+    let creds_val = serde_json::to_value(&creds).unwrap_or_else(|_| json!({}));
+    if let Err(err) = st
+        .plugin_manager
+        .invoke_capability(&id, "auth@1", "restoreSession", &[creds_val.clone()])
+        .await
+    {
+        return err_resp(StatusCode::BAD_REQUEST, format!("恢复凭据失败: {err}"));
+    }
+
+    if let Ok(valid) = st
+        .plugin_manager
+        .invoke_capability(&id, "auth@1", "validate", &[creds_val])
+        .await
+    {
+        if valid.as_bool() == Some(false) {
+            return err_resp(StatusCode::UNAUTHORIZED, "凭据校验未通过或已失效");
+        }
+    }
+
+    let (profile, membership) = fetch_profile_and_membership(&st, &id, &creds).await;
+    st.auth_store
+        .save(&id, creds, profile.clone(), membership.clone());
+    ok(json!({
+        "ok": true,
+        "loggedIn": true,
+        "profile": profile,
+        "membership": membership,
+    }))
+}
+
+pub(crate) async fn logout_auth(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(saved) = st.auth_store.get(&id) {
+        let creds_val = serde_json::to_value(&saved.credentials).unwrap_or_else(|_| json!({}));
+        let _ = st
+            .plugin_manager
+            .invoke_capability(&id, "auth@1", "revoke", &[creds_val])
+            .await;
+    }
+    let _ = st
+        .plugin_manager
+        .invoke_capability(&id, "auth@1", "logout", &[])
+        .await;
+    st.auth_store.remove(&id);
+    ok(json!({ "ok": true, "loggedIn": false }))
+}

@@ -114,13 +114,13 @@ export const CoverFlowPage: React.FC = () => {
             <p style={{ margin: '0 0 20px', color: 'var(--text-secondary)', fontSize: 13.5, maxWidth: 420 }}>
               收藏喜欢的歌曲、创建歌单或导入本地离线音频后，你的音乐库会自动汇聚成带倒影的 3D 封面流。
             </p>
-            <GlassButton material="tinted" className="bg-[#fc3c44] text-white" onClick={() => setActiveTab('library')}>
+            <GlassButton material="tinted" className="bg-[#fa2d48] text-white" onClick={() => setActiveTab('library')}>
               前往音乐库
             </GlassButton>
           </div>
         </GlassCard>
       ) : (
-        <GlassCard live className="px-4 py-6 rounded-[28px] overflow-hidden">
+        <GlassCard live className="px-4 py-6 rounded-[28px]">
           <div
             className="coverflow-stage"
             onWheel={(e) => {
@@ -233,7 +233,7 @@ export const CoverFlowPage: React.FC = () => {
                 </GlassButton>
                 <GlassButton
                   material="tinted"
-                  className="bg-[#fc3c44] text-white"
+                  className="bg-[#fa2d48] text-white"
                   icon={<Play size={15} fill="currentColor" />}
                   iconPosition="start"
                   disabled={activeDeck.songs.length === 0}

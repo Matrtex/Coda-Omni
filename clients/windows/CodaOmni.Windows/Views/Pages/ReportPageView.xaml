@@ -1,0 +1,50 @@
+<UserControl x:Class="CodaOmni.Windows.Views.Pages.ReportPageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 近 30 天听歌报告页 -->
+    <StackPanel>
+        <TextBlock Text="近 30 天听歌报告" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,20" />
+        <UniformGrid Columns="4" Margin="0,0,0,22">
+            <Border CornerRadius="18" Background="{DynamicResource WaterCardBgBrush}" BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.9" Padding="20" Margin="0,0,12,0">
+                <StackPanel>
+                    <TextBlock Text="{Binding Report.TotalMinutes}" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="累计收听分钟" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+            <Border CornerRadius="18" Background="{DynamicResource WaterCardBgBrush}" BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.9" Padding="20" Margin="0,0,12,0">
+                <StackPanel>
+                    <TextBlock Text="{Binding Report.TotalPlays}" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="总播放次数" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+            <Border CornerRadius="18" Background="{DynamicResource WaterCardBgBrush}" BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.9" Padding="20" Margin="0,0,12,0">
+                <StackPanel>
+                    <TextBlock Text="{Binding Report.UniqueSongs}" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="去重曲目数" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+            <Border CornerRadius="18" Background="{DynamicResource WaterCardBgBrush}" BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.9" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="{Binding Report.PeakHour, StringFormat={}{0:D2}:00}" FontSize="30" FontWeight="Bold" Foreground="#FA2D48" />
+                    <TextBlock Text="最活跃时段" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <TextBlock Text="最近播放记录" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="4,0,0,8" />
+        <ListBox ItemsSource="{Binding RecentRecords}" Style="{StaticResource ModernListBoxStyle}" Height="340">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Grid Margin="4,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="200" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Song.Title}" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Grid.Column="1" Text="{Binding Song.ArtistText}" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </StackPanel>
+</UserControl>

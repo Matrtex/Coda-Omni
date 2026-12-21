@@ -8,7 +8,7 @@ import { useApp } from '../state/AppContext';
 import { bridgeApi, type AggregateSearchBucket } from '../services/bridgeApi';
 import { TrackList } from '../components/common/TrackList';
 import { MediaCard } from '../components/common/MediaCard';
-import { GlassButton, LiquidSegmentTabs } from '../components/common/LiquidGlassUI';
+import { GlassButton, LiquidGlassCapsule, LiquidSegmentTabs } from '../components/common/LiquidGlassUI';
 
 type SearchTab = 'songs' | 'albums' | 'artists' | 'playlists';
 const HISTORY_KEY = 'coda-omni:search-history';
@@ -99,8 +99,8 @@ export const SearchPage: React.FC = () => {
         }}
         style={{ display: 'flex', gap: 10, marginBottom: 18, flexWrap: 'wrap' }}
       >
-        <div className="search-box" style={{ flex: 1, minWidth: 240 }}>
-          <SearchIcon size={17} style={{ color: 'var(--text-tertiary)' }} />
+        <LiquidGlassCapsule className="search-glass-shell rounded-full">
+          <SearchIcon size={17} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
           <input
             placeholder="搜索歌曲、歌手、专辑或歌单..."
             value={keyword}
@@ -111,8 +111,8 @@ export const SearchPage: React.FC = () => {
               <X size={15} />
             </button>
           )}
-        </div>
-        <GlassButton type="submit" material="tinted" className="!h-11 bg-[#fc3c44] px-6 text-white">
+        </LiquidGlassCapsule>
+        <GlassButton type="submit" material="tinted" className="!h-[46px] bg-[#fa2d48] px-6 text-white">
           {loading ? '搜索中...' : '搜索'}
         </GlassButton>
       </form>

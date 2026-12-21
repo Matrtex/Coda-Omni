@@ -1,0 +1,238 @@
+// 插件隔离 Cookie 罐、hosts/networkDomains 白名单与 SSRF 外链安全校验器。
+
+use crate::domain::models::now_ms;
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginCookie {
+    pub name: String,
+    pub value: String,
+    pub domain: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires: Option<i64>,
+}
+
+/// 拦截明显的内网/环回 SSRF 地址（用于音频/封面流代理）。
+pub fn is_safe_external_url(raw: &str) -> bool {
+    let Ok(u) = Url::parse(raw) else {
+        return false;
+    };
+    if u.scheme() != "http" && u.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = u.host_str() else {
+        return false;
+    };
+    let h = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    if h == "localhost"
+        || h == "127.0.0.1"
+        || h == "::1"
+        || h == "0.0.0.0"
+        || h.starts_with("127.")
+        || h.starts_with("10.")
+        || h.starts_with("169.254.")
+        || h.starts_with("192.168.")
+        || h.starts_with("fc")
+        || h.starts_with("fd")
+    {
+        return false;
+    }
+    if let Some(rest) = h.strip_prefix("172.") {
+        if let Some(second) = rest.split('.').next().and_then(|s| s.parse::<u8>().ok()) {
+            if (16..=31).contains(&second) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// 校验目标 URL 是否符合 plugin.json 的 hosts / networkDomains 白名单。
+pub fn is_host_allowed(url_str: &str, allowed_hosts: &[String], qplug_strict_wildcard: bool) -> bool {
+    if allowed_hosts.is_empty() {
+        return false;
+    }
+    let Ok(parsed) = Url::parse(url_str) else {
+        return false;
+    };
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(hostname) = parsed.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+
+    for raw_pattern in allowed_hosts {
+        let pattern = raw_pattern.trim().to_ascii_lowercase();
+        if pattern.is_empty() {
+            continue;
+        }
+        if pattern == "*" {
+            return true;
+        }
+        if let Some(suffix) = pattern.strip_prefix("*.") {
+            if qplug_strict_wildcard {
+                if hostname.ends_with(&format!(".{suffix}")) {
+                    return true;
+                }
+            } else if hostname == suffix || hostname.ends_with(&format!(".{suffix}")) {
+                return true;
+            }
+        } else if hostname == pattern {
+            return true;
+        }
+    }
+    false
+}
+
+#[derive(Debug, Default)]
+pub struct PluginCookieJar {
+    cookies: Vec<PluginCookie>,
+}
+
+impl PluginCookieJar {
+    pub fn new(initial: Vec<PluginCookie>) -> Self {
+        Self { cookies: initial }
+    }
+
+    fn prune_expired(&mut self) {
+        let now = now_ms();
+        self.cookies.retain(|c| c.expires.map(|e| e > now).unwrap_or(true));
+    }
+
+    pub fn dump(&mut self) -> Vec<PluginCookie> {
+        self.prune_expired();
+        self.cookies.clone()
+    }
+
+    pub fn list(&mut self, domain: Option<&str>) -> Vec<PluginCookie> {
+        self.prune_expired();
+        let Some(target_raw) = domain.filter(|d| !d.trim().is_empty()) else {
+            return self.cookies.clone();
+        };
+        let target = target_raw.trim_start_matches('.').to_ascii_lowercase();
+        self.cookies
+            .iter()
+            .filter(|c| {
+                let cd = c.domain.trim_start_matches('.').to_ascii_lowercase();
+                target == cd
+                    || target.ends_with(&format!(".{cd}"))
+                    || cd.ends_with(&format!(".{target}"))
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn get(&mut self, name: &str, domain: Option<&str>) -> Option<PluginCookie> {
+        self.list(domain).into_iter().find(|c| c.name == name)
+    }
+
+    pub fn set(&mut self, mut cookie: PluginCookie) {
+        cookie.domain = cookie.domain.to_ascii_lowercase();
+        let cpath = cookie.path.clone().unwrap_or_else(|| "/".to_string());
+        cookie.path = Some(cpath.clone());
+        if let Some(existing) = self.cookies.iter_mut().find(|c| {
+            c.name == cookie.name
+                && c.domain.eq_ignore_ascii_case(&cookie.domain)
+                && c.path.as_deref().unwrap_or("/") == cpath
+        }) {
+            *existing = cookie;
+        } else {
+            self.cookies.push(cookie);
+        }
+    }
+
+    pub fn remove(&mut self, name: Option<&str>, domain: Option<&str>) {
+        if name.is_none() && domain.is_none() {
+            self.cookies.clear();
+            return;
+        }
+        let target_domain = domain.map(|d| d.trim_start_matches('.').to_ascii_lowercase());
+        self.cookies.retain(|c| {
+            let name_match = name.map(|n| c.name == n).unwrap_or(true);
+            let cd = c.domain.trim_start_matches('.').to_ascii_lowercase();
+            let domain_match = target_domain.as_deref().map(|td| cd == td).unwrap_or(true);
+            !(name_match && domain_match)
+        });
+    }
+
+    pub fn clear(&mut self) {
+        self.cookies.clear();
+    }
+
+    pub fn ingest_set_cookie_headers(&mut self, url_str: &str, headers: &[String]) {
+        let Ok(parsed) = Url::parse(url_str) else {
+            return;
+        };
+        let default_domain = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+        for raw in headers {
+            let parts: Vec<&str> = raw.split(';').map(|s| s.trim()).collect();
+            let Some(first) = parts.first() else {
+                continue;
+            };
+            let Some((name, value)) = first.split_once('=') else {
+                continue;
+            };
+            let name = name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            let value = value.trim().to_string();
+            let mut domain = default_domain.clone();
+            let mut cookie_path = "/".to_string();
+            let mut expires: Option<i64> = None;
+
+            for attr in parts.iter().skip(1) {
+                let (k_raw, v_raw) = attr.split_once('=').unwrap_or((attr, ""));
+                let k = k_raw.trim().to_ascii_lowercase();
+                let v = v_raw.trim();
+                if k == "domain" && !v.is_empty() {
+                    domain = v.trim_start_matches('.').to_ascii_lowercase();
+                } else if k == "path" && !v.is_empty() {
+                    cookie_path = v.to_string();
+                } else if k == "max-age" {
+                    if let Ok(sec) = v.parse::<i64>() {
+                        expires = Some(now_ms() + sec * 1000);
+                    }
+                }
+            }
+
+            if let Some(exp) = expires {
+                if exp <= now_ms() {
+                    self.remove(Some(name), Some(&domain));
+                    continue;
+                }
+            }
+            self.set(PluginCookie {
+                name: name.to_string(),
+                value,
+                domain,
+                path: Some(cookie_path),
+                expires,
+            });
+        }
+    }
+
+    pub fn header_for_url(&mut self, url_str: &str) -> String {
+        self.prune_expired();
+        let Ok(parsed) = Url::parse(url_str) else {
+            return String::new();
+        };
+        let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+        let pathname = parsed.path();
+        self.cookies
+            .iter()
+            .filter(|c| {
+                let cd = c.domain.trim_start_matches('.').to_ascii_lowercase();
+                let host_ok = host == cd || host.ends_with(&format!(".{cd}"));
+                let path_ok = pathname.starts_with(c.path.as_deref().unwrap_or("/"));
+                host_ok && path_ok
+            })
+            .map(|c| format!("{}={}", c.name, c.value))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}

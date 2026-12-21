@@ -27,22 +27,34 @@ public final class NativeAudioPlayer: ObservableObject {
     public let bridge = BridgeClient()
 
     private let player = AVPlayer()
+    private let mediaSession = SystemMediaSession()
+    private let libraryStore = LocalLibraryStore()
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var currentArtwork: MPMediaItemArtwork?
+    private var lastPublishedDurationMs = 0
+    private var loadTask: Task<Void, Never>?
     private var sleepTask: Task<Void, Never>?
     private var sessionStartDate: Date?
-
-    private static let favoritesKey = "coda_omni_apple_favorites"
-    private static let historyKey = "coda_omni_apple_history"
 
     public var report: ListeningReportModel {
         ListeningReportModel.build(from: history)
     }
 
     public init() {
-        loadPersistedLibrary()
-        configureAudioSession()
-        configureRemoteCommands()
+        favorites = libraryStore.loadFavorites()
+        history = libraryStore.loadHistory()
+        mediaSession.configure(
+            handlers: SystemMediaSession.CommandHandlers(
+                onPlay: { [weak self] in self?.play() },
+                onPause: { [weak self] in self?.pause() },
+                onTogglePlayPause: { [weak self] in self?.togglePlayPause() },
+                onNext: { [weak self] in self?.playNext(manual: true) },
+                onPrevious: { [weak self] in self?.playPrevious() },
+                onSeek: { [weak self] ms in self?.seek(toMs: ms) },
+                isCurrentlyPlaying: { [weak self] in self?.isPlaying ?? false }
+            )
+        )
 
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.2, preferredTimescale: 600),
@@ -52,7 +64,12 @@ public final class NativeAudioPlayer: ObservableObject {
             Task { @MainActor in
                 self.positionMs = max(0, Int(time.seconds * 1000))
                 if let dur = self.player.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
-                    self.durationMs = Int(dur * 1000)
+                    let nextDur = Int(dur * 1000)
+                    self.durationMs = nextDur
+                    if abs(nextDur - self.lastPublishedDurationMs) >= 1000 {
+                        self.lastPublishedDurationMs = nextDur
+                        self.publishNowPlaying()
+                    }
                 }
             }
         }
@@ -73,7 +90,7 @@ public final class NativeAudioPlayer: ObservableObject {
         flushListeningRecord()
         queue = songs
         cursor = max(0, min(startIndex, songs.count - 1))
-        Task { await loadCurrent() }
+        scheduleLoadCurrent()
     }
 
     public func enqueueNext(_ song: SongModel) {
@@ -108,16 +125,24 @@ public final class NativeAudioPlayer: ObservableObject {
         statusText = "演示模式 · 正在播放 \(first.title)"
     }
 
+    public func play() {
+        guard currentSong != nil else { return }
+        mediaSession.activateAudioSession()
+        player.play()
+        isPlaying = true
+        publishNowPlaying()
+    }
+
+    public func pause() {
+        guard currentSong != nil else { return }
+        player.pause()
+        isPlaying = false
+        publishNowPlaying()
+    }
+
     public func togglePlayPause() {
         guard currentSong != nil else { return }
-        if isPlaying {
-            player.pause()
-            isPlaying = false
-        } else {
-            player.play()
-            isPlaying = true
-        }
-        updateNowPlayingInfo()
+        if isPlaying { pause() } else { play() }
     }
 
     public func playNext(manual: Bool = true) {
@@ -141,14 +166,14 @@ public final class NativeAudioPlayer: ObservableObject {
             isPlaying = false
             return
         }
-        Task { await loadCurrent() }
+        scheduleLoadCurrent()
     }
 
     public func playPrevious() {
         guard !queue.isEmpty else { return }
         flushListeningRecord()
         cursor = cursor > 0 ? cursor - 1 : queue.count - 1
-        Task { await loadCurrent() }
+        scheduleLoadCurrent()
     }
 
     public func seek(toMs ms: Int) {
@@ -156,7 +181,7 @@ public final class NativeAudioPlayer: ObservableObject {
         let target = CMTime(seconds: Double(clamped) / 1000.0, preferredTimescale: 600)
         player.seek(to: target)
         positionMs = clamped
-        updateNowPlayingInfo()
+        publishNowPlaying()
     }
 
     public func adjustLyricOffset(deltaMs: Int) {
@@ -181,9 +206,7 @@ public final class NativeAudioPlayer: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(minutes) * 60_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                if self?.isPlaying == true {
-                    self?.togglePlayPause()
-                }
+                if self?.isPlaying == true { self?.togglePlayPause() }
                 self?.sleepMinutesLeft = 0
                 self?.statusText = "睡眠定时结束，已暂停播放"
             }
@@ -204,7 +227,17 @@ public final class NativeAudioPlayer: ObservableObject {
             favorites.insert(target, at: 0)
             statusText = "已加入我喜欢：\(target.title)"
         }
-        persistLibrary()
+        libraryStore.save(favorites: favorites, history: history)
+    }
+
+    @discardableResult
+    public func mergeFavorites(_ incoming: [SongModel]) -> Int {
+        let existingKeys = Set(favorites.map { $0.songKey })
+        let added = incoming.filter { !existingKeys.contains($0.songKey) }
+        guard !added.isEmpty else { return 0 }
+        favorites.insert(contentsOf: added, at: 0)
+        libraryStore.save(favorites: favorites, history: history)
+        return added.count
     }
 
     public func pushCloudSync() async -> Bool {
@@ -219,12 +252,14 @@ public final class NativeAudioPlayer: ObservableObject {
             statusText = "云端快照暂无可合并的喜欢曲目"
             return 0
         }
-        let existingKeys = Set(favorites.map { $0.songKey })
-        let added = pulled.filter { !existingKeys.contains($0.songKey) }
-        favorites.insert(contentsOf: added, at: 0)
-        persistLibrary()
-        statusText = "已从跨端快照合并 \(added.count) 首喜欢曲目"
-        return added.count
+        let addedCount = mergeFavorites(pulled)
+        statusText = "已从跨端快照合并 \(addedCount) 首喜欢曲目"
+        return addedCount
+    }
+
+    private func scheduleLoadCurrent() {
+        loadTask?.cancel()
+        loadTask = Task { await loadCurrent() }
     }
 
     private func loadCurrent() async {
@@ -233,11 +268,14 @@ public final class NativeAudioPlayer: ObservableObject {
         currentSong = song
         positionMs = 0
         durationMs = song.durationMs
+        lastPublishedDurationMs = 0
+        currentArtwork = nil
         lyrics = []
         comments = []
         fluidPalette = ArtworkFluidPalette.seeded(for: song.songKey)
         sessionStartDate = Date()
 
+        mediaSession.activateAudioSession()
         Task { await loadPalette(for: song) }
 
         if let localUrl = song.localFileUrl {
@@ -251,24 +289,29 @@ public final class NativeAudioPlayer: ObservableObject {
             if let rawLrc = try? String(contentsOf: lrcUrl, encoding: .utf8) {
                 lyrics = LyricParser.parseLrc(rawLrc)
             }
-            updateNowPlayingInfo()
+            publishNowPlaying()
             return
         }
 
         if let resolved = await bridge.resolveAudio(song: song), let streamUrl = URL(string: resolved.url) {
+            guard !Task.isCancelled, currentSong?.songKey == song.songKey else { return }
             qualityLabel = resolved.qualityLabel
             player.replaceCurrentItem(with: AVPlayerItem(url: streamUrl))
             player.play()
             isPlaying = true
             statusText = "正在播放：\(song.title) · \(resolved.qualityLabel)"
-            updateNowPlayingInfo()
+            publishNowPlaying()
 
             let (lrc, trans, roman) = await bridge.resolveLyrics(song: song)
+            guard !Task.isCancelled, currentSong?.songKey == song.songKey else { return }
             if let lrc, !lrc.isEmpty {
                 lyrics = LyricParser.parseLrc(lrc, translationLrc: trans, romanizationLrc: roman)
             }
-            comments = await bridge.fetchComments(song: song)
+            let fetchedComments = await bridge.fetchComments(song: song)
+            guard !Task.isCancelled, currentSong?.songKey == song.songKey else { return }
+            comments = fetchedComments
         } else {
+            guard !Task.isCancelled, currentSong?.songKey == song.songKey else { return }
             isPlaying = false
             statusText = "未能解析音频流：\(song.title)"
         }
@@ -278,8 +321,13 @@ public final class NativeAudioPlayer: ObservableObject {
         guard let coverStr = song.coverUrl, let url = URL(string: coverStr) else { return }
         do {
             let (data, _) = try await URLSession.shared.data(from: url)
-            if let extracted = ArtworkFluidPalette.extract(fromImageData: data), currentSong?.songKey == song.songKey {
+            guard currentSong?.songKey == song.songKey else { return }
+            if let extracted = ArtworkFluidPalette.extract(fromImageData: data) {
                 fluidPalette = extracted
+            }
+            if let artwork = mediaSession.makeArtwork(from: data) {
+                currentArtwork = artwork
+                publishNowPlaying()
             }
         } catch {
             // 保留种子色板
@@ -295,65 +343,18 @@ public final class NativeAudioPlayer: ObservableObject {
         if history.count > 100 {
             history = Array(history.prefix(100))
         }
-        persistLibrary()
+        libraryStore.save(favorites: favorites, history: history)
     }
 
-    private func loadPersistedLibrary() {
-        if let favData = UserDefaults.standard.data(forKey: Self.favoritesKey),
-           let decoded = try? JSONDecoder().decode([SongModel].self, from: favData) {
-            favorites = decoded
-        }
-        if let hisData = UserDefaults.standard.data(forKey: Self.historyKey),
-           let decoded = try? JSONDecoder().decode([ListeningRecordModel].self, from: hisData) {
-            history = decoded
-        }
-    }
-
-    private func persistLibrary() {
-        if let favData = try? JSONEncoder().encode(favorites) {
-            UserDefaults.standard.set(favData, forKey: Self.favoritesKey)
-        }
-        if let hisData = try? JSONEncoder().encode(history) {
-            UserDefaults.standard.set(hisData, forKey: Self.historyKey)
-        }
-    }
-
-    private func configureAudioSession() {
-        #if os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default)
-        try? session.setActive(true)
-        #endif
-    }
-
-    private func configureRemoteCommands() {
-        let center = MPRemoteCommandCenter.shared()
-        center.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.togglePlayPause() }
-            return .success
-        }
-        center.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.togglePlayPause() }
-            return .success
-        }
-        center.nextTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.playNext(manual: true) }
-            return .success
-        }
-        center.previousTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.playPrevious() }
-            return .success
-        }
-    }
-
-    private func updateNowPlayingInfo() {
-        guard let song = currentSong else { return }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
-            MPMediaItemPropertyTitle: song.title,
-            MPMediaItemPropertyArtist: song.artistText,
-            MPMediaItemPropertyPlaybackDuration: Double(durationMs) / 1000.0,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(positionMs) / 1000.0,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
-        ]
+    private func publishNowPlaying() {
+        mediaSession.publishNowPlaying(
+            song: currentSong,
+            durationMs: durationMs,
+            positionMs: positionMs,
+            isPlaying: isPlaying,
+            cursor: cursor,
+            queueCount: queue.count,
+            artwork: currentArtwork
+        )
     }
 }

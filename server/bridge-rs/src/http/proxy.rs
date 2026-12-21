@@ -1,0 +1,198 @@
+// 流式音频与封面防盗链代理路由：支持 HTTP Range 断点拖拽、SSRF 阻断与短时上游 Header 票据透传。
+
+use super::BridgeState;
+use crate::domain::models::now_ms;
+use crate::runtime::cookie_jar::is_safe_external_url;
+use axum::body::Body;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const TICKET_TTL_MS: i64 = 30 * 60 * 1000;
+const MAX_TICKETS: usize = 512;
+
+#[derive(Clone)]
+pub struct ProxyTicket {
+    pub url: String,
+    pub headers: HashMap<String, String>,
+    pub expires_at: i64,
+}
+
+#[derive(Default)]
+pub struct ProxyTicketStore {
+    entries: Mutex<HashMap<String, ProxyTicket>>,
+}
+
+impl ProxyTicketStore {
+    pub fn issue(&self, url: String, headers: HashMap<String, String>) -> String {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let now = now_ms();
+        if let Ok(mut map) = self.entries.lock() {
+            map.retain(|_, v| v.expires_at > now);
+            if map.len() >= MAX_TICKETS {
+                if let Some(oldest_key) = map
+                    .iter()
+                    .min_by_key(|(_, v)| v.expires_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    map.remove(&oldest_key);
+                }
+            }
+            map.insert(
+                id.clone(),
+                ProxyTicket {
+                    url,
+                    headers,
+                    expires_at: now + TICKET_TTL_MS,
+                },
+            );
+        }
+        id
+    }
+
+    pub fn resolve(&self, ticket_id: &str) -> Option<ProxyTicket> {
+        let now = now_ms();
+        let map = self.entries.lock().ok()?;
+        let t = map.get(ticket_id)?;
+        if t.expires_at <= now {
+            return None;
+        }
+        Some(t.clone())
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ProxyQuery {
+    url: Option<String>,
+    referer: Option<String>,
+    ticket: Option<String>,
+}
+
+pub(crate) async fn proxy_audio(
+    State(st): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+    Query(q): Query<ProxyQuery>,
+) -> Response {
+    stream_proxy(
+        &st.http_client,
+        &st.proxy_tickets,
+        &headers,
+        q.url.as_deref(),
+        q.referer.as_deref(),
+        q.ticket.as_deref(),
+        false,
+    )
+    .await
+}
+
+pub(crate) async fn proxy_image(
+    State(st): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+    Query(q): Query<ProxyQuery>,
+) -> Response {
+    stream_proxy(
+        &st.http_client,
+        &st.proxy_tickets,
+        &headers,
+        q.url.as_deref(),
+        q.referer.as_deref(),
+        q.ticket.as_deref(),
+        true,
+    )
+    .await
+}
+
+fn json_err(status: StatusCode, msg: &str) -> Response {
+    let mut res = (status, axum::Json(json!({ "error": msg }))).into_response();
+    res.headers_mut()
+        .insert("access-control-allow-origin", HeaderValue::from_static("*"));
+    res
+}
+
+/// 执行流式上游代理（音频保留 Range 响应头，图片附加一天缓存）。
+pub async fn stream_proxy(
+    client: &reqwest::Client,
+    tickets: &ProxyTicketStore,
+    req_headers: &HeaderMap,
+    url_param: Option<&str>,
+    referer_param: Option<&str>,
+    ticket_param: Option<&str>,
+    is_image: bool,
+) -> Response {
+    let (target_url, extra_headers) = if let Some(tid) = ticket_param.filter(|s| !s.is_empty()) {
+        let Some(ticket) = tickets.resolve(tid) else {
+            return json_err(StatusCode::NOT_FOUND, "代理票据无效或已过期");
+        };
+        (ticket.url, ticket.headers)
+    } else {
+        let Some(raw) = url_param.filter(|s| !s.is_empty()) else {
+            return json_err(StatusCode::BAD_REQUEST, "缺少目标代理地址 url");
+        };
+        let mut hdrs = HashMap::new();
+        if let Some(rf) = referer_param.filter(|s| !s.is_empty()) {
+            if is_safe_external_url(rf) {
+                hdrs.insert("referer".to_string(), rf.to_string());
+            }
+        }
+        (raw.to_string(), hdrs)
+    };
+
+    if !is_safe_external_url(&target_url) {
+        return json_err(StatusCode::BAD_REQUEST, "无效或不允许的代理地址");
+    }
+
+    let mut upstream_headers = HeaderMap::new();
+    upstream_headers.insert(
+        reqwest::header::USER_AGENT,
+        HeaderValue::from_static("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"),
+    );
+    for (k, v) in extra_headers {
+        let kl = k.to_ascii_lowercase();
+        if kl == "host" || kl == "content-length" || kl == "connection" {
+            continue;
+        }
+        if let (Ok(hn), Ok(hv)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(&v)) {
+            upstream_headers.insert(hn, hv);
+        }
+    }
+    if let Some(range_val) = req_headers.get(reqwest::header::RANGE) {
+        upstream_headers.insert(reqwest::header::RANGE, range_val.clone());
+    }
+
+    let upstream = match client
+        .get(&target_url)
+        .headers(upstream_headers)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return json_err(StatusCode::BAD_GATEWAY, &format!("上游流代理失败: {e}")),
+    };
+
+    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
+    let mut out_headers = HeaderMap::new();
+    out_headers.insert("access-control-allow-origin", HeaderValue::from_static("*"));
+    out_headers.insert(
+        "cache-control",
+        HeaderValue::from_static(if is_image { "public, max-age=86400" } else { "no-store" }),
+    );
+    for name in ["content-type", "content-length", "content-range", "accept-ranges"] {
+        if let Some(val) = upstream.headers().get(name) {
+            if let Ok(hn) = HeaderName::from_bytes(name.as_bytes()) {
+                out_headers.insert(hn, val.clone());
+            }
+        }
+    }
+
+    let body = Body::from_stream(upstream.bytes_stream());
+    let mut response = Response::new(body);
+    *response.status_mut() = status;
+    *response.headers_mut() = out_headers;
+    response
+}

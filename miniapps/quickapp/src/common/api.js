@@ -152,9 +152,12 @@ export function resolveTrackUrl(track) {
       },
       quality: 'lossless'
     }
-  }).then((res) => ({
-    url: (res && res.audio && res.audio.url) || ''
-  }))
+  }).then((res) => {
+    const audio = (res && res.audio) || {}
+    const proxied = audio.proxiedUrl || ''
+    const url = proxied ? (/^https?:\/\//i.test(proxied) ? proxied : cachedBridgeUrl + proxied) : (audio.url || '')
+    return { url }
+  })
 }
 
 export function fetchLyrics(track) {
@@ -213,6 +216,50 @@ export function pullSyncLikedSongs() {
     const arr = (res && res.snapshot && res.snapshot.likedSongs) || []
     return arr.map((t) => normalizeTrack(t, t.sourceId, '跨端同步'))
   }).catch(() => [])
+}
+
+export function getBootstrap() {
+  return requestJson('/api/bootstrap').catch(() => ({ configured: false, availablePlatforms: [] }))
+}
+
+export function connectBootstrapPlatforms(ids) {
+  return requestJson('/api/bootstrap/connect', { method: 'POST', body: { ids } })
+}
+
+export function getAuthSummary() {
+  return requestJson('/api/auth/summary').then((res) => (res && res.platforms) || []).catch(() => [])
+}
+
+export function createQrLogin(sourceId, channel) {
+  return requestJson('/api/sources/' + encodeURIComponent(sourceId) + '/auth/qr/create', {
+    method: 'POST',
+    body: channel ? { channel } : {}
+  })
+}
+
+export function pollQrLogin(sourceId, key) {
+  return requestJson('/api/sources/' + encodeURIComponent(sourceId) + '/auth/qr/poll', {
+    method: 'POST',
+    body: { key }
+  })
+}
+
+export function cookieLogin(sourceId, cookie) {
+  return requestJson('/api/sources/' + encodeURIComponent(sourceId) + '/auth/cookie', {
+    method: 'POST',
+    body: { cookie }
+  })
+}
+
+export function logoutAuth(sourceId) {
+  return requestJson('/api/sources/' + encodeURIComponent(sourceId) + '/auth/logout', { method: 'POST', body: {} })
+}
+
+export function fetchSourceLibrary(sourceId) {
+  return requestJson('/api/sources/' + encodeURIComponent(sourceId) + '/library').then((res) => ({
+    playlists: (res && res.playlists) || [],
+    likedSongs: ((res && res.likedSongs) || []).map((t) => normalizeTrack(t, sourceId, '账号同步'))
+  }))
 }
 
 export function formatQuality(q) {

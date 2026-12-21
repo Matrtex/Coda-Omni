@@ -204,6 +204,10 @@ export class BridgeService {
     };
     const res = await this.requestJson<PlaybackResolveResponse>('/api/playback/resolve', http.RequestMethod.POST, payload);
     const audio = res.audio ?? {};
+    const proxiedVal = audio['proxiedUrl'];
+    if (typeof proxiedVal === 'string' && proxiedVal.length > 0) {
+      return proxiedVal.startsWith('http') ? proxiedVal : `${this.baseUrl}${proxiedVal}`;
+    }
     const urlVal = audio['url'];
     return typeof urlVal === 'string' ? urlVal : '';
   }
@@ -308,6 +312,77 @@ export class BridgeService {
       const arr = snap['likedSongs'] as RawSongItem[] | undefined;
       if (!arr) return [];
       return arr.map((r: RawSongItem) => this.normalizeTrack(r, 'sync', '跨端同步'));
+    } catch (_err) {
+      return [];
+    }
+  }
+
+  public async getBootstrap(): Promise<Record<string, Object>> {
+    try {
+      return await this.requestJson<Record<string, Object>>('/api/bootstrap');
+    } catch (_err) {
+      return { 'configured': false, 'availablePlatforms': [] };
+    }
+  }
+
+  public async connectBootstrapPlatforms(ids: string[]): Promise<Record<string, Object>> {
+    const payload: Record<string, Object> = { 'ids': ids };
+    return this.requestJson<Record<string, Object>>('/api/bootstrap/connect', http.RequestMethod.POST, payload);
+  }
+
+  public async getAuthSummary(): Promise<Array<Record<string, Object>>> {
+    try {
+      const res = await this.requestJson<Record<string, Object>>('/api/auth/summary');
+      const list = res['platforms'] as Array<Record<string, Object>> | undefined;
+      return list ?? [];
+    } catch (_err) {
+      return [];
+    }
+  }
+
+  public async createQrLogin(sourceId: string, channel: string = ''): Promise<Record<string, Object>> {
+    const payload: Record<string, Object> = channel ? { 'channel': channel } : {};
+    return this.requestJson<Record<string, Object>>(
+      `/api/sources/${encodeURIComponent(sourceId)}/auth/qr/create`,
+      http.RequestMethod.POST,
+      payload
+    );
+  }
+
+  public async pollQrLogin(sourceId: string, key: string): Promise<Record<string, Object>> {
+    const payload: Record<string, Object> = { 'key': key };
+    return this.requestJson<Record<string, Object>>(
+      `/api/sources/${encodeURIComponent(sourceId)}/auth/qr/poll`,
+      http.RequestMethod.POST,
+      payload
+    );
+  }
+
+  public async cookieLogin(sourceId: string, cookie: string): Promise<Record<string, Object>> {
+    const payload: Record<string, Object> = { 'cookie': cookie };
+    return this.requestJson<Record<string, Object>>(
+      `/api/sources/${encodeURIComponent(sourceId)}/auth/cookie`,
+      http.RequestMethod.POST,
+      payload
+    );
+  }
+
+  public async logoutAuth(sourceId: string): Promise<void> {
+    const payload: Record<string, Object> = {};
+    await this.requestJson<Record<string, Object>>(
+      `/api/sources/${encodeURIComponent(sourceId)}/auth/logout`,
+      http.RequestMethod.POST,
+      payload
+    );
+  }
+
+  public async fetchSourceLibraryLiked(sourceId: string): Promise<TrackItem[]> {
+    try {
+      const res = await this.requestJson<Record<string, Object>>(
+        `/api/sources/${encodeURIComponent(sourceId)}/library`
+      );
+      const arr = res['likedSongs'] as RawSongItem[] | undefined;
+      return (arr ?? []).map((r: RawSongItem) => this.normalizeTrack(r, sourceId, '账号同步'));
     } catch (_err) {
       return [];
     }

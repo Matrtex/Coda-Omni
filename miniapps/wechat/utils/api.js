@@ -1,91 +1,20 @@
-// Coda-Omni Bridge 协议客户端：100% 对齐 server/bridge 真实路由（插件、推荐、聚合搜索、音频与歌词解析）。
+// Coda-Omni Bridge 协议客户端主入口：封装插件、推荐、搜索、音源/歌词/评论与跨端同步，并转发 http 与 auth 子模块。
 
-const platform = require('./platform');
-
-const STORAGE_BRIDGE_KEY = 'coda_omni_bridge_url';
-const DEFAULT_BRIDGE_URL = 'http://127.0.0.1:4318';
-
-function normalizeBaseUrl(raw) {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed) return DEFAULT_BRIDGE_URL;
-  return trimmed.replace(/\/+$/, '');
-}
-
-function getBridgeUrl() {
-  return normalizeBaseUrl(platform.getStorageSync(STORAGE_BRIDGE_KEY, DEFAULT_BRIDGE_URL));
-}
-
-function setBridgeUrl(url) {
-  const normalized = normalizeBaseUrl(url);
-  platform.setStorageSync(STORAGE_BRIDGE_KEY, normalized);
-  return normalized;
-}
-
-function buildUrl(path, query) {
-  const base = getBridgeUrl();
-  if (!query) return base + path;
-  const pairs = [];
-  Object.keys(query).forEach((key) => {
-    const val = query[key];
-    if (val !== undefined && val !== null && val !== '') {
-      pairs.push(encodeURIComponent(key) + '=' + encodeURIComponent(String(val)));
-    }
-  });
-  return pairs.length ? base + path + '?' + pairs.join('&') : base + path;
-}
-
-function extractLocalizedName(raw, fallback) {
-  if (typeof raw === 'string' && raw) return raw;
-  if (raw && typeof raw === 'object') {
-    return raw['zh-Hans'] || raw.en || fallback;
-  }
-  return fallback;
-}
-
-function extractArtists(raw) {
-  if (typeof raw === 'string' && raw) return raw;
-  if (Array.isArray(raw)) {
-    const names = raw
-      .map((a) => (typeof a === 'string' ? a : (a && a.name) || ''))
-      .filter(Boolean);
-    if (names.length) return names.join(' / ');
-  }
-  return '未知歌手';
-}
-
-function normalizeTrack(item, sourceId, sourceName) {
-  const albumRaw = item.album;
-  const albumName = typeof albumRaw === 'string'
-    ? albumRaw
-    : (albumRaw && albumRaw.name) || item.albumName || '';
-  return {
-    id: String(item.id || ''),
-    sourceId: item.sourceId || item.pluginId || sourceId || 'plugin',
-    pluginId: item.sourceId || item.pluginId || sourceId || 'plugin',
-    sourceName: item.sourceName || sourceName || sourceId || '插件音源',
-    title: item.title || item.name || '未命名曲目',
-    artist: extractArtists(item.artists || item.artist || item.artistText),
-    album: albumName,
-    coverUrl: item.coverUrl || item.cover || '',
-    duration: item.durationMs ? Math.round(item.durationMs / 1000) : (Number(item.duration) || 0),
-    durationMs: Number(item.durationMs) || ((Number(item.duration) || 0) * 1000),
-    quality: item.quality || 'high',
-    audioUrl: item.url || item.audioUrl || ''
-  };
-}
+const http = require('./http');
+const auth = require('./auth');
 
 function checkHealth() {
-  return platform.requestJson({ url: buildUrl('/api/health') });
+  return http.requestJson({ url: http.buildUrl('/api/health') });
 }
 
 function listPlugins() {
-  return platform.requestJson({ url: buildUrl('/api/plugins') }).then((res) => {
+  return http.requestJson({ url: http.buildUrl('/api/plugins') }).then((res) => {
     const rawList = (res && res.plugins) || [];
     const normalized = rawList.map((p) => {
       const manifest = p.manifest || {};
       return {
         id: p.id,
-        name: extractLocalizedName(manifest.name, p.name || p.id),
+        name: http.extractLocalizedName(manifest.name, p.name || p.id),
         version: manifest.version || p.version || '1.0.0',
         mode: p.mode || 'enabled',
         enabled: p.active !== false && p.mode !== 'disabled'
@@ -96,12 +25,12 @@ function listPlugins() {
 }
 
 function fetchHomeRecommend(pluginId) {
-  return platform.requestJson({
-    url: buildUrl('/api/recommend', { pluginId: pluginId || '' })
+  return http.requestJson({
+    url: http.buildUrl('/api/recommend', { pluginId: pluginId || '' })
   }).then((res) => {
     const rawTracks = (res && res.tracks) || [];
     return {
-      tracks: rawTracks.map((t) => normalizeTrack(t, t.sourceId, t.sourceName))
+      tracks: rawTracks.map((t) => http.normalizeTrack(t, t.sourceId, t.sourceName))
     };
   });
 }
@@ -118,8 +47,8 @@ function searchTracks(keyword, pluginId, page) {
   if (pluginId) {
     body.sourceIds = [pluginId];
   }
-  return platform.requestJson({
-    url: buildUrl('/api/aggregate/search'),
+  return http.requestJson({
+    url: http.buildUrl('/api/aggregate/search'),
     method: 'POST',
     data: body
   }).then((res) => {
@@ -128,7 +57,7 @@ function searchTracks(keyword, pluginId, page) {
     buckets.forEach((b) => {
       const items = b.items || [];
       items.forEach((item) => {
-        merged.push(normalizeTrack(item, b.sourceId, b.sourceName));
+        merged.push(http.normalizeTrack(item, b.sourceId, b.sourceName));
       });
     });
     return { tracks: merged };
@@ -136,8 +65,8 @@ function searchTracks(keyword, pluginId, page) {
 }
 
 function resolveTrackUrl(track, quality) {
-  return platform.requestJson({
-    url: buildUrl('/api/playback/resolve'),
+  return http.requestJson({
+    url: http.buildUrl('/api/playback/resolve'),
     method: 'POST',
     data: {
       song: {
@@ -152,16 +81,20 @@ function resolveTrackUrl(track, quality) {
     }
   }).then((res) => {
     const audio = (res && res.audio) || {};
+    const proxied = audio.proxiedUrl || '';
+    const resolved = proxied
+      ? (/^https?:\/\//i.test(proxied) ? proxied : http.getBridgeUrl() + proxied)
+      : (audio.url || '');
     return {
-      url: audio.url || '',
+      url: resolved,
       quality: audio.quality || quality || 'high'
     };
   });
 }
 
 function fetchLyrics(track) {
-  return platform.requestJson({
-    url: buildUrl('/api/lyrics/resolve'),
+  return http.requestJson({
+    url: http.buildUrl('/api/lyrics/resolve'),
     method: 'POST',
     data: {
       song: {
@@ -185,8 +118,8 @@ function fetchLyrics(track) {
 }
 
 function fetchComments(track) {
-  return platform.requestJson({
-    url: buildUrl('/api/comments'),
+  return http.requestJson({
+    url: http.buildUrl('/api/comments'),
     method: 'POST',
     data: {
       song: {
@@ -211,16 +144,16 @@ function fetchComments(track) {
 }
 
 function setPluginMode(pluginId, mode) {
-  return platform.requestJson({
-    url: buildUrl('/api/plugins/' + encodeURIComponent(pluginId) + '/mode'),
+  return http.requestJson({
+    url: http.buildUrl('/api/plugins/' + encodeURIComponent(pluginId) + '/mode'),
     method: 'PATCH',
     data: { mode }
   });
 }
 
 function installLxScript(code, filename) {
-  return platform.requestJson({
-    url: buildUrl('/api/lx-sources'),
+  return http.requestJson({
+    url: http.buildUrl('/api/lx-sources'),
     method: 'POST',
     data: { code, filename: filename || 'custom-lx.js' }
   });
@@ -255,37 +188,26 @@ function pushSyncSnapshot(likedSongs) {
     },
     pluginSources: []
   };
-  return platform.requestJson({
-    url: buildUrl('/api/sync'),
+  return http.requestJson({
+    url: http.buildUrl('/api/sync'),
     method: 'PUT',
     data: { snapshot }
   });
 }
 
 function pullSyncLikedSongs() {
-  return platform.requestJson({ url: buildUrl('/api/sync') }).then((res) => {
+  return http.requestJson({ url: http.buildUrl('/api/sync') }).then((res) => {
     const snap = res && res.snapshot;
     const arr = (snap && snap.likedSongs) || [];
-    return arr.map((t) => normalizeTrack(t, t.sourceId, '跨端同步'));
+    return arr.map((t) => http.normalizeTrack(t, t.sourceId, '跨端同步'));
   }).catch(() => []);
 }
 
-function formatQualityBadge(quality) {
-  const map = {
-    hires: 'Hi-Res',
-    lossless: 'FLAC',
-    flac: 'FLAC',
-    exhigh: '320k',
-    high: '320k',
-    standard: '128k'
-  };
-  return map[String(quality || '').toLowerCase()] || 'HQ';
-}
-
 module.exports = {
-  DEFAULT_BRIDGE_URL,
-  getBridgeUrl,
-  setBridgeUrl,
+  DEFAULT_BRIDGE_URL: http.DEFAULT_BRIDGE_URL,
+  getBridgeUrl: http.getBridgeUrl,
+  setBridgeUrl: http.setBridgeUrl,
+  formatQualityBadge: http.formatQualityBadge,
   checkHealth,
   listPlugins,
   setPluginMode,
@@ -297,5 +219,5 @@ module.exports = {
   fetchComments,
   pushSyncSnapshot,
   pullSyncLikedSongs,
-  formatQualityBadge
+  ...auth
 };

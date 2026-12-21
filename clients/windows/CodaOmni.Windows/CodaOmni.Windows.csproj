@@ -12,8 +12,12 @@
     <Company>Coda-Omni Contributors (Noncommercial)</Company>
     <Product>Coda-Omni Windows Native</Product>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <EmbeddedBridgeBinaryPath Condition="'$(EmbeddedBridgeBinaryPath)' == ''">$(MSBuildThisFileDirectory)..\..\..\server\bridge-rs\target\release\coda-bridge.exe</EmbeddedBridgeBinaryPath>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
+    <EmbeddedResource Include="$(EmbeddedBridgeBinaryPath)"
+                      LogicalName="CodaOmni.EmbeddedBridge.exe"
+                      Condition="Exists('$(EmbeddedBridgeBinaryPath)')" />
   </ItemGroup>
 </Project>

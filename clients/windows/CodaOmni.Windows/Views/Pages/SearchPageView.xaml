@@ -1,0 +1,22 @@
+<UserControl x:Class="CodaOmni.Windows.Views.Pages.SearchPageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 聚合搜索页 -->
+    <StackPanel>
+        <TextBlock Text="聚合搜索" FontSize="30" FontWeight="Bold" Margin="0,0,0,18" />
+        <Grid Margin="0,0,0,18">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox Text="{Binding SearchKeyword, UpdateSourceTrigger=PropertyChanged}"
+                     Style="{StaticResource GlassTextBoxStyle}" Height="44" />
+            <Button Grid.Column="1" Content="搜索" Click="OnSearchClick"
+                    Style="{StaticResource PrimaryPillButtonStyle}" Margin="10,0,0,0" Height="44" Padding="24,0" />
+        </Grid>
+        <ListBox ItemsSource="{Binding SearchResults}"
+                 Style="{StaticResource ModernListBoxStyle}"
+                 ItemTemplate="{StaticResource SongRowTemplate}"
+                 MinHeight="400" MouseDoubleClick="OnSongListDoubleClick" />
+    </StackPanel>
+</UserControl>

@@ -223,15 +223,11 @@ public struct ArtworkThumbnailView: View {
     }
 
     private var fallbackView: some View {
-        LinearGradient(
-            colors: [Color(red: 0.98, green: 0.24, blue: 0.42), Color(red: 0.42, green: 0.22, blue: 0.85)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-        .overlay(
-            Image(systemName: "music.note")
-                .font(.title3.weight(.semibold))
-                .foregroundColor(.white.opacity(0.9))
-        )
+        Color(red: 0.145, green: 0.15, blue: 0.185)
+            .overlay(
+                Image(systemName: "music.note")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundColor(.white.opacity(0.32))
+            )
     }
 }

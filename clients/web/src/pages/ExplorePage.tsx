@@ -134,7 +134,7 @@ export const ExplorePage: React.FC = () => {
             </p>
             <GlassButton
               material="tinted"
-              className="bg-[#fc3c44] text-white"
+              className="bg-[#fa2d48] text-white"
               icon={<Puzzle size={16} />}
               iconPosition="start"
               onClick={() => setActiveTab('plugins')}

@@ -66,7 +66,7 @@ export const TrackList: React.FC<TrackListProps> = ({
               onClick={() => void playTracks(songs, idx)}
             >
               <div className="track-index tabular-nums">
-                {isCurrent && isPlaying ? <Play size={14} fill="currentColor" /> : idx + 1}
+                {isCurrent && isPlaying ? <Play size={14} fill="currentColor" style={{ marginLeft: 1 }} /> : idx + 1}
               </div>
 
               <img className="track-cover" src={cover} alt={song.title} loading="lazy" />

@@ -91,7 +91,7 @@ export const SettingsPage: React.FC = () => {
               checked={preferences.preferSpatialAudio}
               onChange={(v) => updatePreferences({ preferSpatialAudio: v })}
               label=""
-              color="#fc3c44"
+              color="#fa2d48"
               theme={controlTheme}
             />
           </div>
@@ -107,7 +107,7 @@ export const SettingsPage: React.FC = () => {
               checked={preferences.autoMixEnabled}
               onChange={(v) => updatePreferences({ autoMixEnabled: v })}
               label=""
-              color="#fc3c44"
+              color="#fa2d48"
               theme={controlTheme}
             />
           </div>
@@ -121,7 +121,7 @@ export const SettingsPage: React.FC = () => {
                 step={1}
                 size="md"
                 label="交叉淡化时长（秒）"
-                color="#fc3c44"
+                color="#fa2d48"
                 theme={controlTheme}
                 onChange={(val) => updatePreferences({ crossfadeSeconds: val })}
               />
@@ -180,7 +180,7 @@ export const SettingsPage: React.FC = () => {
               checked={preferences.lyricsShowTranslation}
               onChange={(v) => updatePreferences({ lyricsShowTranslation: v })}
               label=""
-              color="#fc3c44"
+              color="#fa2d48"
               theme={controlTheme}
             />
           </div>
@@ -196,7 +196,7 @@ export const SettingsPage: React.FC = () => {
               checked={preferences.lyricsShowRomanization}
               onChange={(v) => updatePreferences({ lyricsShowRomanization: v })}
               label=""
-              color="#fc3c44"
+              color="#fa2d48"
               theme={controlTheme}
             />
           </div>
@@ -212,7 +212,7 @@ export const SettingsPage: React.FC = () => {
               checked={preferences.lyricsFilterMetadata}
               onChange={(v) => updatePreferences({ lyricsFilterMetadata: v })}
               label=""
-              color="#fc3c44"
+              color="#fa2d48"
               theme={controlTheme}
             />
           </div>
@@ -225,7 +225,7 @@ export const SettingsPage: React.FC = () => {
               step={5}
               size="md"
               label="歌词字号缩放（%）"
-              color="#fc3c44"
+              color="#fa2d48"
               theme={controlTheme}
               onChange={(val) => updatePreferences({ lyricsFontScale: val / 100 })}
             />
@@ -245,7 +245,7 @@ export const SettingsPage: React.FC = () => {
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <GlassButton
             material="tinted"
-            className="bg-[#fc3c44] text-white"
+            className="bg-[#fa2d48] text-white"
             icon={<CloudUpload size={15} />}
             iconPosition="start"
             disabled={!bridgeOnline}

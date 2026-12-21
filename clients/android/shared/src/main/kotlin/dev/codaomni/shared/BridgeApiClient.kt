@@ -117,7 +117,12 @@ class BridgeApiClient(initialBaseUrl: String = "http://10.0.2.2:4318") {
                     .put("quality", quality)
                 val root = request("POST", "/api/playback/resolve", body.toString())
                 val audio = root.optJSONObject("audio") ?: return@runCatching null
-                val url = audio.optString("url")
+                val proxied = audio.optString("proxiedUrl")
+                val url = if (proxied.isNotBlank()) {
+                    if (proxied.startsWith("http")) proxied else "$normalizedBase$proxied"
+                } else {
+                    audio.optString("url")
+                }
                 if (url.isBlank()) return@runCatching null
                 val q = audio.optString("quality", quality)
                 val br = if (audio.has("bitrate")) audio.optDouble("bitrate", 0.0) else null
@@ -205,12 +210,18 @@ class BridgeApiClient(initialBaseUrl: String = "http://10.0.2.2:4318") {
         }.getOrDefault(emptyList())
     }
 
-    private fun parseSongObject(s: JSONObject, fallbackSource: String): SongModel {
+    internal fun parseSongObject(s: JSONObject, fallbackSource: String): SongModel {
+        val albumObj = s.optJSONObject("album")
+        val albumName = albumObj?.optString("name")?.ifBlank { null }
+            ?: s.optString("albumName").ifBlank { null }
+            ?: (s.opt("album") as? String)?.ifBlank { null }
+            ?: ""
         return SongModel(
             id = s.optString("id"),
             sourceId = s.optString("sourceId", fallbackSource),
             title = s.optString("title"),
             artistText = extractArtistText(s),
+            albumName = albumName,
             durationMs = s.optLong("durationMs", 0L),
             coverUrl = s.optString("coverUrl").ifBlank { null },
         )
@@ -236,7 +247,7 @@ class BridgeApiClient(initialBaseUrl: String = "http://10.0.2.2:4318") {
         return if (names.isEmpty()) "未知歌手" else names.joinToString(" / ")
     }
 
-    private fun request(method: String, path: String, jsonBody: String? = null): JSONObject {
+    internal fun request(method: String, path: String, jsonBody: String? = null): JSONObject {
         val conn = (URL("$normalizedBase$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 12_000
