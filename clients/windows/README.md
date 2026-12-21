@@ -1,24 +1,24 @@
 # Coda-Omni Windows 纯原生桌面端
 
-基于 **.NET 10 WPF + Win11 原生 DWM Mica 材质 + 原生音频管线** 构建（零 WebView / Electron 套壳）。
+基于 **.NET 10 WPF + 自定义 HLSL 液态玻璃折射着色器 + Win11 原生 DWM 材质 + 内嵌单文件 Rust 桥接引擎** 构建（零 WebView2 / Electron 套壳）。
 
-## 功能特性
-- Win11 原生深色标题栏、圆角与 DWM Mica 云母窗口特效（Win10 自动降级）
-- 纯净宿主，不内置任何第三方商业音乐平台插件；对接本地 `@coda-omni/bridge` 安装与调用 `.codaplugin`
-- 直接拖放本地 `MP3 / FLAC / M4A / WAV / OGG` 与同名 `.lrc` 歌词即刻播放
-- 独立无边框置顶透明**桌面悬浮歌词窗**（支持自由拖动与双语翻译显示）
-- 30 天本地听歌报告统计与我喜欢曲库持久化（`%LOCALAPPDATA%\CodaOmni`）
+## 旗舰特性
+- **统一深浅双套液态玻璃与动态对比度引擎**：深色烟熏黑曜石 / 浅色 iPadOS 26 双区折光唯一参数基准（`LiquidGlassMaterial` + `LiquidGlassSurface`），搭配 `AdaptiveContrast` 动态背景亮度检测组件，自动适配亮色封面与浅色界面杜绝白底白字。
+- **开箱即用内置多平台合规适配与离线无损**：内置网易云音乐、QQ 音乐（支持 QQ 互联 OAuth2 + 微信双通道扫码登录）、哔哩哔哩音乐、酷狗音乐、Apple 音乐发现五大公开适配器，直接拖放本地 `MP3 / FLAC / M4A / WAV / OGG` 与同名 `.lrc / .ttml` 即刻播放；完整保留 `.codaplugin` / `.qplug` / 洛雪脚本扩展实验室。
+- **Apple Music 级同步歌词与沉浸播放舞台**：120fps GPU 离屏缓存展开动效、手势下拉缩放收起、逐字/逐行进度柔焦变色歌词、对称景深模糊、滚轮阅读聚焦、正下方 6 档音质弹性切换、真实评论总数角标、鼠标悬停音量滚轮微调。
+- **原生托盘玻璃菜单与无底框水波桌面歌词**：对标网易云 / QQ 音乐的液态玻璃系统托盘右键菜单（播控、滚轮调音、四态模式、桌面歌词与鼠标穿透锁定）以及无底框 60fps 液态水波覆色桌面悬浮歌词。
+- **一键独立安装与自动热更新**：内置纯原生 `CodaOmni.Setup` 安装向导与 GitHub Release 版本检测 / 静默热更新。
 
-## 编译与运行（Windows 10/11 + .NET 10 SDK）
-
-```powershell
-cd clients/windows
-dotnet build CodaOmni.Windows.sln -c Release
-dotnet run --project CodaOmni.Windows\CodaOmni.Windows.csproj
-```
-
-运行行为回归自检：
+## 编译与运行（Windows 10/11 + .NET 10 SDK + Rust）
 
 ```powershell
-dotnet run --project CodaOmni.Windows.Tests\CodaOmni.Windows.Tests.csproj -c Release
+# 1. 编译内嵌 Rust 桥接引擎
+cargo build --release --manifest-path server/bridge-rs/Cargo.toml
+
+# 2. 编译并启动 Windows 原生客户端
+dotnet build clients/windows/CodaOmni.Windows.sln -c Release
+dotnet run --project clients/windows/CodaOmni.Windows\CodaOmni.Windows.csproj
+
+# 3. 运行 131 项行为回归与实机端到端自检
+dotnet run --project clients/windows/CodaOmni.Windows.Tests\CodaOmni.Windows.Tests.csproj -c Release --no-build
 ```

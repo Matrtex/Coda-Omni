@@ -251,18 +251,21 @@ export function getSongKey(song: Pick<Song, 'sourceId' | 'id' | 'kind'>): string
   return `${song.sourceId}:${prefix}${song.id}`;
 }
 
-/** 将歌手数组或字符串格式化为可读文本 */
-export function formatArtists(artists?: ArtistCredit[] | string): string {
+/** 将歌手数组（兼容字符串数组与对象数组）或字符串格式化为可读文本 */
+export function formatArtists(artists?: Array<ArtistCredit | string> | string): string {
   if (!artists) return '未知歌手';
   if (typeof artists === 'string') return artists.trim() || '未知歌手';
-  const names = artists.map((a) => a.name.trim()).filter(Boolean);
+  if (!Array.isArray(artists)) return '未知歌手';
+  const names = artists
+    .map((a) => (typeof a === 'string' ? a.trim() : typeof a?.name === 'string' ? a.name.trim() : ''))
+    .filter(Boolean);
   return names.length > 0 ? names.join(' / ') : '未知歌手';
 }
 
 /** 获取专辑名称 */
 export function formatAlbumName(album?: AlbumRef | string): string {
   if (!album) return '';
-  return typeof album === 'string' ? album : album.name;
+  return typeof album === 'string' ? album : (album.name ?? '');
 }
 
 /** 将毫秒格式化为 mm:ss 或 hh:mm:ss */

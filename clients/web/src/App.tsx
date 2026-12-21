@@ -1,10 +1,12 @@
 // Coda-Omni Web 端根应用：整合动态环境光、三态布局、拖拽导入、悬浮播放器与全屏正在播放页
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Music2 } from 'lucide-react';
 import { AppProvider, useApp } from './state/AppContext';
 import { MobileTabBar, MobileTopBar, Sidebar } from './components/layout/NavigationShell';
 import { FloatingPlayerBar } from './components/player/FloatingPlayerBar';
 import { NowPlayingOverlay } from './components/player/NowPlayingOverlay';
+import { QueueDrawer } from './components/player/QueueDrawer';
 import { HomePage } from './pages/HomePage';
 import { ExplorePage } from './pages/ExplorePage';
 import { SearchPage } from './pages/SearchPage';
@@ -28,6 +30,24 @@ const AppShell: React.FC = () => {
   } = useApp();
 
   const [draggingFile, setDraggingFile] = useState(false);
+
+  // 禁止在非文本输入区域按 Ctrl/Cmd+A 全选界面控件与导航杂框
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        const el = document.activeElement as HTMLElement | null;
+        const isEditable =
+          el instanceof HTMLInputElement ||
+          el instanceof HTMLTextAreaElement ||
+          Boolean(el?.isContentEditable);
+        if (!isEditable) {
+          e.preventDefault();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
@@ -100,10 +120,14 @@ const AppShell: React.FC = () => {
       <Sidebar />
 
       <main className="main-viewport">
-        <MobileTopBar />
-        {renderPage()}
+        <div className="viewport-top-mist" aria-hidden="true" />
+        <div className="viewport-content">
+          <MobileTopBar />
+          {renderPage()}
+        </div>
       </main>
 
+      <QueueDrawer />
       <FloatingPlayerBar />
       <MobileTabBar />
       <NowPlayingOverlay />
@@ -134,11 +158,14 @@ const AppShell: React.FC = () => {
         </div>
       )}
 
-      {/* Toast 提示气泡 */}
-      <div className="toast-container">
+      {/* 居中 3 秒自动消失液态玻璃 Toast 提示 */}
+      <div className="toast-container" role="region" aria-label="状态通知" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className="toast-item">
-            {t.message}
+          <div key={t.id} className="toast-item" role="status">
+            <span className="toast-icon-badge" aria-hidden="true">
+              <Music2 size={14} />
+            </span>
+            <span className="toast-message">{t.message}</span>
           </div>
         ))}
       </div>

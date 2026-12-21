@@ -54,14 +54,14 @@ export struct TrackRowItem {
 
       Text(formatQualityLabel(this.track.quality))
         .fontSize(11)
-        .fontColor('#FF7C93')
+        .fontColor('#E4E6EC')
         .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-        .backgroundColor('#361A26')
+        .backgroundColor('#23242B')
         .borderRadius(8)
     }
     .width('100%')
     .padding(12)
-    .backgroundColor('#17181D')
+    .backgroundColor('#141418')
     .borderRadius(14)
     .onClick(() => {
       this.onSelect();

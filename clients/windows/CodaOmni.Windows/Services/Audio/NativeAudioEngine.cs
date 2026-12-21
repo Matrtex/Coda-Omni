@@ -12,10 +12,12 @@ public sealed class NativeAudioEngine
     private readonly DispatcherTimer _timer;
     private List<SongItem> _queue = new();
     private int _cursor = -1;
+    private bool _mediaOpened;
 
     public event Action<long, long>? ProgressUpdated;
     public event Action? TrackEnded;
     public event Action<bool>? PlayStateChanged;
+    public event Action<string>? PlaybackFailed;
 
     public bool IsPlaying { get; private set; }
     public PlaybackLoopMode LoopMode { get; set; } = PlaybackLoopMode.RepeatAll;
@@ -31,17 +33,36 @@ public sealed class NativeAudioEngine
     public NativeAudioEngine()
     {
         _player.Volume = 0.85;
+        _player.MediaOpened += (_, _) =>
+        {
+            _mediaOpened = true;
+            var durMs = _player.NaturalDuration.HasTimeSpan
+                ? (long)_player.NaturalDuration.TimeSpan.TotalMilliseconds
+                : CurrentSong?.DurationMs ?? 0;
+            ProgressUpdated?.Invoke((long)_player.Position.TotalMilliseconds, durMs);
+            if (IsPlaying) _player.Play();
+        };
+        _player.MediaFailed += (_, e) =>
+        {
+            _mediaOpened = false;
+            IsPlaying = false;
+            PlayStateChanged?.Invoke(false);
+            var msg = e.ErrorException?.Message ?? "音频流解码失败";
+            PlaybackFailed?.Invoke(msg);
+        };
         _player.MediaEnded += (_, _) =>
         {
+            if (!_mediaOpened) return;
+            _mediaOpened = false;
             IsPlaying = false;
             PlayStateChanged?.Invoke(false);
             TrackEnded?.Invoke();
         };
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
         _timer.Tick += (_, _) =>
         {
-            if (!IsPlaying) return;
+            if (!IsPlaying || !_mediaOpened) return;
             var posMs = (long)_player.Position.TotalMilliseconds;
             var durMs = _player.NaturalDuration.HasTimeSpan
                 ? (long)_player.NaturalDuration.TimeSpan.TotalMilliseconds
@@ -57,8 +78,76 @@ public sealed class NativeAudioEngine
         _cursor = _queue.Count == 0 ? -1 : Math.Clamp(startIndex, 0, _queue.Count - 1);
     }
 
+    public int Enqueue(SongItem song)
+    {
+        var existing = _queue.FindIndex(s => s.SongKey == song.SongKey);
+        if (existing >= 0) return -1;
+        _queue.Add(song);
+        return _queue.Count - 1;
+    }
+
+    public int InsertNext(SongItem song)
+    {
+        var existing = _queue.FindIndex(s => s.SongKey == song.SongKey);
+        if (existing >= 0 && existing != _cursor)
+        {
+            _queue.RemoveAt(existing);
+            if (existing < _cursor) _cursor--;
+        }
+        else if (existing == _cursor)
+        {
+            return _cursor;
+        }
+        var insertAt = _cursor >= 0 ? Math.Min(_cursor + 1, _queue.Count) : 0;
+        _queue.Insert(insertAt, song);
+        return insertAt;
+    }
+
+    public bool RemoveAt(int index, out bool removedCurrent)
+    {
+        removedCurrent = false;
+        if (index < 0 || index >= _queue.Count) return false;
+        removedCurrent = index == _cursor;
+        _queue.RemoveAt(index);
+        if (_queue.Count == 0)
+        {
+            _cursor = -1;
+            StopAndReset();
+            return true;
+        }
+        if (index < _cursor)
+        {
+            _cursor--;
+        }
+        else if (removedCurrent)
+        {
+            _cursor = Math.Min(_cursor, _queue.Count - 1);
+        }
+        return true;
+    }
+
+    public void ClearQueue()
+    {
+        _queue.Clear();
+        _cursor = -1;
+        StopAndReset();
+    }
+
+    /// 切歌过渡前立即停止并释放旧流，防止上一首音频与进度事件在异步解析期间串扰新曲目。
+    public void StopForTrackSwitch() => StopAndReset();
+
+    private void StopAndReset()
+    {
+        _mediaOpened = false;
+        try { _player.Stop(); _player.Close(); } catch { }
+        IsPlaying = false;
+        PlayStateChanged?.Invoke(false);
+    }
+
     public void PlayUri(Uri sourceUri)
     {
+        _mediaOpened = false;
+        try { _player.Stop(); _player.Close(); } catch { }
         _player.Open(sourceUri);
         _player.Play();
         IsPlaying = true;

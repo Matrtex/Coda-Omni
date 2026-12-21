@@ -6,6 +6,9 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="Styles/CodaTheme.xaml" />
+                <ResourceDictionary Source="Styles/CodaButtons.xaml" />
+                <ResourceDictionary Source="Styles/CodaIcons.xaml" />
+                <ResourceDictionary Source="Styles/CodaMotionStyles.xaml" />
                 <ResourceDictionary Source="Styles/CodaTemplates.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>

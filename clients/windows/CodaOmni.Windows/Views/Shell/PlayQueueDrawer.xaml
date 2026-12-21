@@ -1,0 +1,126 @@
+<UserControl x:Class="CodaOmni.Windows.Views.Shell.PlayQueueDrawer"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:services="clr-namespace:CodaOmni.Windows.Services"
+             xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell"
+             Visibility="Collapsed">
+    <!-- 全局悬浮液态玻璃右侧播放列表抽屉：点击外侧透明幕布收起，支持切歌、移除单首、切换循环与一键清空 -->
+    <Grid>
+        <Border x:Name="BackdropScrim" Background="#01000000" MouseLeftButtonDown="OnScrimMouseDown" />
+
+        <Grid x:Name="DrawerPanel" Width="376" HorizontalAlignment="Right" VerticalAlignment="Stretch"
+              Margin="0,48,14,88" Opacity="0" RenderTransformOrigin="1,0.5">
+            <Grid.RenderTransform>
+                <TranslateTransform x:Name="DrawerTranslate" X="34" />
+            </Grid.RenderTransform>
+
+            <!-- 复用全应用统一液态磨砂玻璃表面组件（与悬浮播放胶囊 100% 一致） -->
+            <shell:LiquidGlassSurface x:Name="DrawerGlass" CornerRadius="22" Variant="Panel" IsGlassActive="True" />
+
+            <shell:IosSquircleBorder CornerRadius="22" Background="Transparent" ClipContent="True">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 顶栏：播放列表标题、曲目数、播放模式胶囊、清空与关闭 -->
+                    <Border Grid.Row="0" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,0.8"
+                            Padding="18,16,14,13">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="{Binding LoopModeLabel}" Click="OnCycleLoopClick"
+                                        Style="{StaticResource GlassPillButtonStyle}"
+                                        FontSize="11" Padding="10,4" Margin="0,0,6,0" ToolTip="切换播放模式" />
+                                <Button Content="清空" Click="OnClearQueueClick"
+                                        Visibility="{Binding HasPlayQueueVisibility}"
+                                        Style="{StaticResource GlassPillButtonStyle}"
+                                        FontSize="11" Padding="10,4" Margin="0,0,4,0" ToolTip="清空播放列表" />
+                                <Button Style="{StaticResource IconCircleButtonStyle}" Width="28" Height="28"
+                                        Click="OnCloseClick" ToolTip="收起播放列表">
+                                    <Path Data="M 6,6 L 14,14 M 14,6 L 6,14"
+                                          Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.7"
+                                          StrokeStartLineCap="Round" Width="10" Height="10" Stretch="Uniform" />
+                                </Button>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="播放列表" FontSize="16.5" FontWeight="Bold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding PlayQueueCountLabel}" FontSize="11.5"
+                                           Foreground="{DynamicResource TextTertiaryBrush}"
+                                           Margin="8,2,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- 空列表引导态 -->
+                    <StackPanel Grid.Row="1" Visibility="{Binding IsPlayQueueEmptyVisibility}"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="28">
+                        <shell:IosSquircleBorder Width="54" Height="54" CornerRadius="16"
+                                                 Background="{DynamicResource InputBgBrush}"
+                                                 HorizontalAlignment="Center" Margin="0,0,0,14" ClipContent="False">
+                            <Path Data="M 10,4.5 V 13.8 A 2.5,2.5 0 1 1 8,11.4 V 6.6 L 15.6,5.2 V 12.2 A 2.5,2.5 0 1 1 13.6,9.8 V 3.6 Z"
+                                  Fill="{DynamicResource TextTertiaryBrush}" Width="24" Height="24" Stretch="Uniform"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </shell:IosSquircleBorder>
+                        <TextBlock Text="播放列表还是空的" FontSize="15" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Center" />
+                        <TextBlock Text="在主页或搜索中点击任意歌曲，或右键选择「加入播放列表」即可构建待播队列"
+                                   FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}"
+                                   TextWrapping="Wrap" TextAlignment="Center" LineHeight="18.5"
+                                   Margin="0,6,0,16" MaxWidth="260" />
+                        <Button Content="去主页发现音乐" Click="OnGoHomeClick"
+                                Style="{StaticResource PrimaryPillButtonStyle}"
+                                HorizontalAlignment="Center" Padding="18,7.5" FontSize="12.5" />
+                    </StackPanel>
+
+                    <!-- 歌曲队列无滚动条流畅清单 -->
+                    <ScrollViewer Grid.Row="1" Visibility="{Binding HasPlayQueueVisibility}"
+                                  VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
+                                  Padding="10,8,10,12">
+                        <ItemsControl ItemsSource="{Binding PlayQueue}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,0,2"
+                                                    Cursor="Hand" MouseLeftButtonUp="OnQueueRowClick">
+                                        <Grid Height="54" Background="Transparent" Margin="4,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="48" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <shell:IosSquircleBorder Width="40" Height="40" CornerRadius="8" HorizontalAlignment="Left"
+                                                                     Background="{DynamicResource InputBgBrush}" ClipContent="True">
+                                                <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                                       services:ArtworkImageHelper.DecodeWidth="96"
+                                                       Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                            </shell:IosSquircleBorder>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="2,0,8,0">
+                                                <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding SubtitleLine}" FontSize="11"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding DurationLabel}" FontSize="11"
+                                                           Foreground="{DynamicResource TextTertiaryBrush}"
+                                                           VerticalAlignment="Center" Margin="0,0,4,0" />
+                                                <Button Style="{StaticResource IconCircleButtonStyle}" Width="24" Height="24"
+                                                        Click="OnRemoveQueueItemClick" ToolTip="从播放列表移除">
+                                                    <Path Data="M 6,6 L 14,14 M 14,6 L 6,14"
+                                                          Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.5"
+                                                          StrokeStartLineCap="Round" Width="8.5" Height="8.5" Stretch="Uniform" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Grid>
+                                    </ContentControl>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </shell:IosSquircleBorder>
+        </Grid>
+    </Grid>
+</UserControl>

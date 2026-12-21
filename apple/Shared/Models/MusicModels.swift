@@ -44,14 +44,143 @@ public struct SongModel: Identifiable, Codable, Equatable, Hashable {
 public struct CommentItemModel: Identifiable, Equatable {
     public let id: String
     public let nickname: String
+    public let avatarUrl: String?
+    public let timeLabel: String
     public let content: String
     public let likedCount: Int
 
-    public init(id: String, nickname: String, content: String, likedCount: Int = 0) {
+    public init(
+        id: String,
+        nickname: String,
+        content: String,
+        likedCount: Int = 0,
+        avatarUrl: String? = nil,
+        timeLabel: String = ""
+    ) {
         self.id = id
         self.nickname = nickname
+        self.avatarUrl = avatarUrl
+        self.timeLabel = timeLabel
         self.content = content
         self.likedCount = likedCount
+    }
+}
+
+/// 正在播放页 6 档统一音质档位定义（与 Windows 旗舰版严格 1:1 对齐）。
+public struct AudioQualityTier: Identifiable, Equatable {
+    public let id: String
+    public let title: String
+    public let badge: String
+
+    public init(id: String, title: String, badge: String) {
+        self.id = id
+        self.title = title
+        self.badge = badge
+    }
+
+    public static let allTiers: [AudioQualityTier] = [
+        AudioQualityTier(id: "jymaster", title: "超清母带", badge: "Master"),
+        AudioQualityTier(id: "hires", title: "Hi-Res 臻音", badge: "24bit"),
+        AudioQualityTier(id: "lossless", title: "无损音质", badge: "FLAC"),
+        AudioQualityTier(id: "exhigh", title: "极高音质", badge: "320k"),
+        AudioQualityTier(id: "higher", title: "较高音质", badge: "192k"),
+        AudioQualityTier(id: "standard", title: "标准音质", badge: "128k"),
+    ]
+}
+
+/// 跨平台推荐歌单与个人同步歌单摘要模型（支持每日专属推荐优先置顶）。
+public struct PlaylistSummaryModel: Identifiable, Codable, Equatable, Hashable {
+    public let id: String
+    public let sourceId: String
+    public let sourceName: String
+    public let name: String
+    public let coverUrl: String?
+    public let copywriter: String
+    public let trackCount: Int
+    public let isPersonalized: Bool
+
+    public var playlistKey: String { "\(sourceId):\(id)" }
+
+    public var subtitleText: String {
+        if !copywriter.isEmpty { return copywriter }
+        if trackCount > 0 { return "\(trackCount) 首 · \(sourceName)" }
+        return sourceName
+    }
+
+    public init(
+        id: String,
+        sourceId: String,
+        sourceName: String = "",
+        name: String,
+        coverUrl: String? = nil,
+        copywriter: String = "",
+        trackCount: Int = 0,
+        isPersonalized: Bool = false
+    ) {
+        self.id = id
+        self.sourceId = sourceId
+        self.sourceName = sourceName.isEmpty ? sourceId : sourceName
+        self.name = name
+        self.coverUrl = coverUrl
+        self.copywriter = copywriter
+        self.trackCount = trackCount
+        self.isPersonalized = isPersonalized
+    }
+}
+
+/// 跨平台新碟唱片与发现专辑摘要模型。
+public struct AlbumSummaryModel: Identifiable, Codable, Equatable, Hashable {
+    public let id: String
+    public let sourceId: String
+    public let name: String
+    public let artistName: String
+    public let coverUrl: String?
+    public let publishDate: String
+    public let trackCount: Int
+
+    public var albumKey: String { "\(sourceId):\(id)" }
+
+    public var subtitleText: String {
+        if !publishDate.isEmpty { return "\(artistName) · \(publishDate)" }
+        if trackCount > 0 { return "\(artistName) · \(trackCount) 首" }
+        return artistName
+    }
+
+    public init(
+        id: String,
+        sourceId: String,
+        name: String,
+        artistName: String = "未知歌手",
+        coverUrl: String? = nil,
+        publishDate: String = "",
+        trackCount: Int = 0
+    ) {
+        self.id = id
+        self.sourceId = sourceId
+        self.name = name
+        self.artistName = artistName.isEmpty ? "未知歌手" : artistName
+        self.coverUrl = coverUrl
+        self.publishDate = publishDate
+        self.trackCount = trackCount
+    }
+}
+
+/// 首页聚合推荐完整数据包（精选歌曲、专属/推荐歌单与新碟唱片）。
+public struct RecommendBundleModel: Equatable {
+    public let tracks: [SongModel]
+    public let playlists: [PlaylistSummaryModel]
+    public let albums: [AlbumSummaryModel]
+
+    public static let empty = RecommendBundleModel(tracks: [], playlists: [], albums: [])
+
+    public init(
+        tracks: [SongModel],
+        playlists: [PlaylistSummaryModel],
+        albums: [AlbumSummaryModel]
+    ) {
+        self.tracks = tracks
+        self.playlists = playlists
+        self.albums = albums
     }
 }
 
@@ -182,5 +311,20 @@ public enum MusicFormatters {
             ? String(Int(rounded))
             : String(format: "%.1f", rounded)
         return "\(baseName) · \(text) kbps"
+    }
+
+    /// 紧凑格式化歌曲真实评论总数（0 返回空串，999 以上显示 999+，万级显示如 2.2万，十万及以上显示 10万+）。
+    public static func formatCommentCountCompact(total: Int) -> String {
+        guard total > 0 else { return "" }
+        if total >= 100_000 { return "10万+" }
+        if total >= 10_000 {
+            let scaled = (Double(total) / 10_000.0 * 10.0).rounded() / 10.0
+            let text = scaled.truncatingRemainder(dividingBy: 1) == 0
+                ? String(Int(scaled))
+                : String(format: "%.1f", scaled)
+            return "\(text)万"
+        }
+        if total > 999 { return "999+" }
+        return "\(total)"
     }
 }

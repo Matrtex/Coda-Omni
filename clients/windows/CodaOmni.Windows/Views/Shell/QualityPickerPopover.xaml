@@ -1,0 +1,82 @@
+<UserControl x:Class="CodaOmni.Windows.Views.Shell.QualityPickerPopover"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell"
+             Visibility="Collapsed">
+    <!-- 正在播放页弹性音质切换液态玻璃浮层：复用 LiquidGlassSurface，从音质按钮正下方弹性展开 -->
+    <Grid x:Name="PopoverCard" Width="212" Opacity="0" RenderTransformOrigin="0.5,0">
+        <Grid.RenderTransform>
+            <TransformGroup>
+                <ScaleTransform x:Name="CardScale" ScaleX="0.88" ScaleY="0.88" />
+                <TranslateTransform x:Name="CardTranslate" Y="-10" />
+            </TransformGroup>
+        </Grid.RenderTransform>
+
+        <shell:LiquidGlassSurface x:Name="PopoverGlass" CornerRadius="16" Variant="Panel" IsGlassActive="True" />
+
+        <StackPanel Margin="6,6">
+            <TextBlock x:Name="HeaderLabel" Text="选择播放音质" FontSize="10.5" FontWeight="SemiBold"
+                       Foreground="#88FFFFFF" Margin="10,2,10,4" />
+
+            <Button x:Name="OptMaster" Tag="jymaster" Click="OnOptionClick" Style="{StaticResource NavItemButtonStyle}" Height="27" Padding="10,0">
+                <DockPanel LastChildFill="True">
+                    <TextBlock DockPanel.Dock="Right" Text="Master" FontSize="10.5" Foreground="#78FFFFFF" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="DotMaster" Width="5.5" Height="5.5" Fill="#FFFFFF" Margin="0,0,8,0" Visibility="Collapsed" />
+                        <TextBlock Text="超清母带" FontSize="12.5" FontWeight="SemiBold" Foreground="#F4FFFFFF" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+            </Button>
+
+            <Button x:Name="OptHires" Tag="hires" Click="OnOptionClick" Style="{StaticResource NavItemButtonStyle}" Height="27" Padding="10,0">
+                <DockPanel LastChildFill="True">
+                    <TextBlock DockPanel.Dock="Right" Text="24bit" FontSize="10.5" Foreground="#78FFFFFF" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="DotHires" Width="5.5" Height="5.5" Fill="#FFFFFF" Margin="0,0,8,0" Visibility="Collapsed" />
+                        <TextBlock Text="Hi-Res 臻音" FontSize="12.5" FontWeight="SemiBold" Foreground="#F4FFFFFF" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+            </Button>
+
+            <Button x:Name="OptLossless" Tag="lossless" Click="OnOptionClick" Style="{StaticResource NavItemButtonStyle}" Height="27" Padding="10,0">
+                <DockPanel LastChildFill="True">
+                    <TextBlock DockPanel.Dock="Right" Text="FLAC" FontSize="10.5" Foreground="#78FFFFFF" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="DotLossless" Width="5.5" Height="5.5" Fill="#FFFFFF" Margin="0,0,8,0" Visibility="Collapsed" />
+                        <TextBlock Text="无损音质" FontSize="12.5" FontWeight="SemiBold" Foreground="#F4FFFFFF" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+            </Button>
+
+            <Button x:Name="OptExhigh" Tag="exhigh" Click="OnOptionClick" Style="{StaticResource NavItemButtonStyle}" Height="27" Padding="10,0">
+                <DockPanel LastChildFill="True">
+                    <TextBlock DockPanel.Dock="Right" Text="320k" FontSize="10.5" Foreground="#78FFFFFF" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="DotExhigh" Width="5.5" Height="5.5" Fill="#FFFFFF" Margin="0,0,8,0" Visibility="Collapsed" />
+                        <TextBlock Text="极高音质" FontSize="12.5" FontWeight="Medium" Foreground="#E6FFFFFF" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+            </Button>
+
+            <Button x:Name="OptHigher" Tag="higher" Click="OnOptionClick" Style="{StaticResource NavItemButtonStyle}" Height="27" Padding="10,0">
+                <DockPanel LastChildFill="True">
+                    <TextBlock DockPanel.Dock="Right" Text="192k" FontSize="10.5" Foreground="#78FFFFFF" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="DotHigher" Width="5.5" Height="5.5" Fill="#FFFFFF" Margin="0,0,8,0" Visibility="Collapsed" />
+                        <TextBlock Text="较高音质" FontSize="12.5" FontWeight="Medium" Foreground="#E6FFFFFF" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+            </Button>
+
+            <Button x:Name="OptStandard" Tag="standard" Click="OnOptionClick" Style="{StaticResource NavItemButtonStyle}" Height="27" Padding="10,0">
+                <DockPanel LastChildFill="True">
+                    <TextBlock DockPanel.Dock="Right" Text="128k" FontSize="10.5" Foreground="#78FFFFFF" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="DotStandard" Width="5.5" Height="5.5" Fill="#FFFFFF" Margin="0,0,8,0" Visibility="Collapsed" />
+                        <TextBlock Text="标准音质" FontSize="12.5" FontWeight="Medium" Foreground="#E6FFFFFF" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+            </Button>
+        </StackPanel>
+    </Grid>
+</UserControl>

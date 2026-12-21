@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  formatArtists,
   formatDuration,
   formatQualityLabel,
   validatePluginManifest,
@@ -15,6 +16,9 @@ import {
   extractPaletteFromPixels,
   generateListeningReport,
   getSongKey,
+  CODA_ICON_SPECS,
+  buildIosSquirclePath,
+  computeIosSquircleCorner,
 } from '../src/index.js';
 import type { Song, ListeningRecord } from '../src/index.js';
 
@@ -91,6 +95,26 @@ test('歌词解析支持 LRC、YRC、TTML、翻译对齐及制作人员过滤', 
   assert.equal(ttmlParsed.isWordTimed, true);
   assert.equal(ttmlParsed.lines[0]!.agent, 'secondary');
   assert.equal(ttmlParsed.lines[0]!.translation, '你好 Coda');
+
+  const krcParsed = parseLyricsPayload({ lrc: '[1000,2500]<0,500,0>红<500,800,0>豆' });
+  assert.equal(krcParsed.isWordTimed, true);
+  assert.equal(krcParsed.lines[0]!.text, '红豆');
+  assert.equal(krcParsed.lines[0]!.words?.[1]?.startMs, 1500);
+
+  const lrcxParsed = parseLyricsPayload({ lrc: '[00:01.00]如<0,400>愿<400,600>' });
+  assert.equal(lrcxParsed.isWordTimed, true);
+  assert.equal(lrcxParsed.lines[0]!.text, '如愿');
+  assert.equal(lrcxParsed.lines[0]!.words?.length, 2);
+});
+
+test('极简矢量图标规范全端一致且无冗余双层底纹', () => {
+  const keys = Object.keys(CODA_ICON_SPECS) as Array<keyof typeof CODA_ICON_SPECS>;
+  assert.ok(keys.length >= 15);
+  for (const key of keys) {
+    const spec = CODA_ICON_SPECS[key];
+    assert.equal(spec.duotonePaths.length, 0);
+    assert.ok((spec.filledPaths?.length ?? 0) + spec.strokePaths.length > 0);
+  }
 });
 
 test('播放队列支持顺序、循环、随机与下一首插队', () => {
@@ -133,4 +157,38 @@ test('听歌报告聚合统计准确', () => {
   assert.equal(summary.totalMs, 560_000);
   assert.equal(summary.topSongs[0]!.song.id, '1');
   assert.equal(summary.topSongs[0]!.playCount, 2);
+
+  // 兼容 Rust Bridge 返回的字符串数组 artists 格式，防止格式化或统计崩溃
+  const strArtistsSong = { ...sampleSongs[0]!, artists: ['王菲', '方大同'] as unknown as Song['artists'] };
+  assert.equal(formatArtists(strArtistsSong.artists), '王菲 / 方大同');
+  const strSummary = generateListeningReport(
+    [{ id: 'r4', songKey: 'netease:99', song: strArtistsSong, playedAt: now - 1000, listenedMs: 60_000, completed: true }],
+    'week',
+    now
+  );
+  assert.equal(strSummary.topArtists[0]!.name, '王菲');
+});
+
+test('iOS 连续曲率圆角（Squircle）算法严格满足 G1/G2 曲率连续与胶囊无折角退化', () => {
+  const m = computeIosSquircleCorner(24, 400);
+  assert.ok(Math.abs(m.ext - 38.4) < 0.01, '24px 连续曲率圆角应延伸至 38.4px (1.6×r)');
+  assert.equal(m.c2y, 0, '标准连续曲率圆角在直边衔接处应保持 κ=0 平滑起弯');
+  assert.ok(m.c1 > m.c2x && m.c2x > m.p1x && m.p1x > m.m1x && m.m1x > m.m1y && m.m1y > m.p1y);
+
+  // 校验 B1 终点与 B2 起点严格 G1 切线共线（误差 < 0.01°）
+  const ang1 = Math.atan2(m.p1y - m.c2y, m.c2x - m.p1x);
+  const ang2 = Math.atan2(m.m1y - m.p1y, m.p1x - m.m1x);
+  assert.ok(Math.abs(ang1 - ang2) < 1e-4, 'B1 与 B2 衔接点必须零折角');
+
+  const path = buildIosSquirclePath(300, 120, 20);
+  assert.ok(path.startsWith('M 32 0 L 268 0'));
+  assert.ok(path.endsWith('Z'));
+
+  // 胶囊全圆约束下严格退化为无折角 3×30° 圆弧，不越界不自交
+  const pill = computeIosSquircleCorner(31, 31);
+  assert.ok(pill.ext <= 31.001);
+  assert.ok(pill.c2y > 0, '胶囊圆弧模式需启用 c2y 保持 30° 零折角衔接');
+  const pAng1 = Math.atan2(pill.p1y - pill.c2y, pill.c2x - pill.p1x);
+  const pAng2 = Math.atan2(pill.m1y - pill.p1y, pill.p1x - pill.m1x);
+  assert.ok(Math.abs(pAng1 - pAng2) < 1e-4, '胶囊模式衔接点同样必须零折角');
 });

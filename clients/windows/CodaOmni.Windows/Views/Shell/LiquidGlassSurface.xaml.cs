@@ -1,0 +1,239 @@
+// 全应用唯一液态玻璃组件后台逻辑：统一承接实时取景折射、深浅双套单一光学参数与 iOS 连续曲率裁剪，所有玻璃组件全部复用此类。
+
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using CodaOmni.Windows.Services;
+
+namespace CodaOmni.Windows.Views.Shell;
+
+public partial class LiquidGlassSurface : UserControl
+{
+    public static readonly DependencyProperty CornerRadiusProperty =
+        DependencyProperty.Register(nameof(CornerRadius), typeof(double), typeof(LiquidGlassSurface),
+            new PropertyMetadata(16.0, OnAppearanceChanged));
+
+    public static readonly DependencyProperty VariantProperty =
+        DependencyProperty.Register(nameof(Variant), typeof(LiquidGlassVariant), typeof(LiquidGlassSurface),
+            new PropertyMetadata(LiquidGlassVariant.Pill, OnAppearanceChanged));
+
+    public static readonly DependencyProperty IsLightThemeProperty =
+        DependencyProperty.Register(nameof(IsLightTheme), typeof(bool), typeof(LiquidGlassSurface),
+            new PropertyMetadata(false, OnAppearanceChanged));
+
+    public static readonly DependencyProperty IsGlassActiveProperty =
+        DependencyProperty.Register(nameof(IsGlassActive), typeof(bool), typeof(LiquidGlassSurface),
+            new PropertyMetadata(false, OnAppearanceChanged));
+
+    public static readonly DependencyProperty BackdropSourceProperty =
+        DependencyProperty.Register(nameof(BackdropSource), typeof(FrameworkElement), typeof(LiquidGlassSurface),
+            new PropertyMetadata(null, OnBackdropSourceChanged));
+
+    private LightLiquidGlassEffect? _lightLensEffect;
+    private FrameworkElement? _manualBackdropSource;
+    private double _lastClipW = -1;
+    private double _lastClipH = -1;
+    private double _lastClipR = -1;
+
+    public double CornerRadius
+    {
+        get => (double)GetValue(CornerRadiusProperty);
+        set => SetValue(CornerRadiusProperty, value);
+    }
+
+    public LiquidGlassVariant Variant
+    {
+        get => (LiquidGlassVariant)GetValue(VariantProperty);
+        set => SetValue(VariantProperty, value);
+    }
+
+    public bool IsLightTheme
+    {
+        get => (bool)GetValue(IsLightThemeProperty);
+        set => SetValue(IsLightThemeProperty, value);
+    }
+
+    public bool IsGlassActive
+    {
+        get => (bool)GetValue(IsGlassActiveProperty);
+        set => SetValue(IsGlassActiveProperty, value);
+    }
+
+    /// 可选实时背景取景源（如卡片封面图、工作区背景容器）；设置后自动启用与底部播放胶囊完全一致的实时折射与高斯磨砂。
+    public FrameworkElement? BackdropSource
+    {
+        get => (FrameworkElement?)GetValue(BackdropSourceProperty);
+        set => SetValue(BackdropSourceProperty, value);
+    }
+
+    private FrameworkElement? ActiveBackdropSource => BackdropSource ?? _manualBackdropSource;
+
+    public LiquidGlassSurface()
+    {
+        InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            RefreshVisual();
+            ScheduleBackdropSync();
+        };
+        SizeChanged += (_, _) =>
+        {
+            UpdateClipAndShadowForSize();
+            if (ActiveBackdropSource is { } src) SyncBackdrop(src);
+        };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) ScheduleBackdropSync();
+        };
+        RefreshVisual();
+    }
+
+    private static void OnAppearanceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is LiquidGlassSurface surface) surface.RefreshVisual();
+    }
+
+    private static void OnBackdropSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is LiquidGlassSurface surface)
+        {
+            surface.RefreshVisual();
+            surface.ScheduleBackdropSync();
+        }
+    }
+
+    private void ScheduleBackdropSync()
+    {
+        if (!IsGlassActive || ActiveBackdropSource is null) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (ActiveBackdropSource is { } src) SyncBackdrop(src);
+        });
+    }
+
+    /// 精确同步实时背景取景框与浅色 GPU 光学折射参数（供外部滚动/窗口缩放时实时刷新）。
+    public void SyncBackdrop(FrameworkElement backdropSource)
+    {
+        _manualBackdropSource = backdropSource;
+        if (!IsGlassActive) return;
+
+        var w = ActualWidth;
+        var h = ActualHeight;
+        if (w <= 1 || h <= 1) return;
+        if (backdropSource.ActualWidth <= 1 || backdropSource.ActualHeight <= 1) return;
+        if (PresentationSource.FromVisual(this) is null || PresentationSource.FromVisual(backdropSource) is null) return;
+
+        var spec = LiquidGlassMaterial.GetSpec(IsLightTheme);
+        var bleed = spec.BlurBleedPx;
+        EnsureLiveLensConfigured(spec, hasLiveBackdrop: true);
+        UpdateClipAndShadowForSize();
+
+        try
+        {
+            var origin = TranslatePoint(new Point(0, 0), backdropSource);
+            LiquidBackdropBrush.Visual = backdropSource;
+            LiquidBackdropBrush.Viewbox = new Rect(
+                origin.X - bleed,
+                origin.Y - bleed,
+                w + bleed * 2.0,
+                h + bleed * 2.0);
+        }
+        catch
+        {
+            // 忽略视觉树尚未挂载完成时的坐标换算异常
+        }
+    }
+
+    private void RefreshVisual()
+    {
+        if (!IsGlassActive)
+        {
+            GlassRoot.Visibility = Visibility.Collapsed;
+            LiveLensHost.Visibility = Visibility.Collapsed;
+            LiveLensHost.Effect = null;
+            LiquidBackdropBrush.Visual = null;
+            return;
+        }
+        GlassRoot.Visibility = Visibility.Visible;
+
+        var light = IsLightTheme;
+        var variant = Variant;
+        var spec = LiquidGlassMaterial.GetSpec(light);
+        var hasLiveBackdrop = ActiveBackdropSource is not null && variant != LiquidGlassVariant.FeatheredNav;
+
+        EnsureLiveLensConfigured(spec, hasLiveBackdrop);
+        UpdateClipAndShadowForSize();
+
+        GlassFaceRect.Fill = LiquidGlassMaterial.CreateFaceBrush(light, variant, hasLiveBackdrop);
+        SheenRect.Fill = LiquidGlassMaterial.CreateSheenBrush(light, variant, hasLiveBackdrop);
+        GrainRect.Opacity = variant == LiquidGlassVariant.FeatheredNav && !light
+            ? spec.GrainOpacity * 0.64
+            : spec.GrainOpacity;
+        GlassEdge.BorderBrush = LiquidGlassMaterial.CreateEdgeBrush(light, variant);
+        GlassEdge.BorderThickness = spec.EdgeThickness;
+
+        if (hasLiveBackdrop && ActiveBackdropSource is { } src)
+        {
+            SyncBackdrop(src);
+        }
+    }
+
+    private void EnsureLiveLensConfigured(LiquidGlassOpticalSpec spec, bool hasLiveBackdrop)
+    {
+        if (!hasLiveBackdrop)
+        {
+            LiveLensHost.Visibility = Visibility.Collapsed;
+            LiveLensHost.Effect = null;
+            LiquidBackdropBrush.Visual = null;
+            return;
+        }
+
+        LiveLensHost.Visibility = Visibility.Visible;
+        FrostedBackdropRect.Margin = new Thickness(-spec.BlurBleedPx);
+        FrostedBackdropBlur.Radius = spec.BackdropBlurRadius;
+
+        if (spec.UsesLightLensShader)
+        {
+            _lightLensEffect ??= new LightLiquidGlassEffect();
+            if (ActualWidth > 1 && ActualHeight > 1)
+            {
+                _lightLensEffect.UpdateBounds(ActualWidth, ActualHeight, CornerRadius);
+            }
+            LiveLensHost.Effect = _lightLensEffect;
+        }
+        else
+        {
+            LiveLensHost.Effect = null;
+        }
+    }
+
+    private void UpdateClipAndShadowForSize()
+    {
+        if (!IsGlassActive) return;
+        var w = ActualWidth;
+        var h = ActualHeight;
+        var r = Math.Max(0.0, CornerRadius);
+        var minDim = (w > 1 && h > 1) ? Math.Min(w, h) : Math.Max(34.0, r * 2.0);
+        var clampedR = (w > 1 && h > 1) ? Math.Min(r, minDim * 0.5) : r;
+
+        ShadowPlate.CornerRadius = Math.Max(0.0, clampedR - 0.5);
+        GlassEdge.CornerRadius = clampedR;
+        ShadowPlate.Background = LiquidGlassMaterial.CreateShadowPlateBrush(IsLightTheme, Variant);
+        ShadowPlate.Effect = LiquidGlassMaterial.CreateElevationShadow(IsLightTheme, Variant, minDim);
+
+        if (w > 1 && h > 1 &&
+            (Math.Abs(w - _lastClipW) > 0.25 || Math.Abs(h - _lastClipH) > 0.25 || Math.Abs(clampedR - _lastClipR) > 0.25))
+        {
+            _lastClipW = w;
+            _lastClipH = h;
+            _lastClipR = clampedR;
+            GlassClipHost.Clip = IosSquircleGeometry.Create(w, h, clampedR);
+        }
+
+        if (_lightLensEffect is not null && LiveLensHost.Effect is not null && w > 1 && h > 1)
+        {
+            _lightLensEffect.UpdateBounds(w, h, clampedR);
+        }
+    }
+}

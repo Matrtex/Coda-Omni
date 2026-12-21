@@ -1,0 +1,308 @@
+// Windows 主视图模型播放列表、轻提示、音质切换、评论总数与卡片播放律动状态域。
+
+using System.Windows;
+using CodaOmni.Windows.Models;
+
+namespace CodaOmni.Windows.ViewModels;
+
+public sealed partial class MainViewModel
+{
+    private string? _playingPlaylistKey;
+    private long _commentTotalCount;
+    private double _currentLyricLineProgress;
+    private long _loadGeneration;
+
+    public bool IsManualLyricBrowsing => _manualLyricFocusIndex.HasValue;
+
+    public event Action<string>? ToastRequested;
+
+    public void ShowToast(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        StatusMessage = message;
+        ToastRequested?.Invoke(message);
+    }
+
+    public void NotifyEmptyTrackInteraction() =>
+        ShowToast("当前暂无正在播放的音乐，请先在主页或搜索中选择歌曲");
+
+    public string PlayQueueCountLabel => PlayQueue.Count > 0 ? $"共 {PlayQueue.Count} 首" : "暂无曲目";
+
+    public Visibility IsPlayQueueEmptyVisibility =>
+        PlayQueue.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility HasPlayQueueVisibility =>
+        PlayQueue.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public long CommentTotalCount
+    {
+        get => _commentTotalCount;
+        private set
+        {
+            if (SetField(ref _commentTotalCount, Math.Max(0, value)))
+            {
+                OnPropertyChanged(nameof(CommentBadgeLabel));
+                OnPropertyChanged(nameof(HasCommentBadgeVisibility));
+                OnPropertyChanged(nameof(CommentsHeaderCountText));
+            }
+        }
+    }
+
+    public string CommentBadgeLabel => FormatCommentCountCompact(_commentTotalCount);
+
+    public string CommentsHeaderCountText => _commentTotalCount > 0
+        ? FormatCommentCountCompact(_commentTotalCount)
+        : string.Empty;
+
+    public Visibility HasCommentBadgeVisibility =>
+        _commentTotalCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public double CurrentLyricLineProgress
+    {
+        get => _currentLyricLineProgress;
+        private set => SetField(ref _currentLyricLineProgress, Math.Clamp(value, 0.0, 1.0));
+    }
+
+    public static string FormatCommentCountCompact(long total)
+    {
+        if (total <= 0) return string.Empty;
+        if (total >= 100_000) return "10万+";
+        if (total >= 10_000) return $"{total / 10_000.0:0.#}万";
+        if (total > 999) return "999+";
+        return total.ToString();
+    }
+
+    private void NotifyQueueStateChanged()
+    {
+        OnPropertyChanged(nameof(PlayQueueCountLabel));
+        OnPropertyChanged(nameof(IsPlayQueueEmptyVisibility));
+        OnPropertyChanged(nameof(HasPlayQueueVisibility));
+    }
+
+    /// 同步主页「为你精选」「推荐歌单」「我的歌单」的实时律动声波状态。
+    public void RefreshCardPlayingStates()
+    {
+        var activeKey = IsPlaying ? CurrentSong?.SongKey : null;
+        var activePl = IsPlaying ? _playingPlaylistKey : null;
+        foreach (var s in RecommendTracks) s.IsNowPlaying = activeKey is not null && s.SongKey == activeKey;
+        foreach (var s in LocalTracks) s.IsNowPlaying = activeKey is not null && s.SongKey == activeKey;
+        foreach (var pl in RecommendPlaylists) pl.IsNowPlaying = activePl is not null && pl.PlaylistKey == activePl;
+        foreach (var pl in UserPlaylists) pl.IsNowPlaying = activePl is not null && pl.PlaylistKey == activePl;
+    }
+
+    /// 点击精选大卡播控按钮：若正是当前曲目直接切换播放/暂停，否则立即起播。
+    public async Task ToggleOrPlaySongAsync(SongItem song, IList<SongItem> pool)
+    {
+        if (CurrentSong?.SongKey == song.SongKey)
+        {
+            TogglePlayPause();
+            return;
+        }
+        _playingPlaylistKey = null;
+        var list = pool.ToList();
+        var idx = list.FindIndex(s => s.SongKey == song.SongKey);
+        if (idx < 0)
+        {
+            list.Insert(0, song);
+            idx = 0;
+        }
+        await PlaySongsAsync(list, idx);
+    }
+
+    /// 点击歌单封面右下角液态玻璃播放按钮：免跳转直接起播该歌单并点亮三柱律动声波。
+    public async Task PlayPlaylistDirectAsync(UserPlaylistItem playlist)
+    {
+        if (_playingPlaylistKey == playlist.PlaylistKey && CurrentSong is not null)
+        {
+            TogglePlayPause();
+            return;
+        }
+
+        var tracks = playlist.Songs;
+        if ((tracks is null || tracks.Count == 0) && playlist.IsCloud && BridgeOnline)
+        {
+            ShowToast($"正在加载歌单「{playlist.Name}」…");
+            tracks = await _bridge.Auth.FetchPlaylistTracksAsync(playlist.SourceId, playlist.Id);
+            playlist.Songs = tracks;
+        }
+
+        if (tracks is null || tracks.Count == 0)
+        {
+            ShowToast($"歌单「{playlist.Name}」暂无可播曲目");
+            return;
+        }
+
+        _playingPlaylistKey = playlist.PlaylistKey;
+        await PlaySongsAsync(tracks, 0);
+        RefreshCardPlayingStates();
+    }
+
+    /// 正在播放页点击音质胶囊弹性切换音质：无感重解析并从当前精确时间戳无缝续播。
+    public async Task SwitchPlaybackQualityAsync(string quality)
+    {
+        var normalized = string.IsNullOrWhiteSpace(quality) ? "lossless" : quality.Trim().ToLowerInvariant();
+        PreferredQuality = normalized;
+
+        var song = CurrentSong;
+        if (song is null)
+        {
+            ShowToast($"已将默认音质设为 {FormatHelpers.FormatQualityLabel(normalized)}");
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(song.LocalPath))
+        {
+            ShowToast("本地无损音频将始终按原文件播放");
+            return;
+        }
+        if (!BridgeOnline)
+        {
+            ShowToast("离线模式下无法切换在线音质");
+            return;
+        }
+
+        var resumeMs = PositionMs;
+        var wasPlaying = IsPlaying;
+        var gen = ++_loadGeneration;
+        var resolved = await _bridge.ResolveAudioAsync(song, normalized);
+        if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
+        if (resolved is null)
+        {
+            ShowToast($"当前曲目暂不支持 {FormatHelpers.FormatQualityLabel(normalized)}");
+            return;
+        }
+
+        QualityLabel = resolved.Value.QualityLabel;
+        _audio.PlayUri(new Uri(resolved.Value.Url));
+        if (resumeMs > 500)
+        {
+            _audio.SeekToMs(resumeMs);
+            PositionMs = resumeMs;
+        }
+        if (!wasPlaying)
+        {
+            _audio.TogglePlayPause();
+        }
+        ShowToast($"已切换音质：{QualityLabel}");
+    }
+
+    public void AddToPlayQueue(SongItem song)
+    {
+        var idx = _audio.Enqueue(song);
+        SyncPlayQueueCollection();
+        ShowToast(idx >= 0 ? $"已加入播放列表：{song.Title}" : $"已在播放列表中：{song.Title}");
+    }
+
+    public void PlayNextInQueue(SongItem song)
+    {
+        _audio.InsertNext(song);
+        SyncPlayQueueCollection();
+        ShowToast($"已设为下一首播放：{song.Title}");
+    }
+
+    public async Task JumpToQueueSongAsync(SongItem song)
+    {
+        var idx = PlayQueue.ToList().FindIndex(s => s.SongKey == song.SongKey);
+        if (idx < 0) return;
+        _audio.SetQueue(PlayQueue.ToList(), idx);
+        if (_audio.CurrentSong is not null) await LoadAndPlayAsync(_audio.CurrentSong);
+    }
+
+    public async Task RemoveFromPlayQueueAsync(SongItem song)
+    {
+        var idx = PlayQueue.ToList().FindIndex(s => s.SongKey == song.SongKey);
+        if (idx < 0) return;
+        if (!_audio.RemoveAt(idx, out var removedCurrent)) return;
+        SyncPlayQueueCollection();
+        if (PlayQueue.Count == 0)
+        {
+            ResetCurrentTrackState();
+            ShowToast("播放列表已清空");
+            return;
+        }
+        if (removedCurrent && _audio.CurrentSong is not null)
+        {
+            await LoadAndPlayAsync(_audio.CurrentSong);
+        }
+    }
+
+    public void ClearPlayQueue()
+    {
+        if (PlayQueue.Count == 0)
+        {
+            ShowToast("播放列表当前为空");
+            return;
+        }
+        _audio.ClearQueue();
+        SyncPlayQueueCollection();
+        ResetCurrentTrackState();
+        ShowToast("已清空播放列表");
+    }
+
+    public void CycleSleepTimer()
+    {
+        var presets = new[] { 0, 15, 30, 60 };
+        var idx = Array.IndexOf(presets, SleepMinutesLeft);
+        var next = presets[(idx + 1) % presets.Length];
+        SleepMinutesLeft = next;
+        _sleepTimer.Stop();
+        if (next > 0)
+        {
+            _sleepTimer.Start();
+            StatusMessage = $"已开启睡眠定时：{next} 分钟后暂停";
+        }
+        else
+        {
+            StatusMessage = "已关闭睡眠定时";
+        }
+    }
+
+    public void AppendLocalListeningNote(string rawText)
+    {
+        var text = rawText.Trim();
+        if (string.IsNullOrEmpty(text)) return;
+        var now = DateTime.Now;
+        Comments.Insert(0, new CommentItem
+        {
+            Id = $"local-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
+            Nickname = "我的听歌笔记",
+            TimeLabel = $"{now.Year}年{now.Month}月{now.Day}日 · 仅本机可见",
+            Content = text,
+            LikedCount = 1,
+        });
+        OnPropertyChanged(nameof(CommentsEmptyVisibility));
+        StatusMessage = "已保存本机听歌笔记";
+    }
+
+    /// 鼠标悬停音量区域滚动微调音量（每次滚轮步进 5%）。
+    public void AdjustVolumeByDelta(double delta)
+    {
+        Volume = Math.Clamp(Math.Round((Volume + delta) * 100.0) / 100.0, 0.0, 1.0);
+    }
+
+    private void SyncPlayQueueCollection()
+    {
+        PlayQueue.Clear();
+        foreach (var item in _audio.Queue) PlayQueue.Add(item);
+        NotifyQueueStateChanged();
+    }
+
+    private void ResetCurrentTrackState()
+    {
+        _loadGeneration++;
+        _playingPlaylistKey = null;
+        CurrentSong = null;
+        PositionMs = 0;
+        DurationMs = 0;
+        CurrentLyricLineProgress = 0;
+        LyricLines.Clear();
+        ActiveLyricIndex = -1;
+        OnPropertyChanged(nameof(HasSyncedLyricsVisibility));
+        OnPropertyChanged(nameof(EmptyLyricsVisibility));
+        CurrentLyricLine = "暂无同步歌词";
+        CurrentLyricTranslation = string.Empty;
+        Comments.Clear();
+        CommentTotalCount = 0;
+        OnPropertyChanged(nameof(CommentsEmptyVisibility));
+        RefreshCardPlayingStates();
+    }
+}

@@ -17,8 +17,10 @@ from coda_omni_linux.core.models import (
     Song,
     build_listening_report,
     find_active_lyric_index,
+    format_comment_count_compact,
     format_duration,
     format_quality_label,
+    normalize_quality,
     parse_lrc,
 )
 from coda_omni_linux.media.audio_engine import NativeGStreamerEngine
@@ -30,6 +32,19 @@ class LinuxCoreParityTest(unittest.TestCase):
         self.assertEqual(format_duration(245_000), '4:05')
         self.assertEqual(format_quality_label('lossless', 935_088), '无损 · 935.1 kbps')
         self.assertEqual(format_quality_label('exhigh', 320_000), '极高 · 320 kbps')
+        self.assertEqual(format_comment_count_compact(0), '')
+        self.assertEqual(format_comment_count_compact(None), '')
+        self.assertEqual(format_comment_count_compact(680), '680')
+        self.assertEqual(format_comment_count_compact(999), '999')
+        self.assertEqual(format_comment_count_compact(1000), '999+')
+        self.assertEqual(format_comment_count_compact(20_000), '2万')
+        self.assertEqual(format_comment_count_compact(22_400), '2.2万')
+        self.assertEqual(format_comment_count_compact(100_000), '10万+')
+        self.assertEqual(normalize_quality('high'), 'exhigh')
+        self.assertEqual(normalize_quality('JYMASTER'), 'jymaster')
+        self.assertEqual(normalize_quality('hires'), 'hires')
+        self.assertEqual(normalize_quality('unknown-tier'), 'lossless')
+        self.assertEqual(normalize_quality(None), 'lossless')
 
     def test_lrc_yrc_ttml_and_cursor(self) -> None:
         lines = parse_lrc(
@@ -111,7 +126,7 @@ class LinuxCoreParityTest(unittest.TestCase):
                 elif self.path == '/api/lyrics/resolve':
                     self._send(200, '{"lyrics":{"lrc":"[00:01.00]Linux真实联调歌词"}}')
                 elif self.path == '/api/comments':
-                    self._send(200, '{"items":[{"id":"c1","content":"清澈透亮","likedCount":18,"user":{"nickname":"企鹅用户"}}]}')
+                    self._send(200, '{"total":22400,"items":[{"id":"c1","content":"清澈透亮","likedCount":18,"user":{"nickname":"企鹅用户"}}]}')
                 else:
                     self._send(200, '{"ok":true}')
 
@@ -137,8 +152,10 @@ class LinuxCoreParityTest(unittest.TestCase):
             self.assertIsNotNone(audio)
             lrc, _, _ = client.resolve_lyrics(searched[0])
             self.assertIn('Linux真实联调歌词', lrc or '')
-            cmts = client.fetch_comments(searched[0])
+            cmts, total = client.fetch_comments_with_total(searched[0])
             self.assertEqual(cmts[0].nickname, '企鹅用户')
+            self.assertEqual(total, 22400)
+            self.assertEqual(format_comment_count_compact(total), '2.2万')
             self.assertTrue(client.set_plugin_mode('p1', 'match-only'))
             self.assertTrue(client.install_lx_script('// lx'))
             self.assertTrue(client.push_sync_snapshot(rec))
@@ -177,6 +194,28 @@ class LinuxCoreParityTest(unittest.TestCase):
             def add_css_class(self, cls: str) -> None:
                 self.css_classes.append(cls)
 
+            def remove_css_class(self, cls: str) -> None:
+                if cls in self.css_classes:
+                    self.css_classes.remove(cls)
+
+            def pack_end(self, child: object) -> None:
+                self.children.append(child)  # type: ignore[arg-type]
+
+            def add_overlay(self, child: object) -> None:
+                self.children.append(child)  # type: ignore[arg-type]
+
+            def set_can_target(self, _v: bool) -> None:
+                return
+
+            def set_visible(self, v: bool) -> None:
+                self.props['visible'] = v
+
+            def set_draw_func(self, fn: object) -> None:
+                self.props['draw_func'] = fn
+
+            def queue_draw(self) -> None:
+                return
+
             def connect(self, sig: str, cb: object) -> None:
                 self.signals.setdefault(sig, []).append(cb)
 
@@ -204,6 +243,18 @@ class LinuxCoreParityTest(unittest.TestCase):
 
             def set_valign(self, _v: object) -> None:
                 return
+
+            def set_halign(self, _v: object) -> None:
+                return
+
+            def set_label(self, val: str) -> None:
+                self.text = val
+
+            def set_popover(self, pop: object) -> None:
+                self.props['popover'] = pop
+
+            def popdown(self) -> None:
+                self.props['popped'] = False
 
             def set_pixel_size(self, _v: int) -> None:
                 return
@@ -255,6 +306,13 @@ class LinuxCoreParityTest(unittest.TestCase):
             def new_from_icon_name(name: str) -> FakeWidget:
                 return FakeWidget(icon_name=name)
 
+            @staticmethod
+            def new_from_file(path: str) -> FakeWidget:
+                return FakeWidget(file=path)
+
+            def set_from_file(self, path: str) -> None:
+                self.props['file'] = path
+
         class FakeStyleManager:
             @staticmethod
             def get_default() -> FakeStyleManager:
@@ -295,6 +353,10 @@ class LinuxCoreParityTest(unittest.TestCase):
             Window=FakeWidget,
             Picture=FakeWidget,
             Image=FakeImage,
+            Overlay=FakeWidget,
+            MenuButton=FakeWidget,
+            Popover=FakeWidget,
+            DrawingArea=FakeWidget,
             FileDialog=FakeWidget,
         )
         adw_mod = types.SimpleNamespace(
@@ -304,7 +366,7 @@ class LinuxCoreParityTest(unittest.TestCase):
             NavigationSplitView=FakeWidget,
             NavigationPage=FakeNavPage,
             StyleManager=FakeStyleManager,
-            ColorScheme=types.SimpleNamespace(FORCE_DARK=1),
+            ColorScheme=types.SimpleNamespace(FORCE_DARK=1, FORCE_LIGHT=2),
         )
         glib_mod = types.SimpleNamespace(timeout_add=lambda _ms, _cb: 1, source_remove=lambda _id: True)
         gi_repo = types.ModuleType('gi.repository')
@@ -328,7 +390,11 @@ class LinuxCoreParityTest(unittest.TestCase):
 
             self.assertEqual(rc, 0)
             app_inst = created_app[0]
-            self.assertEqual(set(app_inst.stack.pages.keys()), {'home', 'search', 'lyrics', 'report', 'plugins'})  # type: ignore[attr-defined]
+            self.assertEqual(set(app_inst.stack.pages.keys()), {'home', 'search', 'report', 'plugins', 'settings'})  # type: ignore[attr-defined]
+            self.assertEqual(set(app_inst.root_stack.pages.keys()), {'browse', 'lyrics'})  # type: ignore[attr-defined]
+            app_inst._on_open_settings(None)  # type: ignore[attr-defined]
+            self.assertEqual(app_inst.stack.visible, 'settings')  # type: ignore[attr-defined]
+            app_inst.close_now_playing()  # type: ignore[attr-defined]
             app_inst.adjust_offset(500)  # type: ignore[attr-defined]
             self.assertIn('+0.5s', app_inst.offset_label.get_text())  # type: ignore[attr-defined]
             self.assertTrue(app_inst.desktop_lyrics.toggle())  # type: ignore[attr-defined]
@@ -337,6 +403,22 @@ class LinuxCoreParityTest(unittest.TestCase):
             app_inst._tick_playback()  # type: ignore[attr-defined]
             app_inst._refresh_report_view()  # type: ignore[attr-defined]
             self.assertIn('近 30 天听歌报告', app_inst.report_summary_label.get_text())  # type: ignore[attr-defined]
+            app_inst._on_toggle_theme(None)  # type: ignore[attr-defined]
+            self.assertTrue(app_inst.is_light_theme)  # type: ignore[attr-defined]
+            app_inst._on_toggle_theme(None)  # type: ignore[attr-defined]
+            self.assertFalse(app_inst.is_light_theme)  # type: ignore[attr-defined]
+
+            # 验证空曲目 3 秒浮动 Toast 提示、6 档音质切换与评论总数角标
+            app_inst._toggle_play()  # type: ignore[attr-defined]
+            self.assertTrue(app_inst.toast.label.props.get('visible'))  # type: ignore[attr-defined]
+            self.assertIn('暂无正在播放', app_inst.toast.label.get_text())  # type: ignore[attr-defined]
+            app_inst.switch_quality('hires')  # type: ignore[attr-defined]
+            self.assertEqual(app_inst.preferred_quality, 'hires')  # type: ignore[attr-defined]
+            self.assertIn('Hi-Res', app_inst.quality_btn.get_text())  # type: ignore[attr-defined]
+            app_inst._render_comments([], 22400)  # type: ignore[attr-defined]
+            self.assertEqual(app_inst.comments_count_label.get_text(), '2.2万')  # type: ignore[attr-defined]
+            app_inst.switch_comment_sort('latest')  # type: ignore[attr-defined]
+            self.assertEqual(app_inst.comment_sort, 'latest')  # type: ignore[attr-defined]
 
             render_catalog_list(gtk_mod, app_inst, [{'id': 'demo', 'name': '演示平台', 'installed': False}])
             self.assertEqual(len(app_inst.catalog_list.children), 1)  # type: ignore[attr-defined]
@@ -352,6 +434,36 @@ class LinuxCoreParityTest(unittest.TestCase):
                 [{'id': 'p1', 'mode': 'enabled', 'manifest': {'name': '测试插件', 'version': '1.0.0'}}],
             )
             self.assertEqual(len(app_inst.plugins_list.children), 1)  # type: ignore[attr-defined]
+
+    def test_ios_squircle_geometry_math(self) -> None:
+        from coda_omni_linux.ui.squircle import compute_ios_squircle_metrics, trace_ios_squircle_cairo
+
+        m = compute_ios_squircle_metrics(240.0, 120.0, 20.0)
+        self.assertAlmostEqual(m['r'], 20.0, places=3)
+        self.assertGreater(m['ext'], 20.0)
+        self.assertLessEqual(m['ext'], 60.0)
+
+        calls: list[str] = []
+
+        class FakeCairo:
+            def new_sub_path(self) -> None:
+                calls.append('sub')
+
+            def move_to(self, _x: float, _y: float) -> None:
+                calls.append('move')
+
+            def line_to(self, _x: float, _y: float) -> None:
+                calls.append('line')
+
+            def curve_to(self, *_args: float) -> None:
+                calls.append('curve')
+
+            def close_path(self) -> None:
+                calls.append('close')
+
+        trace_ios_squircle_cairo(FakeCairo(), 0.0, 0.0, 200.0, 80.0, 16.0)
+        self.assertEqual(calls.count('curve'), 12)
+        self.assertEqual(calls[-1], 'close')
 
 
 if __name__ == '__main__':

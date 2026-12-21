@@ -47,8 +47,8 @@ export struct PlayerTabView {
           .alignItems(HorizontalAlign.Start)
 
           Button(audioPlayerService.isFavorite(this.playerState.currentTrack.id) ? '♥' : '♡')
-            .backgroundColor('#23283B')
-            .fontColor('#FA2D48')
+            .backgroundColor('#1A1B20')
+            .fontColor(audioPlayerService.isFavorite(this.playerState.currentTrack.id) ? '#FA2D48' : '#D2D5DD')
             .borderRadius(20)
             .onClick(() => audioPlayerService.toggleFavorite())
         }
@@ -58,28 +58,33 @@ export struct PlayerTabView {
           Button('歌词')
             .height(28)
             .fontSize(11)
-            .backgroundColor(this.playerSubTab === 0 ? '#FA2D48' : '#22273A')
+            .backgroundColor(this.playerSubTab === 0 ? '#F2F3F6' : '#1A1B20')
+            .fontColor(this.playerSubTab === 0 ? '#0E0F12' : '#E2E4EA')
             .onClick(() => { this.playerSubTab = 0; })
           Button(`队列 (${this.playerState.queue.length})`)
             .height(28)
             .fontSize(11)
-            .backgroundColor(this.playerSubTab === 1 ? '#FA2D48' : '#22273A')
+            .backgroundColor(this.playerSubTab === 1 ? '#F2F3F6' : '#1A1B20')
+            .fontColor(this.playerSubTab === 1 ? '#0E0F12' : '#E2E4EA')
             .onClick(() => { this.playerSubTab = 1; })
           Button(`评论 (${this.playerState.comments.length})`)
             .height(28)
             .fontSize(11)
-            .backgroundColor(this.playerSubTab === 2 ? '#FA2D48' : '#22273A')
+            .backgroundColor(this.playerSubTab === 2 ? '#F2F3F6' : '#1A1B20')
+            .fontColor(this.playerSubTab === 2 ? '#0E0F12' : '#E2E4EA')
             .onClick(() => { this.playerSubTab = 2; })
           Blank()
           Button('-0.5s')
             .height(28)
             .fontSize(11)
-            .backgroundColor('#22273A')
+            .backgroundColor('#1A1B20')
+            .fontColor('#E2E4EA')
             .onClick(() => audioPlayerService.adjustLyricOffset(-0.5))
           Button('+0.5s')
             .height(28)
             .fontSize(11)
-            .backgroundColor('#22273A')
+            .backgroundColor('#1A1B20')
+            .fontColor('#E2E4EA')
             .onClick(() => audioPlayerService.adjustLyricOffset(0.5))
         }
         .width('100%')
@@ -91,35 +96,36 @@ export struct PlayerTabView {
                 Row() {
                   Text(`${idx + 1}. ${item.title}`)
                     .fontSize(14)
-                    .fontColor(idx === this.playerState.currentIndex ? '#FA2D48' : '#FFFFFF')
+                    .fontWeight(idx === this.playerState.currentIndex ? FontWeight.Bold : FontWeight.Normal)
+                    .fontColor(idx === this.playerState.currentIndex ? '#F2F3F6' : '#B9BDC8')
                     .layoutWeight(1)
                     .maxLines(1)
-                  Text(item.artist).fontSize(12).fontColor('#9AA3B8')
+                  Text(item.artist).fontSize(12).fontColor('#8E9099')
                 }
                 .padding(10)
-                .backgroundColor('#1B2032')
+                .backgroundColor(idx === this.playerState.currentIndex ? '#25262E' : '#1A1B20')
                 .borderRadius(10)
                 .onClick(() => audioPlayerService.playTrack(item, this.playerState.queue))
               }
             }, (item: TrackItem) => item.id)
           }
-          .layoutWeight(1).width('100%').padding(12).backgroundColor('#131724').borderRadius(18)
+          .layoutWeight(1).width('100%').padding(12).backgroundColor('#141418').borderRadius(18)
         } else if (this.playerSubTab === 2) {
           List({ space: 8 }) {
             ForEach(this.playerState.comments, (cmt: CommentBrief) => {
               ListItem() {
                 Column({ space: 4 }) {
                   Row() {
-                    Text(cmt.nickname).fontSize(12).fontColor('#AAB3C7').layoutWeight(1)
-                    Text(`♥ ${cmt.likedCount}`).fontSize(11).fontColor('#7E879E')
+                    Text(cmt.nickname).fontSize(12).fontColor('#B0B3BE').layoutWeight(1)
+                    Text(`♥ ${cmt.likedCount}`).fontSize(11).fontColor('#8E9099')
                   }
-                  Text(cmt.content).fontSize(13).fontColor('#FFFFFF')
+                  Text(cmt.content).fontSize(13).fontColor('#F2F3F6')
                 }
-                .width('100%').padding(10).backgroundColor('#1B2032').borderRadius(10)
+                .width('100%').padding(10).backgroundColor('#1A1B20').borderRadius(10)
               }
             }, (cmt: CommentBrief) => cmt.id)
           }
-          .layoutWeight(1).width('100%').padding(12).backgroundColor('#131724').borderRadius(18)
+          .layoutWeight(1).width('100%').padding(12).backgroundColor('#141418').borderRadius(18)
         } else {
           List({ space: 10 }) {
             ForEach(this.playerState.lyrics, (line: LyricLine, idx: number) => {
@@ -130,19 +136,19 @@ export struct PlayerTabView {
                     .textAlign(TextAlign.Center)
                     .fontSize(idx === this.playerState.activeLyricIndex ? 17 : 14)
                     .fontWeight(idx === this.playerState.activeLyricIndex ? FontWeight.Bold : FontWeight.Normal)
-                    .fontColor(idx === this.playerState.activeLyricIndex ? '#FFFFFF' : '#7E879E')
+                    .fontColor(idx === this.playerState.activeLyricIndex ? '#F2F3F6' : '#7E818B')
                   if (line.translation.length > 0) {
                     Text(line.translation)
                       .width('100%')
                       .textAlign(TextAlign.Center)
                       .fontSize(12)
-                      .fontColor('#9AA3B8')
+                      .fontColor('#9EA1AB')
                   }
                 }
               }
             }, (line: LyricLine) => `${line.time}-${line.text}`)
           }
-          .layoutWeight(1).width('100%').padding(14).backgroundColor('#131724').borderRadius(18)
+          .layoutWeight(1).width('100%').padding(14).backgroundColor('#141418').borderRadius(18)
         }
 
         Column({ space: 4 }) {
@@ -151,16 +157,16 @@ export struct PlayerTabView {
             min: 0,
             max: this.playerState.durationSec > 0 ? this.playerState.durationSec : 100
           })
-            .selectedColor('#FA2D48')
-            .trackColor('#2C3349')
+            .selectedColor('#F2F3F6')
+            .trackColor('#2A2B32')
             .onChange((val: number, mode: SliderChangeMode) => {
               if (mode === SliderChangeMode.End) audioPlayerService.seekTo(val);
             })
 
           Row() {
-            Text(formatDuration(this.playerState.currentTimeSec)).fontSize(11).fontColor('#9AA3B8')
+            Text(formatDuration(this.playerState.currentTimeSec)).fontSize(11).fontColor('#8E9099')
             Blank()
-            Text(formatDuration(this.playerState.durationSec)).fontSize(11).fontColor('#9AA3B8')
+            Text(formatDuration(this.playerState.durationSec)).fontSize(11).fontColor('#8E9099')
           }
           .width('100%')
         }
@@ -169,25 +175,29 @@ export struct PlayerTabView {
           Button(this.playerState.playMode)
             .height(34)
             .fontSize(11)
-            .backgroundColor('#202537')
+            .backgroundColor('#1A1B20')
+            .fontColor('#E2E4EA')
             .onClick(() => audioPlayerService.cyclePlayMode())
           Button('上一首')
             .height(38)
-            .backgroundColor('#23293D')
+            .backgroundColor('#1A1B20')
+            .fontColor('#F2F3F6')
             .onClick(() => audioPlayerService.playPrev())
           Button(this.playerState.isPlaying ? '暂停' : '播放')
             .height(44)
-            .backgroundColor('#FA2D48')
-            .fontColor('#FFFFFF')
+            .backgroundColor('#F2F3F6')
+            .fontColor('#0E0F12')
             .onClick(() => audioPlayerService.togglePlay())
           Button('下一首')
             .height(38)
-            .backgroundColor('#23293D')
+            .backgroundColor('#1A1B20')
+            .fontColor('#F2F3F6')
             .onClick(() => audioPlayerService.playNext(false))
           Button(this.playerState.sleepMinutesLeft > 0 ? `${this.playerState.sleepMinutesLeft}m` : '定时')
             .height(34)
             .fontSize(11)
-            .backgroundColor('#202537')
+            .backgroundColor('#1A1B20')
+            .fontColor('#E2E4EA')
             .onClick(() => {
               const idx = this.sleepPresets.indexOf(this.playerState.sleepMinutesLeft);
               audioPlayerService.setSleepTimer(this.sleepPresets[(idx + 1) % this.sleepPresets.length]);

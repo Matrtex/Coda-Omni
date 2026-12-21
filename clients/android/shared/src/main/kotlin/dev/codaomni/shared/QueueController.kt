@@ -1,4 +1,4 @@
-// Android 与 Wear OS 共享的播放队列状态机（顺序/列表循环/单曲循环/随机）。
+// Android 与 Wear OS 共享的播放队列状态机（顺序/列表循环/单曲循环/随机，含下一首插播与单曲移除）。
 
 package dev.codaomni.shared
 
@@ -12,12 +12,78 @@ class QueueController {
     val currentSong: SongModel?
         get() = tracks.getOrNull(cursor)
 
+    val currentIndex: Int
+        get() = cursor
+
     val allTracks: List<SongModel>
         get() = tracks
 
     fun setQueue(songs: List<SongModel>, startIndex: Int = 0) {
         tracks = songs.toList()
         cursor = if (tracks.isEmpty()) -1 else startIndex.coerceIn(0, tracks.lastIndex)
+    }
+
+    /** 将指定曲目插入当前播放项之后作为下一首；若队列为空则直接置为首曲。 */
+    fun enqueueNext(song: SongModel): Int {
+        if (tracks.isEmpty()) {
+            tracks = listOf(song)
+            cursor = 0
+            return 0
+        }
+        val list = tracks.toMutableList()
+        val existingIdx = list.indexOfFirst { it.songKey == song.songKey }
+        if (existingIdx == cursor) {
+            return cursor
+        }
+        if (existingIdx >= 0) {
+            list.removeAt(existingIdx)
+            if (existingIdx < cursor) {
+                cursor -= 1
+            }
+        }
+        val insertIdx = (cursor + 1).coerceIn(0, list.size)
+        list.add(insertIdx, song)
+        tracks = list
+        return insertIdx
+    }
+
+    /** 追加曲目到队尾（已存在同 songKey 时保持原位不重复添加）。 */
+    fun addToQueue(song: SongModel): Int {
+        if (tracks.isEmpty()) {
+            tracks = listOf(song)
+            cursor = 0
+            return 0
+        }
+        val existingIdx = tracks.indexOfFirst { it.songKey == song.songKey }
+        if (existingIdx >= 0) return existingIdx
+        val list = tracks.toMutableList()
+        list.add(song)
+        tracks = list
+        return list.lastIndex
+    }
+
+    /** 移除指定索引曲目并安全维护游标，返回移除后的当前曲目。 */
+    fun removeAt(index: Int): SongModel? {
+        if (index !in tracks.indices) return currentSong
+        val list = tracks.toMutableList()
+        list.removeAt(index)
+        if (list.isEmpty()) {
+            tracks = emptyList()
+            cursor = -1
+            return null
+        }
+        if (index < cursor) {
+            cursor -= 1
+        } else if (index == cursor) {
+            cursor = cursor.coerceAtMost(list.lastIndex)
+        }
+        tracks = list
+        return currentSong
+    }
+
+    fun clear() {
+        tracks = emptyList()
+        cursor = -1
     }
 
     fun moveNext(manual: Boolean = true): SongModel? {

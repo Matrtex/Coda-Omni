@@ -15,7 +15,7 @@ struct CodaOmniCard {
         Text('CODA-OMNI')
           .fontSize(10)
           .fontWeight(FontWeight.Bold)
-          .fontColor('#FA2D48')
+          .fontColor('#F2F3F6')
         Text(this.trackTitle)
           .fontSize(16)
           .fontWeight(FontWeight.Bold)
@@ -42,8 +42,8 @@ struct CodaOmniCard {
         Button(this.isPlaying ? '暂停' : '播放')
           .height(34)
           .fontSize(12)
-          .backgroundColor('#FA2D48')
-          .fontColor('#FFFFFF')
+          .backgroundColor('#F2F3F6')
+          .fontColor('#0E0F12')
           .borderRadius(17)
           .onClick(() => {
             postCardAction(this, {
@@ -55,8 +55,8 @@ struct CodaOmniCard {
         Button('下一首')
           .height(34)
           .fontSize(12)
-          .backgroundColor('#23283B')
-          .fontColor('#FFFFFF')
+          .backgroundColor('#1A1B20')
+          .fontColor('#F2F3F6')
           .borderRadius(17)
           .onClick(() => {
             postCardAction(this, {
@@ -69,7 +69,7 @@ struct CodaOmniCard {
     .width('100%')
     .height('100%')
     .padding(16)
-    .backgroundColor('#121623')
+    .backgroundColor('#0B0B0D')
     .borderRadius(20)
   }
 }

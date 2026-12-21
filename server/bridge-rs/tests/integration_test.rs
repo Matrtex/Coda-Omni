@@ -37,7 +37,7 @@ fn temp_data_dir(tag: &str) -> PathBuf {
 
 async fn start_test_bridge(tag: &str) -> (String, PathBuf) {
     let dir = temp_data_dir(tag);
-    let state = BridgeState::new(dir.clone()).expect("bridge state");
+    let state = BridgeState::new_without_builtins(dir.clone()).expect("bridge state");
     let app = create_router(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");

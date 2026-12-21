@@ -1,83 +1,32 @@
-// Apple Music 风格主页排版：顶部细线大标题、竖版 4:5 编辑精选大卡、3 列缩进细线歌曲矩阵与齐整 5 列唱片货架。
+// Apple Music 风格主页排版：顶部细线大标题、竖版 4:5 编辑精选大卡、3 列缩进细线歌曲矩阵与齐整水平唱片货架。
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, FolderUp, Play, RefreshCw } from 'lucide-react';
-import { formatArtists, formatDuration, getSongKey } from '@coda-omni/core';
-import type { Playlist, Song } from '@coda-omni/core';
+import { formatArtists, getSongKey } from '@coda-omni/core';
+import type { Album, Playlist, Song } from '@coda-omni/core';
 import { useApp } from '../state/AppContext';
-import { bridgeApi, buildProxiedImageUrl } from '../services/bridgeApi';
+import { buildProxiedImageUrl } from '../services/bridgeApi';
 import { generateCoverDataUri } from '../services/localAudio';
-import { GlassButton, LiquidSegmentTabs } from '../components/common/LiquidGlassUI';
+import { CardPlayButton } from '../components/common/CardPlayButton';
+import { GlassButton } from '../components/common/LiquidGlassUI';
 import { PlatformOnboardingCard } from '../components/common/PlatformOnboardingCard';
-
-interface HomeFeedBlock {
-  key: string;
-  sourceId: string;
-  sourceName: string;
-  title: string;
-  layout: 'playlists' | 'songs' | 'charts';
-  playlists?: Playlist[];
-  songs?: Song[];
-}
+import { HomeCollectionView, type HomeCollectionKind } from '../components/home/HomeCollectionView';
+import { AppleSongMatrix, HorizontalShelf } from '../components/home/HomeShelves';
+import { useHomeFeed } from '../components/home/useHomeFeed';
 
 const EDITORIAL_EYEBROWS = ['每日精选', '编辑推荐', '私人漫游', '沉浸声景', '新辑速递', '器乐精选'];
-
-const AppleSongMatrix: React.FC<{ songs: Song[] }> = ({ songs }) => {
-  const { currentSong, isPlaying, playTracks } = useApp();
-  const activeKey = currentSong ? getSongKey(currentSong) : '';
-
-  return (
-    <div className="am-song-grid">
-      {songs.map((song, idx) => {
-        const key = getSongKey(song);
-        const isCurrent = key === activeKey;
-        const cover =
-          buildProxiedImageUrl(song.coverUrl) ||
-          generateCoverDataUri(song.title, formatArtists(song.artists));
-        const albumText = typeof song.album === 'string' ? song.album : (song.album?.name ?? '');
-
-        return (
-          <div
-            key={`${key}-${idx}`}
-            className={`am-song-cell ${isCurrent ? 'playing' : ''}`}
-            onClick={() => void playTracks(songs, idx)}
-          >
-            <div className="am-song-cover-wrap">
-              <img className="am-song-cover" src={cover} alt={song.title} loading="lazy" />
-              {isCurrent && isPlaying && (
-                <div className="am-song-playing-badge" aria-hidden="true">
-                  <span className="am-eq-bar" style={{ height: 8 }} />
-                  <span className="am-eq-bar" style={{ height: 14 }} />
-                  <span className="am-eq-bar" style={{ height: 10 }} />
-                </div>
-              )}
-            </div>
-
-            <div className="am-song-body">
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="am-song-title">{song.title}</div>
-                <div className="am-song-artist">
-                  {formatArtists(song.artists)}
-                  {albumText ? ` · ${albumText}` : ''}
-                </div>
-              </div>
-              <div className="track-duration tabular-nums">{formatDuration(song.durationMs)}</div>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-};
 
 export const HomePage: React.FC = () => {
   const {
     activeSources,
+    authPlatforms,
     selectedSourceId,
     setSelectedSourceId,
     setActiveTab,
     openDetail,
+    isPlaying,
     playTracks,
+    togglePlayPause,
     localTracks,
     likedSongs,
     localPlaylists,
@@ -85,85 +34,35 @@ export const HomePage: React.FC = () => {
     importLocalAudioFiles,
   } = useApp();
 
-  const [blocks, setBlocks] = useState<HomeFeedBlock[]>([]);
-  const [loading, setLoading] = useState(false);
+  const {
+    blocks,
+    loading,
+    loadFeed,
+    currentSongKey,
+    isCollectionPlaying,
+    handleQuickPlayPlaylist,
+    handleQuickPlayAlbum,
+  } = useHomeFeed();
+
+  const [openedSection, setOpenedSection] = useState<HomeCollectionKind | null>(null);
+  const lastVerticalScrollRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const loadFeed = async () => {
-    const enabled = activeSources.filter(
-      (s) => s.mode === 'enabled' && (selectedSourceId === 'aggregate' || s.id === selectedSourceId)
-    );
-    if (enabled.length === 0) {
-      setBlocks([]);
-      return;
-    }
-
-    setLoading(true);
-    const collected: HomeFeedBlock[] = [];
-
-    await Promise.all(
-      enabled.map(async (src) => {
-        if (src.capabilities.includes('recommendations@1') || src.capabilities.includes('recommend@1')) {
-          try {
-            const agg = await bridgeApi.getRecommend(src.id);
-            if (agg.playlists && agg.playlists.length > 0) {
-              collected.push({
-                key: `${src.id}-rec-pl`,
-                sourceId: src.id,
-                sourceName: src.name,
-                title: '为你精选',
-                layout: 'playlists',
-                playlists: agg.playlists.map((p) => ({ ...p, sourceId: p.sourceId || src.id })),
-              });
-            }
-            if (agg.tracks && agg.tracks.length > 0) {
-              collected.push({
-                key: `${src.id}-rec-songs`,
-                sourceId: src.id,
-                sourceName: src.name,
-                title: '为你挑选',
-                layout: 'songs',
-                songs: agg.tracks.slice(0, 9).map((s) => ({ ...s, sourceId: s.sourceId || src.id })),
-              });
-            }
-          } catch {
-            // 忽略单个平台访客推荐失败
-          }
-        }
-
-        if (src.capabilities.includes('coda.charts@1')) {
-          try {
-            const charts = await bridgeApi.invokeSource<Playlist[]>(src.id, 'coda.charts@1', 'getToplists', []);
-            if (Array.isArray(charts) && charts.length > 0) {
-              collected.push({
-                key: `${src.id}-charts`,
-                sourceId: src.id,
-                sourceName: src.name,
-                title: '热门榜单',
-                layout: 'charts',
-                playlists: charts.slice(0, 5).map((p) => ({ ...p, sourceId: src.id, type: 'chart' })),
-              });
-            }
-          } catch {
-            // 忽略
-          }
-        }
-      })
-    );
-
-    setBlocks(collected);
-    setLoading(false);
-  };
-
   useEffect(() => {
-    void loadFeed();
-  }, [activeSources, selectedSourceId]);
+    const viewport = document.querySelector('.main-viewport');
+    if (!viewport) return;
+    const onScroll = () => {
+      lastVerticalScrollRef.current = Date.now();
+    };
+    viewport.addEventListener('scroll', onScroll, { passive: true });
+    return () => viewport.removeEventListener('scroll', onScroll);
+  }, []);
 
-  // 汇聚「为你精选」4 张竖版编辑大卡（优先推荐歌单，离线回退至本地歌单）
+  // 汇聚「为你精选」单行水平轮播推荐歌单（保留完整清单并向右自然露边，优先展示专属每日推荐）
   const editorialPicks = useMemo<Playlist[]>(() => {
     const fromFeed = blocks.filter((b) => b.layout === 'playlists').flatMap((b) => b.playlists ?? []);
-    if (fromFeed.length > 0) return fromFeed.slice(0, 4);
-    return localPlaylists.slice(0, 4).map((pl) => ({
+    if (fromFeed.length > 0) return fromFeed.slice(0, 16);
+    return localPlaylists.slice(0, 12).map((pl) => ({
       id: pl.id,
       sourceId: 'local',
       title: pl.title,
@@ -173,14 +72,19 @@ export const HomePage: React.FC = () => {
     }));
   }, [blocks, localPlaylists]);
 
+  const recommendAlbums = useMemo<Album[]>(
+    () => blocks.filter((b) => b.layout === 'albums').flatMap((b) => b.albums ?? []).slice(0, 16),
+    [blocks]
+  );
+
   const songPicks = useMemo<Song[]>(() => {
     const fromFeed = blocks.filter((b) => b.layout === 'songs').flatMap((b) => b.songs ?? []);
-    if (fromFeed.length > 0) return fromFeed.slice(0, 6);
-    if (localTracks.length > 0) return localTracks.slice(0, 6);
-    return likedSongs.slice(0, 6);
+    if (fromFeed.length > 0) return fromFeed.slice(0, 9);
+    if (localTracks.length > 0) return localTracks.slice(0, 9);
+    return likedSongs.slice(0, 9);
   }, [blocks, localTracks, likedSongs]);
 
-  // 汇聚「最近播放」5 张 1:1 唱片
+  // 汇聚「最近播放」水平轮播 1:1 唱片
   const recentCovers = useMemo<Song[]>(() => {
     const seen = new Set<string>();
     const list: Song[] = [];
@@ -188,35 +92,105 @@ export const HomePage: React.FC = () => {
       if (seen.has(rec.songKey)) continue;
       seen.add(rec.songKey);
       list.push(rec.song);
-      if (list.length >= 5) break;
+      if (list.length >= 16) break;
     }
     return list;
   }, [history]);
 
   const chartPlaylists = useMemo<Playlist[]>(
-    () => blocks.filter((b) => b.layout === 'charts').flatMap((b) => b.playlists ?? []).slice(0, 5),
+    () => blocks.filter((b) => b.layout === 'charts').flatMap((b) => b.playlists ?? []).slice(0, 16),
     [blocks]
   );
 
   const hasAnyContent =
-    editorialPicks.length > 0 || songPicks.length > 0 || recentCovers.length > 0 || chartPlaylists.length > 0;
+    editorialPicks.length > 0 ||
+    songPicks.length > 0 ||
+    recommendAlbums.length > 0 ||
+    recentCovers.length > 0 ||
+    chartPlaylists.length > 0;
+
+  const activeSourceName = useMemo(() => {
+    if (selectedSourceId === 'aggregate') return null;
+    return activeSources.find((s) => s.id === selectedSourceId)?.name ?? null;
+  }, [activeSources, selectedSourceId]);
+
+  const activeLoggedIn = useMemo(() => {
+    if (selectedSourceId !== 'aggregate') {
+      const exact = authPlatforms.find((p) => p.source.id === selectedSourceId && p.auth.loggedIn);
+      if (exact) return exact;
+    }
+    return authPlatforms.find((p) => p.auth.loggedIn) ?? null;
+  }, [authPlatforms, selectedSourceId]);
+
+  const activeAvatar = buildProxiedImageUrl(activeLoggedIn?.auth.profile?.avatarUrl);
+
+  if (openedSection) {
+    const titleMap: Record<HomeCollectionKind, string> = {
+      editorial: '为你精选',
+      songs: '为你挑选',
+      albums: '热门唱片与发现',
+      recent: '最近播放',
+      charts: '热门榜单',
+    };
+    return (
+      <HomeCollectionView
+        kind={openedSection}
+        title={titleMap[openedSection]}
+        playlists={openedSection === 'charts' ? chartPlaylists : editorialPicks}
+        albums={recommendAlbums}
+        songs={openedSection === 'recent' ? recentCovers : songPicks}
+        currentSongKey={currentSongKey}
+        isPlaying={isPlaying}
+        isCollectionPlaying={isCollectionPlaying}
+        onBack={() => setOpenedSection(null)}
+        onOpenPlaylist={(pl) => openDetail({ kind: 'playlist', playlist: pl })}
+        onQuickPlayPlaylist={(pl) => void handleQuickPlayPlaylist(pl)}
+        onOpenAlbum={(al) => openDetail({ kind: 'album', album: al })}
+        onQuickPlayAlbum={(al) => void handleQuickPlayAlbum(al)}
+        onPlaySongs={(list, idx) => void playTracks(list, idx)}
+        onTogglePlayPause={togglePlayPause}
+      />
+    );
+  }
 
   return (
     <div className="page-container">
       <div className="am-page-header">
-        <h1 className="am-page-title">主页</h1>
+        <div>
+          <h1 className="am-page-title">{activeSourceName || '主页'}</h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4 }}>
+            <span className="page-subtitle" style={{ margin: 0 }}>
+              {activeSourceName ? `正在浏览 ${activeSourceName} 音源` : '全平台声源聚合推荐'}
+            </span>
+            {activeSourceName && (
+              <GlassButton size="sm" tint={0} onClick={() => setSelectedSourceId('aggregate')}>
+                返回全部
+              </GlassButton>
+            )}
+          </div>
+        </div>
 
         <div className="am-header-actions">
-          {activeSources.length > 0 && (
-            <LiquidSegmentTabs
-              value={selectedSourceId}
-              onChange={setSelectedSourceId}
-              ariaLabel="选择音乐来源"
-              options={[
-                { value: 'aggregate', label: '聚合' },
-                ...activeSources.map((src) => ({ value: src.id, label: src.shortName })),
-              ]}
-            />
+          {activeLoggedIn && (
+            <button
+              type="button"
+              className="am-account-pill"
+              title={`已登录 ${activeLoggedIn.source.name}`}
+              onClick={() => setActiveTab('plugins')}
+            >
+              {activeAvatar ? (
+                <img
+                  className="am-account-avatar"
+                  src={activeAvatar}
+                  alt={activeLoggedIn.auth.profile?.nickname || activeLoggedIn.source.name}
+                />
+              ) : (
+                <span className="am-account-dot" style={{ background: '#34d399' }} aria-hidden="true" />
+              )}
+              <span className="am-account-name">
+                {activeLoggedIn.auth.profile?.nickname || activeLoggedIn.source.shortName}
+              </span>
+            </button>
           )}
 
           <GlassButton
@@ -261,15 +235,16 @@ export const HomePage: React.FC = () => {
       {editorialPicks.length > 0 && (
         <section className="am-section">
           <div className="am-section-header">
-            <h2 className="am-section-title">
+            <h2 className="am-section-title" onClick={() => setOpenedSection('editorial')}>
               为你精选
               <ChevronRight size={18} className="am-section-chevron" />
             </h2>
           </div>
 
-          <div className="am-editorial-shelf">
+          <HorizontalShelf className="am-editorial-shelf" lastVerticalScrollRef={lastVerticalScrollRef}>
             {editorialPicks.map((pl, idx) => {
               const cover = buildProxiedImageUrl(pl.coverUrl) || generateCoverDataUri(pl.title);
+              const playingThis = isCollectionPlaying(`pl:${pl.sourceId}:${pl.id}`);
               return (
                 <div
                   key={`${pl.sourceId}-${pl.id}`}
@@ -288,15 +263,18 @@ export const HomePage: React.FC = () => {
                           {pl.copywriter || pl.creatorName || 'Coda-Omni 精选'}
                         </div>
                       </div>
-                      <span className="am-editorial-play" aria-hidden="true">
-                        <Play size={14} fill="currentColor" style={{ marginLeft: 1.5 }} />
-                      </span>
+                      <CardPlayButton
+                        inline
+                        isPlayingActive={playingThis}
+                        label={playingThis ? `暂停 ${pl.title}` : `播放 ${pl.title}`}
+                        onClick={() => void handleQuickPlayPlaylist(pl)}
+                      />
                     </div>
                   </div>
                 </div>
               );
             })}
-          </div>
+          </HorizontalShelf>
         </section>
       )}
 
@@ -304,7 +282,7 @@ export const HomePage: React.FC = () => {
       {songPicks.length > 0 && (
         <section className="am-section">
           <div className="am-section-header">
-            <h2 className="am-section-title">
+            <h2 className="am-section-title" onClick={() => setOpenedSection('songs')}>
               为你挑选
               <ChevronRight size={18} className="am-section-chevron" />
             </h2>
@@ -322,50 +300,97 @@ export const HomePage: React.FC = () => {
         </section>
       )}
 
-      {/* Section 3: 最近播放（齐整 5 列 1:1 唱片墙） */}
+      {/* Section 3: 热门唱片与发现（单行水平轮播 1:1 专辑墙） */}
+      {recommendAlbums.length > 0 && (
+        <section className="am-section">
+          <div className="am-section-header">
+            <h2 className="am-section-title" onClick={() => setOpenedSection('albums')}>
+              热门唱片与发现
+              <ChevronRight size={18} className="am-section-chevron" />
+            </h2>
+          </div>
+          <HorizontalShelf className="am-square-grid" lastVerticalScrollRef={lastVerticalScrollRef}>
+            {recommendAlbums.map((al) => {
+              const cover = buildProxiedImageUrl(al.coverUrl) || generateCoverDataUri(al.title);
+              const playingThis = isCollectionPlaying(`al:${al.sourceId}:${al.id}`);
+              return (
+                <div
+                  key={`${al.sourceId}-${al.id}`}
+                  className="am-square-card"
+                  onClick={() => openDetail({ kind: 'album', album: al })}
+                >
+                  <div className="am-square-cover-wrap">
+                    <img className="media-card-cover" src={cover} alt={al.title} loading="lazy" />
+                    <CardPlayButton
+                      isPlayingActive={playingThis}
+                      label={playingThis ? `暂停 ${al.title}` : `播放 ${al.title}`}
+                      onClick={() => void handleQuickPlayAlbum(al)}
+                    />
+                  </div>
+                  <div className="am-square-title">{al.title}</div>
+                  <div className="am-square-sub">{al.artists ? formatArtists(al.artists) : al.releaseDate || '热门专辑'}</div>
+                </div>
+              );
+            })}
+          </HorizontalShelf>
+        </section>
+      )}
+
+      {/* Section 4: 最近播放（单行水平轮播 1:1 唱片墙） */}
       {recentCovers.length > 0 && (
         <section className="am-section">
           <div className="am-section-header">
-            <h2 className="am-section-title">
+            <h2 className="am-section-title" onClick={() => setOpenedSection('recent')}>
               最近播放
               <ChevronRight size={18} className="am-section-chevron" />
             </h2>
           </div>
-          <div className="am-square-grid">
+          <HorizontalShelf className="am-square-grid" lastVerticalScrollRef={lastVerticalScrollRef}>
             {recentCovers.map((song, idx) => {
+              const songKey = getSongKey(song);
+              const playingThis = isPlaying && songKey === currentSongKey;
               const cover =
                 buildProxiedImageUrl(song.coverUrl) ||
                 generateCoverDataUri(song.title, formatArtists(song.artists));
               return (
                 <div
-                  key={`${getSongKey(song)}-${idx}`}
+                  key={`${songKey}-${idx}`}
                   className="am-square-card"
                   onClick={() => void playTracks(recentCovers, idx)}
                 >
                   <div className="am-square-cover-wrap">
                     <img className="media-card-cover" src={cover} alt={song.title} loading="lazy" />
+                    <CardPlayButton
+                      isPlayingActive={playingThis}
+                      label={playingThis ? `暂停 ${song.title}` : `播放 ${song.title}`}
+                      onClick={() => {
+                        if (songKey === currentSongKey) togglePlayPause();
+                        else void playTracks(recentCovers, idx);
+                      }}
+                    />
                   </div>
                   <div className="am-square-title">{song.title}</div>
                   <div className="am-square-sub">{formatArtists(song.artists)}</div>
                 </div>
               );
             })}
-          </div>
+          </HorizontalShelf>
         </section>
       )}
 
-      {/* Section 4: 热门榜单 */}
+      {/* Section 5: 热门榜单 */}
       {chartPlaylists.length > 0 && (
         <section className="am-section">
           <div className="am-section-header">
-            <h2 className="am-section-title">
+            <h2 className="am-section-title" onClick={() => setOpenedSection('charts')}>
               热门榜单
               <ChevronRight size={18} className="am-section-chevron" />
             </h2>
           </div>
-          <div className="am-square-grid">
+          <HorizontalShelf className="am-square-grid" lastVerticalScrollRef={lastVerticalScrollRef}>
             {chartPlaylists.map((pl) => {
               const cover = buildProxiedImageUrl(pl.coverUrl) || generateCoverDataUri(pl.title);
+              const playingThis = isCollectionPlaying(`pl:${pl.sourceId}:${pl.id}`);
               return (
                 <div
                   key={`${pl.sourceId}-${pl.id}`}
@@ -374,13 +399,18 @@ export const HomePage: React.FC = () => {
                 >
                   <div className="am-square-cover-wrap">
                     <img className="media-card-cover" src={cover} alt={pl.title} loading="lazy" />
+                    <CardPlayButton
+                      isPlayingActive={playingThis}
+                      label={playingThis ? `暂停 ${pl.title}` : `播放 ${pl.title}`}
+                      onClick={() => void handleQuickPlayPlaylist(pl)}
+                    />
                   </div>
                   <div className="am-square-title">{pl.title}</div>
                   <div className="am-square-sub">{pl.copywriter || '热门榜单'}</div>
                 </div>
               );
             })}
-          </div>
+          </HorizontalShelf>
         </section>
       )}
 

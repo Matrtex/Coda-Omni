@@ -210,7 +210,7 @@ export const PlatformAuthModal: React.FC<PlatformAuthModalProps> = ({
                     key={ch.id}
                     size="sm"
                     material={channel === ch.id ? 'tinted' : 'clear'}
-                    className={channel === ch.id ? 'bg-[#fa2d48] text-white' : ''}
+                    className={channel === ch.id ? 'bg-[#3f82f8] text-white' : ''}
                     onClick={() => setChannel(ch.id)}
                   >
                     {ch.label || ch.name || ch.id}
@@ -322,7 +322,7 @@ export const PlatformAuthModal: React.FC<PlatformAuthModalProps> = ({
             </div>
             <GlassButton
               material="tinted"
-              className="bg-[#fa2d48] text-white w-full justify-center"
+              className="bg-[#3f82f8] text-white w-full justify-center"
               icon={<CheckCircle2 size={15} />}
               iconPosition="start"
               disabled={busy || !phone.trim() || !smsCode.trim()}
@@ -357,7 +357,7 @@ export const PlatformAuthModal: React.FC<PlatformAuthModalProps> = ({
             />
             <GlassButton
               material="tinted"
-              className="bg-[#fa2d48] text-white w-full justify-center"
+              className="bg-[#3f82f8] text-white w-full justify-center"
               icon={<KeyRound size={15} />}
               iconPosition="start"
               disabled={busy || !cookieInput.trim()}

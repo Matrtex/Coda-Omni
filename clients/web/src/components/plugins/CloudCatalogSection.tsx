@@ -107,7 +107,7 @@ export const CloudCatalogSection: React.FC = () => {
                   <GlassButton
                     size="sm"
                     material="tinted"
-                    className="bg-[#fa2d48] text-white"
+                    className="bg-[#3f82f8] text-white"
                     icon={<Plus size={13} />}
                     iconPosition="start"
                     disabled={busyId !== null}
@@ -141,7 +141,7 @@ export const CloudCatalogSection: React.FC = () => {
               <GlassButton
                 size="sm"
                 material="tinted"
-                className="bg-[#fa2d48] text-white !h-[40px]"
+                className="bg-[#3f82f8] text-white !h-[40px]"
                 disabled={!bridgeOnline || busyId !== null || !repoInput.trim()}
                 onClick={() => void handleBindCatalog()}
               >

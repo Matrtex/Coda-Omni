@@ -4,6 +4,7 @@ import React from 'react';
 import {
   Heart,
   ListMusic,
+  ListOrdered,
   Loader2,
   MessageSquareQuote,
   Pause,
@@ -39,10 +40,14 @@ export const FloatingPlayerBar: React.FC = () => {
     isSongLiked,
     toggleLikeSong,
     setNowPlayingOpen,
+    queueDrawerOpen,
+    setQueueDrawerOpen,
+    notify,
     preferences,
     updatePreferences,
   } = useApp();
   const { positionMs, durationMs } = usePlaybackProgress();
+  const warnEmptyTrack = () => notify('当前暂无正在播放的音乐，请先在主页或搜索中选择歌曲');
 
   const cover = currentSong
     ? buildProxiedImageUrl(currentSong.coverUrl) ||
@@ -59,8 +64,8 @@ export const FloatingPlayerBar: React.FC = () => {
     <LiquidGlassCapsule
       key={`player-bar-${activeTab}-${detailRoute?.kind ?? 'root'}-${isDarkTheme ? 'd' : 'l'}`}
       live
-      tint={isDarkTheme ? 0.22 : 0.62}
-      blur={isDarkTheme ? 10 : 12}
+      tint={isDarkTheme ? 0.22 : 0.14}
+      blur={isDarkTheme ? 10 : 5}
       className="floating-player-bar !fixed !p-0 rounded-full"
       role="region"
       aria-label="迷你播放器"
@@ -72,8 +77,7 @@ export const FloatingPlayerBar: React.FC = () => {
             className={`btn-icon player-bar-extra ${queue.mode === 'shuffle' ? 'active' : ''}`}
             style={{ width: 30, height: 30 }}
             title="随机播放"
-            onClick={cyclePlayMode}
-            disabled={!currentSong}
+            onClick={() => (currentSong ? cyclePlayMode() : warnEmptyTrack())}
           >
             <Shuffle size={14} />
           </button>
@@ -82,8 +86,7 @@ export const FloatingPlayerBar: React.FC = () => {
             className="btn-icon"
             style={{ width: 32, height: 32 }}
             title="上一首"
-            onClick={() => void playPrevious()}
-            disabled={!currentSong}
+            onClick={() => (currentSong ? void playPrevious() : warnEmptyTrack())}
           >
             <SkipBack size={17} fill="currentColor" />
           </button>
@@ -91,8 +94,7 @@ export const FloatingPlayerBar: React.FC = () => {
           <button
             className="player-bar-play-plain"
             title={isPlaying ? '暂停' : '播放'}
-            onClick={togglePlayPause}
-            disabled={!currentSong}
+            onClick={() => (currentSong ? togglePlayPause() : warnEmptyTrack())}
           >
             {isBuffering ? (
               <Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} />
@@ -107,8 +109,7 @@ export const FloatingPlayerBar: React.FC = () => {
             className="btn-icon"
             style={{ width: 32, height: 32 }}
             title="下一首"
-            onClick={() => void playNext(true)}
-            disabled={!currentSong}
+            onClick={() => (currentSong ? void playNext(true) : warnEmptyTrack())}
           >
             <SkipForward size={17} fill="currentColor" />
           </button>
@@ -116,11 +117,24 @@ export const FloatingPlayerBar: React.FC = () => {
           <button
             className={`btn-icon player-bar-extra ${queue.mode === 'repeat-one' || queue.mode === 'repeat-all' ? 'active' : ''}`}
             style={{ width: 30, height: 30 }}
-            title="循环模式"
-            onClick={cyclePlayMode}
-            disabled={!currentSong}
+            title={
+              queue.mode === 'repeat-one'
+                ? '单曲循环'
+                : queue.mode === 'repeat-all'
+                  ? '列表循环'
+                  : queue.mode === 'shuffle'
+                    ? '随机播放'
+                    : '顺序播放'
+            }
+            onClick={() => (currentSong ? cyclePlayMode() : warnEmptyTrack())}
           >
-            {queue.mode === 'repeat-one' ? <Repeat1 size={14} /> : <Repeat size={14} />}
+            {queue.mode === 'repeat-one' ? (
+              <Repeat1 size={14} />
+            ) : queue.mode === 'sequence' ? (
+              <ListOrdered size={14} />
+            ) : (
+              <Repeat size={14} />
+            )}
           </button>
         </div>
 
@@ -188,9 +202,18 @@ export const FloatingPlayerBar: React.FC = () => {
           </div>
         </div>
 
-        {/* 右侧：Apple Music 音量滑块 + 歌词 + 队列 */}
+        {/* 右侧：Apple Music 音量滑块（支持悬停滚轮微调）+ 歌词 + 队列 */}
         <div className="am-bar-tools">
-          <div className="am-bar-volume player-bar-extra">
+          <div
+            className="am-bar-volume player-bar-extra"
+            title="滚动滚轮微调音量"
+            onWheel={(e) => {
+              e.preventDefault();
+              const delta = e.deltaY < 0 ? 0.05 : -0.05;
+              const next = Math.max(0, Math.min(1, Math.round((preferences.volume + delta) * 100) / 100));
+              updatePreferences({ volume: next });
+            }}
+          >
             <button
               className="btn-icon"
               style={{ width: 28, height: 28 }}
@@ -220,18 +243,22 @@ export const FloatingPlayerBar: React.FC = () => {
             className="btn-icon player-bar-extra"
             style={{ width: 32, height: 32 }}
             title="歌词"
-            disabled={!currentSong}
-            onClick={() => setNowPlayingOpen(true)}
+            onClick={() => (currentSong ? setNowPlayingOpen(true) : warnEmptyTrack())}
           >
             <MessageSquareQuote size={16} />
           </button>
 
           <button
-            className="btn-icon player-bar-extra"
+            className={`btn-icon player-bar-extra ${queueDrawerOpen ? 'active' : ''}`}
             style={{ width: 32, height: 32 }}
-            title="播放队列"
-            disabled={!currentSong}
-            onClick={() => setNowPlayingOpen(true)}
+            title="待播队列"
+            aria-label="待播队列"
+            aria-expanded={queueDrawerOpen}
+            onClick={() =>
+              currentSong || queue.tracks.length > 0
+                ? setQueueDrawerOpen((v) => !v)
+                : warnEmptyTrack()
+            }
           >
             <ListMusic size={16} />
           </button>

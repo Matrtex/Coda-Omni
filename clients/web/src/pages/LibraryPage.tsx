@@ -93,7 +93,7 @@ export const LibraryPage: React.FC = () => {
             <div style={{ marginBottom: 16 }}>
               <GlassButton
                 material="tinted"
-                className="bg-[#fa2d48] text-white"
+                className="bg-[#3f82f8] text-white"
                 icon={<Play size={15} fill="currentColor" />}
                 iconPosition="start"
                 onClick={() => void playTracks(likedSongs, 0)}
@@ -114,7 +114,7 @@ export const LibraryPage: React.FC = () => {
             </div>
             <GlassButton
               material="tinted"
-              className="!h-11 bg-[#fa2d48] text-white"
+              className="!h-11 bg-[#3f82f8] text-white"
               icon={<Plus size={15} />}
               iconPosition="start"
               onClick={() => {
@@ -205,7 +205,7 @@ export const LibraryPage: React.FC = () => {
                   <GlassButton
                     size="sm"
                     material="tinted"
-                    className="bg-[#fa2d48] text-white"
+                    className="bg-[#3f82f8] text-white"
                     icon={<Play size={14} fill="currentColor" />}
                     iconPosition="start"
                     onClick={() => void playTracks(localTracks, 0)}

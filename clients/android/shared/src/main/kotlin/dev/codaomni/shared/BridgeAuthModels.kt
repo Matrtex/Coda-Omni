@@ -23,6 +23,7 @@ data class PlatformAccountModel(
     val supportsCookie: Boolean,
     val hasLibrary: Boolean,
     val nickname: String = "",
+    val avatarUrl: String? = null,
     val membershipLabel: String = "",
     val qrChannels: List<QrChannelModel> = emptyList(),
 )
@@ -82,6 +83,10 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                 }
                 val prof = auth.optJSONObject("profile")
                 val mem = auth.optJSONObject("membership")
+                val rawAvatar = prof?.optString("avatarUrl")?.ifBlank { prof.optString("avatar") }?.ifBlank { null }
+                val avatarUrl = rawAvatar?.let {
+                    if (it.startsWith("http://", ignoreCase = true)) "https://${it.substring(7)}" else it
+                }
                 add(
                     PlatformAccountModel(
                         sourceId = srcId,
@@ -94,6 +99,7 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                         supportsCookie = auth.optBoolean("cookie", false),
                         hasLibrary = auth.optBoolean("hasLibrary", false),
                         nickname = prof?.optString("nickname").orEmpty(),
+                        avatarUrl = avatarUrl,
                         membershipLabel = mem?.optString("label").orEmpty(),
                         qrChannels = channels,
                     ),

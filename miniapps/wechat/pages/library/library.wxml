@@ -42,7 +42,10 @@
   <view class="glass-card report-card" wx:if="{{platforms.length > 0}}">
     <view class="report-title">已接入平台与账号 ({{platforms.length}})</view>
     <view class="sync-row" wx:for="{{platforms}}" wx:key="index">
-      <view class="sync-label">{{item.source.name}} · {{item.auth.loggedIn ? '已登录' : '访客音源就绪'}}</view>
+      <view class="platform-ident">
+        <image wx:if="{{item.logoPath}}" class="platform-logo" src="{{item.logoPath}}" mode="aspectFill" />
+        <view class="sync-label">{{item.source.name}} · {{item.auth.loggedIn ? '已登录' : '访客音源就绪'}}</view>
+      </view>
       <view class="sync-ops">
         <view
           wx:if="{{item.auth.qr && !item.auth.loggedIn}}"
@@ -95,7 +98,7 @@
   <view class="glass-card license-card">
     <view class="license-heading">关于 Coda-Omni 原生小程序</view>
     <view class="license-body">
-      本应用遵循 PolyForm Noncommercial License 1.0.0（严禁商业使用），采用全端原生架构、零 web-view 套壳，不内置亦不分发任何第三方商业音乐插件。
+      本应用遵循 PolyForm Noncommercial License 1.0.0（严禁商业使用），采用全端原生架构、零 web-view 套壳，内置多平台合规访客浏览与本人扫码同步能力。
     </view>
   </view>
 </view>

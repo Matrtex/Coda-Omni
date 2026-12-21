@@ -1,16 +1,42 @@
-// 已激活音源列表查询、通用能力调用与云端资料库拉取 HTTP 路由。
+// 已激活音源列表查询、内置平台启停开关、通用能力调用与云端资料库拉取 HTTP 路由。
 
-use super::{err_resp, ok, BridgeState};
+use super::{builtin_auth, err_resp, ok, BridgeState};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 pub(crate) async fn list_sources(State(st): State<Arc<BridgeState>>) -> Response {
-    ok(json!({ "sources": st.plugin_manager.list_sources() }))
+    let mut sources = st.plugin_manager.list_sources();
+    if st.builtin_enabled {
+        let existing: HashSet<String> = sources.iter().map(|s| s.id.clone()).collect();
+        for builtin in st.providers.list_active_sources() {
+            if !existing.contains(&builtin.id) {
+                sources.push(builtin);
+            }
+        }
+    }
+    ok(json!({ "sources": sources }))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TogglePlatformBody {
+    enabled: bool,
+}
+
+pub(crate) async fn toggle_platform(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+    Json(body): Json<TogglePlatformBody>,
+) -> Response {
+    match st.providers.set_enabled(&id, body.enabled) {
+        Ok(enabled) => ok(json!({ "ok": true, "id": id, "enabled": enabled })),
+        Err(e) => err_resp(StatusCode::NOT_FOUND, e),
+    }
 }
 
 #[derive(Deserialize)]
@@ -40,6 +66,11 @@ pub(crate) async fn get_source_library(
     State(st): State<Arc<BridgeState>>,
     Path(id): Path<String>,
 ) -> Response {
+    if builtin_auth::is_builtin_source(&st, &id) {
+        let cookie = builtin_auth::saved_cookie(&st, &id).unwrap_or_default();
+        return ok(st.providers.get_library(&st.http_client, &id, &cookie).await);
+    }
+
     let Some(rt) = st.plugin_manager.get_source_runtime(&id) else {
         return err_resp(StatusCode::NOT_FOUND, format!("音源未启用或不存在: {id}"));
     };

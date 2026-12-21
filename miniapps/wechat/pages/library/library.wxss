@@ -28,7 +28,7 @@
 .stat-val {
   font-size: 30rpx;
   font-weight: 800;
-  color: #ff6982;
+  color: #f2f3f6;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

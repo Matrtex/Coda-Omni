@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WECHAT_DIR = ROOT / 'miniapps' / 'wechat'
 ALIPAY_DIR = ROOT / 'miniapps' / 'alipay'
 DOUYIN_DIR = ROOT / 'miniapps' / 'douyin'
+BINARY_EXTS = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico'}
 
 ALIPAY_EVENTS = {
     'bindtap=': 'onTap=',
@@ -54,10 +55,15 @@ def build_alipay_app_json(wx_app_json: dict) -> str:
         },
         'tabBar': {
             'textColor': wx_app_json.get('tabBar', {}).get('color', '#8E96A8'),
-            'selectedColor': wx_app_json.get('tabBar', {}).get('selectedColor', '#FA2D48'),
+            'selectedColor': wx_app_json.get('tabBar', {}).get('selectedColor', '#2B6EF2'),
             'backgroundColor': wx_app_json.get('tabBar', {}).get('backgroundColor', '#111420'),
             'items': [
-                {'pagePath': item['pagePath'], 'name': item['text']}
+                {
+                    'pagePath': item['pagePath'],
+                    'name': item['text'],
+                    **({'icon': item['iconPath']} if item.get('iconPath') else {}),
+                    **({'activeIcon': item['selectedIconPath']} if item.get('selectedIconPath') else {}),
+                }
                 for item in tab_list
             ],
         },
@@ -92,12 +98,15 @@ def build_douyin_readme() -> str:
     )
 
 
-def collect_target_files(target: str) -> dict[str, str]:
-    files: dict[str, str] = {}
+def collect_target_files(target: str) -> dict[str, str | bytes]:
+    files: dict[str, str | bytes] = {}
     for src_path in sorted(WECHAT_DIR.rglob('*')):
         if not src_path.is_file():
             continue
         rel = src_path.relative_to(WECHAT_DIR).as_posix()
+        if src_path.suffix.lower() in BINARY_EXTS:
+            files[rel] = src_path.read_bytes()
+            continue
         content = src_path.read_text(encoding='utf-8')
 
         if rel == 'README.md':
@@ -164,7 +173,7 @@ def collect_target_files(target: str) -> dict[str, str]:
     return files
 
 
-def sync_target(target_dir: Path, expected: dict[str, str], check_only: bool) -> list[str]:
+def sync_target(target_dir: Path, expected: dict[str, str | bytes], check_only: bool) -> list[str]:
     diffs: list[str] = []
     if check_only:
         if not target_dir.exists():
@@ -180,17 +189,25 @@ def sync_target(target_dir: Path, expected: dict[str, str], check_only: bool) ->
         for extra in sorted(actual_rels - expected_rels):
             diffs.append(f'派生目录存在多余文件: {(target_dir / extra).relative_to(ROOT).as_posix()}')
         for rel in sorted(expected_rels & actual_rels):
-            actual_text = (target_dir / rel).read_text(encoding='utf-8')
-            if actual_text != expected[rel]:
-                diffs.append(f'派生文件未同步（请运行 build_miniapp_targets.py）: {(target_dir / rel).relative_to(ROOT).as_posix()}')
+            exp_val = expected[rel]
+            if isinstance(exp_val, bytes):
+                if (target_dir / rel).read_bytes() != exp_val:
+                    diffs.append(f'派生二进制资源未同步（请运行 build_miniapp_targets.py）: {(target_dir / rel).relative_to(ROOT).as_posix()}')
+            else:
+                actual_text = (target_dir / rel).read_text(encoding='utf-8')
+                if actual_text != exp_val:
+                    diffs.append(f'派生文件未同步（请运行 build_miniapp_targets.py）: {(target_dir / rel).relative_to(ROOT).as_posix()}')
         return diffs
 
     if target_dir.exists():
         shutil.rmtree(target_dir)
-    for rel, text in expected.items():
+    for rel, payload in expected.items():
         dst = target_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(text, encoding='utf-8', newline='\n')
+        if isinstance(payload, bytes):
+            dst.write_bytes(payload)
+        else:
+            dst.write_text(payload, encoding='utf-8', newline='\n')
     return diffs
 
 

@@ -1,7 +1,9 @@
-// Windows 端音乐平台账号、云端目录项与扫码会话数据模型。
+// Windows 端音乐平台账号、品牌视觉标识、平台启停与扫码会话数据模型。
 
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace CodaOmni.Windows.Models;
 
@@ -16,6 +18,11 @@ public sealed class PlatformAccountItem
     public string SourceId { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public string ShortName { get; init; } = string.Empty;
+    public string Description { get; init; } = string.Empty;
+    public string BrandColor { get; init; } = "#5E9EFF";
+    public string Glyph { get; init; } = "♪";
+    public bool BuiltIn { get; init; }
+    public bool Enabled { get; init; } = true;
     public bool Supported { get; init; }
     public bool LoggedIn { get; init; }
     public bool SupportsQr { get; init; }
@@ -23,20 +30,102 @@ public sealed class PlatformAccountItem
     public bool SupportsCookie { get; init; }
     public bool HasLibrary { get; init; }
     public string Nickname { get; init; } = string.Empty;
+    public string? AvatarUrl { get; init; }
     public string MembershipLabel { get; init; } = string.Empty;
     public List<QrChannelItem> QrChannels { get; init; } = new();
 
-    public string StatusBadge => LoggedIn
-        ? (string.IsNullOrWhiteSpace(MembershipLabel) ? "已登录" : $"已登录 · {MembershipLabel}")
-        : "访客音源已就绪";
+    public Visibility HasAvatarVisibility =>
+        LoggedIn && !string.IsNullOrWhiteSpace(AvatarUrl) ? Visibility.Visible : Visibility.Collapsed;
+
+    private static readonly HashSet<string> BundledLogoIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "netease", "qqmusic", "bilibili", "kugou", "itunes"
+    };
+
+    private static readonly Dictionary<string, ImageSource> LogoCache = new(StringComparer.OrdinalIgnoreCase);
+
+    public ImageSource? LogoImage
+    {
+        get
+        {
+            if (!BundledLogoIds.Contains(SourceId)) return null;
+            if (LogoCache.TryGetValue(SourceId, out var cached)) return cached;
+            try
+            {
+                var uri = new Uri($"pack://application:,,,/Assets/Platforms/{SourceId.ToLowerInvariant()}.png", UriKind.Absolute);
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 128;
+                bmp.UriSource = uri;
+                bmp.EndInit();
+                bmp.Freeze();
+                LogoCache[SourceId] = bmp;
+                return bmp;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+
+    public Visibility LogoVisibility => LogoImage is not null ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FallbackGlyphVisibility => LogoImage is null ? Visibility.Visible : Visibility.Collapsed;
+
+    public Brush BrandBrush
+    {
+        get
+        {
+            try
+            {
+                var c = (Color)ColorConverter.ConvertFromString(BrandColor);
+                var b = new SolidColorBrush(c);
+                b.Freeze();
+                return b;
+            }
+            catch
+            {
+                return Brushes.Crimson;
+            }
+        }
+    }
+
+    public Brush BrandSoftBrush
+    {
+        get
+        {
+            try
+            {
+                var c = (Color)ColorConverter.ConvertFromString(BrandColor);
+                var b = new SolidColorBrush(Color.FromArgb(0x28, c.R, c.G, c.B));
+                b.Freeze();
+                return b;
+            }
+            catch
+            {
+                return new SolidColorBrush(Color.FromArgb(0x28, 0x5E, 0x9E, 0xFF));
+            }
+        }
+    }
+
+    public string StatusBadge => !Enabled
+        ? "已停用"
+        : LoggedIn
+            ? (string.IsNullOrWhiteSpace(MembershipLabel) ? "已登录" : $"已登录 · {MembershipLabel}")
+            : "访客畅听";
 
     public string SubtitleText => LoggedIn
         ? $"当前账号：{(string.IsNullOrWhiteSpace(Nickname) ? "已认证听友" : Nickname)}"
-        : "无需登录即可浏览与播放该平台访客音源，也可扫码登录同步歌单";
+        : (string.IsNullOrWhiteSpace(Description)
+            ? "免登录即可浏览与播放该平台公开内容，也可登录账号同步歌单"
+            : Description);
 
     public string LoginButtonLabel => SupportsQr ? "扫码 / 账号登录" : "登录账号";
-    public Visibility LoginBtnVisibility => Supported && !LoggedIn ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility SyncBtnVisibility => LoggedIn && HasLibrary ? Visibility.Visible : Visibility.Collapsed;
+    public string ToggleButtonLabel => Enabled ? "已开启" : "已停用";
+    public Visibility ToggleBtnVisibility => BuiltIn ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility LoginBtnVisibility => Enabled && Supported && !LoggedIn ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SyncBtnVisibility => Enabled && LoggedIn && HasLibrary ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LogoutBtnVisibility => LoggedIn ? Visibility.Visible : Visibility.Collapsed;
 }
 

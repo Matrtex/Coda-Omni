@@ -1,6 +1,10 @@
-// Windows 原生端核心音乐领域模型、统一音质格式化与开放跨端同步快照定义。
+// Windows 原生端核心音乐领域模型、平台徽标映射、统一音质格式化与跨端同步快照定义。
 
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Windows;
 
 namespace CodaOmni.Windows.Models;
 
@@ -13,13 +17,40 @@ public sealed class ArtistCredit
     public string Name { get; set; } = string.Empty;
 }
 
-public sealed class SongItem
+public sealed class SongItem : INotifyPropertyChanged
 {
+    private bool _isNowPlaying;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    [JsonIgnore]
+    public bool IsNowPlaying
+    {
+        get => _isNowPlaying;
+        set
+        {
+            if (_isNowPlaying == value) return;
+            _isNowPlaying = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsNowPlaying)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PlayingWaveVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IdlePlayVisibility)));
+        }
+    }
+
+    [JsonIgnore]
+    public Visibility PlayingWaveVisibility => _isNowPlaying ? Visibility.Visible : Visibility.Collapsed;
+
+    [JsonIgnore]
+    public Visibility IdlePlayVisibility => _isNowPlaying ? Visibility.Collapsed : Visibility.Visible;
+
     [JsonPropertyName("id")]
     public string Id { get; set; } = string.Empty;
 
     [JsonPropertyName("sourceId")]
     public string SourceId { get; set; } = "local";
+
+    [JsonPropertyName("sourceName")]
+    public string SourceName { get; set; } = string.Empty;
 
     [JsonPropertyName("title")]
     public string Title { get; set; } = string.Empty;
@@ -27,8 +58,14 @@ public sealed class SongItem
     [JsonPropertyName("artistText")]
     public string ArtistText { get; set; } = "未知歌手";
 
+    [JsonPropertyName("artistId")]
+    public string? ArtistId { get; set; }
+
     [JsonPropertyName("albumName")]
     public string AlbumName { get; set; } = string.Empty;
+
+    [JsonPropertyName("albumId")]
+    public string? AlbumId { get; set; }
 
     [JsonPropertyName("durationMs")]
     public long DurationMs { get; set; }
@@ -43,13 +80,217 @@ public sealed class SongItem
     public string? LocalLrcPath { get; set; }
 
     [JsonIgnore]
+    public JsonElement? ExtraData { get; set; }
+
+    [JsonIgnore]
     public string SongKey => $"{SourceId}:{Id}";
 
     [JsonIgnore]
     public string DurationLabel => FormatHelpers.FormatDuration(DurationMs);
 
     [JsonIgnore]
+    public string PlatformTag => SourceId switch
+    {
+        "netease" => "网易云",
+        "qqmusic" => "QQ音乐",
+        "bilibili" => "B站",
+        "kugou" => "酷狗",
+        "itunes" => "Apple",
+        "local" => "本地",
+        _ => string.IsNullOrWhiteSpace(SourceName) ? SourceId : SourceName
+    };
+
+    [JsonIgnore]
+    public string SubtitleLine => string.IsNullOrWhiteSpace(AlbumName)
+        ? ArtistText
+        : $"{ArtistText} · {AlbumName}";
+
+    [JsonIgnore]
     public string EyebrowLabel { get; set; } = "每日精选";
+
+    [JsonIgnore]
+    public string TrackIndexLabel { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public string PrimaryArtistName => ArtistText.Split('/', StringSplitOptions.TrimEntries).FirstOrDefault() ?? ArtistText;
+}
+
+public sealed class ArtistItem
+{
+    public string Id { get; set; } = string.Empty;
+    public string SourceId { get; set; } = "netease";
+    public string SourceName { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public List<string> Aliases { get; set; } = new();
+    public string? AvatarUrl { get; set; }
+    public int MusicSize { get; set; }
+    public int AlbumSize { get; set; }
+    public string BriefDesc { get; set; } = string.Empty;
+
+    public string AliasLine => Aliases.Count > 0 ? string.Join(" / ", Aliases.Take(3)) : string.Empty;
+
+    public string StatsLine
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (MusicSize > 0) parts.Add($"{MusicSize} 首歌曲");
+            if (AlbumSize > 0) parts.Add($"{AlbumSize} 张专辑");
+            return parts.Count > 0 ? string.Join(" · ", parts) : (string.IsNullOrWhiteSpace(SourceName) ? "歌手主页" : SourceName);
+        }
+    }
+
+    public string InitialGlyph => string.IsNullOrWhiteSpace(Name) ? "歌" : Name.Trim()[..1].ToUpperInvariant();
+    public System.Windows.Visibility AvatarVisibility =>
+        string.IsNullOrWhiteSpace(AvatarUrl) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+    public System.Windows.Visibility FallbackVisibility =>
+        string.IsNullOrWhiteSpace(AvatarUrl) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+}
+
+public sealed class AlbumItem
+{
+    public string Id { get; set; } = string.Empty;
+    public string SourceId { get; set; } = "netease";
+    public string SourceName { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? ArtistId { get; set; }
+    public string ArtistName { get; set; } = "未知歌手";
+    public string? CoverUrl { get; set; }
+    public string PublishDate { get; set; } = string.Empty;
+    public string Company { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public int TrackCount { get; set; }
+
+    public string MetaLine
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(PublishDate)) parts.Add(PublishDate);
+            if (TrackCount > 0) parts.Add($"{TrackCount} 首歌曲");
+            if (!string.IsNullOrWhiteSpace(Company)) parts.Add(Company);
+            return parts.Count > 0 ? string.Join(" · ", parts) : SourceName;
+        }
+    }
+
+    public string SubtitleLine => string.IsNullOrWhiteSpace(PublishDate)
+        ? ArtistName
+        : $"{ArtistName} · {PublishDate[..Math.Min(4, PublishDate.Length)]}";
+}
+
+public sealed class UserPlaylistItem : INotifyPropertyChanged
+{
+    private bool _isNowPlaying;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    [JsonIgnore]
+    public bool IsNowPlaying
+    {
+        get => _isNowPlaying;
+        set
+        {
+            if (_isNowPlaying == value) return;
+            _isNowPlaying = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsNowPlaying)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PlayingWaveVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IdlePlayVisibility)));
+        }
+    }
+
+    [JsonIgnore]
+    public Visibility PlayingWaveVisibility => _isNowPlaying ? Visibility.Visible : Visibility.Collapsed;
+
+    [JsonIgnore]
+    public Visibility IdlePlayVisibility => _isNowPlaying ? Visibility.Collapsed : Visibility.Visible;
+
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("sourceId")]
+    public string SourceId { get; set; } = "local";
+
+    [JsonPropertyName("sourceName")]
+    public string SourceName { get; set; } = "本地歌单";
+
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("coverUrl")]
+    public string? CoverUrl { get; set; }
+
+    [JsonPropertyName("trackCount")]
+    public int TrackCount { get; set; }
+
+    [JsonPropertyName("isCloud")]
+    public bool IsCloud { get; set; }
+
+    [JsonPropertyName("copywriter")]
+    public string Copywriter { get; set; } = string.Empty;
+
+    [JsonPropertyName("playCount")]
+    public long PlayCount { get; set; }
+
+    [JsonPropertyName("isPersonalized")]
+    public bool IsPersonalized { get; set; }
+
+    [JsonPropertyName("songs")]
+    public List<SongItem> Songs { get; set; } = new();
+
+    [JsonIgnore]
+    public string PlaylistKey => $"{SourceId}:{Id}";
+
+    [JsonIgnore]
+    public int EffectiveCount => TrackCount > 0 ? TrackCount : Songs.Count;
+
+    [JsonIgnore]
+    public string CountLabel => EffectiveCount > 0 ? EffectiveCount.ToString() : string.Empty;
+
+    [JsonIgnore]
+    public string PlayCountBadge
+    {
+        get
+        {
+            if (IsPersonalized && Id == "netease-daily-recommend") return "每日专属";
+            if (PlayCount >= 100_000_000) return $"{PlayCount / 100_000_000.0:0.0}亿";
+            if (PlayCount >= 10_000) return $"{PlayCount / 10_000.0:0.#}万";
+            if (PlayCount >= 1_000) return $"{PlayCount / 1_000.0:0.#}K";
+            return PlayCount > 0 ? PlayCount.ToString() : string.Empty;
+        }
+    }
+
+    [JsonIgnore]
+    public System.Windows.Visibility PlayCountBadgeVisibility =>
+        string.IsNullOrEmpty(PlayCountBadge) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+
+    [JsonIgnore]
+    public string CardSubtitle
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(Copywriter)) return Copywriter;
+            if (EffectiveCount > 0) return $"{EffectiveCount} 首歌曲";
+            return string.IsNullOrWhiteSpace(SourceName) ? "精选歌单" : SourceName;
+        }
+    }
+
+    [JsonIgnore]
+    public string SubtitleLine
+    {
+        get
+        {
+            var tag = IsCloud ? (string.IsNullOrWhiteSpace(SourceName) ? "云端歌单" : SourceName) : "本地歌单";
+            return EffectiveCount > 0 ? $"{tag} · {EffectiveCount} 首" : tag;
+        }
+    }
+
+    [JsonIgnore]
+    public System.Windows.Visibility CoverVisibility =>
+        string.IsNullOrWhiteSpace(CoverUrl) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+
+    [JsonIgnore]
+    public System.Windows.Visibility FallbackVisibility =>
+        string.IsNullOrWhiteSpace(CoverUrl) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
 }
 
 public sealed class ListeningRecordItem
@@ -107,8 +348,17 @@ public sealed class CommentItem
 {
     public string Id { get; set; } = string.Empty;
     public string Nickname { get; set; } = "听友";
+    public string? AvatarUrl { get; set; }
+    public string TimeLabel { get; set; } = string.Empty;
     public string Content { get; set; } = string.Empty;
     public int LikedCount { get; set; }
+
+    public string FormattedLikes => LikedCount > 0 ? LikedCount.ToString("N0") : string.Empty;
+    public string InitialGlyph => string.IsNullOrWhiteSpace(Nickname)
+        ? "乐"
+        : Nickname.Trim()[..1].ToUpperInvariant();
+    public System.Windows.Visibility TimeVisibility =>
+        string.IsNullOrWhiteSpace(TimeLabel) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
 }
 
 public enum PlaybackLoopMode

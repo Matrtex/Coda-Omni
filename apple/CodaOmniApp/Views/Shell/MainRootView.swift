@@ -1,4 +1,4 @@
-// Apple 全端液态玻璃自适应主外壳：统筹侧边栏/胶囊底栏切换、横屏 Cover Flow、悬浮迷你播放条与文件导入。
+// Apple 全端液态玻璃自适应主外壳：统筹侧边栏/胶囊底栏、平台声源联动、顶部雾化、播放列表抽屉、居中轻提示与横屏 Cover Flow。
 
 import SwiftUI
 import UniformTypeIdentifiers
@@ -8,40 +8,88 @@ struct MainRootView: View {
     @EnvironmentObject private var audio: NativeAudioPlayer
     @State private var localTracks: [SongModel] = []
     @State private var recommendTracks: [SongModel] = []
+    @State private var recommendPlaylists: [PlaylistSummaryModel] = []
+    @State private var userPlaylists: [PlaylistSummaryModel] = []
+    @State private var recommendAlbums: [AlbumSummaryModel] = []
+    @State private var authPlatforms: [PlatformAccountSummary] = []
     @State private var searchResults: [SongModel] = []
     @State private var plugins: [PluginSummaryModel] = []
+    @State private var selectedSourceId: String = "aggregate"
+    @State private var openedPlaylist: PlaylistSummaryModel? = nil
     @State private var bridgeOnline = false
     @State private var bridgeInput = ""
     @State private var searchKeyword = ""
     @State private var showImporter = false
+    @State private var showQueueDrawer = false
+    @AppStorage("coda_theme_mode") private var storedThemeMode: String = "system"
     @State private var showNowPlaying = false
     @State private var selectedTab = 0
+    @State private var waveTriggerDate: Date? = nil
+    @State private var waveOrigin: CGPoint = .zero
+    @State private var waveToLight = true
 
-    private let accentColor = Color(red: 0.98, green: 0.176, blue: 0.282)
-    private var pageBg: Color {
-        colorScheme == .light ? Color.white : Color(red: 0.04, green: 0.043, blue: 0.062)
+    private var themeOverride: ColorScheme? {
+        switch storedThemeMode {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
     }
-    private var primaryInk: Color { colorScheme == .light ? Color(red: 0.08, green: 0.09, blue: 0.12) : .white }
-    private var secondaryInk: Color { colorScheme == .light ? Color(red: 0.42, green: 0.44, blue: 0.5) : .white.opacity(0.6) }
-    private var cardBg: Color { colorScheme == .light ? Color.black.opacity(0.035) : Color.white.opacity(0.055) }
-    private var chipBg: Color { colorScheme == .light ? Color.black.opacity(0.06) : Color.white.opacity(0.11) }
-    private var hairline: Color { colorScheme == .light ? Color.black.opacity(0.07) : Color.white.opacity(0.08) }
+
+    private var effectiveDark: Bool {
+        (themeOverride ?? colorScheme) == .dark
+    }
+
+    private var spec: CodaLiquidGlassSpec {
+        CodaLiquidGlassSpec.resolved(isDark: effectiveDark)
+    }
 
     private var allLibraryTracks: [SongModel] {
         localTracks + recommendTracks
     }
 
+    private var activeLoggedInPlatform: PlatformAccountSummary? {
+        if selectedSourceId != "aggregate",
+           let matched = authPlatforms.first(where: { $0.sourceId == selectedSourceId && $0.loggedIn }) {
+            return matched
+        }
+        return authPlatforms.first(where: { $0.loggedIn })
+    }
+
+    private var filteredUserPlaylists: [PlaylistSummaryModel] {
+        if selectedSourceId == "aggregate" { return userPlaylists }
+        return userPlaylists.filter { $0.sourceId == selectedSourceId }
+    }
+
+    private var displayedRecommendPlaylists: [PlaylistSummaryModel] {
+        let base = selectedSourceId == "aggregate"
+            ? recommendPlaylists
+            : recommendPlaylists.filter { $0.sourceId == selectedSourceId }
+        return base.sorted { lhs, rhs in
+            if lhs.isPersonalized != rhs.isPersonalized { return lhs.isPersonalized }
+            return false
+        }
+    }
+
+    private var displayedRecommendAlbums: [AlbumSummaryModel] {
+        if selectedSourceId == "aggregate" { return recommendAlbums }
+        return recommendAlbums.filter { $0.sourceId == selectedSourceId }
+    }
+
     var body: some View {
+        let currentSpec = spec
+
         GeometryReader { geo in
             let isLandscapeCompact = geo.size.width > geo.size.height && geo.size.height < 430
             let isWide = geo.size.width >= 760
             let compact = DeviceProfile.isCompactIPodTouch(width: geo.size.width)
             let pagePad = DeviceProfile.horizontalPagePadding(width: geo.size.width)
+            let inLandscapeCoverFlow = isLandscapeCompact && !allLibraryTracks.isEmpty
 
             ZStack(alignment: .bottom) {
-                pageBg.ignoresSafeArea()
+                currentSpec.pageBg.ignoresSafeArea()
 
-                if isLandscapeCompact && !allLibraryTracks.isEmpty {
+                if inLandscapeCoverFlow {
                     CoverFlowView(tracks: allLibraryTracks) { idx in
                         audio.playTracks(allLibraryTracks, startIndex: idx)
                     }
@@ -49,55 +97,196 @@ struct MainRootView: View {
                     HStack(spacing: 0) {
                         SidebarView(
                             selectedTab: $selectedTab,
+                            selectedSourceId: $selectedSourceId,
                             bridgeOnline: bridgeOnline,
-                            pluginCount: plugins.count,
-                            accentColor: accentColor,
-                            primaryInk: primaryInk,
-                            secondaryInk: secondaryInk,
-                            chipBg: chipBg,
-                            onImportLocal: { showImporter = true }
+                            spec: currentSpec,
+                            authPlatforms: authPlatforms,
+                            userPlaylists: filteredUserPlaylists,
+                            onSelectSource: { selectSource($0) },
+                            onOpenPlaylist: { openPlaylistFromSidebar($0) },
+                            onImportLocal: { showImporter = true },
+                            onToggleTheme: { pt in toggleThemeWithWave(from: pt) }
                         )
-                        .padding(.vertical, 10)
-                        .padding(.leading, 10)
 
-                        activePageContent(pagePadding: pagePad, isWide: true)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        ZStack(alignment: .topTrailing) {
+                            activePageContent(pagePadding: pagePad, isWide: true, currentSpec: currentSpec)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                            TopScrollDissolveMist(spec: currentSpec)
+
+                            Button(action: {
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                                    selectedTab = selectedTab == 5 ? 0 : 5
+                                }
+                            }) {
+                                CodaIconView(
+                                    kind: .settings,
+                                    color: selectedTab == 5 ? currentSpec.accentColor : currentSpec.primaryInk,
+                                    size: 16,
+                                    isActive: selectedTab == 5
+                                )
+                                .frame(width: 34, height: 34)
+                                .codaLiquidGlass(in: Circle(), interactive: true)
+                            }
+                            .buttonStyle(LiquidGlassButtonStyle())
+                            .padding(.top, 14)
+                            .padding(.trailing, pagePad)
+                        }
                     }
                 } else {
-                    activePageContent(pagePadding: pagePad, isWide: false)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ZStack(alignment: .topTrailing) {
+                        activePageContent(pagePadding: pagePad, isWide: false, currentSpec: currentSpec)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        TopScrollDissolveMist(spec: currentSpec)
+
+                        HStack(spacing: 8) {
+                            Button(action: {
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                                    selectedTab = 4
+                                }
+                            }) {
+                                UserAvatarCircleView(
+                                    avatarUrl: activeLoggedInPlatform?.avatarUrl,
+                                    fallbackText: activeLoggedInPlatform?.nickname ?? "",
+                                    size: 24,
+                                    chipBg: currentSpec.chipBg,
+                                    inkColor: currentSpec.primaryInk
+                                )
+                                .frame(width: 34, height: 34)
+                                .codaLiquidGlass(in: Circle(), interactive: true)
+                            }
+                            .buttonStyle(LiquidGlassButtonStyle())
+                            .accessibilityLabel(activeLoggedInPlatform?.nickname ?? "账号与平台中心")
+
+                            Button(action: {
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                                    selectedTab = selectedTab == 5 ? 0 : 5
+                                }
+                            }) {
+                                CodaIconView(
+                                    kind: .settings,
+                                    color: selectedTab == 5 ? currentSpec.accentColor : currentSpec.primaryInk,
+                                    size: 16,
+                                    isActive: selectedTab == 5
+                                )
+                                .frame(width: 34, height: 34)
+                                .codaLiquidGlass(in: Circle(), interactive: true)
+                            }
+                            .buttonStyle(LiquidGlassButtonStyle())
+
+                            GeometryReader { proxy in
+                                Button(action: {
+                                    let f = proxy.frame(in: .named("codaRootSpace"))
+                                    toggleThemeWithWave(from: CGPoint(x: f.midX, y: f.midY))
+                                }) {
+                                    CodaIconView(
+                                        kind: effectiveDark ? .themeLight : .themeDark,
+                                        color: currentSpec.primaryInk,
+                                        size: 16
+                                    )
+                                    .frame(width: 34, height: 34)
+                                    .codaLiquidGlass(in: Circle(), interactive: true)
+                                }
+                                .buttonStyle(LiquidGlassButtonStyle())
+                            }
+                            .frame(width: 34, height: 34)
+                        }
+                        .padding(.top, 12)
+                        .padding(.trailing, pagePad)
+                    }
                 }
 
-                VStack(spacing: compact ? 8 : 10) {
-                    if let song = audio.currentSong {
+                if !inLandscapeCoverFlow {
+                    VStack(spacing: compact ? 8 : 10) {
                         FloatingMiniBarView(
-                            song: song,
+                            song: audio.currentSong,
                             compact: compact,
                             isWide: isWide,
-                            primaryInk: primaryInk,
-                            secondaryInk: secondaryInk,
-                            onTapOpen: { showNowPlaying = true }
+                            spec: currentSpec,
+                            onTapOpen: {
+                                if audio.currentSong != nil {
+                                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                                        showNowPlaying = true
+                                    }
+                                } else {
+                                    audio.showToast("当前暂无正在播放的音乐，请先选择歌曲")
+                                }
+                            },
+                            onOpenQueue: {
+                                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                                    showQueueDrawer.toggle()
+                                }
+                            }
                         )
+
+                        if !isWide {
+                            LiquidGlassFloatingTabBar(
+                                selectedTab: $selectedTab,
+                                compact: compact,
+                                accentColor: currentSpec.accentColor
+                            )
+                        }
                     }
-                    if !isWide && !(isLandscapeCompact && !allLibraryTracks.isEmpty) {
-                        LiquidGlassFloatingTabBar(
-                            selectedTab: $selectedTab,
-                            compact: compact,
-                            accentColor: accentColor
-                        )
-                    }
+                    .padding(.leading, isWide ? 248 : (compact ? 10 : 14))
+                    .padding(.trailing, compact ? 10 : 14)
+                    .padding(.bottom, isWide ? 14 : (compact ? 8 : 12))
                 }
-                .padding(.leading, isWide ? 248 : (compact ? 10 : 14))
-                .padding(.trailing, compact ? 10 : 14)
-                .padding(.bottom, isWide ? 14 : (compact ? 8 : 12))
+
+                if showQueueDrawer {
+                    PlayQueueDrawerOverlay(
+                        isWide: isWide,
+                        spec: currentSpec,
+                        onGoHome: { selectedTab = 0 },
+                        onDismiss: {
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                showQueueDrawer = false
+                            }
+                        }
+                    )
+                    .environmentObject(audio)
+                    .zIndex(40)
+                }
+
+                if showNowPlaying {
+                    NowPlayingSheetView(onDismiss: {
+                        withAnimation(.easeInOut(duration: 0.24)) {
+                            showNowPlaying = false
+                        }
+                    })
+                    .environmentObject(audio)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(50)
+                }
+
+                CenterLiquidToastOverlay(spec: currentSpec)
+                    .environmentObject(audio)
+                    .zIndex(90)
+
+                ThemeWaveRippleOverlay(
+                    triggerDate: waveTriggerDate,
+                    origin: waveOrigin,
+                    toLight: waveToLight
+                )
+                .zIndex(100)
             }
+            .coordinateSpace(name: "codaRootSpace")
         }
+        .codaDisableSystemFocusRing()
+        .preferredColorScheme(themeOverride)
         .onAppear {
             bridgeInput = audio.bridge.baseUrl
             if ShowcaseLaunchOptions.isDemoShowcase {
                 let demos = ShowcaseSeed.demoSongs()
                 localTracks = demos
                 plugins = ShowcaseSeed.demoPlugins()
+                authPlatforms = ShowcaseSeed.demoPlatforms()
+                recommendPlaylists = ShowcaseSeed.demoPlaylists()
+                userPlaylists = ShowcaseSeed.demoUserPlaylists()
+                recommendAlbums = ShowcaseSeed.demoAlbums()
+                bridgeOnline = true
                 audio.applyDemoShowcase(songs: demos)
                 selectedTab = ShowcaseLaunchOptions.initialTab
                 if ShowcaseLaunchOptions.openNowPlayingOnLaunch {
@@ -108,10 +297,6 @@ struct MainRootView: View {
             } else {
                 Task { await refreshBridge() }
             }
-        }
-        .sheet(isPresented: $showNowPlaying) {
-            NowPlayingSheetView()
-                .environmentObject(audio)
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
@@ -126,22 +311,21 @@ struct MainRootView: View {
                 }
                 localTracks.insert(contentsOf: imported, at: 0)
                 audio.statusText = "已导入 \(imported.count) 首本地音频"
+                audio.showToast("已导入 \(imported.count) 首本地离线音频")
             }
         }
     }
 
     @ViewBuilder
-    private func activePageContent(pagePadding: CGFloat, isWide: Bool) -> some View {
+    private func activePageContent(pagePadding: CGFloat, isWide: Bool, currentSpec: CodaLiquidGlassSpec) -> some View {
         switch selectedTab {
         case 1:
             SearchView(
                 searchKeyword: $searchKeyword,
                 searchResults: searchResults,
                 pagePadding: pagePadding,
-                accentColor: accentColor,
-                primaryInk: primaryInk,
-                secondaryInk: secondaryInk,
-                hairline: hairline,
+                isWide: isWide,
+                spec: currentSpec,
                 onSearch: performSearch
             )
         case 2:
@@ -151,32 +335,67 @@ struct MainRootView: View {
         case 3:
             LibraryView(
                 pagePadding: pagePadding,
-                accentColor: accentColor,
-                primaryInk: primaryInk,
-                secondaryInk: secondaryInk,
-                hairline: hairline
+                isWide: isWide,
+                spec: currentSpec
             )
         case 4:
             PlatformsView(
                 plugins: $plugins,
                 bridgeOnline: $bridgeOnline,
                 bridgeInput: $bridgeInput,
+                authPlatforms: $authPlatforms,
                 pagePadding: pagePadding,
+                isWide: isWide,
                 onRefresh: refreshBridge
+            )
+        case 5:
+            SettingsView(
+                bridge: audio.bridge,
+                pagePadding: pagePadding,
+                isWide: isWide,
+                spec: currentSpec,
+                onRefreshBridge: refreshBridge
             )
         default:
             HomeView(
                 tracks: allLibraryTracks,
+                recommendPlaylists: displayedRecommendPlaylists,
+                userPlaylists: filteredUserPlaylists,
+                recommendAlbums: displayedRecommendAlbums,
+                authPlatforms: authPlatforms,
+                selectedSourceId: $selectedSourceId,
+                openedPlaylist: $openedPlaylist,
                 pagePadding: pagePadding,
                 isWide: isWide,
-                accentColor: accentColor,
-                primaryInk: primaryInk,
-                secondaryInk: secondaryInk,
-                cardBg: cardBg,
-                hairline: hairline,
+                spec: currentSpec,
+                onSelectSource: { selectSource($0) },
                 onImportLocal: { showImporter = true },
                 onRefresh: refreshBridge
             )
+        }
+    }
+
+    private func selectSource(_ sourceId: String) {
+        let next = sourceId.isEmpty ? "aggregate" : sourceId
+        selectedSourceId = next
+        openedPlaylist = nil
+        if !ShowcaseLaunchOptions.isDemoShowcase {
+            Task { await refreshForSelectedSource() }
+        }
+    }
+
+    private func openPlaylistFromSidebar(_ playlist: PlaylistSummaryModel) {
+        openedPlaylist = playlist
+        selectedTab = 0
+    }
+
+    private func toggleThemeWithWave(from origin: CGPoint) {
+        let nextToLight = effectiveDark
+        waveOrigin = origin
+        waveToLight = nextToLight
+        waveTriggerDate = Date()
+        withAnimation(.easeInOut(duration: 0.36)) {
+            storedThemeMode = nextToLight ? "light" : "dark"
         }
     }
 
@@ -184,12 +403,49 @@ struct MainRootView: View {
         bridgeOnline = await audio.bridge.checkHealth()
         if bridgeOnline {
             plugins = await audio.bridge.listPlugins()
-            recommendTracks = await audio.bridge.fetchRecommend()
+            authPlatforms = await audio.bridge.fetchAuthSummary()
+            await refreshForSelectedSource()
+            await refreshAllUserPlaylists()
             audio.statusText = "已连接 Bridge · \(plugins.count) 个插件在线"
         } else {
             plugins = []
+            authPlatforms = []
             recommendTracks = []
+            recommendPlaylists = []
+            userPlaylists = []
+            recommendAlbums = []
         }
+    }
+
+    private func refreshForSelectedSource() async {
+        guard bridgeOnline else { return }
+        let pluginFilter = selectedSourceId == "aggregate" ? "" : selectedSourceId
+        let bundle = await audio.bridge.fetchRecommendBundle(pluginId: pluginFilter)
+        recommendTracks = bundle.tracks
+        recommendPlaylists = bundle.playlists.sorted { lhs, rhs in
+            if lhs.isPersonalized != rhs.isPersonalized { return lhs.isPersonalized }
+            return false
+        }
+        recommendAlbums = bundle.albums
+
+        if selectedSourceId != "aggregate",
+           let pf = authPlatforms.first(where: { $0.sourceId == selectedSourceId && $0.loggedIn && $0.hasLibrary }) {
+            let fetched = await audio.bridge.fetchSourcePlaylists(sourceId: pf.sourceId)
+            var merged = userPlaylists.filter { $0.sourceId != pf.sourceId }
+            merged.insert(contentsOf: fetched, at: 0)
+            userPlaylists = merged
+        }
+    }
+
+    private func refreshAllUserPlaylists() async {
+        guard bridgeOnline else { return }
+        let targets = authPlatforms.filter { $0.loggedIn && $0.hasLibrary }
+        var collected: [PlaylistSummaryModel] = []
+        for pf in targets {
+            let items = await audio.bridge.fetchSourcePlaylists(sourceId: pf.sourceId)
+            collected.append(contentsOf: items)
+        }
+        userPlaylists = collected
     }
 
     private func performSearch() async {

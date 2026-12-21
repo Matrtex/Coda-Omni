@@ -5,9 +5,14 @@ import Foundation
 public struct QrChannelOption: Identifiable, Hashable {
     public let id: String
     public let label: String
+
+    public init(id: String, label: String) {
+        self.id = id
+        self.label = label
+    }
 }
 
-public struct PlatformAccountSummary: Identifiable {
+public struct PlatformAccountSummary: Identifiable, Equatable {
     public var id: String { sourceId }
     public let sourceId: String
     public let name: String
@@ -19,8 +24,39 @@ public struct PlatformAccountSummary: Identifiable {
     public let supportsCookie: Bool
     public let hasLibrary: Bool
     public let nickname: String
+    public let avatarUrl: String?
     public let membershipLabel: String
     public let qrChannels: [QrChannelOption]
+
+    public init(
+        sourceId: String,
+        name: String,
+        shortName: String,
+        supported: Bool = true,
+        loggedIn: Bool = false,
+        supportsQr: Bool = true,
+        supportsSms: Bool = false,
+        supportsCookie: Bool = true,
+        hasLibrary: Bool = true,
+        nickname: String = "",
+        avatarUrl: String? = nil,
+        membershipLabel: String = "",
+        qrChannels: [QrChannelOption] = []
+    ) {
+        self.sourceId = sourceId
+        self.name = name
+        self.shortName = shortName
+        self.supported = supported
+        self.loggedIn = loggedIn
+        self.supportsQr = supportsQr
+        self.supportsSms = supportsSms
+        self.supportsCookie = supportsCookie
+        self.hasLibrary = hasLibrary
+        self.nickname = nickname
+        self.avatarUrl = avatarUrl
+        self.membershipLabel = membershipLabel
+        self.qrChannels = qrChannels
+    }
 }
 
 public struct QrSessionResult {
@@ -69,6 +105,7 @@ extension BridgeClient {
             }
             let prof = auth["profile"] as? [String: Any]
             let mem = auth["membership"] as? [String: Any]
+            let rawAvatar = (prof?["avatarUrl"] as? String) ?? (prof?["avatar"] as? String)
             return PlatformAccountSummary(
                 sourceId: srcId,
                 name: (src["name"] as? String) ?? srcId,
@@ -80,6 +117,7 @@ extension BridgeClient {
                 supportsCookie: (auth["cookie"] as? Bool) ?? false,
                 hasLibrary: (auth["hasLibrary"] as? Bool) ?? false,
                 nickname: (prof?["nickname"] as? String) ?? "",
+                avatarUrl: Self.normalizeHttpsImageUrl(rawAvatar),
                 membershipLabel: (mem?["label"] as? String) ?? "",
                 qrChannels: channels
             )
@@ -162,6 +200,140 @@ extension BridgeClient {
             return []
         }
         return rows.compactMap { Self.parseSongRow($0, fallbackSource: sourceId) }
+    }
+
+    /// 拉取指定平台当前账号已同步的个人歌单列表（GET /api/sources/{sourceId}/library）。
+    public func fetchSourcePlaylists(sourceId: String) async -> [PlaylistSummaryModel] {
+        let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
+        guard let json = await getJson(path: "/api/sources/\(encoded)/library"),
+              let rows = json["playlists"] as? [[String: Any]] else {
+            return []
+        }
+        return rows.compactMap { Self.parsePlaylistRow($0, fallbackSource: sourceId) }
+    }
+
+    /// 拉取首页聚合推荐完整数据包（精选曲目、专属/推荐歌单、热门新碟唱片）。
+    public func fetchRecommendBundle(pluginId: String = "") async -> RecommendBundleModel {
+        let normalized = pluginId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = (normalized.isEmpty || normalized == "aggregate") ? "" : "?pluginId=\(encodeQuery(normalized))"
+        guard let json = await getJson(path: "/api/recommend\(query)") else {
+            return .empty
+        }
+        let fallbackSource = (normalized.isEmpty || normalized == "aggregate") ? "bridge" : normalized
+        let trackRows = (json["tracks"] as? [[String: Any]]) ?? []
+        let playlistRows = (json["playlists"] as? [[String: Any]]) ?? []
+        let albumRows = (json["albums"] as? [[String: Any]]) ?? []
+
+        let tracks = trackRows.compactMap { Self.parseSongRow($0, fallbackSource: fallbackSource) }
+        let playlists = playlistRows.compactMap { Self.parsePlaylistRow($0, fallbackSource: fallbackSource) }
+        let albums = albumRows.compactMap { Self.parseAlbumRow($0, fallbackSource: fallbackSource) }
+        return RecommendBundleModel(tracks: tracks, playlists: playlists, albums: albums)
+    }
+
+    /// 拉取歌单曲目详情列表（POST /api/detail，kind = "playlist"）。
+    public func fetchPlaylistDetail(sourceId: String, playlistId: String, name: String = "") async -> [SongModel] {
+        let body: [String: Any] = [
+            "sourceId": sourceId.isEmpty ? "netease" : sourceId,
+            "kind": "playlist",
+            "id": playlistId,
+            "name": name,
+        ]
+        guard let json = await sendJson(method: "POST", path: "/api/detail", payload: body),
+              let detail = json["detail"] as? [String: Any] else {
+            return []
+        }
+        let rows = (detail["tracks"] as? [[String: Any]]) ?? (detail["songs"] as? [[String: Any]]) ?? []
+        return rows.compactMap { Self.parseSongRow($0, fallbackSource: sourceId) }
+    }
+
+    /// 拉取专辑曲目详情列表（POST /api/detail，kind = "album"）。
+    public func fetchAlbumDetail(sourceId: String, albumId: String, name: String = "", artist: String = "") async -> [SongModel] {
+        let body: [String: Any] = [
+            "sourceId": sourceId.isEmpty ? "netease" : sourceId,
+            "kind": "album",
+            "id": albumId,
+            "name": name,
+            "artist": artist,
+        ]
+        guard let json = await sendJson(method: "POST", path: "/api/detail", payload: body),
+              let detail = json["detail"] as? [String: Any] else {
+            return []
+        }
+        let rows = (detail["songs"] as? [[String: Any]]) ?? (detail["tracks"] as? [[String: Any]]) ?? []
+        let fallbackCover = Self.normalizeHttpsImageUrl((detail["coverUrl"] as? String) ?? (detail["cover"] as? String))
+        let fallbackAlbum = (detail["name"] as? String) ?? name
+        return rows.compactMap { row in
+            guard let song = Self.parseSongRow(row, fallbackSource: sourceId) else { return nil }
+            let cover = song.coverUrl ?? fallbackCover
+            let alb = song.albumName.isEmpty ? fallbackAlbum : song.albumName
+            return SongModel(
+                id: song.id,
+                sourceId: song.sourceId,
+                title: song.title,
+                artistText: song.artistText,
+                albumName: alb,
+                durationMs: song.durationMs,
+                coverUrl: cover,
+                audioUrl: song.audioUrl,
+                localFileUrl: song.localFileUrl,
+                quality: song.quality
+            )
+        }
+    }
+
+    private static func parsePlaylistRow(_ row: [String: Any], fallbackSource: String) -> PlaylistSummaryModel? {
+        guard let id = (row["id"] as? String) ?? (row["id"] as? Int).map(String.init), !id.isEmpty else { return nil }
+        let name = (row["name"] as? String) ?? (row["title"] as? String) ?? ""
+        guard !name.isEmpty else { return nil }
+        let srcId = (row["sourceId"] as? String) ?? fallbackSource
+        let srcName = (row["sourceName"] as? String) ?? srcId
+        let rawCover = (row["coverUrl"] as? String) ?? (row["cover"] as? String)
+        let copywriter = (row["copywriter"] as? String) ?? (row["description"] as? String) ?? ""
+        let count = (row["trackCount"] as? Int) ?? (row["trackCount"] as? Double).map(Int.init) ?? 0
+        let personalized = (row["isPersonalized"] as? Bool) ?? false
+        return PlaylistSummaryModel(
+            id: id,
+            sourceId: srcId,
+            sourceName: srcName,
+            name: name,
+            coverUrl: Self.normalizeHttpsImageUrl(rawCover),
+            copywriter: copywriter,
+            trackCount: count,
+            isPersonalized: personalized
+        )
+    }
+
+    private static func parseAlbumRow(_ row: [String: Any], fallbackSource: String) -> AlbumSummaryModel? {
+        guard let id = (row["id"] as? String) ?? (row["id"] as? Int).map(String.init), !id.isEmpty else { return nil }
+        let name = (row["name"] as? String) ?? (row["title"] as? String) ?? ""
+        guard !name.isEmpty else { return nil }
+        let srcId = (row["sourceId"] as? String) ?? fallbackSource
+        let directArtist = (row["artistName"] as? String) ?? ""
+        let artistName = directArtist.isEmpty ? Self.extractArtistText(row["artists"] ?? row["artist"]) : directArtist
+        let rawCover = (row["coverUrl"] as? String) ?? (row["cover"] as? String)
+        let publishDate = (row["publishDate"] as? String) ?? ""
+        let count = (row["trackCount"] as? Int) ?? (row["trackCount"] as? Double).map(Int.init) ?? 0
+        return AlbumSummaryModel(
+            id: id,
+            sourceId: srcId,
+            name: name,
+            artistName: artistName,
+            coverUrl: Self.normalizeHttpsImageUrl(rawCover),
+            publishDate: publishDate,
+            trackCount: count
+        )
+    }
+
+    private static func extractArtistText(_ raw: Any?) -> String {
+        if let str = raw as? String, !str.isEmpty { return str }
+        if let arr = raw as? [[String: Any]] {
+            let names = arr.compactMap { $0["name"] as? String }.filter { !$0.isEmpty }
+            if !names.isEmpty { return names.joined(separator: " / ") }
+        }
+        if let arr = raw as? [String], !arr.isEmpty {
+            return arr.joined(separator: " / ")
+        }
+        return "未知歌手"
     }
 
     public func fetchBootstrap() async -> BootstrapCatalogResult {

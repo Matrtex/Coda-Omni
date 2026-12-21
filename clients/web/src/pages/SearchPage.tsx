@@ -1,25 +1,31 @@
-// 聚合搜索页：跨全部已启用插件与本地曲库并行检索，配液态玻璃分段切换与按钮。
+// 综合聚合搜索页（参考旗舰三段式布局）：默认一次展示单曲、圆形歌手与方形专辑，并支持分项与平台切换。
 
-import React, { useMemo, useState } from 'react';
-import { Clock, Search as SearchIcon, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Clock, X } from 'lucide-react';
 import { formatArtists } from '@coda-omni/core';
 import type { Album, Artist, Playlist, Song } from '@coda-omni/core';
 import { useApp } from '../state/AppContext';
 import { bridgeApi, type AggregateSearchBucket } from '../services/bridgeApi';
+import { CodaIcon } from '../components/common/CodaIcons';
 import { TrackList } from '../components/common/TrackList';
 import { MediaCard } from '../components/common/MediaCard';
 import { GlassButton, LiquidGlassCapsule, LiquidSegmentTabs } from '../components/common/LiquidGlassUI';
 
-type SearchTab = 'songs' | 'albums' | 'artists' | 'playlists';
+type SearchTab = 'all' | 'songs' | 'albums' | 'artists' | 'playlists';
 const HISTORY_KEY = 'coda-omni:search-history';
 
 export const SearchPage: React.FC = () => {
   const { activeSources, localTracks, likedSongs, openDetail, notify } = useApp();
   const [keyword, setKeyword] = useState('');
-  const [searchType, setSearchType] = useState<SearchTab>('songs');
+  const [searchType, setSearchType] = useState<SearchTab>('all');
   const [selectedSource, setSelectedSource] = useState<string>('all');
+  const [hotKeywords, setHotKeywords] = useState<string[]>([]);
+  const hotStripRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
-  const [buckets, setBuckets] = useState<AggregateSearchBucket<unknown>[]>([]);
+  const [songBuckets, setSongBuckets] = useState<AggregateSearchBucket<Song>[]>([]);
+  const [artistBuckets, setArtistBuckets] = useState<AggregateSearchBucket<Artist>[]>([]);
+  const [albumBuckets, setAlbumBuckets] = useState<AggregateSearchBucket<Album>[]>([]);
+  const [playlistBuckets, setPlaylistBuckets] = useState<AggregateSearchBucket<Playlist>[]>([]);
   const [searchedKeyword, setSearchedKeyword] = useState('');
   const [recentQueries, setRecentQueries] = useState<string[]>(() => {
     try {
@@ -29,9 +35,29 @@ export const SearchPage: React.FC = () => {
     }
   });
 
+  // 按当前选中平台拉取实时公开热搜词（服务端随机打乱），避免固定写死词条
+  useEffect(() => {
+    let cancelled = false;
+    const sid = selectedSource === 'all' ? 'aggregate' : selectedSource;
+    bridgeApi
+      .getHotSearch(sid)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.keywords)) {
+          setHotKeywords(res.keywords);
+          if (hotStripRef.current) hotStripRef.current.scrollLeft = 0;
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setHotKeywords([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSource]);
+
   const localMatches = useMemo(() => {
     const q = searchedKeyword.trim().toLowerCase();
-    if (!q || searchType !== 'songs') return [];
+    if (!q) return [];
     const pool = [...localTracks, ...likedSongs];
     const seen = new Set<string>();
     return pool.filter((s) => {
@@ -40,9 +66,9 @@ export const SearchPage: React.FC = () => {
       seen.add(k);
       return s.title.toLowerCase().includes(q) || formatArtists(s.artists).toLowerCase().includes(q);
     });
-  }, [likedSongs, localTracks, searchType, searchedKeyword]);
+  }, [likedSongs, localTracks, searchedKeyword]);
 
-  const executeSearch = async (rawKw = keyword, type = searchType) => {
+  const executeSearch = async (rawKw = keyword, type = searchType, src = selectedSource) => {
     const kw = rawKw.trim();
     if (!kw) return;
     setSearchedKeyword(kw);
@@ -51,20 +77,38 @@ export const SearchPage: React.FC = () => {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(nextRecent));
 
     if (activeSources.length === 0) {
-      setBuckets([]);
+      setSongBuckets([]);
+      setArtistBuckets([]);
+      setAlbumBuckets([]);
+      setPlaylistBuckets([]);
       return;
     }
 
+    const sourceIds = src === 'all' ? undefined : [src];
     setLoading(true);
     try {
-      const { results } = await bridgeApi.aggregateSearch({
-        keyword: kw,
-        type,
-        sourceIds: selectedSource === 'all' ? undefined : [selectedSource],
-        limit: 25,
-        offset: 0,
-      });
-      setBuckets(results);
+      if (type === 'all') {
+        const [sRes, arRes, alRes] = await Promise.all([
+          bridgeApi.aggregateSearch<Song>({ keyword: kw, type: 'songs', sourceIds, limit: 15, offset: 0 }),
+          bridgeApi.aggregateSearch<Artist>({ keyword: kw, type: 'artists', sourceIds, limit: 10, offset: 0 }),
+          bridgeApi.aggregateSearch<Album>({ keyword: kw, type: 'albums', sourceIds, limit: 10, offset: 0 }),
+        ]);
+        setSongBuckets(sRes.results);
+        setArtistBuckets(arRes.results);
+        setAlbumBuckets(alRes.results);
+      } else {
+        const { results } = await bridgeApi.aggregateSearch<unknown>({
+          keyword: kw,
+          type,
+          sourceIds,
+          limit: 25,
+          offset: 0,
+        });
+        if (type === 'songs') setSongBuckets(results as AggregateSearchBucket<Song>[]);
+        if (type === 'artists') setArtistBuckets(results as AggregateSearchBucket<Artist>[]);
+        if (type === 'albums') setAlbumBuckets(results as AggregateSearchBucket<Album>[]);
+        if (type === 'playlists') setPlaylistBuckets(results as AggregateSearchBucket<Playlist>[]);
+      }
     } catch (err) {
       notify(`搜索失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -73,22 +117,38 @@ export const SearchPage: React.FC = () => {
   };
 
   const mergedSongs = useMemo(() => {
-    if (searchType !== 'songs') return [];
     const list: Song[] = [...localMatches];
-    for (const b of buckets) {
-      for (const item of b.items as Song[]) {
-        list.push({ ...item, sourceId: item.sourceId || b.sourceId });
+    for (const b of songBuckets) {
+      for (const item of b.items) list.push({ ...item, sourceId: item.sourceId || b.sourceId });
+    }
+    return list;
+  }, [songBuckets, localMatches]);
+
+  const mergedArtists = useMemo(() => {
+    const list: Artist[] = [];
+    for (const b of artistBuckets) {
+      for (const item of b.items) list.push({ ...item, sourceId: item.sourceId || b.sourceId });
+    }
+    return list;
+  }, [artistBuckets]);
+
+  const mergedAlbums = useMemo(() => {
+    const list: Album[] = [];
+    for (const b of albumBuckets) {
+      for (const item of b.items) {
+        const raw = item as Album & { name?: string };
+        list.push({ ...raw, title: raw.title || raw.name || '未知专辑', sourceId: raw.sourceId || b.sourceId });
       }
     }
     return list;
-  }, [buckets, localMatches, searchType]);
+  }, [albumBuckets]);
 
   return (
     <div className="page-container">
       <div className="page-header">
         <div>
-          <h1 className="page-title">聚合搜索</h1>
-          <p className="page-subtitle">在所有已启用的插件平台与本地资料库之间一次检索</p>
+          <h1 className="page-title">搜索</h1>
+          <p className="page-subtitle">跨全平台聚合检索单曲、歌手、专辑与歌单</p>
         </div>
       </div>
 
@@ -97,10 +157,10 @@ export const SearchPage: React.FC = () => {
           e.preventDefault();
           void executeSearch();
         }}
-        style={{ display: 'flex', gap: 10, marginBottom: 18, flexWrap: 'wrap' }}
+        style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}
       >
         <LiquidGlassCapsule className="search-glass-shell rounded-full">
-          <SearchIcon size={17} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
+          <CodaIcon name="search" size={17} color="var(--text-tertiary)" />
           <input
             placeholder="搜索歌曲、歌手、专辑或歌单..."
             value={keyword}
@@ -112,10 +172,38 @@ export const SearchPage: React.FC = () => {
             </button>
           )}
         </LiquidGlassCapsule>
-        <GlassButton type="submit" material="tinted" className="!h-[46px] bg-[#fa2d48] px-6 text-white">
+        <GlassButton type="submit" material="tinted" className="!h-[46px] px-6">
           {loading ? '搜索中...' : '搜索'}
         </GlassButton>
       </form>
+
+      {hotKeywords.length > 0 && (
+        <div
+          ref={hotStripRef}
+          className="hot-search-strip"
+          onWheel={(e) => {
+            const el = e.currentTarget;
+            if (el.scrollWidth > el.clientWidth + 1 && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              e.preventDefault();
+              el.scrollBy({ left: e.deltaY * 1.2, behavior: 'smooth' });
+            }
+          }}
+        >
+          {hotKeywords.map((kw) => (
+            <GlassButton
+              key={kw}
+              size="sm"
+              className="shrink-0"
+              onClick={() => {
+                setKeyword(kw);
+                void executeSearch(kw, searchType, selectedSource);
+              }}
+            >
+              {kw}
+            </GlassButton>
+          ))}
+        </div>
+      )}
 
       <div
         style={{
@@ -131,13 +219,14 @@ export const SearchPage: React.FC = () => {
           value={searchType}
           onChange={(id) => {
             setSearchType(id);
-            if (searchedKeyword) void executeSearch(searchedKeyword, id);
+            if (searchedKeyword) void executeSearch(searchedKeyword, id, selectedSource);
           }}
           ariaLabel="搜索结果分类"
           options={[
+            { value: 'all', label: '综合' },
             { value: 'songs', label: '单曲' },
-            { value: 'albums', label: '专辑' },
             { value: 'artists', label: '歌手' },
+            { value: 'albums', label: '专辑' },
             { value: 'playlists', label: '歌单' },
           ]}
         />
@@ -145,7 +234,10 @@ export const SearchPage: React.FC = () => {
         {activeSources.length > 0 && (
           <LiquidSegmentTabs
             value={selectedSource}
-            onChange={setSelectedSource}
+            onChange={(src) => {
+              setSelectedSource(src);
+              if (searchedKeyword) void executeSearch(searchedKeyword, searchType, src);
+            }}
             ariaLabel="筛选搜索平台"
             options={[
               { value: 'all', label: '全平台' },
@@ -158,38 +250,16 @@ export const SearchPage: React.FC = () => {
       {!searchedKeyword && recentQueries.length > 0 && (
         <div className="section-block">
           <div className="section-header">
-            <h3
-              style={{
-                margin: 0,
-                fontSize: 15,
-                color: 'var(--text-secondary)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-              }}
-            >
+            <h3 style={{ margin: 0, fontSize: 15, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
               <Clock size={15} /> 最近搜索
             </h3>
-            <GlassButton
-              size="sm"
-              onClick={() => {
-                setRecentQueries([]);
-                localStorage.removeItem(HISTORY_KEY);
-              }}
-            >
+            <GlassButton size="sm" onClick={() => { setRecentQueries([]); localStorage.removeItem(HISTORY_KEY); }}>
               清空
             </GlassButton>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {recentQueries.map((q) => (
-              <GlassButton
-                key={q}
-                size="sm"
-                onClick={() => {
-                  setKeyword(q);
-                  void executeSearch(q, searchType);
-                }}
-              >
+              <GlassButton key={q} size="sm" onClick={() => { setKeyword(q); void executeSearch(q, searchType, selectedSource); }}>
                 {q}
               </GlassButton>
             ))}
@@ -199,65 +269,79 @@ export const SearchPage: React.FC = () => {
 
       {searchedKeyword && (
         <>
-          {searchType === 'songs' && (
-            <TrackList
-              songs={mergedSongs}
-              showSourceTag
-              emptyText={
-                activeSources.length === 0
-                  ? '本地库无匹配结果；安装 .codaplugin 插件后可聚合检索在线平台'
-                  : `未找到与“${searchedKeyword}”相关的歌曲`
-              }
-            />
+          {(searchType === 'all' || searchType === 'songs') && (
+            <section className="section-block">
+              <div className="section-header">
+                <h2 className="section-title">单曲</h2>
+              </div>
+              <TrackList
+                songs={searchType === 'all' ? mergedSongs.slice(0, 12) : mergedSongs}
+                showSourceTag
+                emptyText={`未找到与“${searchedKeyword}”相关的歌曲`}
+              />
+            </section>
           )}
 
-          {searchType === 'albums' && (
-            <div className="card-grid">
-              {buckets.flatMap((b) =>
-                (b.items as Album[]).map((album) => (
+          {(searchType === 'all' || searchType === 'artists') && mergedArtists.length > 0 && (
+            <section className="section-block">
+              <div className="section-header">
+                <h2 className="section-title">歌手</h2>
+              </div>
+              <div className="card-grid">
+                {(searchType === 'all' ? mergedArtists.slice(0, 7) : mergedArtists).map((artist) => (
                   <MediaCard
-                    key={`${b.sourceId}-${album.id}`}
+                    key={`${artist.sourceId}-${artist.id}`}
+                    title={artist.name}
+                    subtitle={artist.sourceId === 'netease' ? '网易云音乐' : artist.sourceId}
+                    coverUrl={artist.coverUrl}
+                    rounded
+                    onClick={() => openDetail({ kind: 'artist', artist })}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {(searchType === 'all' || searchType === 'albums') && mergedAlbums.length > 0 && (
+            <section className="section-block">
+              <div className="section-header">
+                <h2 className="section-title">专辑</h2>
+              </div>
+              <div className="card-grid">
+                {(searchType === 'all' ? mergedAlbums.slice(0, 10) : mergedAlbums).map((album) => (
+                  <MediaCard
+                    key={`${album.sourceId}-${album.id}`}
                     title={album.title}
                     subtitle={formatArtists(album.artists)}
                     coverUrl={album.coverUrl}
-                    badge={b.sourceName}
-                    onClick={() => openDetail({ kind: 'album', album: { ...album, sourceId: b.sourceId } })}
+                    onClick={() => openDetail({ kind: 'album', album })}
                   />
-                ))
-              )}
-            </div>
-          )}
-
-          {searchType === 'artists' && (
-            <div className="card-grid">
-              {buckets.flatMap((b) =>
-                (b.items as Artist[]).map((artist) => (
-                  <MediaCard
-                    key={`${b.sourceId}-${artist.id}`}
-                    title={artist.name}
-                    subtitle={b.sourceName}
-                    coverUrl={artist.coverUrl}
-                    rounded
-                    onClick={() => openDetail({ kind: 'artist', artist: { ...artist, sourceId: b.sourceId } })}
-                  />
-                ))
-              )}
-            </div>
+                ))}
+              </div>
+            </section>
           )}
 
           {searchType === 'playlists' && (
             <div className="card-grid">
-              {buckets.flatMap((b) =>
-                (b.items as Playlist[]).map((playlist) => (
-                  <MediaCard
-                    key={`${b.sourceId}-${playlist.id}`}
-                    title={playlist.title}
-                    subtitle={playlist.creatorName || b.sourceName}
-                    coverUrl={playlist.coverUrl}
-                    badge={b.sourceName}
-                    onClick={() => openDetail({ kind: 'playlist', playlist: { ...playlist, sourceId: b.sourceId } })}
-                  />
-                ))
+              {playlistBuckets.flatMap((b) =>
+                b.items.map((playlist) => {
+                  const raw = playlist as Playlist & { name?: string };
+                  return (
+                    <MediaCard
+                      key={`${b.sourceId}-${raw.id}`}
+                      title={raw.title || raw.name || '歌单'}
+                      subtitle={raw.creatorName || b.sourceName}
+                      coverUrl={raw.coverUrl}
+                      badge={b.sourceName}
+                      onClick={() =>
+                        openDetail({
+                          kind: 'playlist',
+                          playlist: { ...raw, title: raw.title || raw.name || '歌单', sourceId: b.sourceId },
+                        })
+                      }
+                    />
+                  );
+                })
               )}
             </div>
           )}

@@ -101,7 +101,7 @@ export const PlatformOnboardingCard: React.FC<PlatformOnboardingCardProps> = ({ 
               height: 52,
               borderRadius: 16,
               background: 'rgba(250, 45, 72, 0.14)',
-              color: '#fa2d48',
+              color: '#4a8cff',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -110,9 +110,13 @@ export const PlatformOnboardingCard: React.FC<PlatformOnboardingCardProps> = ({ 
           >
             <Music2 size={26} />
           </div>
-          <h2 style={{ margin: '0 0 8px', fontSize: 22, fontWeight: 700 }}>选择你想听的音乐平台</h2>
+          <h2 style={{ margin: '0 0 8px', fontSize: 22, fontWeight: 700 }}>
+            {available.length > 0 ? '选择你想听的音乐平台' : '接入音乐平台，开始聆听'}
+          </h2>
           <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
-            勾选平台即可免登录直接听访客音源、搜歌与看歌词；后续随时可在「音乐平台与账号」扫码登录同步个人歌单。
+            {available.length > 0
+              ? '勾选平台即可免登录直接听访客音源、搜歌与看歌词；后续随时可在「音乐平台与账号」扫码登录同步个人歌单。'
+              : '本客户端为纯净开源宿主，不内置第三方版权音源。绑定你的云端平台目录即可勾选即听，或直接导入本地 .codaplugin / .qplug 插件包。'}
           </p>
         </div>
 
@@ -161,7 +165,7 @@ export const PlatformOnboardingCard: React.FC<PlatformOnboardingCardProps> = ({ 
                         width: 22,
                         height: 22,
                         borderRadius: '50%',
-                        background: picked ? '#fa2d48' : 'transparent',
+                        background: picked ? '#4a8cff' : 'transparent',
                         border: picked ? 'none' : '1px solid var(--text-tertiary)',
                         color: '#ffffff',
                         display: 'inline-flex',
@@ -181,7 +185,7 @@ export const PlatformOnboardingCard: React.FC<PlatformOnboardingCardProps> = ({ 
               <GlassButton
                 size="md"
                 material="tinted"
-                className="bg-[#fa2d48] text-white"
+                className="bg-[#3f82f8] text-white"
                 disabled={busy || selectedIds.length === 0}
                 onClick={() => void handleConnectSelected()}
               >
@@ -211,7 +215,7 @@ export const PlatformOnboardingCard: React.FC<PlatformOnboardingCardProps> = ({ 
               </div>
               <GlassButton
                 material="tinted"
-                className="bg-[#fa2d48] text-white !h-[42px]"
+                className="bg-[#3f82f8] text-white !h-[42px]"
                 disabled={!bridgeOnline || busy || !repoUrl.trim()}
                 onClick={() => void handleSaveCatalog()}
               >
@@ -220,6 +224,15 @@ export const PlatformOnboardingCard: React.FC<PlatformOnboardingCardProps> = ({ 
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+              <GlassButton
+                size="md"
+                icon={<Upload size={15} />}
+                iconPosition="start"
+                disabled={!bridgeOnline || busy}
+                onClick={() => zipRef.current?.click()}
+              >
+                导入插件包 (.codaplugin / .qplug)
+              </GlassButton>
               <GlassButton size="md" icon={<FolderUp size={15} />} iconPosition="start" onClick={onImportAudioClick}>
                 导入本地无损音频
               </GlassButton>
@@ -229,21 +242,12 @@ export const PlatformOnboardingCard: React.FC<PlatformOnboardingCardProps> = ({ 
                 iconPosition="end"
                 onClick={() => setShowAdvanced((v) => !v)}
               >
-                更多接入方式
+                更多入口
               </GlassButton>
             </div>
 
             {showAdvanced && (
               <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap', paddingTop: 4 }}>
-                <GlassButton
-                  size="sm"
-                  icon={<Upload size={14} />}
-                  iconPosition="start"
-                  disabled={!bridgeOnline || busy}
-                  onClick={() => zipRef.current?.click()}
-                >
-                  手动导入本地扩展包
-                </GlassButton>
                 <GlassButton size="sm" onClick={() => setActiveTab('plugins')}>
                   打开平台与账号中心
                 </GlassButton>

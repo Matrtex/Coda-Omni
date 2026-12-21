@@ -1,0 +1,187 @@
+<UserControl x:Class="CodaOmni.Windows.Views.Pages.ArtistDetailPageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:services="clr-namespace:CodaOmni.Windows.Services"
+             xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
+    <!-- 歌手详情页：返回钮 + 174px 圆形高清肖像 + 歌手别名与曲库统计 + 关注/播放/随机按钮簇 + 3 列热门单曲 + 5 列专辑墙 -->
+    <StackPanel>
+        <!-- 顶部圆润返回按钮 -->
+        <Button Click="OnBackClick" Style="{StaticResource IconCircleButtonStyle}"
+                Width="34" Height="34" HorizontalAlignment="Left" Margin="0,0,0,18"
+                Background="{DynamicResource InputBgBrush}" ToolTip="返回上一页">
+            <Path Data="M 14,6 L 8,12 L 14,18"
+                  Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="1.9"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                  Width="13" Height="13" Stretch="Uniform" />
+        </Button>
+
+        <!-- 歌手主视觉头图区 -->
+        <Grid Margin="0,0,0,30">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 174×174 圆形歌手肖像（原生矢量圆形裁剪 + 轻柔投影） -->
+            <Grid Width="174" Height="174" Margin="0,0,30,0" VerticalAlignment="Center">
+                <Border CornerRadius="87" Background="#22000000" IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="26" ShadowDepth="8" Opacity="0.28" Color="#000000" />
+                    </Border.Effect>
+                </Border>
+                <Grid services:RoundedClipHelper.CornerRadius="87">
+                    <Border CornerRadius="87" Background="{DynamicResource WaterCardBgBrush}">
+                        <TextBlock Text="{Binding ActiveArtist.InitialGlyph, FallbackValue=歌}" FontSize="46" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <Image services:ArtworkImageHelper.CoverUrl="{Binding ActiveArtist.AvatarUrl}"
+                           services:ArtworkImageHelper.DecodeWidth="380"
+                           Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                </Grid>
+            </Grid>
+
+            <!-- 歌手名称、别名、曲目统计与操作按钮簇 -->
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="{Binding ActiveArtist.Name, FallbackValue=歌手}" FontSize="30" FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding ActiveArtist.AliasLine}"
+                           Visibility="{Binding HasArtistAliasVisibility}"
+                           FontSize="13.5" Foreground="{DynamicResource TextSecondaryBrush}"
+                           Margin="0,5,0,0" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding ActiveArtist.StatsLine}" FontSize="12.5"
+                           Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,6,0,22" />
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Click="OnToggleFollowClick" Style="{StaticResource IconCircleButtonStyle}"
+                            Width="38" Height="38" Background="{DynamicResource InputBgBrush}"
+                            Margin="0,0,10,0" ToolTip="关注 / 取消关注歌手">
+                        <TextBlock Text="{Binding FollowArtistGlyph}" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                    </Button>
+                    <Button Style="{StaticResource PrimaryPillButtonStyle}" Click="OnPlayAllArtistClick"
+                            Padding="30,10" Margin="0,0,10,0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="M 4,2 L 18,10 L 4,18 Z" Fill="{DynamicResource PrimaryCtaFgBrush}" Width="11" Height="11"
+                                  Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock Text="播放" FontSize="13.5" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Click="OnShuffleArtistClick" Style="{StaticResource IconCircleButtonStyle}"
+                            Width="38" Height="38" Background="{DynamicResource InputBgBrush}"
+                            ToolTip="随机播放热门单曲">
+                        <Path Data="M 5,12 A 1.2,1.2 0 1 0 5,12.01 M 12,12 A 1.2,1.2 0 1 0 12,12.01 M 19,12 A 1.2,1.2 0 1 0 19,12.01"
+                              Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="2.4"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Width="15" Height="15" Stretch="Uniform" />
+                    </Button>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+
+        <!-- 加载态提示 -->
+        <shell:IosSquircleBorder Visibility="{Binding DetailLoadingVisibility}" CornerRadius="16"
+                                 Background="{DynamicResource WaterCardBgBrush}" Padding="24" Margin="0,0,0,20" ClipContent="False">
+            <TextBlock Text="正在加载歌手热门单曲与完整专辑目录…" FontSize="13"
+                       Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+        </shell:IosSquircleBorder>
+
+        <!-- 1. 「热门单曲 >」3 列高密度紧凑矩阵（与参考图 1:1 排布） -->
+        <StackPanel Visibility="{Binding HasArtistSongsVisibility}" Margin="0,0,0,30">
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,12" VerticalAlignment="Center">
+                <TextBlock Text="热门单曲" FontSize="19" FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                <Path Data="M 9,6 L 15,12 L 9,18" Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="2"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Width="11" Height="11" Stretch="Uniform" Margin="5,1,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+            <ItemsControl ItemsSource="{Binding ArtistHotSongs}" Margin="0,0,-18,0">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <UniformGrid Columns="3" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,16,2"
+                                        Cursor="Hand" MouseLeftButtonUp="OnArtistSongClick">
+                            <ContentControl.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="立即播放" Click="OnArtistSongPlayMenuClick" />
+                                    <MenuItem Header="下一首播放" Click="OnArtistSongPlayNextMenuClick" />
+                                    <MenuItem Header="加入播放列表" Click="OnArtistSongAddQueueMenuClick" />
+                                    <Separator />
+                                    <MenuItem Header="查看专辑" Click="OnArtistSongAlbumMenuClick" />
+                                </ContextMenu>
+                            </ContentControl.ContextMenu>
+                            <Grid Height="54" Background="Transparent">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="52" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <shell:IosSquircleBorder Width="42" Height="42" CornerRadius="8" HorizontalAlignment="Left"
+                                                         Background="{DynamicResource InputBgBrush}" ClipContent="True">
+                                    <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                           services:ArtworkImageHelper.DecodeWidth="128"
+                                           Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                </shell:IosSquircleBorder>
+                                <Border Grid.Column="1" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,0.65">
+                                    <DockPanel VerticalAlignment="Center">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding DurationLabel}" FontSize="11"
+                                                   Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" Margin="8,0,2,0" />
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding SubtitleLine}" FontSize="11"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </Grid>
+                        </ContentControl>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <!-- 2. 「专辑 >」5 列高清方形专辑墙（点击直达专辑详情） -->
+        <StackPanel Visibility="{Binding HasArtistAlbumsVisibility}">
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,14" VerticalAlignment="Center">
+                <TextBlock Text="专辑" FontSize="19" FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                <Path Data="M 9,6 L 15,12 L 9,18" Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="2"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Width="11" Height="11" Stretch="Uniform" Margin="5,1,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+            <ItemsControl ItemsSource="{Binding ArtistAlbums}" Margin="0,0,-18,0">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <UniformGrid Columns="5" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <ContentControl Style="{StaticResource LiquidAlbumCardStyle}" Margin="0,0,18,18"
+                                        Cursor="Hand" MouseLeftButtonUp="OnArtistAlbumClick">
+                            <StackPanel>
+                                <shell:IosSquircleBorder Height="164" CornerRadius="14"
+                                                         Background="{DynamicResource InputBgBrush}" ClipContent="True">
+                                    <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                           services:ArtworkImageHelper.DecodeWidth="320"
+                                           Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                </shell:IosSquircleBorder>
+                                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           Margin="0,8,0,0" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding PublishDate}" FontSize="11.5"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </ContentControl>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

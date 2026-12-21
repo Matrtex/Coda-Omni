@@ -1,0 +1,242 @@
+// Android 主页分区「查看全部」完整浏览页：支持我的歌单、推荐歌单、为你精选、热门唱片与为你挑选全量展示及返回。
+
+package dev.codaomni.android.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.codaomni.android.ui.components.ArtworkCache
+import dev.codaomni.android.ui.components.CardPlayOrbButton
+import dev.codaomni.android.ui.components.IosSquircleShape
+import dev.codaomni.android.ui.components.LiquidGlassOrbButton
+import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.TrackItemRow
+import dev.codaomni.shared.PlaylistItemModel
+import dev.codaomni.shared.SongModel
+
+enum class HomeCollectionSection {
+    MY_PLAYLISTS,
+    RECOMMEND_PLAYLISTS,
+    FEATURED,
+    DISCOVERY,
+    PICKS,
+}
+
+@Composable
+fun HomeCollectionScreen(
+    section: HomeCollectionSection,
+    title: String,
+    playlists: List<PlaylistItemModel>,
+    tracks: List<SongModel>,
+    activeSongKey: String?,
+    activePlaylistKey: String?,
+    isPlaying: Boolean,
+    isLight: Boolean,
+    onBack: () -> Unit,
+    onOpenPlaylist: (PlaylistItemModel) -> Unit,
+    onPlayPlaylist: (PlaylistItemModel) -> Unit,
+    onPlayTrackIndex: (Int) -> Unit,
+    onEnqueueNext: (SongModel) -> Unit,
+) {
+    val spec = LiquidGlassSpec.of(isLight)
+    val isPlaylists = section == HomeCollectionSection.MY_PLAYLISTS ||
+        section == HomeCollectionSection.RECOMMEND_PLAYLISTS
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "collection-header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LiquidGlassOrbButton(size = 38.dp, isLight = isLight, onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = "返回主页",
+                        tint = spec.foregroundInk,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Text(
+                    text = title,
+                    color = spec.foregroundInk,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!isPlaylists && tracks.isNotEmpty()) {
+                    Button(
+                        onClick = { onPlayTrackIndex(0) },
+                        shape = IosSquircleShape(99.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = spec.primaryCtaBg,
+                            contentColor = spec.primaryCtaFg,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text("播放全部", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        if (isPlaylists) {
+            val rows = playlists.chunked(2)
+            itemsIndexed(rows, key = { idx, _ -> "pl-row-$idx" }) { _, pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    pair.forEach { playlist ->
+                        CollectionPlaylistGridCard(
+                            playlist = playlist,
+                            isPlayingThis = isPlaying && activePlaylistKey == playlist.playlistKey,
+                            isLight = isLight,
+                            onOpen = { onOpenPlaylist(playlist) },
+                            onPlay = { onPlayPlaylist(playlist) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (pair.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        } else {
+            itemsIndexed(tracks, key = { idx, song -> "col-track-${song.songKey}-$idx" }) { idx, song ->
+                TrackItemRow(
+                    song = song,
+                    isActive = activeSongKey == song.songKey,
+                    isPlaying = isPlaying,
+                    isLight = isLight,
+                    onPlay = { onPlayTrackIndex(idx) },
+                    onEnqueueNext = { onEnqueueNext(song) },
+                    showDivider = idx + 1 < tracks.size,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionPlaylistGridCard(
+    playlist: PlaylistItemModel,
+    isPlayingThis: Boolean,
+    isLight: Boolean,
+    onOpen: () -> Unit,
+    onPlay: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spec = LiquidGlassSpec.of(isLight)
+    val cardShape = IosSquircleShape(14.dp)
+    var cover by remember(playlist.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(playlist.coverUrl) {
+        if (!playlist.coverUrl.isNullOrBlank()) {
+            cover = ArtworkCache.loadBitmapAndPalette(playlist.coverUrl, playlist.playlistKey).first
+        }
+    }
+
+    Column(
+        modifier = modifier.clickable(onClick = onOpen),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(cardShape)
+                .background(spec.surfaceCardBg)
+                .then(
+                    if (!spec.isLight) Modifier.border(0.7.dp, spec.surfaceBorder, cardShape) else Modifier,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (cover != null) {
+                Image(
+                    bitmap = cover!!,
+                    contentDescription = playlist.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = spec.mutedInk,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+            CardPlayOrbButton(
+                isPlayingActive = isPlayingThis,
+                isLight = isLight,
+                size = 34.dp,
+                onClick = onPlay,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp),
+            )
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Text(
+            text = playlist.name,
+            color = spec.foregroundInk,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (playlist.copywriter.isNotBlank() || playlist.trackCount > 0) {
+            Text(
+                text = playlist.copywriter.ifBlank { "${playlist.trackCount} 首曲目" },
+                color = spec.secondaryInk,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

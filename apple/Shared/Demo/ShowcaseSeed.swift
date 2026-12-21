@@ -127,10 +127,198 @@ public enum ShowcaseSeed {
     }
 
     public static func demoComments() -> [CommentItemModel] {
-        [
-            CommentItemModel(id: "c1", nickname: "流光听友", content: "封面的珊瑚紫流光跟随歌词渐亮节奏太治愈了。", likedCount: 128),
-            CommentItemModel(id: "c2", nickname: "AudioCraft", content: "纯原生架构配合逐字卡拉OK同步，帧率非常丝滑。", likedCount: 86),
-            CommentItemModel(id: "c3", nickname: "MiniHost", content: "从桌面到手表全平台一致的纯净体验！", likedCount: 54),
+        let av1 = renderCoverPng(
+            id: "avatar-1",
+            top: CGColor(red: 0.94, green: 0.36, blue: 0.56, alpha: 1),
+            mid: CGColor(red: 0.56, green: 0.28, blue: 0.88, alpha: 1),
+            deep: CGColor(red: 0.14, green: 0.14, blue: 0.28, alpha: 1)
+        )?.absoluteString
+        let av2 = renderCoverPng(
+            id: "avatar-2",
+            top: CGColor(red: 0.16, green: 0.72, blue: 0.84, alpha: 1),
+            mid: CGColor(red: 0.20, green: 0.38, blue: 0.76, alpha: 1),
+            deep: CGColor(red: 0.08, green: 0.14, blue: 0.24, alpha: 1)
+        )?.absoluteString
+        let av3 = renderCoverPng(
+            id: "avatar-3",
+            top: CGColor(red: 0.18, green: 0.78, blue: 0.56, alpha: 1),
+            mid: CGColor(red: 0.10, green: 0.46, blue: 0.54, alpha: 1),
+            deep: CGColor(red: 0.06, green: 0.16, blue: 0.18, alpha: 1)
+        )?.absoluteString
+        return [
+            CommentItemModel(id: "c1", nickname: "流光听友", content: "封面的珊瑚紫流光跟随歌词渐亮节奏太治愈了。", likedCount: 128, avatarUrl: av1, timeLabel: "2026年12月18日"),
+            CommentItemModel(id: "c2", nickname: "AudioCraft", content: "纯原生架构配合逐字卡拉OK同步，帧率非常丝滑。", likedCount: 86, avatarUrl: av2, timeLabel: "2026年12月15日"),
+            CommentItemModel(id: "c3", nickname: "MiniHost", content: "从桌面到手表全平台一致的纯净体验！", likedCount: 54, avatarUrl: av3, timeLabel: "2026年12月10日"),
+        ]
+    }
+
+    public static func demoPlaylists() -> [PlaylistSummaryModel] {
+        let songs = demoSongs()
+        let covers = songs.map { $0.coverUrl }
+        return [
+            PlaylistSummaryModel(
+                id: "demo-daily",
+                sourceId: "netease",
+                sourceName: "网易云音乐",
+                name: "每日歌曲推荐",
+                coverUrl: covers.indices.contains(0) ? covers[0] : nil,
+                copywriter: "根据你的聆听口味生成 · 每日 6:00 更新",
+                trackCount: 30,
+                isPersonalized: true
+            ),
+            PlaylistSummaryModel(
+                id: "demo-pl-glass",
+                sourceId: "netease",
+                sourceName: "网易云音乐",
+                name: "液态玻璃深夜漫游",
+                coverUrl: covers.indices.contains(1) ? covers[1] : nil,
+                copywriter: "纯净氛围合成器与无损空间声景",
+                trackCount: 24,
+                isPersonalized: true
+            ),
+            PlaylistSummaryModel(
+                id: "demo-pl-city",
+                sourceId: "qqmusic",
+                sourceName: "QQ 音乐",
+                name: "午夜霓虹 · 城市律动",
+                coverUrl: covers.indices.contains(2) ? covers[2] : nil,
+                copywriter: "晚风与电子霓虹交织的治愈歌单",
+                trackCount: 38,
+                isPersonalized: false
+            ),
+            PlaylistSummaryModel(
+                id: "demo-pl-jade",
+                sourceId: "bilibili",
+                sourceName: "哔哩哔哩",
+                name: "翡翠林风 · 专注工作流",
+                coverUrl: covers.indices.contains(3) ? covers[3] : nil,
+                copywriter: "低扰动纯音乐与轻器乐精选",
+                trackCount: 28,
+                isPersonalized: false
+            ),
+        ]
+    }
+
+    public static func demoUserPlaylists() -> [PlaylistSummaryModel] {
+        let songs = demoSongs()
+        let covers = songs.map { $0.coverUrl }
+        return [
+            PlaylistSummaryModel(
+                id: "demo-user-fav",
+                sourceId: "netease",
+                sourceName: "网易云音乐",
+                name: "我的深夜常听歌单",
+                coverUrl: covers.indices.contains(0) ? covers[0] : nil,
+                copywriter: "已同步云端收藏",
+                trackCount: 64,
+                isPersonalized: true
+            ),
+            PlaylistSummaryModel(
+                id: "demo-user-hi-res",
+                sourceId: "netease",
+                sourceName: "网易云音乐",
+                name: "无损母带试音精选",
+                coverUrl: covers.indices.contains(4) ? covers[4] : nil,
+                copywriter: "24bit Hi-Res 专享",
+                trackCount: 19,
+                isPersonalized: false
+            ),
+            PlaylistSummaryModel(
+                id: "demo-user-focus",
+                sourceId: "qqmusic",
+                sourceName: "QQ 音乐",
+                name: "白噪音与海岸线",
+                coverUrl: covers.indices.contains(1) ? covers[1] : nil,
+                copywriter: "已同步个人歌单",
+                trackCount: 22,
+                isPersonalized: false
+            ),
+        ]
+    }
+
+    public static func demoAlbums() -> [AlbumSummaryModel] {
+        let songs = demoSongs()
+        return songs.enumerated().map { idx, song in
+            AlbumSummaryModel(
+                id: "demo-alb-\(idx)",
+                sourceId: idx % 2 == 0 ? "netease" : "qqmusic",
+                name: song.albumName.isEmpty ? song.title : song.albumName,
+                artistName: song.artistText,
+                coverUrl: song.coverUrl,
+                publishDate: "2026-12",
+                trackCount: 8 + idx * 2
+            )
+        }
+    }
+
+    public static func demoPlatforms() -> [PlatformAccountSummary] {
+        let avatar = renderCoverPng(
+            id: "demo-user-avatar",
+            top: CGColor(red: 0.36, green: 0.56, blue: 0.96, alpha: 1),
+            mid: CGColor(red: 0.62, green: 0.32, blue: 0.88, alpha: 1),
+            deep: CGColor(red: 0.10, green: 0.12, blue: 0.22, alpha: 1)
+        )?.absoluteString
+        return [
+            PlatformAccountSummary(
+                sourceId: "netease",
+                name: "网易云音乐",
+                shortName: "网易云",
+                supported: true,
+                loggedIn: true,
+                supportsQr: true,
+                supportsSms: true,
+                supportsCookie: true,
+                hasLibrary: true,
+                nickname: "Coda 听友",
+                avatarUrl: avatar,
+                membershipLabel: "无损音质",
+                qrChannels: [QrChannelOption(id: "app", label: "网易云 App 扫码")]
+            ),
+            PlatformAccountSummary(
+                sourceId: "qqmusic",
+                name: "QQ 音乐",
+                shortName: "QQ",
+                supported: true,
+                loggedIn: false,
+                supportsQr: true,
+                supportsSms: false,
+                supportsCookie: true,
+                hasLibrary: true,
+                qrChannels: [QrChannelOption(id: "qq", label: "QQ 扫码"), QrChannelOption(id: "wechat", label: "微信扫码")]
+            ),
+            PlatformAccountSummary(
+                sourceId: "bilibili",
+                name: "哔哩哔哩音乐",
+                shortName: "B站",
+                supported: true,
+                loggedIn: false,
+                supportsQr: true,
+                supportsSms: false,
+                supportsCookie: true,
+                hasLibrary: true
+            ),
+            PlatformAccountSummary(
+                sourceId: "kugou",
+                name: "酷狗音乐",
+                shortName: "酷狗",
+                supported: true,
+                loggedIn: false,
+                supportsQr: true,
+                supportsSms: true,
+                supportsCookie: true,
+                hasLibrary: true
+            ),
+            PlatformAccountSummary(
+                sourceId: "itunes",
+                name: "Apple 音乐发现",
+                shortName: "Apple",
+                supported: false,
+                loggedIn: false,
+                supportsQr: false,
+                supportsSms: false,
+                supportsCookie: false,
+                hasLibrary: false
+            ),
         ]
     }
 

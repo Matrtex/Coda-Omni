@@ -19,12 +19,28 @@ public sealed partial class MainViewModel
     private int _sleepMinutesLeft;
     private double _volume = 0.85;
     private long _sessionStartedAt;
+    private bool _isScrubbing;
+    private bool _isStageBrightBackdrop;
+    private double _stageBackdropLuminance = 0.16;
+    private int _activeLyricIndex = -1;
+    private int? _manualLyricFocusIndex;
     private List<LyricLineItem> _lyrics = new();
+    private string _commentSort = "hot";
+    private bool _isLoadingComments;
+
+    public event Action<int>? ActiveLyricIndexChanged;
 
     public SongItem? CurrentSong
     {
         get => _currentSong;
-        private set => SetField(ref _currentSong, value);
+        private set
+        {
+            if (SetField(ref _currentSong, value))
+            {
+                OnPropertyChanged(nameof(IsCurrentSongLiked));
+                RefreshCardPlayingStates();
+            }
+        }
     }
 
     public bool IsPlaying
@@ -32,7 +48,11 @@ public sealed partial class MainViewModel
         get => _isPlaying;
         private set
         {
-            if (SetField(ref _isPlaying, value)) OnPropertyChanged(nameof(PlayButtonText));
+            if (SetField(ref _isPlaying, value))
+            {
+                OnPropertyChanged(nameof(PlayButtonText));
+                RefreshCardPlayingStates();
+            }
         }
     }
 
@@ -65,7 +85,7 @@ public sealed partial class MainViewModel
     }
 
     public double ProgressSeconds => PositionMs / 1000.0;
-    public double DurationSeconds => Math.Max(1.0, DurationMs / 1000.0);
+    public double DurationSeconds => DurationMs > 0 ? DurationMs / 1000.0 : 0.0;
     public string PositionLabel => FormatHelpers.FormatDuration(PositionMs);
     public string DurationLabel => FormatHelpers.FormatDuration(DurationMs);
 
@@ -87,6 +107,67 @@ public sealed partial class MainViewModel
         private set => SetField(ref _currentLyricTranslation, value);
     }
 
+    public int ActiveLyricIndex
+    {
+        get => _activeLyricIndex;
+        private set
+        {
+            if (SetField(ref _activeLyricIndex, value))
+            {
+                ActiveLyricIndexChanged?.Invoke(value);
+            }
+        }
+    }
+
+    public bool IsStageBrightBackdrop
+    {
+        get => _isStageBrightBackdrop;
+        private set
+        {
+            if (SetField(ref _isStageBrightBackdrop, value))
+            {
+                RefreshLyricDepthFocus();
+            }
+        }
+    }
+
+    public double StageBackdropLuminance
+    {
+        get => _stageBackdropLuminance;
+        private set => SetField(ref _stageBackdropLuminance, Math.Clamp(value, 0.0, 1.0));
+    }
+
+    public System.Windows.Visibility HasSyncedLyricsVisibility =>
+        LyricLines.Count > 0 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+
+    public System.Windows.Visibility EmptyLyricsVisibility =>
+        LyricLines.Count == 0 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+
+    public string CommentSort
+    {
+        get => _commentSort;
+        private set => SetField(ref _commentSort, value);
+    }
+
+    public bool IsLoadingComments
+    {
+        get => _isLoadingComments;
+        private set
+        {
+            if (SetField(ref _isLoadingComments, value))
+            {
+                OnPropertyChanged(nameof(CommentsLoadingVisibility));
+                OnPropertyChanged(nameof(CommentsEmptyVisibility));
+            }
+        }
+    }
+
+    public System.Windows.Visibility CommentsLoadingVisibility =>
+        IsLoadingComments ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+
+    public System.Windows.Visibility CommentsEmptyVisibility =>
+        (!IsLoadingComments && Comments.Count == 0) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+
     public long LyricOffsetMs
     {
         get => _lyricOffsetMs;
@@ -101,6 +182,17 @@ public sealed partial class MainViewModel
     }
 
     public string LyricOffsetLabel => $"歌词偏移：{LyricOffsetMs / 1000.0:+0.0;-0.0;0.0}s";
+
+    public string LoopModeKey => _audio.LoopMode switch
+    {
+        PlaybackLoopMode.RepeatAll => "repeat-all",
+        PlaybackLoopMode.Shuffle => "shuffle",
+        PlaybackLoopMode.RepeatOne => "repeat-one",
+        _ => "sequence"
+    };
+
+    public bool IsShuffleActive => _audio.LoopMode == PlaybackLoopMode.Shuffle;
+    public bool IsRepeatActive => _audio.LoopMode is PlaybackLoopMode.RepeatAll or PlaybackLoopMode.RepeatOne;
 
     public string LoopModeLabel => _audio.LoopMode switch
     {
@@ -126,17 +218,27 @@ public sealed partial class MainViewModel
         get => _volume;
         set
         {
-            if (SetField(ref _volume, Math.Clamp(value, 0, 1))) _audio.Volume = _volume;
+            if (SetField(ref _volume, Math.Clamp(value, 0, 1)))
+            {
+                _audio.Volume = _volume;
+                SavePersistedSettings();
+            }
         }
     }
 
     private void InitializePlaybackBindings()
     {
         _audio.PlayStateChanged += playing => IsPlaying = playing;
+        _audio.PlaybackFailed += msg =>
+        {
+            IsPlaying = false;
+            StatusMessage = $"播放失败：{msg}";
+        };
         _audio.ProgressUpdated += (pos, dur) =>
         {
-            PositionMs = pos;
             if (dur > 0) DurationMs = dur;
+            if (_isScrubbing) return;
+            PositionMs = pos;
             UpdateActiveLyric(pos);
         };
         _audio.TrackEnded += () => _ = PlayNextAsync(false);
@@ -160,17 +262,53 @@ public sealed partial class MainViewModel
 
     public async Task PlaySongsAsync(IList<SongItem> songs, int startIndex)
     {
-        if (songs.Count == 0) return;
+        if (songs.Count == 0)
+        {
+            NotifyEmptyTrackInteraction();
+            return;
+        }
+        PlayQueue.Clear();
+        foreach (var item in songs) PlayQueue.Add(item);
         _audio.SetQueue(songs, startIndex);
+        NotifyQueueStateChanged();
         if (_audio.CurrentSong is not null) await LoadAndPlayAsync(_audio.CurrentSong);
     }
 
-    public void TogglePlayPause() => _audio.TogglePlayPause();
+    public void TogglePlayPause()
+    {
+        if (CurrentSong is null)
+        {
+            if (PlayQueue.Count > 0)
+            {
+                _ = PlaySongsAsync(PlayQueue.ToList(), 0);
+                return;
+            }
+            NotifyEmptyTrackInteraction();
+            return;
+        }
+        _audio.TogglePlayPause();
+    }
+
+    public void BeginScrub() => _isScrubbing = true;
+
+    public void PreviewScrubMs(long ms)
+    {
+        _isScrubbing = true;
+        PositionMs = Math.Clamp(ms, 0, Math.Max(0, DurationMs));
+        UpdateActiveLyric(PositionMs);
+    }
+
+    public void EndScrubMs(long ms)
+    {
+        _isScrubbing = false;
+        SeekToMs(ms);
+    }
 
     public void SeekToMs(long ms)
     {
-        _audio.SeekToMs(ms);
-        PositionMs = Math.Max(0, ms);
+        var clamped = Math.Clamp(ms, 0, Math.Max(0, DurationMs));
+        _audio.SeekToMs(clamped);
+        PositionMs = clamped;
         UpdateActiveLyric(PositionMs);
     }
 
@@ -178,44 +316,69 @@ public sealed partial class MainViewModel
 
     public void CycleLoopMode()
     {
-        _audio.LoopMode = _audio.LoopMode switch
+        SetLoopMode(_audio.LoopMode switch
         {
             PlaybackLoopMode.RepeatAll => PlaybackLoopMode.Shuffle,
             PlaybackLoopMode.Shuffle => PlaybackLoopMode.RepeatOne,
             PlaybackLoopMode.RepeatOne => PlaybackLoopMode.Sequence,
             _ => PlaybackLoopMode.RepeatAll
-        };
-        OnPropertyChanged(nameof(LoopModeLabel));
-        StatusMessage = $"播放模式：{LoopModeLabel}";
+        });
     }
 
-    public void CycleSleepTimer()
+    public void ToggleShuffleMode()
     {
-        var presets = new[] { 0, 15, 30, 60 };
-        var idx = Array.IndexOf(presets, SleepMinutesLeft);
-        var next = presets[(idx + 1) % presets.Length];
-        SleepMinutesLeft = next;
-        _sleepTimer.Stop();
-        if (next > 0)
+        SetLoopMode(_audio.LoopMode == PlaybackLoopMode.Shuffle
+            ? PlaybackLoopMode.RepeatAll
+            : PlaybackLoopMode.Shuffle);
+    }
+
+    public void CycleRepeatMode()
+    {
+        SetLoopMode(_audio.LoopMode switch
         {
-            _sleepTimer.Start();
-            StatusMessage = $"已开启睡眠定时：{next} 分钟后暂停";
-        }
-        else
-        {
-            StatusMessage = "已关闭睡眠定时";
-        }
+            PlaybackLoopMode.RepeatAll => PlaybackLoopMode.RepeatOne,
+            PlaybackLoopMode.RepeatOne => PlaybackLoopMode.Sequence,
+            _ => PlaybackLoopMode.RepeatAll
+        });
+    }
+
+    private void SetLoopMode(PlaybackLoopMode mode)
+    {
+        _audio.LoopMode = mode;
+        OnPropertyChanged(nameof(LoopModeKey));
+        OnPropertyChanged(nameof(LoopModeLabel));
+        OnPropertyChanged(nameof(IsShuffleActive));
+        OnPropertyChanged(nameof(IsRepeatActive));
+        SavePersistedSettings();
+        ShowToast(CurrentSong is null ? $"已切换为{LoopModeLabel}，请先选择音乐播放" : $"播放模式：{LoopModeLabel}");
     }
 
     public async Task PlayNextAsync(bool manual = true)
     {
+        if (PlayQueue.Count == 0 && CurrentSong is null)
+        {
+            if (manual) NotifyEmptyTrackInteraction();
+            return;
+        }
         FlushListeningRecord(true);
         var next = _audio.MoveNext(manual);
-        if (next is not null) await LoadAndPlayAsync(next);
+        if (next is not null)
+        {
+            await LoadAndPlayAsync(next);
+        }
+        else if (manual)
+        {
+            ShowToast("已经是播放列表最后一首歌曲");
+        }
     }
 
     public async Task PlayPreviousAsync()
     {
+        if (PlayQueue.Count == 0 && CurrentSong is null)
+        {
+            NotifyEmptyTrackInteraction();
+            return;
+        }
         FlushListeningRecord(false);
         var prev = _audio.MovePrevious();
         if (prev is not null) await LoadAndPlayAsync(prev);
@@ -223,15 +386,23 @@ public sealed partial class MainViewModel
 
     private async Task LoadAndPlayAsync(SongItem song)
     {
+        var gen = ++_loadGeneration;
         FlushListeningRecord(false);
+        _audio.StopForTrackSwitch();
         CurrentSong = song;
         PositionMs = 0;
         DurationMs = song.DurationMs;
         _lyrics.Clear();
         LyricLines.Clear();
+        ActiveLyricIndex = -1;
+        OnPropertyChanged(nameof(HasSyncedLyricsVisibility));
+        OnPropertyChanged(nameof(EmptyLyricsVisibility));
         Comments.Clear();
+        CommentTotalCount = 0;
+        CurrentLyricLineProgress = 0;
         CurrentLyricLine = "正在加载歌词...";
         CurrentLyricTranslation = string.Empty;
+        _ = UpdateStageLuminanceAsync(song.CoverUrl, gen);
 
         if (!string.IsNullOrWhiteSpace(song.LocalPath) && File.Exists(song.LocalPath))
         {
@@ -242,13 +413,16 @@ public sealed partial class MainViewModel
 
             if (!string.IsNullOrWhiteSpace(song.LocalLrcPath) && File.Exists(song.LocalLrcPath))
             {
-                ApplyParsedLyrics(LyricParser.ParseLrc(await File.ReadAllTextAsync(song.LocalLrcPath)));
+                var lrcText = await File.ReadAllTextAsync(song.LocalLrcPath);
+                if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
+                ApplyParsedLyrics(LyricParser.ParseLrc(lrcText));
                 return;
             }
         }
         else if (BridgeOnline)
         {
-            var resolved = await _bridge.ResolveAudioAsync(song, "lossless");
+            var resolved = await _bridge.ResolveAudioAsync(song, PreferredQuality);
+            if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
             if (resolved is null)
             {
                 StatusMessage = $"未能解析音频流：{song.Title}";
@@ -263,6 +437,7 @@ public sealed partial class MainViewModel
         if (BridgeOnline)
         {
             var (lrc, trans, roman) = await _bridge.ResolveLyricsAsync(song);
+            if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
             if (!string.IsNullOrWhiteSpace(lrc))
             {
                 ApplyParsedLyrics(LyricParser.ParseLrc(lrc, trans, filterMetadata: true, roman));
@@ -271,28 +446,109 @@ public sealed partial class MainViewModel
             {
                 CurrentLyricLine = "暂无同步歌词";
             }
-            foreach (var c in await _bridge.FetchCommentsAsync(song)) Comments.Add(c);
+            await LoadCommentsForCurrentSongAsync(CommentSort);
             return;
         }
         CurrentLyricLine = "暂无同步歌词";
     }
 
+    public async Task SwitchCommentSortAsync(string sort)
+    {
+        var normalized = string.Equals(sort, "latest", StringComparison.OrdinalIgnoreCase) ? "latest" : "hot";
+        if (CommentSort == normalized && Comments.Count > 0) return;
+        CommentSort = normalized;
+        await LoadCommentsForCurrentSongAsync(normalized);
+    }
+
+    public async Task LoadCommentsForCurrentSongAsync(string? sort = null)
+    {
+        var song = CurrentSong;
+        if (song is null || !BridgeOnline)
+        {
+            Comments.Clear();
+            OnPropertyChanged(nameof(CommentsEmptyVisibility));
+            return;
+        }
+        var targetSort = string.IsNullOrWhiteSpace(sort) ? CommentSort : sort;
+        IsLoadingComments = true;
+        try
+        {
+            var (fetched, total) = await _bridge.FetchCommentsWithTotalAsync(song, targetSort);
+            if (!ReferenceEquals(CurrentSong, song)) return;
+            Comments.Clear();
+            foreach (var c in fetched) Comments.Add(c);
+            CommentTotalCount = total;
+        }
+        finally
+        {
+            IsLoadingComments = false;
+            OnPropertyChanged(nameof(CommentsEmptyVisibility));
+        }
+    }
+
+    private async Task UpdateStageLuminanceAsync(string? coverUrl, long gen)
+    {
+        var lum = await ArtworkImageHelper.EstimateStageLuminanceAsync(coverUrl);
+        if (gen != _loadGeneration) return;
+        StageBackdropLuminance = lum;
+        IsStageBrightBackdrop = AdaptiveContrast.IsBright(lum);
+    }
+
     private void ApplyParsedLyrics(List<LyricLineItem> parsed)
     {
         _lyrics = parsed;
+        _manualLyricFocusIndex = null;
+        OnPropertyChanged(nameof(IsManualLyricBrowsing));
         LyricLines.Clear();
         foreach (var line in parsed) LyricLines.Add(line);
+        OnPropertyChanged(nameof(HasSyncedLyricsVisibility));
+        OnPropertyChanged(nameof(EmptyLyricsVisibility));
+        ActiveLyricIndex = parsed.Count > 0 ? 0 : -1;
+        RefreshLyricDepthFocus();
         CurrentLyricLine = parsed.Count > 0 ? parsed[0].Text : "暂无同步歌词";
         CurrentLyricTranslation = parsed.Count > 0 ? parsed[0].Translation ?? string.Empty : string.Empty;
     }
 
     private void UpdateActiveLyric(long posMs)
     {
+        if (_lyrics.Count == 0) return;
         var idx = LyricParser.FindActiveLineIndex(_lyrics, posMs, LyricOffsetMs);
-        if (idx >= 0 && idx < _lyrics.Count)
+        var focusIdx = idx >= 0 ? idx : 0;
+        if (focusIdx != _activeLyricIndex)
         {
-            CurrentLyricLine = _lyrics[idx].Text;
-            CurrentLyricTranslation = _lyrics[idx].Translation ?? string.Empty;
+            ActiveLyricIndex = focusIdx;
+            RefreshLyricDepthFocus();
+        }
+        if (focusIdx >= 0 && focusIdx < _lyrics.Count)
+        {
+            var line = _lyrics[focusIdx];
+            CurrentLyricLine = line.Text;
+            CurrentLyricTranslation = line.Translation ?? string.Empty;
+            var adjustedMs = posMs + LyricOffsetMs;
+            var endMs = line.EndMs > line.StartMs
+                ? line.EndMs
+                : (focusIdx + 1 < _lyrics.Count ? _lyrics[focusIdx + 1].StartMs : Math.Max(line.StartMs + 4200, DurationMs));
+            var span = Math.Max(300L, endMs - line.StartMs);
+            CurrentLyricLineProgress = Math.Clamp((adjustedMs - line.StartMs) / (double)span, 0.0, 1.0);
+        }
+    }
+
+    /// 用户手动滚动歌词时实时切换视野焦点的景深聚焦行，传 null 恢复跟随当前播放行。
+    public void SetManualLyricFocusIndex(int? index)
+    {
+        if (index.HasValue && (index.Value < 0 || index.Value >= _lyrics.Count)) return;
+        if (_manualLyricFocusIndex == index) return;
+        _manualLyricFocusIndex = index;
+        OnPropertyChanged(nameof(IsManualLyricBrowsing));
+        RefreshLyricDepthFocus();
+    }
+
+    private void RefreshLyricDepthFocus()
+    {
+        var focus = _manualLyricFocusIndex ?? (_activeLyricIndex >= 0 ? _activeLyricIndex : 0);
+        for (var i = 0; i < _lyrics.Count; i++)
+        {
+            _lyrics[i].ApplyFocusDistance(i - focus, _isStageBrightBackdrop);
         }
     }
 

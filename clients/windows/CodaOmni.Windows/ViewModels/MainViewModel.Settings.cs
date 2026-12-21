@@ -1,0 +1,313 @@
+// Windows 原生主视图模型设置与热更新分部：管理音质偏好、关于信息、GitHub Release 检测与静默热更新流程。
+
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using CodaOmni.Windows.Models;
+using CodaOmni.Windows.Services;
+
+namespace CodaOmni.Windows.ViewModels;
+
+public sealed partial class MainViewModel
+{
+    private string _preferredQuality = "lossless";
+    private string _closeBehavior = "ask";
+    private string _updateStatusText = "当前版本 v0.1.0 · 点击「检查更新」获取最新发行版与热更新";
+    private string _latestVersionLabel = "v0.1.0";
+    private string _releaseNotesText = "Coda-Omni 是一款跨全平台纯净原生音乐客户端，采用 PolyForm Noncommercial 1.0.0 开源协议，坚持零 WebView、高性能与液态玻璃美学。";
+    private string _releaseUrl = "https://github.com/Matrtex/Coda-Omni/releases";
+    private string _updateAssetName = string.Empty;
+    private string _updateAssetUrl = string.Empty;
+    private bool _hasUpdateAvailable;
+    private bool _isCheckingUpdate;
+    private bool _isDownloadingUpdate;
+    private double _updateDownloadPercent;
+
+    /// 自动化演示/截屏模式临时抑制写入，避免覆盖用户真实偏好。
+    public bool SuppressSettingsSave { get; set; }
+
+    private void LoadPersistedSettings()
+    {
+        var saved = _library.LoadSettings();
+        _isLightTheme = saved.IsLightTheme;
+        _preferredQuality = saved.PreferredQuality;
+        _closeBehavior = saved.CloseBehavior;
+        _volume = saved.Volume;
+        _selectedPlatformId = saved.SelectedPlatformId;
+        _audio.Volume = _volume;
+        _audio.LoopMode = saved.LoopMode switch
+        {
+            "one" => PlaybackLoopMode.RepeatOne,
+            "shuffle" => PlaybackLoopMode.Shuffle,
+            "none" => PlaybackLoopMode.Sequence,
+            _ => PlaybackLoopMode.RepeatAll
+        };
+        OnPropertyChanged(nameof(LoopModeKey));
+        OnPropertyChanged(nameof(LoopModeLabel));
+        OnPropertyChanged(nameof(IsShuffleActive));
+        OnPropertyChanged(nameof(IsRepeatActive));
+    }
+
+    internal void SavePersistedSettings()
+    {
+        if (SuppressSettingsSave) return;
+        var loopStr = _audio.LoopMode switch
+        {
+            PlaybackLoopMode.RepeatOne => "one",
+            PlaybackLoopMode.Shuffle => "shuffle",
+            PlaybackLoopMode.Sequence => "none",
+            _ => "all"
+        };
+        _library.SaveSettings(new WindowsAppSettings
+        {
+            IsLightTheme = _isLightTheme,
+            PreferredQuality = _preferredQuality,
+            CloseBehavior = _closeBehavior,
+            Volume = _volume,
+            LoopMode = loopStr,
+            SelectedPlatformId = _selectedPlatformId
+        });
+    }
+
+    public string AppVersionLabel
+    {
+        get
+        {
+            var ver = Assembly.GetExecutingAssembly().GetName().Version;
+            return ver is not null ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "0.1.0";
+        }
+    }
+
+    public string InstallDirectoryLabel => AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+
+    public string CloseBehavior
+    {
+        get => _closeBehavior;
+        set
+        {
+            var normalized = LocalLibraryService.NormalizeCloseBehavior(value);
+            if (SetField(ref _closeBehavior, normalized))
+            {
+                OnPropertyChanged(nameof(CloseBehaviorLabel));
+                SavePersistedSettings();
+            }
+        }
+    }
+
+    public string CloseBehaviorLabel => _closeBehavior switch
+    {
+        "minimize" => "点击关闭按钮时最小化到系统托盘，音乐在后台持续播放",
+        "exit" => "点击关闭按钮时直接完全退出客户端与后台桥接",
+        _ => "首次或每次点击关闭按钮时弹出液态玻璃选择窗"
+    };
+
+    public string PreferredQuality
+    {
+        get => _preferredQuality;
+        set
+        {
+            if (SetField(ref _preferredQuality, value))
+            {
+                OnPropertyChanged(nameof(PreferredQualityLabel));
+                SavePersistedSettings();
+            }
+        }
+    }
+
+    public string PreferredQualityLabel => _preferredQuality switch
+    {
+        "jymaster" => "超清母带 Master",
+        "hires" => "Hi-Res 24bit",
+        "lossless" => "无损 FLAC（自动降级）",
+        "exhigh" or "high" => "极高 320 kbps",
+        "higher" => "较高 192 kbps",
+        _ => "标准 128 kbps"
+    };
+
+    public string UpdateStatusText
+    {
+        get => _updateStatusText;
+        private set => SetField(ref _updateStatusText, value);
+    }
+
+    public string LatestVersionLabel
+    {
+        get => _latestVersionLabel;
+        private set => SetField(ref _latestVersionLabel, value);
+    }
+
+    public string ReleaseNotesText
+    {
+        get => _releaseNotesText;
+        private set => SetField(ref _releaseNotesText, value);
+    }
+
+    public string ReleaseUrl
+    {
+        get => _releaseUrl;
+        private set => SetField(ref _releaseUrl, value);
+    }
+
+    public bool HasUpdateAvailable
+    {
+        get => _hasUpdateAvailable;
+        private set
+        {
+            if (SetField(ref _hasUpdateAvailable, value))
+            {
+                OnPropertyChanged(nameof(ApplyHotUpdateVisibility));
+            }
+        }
+    }
+
+    public bool IsCheckingUpdate
+    {
+        get => _isCheckingUpdate;
+        private set => SetField(ref _isCheckingUpdate, value);
+    }
+
+    public bool IsDownloadingUpdate
+    {
+        get => _isDownloadingUpdate;
+        private set
+        {
+            if (SetField(ref _isDownloadingUpdate, value))
+            {
+                OnPropertyChanged(nameof(UpdateProgressVisibility));
+            }
+        }
+    }
+
+    public double UpdateDownloadPercent
+    {
+        get => _updateDownloadPercent;
+        private set => SetField(ref _updateDownloadPercent, value);
+    }
+
+    public Visibility ApplyHotUpdateVisibility => HasUpdateAvailable ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility UpdateProgressVisibility => IsDownloadingUpdate ? Visibility.Visible : Visibility.Collapsed;
+
+    public async Task CheckForUpdatesAsync()
+    {
+        if (IsCheckingUpdate) return;
+        IsCheckingUpdate = true;
+        UpdateStatusText = "正在连接官方发行通道检查最新版本…";
+        try
+        {
+            var res = await _bridge.Update.CheckUpdateAsync("windows", AppVersionLabel);
+            LatestVersionLabel = $"v{res.LatestVersion}";
+            ReleaseUrl = res.ReleaseUrl;
+            if (!string.IsNullOrWhiteSpace(res.ReleaseNotes))
+            {
+                ReleaseNotesText = CleanReleaseNotes(res.ReleaseNotes);
+            }
+            _updateAssetName = res.AssetName;
+            _updateAssetUrl = res.AssetUrl;
+            HasUpdateAvailable = res.HasUpdate;
+            UpdateStatusText = res.Message;
+            StatusMessage = res.Message;
+        }
+        finally
+        {
+            IsCheckingUpdate = false;
+        }
+    }
+
+    public async Task HotRefreshRuntimeAsync()
+    {
+        UpdateStatusText = "正在热刷新内置多平台适配规则与网关配置…";
+        var msg = await _bridge.Update.HotRefreshAsync();
+        await RefreshPlatformAccountsAsync();
+        await RefreshRecommendAsync();
+        UpdateStatusText = msg;
+        StatusMessage = msg;
+    }
+
+    public async Task ApplyHotUpdateAsync()
+    {
+        if (IsDownloadingUpdate) return;
+        if (string.IsNullOrWhiteSpace(_updateAssetUrl) || string.IsNullOrWhiteSpace(_updateAssetName))
+        {
+            OpenReleasePage();
+            return;
+        }
+
+        IsDownloadingUpdate = true;
+        UpdateDownloadPercent = 4;
+        UpdateStatusText = $"正在下载热更新安装包 {_updateAssetName}…";
+        try
+        {
+            var started = await _bridge.Update.StartDownloadAsync(
+                _updateAssetUrl,
+                _updateAssetName,
+                LatestVersionLabel.TrimStart('v', 'V')
+            );
+            if (!started)
+            {
+                UpdateStatusText = "启动热更新下载失败，请稍后重试或点击「发行页面」手动下载。";
+                return;
+            }
+
+            for (var i = 0; i < 600; i++)
+            {
+                await Task.Delay(350);
+                var st = await _bridge.Update.GetDownloadStatusAsync();
+                if (st is null) continue;
+                UpdateDownloadPercent = Math.Max(4, st.Percent);
+                UpdateStatusText = st.State == "downloading"
+                    ? $"正在下载 {_updateAssetName}（{st.Percent:F0}%）…"
+                    : st.Message;
+
+                if (st.State == "error") return;
+                if (st.State == "ready" && !string.IsNullOrWhiteSpace(st.FilePath) && File.Exists(st.FilePath))
+                {
+                    UpdateDownloadPercent = 100;
+                    UpdateStatusText = "更新包校验通过，正在静默热更新并重启 Coda-Omni…";
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = st.FilePath,
+                        Arguments = $"/SILENT /RESTART /DIR=\"{InstallDirectoryLabel}\"",
+                        UseShellExecute = true
+                    };
+                    Process.Start(psi);
+                    await Task.Delay(450);
+                    Application.Current.Shutdown(0);
+                    return;
+                }
+            }
+        }
+        finally
+        {
+            IsDownloadingUpdate = false;
+        }
+    }
+
+    public void OpenReleasePage()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(ReleaseUrl) { UseShellExecute = true });
+        }
+        catch
+        {
+            // 忽略浏览器启动异常
+        }
+    }
+
+    private static string CleanReleaseNotes(string raw)
+    {
+        var lines = raw.Replace("\r\n", "\n")
+            .Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => !string.IsNullOrEmpty(l))
+            .Select(l =>
+            {
+                var s = l.TrimStart('#', ' ');
+                if (s.StartsWith("- ", StringComparison.Ordinal)) s = "• " + s[2..];
+                return s.Replace("**", "").Replace("`", "");
+            })
+            .Take(8);
+        return string.Join("\n", lines);
+    }
+}

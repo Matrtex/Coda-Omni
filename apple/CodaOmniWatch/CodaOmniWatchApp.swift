@@ -127,8 +127,8 @@ private struct WatchPlayerRootView: View {
         ZStack {
             LinearGradient(
                 colors: [
-                    Color(red: 0.11, green: 0.115, blue: 0.14),
-                    Color.black,
+                    Color(red: 0.043, green: 0.043, blue: 0.051),
+                    Color(red: 0.028, green: 0.028, blue: 0.034),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -165,7 +165,7 @@ private struct WatchPlayerRootView: View {
                                 Circle()
                                     .fill(
                                         LinearGradient(
-                                            colors: [Color.white.opacity(0.26), Color.white.opacity(0.08)],
+                                            colors: [Color.white.opacity(0.16), Color.white.opacity(0.06)],
                                             startPoint: .top,
                                             endPoint: .bottom
                                         )
@@ -175,11 +175,11 @@ private struct WatchPlayerRootView: View {
                                 Circle()
                                     .strokeBorder(
                                         LinearGradient(
-                                            colors: [Color.white.opacity(0.78), Color.white.opacity(0.1), Color.white.opacity(0.45)],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
+                                            colors: [Color.white.opacity(0.22), Color.white.opacity(0.07), Color.white.opacity(0.10)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
                                         ),
-                                        lineWidth: 1.1
+                                        lineWidth: 0.75
                                     )
                             )
                     }

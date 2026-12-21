@@ -1,19 +1,13 @@
-/* 全站统一克制通透液态玻璃光学表面：悬浮胶囊交由真物理 WebGL2 折射，侧栏与卡片使用薄边清透玻璃。 */
+/* 全站深浅双套单一液态玻璃光学表面：深色纯净黑曜石烟熏玻璃（零蓝偏/零刺眼白框），浅色 iOS 26 晶透玻璃（彻底零黑边）。 */
 
-/* 建筑级薄边清透玻璃面板：深浅模式保持一致的通透折射层次与顶部液面高光 */
+/* 统一液态玻璃面板（设置卡片、平台卡片与独立浮层） */
 .ios-crystal-panel {
   position: relative;
-  background: linear-gradient(
-      152deg,
-      rgba(255, 255, 255, 0.115) 0%,
-      rgba(255, 255, 255, 0.032) 42%,
-      rgba(24, 30, 44, 0.32) 100%
-    ),
-    rgba(24, 28, 39, 0.52);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  background: var(--liquid-glass-panel-face);
+  backdrop-filter: blur(var(--liquid-glass-blur)) saturate(var(--liquid-glass-saturate));
+  -webkit-backdrop-filter: blur(var(--liquid-glass-blur)) saturate(var(--liquid-glass-saturate));
+  border: 1px solid var(--liquid-glass-edge);
+  box-shadow: var(--liquid-glass-shadow);
 }
 
 .ios-crystal-panel::before {
@@ -21,14 +15,14 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1px;
+  padding: 0.75px;
   pointer-events: none;
   z-index: 3;
   background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.32) 0%,
-    rgba(255, 255, 255, 0.08) 46%,
-    rgba(255, 255, 255, 0.18) 100%
+    180deg,
+    rgba(255, 255, 255, 0.09) 0%,
+    rgba(255, 255, 255, 0.03) 50%,
+    rgba(255, 255, 255, 0.05) 100%
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
@@ -36,20 +30,9 @@
   mask-composite: exclude;
 }
 
-.ios-crystal-panel::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 2;
-  opacity: var(--glass-glow, 0);
-  transition: opacity 200ms ease-out;
-  background: radial-gradient(
-    220px circle at var(--glass-mx, 50%) var(--glass-my, 50%),
-    rgba(255, 255, 255, 0.08),
-    transparent 70%
-  );
+.ios-crystal-panel::after,
+.ios-liquid-glass::after {
+  display: none;
 }
 
 .ios-crystal-panel > * {
@@ -57,48 +40,25 @@
   z-index: 2;
 }
 
+/* 浅色模式彻底零黑边：依靠纯净瓷白表面与极柔空气阴影自然悬浮分层 */
 [data-theme="light"] .ios-crystal-panel {
-  background: linear-gradient(
-      148deg,
-      rgba(255, 255, 255, 0.88) 0%,
-      rgba(255, 255, 255, 0.72) 55%,
-      rgba(248, 250, 254, 0.82) 100%
-    );
-  border: 1px solid rgba(18, 22, 34, 0.07);
-  box-shadow: 0 6px 22px rgba(15, 23, 42, 0.048), 0 1px 2px rgba(15, 23, 42, 0.035),
-    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  background: var(--liquid-glass-panel-face);
+  border: none;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.065), 0 1px 3px rgba(0, 0, 0, 0.035),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
 }
 
 [data-theme="light"] .ios-crystal-panel::before {
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.95) 0%,
-    rgba(255, 255, 255, 0.25) 48%,
-    rgba(255, 255, 255, 0.65) 100%
-  );
+  display: none;
 }
 
-[data-theme="light"] .ios-crystal-panel::after {
-  background: radial-gradient(
-    220px circle at var(--glass-mx, 50%) var(--glass-my, 50%),
-    rgba(255, 255, 255, 0.42),
-    transparent 70%
-  );
-}
-
-/* 悬浮水感液态玻璃胶囊：WebGL2 就绪时交由真物理折射渲染，无 WebGL2 时使用清透薄边降级态 */
+/* 悬浮烟熏全透液态磨砂玻璃胶囊（底部播放胶囊、手机底栏、沉浸浮层统一共用单一光学配方） */
 .ios-liquid-glass {
   position: relative;
-  background: linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.14) 0%,
-      rgba(255, 255, 255, 0.03) 45%,
-      rgba(20, 25, 36, 0.28) 100%
-    ),
-    rgba(24, 29, 41, 0.42);
-  backdrop-filter: blur(20px) saturate(190%);
-  -webkit-backdrop-filter: blur(20px) saturate(190%);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  background: var(--liquid-glass-face);
+  backdrop-filter: blur(var(--liquid-glass-blur)) saturate(var(--liquid-glass-saturate));
+  -webkit-backdrop-filter: blur(var(--liquid-glass-blur)) saturate(var(--liquid-glass-saturate));
+  box-shadow: var(--liquid-glass-shadow);
 }
 
 .ios-liquid-glass::before {
@@ -106,14 +66,14 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1px;
+  padding: 0.75px;
   pointer-events: none;
   z-index: 3;
   background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.36) 0%,
-    rgba(255, 255, 255, 0.06) 46%,
-    rgba(255, 255, 255, 0.18) 100%
+    180deg,
+    rgba(255, 255, 255, 0.085) 0%,
+    rgba(255, 255, 255, 0.038) 55%,
+    rgba(255, 255, 255, 0.03) 100%
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
@@ -125,41 +85,23 @@
   display: none;
 }
 
-/* 悬停水波聚光灯：静止态透明，光标划过时微光随动 */
-.ios-liquid-glass::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 2;
-  opacity: var(--glass-glow, 0);
-  transition: opacity 180ms ease-out;
-  background: radial-gradient(
-    150px circle at var(--glass-mx, 50%) var(--glass-my, 50%),
-    rgba(255, 255, 255, 0.12),
-    transparent 70%
-  );
-}
-
+/* 浅色模式 iOS 26 晶透无黑边悬浮液态玻璃胶囊 */
 [data-theme="light"] .ios-liquid-glass:not(.ios-liquid-overlay) {
-  background: rgba(255, 255, 255, 0.68);
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.26);
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  border: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.085), 0 1px 4px rgba(0, 0, 0, 0.04);
 }
 
 [data-theme="light"] .ios-liquid-glass:not(.ios-liquid-overlay)::before {
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.9) 0%,
-    rgba(255, 255, 255, 0.22) 48%,
-    rgba(255, 255, 255, 0.56) 100%
-  );
+  display: none;
 }
 
 .ios-liquid-orb {
   position: relative;
-  backdrop-filter: blur(12px) saturate(190%);
-  -webkit-backdrop-filter: blur(12px) saturate(190%);
+  backdrop-filter: blur(12px) saturate(175%);
+  -webkit-backdrop-filter: blur(12px) saturate(175%);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
   transition: transform 220ms ease-out, box-shadow 180ms ease-out;
   transition-timing-function: linear(0, 0.5 22%, 1.05 56%, 0.99 80%, 1);
@@ -171,14 +113,18 @@
 
 .ios-liquid-orb:focus-visible,
 .btn:focus-visible,
-.btn-icon:focus-visible {
-  outline: 2px solid var(--accent);
+.btn-icon:focus-visible,
+.card-play-btn:focus-visible,
+.np-quality-badge:focus-visible,
+.np-quality-option:focus-visible,
+.np-comments-sort-btn:focus-visible {
+  outline: 2px solid CanvasText;
   outline-offset: 3px;
 }
 
 .ios-liquid-track {
-  backdrop-filter: blur(12px) saturate(185%);
-  -webkit-backdrop-filter: blur(12px) saturate(185%);
+  backdrop-filter: blur(12px) saturate(165%);
+  -webkit-backdrop-filter: blur(12px) saturate(165%);
 }
 
 .search-glass-shell {
@@ -199,4 +145,87 @@
   background: transparent;
   font-size: 14px;
   color: var(--text-primary);
+}
+
+/* 居中 3 秒液态玻璃状态提示（共享单一光学参数，浅色零黑边） */
+.toast-container {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 160;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(440px, calc(100vw - 32px));
+  padding: 11px 18px 11px 12px;
+  border-radius: 999px;
+  background: var(--liquid-glass-face);
+  backdrop-filter: blur(var(--liquid-glass-blur)) saturate(var(--liquid-glass-saturate));
+  -webkit-backdrop-filter: blur(var(--liquid-glass-blur)) saturate(var(--liquid-glass-saturate));
+  border: 0.75px solid var(--liquid-glass-edge);
+  color: var(--liquid-glass-ink);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--liquid-glass-shadow);
+}
+
+.toast-icon-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--liquid-glass-ink);
+}
+
+.toast-message {
+  line-height: 1.38;
+}
+
+[data-theme="light"] .toast-item {
+  background: rgba(255, 255, 255, 0.86);
+  border: none;
+  color: var(--liquid-glass-ink);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.11), 0 2px 6px rgba(0, 0, 0, 0.045),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+[data-theme="light"] .toast-icon-badge {
+  background: rgba(20, 21, 24, 0.075);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .toast-item {
+    animation: toastIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 径向水光主题切换 View Transition 降级支持：关闭默认淡入淡出交由圆波裁切接管 */
+html:not([data-sweep])::view-transition-old(root),
+html:not([data-sweep])::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }

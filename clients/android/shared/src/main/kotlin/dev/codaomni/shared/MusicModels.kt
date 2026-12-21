@@ -3,6 +3,7 @@
 package dev.codaomni.shared
 
 import java.util.Calendar
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.round
 
@@ -18,6 +19,38 @@ data class SongModel(
 ) {
     val songKey: String get() = "$sourceId:$id"
 }
+
+data class PlaylistItemModel(
+    val id: String,
+    val sourceId: String = "netease",
+    val sourceName: String = "",
+    val name: String,
+    val coverUrl: String? = null,
+    val copywriter: String = "",
+    val trackCount: Int = 0,
+    val isPersonalized: Boolean = false,
+    val isCloud: Boolean = true,
+) {
+    val playlistKey: String get() = "$sourceId:$id"
+}
+
+data class AlbumItemModel(
+    val id: String,
+    val sourceId: String = "netease",
+    val name: String,
+    val artistName: String = "未知歌手",
+    val coverUrl: String? = null,
+    val publishDate: String = "",
+    val trackCount: Int = 0,
+) {
+    val albumKey: String get() = "$sourceId:$id"
+}
+
+data class RecommendBundleModel(
+    val tracks: List<SongModel> = emptyList(),
+    val playlists: List<PlaylistItemModel> = emptyList(),
+    val albums: List<AlbumItemModel> = emptyList(),
+)
 
 data class LyricWordModel(
     val text: String,
@@ -46,6 +79,14 @@ data class CommentItemModel(
     val nickname: String,
     val content: String,
     val likedCount: Int = 0,
+    val avatarUrl: String? = null,
+    val timeLabel: String = "",
+)
+
+data class QualityTierOption(
+    val id: String,
+    val label: String,
+    val tag: String,
 )
 
 data class PluginSummaryModel(
@@ -104,6 +145,15 @@ enum class LoopMode {
 }
 
 object MusicFormatters {
+    val qualityTiers: List<QualityTierOption> = listOf(
+        QualityTierOption("jymaster", "超清母带", "Master"),
+        QualityTierOption("hires", "Hi-Res 臻音", "24bit"),
+        QualityTierOption("lossless", "无损音质", "FLAC"),
+        QualityTierOption("exhigh", "极高音质", "320k"),
+        QualityTierOption("higher", "较高音质", "192k"),
+        QualityTierOption("standard", "标准音质", "128k"),
+    )
+
     private val qualityNames = mapOf(
         "standard" to "标准",
         "higher" to "较高",
@@ -115,6 +165,15 @@ object MusicFormatters {
         "jymaster" to "母带",
     )
 
+    fun normalizeQuality(quality: String?): String {
+        val raw = quality?.trim()?.lowercase(Locale.US).orEmpty()
+        return when (raw) {
+            "" -> "lossless"
+            "high" -> "exhigh"
+            else -> raw
+        }
+    }
+
     fun formatDuration(ms: Long): String {
         if (ms <= 0L) return "0:00"
         val totalSec = ms / 1000L
@@ -122,24 +181,41 @@ object MusicFormatters {
         val minutes = (totalSec % 3600L) / 60L
         val seconds = totalSec % 60L
         return if (hours > 0L) {
-            "%d:%02d:%02d".format(hours, minutes, seconds)
+            "%d:%02d:%02d".format(Locale.US, hours, minutes, seconds)
         } else {
-            "%d:%02d".format(minutes, seconds)
+            "%d:%02d".format(Locale.US, minutes, seconds)
         }
     }
 
     fun formatQualityLabel(quality: String, bitrate: Double? = null): String {
-        val baseName = qualityNames[quality.lowercase()] ?: quality
+        val baseName = qualityNames[normalizeQuality(quality)] ?: quality
         if (bitrate != null && bitrate > 0.0) {
             val kbps = if (bitrate > 10000.0) bitrate / 1000.0 else bitrate
             val rounded = round(kbps * 10.0) / 10.0
             val text = if (abs(rounded - rounded.toLong()) < 0.01) {
                 rounded.toLong().toString()
             } else {
-                "%.1f".format(rounded)
+                String.format(Locale.US, "%.1f", rounded)
             }
             return "$baseName · $text kbps"
         }
         return baseName
+    }
+
+    /** 紧凑评论数格式化：<=0 返回空串，>999 显示 999+，>=1万 显示 x.x万，>=10万 显示 10万+。 */
+    fun formatCommentCountCompact(total: Long): String {
+        if (total <= 0L) return ""
+        if (total >= 100_000L) return "10万+"
+        if (total >= 10_000L) {
+            val wan = round((total / 10_000.0) * 10.0) / 10.0
+            val numText = if (abs(wan - wan.toLong()) < 0.01) {
+                wan.toLong().toString()
+            } else {
+                String.format(Locale.US, "%.1f", wan)
+            }
+            return "${numText}万"
+        }
+        if (total > 999L) return "999+"
+        return total.toString()
     }
 }

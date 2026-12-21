@@ -6,10 +6,11 @@ import type {
   InstalledPluginRecord,
   ListeningRecord,
   LocalPlaylist,
+  Playlist,
   Song,
   UserPreferences,
 } from '@coda-omni/core';
-import type { ActiveSourceSummary, BridgeHealth } from '../services/bridge';
+import type { ActiveSourceSummary, BridgeHealth, PlatformAuthSummaryItem } from '../services/bridge';
 import {
   NavigationProvider,
   useNavigation,
@@ -33,7 +34,10 @@ export interface AppContextValue extends NavigationContextValue, Omit<PlaybackCo
   activeSources: ActiveSourceSummary[];
   lxSources: CustomLxSourceRecord[];
   pluginRepos: string[];
+  authPlatforms: PlatformAuthSummaryItem[];
+  cloudPlaylists: Playlist[];
   refreshBridgeState: () => Promise<void>;
+  refreshAuthSummary: () => Promise<void>;
 
   likedSongs: Song[];
   isSongLiked: (song: Song) => boolean;
@@ -108,6 +112,7 @@ const AppStateComposer: React.FC<{ children: React.ReactNode }> = ({ children })
   return (
     <PlaybackProvider
       preferences={lib.preferences}
+      updatePreferences={lib.updatePreferences}
       localAudioUrlsRef={lib.localAudioUrlsRef}
       localLrcMapRef={lib.localLrcMapRef}
       appendListeningRecord={lib.appendListeningRecord}

@@ -127,6 +127,44 @@ export class DualDeckAudioEngine {
     }
   }
 
+  async switchSourceSeamless(src: string, resumeMs: number, shouldPlay: boolean, targetVolume: number): Promise<void> {
+    this.cancelActiveFade();
+    this.crossfadePending = false;
+    const deck = this.activeDeck;
+    const other = this.decks[this.activeIdx === 0 ? 1 : 0];
+    other.pause();
+    deck.src = src;
+    deck.volume = targetVolume;
+
+    await new Promise<void>((resolve) => {
+      if (deck.readyState >= 1) {
+        resolve();
+        return;
+      }
+      const onDone = () => {
+        deck.removeEventListener('loadedmetadata', onDone);
+        deck.removeEventListener('error', onDone);
+        resolve();
+      };
+      deck.addEventListener('loadedmetadata', onDone, { once: true });
+      deck.addEventListener('error', onDone, { once: true });
+    });
+
+    if (resumeMs > 500) {
+      try {
+        deck.currentTime = resumeMs / 1000;
+      } catch {
+        // 忽略尚未就绪时的跳转异常
+      }
+    }
+
+    if (shouldPlay) {
+      await deck.play();
+    } else {
+      deck.pause();
+    }
+  }
+
   async resume(): Promise<void> {
     if (!this.activeDeck.src) return;
     await this.activeDeck.play();

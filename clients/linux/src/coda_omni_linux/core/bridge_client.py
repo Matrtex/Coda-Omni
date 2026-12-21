@@ -158,7 +158,7 @@ class BridgeClient:
         except Exception:
             return None, None, None
 
-    def fetch_comments(self, song: Song) -> list[CommentItem]:
+    def fetch_comments_with_total(self, song: Song, sort: str = 'hot') -> tuple[list[CommentItem], int]:
         try:
             res = self._request_json(
                 'POST',
@@ -171,7 +171,8 @@ class BridgeClient:
                         'artists': song.artist_text,
                         'durationMs': song.duration_ms,
                     },
-                    'limit': 20,
+                    'sort': sort,
+                    'limit': 25,
                     'offset': 0,
                 },
             )
@@ -184,11 +185,19 @@ class BridgeClient:
                         nickname=str(user.get('nickname', '听友')),
                         content=str(row.get('content', '')),
                         liked_count=int(row.get('likedCount') or 0),
+                        time_label=str(row.get('timeStr') or ''),
+                        avatar_url=user.get('avatarUrl') or None,
                     )
                 )
-            return items
+            raw_total = res.get('total')
+            total = int(raw_total) if isinstance(raw_total, (int, float)) and raw_total > 0 else len(items)
+            return items, total
         except Exception:
-            return []
+            return [], 0
+
+    def fetch_comments(self, song: Song, sort: str = 'hot') -> list[CommentItem]:
+        items, _ = self.fetch_comments_with_total(song, sort=sort)
+        return items
 
     def push_sync_snapshot(self, liked_songs: list[Song]) -> bool:
         snapshot = {
@@ -319,3 +328,22 @@ class BridgeClient:
             return True
         except Exception:
             return False
+
+    def check_update(self, platform: str = 'linux', current_version: str = '0.1.0') -> dict[str, Any]:
+        try:
+            q = urllib.parse.urlencode({'platform': platform, 'currentVersion': current_version})
+            return self._request_json('GET', f'/api/update/check?{q}')
+        except Exception:
+            return {
+                'ok': False,
+                'hasUpdate': False,
+                'latestVersion': current_version,
+                'message': '暂时无法连接本地更新网关，请稍后重试。',
+            }
+
+    def hot_refresh(self) -> str:
+        try:
+            res = self._request_json('POST', '/api/update/hot-refresh', {})
+            return str(res.get('message') or '已完成配置与音源规则热刷新')
+        except Exception:
+            return '热刷新失败：本地桥接引擎未就绪。'

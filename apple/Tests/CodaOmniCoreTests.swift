@@ -30,6 +30,20 @@ final class CodaOmniCoreTests: XCTestCase {
         XCTAssertEqual(MusicFormatters.formatDuration(ms: 3_661_000), "1:01:01")
         XCTAssertEqual(MusicFormatters.formatQualityLabel(quality: "lossless", bitrate: 999_000), "无损 · 999 kbps")
         XCTAssertEqual(MusicFormatters.formatQualityLabel(quality: "hires"), "Hi-Res")
+
+        // 验证紧凑评论数格式化与 6 档统一音质定义
+        XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 0), "")
+        XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 42), "42")
+        XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 999), "999")
+        XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 1000), "999+")
+        XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 10_000), "1万")
+        XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 22_400), "2.2万")
+        XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 100_000), "10万+")
+
+        XCTAssertEqual(AudioQualityTier.allTiers.count, 6)
+        XCTAssertEqual(AudioQualityTier.allTiers.first?.id, "jymaster")
+        XCTAssertEqual(AudioQualityTier.allTiers.last?.id, "standard")
+        XCTAssertTrue(AudioQualityTier.allTiers.contains { $0.id == "lossless" && $0.badge == "FLAC" })
     }
 
     func testLrcYrcAndTtmlWordTimedParsing() {
@@ -151,9 +165,55 @@ final class CodaOmniCoreTests: XCTestCase {
             case "/api/health":
                 jsonObj = ["ok": true]
             case "/api/recommend":
-                jsonObj = ["tracks": [["id": "rec-1", "sourceId": "m", "title": "推荐歌", "artists": [["name": "歌手"]]]]]
+                jsonObj = [
+                    "tracks": [["id": "rec-1", "sourceId": "m", "title": "推荐歌", "artists": [["name": "歌手"]]]],
+                    "playlists": [[
+                        "id": "pl-1",
+                        "sourceId": "netease",
+                        "sourceName": "网易云音乐",
+                        "name": "每日歌曲推荐",
+                        "coverUrl": "http://img.example.com/pl.jpg",
+                        "copywriter": "每日专属",
+                        "trackCount": 30,
+                        "isPersonalized": true,
+                    ]],
+                    "albums": [[
+                        "id": "alb-1",
+                        "sourceId": "netease",
+                        "name": "新碟测试",
+                        "artistName": "歌手甲",
+                        "coverUrl": "http://img.example.com/alb.jpg",
+                        "publishDate": "2026-12",
+                        "trackCount": 10,
+                    ]],
+                ]
+            case "/api/sources/netease/library":
+                jsonObj = [
+                    "playlists": [[
+                        "id": "upl-1",
+                        "sourceId": "netease",
+                        "sourceName": "网易云音乐",
+                        "name": "我的歌单",
+                        "trackCount": 18,
+                    ]],
+                ]
+            case "/api/detail":
+                jsonObj = [
+                    "detail": [
+                        "tracks": [["id": "d-1", "sourceId": "netease", "title": "歌单曲目一", "artists": "歌手丙"]],
+                    ],
+                ]
             case "/api/comments":
-                jsonObj = ["items": [["id": "c1", "content": "真好听", "likedCount": 9, "user": ["nickname": "路人"]]]]
+                jsonObj = [
+                    "total": 22400,
+                    "items": [[
+                        "id": "c1",
+                        "content": "真好听",
+                        "likedCount": 9,
+                        "timeStr": "2026年12月18日",
+                        "user": ["nickname": "路人", "avatarUrl": "http://img.example.com/av.jpg"],
+                    ]],
+                ]
             default:
                 jsonObj = [:]
             }
@@ -164,10 +224,26 @@ final class CodaOmniCoreTests: XCTestCase {
 
         let healthy = await client.checkHealth()
         XCTAssertTrue(healthy)
-        let rec = await client.fetchRecommend()
-        XCTAssertEqual(rec.first?.title, "推荐歌")
-        let comments = await client.fetchComments(song: rec[0])
+        let bundle = await client.fetchRecommendBundle()
+        XCTAssertEqual(bundle.tracks.first?.title, "推荐歌")
+        XCTAssertEqual(bundle.playlists.first?.name, "每日歌曲推荐")
+        XCTAssertEqual(bundle.playlists.first?.isPersonalized, true)
+        XCTAssertEqual(bundle.playlists.first?.coverUrl, "https://img.example.com/pl.jpg")
+        XCTAssertEqual(bundle.albums.first?.name, "新碟测试")
+        XCTAssertEqual(bundle.albums.first?.artistName, "歌手甲")
+
+        let userPls = await client.fetchSourcePlaylists(sourceId: "netease")
+        XCTAssertEqual(userPls.first?.name, "我的歌单")
+        XCTAssertEqual(userPls.first?.trackCount, 18)
+
+        let detailTracks = await client.fetchPlaylistDetail(sourceId: "netease", playlistId: "pl-1", name: "每日歌曲推荐")
+        XCTAssertEqual(detailTracks.first?.title, "歌单曲目一")
+
+        let (comments, total) = await client.fetchCommentsWithTotal(song: bundle.tracks[0], sort: "hot")
+        XCTAssertEqual(total, 22400)
         XCTAssertEqual(comments.first?.nickname, "路人")
         XCTAssertEqual(comments.first?.likedCount, 9)
+        XCTAssertEqual(comments.first?.avatarUrl, "https://img.example.com/av.jpg")
+        XCTAssertEqual(comments.first?.timeLabel, "2026年12月18日")
     }
 }

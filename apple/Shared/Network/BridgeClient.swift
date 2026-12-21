@@ -79,6 +79,17 @@ public final class BridgeClient {
         return rows.compactMap { Self.parseSongRow($0, fallbackSource: "bridge") }
     }
 
+    /// 按平台拉取实时公开热门搜索词（服务端随机打乱）。
+    public func fetchHotSearchKeywords(sourceId: String = "aggregate") async -> [String] {
+        let sid = sourceId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = sid.isEmpty ? "aggregate" : sid
+        guard let json = await getJson(path: "/api/search/hot?sourceId=\(encodeQuery(query))"),
+              let arr = json["keywords"] as? [String] else {
+            return []
+        }
+        return arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
     public func aggregateSearchSongs(keyword: String) async -> [SongModel] {
         let kw = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !kw.isEmpty else { return [] }
@@ -156,21 +167,72 @@ public final class BridgeClient {
         return (lrc, trans, roman)
     }
 
-    public func fetchComments(song: SongModel) async -> [CommentItemModel] {
+    public func fetchComments(song: SongModel, sort: String = "hot") async -> [CommentItemModel] {
+        await fetchCommentsWithTotal(song: song, sort: sort).items
+    }
+
+    /// 拉取歌曲评论列表与真实总评论数，支持按热门（"hot"）或最新（"latest"）排序。
+    public func fetchCommentsWithTotal(song: SongModel, sort: String = "hot") async -> (items: [CommentItemModel], total: Int) {
+        let normalizedSort = sort.lowercased() == "latest" ? "latest" : "hot"
         let body: [String: Any] = [
-            "song": ["id": song.id, "sourceId": song.sourceId, "title": song.title, "artists": song.artistText],
-            "limit": 20,
+            "song": [
+                "id": song.id,
+                "sourceId": song.sourceId,
+                "title": song.title,
+                "artists": song.artistText,
+                "durationMs": song.durationMs,
+            ],
+            "sort": normalizedSort,
+            "limit": 25,
             "offset": 0,
         ]
-        guard let json = await sendJson(method: "POST", path: "/api/comments", payload: body) else { return [] }
+        guard let json = await sendJson(method: "POST", path: "/api/comments", payload: body) else {
+            return ([], 0)
+        }
+        let rawTotal: Int
+        if let intTotal = json["total"] as? Int {
+            rawTotal = intTotal
+        } else if let dblTotal = json["total"] as? Double {
+            rawTotal = Int(dblTotal)
+        } else {
+            rawTotal = 0
+        }
         let items = (json["items"] as? [[String: Any]]) ?? []
-        return items.compactMap { row in
-            guard let id = row["id"] as? String, let content = row["content"] as? String else { return nil }
+        let parsed: [CommentItemModel] = items.compactMap { row in
+            guard let id = (row["id"] as? String) ?? (row["id"] as? Int).map(String.init),
+                  let content = row["content"] as? String else { return nil }
             let user = row["user"] as? [String: Any]
             let nick = (user?["nickname"] as? String) ?? "听友"
-            let likes = (row["likedCount"] as? Int) ?? 0
-            return CommentItemModel(id: id, nickname: nick, content: content, likedCount: likes)
+            let rawAvatar = (user?["avatarUrl"] as? String) ?? (user?["avatar"] as? String)
+            let likes = (row["likedCount"] as? Int) ?? (row["likedCount"] as? Double).map(Int.init) ?? 0
+            var timeLabel = (row["timeStr"] as? String) ?? ""
+            if timeLabel.isEmpty, let timeMs = (row["time"] as? Int) ?? (row["time"] as? Double).map(Int.init), timeMs > 0 {
+                let date = Date(timeIntervalSince1970: TimeInterval(timeMs) / 1000.0)
+                let comps = Calendar.current.dateComponents([.year, .month, .day], from: date)
+                if let y = comps.year, let m = comps.month, let d = comps.day {
+                    timeLabel = "\(y)年\(m)月\(d)日"
+                }
+            }
+            return CommentItemModel(
+                id: id,
+                nickname: nick,
+                content: content,
+                likedCount: likes,
+                avatarUrl: Self.normalizeHttpsImageUrl(rawAvatar),
+                timeLabel: timeLabel
+            )
         }
+        return (parsed, max(rawTotal, parsed.count))
+    }
+
+    static func normalizeHttpsImageUrl(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        if trimmed.lowercased().hasPrefix("http://") {
+            return "https://" + trimmed.dropFirst(7)
+        }
+        return trimmed
     }
 
     public func pushSyncSnapshot(likedSongs: [SongModel]) async -> Bool {
@@ -264,8 +326,8 @@ public final class BridgeClient {
         let albumObj = row["album"] as? [String: Any]
         let album = (row["album"] as? String) ?? (albumObj?["name"] as? String) ?? (row["albumName"] as? String) ?? ""
         let sourceId = (row["sourceId"] as? String) ?? (row["pluginId"] as? String) ?? fallbackSource
-        let durationMs = (row["durationMs"] as? Int) ?? 0
-        let cover = (row["coverUrl"] as? String) ?? (row["cover"] as? String)
+        let durationMs = (row["durationMs"] as? Int) ?? (row["durationMs"] as? Double).map(Int.init) ?? 0
+        let cover = Self.normalizeHttpsImageUrl((row["coverUrl"] as? String) ?? (row["cover"] as? String))
         let audioUrl = (row["url"] as? String) ?? (row["audioUrl"] as? String)
         let quality = row["quality"] as? String
         return SongModel(

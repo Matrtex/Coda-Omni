@@ -1,51 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
   <defs>
-    <clipPath id="squircle">
+    <clipPath id="coda-squircle">
       <path d="M128 8C204 8 248 24 248 128C248 232 204 248 128 248C52 248 8 232 8 128C8 24 52 8 128 8Z" />
     </clipPath>
-    <linearGradient id="ceramic-bg" x1="128" y1="8" x2="128" y2="248" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FAFAFC" />
-      <stop offset="100%" stop-color="#EBECEF" />
+    <linearGradient id="coda-bg" x1="28" y1="8" x2="228" y2="248" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1B1B1F" />
+      <stop offset="56%" stop-color="#0E0E11" />
+      <stop offset="100%" stop-color="#070709" />
     </linearGradient>
-    <linearGradient id="ink-mark" x1="128" y1="54" x2="128" y2="202" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#18191F" />
-      <stop offset="100%" stop-color="#363842" />
+    <radialGradient id="coda-sheen" cx="50%" cy="0%" r="74%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.11" />
+      <stop offset="58%" stop-color="#FFFFFF" stop-opacity="0.024" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="coda-note-left" x1="60" y1="106" x2="108" y2="194" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#EAECEF" />
     </linearGradient>
-    <linearGradient id="rim-stroke" x1="128" y1="8" x2="128" y2="248" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9" />
-      <stop offset="100%" stop-color="#18191F" stop-opacity="0.12" />
+    <linearGradient id="coda-note-right" x1="94" y1="50" x2="188" y2="176" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#AEB3BE" />
+      <stop offset="100%" stop-color="#7C818C" />
+    </linearGradient>
+    <linearGradient id="coda-rim" x1="20" y1="8" x2="236" y2="248" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18" />
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.09" />
     </linearGradient>
   </defs>
-  <g clip-path="url(#squircle)">
-    <rect x="8" y="8" width="240" height="240" fill="url(#ceramic-bg)" />
-    <!-- 轻盈呼应外声弧 -->
-    <path
-      d="M172 47 A93 93 0 1 0 172 209"
-      stroke="#18191F"
-      stroke-opacity="0.09"
-      stroke-width="3.2"
-      stroke-linecap="round"
-    />
-    <!-- 灵动开放 C 弧 -->
-    <path
-      d="M178.5 74.5 A72 72 0 1 0 173.5 182"
-      stroke="url(#ink-mark)"
-      stroke-width="15"
-      stroke-linecap="round"
-    />
-    <!-- 微倾四阶跃动音波 -->
-    <g transform="rotate(-11 128 128)">
-      <rect x="93" y="114" width="9.5" height="37" rx="4.75" fill="url(#ink-mark)" />
-      <rect x="112" y="86" width="10" height="70" rx="5" fill="url(#ink-mark)" />
-      <rect x="131" y="106" width="10" height="52" rx="5" fill="url(#ink-mark)" />
-      <rect x="150" y="108" width="9" height="32" rx="4.5" fill="url(#ink-mark)" />
+
+  <g clip-path="url(#coda-squircle)">
+    <rect x="8" y="8" width="240" height="240" fill="url(#coda-bg)" />
+    <ellipse cx="128" cy="18" rx="116" ry="70" fill="url(#coda-sheen)" />
+    <!-- 02 · 破界飞跃双音（双阶铂银纯矢量：等宽 15.8px 符杆 + 11.5px 破界呼吸缝） -->
+    <g transform="translate(6 6)">
+      <path d="M 188.5 64.5 C 188.5 55.2 180.1 48.2 171.0 50.1 L 106.2 63.2 C 98.3 64.8 92.8 71.7 92.8 79.7 C 92.8 87.8 100.1 93.7 108.1 92.1 L 166.5 80.2 C 169.8 79.5 172.7 82.0 172.7 85.3 L 172.7 134.8 C 167.8 131.6 161.3 130.3 154.5 131.6 C 139.9 134.4 129.6 146.6 131.8 159.2 C 134.0 171.8 147.7 180.0 162.5 177.3 C 177.6 174.5 188.5 162.2 188.5 149.2 Z" fill="url(#coda-note-right)" />
+      <path d="M 92.3 114.2 C 92.3 109.8 95.8 106.3 100.2 106.3 C 104.6 106.3 108.1 109.8 108.1 114.2 L 108.1 165.4 C 108.1 178.4 97.3 190.7 82.2 193.5 C 67.4 196.2 53.7 188.0 51.5 175.4 C 49.3 162.8 59.6 150.6 74.2 147.8 C 80.9 146.5 87.4 147.8 92.3 151.0 Z" fill="url(#coda-note-left)" />
     </g>
-    <!-- 右侧开放口跃动绯红点睛音点 -->
-    <circle cx="186" cy="116" r="10.5" fill="#FA2D48" />
   </g>
-  <path
-    d="M128 9.25C203.2 9.25 246.75 25 246.75 128C246.75 231 203.2 246.75 128 246.75C52.8 246.75 9.25 231 9.25 128C9.25 25 52.8 9.25 128 9.25Z"
-    stroke="url(#rim-stroke)"
-    stroke-width="2"
-  />
+
+  <path d="M128 8.6C203.5 8.6 247.4 24.5 247.4 128C247.4 231.5 203.5 247.4 128 247.4C52.5 247.4 8.6 231.5 8.6 128C8.6 24.5 52.5 8.6 128 8.6Z" stroke="url(#coda-rim)" stroke-width="1.2" />
 </svg>

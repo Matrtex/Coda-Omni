@@ -1,0 +1,42 @@
+<UserControl x:Class="CodaOmni.Windows.Views.Shell.LiquidGlassSurface"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:services="clr-namespace:CodaOmni.Windows.Services"
+             xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell"
+             IsHitTestVisible="False">
+    <!-- 全应用唯一可复用液态玻璃渲染核心：实时背景取景 + GPU 浅色折射透镜 / 深色烟熏全透磨砂 + iOS 连续曲率裁剪 + 统一阴影微边 -->
+    <Grid x:Name="GlassRoot" Visibility="Collapsed">
+        <!-- 1. 独立空气感悬浮阴影背板（内缩防黑边，绝不模糊上层 ClearType 文字） -->
+        <shell:IosSquircleBorder x:Name="ShadowPlate" Margin="1.2" CornerRadius="16"
+                                 ClipContent="False" IsHitTestVisible="False" />
+
+        <!-- 2. 液态玻璃主体裁剪容器（实时背景折射透镜 + 主题自适应面层 + 光泽 + 胶片微粒） -->
+        <Grid x:Name="GlassClipHost" IsHitTestVisible="False">
+            <!-- 2a. 实时取景光学透镜层（绑定 BackdropSource 后启用，与底部悬浮播放胶囊 100% 共享同一套 Shader 与高斯半径） -->
+            <Grid x:Name="LiveLensHost" Background="Transparent" Visibility="Collapsed" IsHitTestVisible="False">
+                <Grid ClipToBounds="True" Background="Transparent" IsHitTestVisible="False">
+                    <Rectangle x:Name="FrostedBackdropRect" Margin="-42" IsHitTestVisible="False">
+                        <Rectangle.Fill>
+                            <VisualBrush x:Name="LiquidBackdropBrush"
+                                         ViewboxUnits="Absolute"
+                                         Stretch="Fill" />
+                        </Rectangle.Fill>
+                        <Rectangle.Effect>
+                            <BlurEffect x:Name="FrostedBackdropBlur" Radius="34" RenderingBias="Performance" />
+                        </Rectangle.Effect>
+                    </Rectangle>
+                </Grid>
+            </Grid>
+
+            <!-- 2b. 主题统一玻璃面层与丝滑微光 + 胶片颗粒 -->
+            <Rectangle x:Name="GlassFaceRect" IsHitTestVisible="False" />
+            <Rectangle x:Name="SheenRect" IsHitTestVisible="False" />
+            <Rectangle x:Name="GrainRect" Fill="{x:Static services:FilmGrainHelper.SubtleGrainBrush}"
+                       Opacity="0.022" IsHitTestVisible="False" />
+        </Grid>
+
+        <!-- 3. 统一玻璃微边（深色暗晶收口 / 浅色零黑边完全透明） -->
+        <shell:IosSquircleBorder x:Name="GlassEdge" CornerRadius="16" BorderThickness="0.6"
+                                 ClipContent="False" IsHitTestVisible="False" />
+    </Grid>
+</UserControl>

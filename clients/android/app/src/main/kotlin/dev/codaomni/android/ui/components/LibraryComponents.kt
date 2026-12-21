@@ -1,4 +1,4 @@
-// Android 曲目列表与听歌报告统计卡片共享原生 Compose 组件（极简中性炭黑质感）。
+// Android 共享发现货架、歌单横滑列、曲目行与听歌报告统计卡片组件（全面适配深浅液态玻璃与连续圆角）。
 
 package dev.codaomni.android.ui.components
 
@@ -9,25 +9,24 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,37 +37,192 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.MusicFormatters
+import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.SongModel
 
 private val EDITORIAL_EYEBROWS = listOf("每日精选", "编辑推荐", "私人漫游", "沉浸声景", "器乐精选")
-private val EDITORIAL_PALETTES = listOf(
+private val EDITORIAL_PALETTES_DARK = listOf(
     listOf(Color(0xFF1E2B44), Color(0xFF131927)),
     listOf(Color(0xFF213138), Color(0xFF151C21)),
     listOf(Color(0xFF38232E), Color(0xFF191318)),
     listOf(Color(0xFF1E2D26), Color(0xFF111815)),
     listOf(Color(0xFF2A273D), Color(0xFF161521)),
 )
+private val EDITORIAL_PALETTES_LIGHT = listOf(
+    listOf(Color(0xFFE1E8F5), Color(0xFFCFD9EC)),
+    listOf(Color(0xFFDEECEF), Color(0xFFCADFE4)),
+    listOf(Color(0xFFF2E2EA), Color(0xFFE5CFD9)),
+    listOf(Color(0xFFDFECE4), Color(0xFFCCE0D4)),
+    listOf(Color(0xFFE7E4F4), Color(0xFFD6D1EA)),
+)
 
-/** Apple Music 风格横向 4:5 竖版编辑精选大卡货架。 */
+/** 为横向货架添加右侧柔化渐隐提示（纯触控自然引导，不堆叠左右翻页箭头）。 */
+fun Modifier.trailingEdgeFade(fadeRatio: Float = 0.09f): Modifier = this
+    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+        drawContent()
+        val start = (1f - fadeRatio).coerceIn(0.6f, 0.98f)
+        drawRect(
+            brush = Brush.horizontalGradient(
+                0.0f to Color.Black,
+                start to Color.Black,
+                1.0f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
+/** 横向歌单货架（含右下角液态玻璃播放钮与三柱律动声波，点击卡片打开内联详情）。 */
 @Composable
-fun AppleMusicEditorialRow(songs: List<SongModel>, onPlay: (Int) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        itemsIndexed(songs.take(6)) { idx, song ->
+fun HorizontalPlaylistRow(
+    playlists: List<PlaylistItemModel>,
+    activePlaylistKey: String?,
+    isPlaying: Boolean,
+    isLight: Boolean,
+    onOpenPlaylist: (PlaylistItemModel) -> Unit,
+    onPlayPlaylist: (PlaylistItemModel) -> Unit,
+) {
+    val spec = LiquidGlassSpec.of(isLight)
+    val palettes = if (isLight) EDITORIAL_PALETTES_LIGHT else EDITORIAL_PALETTES_DARK
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .trailingEdgeFade(),
+        contentPadding = PaddingValues(end = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        itemsIndexed(playlists, key = { idx, pl -> "${pl.playlistKey}-$idx" }) { idx, pl ->
+            var thumb by remember(pl.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
+            LaunchedEffect(pl.coverUrl) {
+                if (!pl.coverUrl.isNullOrBlank()) {
+                    thumb = ArtworkCache.loadBitmapAndPalette(pl.coverUrl, pl.playlistKey).first
+                }
+            }
+            val shape = IosSquircleShape(14.dp)
+            Column(
+                modifier = Modifier
+                    .width(148.dp)
+                    .clickable { onOpenPlaylist(pl) },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(148.dp)
+                        .clip(shape)
+                        .background(Brush.linearGradient(palettes[idx % palettes.size]))
+                        .then(
+                            if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, shape) else Modifier,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (thumb != null) {
+                        Image(
+                            bitmap = thumb!!,
+                            contentDescription = pl.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = spec.mutedInk,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                    if (pl.isPersonalized) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .clip(IosSquircleShape(99.dp))
+                                .background(Color.Black.copy(alpha = 0.52f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = "专属推荐",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    CardPlayOrbButton(
+                        isPlayingActive = activePlaylistKey == pl.playlistKey && isPlaying,
+                        isLight = isLight,
+                        onClick = { onPlayPlaylist(pl) },
+                        size = 34.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.height(7.dp))
+                Text(
+                    text = pl.name,
+                    color = spec.foregroundInk,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val subtitle = pl.copywriter.ifBlank {
+                    when {
+                        pl.trackCount > 0 -> "${pl.trackCount} 首歌曲"
+                        pl.sourceName.isNotBlank() -> pl.sourceName
+                        else -> "云端歌单"
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    color = spec.secondaryInk,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** Apple Music 风格横向 4:5 竖版编辑精选大卡货架（带右侧柔化渐隐与液态玻璃播放钮）。 */
+@Composable
+fun AppleMusicEditorialRow(
+    songs: List<SongModel>,
+    activeSongKey: String?,
+    isPlaying: Boolean,
+    isLight: Boolean,
+    onPlay: (Int) -> Unit,
+) {
+    val spec = LiquidGlassSpec.of(isLight)
+    val palettes = if (isLight) EDITORIAL_PALETTES_LIGHT else EDITORIAL_PALETTES_DARK
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .trailingEdgeFade(),
+        contentPadding = PaddingValues(end = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        itemsIndexed(songs.take(16)) { idx, song ->
             var thumb by remember(song.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
             LaunchedEffect(song.coverUrl) {
                 if (!song.coverUrl.isNullOrBlank()) {
                     thumb = ArtworkCache.loadBitmapAndPalette(song.coverUrl, song.songKey).first
                 }
             }
+            val shape = IosSquircleShape(16.dp)
             Column(
                 modifier = Modifier
                     .width(172.dp)
@@ -76,7 +230,7 @@ fun AppleMusicEditorialRow(songs: List<SongModel>, onPlay: (Int) -> Unit) {
             ) {
                 Text(
                     text = EDITORIAL_EYEBROWS[idx % EDITORIAL_EYEBROWS.size],
-                    color = Color.White.copy(alpha = 0.56f),
+                    color = spec.secondaryInk,
                     fontSize = 11.5.sp,
                     maxLines = 1,
                 )
@@ -85,9 +239,11 @@ fun AppleMusicEditorialRow(songs: List<SongModel>, onPlay: (Int) -> Unit) {
                     modifier = Modifier
                         .width(172.dp)
                         .height(216.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Brush.linearGradient(EDITORIAL_PALETTES[idx % EDITORIAL_PALETTES.size]))
-                        .border(0.8.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp)),
+                        .clip(shape)
+                        .background(Brush.linearGradient(palettes[idx % palettes.size]))
+                        .then(
+                            if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, shape) else Modifier,
+                        ),
                 ) {
                     if (thumb != null) {
                         Image(
@@ -100,11 +256,11 @@ fun AppleMusicEditorialRow(songs: List<SongModel>, onPlay: (Int) -> Unit) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(106.dp)
+                            .height(108.dp)
                             .align(Alignment.BottomCenter)
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.84f)),
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f)),
                                 ),
                             ),
                     )
@@ -127,26 +283,18 @@ fun AppleMusicEditorialRow(songs: List<SongModel>, onPlay: (Int) -> Unit) {
                             )
                             Text(
                                 text = song.artistText,
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = Color.White.copy(alpha = 0.76f),
                                 fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.22f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp).offset(x = 1.dp),
-                            )
-                        }
+                        CardPlayOrbButton(
+                            isPlayingActive = activeSongKey == song.songKey && isPlaying,
+                            isLight = isLight,
+                            onClick = { onPlay(idx) },
+                            size = 32.dp,
+                        )
                     }
                 }
             }
@@ -154,65 +302,260 @@ fun AppleMusicEditorialRow(songs: List<SongModel>, onPlay: (Int) -> Unit) {
     }
 }
 
+/** Apple Music / Coda 风格横向 1:1 方形唱片发现货架（带右侧柔化渐隐与液态玻璃播放钮）。 */
 @Composable
-fun ReportStatCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .iosLiquidGlass(cornerRadius = 18.dp, tintAlpha = 0.18f, elevation = 6.dp)
-            .padding(vertical = 14.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+fun AppleMusicSquareDiscoveryRow(
+    songs: List<SongModel>,
+    activeSongKey: String?,
+    isPlaying: Boolean,
+    isLight: Boolean,
+    onPlay: (Int) -> Unit,
+) {
+    val spec = LiquidGlassSpec.of(isLight)
+    val palettes = if (isLight) EDITORIAL_PALETTES_LIGHT else EDITORIAL_PALETTES_DARK
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .trailingEdgeFade(),
+        contentPadding = PaddingValues(end = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(value, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(label, color = Color.White.copy(alpha = 0.62f), fontSize = 11.5.sp)
-    }
-}
-
-@Composable
-fun TrackLazyList(songs: List<SongModel>, activeSongKey: String?, onPlay: (Int) -> Unit) {
-    LazyColumn {
-        itemsIndexed(songs) { idx, song ->
+        itemsIndexed(songs.take(16)) { idx, song ->
             var thumb by remember(song.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-            val isActive = activeSongKey == song.songKey
             LaunchedEffect(song.coverUrl) {
                 if (!song.coverUrl.isNullOrBlank()) {
                     thumb = ArtworkCache.loadBitmapAndPalette(song.coverUrl, song.songKey).first
                 }
             }
-            Column {
-                Row(
+            val shape = IosSquircleShape(14.dp)
+            Column(
+                modifier = Modifier
+                    .width(138.dp)
+                    .clickable { onPlay(idx) },
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onPlay(idx) }
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .size(138.dp)
+                        .clip(shape)
+                        .background(Brush.linearGradient(palettes[idx % palettes.size]))
+                        .then(
+                            if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, shape) else Modifier,
+                        ),
+                    contentAlignment = Alignment.Center,
                 ) {
+                    if (thumb != null) {
+                        Image(
+                            bitmap = thumb!!,
+                            contentDescription = song.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = spec.mutedInk,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                    CardPlayOrbButton(
+                        isPlayingActive = activeSongKey == song.songKey && isPlaying,
+                        isLight = isLight,
+                        onClick = { onPlay(idx) },
+                        size = 32.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = song.title,
+                    color = spec.foregroundInk,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = song.artistText,
+                    color = spec.secondaryInk,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ReportStatCard(
+    label: String,
+    value: String,
+    isLight: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val spec = LiquidGlassSpec.of(isLight)
+    Column(
+        modifier = modifier
+            .iosLiquidGlass(
+                cornerRadius = 18.dp,
+                tintAlpha = if (isLight) 0.80f else 0.34f,
+                elevation = if (isLight) 8.dp else 6.dp,
+                isLight = isLight,
+            )
+            .padding(vertical = 14.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = value,
+            color = spec.foregroundInk,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = label,
+            color = spec.secondaryInk,
+            fontSize = 11.5.sp,
+        )
+    }
+}
+
+/** 统一曲目行组件：支持深浅主题、在播声波指示与“下一首播放”快捷操作。 */
+@Composable
+fun TrackItemRow(
+    song: SongModel,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    isLight: Boolean,
+    onPlay: () -> Unit,
+    onEnqueueNext: (() -> Unit)? = null,
+    showDivider: Boolean = false,
+) {
+    val spec = LiquidGlassSpec.of(isLight)
+    var thumb by remember(song.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(song.coverUrl) {
+        if (!song.coverUrl.isNullOrBlank()) {
+            thumb = ArtworkCache.loadBitmapAndPalette(song.coverUrl, song.songKey).first
+        }
+    }
+    val thumbShape = IosSquircleShape(10.dp)
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .clip(IosSquircleShape(13.dp))
+                .background(if (isActive) spec.activePillBg else Color.Transparent)
+                .clickable(onClick = onPlay)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(thumbShape)
+                    .background(spec.inputBg)
+                    .then(
+                        if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, thumbShape) else Modifier,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (thumb != null) {
+                    Image(
+                        bitmap = thumb!!,
+                        contentDescription = song.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = spec.mutedInk,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                if (isActive && isPlaying) {
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color(0xFF1E1F25))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(9.dp)),
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.44f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (thumb != null) {
-                            Image(bitmap = thumb!!, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        } else {
-                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White.copy(alpha = 0.34f), modifier = Modifier.size(20.dp))
-                        }
+                        AnimatedEqualizerWave(color = Color.White, size = 15.dp)
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(song.title, color = if (isActive) Color(0xFFFA2D48) else Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(song.artistText, color = Color.White.copy(alpha = 0.58f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text(MusicFormatters.formatDuration(song.durationMs), color = Color.White.copy(alpha = 0.44f), fontSize = 12.sp)
-                }
-                if (idx + 1 < songs.size) {
-                    HorizontalDivider(modifier = Modifier.padding(start = 62.dp), thickness = 0.5.dp, color = Color.White.copy(alpha = 0.07f))
                 }
             }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = song.title,
+                    color = spec.foregroundInk,
+                    fontSize = 14.5.sp,
+                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = song.artistText,
+                    color = spec.secondaryInk,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (song.durationMs > 0L) {
+                Text(
+                    text = MusicFormatters.formatDuration(song.durationMs),
+                    color = spec.mutedInk,
+                    fontSize = 12.sp,
+                )
+            }
+            if (onEnqueueNext != null) {
+                IconButton(onClick = onEnqueueNext, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        contentDescription = "下一首播放",
+                        tint = spec.secondaryInk,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 64.dp),
+                thickness = 0.5.dp,
+                color = spec.dividerColor,
+            )
+        }
+    }
+}
+
+@Composable
+fun TrackLazyList(
+    songs: List<SongModel>,
+    activeSongKey: String?,
+    isPlaying: Boolean = false,
+    isLight: Boolean = false,
+    onPlay: (Int) -> Unit,
+    onEnqueueNext: ((SongModel) -> Unit)? = null,
+) {
+    LazyColumn {
+        itemsIndexed(songs, key = { idx, song -> "${song.songKey}-$idx" }) { idx, song ->
+            TrackItemRow(
+                song = song,
+                isActive = activeSongKey == song.songKey,
+                isPlaying = isPlaying,
+                isLight = isLight,
+                onPlay = { onPlay(idx) },
+                onEnqueueNext = onEnqueueNext?.let { cb -> { cb(song) } },
+                showDivider = idx + 1 < songs.size,
+            )
         }
     }
 }

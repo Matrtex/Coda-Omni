@@ -1,0 +1,55 @@
+<UserControl x:Class="CodaOmni.Windows.Views.Shell.CardPlayButton"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell"
+             Width="34"
+             Height="34"
+             Cursor="Hand"
+             Focusable="False">
+    <!-- 歌单与精选卡片悬浮播控按钮：直接复用全应用唯一 LiquidGlassSurface（100% 同步底部播放胶囊深浅双套液态玻璃与实时封面折射） -->
+    <Grid x:Name="BtnHost" Background="Transparent" RenderTransformOrigin="0.5,0.5"
+          MouseEnter="OnBtnMouseEnter"
+          MouseLeave="OnBtnMouseLeave"
+          MouseLeftButtonDown="OnBtnMouseDown"
+          MouseLeftButtonUp="OnBtnMouseUp">
+        <Grid.RenderTransform>
+            <ScaleTransform x:Name="BtnScale" ScaleX="1" ScaleY="1" />
+        </Grid.RenderTransform>
+
+        <!-- 唯一统一液态玻璃表面（绑定所在卡片封面作为实时折射取景源，深浅参数 1:1 同步底部播放胶囊） -->
+        <shell:LiquidGlassSurface x:Name="ButtonGlass" CornerRadius="17" Variant="Pill" IsGlassActive="True" />
+
+        <!-- 静息播放三角（随深浅液态玻璃参数自动切换高对比墨色/纯白） -->
+        <Path x:Name="PlayTriangle" Data="M 4,2 L 18,10 L 4,18 Z"
+              Width="11.5" Height="11.5" Stretch="Uniform" Margin="2.2,0,0,0"
+              HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+            <Path.RenderTransform>
+                <ScaleTransform x:Name="TriangleScale" ScaleX="1" ScaleY="1" />
+            </Path.RenderTransform>
+        </Path>
+
+        <!-- 正在播放三柱律动均衡声波 -->
+        <StackPanel x:Name="EqWaveHost" Orientation="Horizontal"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Visibility="Collapsed">
+            <Border x:Name="EqBar1Rect" Width="2.6" Height="13" CornerRadius="1.3" Margin="0,0,2.2,0"
+                    RenderTransformOrigin="0.5,1">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqBar1" ScaleY="0.45" />
+                </Border.RenderTransform>
+            </Border>
+            <Border x:Name="EqBar2Rect" Width="2.6" Height="13" CornerRadius="1.3" Margin="0,0,2.2,0"
+                    RenderTransformOrigin="0.5,1">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqBar2" ScaleY="0.88" />
+                </Border.RenderTransform>
+            </Border>
+            <Border x:Name="EqBar3Rect" Width="2.6" Height="13" CornerRadius="1.3"
+                    RenderTransformOrigin="0.5,1">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="EqBar3" ScaleY="0.58" />
+                </Border.RenderTransform>
+            </Border>
+        </StackPanel>
+    </Grid>
+</UserControl>

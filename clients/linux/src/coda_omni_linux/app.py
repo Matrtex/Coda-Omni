@@ -1,24 +1,29 @@
-"""Linux 原生 GTK4 + Libadwaita 主应用外壳：装配侧栏导航、悬浮播控条、五大页面模块与播放状态调度。"""
+"""Linux 原生 GTK4 + Libadwaita 主应用外壳：装配侧栏导航、悬浮播控条、Toast 提示、五大页面模块与播放状态调度。"""
 
 from __future__ import annotations
 
+import json
 import sys
 import time
 from pathlib import Path
 
 from .core.bridge_client import BridgeClient
 from .core.models import (
+    QUALITY_NAMES,
     ListeningRecord,
     LyricLine,
     Song,
     build_listening_report,
     find_active_lyric_index,
+    format_comment_count_compact,
     format_duration,
+    normalize_quality,
     parse_lrc,
     scan_local_audio_files,
 )
 from .media.audio_engine import NativeGStreamerEngine
 from .media.mpris_service import MprisController
+from .ui.icons import ThemeWaveRippleOverlay, create_coda_icon, get_coda_icon_path
 from .ui.lyrics_window import DesktopLyricsWindowController
 from .ui.pages.home_page import build_home_page
 from .ui.pages.lyrics_page import build_lyrics_page
@@ -30,7 +35,11 @@ from .ui.pages.platforms_page import (
 )
 from .ui.pages.report_page import build_report_page
 from .ui.pages.search_page import build_search_page
+from .ui.pages.settings_page import build_settings_page
+from .ui.player_helpers import ToastBannerController, build_player_bar, build_sidebar, refresh_queue_popover
 from .ui.theme import apply_coda_css
+
+EMPTY_TRACK_TOAST = '当前暂无正在播放的音乐，请先在主页或搜索中选择歌曲'
 
 
 def main() -> int:
@@ -56,6 +65,9 @@ def main() -> int:
             self.favorites: list[Song] = []
             self.lyrics: list[LyricLine] = []
             self.lyric_offset_ms = 0
+            self.preferred_quality = 'lossless'
+            self.comment_sort = 'hot'
+            self.comment_total = 0
             self.history: list[ListeningRecord] = []
             self._session_started_ms = 0
             self._active_lists: dict[str, list[Song]] = {}
@@ -66,17 +78,58 @@ def main() -> int:
                 on_previous=self._play_prev,
             )
 
+        def _settings_path(self) -> Path:
+            cfg = Path.home() / '.config' / 'coda-omni'
+            cfg.mkdir(parents=True, exist_ok=True)
+            return cfg / 'settings.json'
+
+        def _load_theme_pref(self) -> bool:
+            try:
+                raw = json.loads(self._settings_path().read_text(encoding='utf-8'))
+                return bool(raw.get('is_light_theme', False))
+            except Exception:
+                return False
+
+        def _save_theme_pref(self, is_light: bool) -> None:
+            try:
+                self._settings_path().write_text(
+                    json.dumps({'is_light_theme': is_light}, ensure_ascii=False, indent=2),
+                    encoding='utf-8',
+                )
+            except Exception:
+                pass
+
         def do_activate(self) -> None:
-            Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+            self.is_light_theme = self._load_theme_pref()
+            init_scheme = (
+                getattr(Adw.ColorScheme, 'FORCE_LIGHT', Adw.ColorScheme.FORCE_DARK)
+                if self.is_light_theme
+                else Adw.ColorScheme.FORCE_DARK
+            )
+            Adw.StyleManager.get_default().set_color_scheme(init_scheme)
             apply_coda_css()
             self.win = Adw.ApplicationWindow(application=self, title='Coda-Omni · Linux 原生版')
+            if self.is_light_theme and hasattr(self.win, 'add_css_class'):
+                self.win.add_css_class('coda-light')
             self.win.set_default_size(1200, 760)
 
             root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            root_box.append(Adw.HeaderBar())
+            header = Adw.HeaderBar()
+            self.settings_btn = Gtk.Button(tooltip_text='设置与关于（检查更新 / 热更新）')
+            self.settings_btn.add_css_class('coda-icon-btn')
+            self.settings_btn.set_child(create_coda_icon(Gtk, 'settings', 17, 'preferences-system-symbolic'))
+            self.settings_btn.connect('clicked', self._on_open_settings)
+            self.theme_toggle_btn = Gtk.Button(tooltip_text='切换到浅色外观')
+            self.theme_toggle_btn.add_css_class('coda-icon-btn')
+            self.theme_toggle_btn.set_child(create_coda_icon(Gtk, 'theme_light', 17, 'weather-clear-symbolic'))
+            self.theme_toggle_btn.connect('clicked', self._on_toggle_theme)
+            if hasattr(header, 'pack_end'):
+                header.pack_end(self.theme_toggle_btn)
+                header.pack_end(self.settings_btn)
+            root_box.append(header)
 
             split = Adw.NavigationSplitView(vexpand=True)
-            split.set_sidebar(Adw.NavigationPage.new(self._build_sidebar(), 'Coda-Omni'))
+            split.set_sidebar(Adw.NavigationPage.new(build_sidebar(Gtk, self), 'Coda-Omni'))
 
             content_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
             content_wrap.set_margin_top(18)
@@ -87,78 +140,75 @@ def main() -> int:
             self.stack = Gtk.Stack(vexpand=True, hexpand=True)
             self.stack.add_named(build_home_page(Gtk, self), 'home')
             self.stack.add_named(build_search_page(Gtk, self), 'search')
-            self.stack.add_named(build_lyrics_page(Gtk, self), 'lyrics')
             self.stack.add_named(build_report_page(Gtk, self), 'report')
             self.stack.add_named(build_platforms_page(Gtk, self), 'plugins')
+            self.stack.add_named(build_settings_page(Gtk, self), 'settings')
             content_wrap.append(self.stack)
-            content_wrap.append(self._build_player_bar())
+            content_wrap.append(build_player_bar(Gtk, self))
 
             split.set_content(Adw.NavigationPage.new(content_wrap, '音乐空间'))
-            root_box.append(split)
-            self.win.set_content(root_box)
+            self.root_stack = Gtk.Stack(vexpand=True, hexpand=True)
+            self.root_stack.add_named(split, 'browse')
+            self.root_stack.add_named(build_lyrics_page(Gtk, self), 'lyrics')
+            self._last_browse_page = 'home'
+            root_box.append(self.root_stack)
+
+            self.theme_wave = ThemeWaveRippleOverlay(Gtk, GLib)
+            self.toast = ToastBannerController(Gtk, GLib)
+            if hasattr(Gtk, 'Overlay'):
+                overlay = Gtk.Overlay(child=root_box)
+                if hasattr(overlay, 'add_overlay'):
+                    overlay.add_overlay(self.theme_wave.widget)
+                    overlay.add_overlay(self.toast.label)
+                self.win.set_content(overlay)
+            else:
+                self.win.set_content(root_box)
             self.win.present()
 
             self.refresh_bridge()
+            refresh_queue_popover(Gtk, self)
             GLib.timeout_add(150, self._tick_playback)
 
-        def _build_sidebar(self) -> Gtk.Widget:
-            sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            sidebar_box.add_css_class('coda-sidebar')
-            sidebar_box.set_margin_top(12)
-            sidebar_box.set_margin_start(12)
-            sidebar_box.set_margin_end(12)
+        def show_toast(self, message: str) -> None:
+            if hasattr(self, 'toast'):
+                self.toast.show(message)
 
-            nav_items = [
-                ('home', '主页', 'go-home-symbolic'),
-                ('search', '搜索', 'system-search-symbolic'),
-                ('lyrics', '正在播放与歌词', 'audio-x-generic-symbolic'),
-                ('report', '资料库与报告', 'emblem-favorite-symbolic'),
-                ('plugins', '插件与跨端同步', 'application-x-addon-symbolic'),
-            ]
-            nav_list = Gtk.ListBox()
-            for page_id, title, icon_name in nav_items:
-                row = Gtk.ListBoxRow()
-                row.page_id = page_id  # type: ignore[attr-defined]
-                item_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-                item_box.set_margin_top(8)
-                item_box.set_margin_bottom(8)
-                item_box.set_margin_start(10)
-                item_box.set_valign(Gtk.Align.CENTER)
-                icon_img = Gtk.Image.new_from_icon_name(icon_name)
-                icon_img.set_pixel_size(16)
-                icon_img.set_valign(Gtk.Align.CENTER)
-                item_box.append(icon_img)
-                item_box.append(Gtk.Label(label=title, xalign=0, valign=Gtk.Align.CENTER))
-                row.set_child(item_box)
-                nav_list.append(row)
-            nav_list.connect('row-activated', self._on_nav_changed)
-            sidebar_box.append(nav_list)
-            return sidebar_box
+        def _on_toggle_theme(self, _btn: object) -> None:
+            self.is_light_theme = not self.is_light_theme
+            self._save_theme_pref(self.is_light_theme)
+            scheme = (
+                getattr(Adw.ColorScheme, 'FORCE_LIGHT', Adw.ColorScheme.FORCE_DARK)
+                if self.is_light_theme
+                else Adw.ColorScheme.FORCE_DARK
+            )
+            Adw.StyleManager.get_default().set_color_scheme(scheme)
+            if self.is_light_theme:
+                self.win.add_css_class('coda-light')
+                self.theme_toggle_btn.set_child(create_coda_icon(Gtk, 'theme_dark', 17, 'weather-clear-night-symbolic'))
+            else:
+                if hasattr(self.win, 'remove_css_class'):
+                    self.win.remove_css_class('coda-light')
+                self.theme_toggle_btn.set_child(create_coda_icon(Gtk, 'theme_light', 17, 'weather-clear-symbolic'))
+            self.theme_wave.trigger(to_light=self.is_light_theme)
 
-        def _build_player_bar(self) -> Gtk.Widget:
-            player_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            player_bar.add_css_class('coda-floating-bar')
-            self.now_playing_label = Gtk.Label(label='未在播放 · Coda-Omni', xalign=0, hexpand=True)
-            self.time_label = Gtk.Label(label='0:00 / 0:00')
-            self.time_label.add_css_class('coda-subtitle')
-            prev_btn = Gtk.Button(icon_name='media-skip-backward-symbolic', tooltip_text='上一首')
-            prev_btn.add_css_class('coda-icon-btn')
-            prev_btn.connect('clicked', lambda _b: self._play_prev())
-            play_btn = Gtk.Button(icon_name='media-playback-start-symbolic', tooltip_text='播放 / 暂停')
-            play_btn.add_css_class('coda-icon-btn')
-            play_btn.connect('clicked', lambda _b: self._toggle_play())
-            next_btn = Gtk.Button(icon_name='media-skip-forward-symbolic', tooltip_text='下一首')
-            next_btn.add_css_class('coda-icon-btn')
-            next_btn.connect('clicked', lambda _b: self._play_next())
-            fav_btn = Gtk.Button(icon_name='emblem-favorite-symbolic', tooltip_text='我喜欢')
-            fav_btn.add_css_class('coda-icon-btn')
-            fav_btn.connect('clicked', lambda _b: self._toggle_favorite())
-            lrc_win_btn = Gtk.Button(icon_name='view-list-symbolic', tooltip_text='切换桌面歌词')
-            lrc_win_btn.add_css_class('coda-icon-btn')
-            lrc_win_btn.connect('clicked', lambda _b: self.desktop_lyrics.toggle())
-            for w in (self.now_playing_label, self.time_label, fav_btn, prev_btn, play_btn, next_btn, lrc_win_btn):
-                player_bar.append(w)
-            return player_bar
+        def _on_open_settings(self, _btn: object) -> None:
+            self.root_stack.set_visible_child_name('browse')
+            self.stack.set_visible_child_name('settings')
+
+        def _on_select_source_lens(self, source_id: str) -> None:
+            self._selected_source_id = source_id
+            for sid, btn in getattr(self, '_rail_buttons', []):
+                if sid == source_id:
+                    btn.add_css_class('coda-rail-active')  # type: ignore[attr-defined]
+                elif hasattr(btn, 'remove_css_class'):
+                    btn.remove_css_class('coda-rail-active')  # type: ignore[attr-defined]
+            pool = self.local_tracks + self.recommend_tracks
+            if source_id != 'aggregate':
+                filtered = [s for s in pool if s.source_id == source_id]
+                pool = filtered or pool
+            self._render_song_list(self.home_list, 'home', pool)
+            self.root_stack.set_visible_child_name('browse')
+            self.stack.set_visible_child_name('home')
 
         def on_install_repo_platforms(self, _btn: object) -> None:
             url = self.repo_entry.get_text().strip()
@@ -259,13 +309,77 @@ def main() -> int:
             self.engine.set_queue(songs, idx)
             self._play_current()
 
+        def play_queue_index(self, index: int) -> None:
+            self._flush_history()
+            if self.engine.jump_to(index):
+                self._play_current()
+                if hasattr(self, 'queue_popover') and hasattr(self.queue_popover, 'popdown'):
+                    self.queue_popover.popdown()
+
+        def open_queue_fallback(self) -> None:
+            tracks, _ = self.engine.queue_snapshot()
+            if not tracks:
+                self.show_toast(EMPTY_TRACK_TOAST)
+                return
+            self.root_stack.set_visible_child_name('lyrics')
+
+        def switch_quality(self, quality: str) -> None:
+            normalized = normalize_quality(quality)
+            self.preferred_quality = normalized
+            label = QUALITY_NAMES.get(normalized, normalized)
+            if hasattr(self, 'quality_btn') and hasattr(self.quality_btn, 'set_label'):
+                self.quality_btn.set_label(f'{label} ▾')
+            for qk, btn in getattr(self, 'quality_option_buttons', {}).items():
+                if qk == normalized:
+                    btn.add_css_class('active')
+                elif hasattr(btn, 'remove_css_class'):
+                    btn.remove_css_class('active')
+
+            song = self.engine.current_song
+            if not song:
+                self.show_toast(f'已切换偏好音质：{label}')
+                return
+            if song.local_path:
+                self.show_toast('本地离线曲目默认以原始无损品质播放')
+                return
+
+            pos_ms = self.engine.get_position_ms()
+            resolved = self.bridge.resolve_audio(song, normalized)
+            if resolved:
+                self.engine.play_uri(resolved[0])
+                if pos_ms > 500:
+                    self.engine.seek_ms(pos_ms)
+                if hasattr(self, 'quality_btn') and hasattr(self.quality_btn, 'set_label'):
+                    self.quality_btn.set_label(f'{resolved[1]} ▾')
+                self.show_toast(f'已切换音质：{resolved[1]}')
+            else:
+                self.show_toast(f'切换「{label}」音质失败，已保持当前流')
+
         def adjust_offset(self, delta_ms: int) -> None:
             self.lyric_offset_ms += delta_ms
             self.offset_label.set_text(f'歌词偏移：{self.lyric_offset_ms / 1000.0:+.1f}s')
 
+        def close_now_playing(self) -> None:
+            self.root_stack.set_visible_child_name('browse')
+            self.stack.set_visible_child_name(getattr(self, '_last_browse_page', 'home'))
+
         def _on_nav_changed(self, _lb: object, row: object) -> None:
             page_id = getattr(row, 'page_id', 'home')
-            self.stack.set_visible_child_name(page_id)
+            if page_id == 'lyrics':
+                self.root_stack.set_visible_child_name('lyrics')
+            else:
+                self._last_browse_page = page_id
+                self.root_stack.set_visible_child_name('browse')
+                self.stack.set_visible_child_name(page_id)
+            for pid, icon_name, nav_row, icon_img in getattr(self, '_nav_entries', []):
+                active = pid == page_id
+                if active:
+                    nav_row.add_css_class('coda-nav-active')  # type: ignore[attr-defined]
+                elif hasattr(nav_row, 'remove_css_class'):
+                    nav_row.remove_css_class('coda-nav-active')  # type: ignore[attr-defined]
+                path = get_coda_icon_path(icon_name, active=active)
+                if path is not None and hasattr(icon_img, 'set_from_file'):
+                    icon_img.set_from_file(str(path))  # type: ignore[attr-defined]
             if page_id == 'report':
                 self._refresh_report_view()
             elif page_id == 'plugins':
@@ -300,15 +414,19 @@ def main() -> int:
                     self.lyrics = parse_lrc(Path(song.local_lrc_path).read_text(encoding='utf-8'))
                 else:
                     self.lyrics = []
-                self._render_comments([])
+                self._render_comments([], 0)
             else:
-                resolved = self.bridge.resolve_audio(song)
+                resolved = self.bridge.resolve_audio(song, self.preferred_quality)
                 if resolved:
                     self.engine.play_uri(resolved[0])
+                    if hasattr(self, 'quality_btn') and hasattr(self.quality_btn, 'set_label'):
+                        self.quality_btn.set_label(f'{resolved[1]} ▾')
                 lrc, trans, roman = self.bridge.resolve_lyrics(song)
                 self.lyrics = parse_lrc(lrc or '', trans, romanization_lrc=roman)
-                self._render_comments(self.bridge.fetch_comments(song))
+                items, total = self.bridge.fetch_comments_with_total(song, sort=self.comment_sort)
+                self._render_comments(items, total)
             self._render_lyrics_list()
+            refresh_queue_popover(Gtk, self)
             self.now_playing_label.set_text(f'{song.title} — {song.artist_text}')
             self.mpris.update_state(song.title, song.artist_text, True)
 
@@ -321,17 +439,36 @@ def main() -> int:
                 row.set_child(Gtk.Label(label=txt, xalign=0, margin_top=4, margin_bottom=4, margin_start=8))
                 self.lyrics_list.append(row)
 
-        def _render_comments(self, items: list[object]) -> None:
+        def switch_comment_sort(self, sort: str) -> None:
+            self.comment_sort = sort
+            for mode, btn in getattr(self, 'comment_sort_buttons', {}).items():
+                if mode == sort:
+                    btn.add_css_class('active')
+                elif hasattr(btn, 'remove_css_class'):
+                    btn.remove_css_class('active')
+            song = self.engine.current_song
+            if not song or song.local_path:
+                return
+            items, total = self.bridge.fetch_comments_with_total(song, sort=sort)
+            self._render_comments(items, total)
+
+        def _render_comments(self, items: list[object], total: int = 0) -> None:
+            self.comment_total = total
+            compact = format_comment_count_compact(total)
+            if hasattr(self, 'comments_count_label'):
+                self.comments_count_label.set_text(compact)
             while child := self.comments_list.get_first_child():
                 self.comments_list.remove(child)
             for c in items:
                 row = Gtk.ListBoxRow()
+                date_part = f' · {c.time_label}' if getattr(c, 'time_label', '') else ''
                 row.set_child(
                     Gtk.Label(
-                        label=f'{c.nickname} (♥{c.liked_count}): {c.content}',  # type: ignore[attr-defined]
+                        label=f'{c.nickname}{date_part}  (👍 {c.liked_count:,})\n{c.content}',  # type: ignore[attr-defined]
                         xalign=0,
-                        margin_top=4,
-                        margin_bottom=4,
+                        wrap=True,
+                        margin_top=6,
+                        margin_bottom=6,
                         margin_start=8,
                     )
                 )
@@ -340,11 +477,14 @@ def main() -> int:
         def _toggle_favorite(self) -> None:
             song = self.engine.current_song
             if not song:
+                self.show_toast(EMPTY_TRACK_TOAST)
                 return
             if any(s.song_key == song.song_key for s in self.favorites):
                 self.favorites = [s for s in self.favorites if s.song_key != song.song_key]
+                self.show_toast(f'已取消喜欢：{song.title}')
             else:
                 self.favorites.insert(0, song)
+                self.show_toast(f'已添加到我喜欢：{song.title}')
             self._refresh_report_view()
 
         def _refresh_report_view(self) -> None:
@@ -365,16 +505,24 @@ def main() -> int:
                 self.history.insert(0, ListeningRecord(song_key=song.song_key, song=song, played_at_ms=now_ms, listened_ms=elapsed))
 
         def _toggle_play(self) -> None:
+            if not self.engine.current_song:
+                self.show_toast(EMPTY_TRACK_TOAST)
+                return
             playing = self.engine.toggle_play_pause()
-            if self.engine.current_song:
-                self.mpris.update_state(self.engine.current_song.title, self.engine.current_song.artist_text, playing)
+            self.mpris.update_state(self.engine.current_song.title, self.engine.current_song.artist_text, playing)
 
         def _play_next(self) -> None:
+            if not self.engine.current_song:
+                self.show_toast(EMPTY_TRACK_TOAST)
+                return
             self._flush_history()
             if self.engine.move_next(manual=True):
                 self._play_current()
 
         def _play_prev(self) -> None:
+            if not self.engine.current_song:
+                self.show_toast(EMPTY_TRACK_TOAST)
+                return
             self._flush_history()
             if self.engine.move_previous():
                 self._play_current()

@@ -1,4 +1,4 @@
-// Android 原生 Jetpack Compose 平台账号登录弹窗：支持多渠道扫码自动轮询、手机验证码与 Cookie 凭据（零 WebView）。
+// Android 原生 Jetpack Compose 平台账号登录弹窗：支持多渠道扫码自动轮询、手机验证码与 Cookie 凭据（深浅统一液态玻璃）。
 
 package dev.codaomni.android.ui.components
 
@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,10 +56,12 @@ import kotlinx.coroutines.launch
 fun PlatformAuthDialog(
     bridge: BridgeApiClient,
     platform: PlatformAccountModel,
+    isLight: Boolean = false,
     onDismiss: () -> Unit,
     onLoggedIn: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val spec = LiquidGlassSpec.of(isLight)
     val defaultMode = remember(platform.sourceId) {
         when {
             platform.supportsQr -> "qr"
@@ -119,23 +121,36 @@ fun PlatformAuthDialog(
         }
     }
 
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = spec.foregroundInk,
+        unfocusedTextColor = spec.foregroundInk,
+        focusedContainerColor = spec.inputBg,
+        unfocusedContainerColor = spec.inputBg,
+        focusedBorderColor = spec.inputFocusBorder,
+        unfocusedBorderColor = spec.inputBorder,
+        cursorColor = spec.foregroundInk,
+        focusedPlaceholderColor = spec.mutedInk,
+        unfocusedPlaceholderColor = spec.mutedInk,
+    )
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF1A1E2A),
-        titleContentColor = Color.White,
-        textContentColor = Color.White,
+        shape = IosSquircleShape(24.dp),
+        containerColor = if (isLight) Color(0xFFFDFDFF) else Color(0xFF141519),
+        titleContentColor = spec.foregroundInk,
+        textContentColor = spec.foregroundInk,
         title = { Text("登录 ${platform.name}", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (platform.supportsQr) {
-                        ModeChip("扫码", mode == "qr") { mode = "qr" }
+                        ModeChip("扫码", mode == "qr", spec) { mode = "qr" }
                     }
                     if (platform.supportsSms) {
-                        ModeChip("短信", mode == "sms") { mode = "sms" }
+                        ModeChip("短信", mode == "sms", spec) { mode = "sms" }
                     }
                     if (platform.supportsCookie || (!platform.supportsQr && !platform.supportsSms)) {
-                        ModeChip("Cookie", mode == "cookie") { mode = "cookie" }
+                        ModeChip("Cookie", mode == "cookie", spec) { mode = "cookie" }
                     }
                 }
 
@@ -144,7 +159,7 @@ fun PlatformAuthDialog(
                         if (platform.qrChannels.size > 1) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 platform.qrChannels.forEach { ch ->
-                                    ModeChip(ch.label, selectedChannel == ch.id) { selectedChannel = ch.id }
+                                    ModeChip(ch.label, selectedChannel == ch.id, spec) { selectedChannel = ch.id }
                                 }
                             }
                         }
@@ -152,7 +167,7 @@ fun PlatformAuthDialog(
                             modifier = Modifier
                                 .size(196.dp)
                                 .align(Alignment.CenterHorizontally)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(IosSquircleShape(18.dp))
                                 .background(Color.White)
                                 .padding(10.dp),
                             contentAlignment = Alignment.Center,
@@ -160,11 +175,13 @@ fun PlatformAuthDialog(
                             if (qrBitmap != null) {
                                 Image(bitmap = qrBitmap!!, contentDescription = "登录二维码", modifier = Modifier.size(176.dp))
                             } else {
-                                CircularProgressIndicator(color = Color(0xFFFA2D48))
+                                CircularProgressIndicator(color = Color(0xFF141518))
                             }
                         }
-                        Text(qrStatus, fontSize = 12.5.sp, color = Color.White.copy(alpha = 0.78f))
-                        TextButton(onClick = { qrReloadToken++ }) { Text("刷新二维码", color = Color(0xFFFA2D48)) }
+                        Text(qrStatus, fontSize = 12.5.sp, color = spec.secondaryInk)
+                        TextButton(onClick = { qrReloadToken++ }) {
+                            Text("刷新二维码", color = spec.foregroundInk, fontWeight = FontWeight.SemiBold)
+                        }
                     }
 
                     "sms" -> {
@@ -172,8 +189,10 @@ fun PlatformAuthDialog(
                             OutlinedTextField(
                                 value = countryCode,
                                 onValueChange = { countryCode = it },
-                                modifier = Modifier.width(64.dp),
+                                modifier = Modifier.width(66.dp),
                                 singleLine = true,
+                                shape = IosSquircleShape(14.dp),
+                                colors = fieldColors,
                             )
                             OutlinedTextField(
                                 value = phone,
@@ -181,6 +200,8 @@ fun PlatformAuthDialog(
                                 placeholder = { Text("手机号") },
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
+                                shape = IosSquircleShape(14.dp),
+                                colors = fieldColors,
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -190,6 +211,8 @@ fun PlatformAuthDialog(
                                 placeholder = { Text("验证码") },
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
+                                shape = IosSquircleShape(14.dp),
+                                colors = fieldColors,
                             )
                             Button(
                                 onClick = {
@@ -198,7 +221,11 @@ fun PlatformAuthDialog(
                                         errorMsg = if (ok) "验证码已发送" else "发送失败"
                                     }
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF282E42)),
+                                shape = IosSquircleShape(99.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = spec.secondaryCtaBg,
+                                    contentColor = spec.secondaryCtaFg,
+                                ),
                             ) { Text("发送", fontSize = 12.sp) }
                         }
                         Button(
@@ -209,8 +236,12 @@ fun PlatformAuthDialog(
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFA2D48)),
-                        ) { Text("验证并登录") }
+                            shape = IosSquircleShape(99.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = spec.primaryCtaBg,
+                                contentColor = spec.primaryCtaFg,
+                            ),
+                        ) { Text("验证并登录", fontWeight = FontWeight.SemiBold) }
                     }
 
                     else -> {
@@ -218,7 +249,11 @@ fun PlatformAuthDialog(
                             value = cookieInput,
                             onValueChange = { cookieInput = it },
                             placeholder = { Text("粘贴完整 Cookie 字符串…") },
-                            modifier = Modifier.fillMaxWidth().height(110.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(110.dp),
+                            shape = IosSquircleShape(14.dp),
+                            colors = fieldColors,
                         )
                         Button(
                             onClick = {
@@ -228,32 +263,43 @@ fun PlatformAuthDialog(
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFA2D48)),
-                        ) { Text("保存凭据并登录") }
+                            shape = IosSquircleShape(99.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = spec.primaryCtaBg,
+                                contentColor = spec.primaryCtaFg,
+                            ),
+                        ) { Text("保存凭据并登录", fontWeight = FontWeight.SemiBold) }
                     }
                 }
 
                 if (errorMsg.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(errorMsg, color = Color(0xFFFF6B81), fontSize = 12.sp)
+                    Text(errorMsg, color = Color(0xFFEF4444), fontSize = 12.sp)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭", color = Color.White.copy(alpha = 0.78f)) }
+            TextButton(onClick = onDismiss) { Text("关闭", color = spec.secondaryInk) }
         },
     )
 }
 
 @Composable
-private fun ModeChip(label: String, active: Boolean, onClick: () -> Unit) {
+private fun ModeChip(
+    label: String,
+    active: Boolean,
+    spec: LiquidGlassSpec,
+    onClick: () -> Unit,
+) {
     Button(
         onClick = onClick,
+        shape = IosSquircleShape(99.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (active) Color(0xFFFA2D48) else Color(0xFF282E42),
+            containerColor = if (active) spec.primaryCtaBg else spec.secondaryCtaBg,
+            contentColor = if (active) spec.primaryCtaFg else spec.secondaryCtaFg,
         ),
     ) {
-        Text(label, fontSize = 11.5.sp)
+        Text(label, fontSize = 11.5.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
     }
 }
 

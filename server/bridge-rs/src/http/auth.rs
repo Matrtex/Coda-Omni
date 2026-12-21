@@ -1,6 +1,6 @@
 // 平台账号登录、会话持久化恢复与资料库同步路由（统一驱动 Coda auth@1 / library@1 与 QPlayer 账号接口）。
 
-use super::{err_resp, ok, BridgeState};
+use super::{builtin_auth, err_resp, ok, BridgeState};
 use crate::domain::auth_store::{render_qr_png_base64, render_qr_svg};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -8,7 +8,7 @@ use axum::response::Response;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 fn extract_string_map(val: &Value) -> HashMap<String, String> {
@@ -145,13 +145,27 @@ async fn build_source_auth_state(st: &BridgeState, source_id: &str) -> Value {
 
 pub(crate) async fn get_auth_summary(State(st): State<Arc<BridgeState>>) -> Response {
     let sources = st.plugin_manager.list_sources();
-    let mut items = Vec::with_capacity(sources.len());
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut items = Vec::with_capacity(sources.len() + 6);
     for src in sources {
+        seen.insert(src.id.clone());
         let auth = build_source_auth_state(&st, &src.id).await;
         items.push(json!({
             "source": src,
             "auth": auth,
         }));
+    }
+    if st.builtin_enabled {
+        for src in st.providers.list_all_sources() {
+            if seen.contains(&src.id) {
+                continue;
+            }
+            let auth = builtin_auth::build_builtin_auth_state(&st, &src.id).await;
+            items.push(json!({
+                "source": src,
+                "auth": auth,
+            }));
+        }
     }
     ok(json!({ "platforms": items }))
 }
@@ -160,6 +174,9 @@ pub(crate) async fn get_source_auth_state(
     State(st): State<Arc<BridgeState>>,
     Path(id): Path<String>,
 ) -> Response {
+    if builtin_auth::is_builtin_source(&st, &id) {
+        return ok(builtin_auth::build_builtin_auth_state(&st, &id).await);
+    }
     if st.plugin_manager.get_source_runtime(&id).is_none() {
         return err_resp(StatusCode::NOT_FOUND, format!("音源未启用或不存在: {id}"));
     }
@@ -177,6 +194,9 @@ pub(crate) async fn create_qr_login(
     body: Option<Json<CreateQrBody>>,
 ) -> Response {
     let channel = body.and_then(|b| b.0.channel);
+    if builtin_auth::is_builtin_source(&st, &id) {
+        return builtin_auth::create_builtin_qr(&st, &id, channel.as_deref()).await;
+    }
     let args: Vec<Value> = match channel.filter(|c| !c.trim().is_empty()) {
         Some(ch) => vec![Value::String(ch)],
         None => Vec::new(),
@@ -247,6 +267,9 @@ pub(crate) async fn poll_qr_login(
     Path(id): Path<String>,
     Json(body): Json<QrKeyBody>,
 ) -> Response {
+    if builtin_auth::is_builtin_source(&st, &id) {
+        return builtin_auth::poll_builtin_qr(&st, &id, &body.key).await;
+    }
     let raw = match st
         .plugin_manager
         .invoke_capability(&id, "auth@1", "checkLogin", &[Value::String(body.key)])
@@ -297,6 +320,10 @@ pub(crate) async fn cancel_qr_login(
     Path(id): Path<String>,
     Json(body): Json<QrKeyBody>,
 ) -> Response {
+    if builtin_auth::is_builtin_source(&st, &id) {
+        st.providers.cancel_qr(&id, &body.key);
+        return ok(json!({ "ok": true }));
+    }
     let _ = st
         .plugin_manager
         .invoke_capability(&id, "auth@1", "cancelQr", &[Value::String(body.key)])
@@ -402,6 +429,10 @@ pub(crate) async fn cookie_login(
     if creds.is_empty() {
         return err_resp(StatusCode::BAD_REQUEST, "请填写有效的 Cookie 或凭据内容");
     }
+    if builtin_auth::is_builtin_source(&st, &id) {
+        let raw_cookie = creds.get("cookie").cloned().unwrap_or_default();
+        return builtin_auth::cookie_builtin_login(&st, &id, raw_cookie).await;
+    }
 
     // 优先兼容 QPlayer credentialLogin，否则走 Coda 标准 restoreSession + validate/getProfile。
     let raw_cookie = creds.get("cookie").cloned().unwrap_or_default();
@@ -455,6 +486,10 @@ pub(crate) async fn logout_auth(
     State(st): State<Arc<BridgeState>>,
     Path(id): Path<String>,
 ) -> Response {
+    if builtin_auth::is_builtin_source(&st, &id) {
+        st.auth_store.remove(&id);
+        return ok(json!({ "ok": true, "loggedIn": false }));
+    }
     if let Some(saved) = st.auth_store.get(&id) {
         let creds_val = serde_json::to_value(&saved.credentials).unwrap_or_else(|_| json!({}));
         let _ = st

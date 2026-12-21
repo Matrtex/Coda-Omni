@@ -7,8 +7,9 @@ struct CoverFlowView: View {
     let tracks: [SongModel]
     let onSelectIndex: (Int) -> Void
 
-    private var primaryInk: Color { colorScheme == .light ? Color(red: 0.08, green: 0.09, blue: 0.12) : .white }
-    private var secondaryInk: Color { colorScheme == .light ? Color(red: 0.36, green: 0.39, blue: 0.45) : .white.opacity(0.62) }
+    private var spec: CodaLiquidGlassSpec { CodaLiquidGlassSpec.resolved(for: colorScheme) }
+    private var primaryInk: Color { spec.primaryInk }
+    private var secondaryInk: Color { spec.secondaryInk }
 
     var body: some View {
         if tracks.isEmpty {

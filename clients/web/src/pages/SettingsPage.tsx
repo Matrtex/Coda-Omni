@@ -1,10 +1,11 @@
 // 设置页：全面采用液态玻璃卡片、真光学 Switch 开关、RangeSlider 滑块与波浪主题切换。
 
-import React, { useRef } from 'react';
-import { CloudDownload, CloudUpload, Download, ShieldCheck, Upload } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { CloudDownload, CloudUpload, Download, RefreshCw, ShieldCheck, Sparkles, Upload } from 'lucide-react';
 import { QUALITY_DISPLAY_NAME, QUALITY_ORDER } from '@coda-omni/core';
 import type { Quality } from '@coda-omni/core';
 import { useApp } from '../state/AppContext';
+import { postJson, requestJson } from '../services/bridgeApi';
 import {
   GlassButton,
   GlassCard,
@@ -30,6 +31,49 @@ export const SettingsPage: React.FC = () => {
   const importRef = useRef<HTMLInputElement>(null);
   const themeSectionRef = useRef<HTMLDivElement>(null);
   const controlTheme = isDarkTheme ? 'dark' : 'light';
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState('当前版本 v0.1.0 · 点击「检查更新」检测最新发行版与热更新');
+  const [latestVersion, setLatestVersion] = useState('v0.1.0');
+  const [updateUrl, setUpdateUrl] = useState('https://github.com/Matrtex/Coda-Omni/releases');
+  const [hasUpdate, setHasUpdate] = useState(false);
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateMsg('正在连接官方发行通道检查最新版本…');
+    try {
+      const data = await requestJson<{
+        latestVersion?: string;
+        hasUpdate?: boolean;
+        assetUrl?: string;
+        releaseUrl?: string;
+        message?: string;
+      }>('/api/update/check?platform=web&currentVersion=0.1.0');
+      setLatestVersion(`v${data.latestVersion || '0.1.0'}`);
+      setHasUpdate(Boolean(data.hasUpdate));
+      setUpdateUrl(String(data.assetUrl || data.releaseUrl || 'https://github.com/Matrtex/Coda-Omni/releases'));
+      setUpdateMsg(String(data.message || '当前已是最新版本 v0.1.0'));
+      notify(String(data.message || '检查更新完成'));
+    } catch {
+      setUpdateMsg('暂时无法连接本地桥接服务，可前往 GitHub Releases 获取各平台最新安装包');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleHotRefresh = async () => {
+    try {
+      const data = await postJson<{ message?: string }>('/api/update/hot-refresh', {});
+      const msg = String(data.message || '已完成音源适配层与配置热刷新（无需重启）');
+      setUpdateMsg(msg);
+      notify(msg);
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        await reg?.update();
+      }
+    } catch {
+      notify('热刷新失败，请确认桥接服务在线');
+    }
+  };
 
   const handleExport = () => {
     const blob = new Blob([exportSnapshotJson()], { type: 'application/json;charset=utf-8' });
@@ -91,7 +135,7 @@ export const SettingsPage: React.FC = () => {
               checked={preferences.preferSpatialAudio}
               onChange={(v) => updatePreferences({ preferSpatialAudio: v })}
               label=""
-              color="#fa2d48"
+              color="#4a8cff"
               theme={controlTheme}
             />
           </div>
@@ -107,7 +151,7 @@ export const SettingsPage: React.FC = () => {
               checked={preferences.autoMixEnabled}
               onChange={(v) => updatePreferences({ autoMixEnabled: v })}
               label=""
-              color="#fa2d48"
+              color="#4a8cff"
               theme={controlTheme}
             />
           </div>
@@ -121,7 +165,7 @@ export const SettingsPage: React.FC = () => {
                 step={1}
                 size="md"
                 label="交叉淡化时长（秒）"
-                color="#fa2d48"
+                color="#4a8cff"
                 theme={controlTheme}
                 onChange={(val) => updatePreferences({ crossfadeSeconds: val })}
               />
@@ -180,7 +224,7 @@ export const SettingsPage: React.FC = () => {
               checked={preferences.lyricsShowTranslation}
               onChange={(v) => updatePreferences({ lyricsShowTranslation: v })}
               label=""
-              color="#fa2d48"
+              color="#4a8cff"
               theme={controlTheme}
             />
           </div>
@@ -196,7 +240,7 @@ export const SettingsPage: React.FC = () => {
               checked={preferences.lyricsShowRomanization}
               onChange={(v) => updatePreferences({ lyricsShowRomanization: v })}
               label=""
-              color="#fa2d48"
+              color="#4a8cff"
               theme={controlTheme}
             />
           </div>
@@ -212,7 +256,7 @@ export const SettingsPage: React.FC = () => {
               checked={preferences.lyricsFilterMetadata}
               onChange={(v) => updatePreferences({ lyricsFilterMetadata: v })}
               label=""
-              color="#fa2d48"
+              color="#4a8cff"
               theme={controlTheme}
             />
           </div>
@@ -225,7 +269,7 @@ export const SettingsPage: React.FC = () => {
               step={5}
               size="md"
               label="歌词字号缩放（%）"
-              color="#fa2d48"
+              color="#4a8cff"
               theme={controlTheme}
               onChange={(val) => updatePreferences({ lyricsFontScale: val / 100 })}
             />
@@ -245,7 +289,7 @@ export const SettingsPage: React.FC = () => {
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <GlassButton
             material="tinted"
-            className="bg-[#fa2d48] text-white"
+            className="bg-[#3f82f8] text-white"
             icon={<CloudUpload size={15} />}
             iconPosition="start"
             disabled={!bridgeOnline}
@@ -291,17 +335,59 @@ export const SettingsPage: React.FC = () => {
         </div>
       </GlassCard>
 
-      {/* 关于与非商业许可 */}
+      {/* 关于与检查更新 / 热更新 */}
       <GlassCard className="p-6 rounded-[24px]">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-          <ShieldCheck size={18} style={{ color: 'var(--accent)' }} />
-          <h2 className="section-title" style={{ fontSize: 17 }}>
-            关于 Coda-Omni 与非商业协议
-          </h2>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <ShieldCheck size={18} style={{ color: 'var(--accent)' }} />
+            <h2 className="section-title" style={{ fontSize: 17 }}>
+              关于 Coda-Omni 与检查更新
+            </h2>
+            <span className="track-tag">{latestVersion}</span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <GlassButton
+              material="tinted"
+              className="bg-[#3f82f8] text-white"
+              icon={<RefreshCw size={14} />}
+              iconPosition="start"
+              disabled={checkingUpdate}
+              onClick={() => void handleCheckUpdate()}
+            >
+              {checkingUpdate ? '检查中…' : '检查更新'}
+            </GlassButton>
+            <GlassButton
+              icon={<Sparkles size={14} />}
+              iconPosition="start"
+              onClick={() => void handleHotRefresh()}
+            >
+              热更新配置
+            </GlassButton>
+            {hasUpdate && (
+              <GlassButton
+                icon={<Download size={14} />}
+                iconPosition="start"
+                onClick={() => window.open(updateUrl, '_blank', 'noopener,noreferrer')}
+              >
+                下载新安装包
+              </GlassButton>
+            )}
+          </div>
+        </div>
+        <div
+          style={{
+            padding: '12px 14px',
+            borderRadius: 12,
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--border-subtle)',
+            fontSize: 13,
+            marginBottom: 12,
+          }}
+        >
+          {updateMsg}
         </div>
         <p style={{ margin: '0 0 8px', fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
-          Coda-Omni 是采用干净室独立重写构建的全平台原生音乐播放器宿主（当前交付：React Web 端，集成 LeiBox /
-          bilalgursen/liquid-glass MIT WebGL2 光学液态玻璃组件）。不内置也不发布任何第三方平台插件。
+          Coda-Omni 是采用干净室独立构建的全平台原生音乐播放器（覆盖 Windows / macOS / iOS / Android / Linux / Web / 小程序），坚持零 WebView、高性能与液态玻璃设计体系。
         </p>
         <p style={{ margin: 0, fontSize: 13, color: 'var(--text-tertiary)' }}>
           许可证：<strong>PolyForm Noncommercial License 1.0.0</strong>（允许个人学习研究与非商业使用，严禁一切商业用途）。

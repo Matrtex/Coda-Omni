@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>CodaOmniSetup</AssemblyName>
+    <RootNamespace>CodaOmni.Setup</RootNamespace>
+    <Version>0.1.0</Version>
+    <Company>Coda-Omni Contributors (Noncommercial)</Company>
+    <Product>Coda-Omni Windows 安装程序</Product>
+    <ApplicationIcon>..\CodaOmni.Windows\Assets\app.ico</ApplicationIcon>
+    <PayloadZipPath Condition="'$(PayloadZipPath)' == ''">$(MSBuildThisFileDirectory)payload\CodaOmniPayload.zip</PayloadZipPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\CodaOmni.Windows\Services\Platform\IosSquircleGeometry.cs" Link="Shared\IosSquircleGeometry.cs" />
+    <Compile Include="..\CodaOmni.Windows\Views\Shell\IosSquircleBorder.cs" Link="Shared\IosSquircleBorder.cs" />
+    <Resource Include="..\CodaOmni.Windows\Assets\app.ico" Link="Assets\app.ico" />
+    <Resource Include="..\CodaOmni.Windows\Assets\logo-dark.png" Link="Assets\logo-dark.png" />
+    <EmbeddedResource Include="$(PayloadZipPath)"
+                      LogicalName="CodaOmni.Payload.zip"
+                      Condition="Exists('$(PayloadZipPath)')" />
+  </ItemGroup>
+</Project>

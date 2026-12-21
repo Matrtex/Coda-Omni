@@ -16,8 +16,8 @@ export struct SearchTabView {
         TextInput({ text: this.searchKeyword, placeholder: '搜索曲目、歌手或专辑' })
           .layoutWeight(1)
           .height(42)
-          .fontColor('#FFFFFF')
-          .backgroundColor('#17181D')
+          .fontColor('#F2F3F6')
+          .backgroundColor('#141418')
           .borderRadius(21)
           .onChange((val: string) => {
             this.searchKeyword = val;
@@ -25,8 +25,8 @@ export struct SearchTabView {
 
         Button('搜索')
           .height(42)
-          .backgroundColor('#FA2D48')
-          .fontColor('#FFFFFF')
+          .backgroundColor('#F2F3F6')
+          .fontColor('#0E0F12')
           .borderRadius(21)
           .onClick(() => {
             this.onSearch();

@@ -1,13 +1,13 @@
 [package]
 name = "coda-bridge"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 description = "Coda-Omni 轻量单文件 Rust 音源桥接内核（兼容 .codaplugin、.qplug 与洛雪 globalThis.lx）"
 license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "signal", "fs", "io-util"] }
 tower-http = { version = "0.6", features = ["cors"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "deflate", "stream", "json"] }
 serde = { version = "1", features = ["derive"] }

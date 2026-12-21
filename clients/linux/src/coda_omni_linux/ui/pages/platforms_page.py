@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..icons import create_platform_logo
 from ..platform_auth_dialog import open_platform_auth_dialog
 
 
@@ -81,6 +82,9 @@ def render_catalog_list(gtk: Any, app: Any, items: list[dict[str, object]]) -> N
             margin_start=10,
             margin_end=10,
         )
+        logo = create_platform_logo(gtk, pid, 24)
+        if logo is not None:
+            hbox.append(logo)
         hbox.append(gtk.Label(label=f'{name} · {"已接入" if installed else "免登录访客即听"}', xalign=0, hexpand=True))
         if not installed:
             btn = gtk.Button(label='一键接入')
@@ -120,6 +124,9 @@ def render_platforms_list(gtk: Any, app: Any, platforms: list[dict[str, object]]
             margin_start=10,
             margin_end=10,
         )
+        logo = create_platform_logo(gtk, src_id, 28)
+        if logo is not None:
+            hbox.append(logo)
         hbox.append(gtk.Label(label=f'{src_name} · {status}', xalign=0, hexpand=True))
         if auth.get('supported') and not logged_in:
             btn = gtk.Button(label='扫码/账号登录')

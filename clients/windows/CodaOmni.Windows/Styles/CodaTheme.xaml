@@ -1,208 +1,207 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:services="clr-namespace:CodaOmni.Windows.Services">
+                    xmlns:services="clr-namespace:CodaOmni.Windows.Services"
+                    xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
 
     <services:SongCoverBrushConverter x:Key="SongCoverBrushConverter" />
+    <BitmapImage x:Key="BrandLogoSource" UriSource="pack://application:,,,/Assets/logo-dark.png" />
+    <BitmapImage x:Key="BrandMarkSource" UriSource="pack://application:,,,/Assets/logo-mark-dark.png" />
 
-    <!-- 深色模式熏晶液态玻璃画布与通透层次（与浅色模式保持一致的光学折射与顶弧高光） -->
-    <SolidColorBrush x:Key="AppBgBrush" Color="#0E1118" />
-    <LinearGradientBrush x:Key="SidebarBgBrush" StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#B8252C3D" Offset="0.0" />
-        <GradientStop Color="#A81B2130" Offset="0.48" />
-        <GradientStop Color="#BA171C28" Offset="1.0" />
+    <!-- Coda-Omni 纯净中性碳黑画布与无色差液态磨砂玻璃体系（告别红黑与发蓝偏色，对标专业级纯黑曜石玻璃质感） -->
+    <SolidColorBrush x:Key="AppBgBrush" Color="#0B0B0D" />
+    <SolidColorBrush x:Key="SidebarBgBrush" Color="#111114" />
+    <SolidColorBrush x:Key="WaterCardBgBrush" Color="#D816161A" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#F2F3F6" />
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#1CFFFFFF" />
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F7FFFFFF" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#9EFFFFFF" />
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#5CFFFFFF" />
+    <SolidColorBrush x:Key="DividerBrush" Color="#14FFFFFF" />
+    <SolidColorBrush x:Key="HoverBgBrush" Color="#12FFFFFF" />
+    <LinearGradientBrush x:Key="NavHoverBrush" StartPoint="0,0.5" EndPoint="1,0.5">
+        <GradientStop Color="#00FFFFFF" Offset="0.0" />
+        <GradientStop Color="#12FFFFFF" Offset="0.18" />
+        <GradientStop Color="#0BFFFFFF" Offset="0.56" />
+        <GradientStop Color="#00FFFFFF" Offset="1.0" />
     </LinearGradientBrush>
-    <LinearGradientBrush x:Key="WaterCardBgBrush" StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#A6262E40" Offset="0.0" />
-        <GradientStop Color="#961C2232" Offset="0.5" />
-        <GradientStop Color="#A8181E2B" Offset="1.0" />
-    </LinearGradientBrush>
-    <SolidColorBrush x:Key="AccentBrush" Color="#FA2D48" />
-    <SolidColorBrush x:Key="AccentSoftBrush" Color="#26FA2D48" />
-    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F5FFFFFF" />
-    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#A6FFFFFF" />
-    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#72FFFFFF" />
-    <SolidColorBrush x:Key="DividerBrush" Color="#1AFFFFFF" />
-    <SolidColorBrush x:Key="HoverBgBrush" Color="#1CFFFFFF" />
-    <SolidColorBrush x:Key="InputBgBrush" Color="#18FFFFFF" />
-    <SolidColorBrush x:Key="TrackBgBrush" Color="#32FFFFFF" />
-    <SolidColorBrush x:Key="TrackFillBrush" Color="#F0FFFFFF" />
-    <SolidColorBrush x:Key="PillIconBrush" Color="#F0FFFFFF" />
+    <SolidColorBrush x:Key="ActiveNavBgBrush" Color="#1CFFFFFF" />
+    <SolidColorBrush x:Key="InputBgBrush" Color="#12FFFFFF" />
+    <SolidColorBrush x:Key="TrackBgBrush" Color="#2CFFFFFF" />
+    <SolidColorBrush x:Key="TrackFillBrush" Color="#F2FFFFFF" />
+    <SolidColorBrush x:Key="PillIconBrush" Color="#F2FFFFFF" />
+    <SolidColorBrush x:Key="BadgeBgBrush" Color="#16FFFFFF" />
+    <SolidColorBrush x:Key="PrimaryCtaBgBrush" Color="#F4F5F8" />
+    <SolidColorBrush x:Key="PrimaryCtaFgBrush" Color="#0E0F12" />
 
-    <!-- 柔和空气景深光（为深色液态玻璃提供真实折射亮度，绝不产生脏色块） -->
+    <!-- 极克制中性铂银空气景深微光（零蓝偏、零红偏，保持纯黑曜石高级静谧感） -->
     <RadialGradientBrush x:Key="AmbientGlow1Brush">
-        <GradientStop Color="#2C3D628E" Offset="0.0" />
-        <GradientStop Color="#000E1118" Offset="1.0" />
+        <GradientStop Color="#0DFFFFFF" Offset="0.0" />
+        <GradientStop Color="#000B0B0D" Offset="1.0" />
     </RadialGradientBrush>
     <RadialGradientBrush x:Key="AmbientGlow2Brush">
-        <GradientStop Color="#245C3E6E" Offset="0.0" />
-        <GradientStop Color="#000E1118" Offset="1.0" />
+        <GradientStop Color="#0AE2E4EA" Offset="0.0" />
+        <GradientStop Color="#000B0B0D" Offset="1.0" />
     </RadialGradientBrush>
     <RadialGradientBrush x:Key="AmbientGlow3Brush">
-        <GradientStop Color="#1C2C5E6B" Offset="0.0" />
-        <GradientStop Color="#000E1118" Offset="1.0" />
+        <GradientStop Color="#08D4D6DC" Offset="0.0" />
+        <GradientStop Color="#000B0B0D" Offset="1.0" />
     </RadialGradientBrush>
 
-    <!-- 建筑级方向性菲涅尔亮边（侧栏、卡片与按钮） -->
+    <!-- 滚动顶部渐隐雾幕：页面上滚时在右上角窗口图标下方柔和消融内容，杜绝标题/封面与系统图标重叠 -->
+    <LinearGradientBrush x:Key="TopScrollFadeBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FF0B0B0D" Offset="0.00" />
+        <GradientStop Color="#F60B0B0D" Offset="0.54" />
+        <GradientStop Color="#AA0B0B0D" Offset="0.78" />
+        <GradientStop Color="#000B0B0D" Offset="1.00" />
+    </LinearGradientBrush>
+
+    <!-- 深色模式极隐微边（融于黑曜石画布，彻底消除刺眼白框） -->
     <LinearGradientBrush x:Key="LiquidGlassEdgeBrush" StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#56FFFFFF" Offset="0.0" />
-        <GradientStop Color="#16FFFFFF" Offset="0.46" />
-        <GradientStop Color="#30FFFFFF" Offset="1.0" />
+        <GradientStop Color="#12FFFFFF" Offset="0.0" />
+        <GradientStop Color="#06FFFFFF" Offset="0.5" />
+        <GradientStop Color="#0BFFFFFF" Offset="1.0" />
     </LinearGradientBrush>
 
-    <!-- 悬浮主播放胶囊专属晶体菲涅尔亮边 -->
-    <LinearGradientBrush x:Key="FloatingGlassEdgeBrush" StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#88FFFFFF" Offset="0.0" />
-        <GradientStop Color="#24FFFFFF" Offset="0.44" />
-        <GradientStop Color="#48FFFFFF" Offset="1.0" />
+    <!-- 深色模式隐形极细暗晶微边（参考 T3 Code 烟熏液态磨砂质感：彻底消除发白轮廓线，依靠柔光景深与投影自然悬浮） -->
+    <LinearGradientBrush x:Key="FloatingGlassEdgeBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#15FFFFFF" Offset="0.0" />
+        <GradientStop Color="#0AFFFFFF" Offset="0.5" />
+        <GradientStop Color="#08FFFFFF" Offset="1.0" />
     </LinearGradientBrush>
 
-    <!-- 液态玻璃顶部弯月高光 + 底部反光叠层 -->
+    <!-- 深色模式无内白环、保持 T3 Code 深邃投影底色 -->
+    <SolidColorBrush x:Key="FloatingGlassInnerBevelBrush" Color="#00FFFFFF" />
+    <SolidColorBrush x:Key="FloatingShadowFillBrush" Color="#20000000" />
+
+    <!-- 窗口外围暗色微边（深色桌面下自然收口，绝不发白） -->
+    <LinearGradientBrush x:Key="WindowFrameEdgeBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#12FFFFFF" Offset="0.0" />
+        <GradientStop Color="#07FFFFFF" Offset="0.5" />
+        <GradientStop Color="#0BFFFFFF" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <!-- 烟熏深邃液态磨砂柔和微光（零灰白雾膜，保持通透深邃与背后色彩自然渗透） -->
     <LinearGradientBrush x:Key="LiquidGlassSheenBrush" StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#3CFFFFFF" Offset="0.0" />
-        <GradientStop Color="#14FFFFFF" Offset="0.22" />
-        <GradientStop Color="#00FFFFFF" Offset="0.58" />
-        <GradientStop Color="#1AFFFFFF" Offset="1.0" />
+        <GradientStop Color="#07FFFFFF" Offset="0.0" />
+        <GradientStop Color="#00FFFFFF" Offset="0.45" />
+        <GradientStop Color="#06000000" Offset="1.0" />
     </LinearGradientBrush>
 
-    <!-- 悬浮播控熏晶玻璃通透面（与模糊折射背层自然混合） -->
-    <SolidColorBrush x:Key="LiquidGlassFaceBrush" Color="#4A1A2130" />
+    <!-- T3 Code 风格烟熏黑曜石全透磨砂玻璃底面（中性碳黑半透 + 34px 高斯磨砂，绝不泛灰发蓝） -->
+    <SolidColorBrush x:Key="LiquidGlassFaceBrush" Color="#720B0B0E" />
 
-    <!-- 克制纯净品牌红主胶囊按钮 -->
-    <Style x:Key="PrimaryPillButtonStyle" TargetType="Button">
-        <Setter Property="Foreground" Value="#FFFFFF" />
-        <Setter Property="Background" Value="#FA2D48" />
-        <Setter Property="FontSize" Value="13" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="Padding" Value="16,8" />
-        <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                            CornerRadius="18" Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#FF425C" />
-                        </Trigger>
-                        <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Bd" Property="Opacity" Value="0.86" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
+    <!-- 全局消除 Windows 默认黑色虚线焦点框，防止 Ctrl+A / Tab 触发难看外框 -->
+    <Style TargetType="ScrollViewer">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    </Style>
+    <Style TargetType="ListBox">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    </Style>
+    <Style TargetType="ListBoxItem">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    </Style>
+    <Style TargetType="Button">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    </Style>
+    <Style TargetType="CheckBox">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    </Style>
+    <Style TargetType="RadioButton">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    </Style>
+    <Style TargetType="ComboBox">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    </Style>
+    <Style TargetType="Slider">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    </Style>
+    <Style TargetType="UserControl">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
     </Style>
 
-    <!-- 全界面统一水感清透液态玻璃胶囊按钮 -->
-    <Style x:Key="GlassPillButtonStyle" TargetType="Button">
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-        <Setter Property="Background" Value="{DynamicResource WaterCardBgBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource LiquidGlassEdgeBrush}" />
-        <Setter Property="BorderThickness" Value="0.95" />
-        <Setter Property="FontSize" Value="12.5" />
-        <Setter Property="FontWeight" Value="Medium" />
-        <Setter Property="Padding" Value="13,7" />
-        <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="18" Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBgBrush}" />
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource FloatingGlassEdgeBrush}" />
-                        </Trigger>
-                        <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Bd" Property="Opacity" Value="0.85" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
+    <!-- 深色模式液态玻璃筛选胶囊与搜索栏材质（烟熏水晶未选中态 + 铂银水晶高亮态） -->
+    <LinearGradientBrush x:Key="SearchBarBgBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#16FFFFFF" Offset="0.0" />
+        <GradientStop Color="#0DFFFFFF" Offset="1.0" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="SearchMainBgBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#16FFFFFF" Offset="0.0" />
+        <GradientStop Color="#0DFFFFFF" Offset="1.0" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="SearchBarEdgeBrush" Color="#18FFFFFF" />
+    <SolidColorBrush x:Key="SearchBarFocusEdgeBrush" Color="#3CFFFFFF" />
+    <LinearGradientBrush x:Key="ChipGlassBgBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#1BFFFFFF" Offset="0.0" />
+        <GradientStop Color="#0EFFFFFF" Offset="0.52" />
+        <GradientStop Color="#14FFFFFF" Offset="1.0" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="ChipGlassHoverBgBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#28FFFFFF" Offset="0.0" />
+        <GradientStop Color="#16FFFFFF" Offset="0.52" />
+        <GradientStop Color="#1EFFFFFF" Offset="1.0" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="ChipGlassEdgeBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#2CFFFFFF" Offset="0.0" />
+        <GradientStop Color="#0EFFFFFF" Offset="0.55" />
+        <GradientStop Color="#18FFFFFF" Offset="1.0" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="ChipActiveBgBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FAFFFFFF" Offset="0.0" />
+        <GradientStop Color="#E6E9F0" Offset="0.55" />
+        <GradientStop Color="#F2F4F8" Offset="1.0" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="ChipActiveEdgeBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FFFFFFFF" Offset="0.0" />
+        <GradientStop Color="#66FFFFFF" Offset="1.0" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="ChipActiveFgBrush" Color="#0E0F12" />
 
-    <!-- 悬浮侧边栏现代导航项 -->
-    <Style x:Key="NavItemButtonStyle" TargetType="Button">
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="FontSize" Value="13.5" />
-        <Setter Property="FontWeight" Value="Medium" />
-        <Setter Property="Height" Value="35" />
-        <Setter Property="Padding" Value="12,0" />
-        <Setter Property="HorizontalContentAlignment" Value="Left" />
-        <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="10"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBgBrush}" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <!-- 纯净无外框图标按钮 -->
-    <Style x:Key="IconCircleButtonStyle" TargetType="Button">
-        <Setter Property="Width" Value="36" />
-        <Setter Property="Height" Value="36" />
-        <Setter Property="Foreground" Value="{DynamicResource PillIconBrush}" />
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="18">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBgBrush}" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <!-- 极简玻璃胶囊输入框 -->
+    <!-- 极简 iOS 连续圆角玻璃搜索输入框（全平台统一 G² 曲线 + 零黑边） -->
     <Style x:Key="GlassTextBoxStyle" TargetType="TextBox">
-        <Setter Property="Background" Value="{DynamicResource InputBgBrush}" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Background" Value="{DynamicResource SearchBarBgBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-        <Setter Property="CaretBrush" Value="#FA2D48" />
-        <Setter Property="BorderBrush" Value="{DynamicResource LiquidGlassEdgeBrush}" />
-        <Setter Property="BorderThickness" Value="0.95" />
+        <Setter Property="CaretBrush" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource SearchBarEdgeBrush}" />
+        <Setter Property="BorderThickness" Value="0.7" />
         <Setter Property="FontSize" Value="13.5" />
-        <Setter Property="Padding" Value="14,8" />
+        <Setter Property="Padding" Value="14,7" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="20">
-                        <ScrollViewer x:Name="PART_ContentHost" Margin="4,0"
-                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
-                    </Border>
+                    <shell:IosSquircleBorder x:Name="Bd"
+                                             Background="{TemplateBinding Background}"
+                                             BorderBrush="{TemplateBinding BorderBrush}"
+                                             BorderThickness="0.7"
+                                             CornerRadius="11"
+                                             ClipContent="True">
+                        <Grid>
+                            <TextBlock x:Name="PlaceholderText"
+                                       Text="{TemplateBinding Tag}"
+                                       Foreground="{DynamicResource TextTertiaryBrush}"
+                                       FontSize="{TemplateBinding FontSize}"
+                                       Margin="4,0"
+                                       Padding="{TemplateBinding Padding}"
+                                       VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                       TextTrimming="CharacterEllipsis"
+                                       IsHitTestVisible="False"
+                                       Visibility="Collapsed" />
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="4,0"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Grid>
+                    </shell:IosSquircleBorder>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsFocused" Value="True">
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource FloatingGlassEdgeBrush}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SearchBarFocusEdgeBrush}" />
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="Text" Value="" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="PlaceholderText" Property="Visibility" Value="Visible" />
+                        </MultiTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -211,15 +210,18 @@
 
     <!-- 无外框现代曲目列表 -->
     <Style x:Key="ModernListBoxStyle" TargetType="ListBox">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
         <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
         <Setter Property="ItemContainerStyle">
             <Setter.Value>
                 <Style TargetType="ListBoxItem">
+                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="Padding" Value="10,5" />
+                    <Setter Property="Padding" Value="8,4" />
                     <Setter Property="Margin" Value="0" />
                     <Setter Property="Cursor" Value="Hand" />
                     <Setter Property="Template">
@@ -234,7 +236,7 @@
                                         <Setter TargetName="RowBd" Property="Background" Value="{DynamicResource HoverBgBrush}" />
                                     </Trigger>
                                     <Trigger Property="IsSelected" Value="True">
-                                        <Setter TargetName="RowBd" Property="Background" Value="#24FA2D48" />
+                                        <Setter TargetName="RowBd" Property="Background" Value="#1CFFFFFF" />
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
@@ -248,20 +250,20 @@
     <!-- 极简 4px 无拇指细轨进度与音量条 -->
     <Style x:Key="CodaThinSliderStyle" TargetType="Slider">
         <Setter Property="IsMoveToPointEnabled" Value="True" />
-        <Setter Property="Height" Value="18" />
+        <Setter Property="Height" Value="16" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Slider">
-                    <Grid VerticalAlignment="Center" Height="18" Background="Transparent">
-                        <Border x:Name="TrackBg" Height="4" CornerRadius="2" Background="{DynamicResource TrackBgBrush}"
+                    <Grid VerticalAlignment="Center" Height="16" Background="Transparent">
+                        <Border x:Name="TrackBg" Height="3.5" CornerRadius="1.75" Background="{DynamicResource TrackBgBrush}"
                                 VerticalAlignment="Center" />
                         <Track x:Name="PART_Track" VerticalAlignment="Center">
                             <Track.DecreaseRepeatButton>
                                 <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
                                     <RepeatButton.Template>
                                         <ControlTemplate TargetType="RepeatButton">
-                                            <Border x:Name="FillBar" Height="4" CornerRadius="2" Background="{DynamicResource TrackFillBrush}" />
+                                            <Border x:Name="FillBar" Height="3.5" CornerRadius="1.75" Background="{DynamicResource TrackFillBrush}" />
                                         </ControlTemplate>
                                     </RepeatButton.Template>
                                 </RepeatButton>
@@ -270,13 +272,13 @@
                                 <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
                                     <RepeatButton.Template>
                                         <ControlTemplate TargetType="RepeatButton">
-                                            <Border Height="4" Background="Transparent" />
+                                            <Border Height="3.5" Background="Transparent" />
                                         </ControlTemplate>
                                     </RepeatButton.Template>
                                 </RepeatButton>
                             </Track.IncreaseRepeatButton>
                             <Track.Thumb>
-                                <Thumb x:Name="ThumbHit" Width="12" Height="12" Opacity="0">
+                                <Thumb x:Name="ThumbHit" Width="11" Height="11" Opacity="0">
                                     <Thumb.Template>
                                         <ControlTemplate TargetType="Thumb">
                                             <Ellipse Fill="{DynamicResource TrackFillBrush}" />
@@ -288,8 +290,8 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="TrackBg" Property="Height" Value="6" />
-                            <Setter TargetName="ThumbHit" Property="Opacity" Value="0.92" />
+                            <Setter TargetName="TrackBg" Property="Height" Value="5.5" />
+                            <Setter TargetName="ThumbHit" Property="Opacity" Value="0.95" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

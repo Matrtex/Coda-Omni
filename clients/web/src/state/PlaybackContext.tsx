@@ -10,6 +10,7 @@ import {
   getCurrentTrack,
   getSongKey,
   parseLyricsPayload,
+  QUALITY_DISPLAY_NAME,
   removeAtOrderIndex,
   retreatQueue,
   setQueueMode,
@@ -22,6 +23,7 @@ import type {
   ParsedLyrics,
   PlayMode,
   PlaybackQueueState,
+  Quality,
   Song,
   UserPreferences,
 } from '@coda-omni/core';
@@ -53,10 +55,12 @@ export interface PlaybackContextValue {
   addToNext: (song: Song) => void;
   removeQueueItem: (orderIndex: number) => void;
   playAtQueueIndex: (orderIndex: number) => Promise<void>;
+  switchQuality: (quality: Quality) => Promise<void>;
 }
 
 interface PlaybackProviderProps {
   preferences: UserPreferences;
+  updatePreferences: (patch: Partial<UserPreferences>) => void;
   localAudioUrlsRef: React.MutableRefObject<Map<string, string>>;
   localLrcMapRef: React.MutableRefObject<Map<string, string>>;
   appendListeningRecord: (record: ListeningRecord) => void;
@@ -67,6 +71,7 @@ const PlaybackContext = createContext<PlaybackContextValue | null>(null);
 
 export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
   preferences,
+  updatePreferences,
   localAudioUrlsRef,
   localLrcMapRef,
   appendListeningRecord,
@@ -345,6 +350,52 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
     [loadAndPlaySong]
   );
 
+  const switchQuality = useCallback(
+    async (quality: Quality) => {
+      updatePreferences({ preferredQuality: quality, alwaysHighestQuality: false });
+      const active = getCurrentTrack(queueRef.current);
+      const label = QUALITY_DISPLAY_NAME[quality] ?? quality;
+      if (!active) {
+        notify(`已切换偏好音质：${label}`);
+        return;
+      }
+      if (localAudioUrlsRef.current.has(getSongKey(active))) {
+        notify('本地离线曲目默认以原始无损品质播放');
+        return;
+      }
+
+      const seq = ++loadSeqRef.current;
+      const resumeMs = positionRef.current;
+      const engine = engineRef.current;
+      const wasPlaying = Boolean(engine && !engine.isPaused);
+      setIsBuffering(true);
+      try {
+        const res = await bridgeApi.resolvePlayback(active, quality);
+        if (loadSeqRef.current !== seq) return;
+        const resolved = res.audio;
+        setCurrentAudio(resolved);
+        if (engine) {
+          await engine.switchSourceSeamless(
+            resolved.proxiedUrl || buildProxiedAudioUrl(resolved.url),
+            resumeMs,
+            wasPlaying,
+            prefsRef.current.volume
+          );
+        }
+        if (loadSeqRef.current !== seq) return;
+        setIsPlaying(wasPlaying);
+        setIsBuffering(false);
+        const resolvedLabel = resolved.quality ? QUALITY_DISPLAY_NAME[resolved.quality] : undefined;
+        notify(`已切换音质：${resolvedLabel ?? label}`);
+      } catch (err) {
+        if (loadSeqRef.current !== seq) return;
+        setIsBuffering(false);
+        notify(`切换音质失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [localAudioUrlsRef, notify, updatePreferences]
+  );
+
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     navigator.mediaSession.setActionHandler('play', togglePlayPause);
@@ -425,6 +476,7 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
       addToNext,
       removeQueueItem,
       playAtQueueIndex,
+      switchQuality,
     }),
     [
       queue,
@@ -447,6 +499,7 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
       addToNext,
       removeQueueItem,
       playAtQueueIndex,
+      switchQuality,
     ]
   );
 

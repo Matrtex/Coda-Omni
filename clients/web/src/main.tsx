@@ -11,6 +11,7 @@ import './styles/home.css';
 import './styles/liquid-glass.css';
 import './styles/floating-bar.css';
 import './styles/player.css';
+import './styles/player-controls.css';
 import './styles/coverflow.css';
 import { App } from './App';
 

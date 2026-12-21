@@ -17,12 +17,17 @@ public sealed class BridgeHttpTransport
     public string BaseUrl
     {
         get => _baseUrl;
-        set => _baseUrl = string.IsNullOrWhiteSpace(value) ? "http://127.0.0.1:4318" : value.Trim().TrimEnd('/');
+        set
+        {
+            _baseUrl = string.IsNullOrWhiteSpace(value) ? "http://127.0.0.1:4318" : value.Trim().TrimEnd('/');
+            ArtworkImageHelper.BridgeBaseUrl = _baseUrl;
+        }
     }
 
     public BridgeHttpTransport(string baseUrl = "http://127.0.0.1:4318")
     {
         _baseUrl = baseUrl.TrimEnd('/');
+        ArtworkImageHelper.BridgeBaseUrl = _baseUrl;
         Http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
     }
 
@@ -55,6 +60,13 @@ public sealed class BridgeHttpTransport
         return JsonDocument.Parse(await res.Content.ReadAsStringAsync());
     }
 
+    public async Task<JsonDocument?> PatchJsonAsync(string relativePath, object payload)
+    {
+        using var res = await Http.PatchAsJsonAsync(BuildUrl(relativePath), payload);
+        if (!res.IsSuccessStatusCode) return null;
+        return JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+    }
+
     public async Task<string> PostJsonStrictAsync(string relativePath, object payload)
     {
         var json = JsonSerializer.Serialize(payload);
@@ -83,15 +95,99 @@ public sealed class BridgeHttpTransport
 
     public static SongItem ParseSongElement(JsonElement s, string fallbackSource)
     {
+        var sourceId = s.TryGetProperty("sourceId", out var srcEl)
+            ? srcEl.GetString() ?? fallbackSource
+            : fallbackSource;
+        var sourceName = s.TryGetProperty("sourceName", out var snEl)
+            ? snEl.GetString() ?? string.Empty
+            : string.Empty;
+        var albumName = ExtractAlbumName(s);
+        JsonElement? extraData = s.TryGetProperty("data", out var dataEl) && dataEl.ValueKind != JsonValueKind.Null
+            ? dataEl.Clone()
+            : null;
+
+        var eyebrow = s.TryGetProperty("eyebrowLabel", out var ebEl) && ebEl.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(ebEl.GetString())
+            ? ebEl.GetString()!
+            : sourceId switch
+            {
+                "netease" => "网易云 · 热歌精选",
+                "qqmusic" => "QQ 音乐 · 流行榜单",
+                "bilibili" => "B 站 · 音乐排行",
+                "kugou" => "酷狗 · 热门精选",
+                "itunes" => "Apple · 热门发现",
+                _ => string.IsNullOrWhiteSpace(sourceName) ? "每日精选" : $"{sourceName} · 精选"
+            };
+
         return new SongItem
         {
             Id = s.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? string.Empty : string.Empty,
-            SourceId = s.TryGetProperty("sourceId", out var srcEl) ? srcEl.GetString() ?? fallbackSource : fallbackSource,
+            SourceId = sourceId,
+            SourceName = sourceName,
             Title = s.TryGetProperty("title", out var tEl) ? tEl.GetString() ?? string.Empty : string.Empty,
             ArtistText = ExtractArtists(s),
+            ArtistId = ExtractArtistId(s),
+            AlbumName = albumName,
+            AlbumId = ExtractAlbumId(s),
             DurationMs = s.TryGetProperty("durationMs", out var dur) && dur.ValueKind == JsonValueKind.Number ? dur.GetInt64() : 0,
-            CoverUrl = s.TryGetProperty("coverUrl", out var cov) ? cov.GetString() : null
+            CoverUrl = s.TryGetProperty("coverUrl", out var cov) ? cov.GetString() : null,
+            ExtraData = extraData,
+            EyebrowLabel = eyebrow
         };
+    }
+
+    private static string? ExtractArtistId(JsonElement song)
+    {
+        if (song.TryGetProperty("artistId", out var aid) && aid.ValueKind == JsonValueKind.String)
+        {
+            var v = aid.GetString();
+            if (!string.IsNullOrWhiteSpace(v)) return v;
+        }
+        if (song.TryGetProperty("artists", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var a in arr.EnumerateArray())
+            {
+                if (a.ValueKind == JsonValueKind.Object && a.TryGetProperty("id", out var idEl))
+                {
+                    var v = idEl.ValueKind == JsonValueKind.Number ? idEl.GetInt64().ToString() : idEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(v)) return v;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static string? ExtractAlbumId(JsonElement song)
+    {
+        if (song.TryGetProperty("albumId", out var aid) && aid.ValueKind == JsonValueKind.String)
+        {
+            var v = aid.GetString();
+            if (!string.IsNullOrWhiteSpace(v)) return v;
+        }
+        if (song.TryGetProperty("album", out var al) && al.ValueKind == JsonValueKind.Object && al.TryGetProperty("id", out var idEl))
+        {
+            var v = idEl.ValueKind == JsonValueKind.Number ? idEl.GetInt64().ToString() : idEl.GetString();
+            if (!string.IsNullOrWhiteSpace(v)) return v;
+        }
+        return null;
+    }
+
+    private static string ExtractAlbumName(JsonElement song)
+    {
+        if (song.TryGetProperty("albumName", out var an) && an.ValueKind == JsonValueKind.String)
+        {
+            var txt = an.GetString();
+            if (!string.IsNullOrWhiteSpace(txt)) return txt;
+        }
+        if (song.TryGetProperty("album", out var al))
+        {
+            if (al.ValueKind == JsonValueKind.String) return al.GetString() ?? string.Empty;
+            if (al.ValueKind == JsonValueKind.Object && al.TryGetProperty("name", out var n))
+            {
+                return n.GetString() ?? string.Empty;
+            }
+        }
+        return string.Empty;
     }
 
     private static string ExtractArtists(JsonElement song)

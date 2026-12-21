@@ -85,20 +85,20 @@ export default {
 <style>
 .page {
   flex-direction: column;
-  background-color: #0b0d14;
+  background-color: #0b0b0d;
   padding: 24px 28px 0;
 }
 .search-bar {
   align-items: center;
-  background-color: #161a27;
-  border-radius: 22px;
+  background-color: #141418;
+  border-radius: 999px;
   padding: 14px 16px;
   margin-bottom: 20px;
 }
 .search-input {
   flex: 1;
   height: 70px;
-  color: #ffffff;
+  color: #f2f3f6;
   font-size: 26px;
   padding: 0 16px;
 }
@@ -107,8 +107,8 @@ export default {
   line-height: 70px;
   padding: 0 30px;
   border-radius: 999px;
-  background-color: #fa2d48;
-  color: #ffffff;
+  background-color: #f2f3f6;
+  color: #0e0f12;
   font-size: 26px;
   font-weight: bold;
 }
@@ -121,7 +121,7 @@ export default {
   padding: 20px;
   margin-bottom: 14px;
   border-radius: 20px;
-  background-color: #151926;
+  background-color: #141418;
 }
 .track-info {
   flex-direction: column;
@@ -129,22 +129,22 @@ export default {
   margin-right: 16px;
 }
 .track-title {
-  color: #ffffff;
+  color: #f2f3f6;
   font-size: 28px;
   font-weight: bold;
   lines: 1;
 }
 .track-artist {
-  color: #9aa3b8;
+  color: #8e9099;
   font-size: 23px;
   margin-top: 6px;
   lines: 1;
 }
 .quality-pill {
   padding: 6px 14px;
-  border-radius: 10px;
-  background-color: #361926;
-  color: #ff7f95;
+  border-radius: 999px;
+  background-color: #23242b;
+  color: #e4e6ec;
   font-size: 20px;
 }
 .empty-box {
@@ -152,22 +152,23 @@ export default {
   justify-content: center;
 }
 .empty-text {
-  color: #8e96a8;
+  color: #8e9099;
   font-size: 25px;
 }
 .tab-bar {
   height: 96px;
-  background-color: #111420;
+  background-color: #111114;
+  border-top: 1px solid rgba(255, 255, 255, 0.085);
   justify-content: space-around;
   align-items: center;
   margin: 0 -28px;
 }
 .tab-item {
-  color: #8e96a8;
+  color: #8e9099;
   font-size: 26px;
 }
 .tab-active {
-  color: #fa2d48;
+  color: #f2f3f6;
   font-weight: bold;
 }
 </style>

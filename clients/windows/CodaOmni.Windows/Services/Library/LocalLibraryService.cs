@@ -6,26 +6,92 @@ using CodaOmni.Windows.Models;
 
 namespace CodaOmni.Windows.Services;
 
+public sealed class WindowsAppSettings
+{
+    /// 浅色/深色外观持久化（true 为浅色，false 为深色）。
+    public bool IsLightTheme { get; set; }
+
+    /// 点击右上角关闭按钮时的行为：ask（首次询问）/ minimize（最小化到托盘）/ exit（直接退出）。
+    public string CloseBehavior { get; set; } = "ask";
+
+    /// 默认优先播放音质：lossless / high / standard。
+    public string PreferredQuality { get; set; } = "lossless";
+
+    /// 播放音量（0.0 ~ 1.0）。
+    public double Volume { get; set; } = 0.85;
+
+    /// 循环模式：all / one / shuffle / none。
+    public string LoopMode { get; set; } = "all";
+
+    /// 侧栏选中的音乐声源（aggregate 或具体平台 ID）。
+    public string SelectedPlatformId { get; set; } = "aggregate";
+}
+
 public sealed class LocalLibraryService
 {
     private readonly string _dataRoot;
     private readonly string _likedPath;
     private readonly string _historyPath;
+    private readonly string _playlistsPath;
+    private readonly string _settingsPath;
 
-    public LocalLibraryService()
+    public LocalLibraryService(string? customDataRoot = null)
     {
-        _dataRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "CodaOmni"
-        );
+        _dataRoot = string.IsNullOrWhiteSpace(customDataRoot)
+            ? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "CodaOmni"
+            )
+            : customDataRoot;
         Directory.CreateDirectory(_dataRoot);
         _likedPath = Path.Combine(_dataRoot, "liked.json");
         _historyPath = Path.Combine(_dataRoot, "history.json");
+        _playlistsPath = Path.Combine(_dataRoot, "playlists.json");
+        _settingsPath = Path.Combine(_dataRoot, "settings.json");
     }
+
+    public WindowsAppSettings LoadSettings()
+    {
+        var loaded = ReadJson<WindowsAppSettings>(_settingsPath) ?? new WindowsAppSettings();
+        loaded.CloseBehavior = NormalizeCloseBehavior(loaded.CloseBehavior);
+        if (loaded.PreferredQuality is not ("lossless" or "high" or "standard"))
+        {
+            loaded.PreferredQuality = "lossless";
+        }
+        loaded.Volume = double.IsFinite(loaded.Volume) ? Math.Clamp(loaded.Volume, 0.0, 1.0) : 0.85;
+        if (loaded.LoopMode is not ("all" or "one" or "shuffle" or "none"))
+        {
+            loaded.LoopMode = "all";
+        }
+        if (string.IsNullOrWhiteSpace(loaded.SelectedPlatformId))
+        {
+            loaded.SelectedPlatformId = "aggregate";
+        }
+        return loaded;
+    }
+
+    public void SaveSettings(WindowsAppSettings settings)
+    {
+        settings.CloseBehavior = NormalizeCloseBehavior(settings.CloseBehavior);
+        WriteJson(_settingsPath, settings);
+    }
+
+    public static string NormalizeCloseBehavior(string? mode) =>
+        mode?.Trim().ToLowerInvariant() switch
+        {
+            "minimize" => "minimize",
+            "exit" => "exit",
+            _ => "ask"
+        };
 
     public List<SongItem> LoadLikedSongs() => ReadJson<List<SongItem>>(_likedPath) ?? new();
 
     public void SaveLikedSongs(IEnumerable<SongItem> songs) => WriteJson(_likedPath, songs.ToList());
+
+    public List<UserPlaylistItem> LoadLocalPlaylists() => ReadJson<List<UserPlaylistItem>>(_playlistsPath) ?? new();
+
+    public void SaveLocalPlaylists(IEnumerable<UserPlaylistItem> playlists) =>
+        WriteJson(_playlistsPath, playlists.Where(p => !p.IsCloud).ToList());
 
     public List<ListeningRecordItem> LoadHistory() => ReadJson<List<ListeningRecordItem>>(_historyPath) ?? new();
 

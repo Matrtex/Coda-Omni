@@ -1,15 +1,20 @@
 # Coda-Omni Android 与 Wear OS 纯原生端
 
-基于 **Kotlin + Jetpack Compose + AndroidX Media3 (ExoPlayer) + Compose for Wear OS** 构建的多模块纯原生工程（**严禁 WebView 套壳**）。
+基于 **Kotlin + Jetpack Compose + AndroidX Media3 (ExoPlayer) + Compose for Wear OS** 构建的多模块纯原生工程（**严禁 WebView 套壳**），与桌面旗舰端统一深浅双套液态玻璃设计与高频交互体验。
 
-## 模块划分
-- `:shared`：手机与手表共享的纯 Kotlin 核心（领域模型、音质格式化、LRC 歌词解析、队列状态机、`BridgeApiClient`）。
-- `:app`：Android 手机 / 平板原生客户端（Media3 `MediaSessionService` 后台播放与通知栏/车载播控、动态封面流光播放页、同步歌词、本地音频导入与插件管理）。
-- `:wear`：Wear OS 安卓手表原生客户端（圆形表盘自适应、`ScalingLazyColumn` 与表冠滚轮播控、微型同步歌词）。
+## 模块划分与特性
+- `:shared`：手机与手表共享的纯 Kotlin 核心（领域模型、音质格式化、YRC / KRC / TTML / LRC 多格式歌词解析、四态队列状态机、`BridgeApiClient`）。
+- `:app`：Android 手机 / 平板原生客户端：
+  - 统一深浅双套 `LiquidGlassSpec` 液态玻璃体系、iOS G² 连续曲率圆角（`IosSquircleShape`）与顶部滚动渐隐雾幕；
+  - 单行水平渐隐轮播货架、卡片独立液态玻璃播放按钮（含三柱律动声波）、点击 `>` 区块标题进入完整集合页；
+  - 搜索页按选中平台实时拉取随机热门搜索词（横向渐隐滚动）与全平台切换；
+  - 沉浸式正在播放舞台：手势下拉缩放关闭、iOS 26 晶透进度水珠、6 档音质正下方弹性下拉、四态动态播放模式图标、Apple Music 风格进度同步逐字/逐行变色歌词（支持手动滚动 38% 黄金区聚焦与 3.2 秒回弹）、真实评论总数角标与同心圆角「热门 / 最新」评论页；
+  - Media3 `MediaSessionService` 后台播放与 8 大国产/海外厂商通知栏及灵动岛媒体适配（`OemMediaCompat`）。
+- `:wear`：Wear OS 安卓手表原生客户端（圆形表盘自适应、`ScalingLazyColumn` 表冠播控与微型同步歌词）。
 
 ## 构建说明（Android Studio / JDK 17 + Android SDK 35）
 
 ```bash
 cd clients/android
-gradle :app:assembleDebug :wear:assembleDebug
+gradle :shared:test :app:assembleDebug :wear:assembleDebug
 ```

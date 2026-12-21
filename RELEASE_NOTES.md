@@ -1,3 +1,24 @@
+## Coda-Omni 0.1.0
+
+### 简体中文
+- **全平台视觉与交互深度统一（iOS / iPadOS / iPod touch / macOS / watchOS / Android / Wear OS / Windows / Linux / Web / 小程序）**：
+  - **统一深浅双套液态玻璃单一光学基准**：全应用所有液态玻璃组件（悬浮播放胶囊、歌单/精选卡片播放按钮、居中 3 秒轻提示、右侧播放列表抽屉、音质弹性切换浮层、系统托盘菜单与进度水珠）共享唯一深色烟熏黑曜石与浅色 iPadOS 26 双区折光参数，零黑边、零独立参数漂移；全端焕新「破界飞跃双音」连续曲率应用图标。
+  - **动态背景亮度检测与自适应对比度组件 (`AdaptiveContrast`)**：默认在深色/彩色光幕下保持纯净白字；当专辑封面或浅色界面背景偏白时自动微调前景文字、评论列表、输入框、待播队列与未登录引导按钮至高对比墨色体系，杜绝白底白字。
+  - **Apple Music 风格进度同步歌词变色与景深聚焦**：Windows、Web、Apple 与 Android 全端支持逐字（YRC / KRC / TTML）与标准 LRC 行内柔焦流光推进变色、对称向外高斯景深模糊、手动滚轮 38% 黄金区阅读聚焦与 3.2 秒自动回弹。
+  - **开箱即用内置多平台合规适配与 Rust 轻量桥接引擎 (`server/bridge-rs/`)**：内置网易云音乐、QQ 音乐、哔哩哔哩音乐、酷狗音乐、Apple 音乐发现五大合规公开适配器与本地离线无损播放；新增 QQ 音乐官方 QQ 互联 OAuth2 + 微信开放平台双通道扫码登录、网易云/QQ/B 站真实头像与个人专属每日推荐歌单同步；完整保留 `.codaplugin` / `.qplug` / 洛雪 `globalThis.lx` 高级扩展沙盒。
+  - **全新高频交互体验**：单行水平轮播货架（支持滚轮横滑、纵向防误触锁与右侧柔焦渐隐引导）、全页带 `>` 区块标题可点击进入完整集合视图、按平台动态随机拉取热门搜索词（支持横向渐隐滚动）、卡片独立液态玻璃播放按钮与三柱律动声波、音质胶囊正下方 6 档弹性下拉切换、真实评论总数角标与同心圆角「热门/最新」排序、顶部下拉抓手随鼠标缩放收起、播放模式四态动态图标、鼠标悬停音量条滚轮微调音量。
+  - **Windows 旗舰专属增强**：对标主流体验的原生液态玻璃系统托盘右键菜单（播控、音量滚轮、模式切换、桌面歌词与鼠标穿透锁定）、无底框纯透明液态水波进度桌面歌词、120fps GPU 离屏缓存大屏展开动效与全链路切歌并发防串扰保护。
+
+### English
+- **Cross-Platform Flagship Visual & Interaction Unification (Apple, Android & Wear OS, Windows, Linux, Web/PWA, Mini-Apps)**:
+  - **Single-Spec Light & Dark Liquid Glass Architecture**: Unified optical glass parameters across floating player pill, card play buttons, 3s centered toasts, queue drawer, elastic quality dropdown, tray menu, and crystal progress droplet, paired with the refreshed continuous-curvature app icon set.
+  - **Dynamic Background Luminance & Adaptive Contrast Component (`AdaptiveContrast`)**: Defaults to crisp white foreground over dark/colorful stage backdrops and automatically calibrates typography, comments, inputs, queue items, and sidebar auth cards to high-contrast ink whenever the backdrop luminance becomes bright.
+  - **Apple Music-Style Progress-Synced Karaoke Lyrics**: Smooth multi-line feathered sweep coloring for both word-timed (YRC/KRC/TTML) and standard LRC lyrics across Windows, Web, Apple, and Android, alongside symmetric depth-of-field blur and scroll-to-focus browsing.
+  - **Out-of-the-Box Compliant Multi-Platform Adapters & Rust Lightweight Bridge (`server/bridge-rs/`)**: Built-in public/guest adapters for NetEase Cloud Music, QQ Music (with upgraded dual-channel QQ OAuth2 + WeChat QR login), Bilibili Music, Kugou Music, and Apple Music Discovery, plus local lossless playback and optional `.codaplugin` / `.qplug` / `globalThis.lx` extension sandbox.
+  - **Refined Controls & Discovery**: Horizontal fading shelves with anti-hijack scroll guard, clickable `>` collection views, randomized live platform hot-search chips, elastic 6-tier quality switcher, compact real comment count badges, 4-state dynamic play-mode icons, drag-down Now Playing dismiss, hover mouse-wheel volume adjustment, Windows native Liquid Glass tray menu, borderless liquid-wave desktop lyrics, and race-free track switching.
+
+---
+
 ## Coda-Omni 0.0.1
 
 ### 简体中文

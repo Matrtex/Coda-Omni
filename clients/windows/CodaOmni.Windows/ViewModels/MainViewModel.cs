@@ -1,4 +1,4 @@
-// Windows 原生主窗口视图模型核心：统筹页面导航状态、Bridge 连接初始化与 INotifyPropertyChanged 基础设施。
+// Windows 原生主窗口视图模型核心：统筹页面导航状态、内置多平台推荐初始化、加载态与 INotifyPropertyChanged 基础设施。
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -18,10 +18,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     private readonly DispatcherTimer _sleepTimer = new();
 
     private string _activePage = "home";
-    private string _statusMessage = "就绪 · 拖入本地音频或连接自托管 Bridge 开始聆听";
+    private string _previousPage = "home";
+    private string _statusMessage = string.Empty;
     private string _bridgeUrl = "http://127.0.0.1:4318";
     private string _lxScriptInput = string.Empty;
     private bool _bridgeOnline;
+    private bool _isLoadingHome;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -29,14 +31,62 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
     public ObservableCollection<SongItem> LocalTracks { get; } = new();
     public ObservableCollection<SongItem> RecommendTracks { get; } = new();
-    public IEnumerable<SongItem> FeaturedTracks => RecommendTracks.Take(4);
-    public IEnumerable<SongItem> RecentAlbumTracks => LocalTracks.Take(5);
+    public ObservableCollection<UserPlaylistItem> RecommendPlaylists { get; } = new();
+    public ObservableCollection<AlbumItem> RecommendAlbums { get; } = new();
     public ObservableCollection<SongItem> LikedSongs { get; } = new();
+    public ObservableCollection<UserPlaylistItem> UserPlaylists { get; } = new();
+    public ObservableCollection<SongItem> ActivePlaylistTracks { get; } = new();
     public ObservableCollection<SongItem> SearchResults { get; } = new();
+    public ObservableCollection<ArtistItem> SearchArtists { get; } = new();
+    public ObservableCollection<AlbumItem> SearchAlbums { get; } = new();
+    public ObservableCollection<string> HotSearchKeywords { get; } = new();
+    public ObservableCollection<SongItem> ArtistHotSongs { get; } = new();
+    public ObservableCollection<AlbumItem> ArtistAlbums { get; } = new();
+    public ObservableCollection<SongItem> AlbumTracks { get; } = new();
+    public ObservableCollection<UserPlaylistItem> CollectionPlaylists { get; } = new();
+    public ObservableCollection<AlbumItem> CollectionAlbums { get; } = new();
+    public ObservableCollection<SongItem> CollectionTracks { get; } = new();
     public ObservableCollection<PluginSummary> Plugins { get; } = new();
     public ObservableCollection<LyricLineItem> LyricLines { get; } = new();
     public ObservableCollection<CommentItem> Comments { get; } = new();
+    public ObservableCollection<SongItem> PlayQueue { get; } = new();
     public ObservableCollection<ListeningRecordItem> RecentRecords { get; } = new();
+
+    public IEnumerable<SongItem> FeaturedTracks => RecommendTracks.Take(12);
+
+    public IEnumerable<SongItem> PickTracks => RecommendTracks.Count > 6
+        ? RecommendTracks.Skip(4).Take(10)
+        : RecommendTracks.Take(8);
+
+    public IEnumerable<SongItem> RecentAlbumTracks
+    {
+        get
+        {
+            if (RecommendTracks.Count > 14) return RecommendTracks.Skip(14).Take(16);
+            if (LocalTracks.Count >= 5) return LocalTracks.Take(16);
+            return RecommendTracks.Concat(LocalTracks).Take(16);
+        }
+    }
+
+    public Visibility HasRecommendPlaylistsVisibility =>
+        RecommendPlaylists.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string RecommendPlaylistsTitle =>
+        RecommendPlaylists.Any(p => p.IsPersonalized) ? "为你专属推荐歌单" : "推荐歌单";
+
+    public string RecommendPlaylistsCountText =>
+        RecommendPlaylists.Count > 0 ? RecommendPlaylists.Count.ToString() : string.Empty;
+
+    public Visibility HasRecommendAlbumsVisibility =>
+        RecommendAlbums.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string RecommendAlbumsCountText =>
+        RecommendAlbums.Count > 0 ? RecommendAlbums.Count.ToString() : string.Empty;
+
+    public Visibility ShowFallbackRecentTracksVisibility =>
+        (RecommendAlbums.Count == 0 && (RecommendTracks.Count > 0 || LocalTracks.Count > 0))
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
     public List<ListeningRecordItem> History { get; private set; } = new();
 
@@ -45,24 +95,68 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         get => _activePage;
         set
         {
+            if (value != "lyrics" && _activePage != "lyrics" && !string.IsNullOrEmpty(_activePage))
+            {
+                _previousPage = _activePage;
+            }
+            else if (value == "lyrics" && _activePage != "lyrics" && !string.IsNullOrEmpty(_activePage))
+            {
+                _previousPage = _activePage;
+            }
             if (SetField(ref _activePage, value))
             {
                 OnPropertyChanged(nameof(HomeVisibility));
                 OnPropertyChanged(nameof(SearchVisibility));
                 OnPropertyChanged(nameof(LikedVisibility));
                 OnPropertyChanged(nameof(LyricsVisibility));
+                OnPropertyChanged(nameof(FloatingBarVisibility));
+                OnPropertyChanged(nameof(NotLyricsVisibility));
                 OnPropertyChanged(nameof(ReportVisibility));
                 OnPropertyChanged(nameof(PluginsVisibility));
+                OnPropertyChanged(nameof(SettingsVisibility));
+                OnPropertyChanged(nameof(ArtistDetailVisibility));
+                OnPropertyChanged(nameof(AlbumDetailVisibility));
+                OnPropertyChanged(nameof(CollectionVisibility));
             }
+        }
+    }
+
+    public void CloseNowPlaying()
+    {
+        if (ActivePage == "lyrics")
+        {
+            ActivePage = string.IsNullOrEmpty(_previousPage) || _previousPage == "lyrics" ? "home" : _previousPage;
         }
     }
 
     public Visibility HomeVisibility => ActivePage == "home" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility SearchVisibility => ActivePage == "search" ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility LikedVisibility => ActivePage == "liked" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility LikedVisibility => ActivePage is "liked" or "playlist" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LyricsVisibility => ActivePage == "lyrics" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FloatingBarVisibility => ActivePage == "lyrics" ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility NotLyricsVisibility => ActivePage == "lyrics" ? Visibility.Collapsed : Visibility.Visible;
     public Visibility ReportVisibility => ActivePage == "report" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility PluginsVisibility => ActivePage == "plugins" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SettingsVisibility => ActivePage == "settings" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ArtistDetailVisibility => ActivePage == "artist" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility AlbumDetailVisibility => ActivePage == "album" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CollectionVisibility => ActivePage == "collection" ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool IsLoadingHome
+    {
+        get => _isLoadingHome;
+        private set
+        {
+            if (SetField(ref _isLoadingHome, value))
+            {
+                OnPropertyChanged(nameof(LoadingHomeVisibility));
+                OnPropertyChanged(nameof(EmptyHomeVisibility));
+            }
+        }
+    }
+
+    public Visibility LoadingHomeVisibility =>
+        (IsLoadingHome && RecommendTracks.Count == 0 && LocalTracks.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
 
     public string BridgeUrl
     {
@@ -93,7 +187,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
     public MainViewModel()
     {
+        LoadPersistedSettings();
         foreach (var s in _library.LoadLikedSongs()) LikedSongs.Add(s);
+        LoadLocalPlaylistsInitial();
         History = _library.LoadHistory();
         RefreshRecentRecords();
         InitializePlaybackBindings();
@@ -101,20 +197,28 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
     public async Task InitializeAsync()
     {
-        _bridge.BaseUrl = BridgeUrl;
-        BridgeOnline = await _bridge.CheckHealthAsync();
-        if (BridgeOnline)
+        IsLoadingHome = true;
+        try
         {
-            await RefreshPluginsAsync();
-            await RefreshPlatformAccountsAsync();
-            await RefreshRecommendAsync();
-            NotifyHomeContentChanged();
-            StatusMessage = $"已连接桥接引擎 ({BridgeUrl}) · 已接入 {PlatformAccounts.Count} 个平台";
+            _bridge.BaseUrl = BridgeUrl;
+            BridgeOnline = await _bridge.CheckHealthAsync();
+            if (BridgeOnline)
+            {
+                await RefreshPlatformAccountsAsync();
+                await RefreshPluginsAsync();
+                await RefreshRecommendAsync();
+                _ = RefreshHotSearchKeywordsAsync(SearchPlatformId);
+                StatusMessage = string.Empty;
+            }
+            else
+            {
+                StatusMessage = "离线本地模式 · 可拖入本地无损音乐播放";
+            }
         }
-        else
+        finally
         {
+            IsLoadingHome = false;
             NotifyHomeContentChanged();
-            StatusMessage = "离线本地模式（可直接拖入本地音频，或将 coda-bridge.exe 放在同目录自动启动）";
         }
     }
 

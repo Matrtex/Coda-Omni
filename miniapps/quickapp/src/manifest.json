@@ -1,8 +1,8 @@
 {
   "package": "dev.codaomni.quickapp",
   "name": "Coda-Omni",
-  "versionName": "0.0.1",
-  "versionCode": 1,
+  "versionName": "0.1.0",
+  "versionCode": 2,
   "minPlatformVersion": 1100,
   "icon": "/common/logo.png",
   "features": [
@@ -37,9 +37,9 @@
     }
   },
   "display": {
-    "titleBarBackgroundColor": "#0B0D14",
-    "titleBarTextColor": "#FFFFFF",
-    "backgroundColor": "#0B0D14",
+    "titleBarBackgroundColor": "#0B0B0D",
+    "titleBarTextColor": "#F2F3F6",
+    "backgroundColor": "#0B0B0D",
     "menu": false
   }
 }

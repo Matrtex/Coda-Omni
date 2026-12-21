@@ -57,6 +57,40 @@ class NativeGStreamerEngine:
         self._queue = list(songs)
         self._cursor = max(0, min(start_index, len(self._queue) - 1)) if self._queue else -1
 
+    def queue_snapshot(self) -> tuple[list[Song], int]:
+        return list(self._queue), self._cursor
+
+    def jump_to(self, index: int) -> Song | None:
+        if 0 <= index < len(self._queue):
+            self._cursor = index
+            return self.current_song
+        return None
+
+    def remove_at(self, index: int) -> bool:
+        if not (0 <= index < len(self._queue)):
+            return False
+        self._queue.pop(index)
+        if not self._queue:
+            self._cursor = -1
+        elif index < self._cursor:
+            self._cursor -= 1
+        elif self._cursor >= len(self._queue):
+            self._cursor = len(self._queue) - 1
+        return True
+
+    def seek_ms(self, position_ms: int) -> None:
+        if position_ms <= 0:
+            return
+        if self._playbin is not None and self._gst is not None:
+            try:
+                self._playbin.seek_simple(
+                    self._gst.Format.TIME,
+                    self._gst.SeekFlags.FLUSH | self._gst.SeekFlags.KEY_UNIT,
+                    int(position_ms) * 1_000_000,
+                )
+            except Exception:
+                pass
+
     def play_uri(self, uri_or_path: str) -> None:
         uri = uri_or_path if '://' in uri_or_path else Path(uri_or_path).resolve().as_uri()
         if self._playbin is not None and self._gst is not None:

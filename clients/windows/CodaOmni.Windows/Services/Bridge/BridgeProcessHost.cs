@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
+using System.Text.Json;
 
 namespace CodaOmni.Windows.Services;
 
@@ -17,6 +18,15 @@ public sealed class BridgeProcessHost : IDisposable
     {
         if (await IsHealthyAsync(baseUrl)) return true;
 
+        var port = 4318;
+        if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed) && parsed.Port > 0)
+        {
+            port = parsed.Port;
+        }
+        if (port == 4318)
+        {
+            StopStaleBridgeProcesses();
+        }
         var exePath = LocateOrExtractBridgeExecutable();
         if (string.IsNullOrEmpty(exePath)) return false;
 
@@ -39,8 +49,14 @@ public sealed class BridgeProcessHost : IDisposable
                 RedirectStandardError = false,
             };
             psi.Environment["CODA_BRIDGE_HOST"] = "127.0.0.1";
-            psi.Environment["CODA_BRIDGE_PORT"] = "4318";
+            psi.Environment["CODA_BRIDGE_PORT"] = port.ToString();
             psi.Environment["CODA_DATA_DIR"] = dataDir;
+            var sidecarRepoUrl = TryReadSidecarBootstrapUrl();
+            if (!string.IsNullOrWhiteSpace(sidecarRepoUrl) &&
+                string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CODA_BOOTSTRAP_REPO_URL")))
+            {
+                psi.Environment["CODA_BOOTSTRAP_REPO_URL"] = sidecarRepoUrl;
+            }
 
             _process = Process.Start(psi);
             if (_process is null) return false;
@@ -63,13 +79,53 @@ public sealed class BridgeProcessHost : IDisposable
     {
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(500) };
+            using var http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(700) };
             using var resp = await http.GetAsync($"{baseUrl.TrimEnd('/')}/api/health");
-            return resp.IsSuccessStatusCode;
+            if (!resp.IsSuccessStatusCode) return false;
+            var body = await resp.Content.ReadAsStringAsync();
+            // 仅复用包含内置多平台、代理音流、目录详情与网易云 EAPI 扫码的最新内核，自动淘汰旧版残留进程
+            return body.Contains("builtinPlatformCount", StringComparison.Ordinal)
+                && body.Contains("alwaysProxyAudio", StringComparison.Ordinal)
+                && body.Contains("catalogDetail", StringComparison.Ordinal)
+                && body.Contains("neteaseEapiQr", StringComparison.Ordinal)
+                && body.Contains("recommendShelves", StringComparison.Ordinal)
+                && body.Contains("commentTotals", StringComparison.Ordinal)
+                && body.Contains("hotSearch", StringComparison.Ordinal)
+                && body.Contains("qqAuthV2", StringComparison.Ordinal);
         }
         catch
         {
             return false;
+        }
+    }
+
+    private static void StopStaleBridgeProcesses()
+    {
+        try
+        {
+            foreach (var proc in Process.GetProcesses())
+            {
+                try
+                {
+                    if (proc.ProcessName.StartsWith("coda-bridge", StringComparison.OrdinalIgnoreCase))
+                    {
+                        proc.Kill(entireProcessTree: true);
+                        proc.WaitForExit(1000);
+                    }
+                }
+                catch
+                {
+                    // 忽略无权限或已退出进程
+                }
+                finally
+                {
+                    proc.Dispose();
+                }
+            }
+        }
+        catch
+        {
+            // 忽略枚举进程异常
         }
     }
 
@@ -104,6 +160,26 @@ public sealed class BridgeProcessHost : IDisposable
         return null;
     }
 
+    private static string? TryReadSidecarBootstrapUrl()
+    {
+        try
+        {
+            var sidecarPath = Path.Combine(AppContext.BaseDirectory, "coda-bootstrap.json");
+            if (!File.Exists(sidecarPath)) return null;
+            using var doc = JsonDocument.Parse(File.ReadAllText(sidecarPath));
+            if (doc.RootElement.TryGetProperty("repoUrl", out var prop) && prop.ValueKind == JsonValueKind.String)
+            {
+                var url = prop.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(url)) return url;
+            }
+        }
+        catch
+        {
+            // 忽略无效的同目录引导配置
+        }
+        return null;
+    }
+
     private static string? TryExtractEmbeddedBridge()
     {
         try
@@ -118,7 +194,7 @@ public sealed class BridgeProcessHost : IDisposable
                 "runtime"
             );
             Directory.CreateDirectory(runtimeDir);
-            var targetPath = Path.Combine(runtimeDir, "coda-bridge.exe");
+            var targetPath = Path.Combine(runtimeDir, $"coda-bridge-{stream.Length}.exe");
 
             var needExtract = !File.Exists(targetPath) || new FileInfo(targetPath).Length != stream.Length;
             if (needExtract)

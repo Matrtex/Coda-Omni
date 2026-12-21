@@ -143,14 +143,14 @@ export default {
 <style>
 .page {
   flex-direction: column;
-  background-color: #111216;
+  background-color: #0b0b0d;
   padding: 24px 28px 0;
 }
 .hero-card {
   flex-direction: column;
-  background-color: #17181d;
+  background-color: #141418;
   border-radius: 24px;
-  border: 1px solid #262830;
+  border: 1px solid rgba(255, 255, 255, 0.085);
   padding: 24px;
 }
 .hero-top {
@@ -161,12 +161,12 @@ export default {
   flex-direction: column;
 }
 .brand {
-  color: #ffffff;
+  color: #f2f3f6;
   font-size: 38px;
   font-weight: bold;
 }
 .subtitle {
-  color: #9aa3b8;
+  color: #8e9099;
   font-size: 24px;
   margin-top: 4px;
 }
@@ -190,26 +190,26 @@ export default {
 .bridge-input {
   flex: 1;
   height: 74px;
-  background-color: #0e111a;
-  color: #ffffff;
+  background-color: #0b0b0d;
+  color: #f2f3f6;
   font-size: 24px;
   padding: 0 20px;
-  border-radius: 16px;
+  border-radius: 999px;
 }
 .accent-btn {
   height: 74px;
   line-height: 74px;
   padding: 0 28px;
   margin-left: 14px;
-  border-radius: 16px;
-  background-color: #fa2d48;
-  color: #ffffff;
+  border-radius: 999px;
+  background-color: #f2f3f6;
+  color: #0e0f12;
   font-size: 26px;
   font-weight: bold;
 }
 .notice {
   margin-top: 16px;
-  color: #8e96a8;
+  color: #8e9099;
   font-size: 22px;
   line-height: 32px;
 }
@@ -219,12 +219,12 @@ export default {
   margin: 24px 0 14px;
 }
 .section-title {
-  color: #ffffff;
+  color: #f2f3f6;
   font-size: 32px;
   font-weight: bold;
 }
 .section-action {
-  color: #fa2d48;
+  color: #f2f3f6;
   font-size: 26px;
 }
 .track-list {
@@ -236,7 +236,7 @@ export default {
   padding: 20px;
   margin-bottom: 12px;
   border-radius: 18px;
-  background-color: #17181d;
+  background-color: #141418;
 }
 .track-info {
   flex-direction: column;
@@ -244,14 +244,14 @@ export default {
   margin-right: 16px;
 }
 .track-title {
-  color: #ffffff;
+  color: #f2f3f6;
   font-size: 28px;
   font-weight: bold;
   lines: 1;
   text-overflow: ellipsis;
 }
 .track-artist {
-  color: #9aa3b8;
+  color: #8e9099;
   font-size: 23px;
   margin-top: 6px;
   lines: 1;
@@ -259,9 +259,9 @@ export default {
 }
 .quality-pill {
   padding: 6px 14px;
-  border-radius: 10px;
-  background-color: #361926;
-  color: #ff7f95;
+  border-radius: 999px;
+  background-color: #23242b;
+  color: #e4e6ec;
   font-size: 20px;
 }
 .empty-box {
@@ -269,7 +269,7 @@ export default {
   justify-content: center;
 }
 .empty-text {
-  color: #8e96a8;
+  color: #8e9099;
   font-size: 25px;
   text-align: center;
 }
@@ -278,8 +278,8 @@ export default {
   padding: 0 24px;
   margin-bottom: 12px;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(26, 28, 36, 0.88));
-  border: 1px solid rgba(255, 255, 255, 0.32);
+  background-color: rgba(11, 11, 14, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.085);
   align-items: center;
   justify-content: space-between;
 }
@@ -288,37 +288,38 @@ export default {
   flex: 1;
 }
 .mini-title {
-  color: #ffffff;
+  color: #f2f3f6;
   font-size: 26px;
   font-weight: bold;
   lines: 1;
 }
 .mini-sub {
-  color: #9aa3b8;
+  color: #8e9099;
   font-size: 22px;
   lines: 1;
 }
 .mini-btn {
   padding: 10px 24px;
   border-radius: 999px;
-  background-color: #fa2d48;
-  color: #ffffff;
+  background-color: #f2f3f6;
+  color: #0e0f12;
   font-size: 24px;
+  font-weight: bold;
 }
 .tab-bar {
   height: 96px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(22, 24, 30, 0.94));
-  border-top: 1px solid rgba(255, 255, 255, 0.24);
+  background-color: #111114;
+  border-top: 1px solid rgba(255, 255, 255, 0.085);
   justify-content: space-around;
   align-items: center;
   margin: 0 -28px;
 }
 .tab-item {
-  color: #8e96a8;
+  color: #8e9099;
   font-size: 26px;
 }
 .tab-active {
-  color: #fa2d48;
+  color: #f2f3f6;
   font-weight: bold;
 }
 </style>

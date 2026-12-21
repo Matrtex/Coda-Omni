@@ -40,30 +40,30 @@ export struct HomeTabView {
           TextInput({ text: this.bridgeUrl, placeholder: '自托管 Bridge 地址' })
             .layoutWeight(1)
             .height(40)
-            .fontColor('#FFFFFF')
-            .backgroundColor('#0D1018')
-            .borderRadius(12)
+            .fontColor('#F2F3F6')
+            .backgroundColor('#0B0B0D')
+            .borderRadius(20)
             .onChange((val: string) => {
               this.bridgeUrl = val;
             })
 
           Button('连接')
             .height(40)
-            .backgroundColor('#FA2D48')
-            .fontColor('#FFFFFF')
-            .borderRadius(12)
+            .backgroundColor('#F2F3F6')
+            .fontColor('#0E0F12')
+            .borderRadius(20)
             .onClick(() => {
               this.onConnect();
             })
         }
 
-        Text(`已启用插件 ${this.pluginCount} 个 · 纯净宿主不内置或分发任何商业平台插件。`)
+        Text(`已接入 ${this.pluginCount} 个音乐服务 · 全端原生轻应用，免登录即听公开访客音源。`)
           .fontSize(11)
-          .fontColor('#8E96A8')
+          .fontColor('#8E9099')
       }
       .width('100%')
       .padding(16)
-      .backgroundColor('#17181D')
+      .backgroundColor('#141418')
       .borderRadius(18)
 
       List({ space: 10 }) {

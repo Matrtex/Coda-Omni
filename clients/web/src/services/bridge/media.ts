@@ -12,7 +12,6 @@ import type {
   SyncSnapshot,
 } from '@coda-omni/core';
 import { postJson, requestJson } from './http';
-import { pluginsApi } from './plugins';
 
 export interface AggregateSearchBucket<T> {
   sourceId: string;
@@ -38,18 +37,31 @@ export const mediaApi = {
   resolveLyrics: (song: Song, allowCommunityFallback = true) =>
     postJson<{ lyrics: LyricsPayload | null }>('/api/lyrics/resolve', { song, allowCommunityFallback }),
 
-  getComments: (sourceId: string, song: Song, sort = 'hot', offset = 0, limit = 30) =>
-    pluginsApi.invokeSource<{ comments: CommentItem[]; hotComments?: CommentItem[]; total?: number }>(
-      sourceId,
-      'coda.comments@1',
-      'getComments',
-      [song, sort, offset, limit]
-    ),
+  getComments: (song: Song, sort: 'hot' | 'latest' = 'hot', offset = 0, limit = 25) =>
+    postJson<{ items: CommentItem[]; total?: number; hasMore?: boolean }>('/api/comments', {
+      song,
+      sort,
+      offset,
+      limit,
+    }),
 
   getRecommend: (pluginId?: string) =>
-    requestJson<{ tracks: Song[]; playlists: Playlist[] }>(
+    requestJson<{ tracks: Song[]; playlists: Playlist[]; albums?: Album[] }>(
       pluginId ? `/api/recommend?pluginId=${encodeURIComponent(pluginId)}` : '/api/recommend'
     ),
+
+  getHotSearch: (sourceId = 'aggregate') =>
+    requestJson<{ sourceId: string; keywords: string[] }>(
+      `/api/search/hot?sourceId=${encodeURIComponent(sourceId || 'aggregate')}`
+    ),
+
+  getDetail: <T = Record<string, unknown>>(params: {
+    sourceId: string;
+    kind: 'artist' | 'album' | 'playlist';
+    id: string;
+    name?: string;
+    artist?: string;
+  }) => postJson<{ detail: T | null }>('/api/detail', params),
 
   pullSync: () => requestJson<{ snapshot: SyncSnapshot | null }>('/api/sync'),
   pushSync: (snapshot: SyncSnapshot) => postJson<{ ok: boolean; updatedAt: number }>('/api/sync', { snapshot }, 'PUT'),

@@ -1,4 +1,4 @@
-// Android 悬浮液态玻璃迷你播放岛组件：显示当前曲目封面、标题与快捷播放/切歌按钮。
+// Android 悬浮液态玻璃迷你播放岛组件：支持空闲空轨态与在播态，展示封面、标题、播控与播放队列抽屉入口。
 
 package dev.codaomni.android.ui.components
 
@@ -16,8 +16,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -40,50 +40,96 @@ import dev.codaomni.shared.SongModel
 
 @Composable
 fun FloatingMiniPlayer(
-    song: SongModel,
+    song: SongModel?,
     artwork: ImageBitmap?,
     isPlaying: Boolean,
     onOpenNowPlaying: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
+    onOpenQueue: () -> Unit = {},
+    isLight: Boolean = false,
 ) {
+    val spec = LiquidGlassSpec.of(isLight)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(60.dp)
-            .iosLiquidGlass(cornerRadius = 99.dp, tintAlpha = 0.36f, elevation = 18.dp)
+            .iosLiquidGlass(
+                cornerRadius = 99.dp,
+                tintAlpha = if (isLight) 0.84f else 0.60f,
+                elevation = 16.dp,
+                isLight = isLight,
+            )
             .clickable(onClick = onOpenNowPlaying)
-            .padding(start = 10.dp, end = 8.dp),
+            .padding(start = 10.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF25262E)),
+                .clip(IosSquircleShape(10.dp))
+                .background(if (isLight) Color(0xFFEAEBF0) else Color(0xFF1A1B20)),
             contentAlignment = Alignment.Center,
         ) {
-            if (artwork != null) {
-                Image(bitmap = artwork, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (artwork != null && song != null) {
+                Image(
+                    bitmap = artwork,
+                    contentDescription = song.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
             } else {
-                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White.copy(alpha = 0.42f), modifier = Modifier.size(18.dp))
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = spec.mutedInk,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(song.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(song.artistText, color = Color.White.copy(alpha = 0.68f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        IconButton(onClick = onTogglePlay) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = "播放暂停",
-                tint = Color.White,
-                modifier = Modifier.size(26.dp).offset(x = if (isPlaying) 0.dp else 1.dp),
+            Text(
+                text = song?.title ?: "未在播放",
+                color = if (song != null) spec.foregroundInk else spec.secondaryInk,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = song?.artistText ?: "轻点主页曲目开始聆听",
+                color = spec.mutedInk,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        IconButton(onClick = onNext) {
-            Icon(Icons.Rounded.SkipNext, contentDescription = "下一首", tint = Color.White, modifier = Modifier.size(24.dp))
+        IconButton(onClick = onTogglePlay, modifier = Modifier.size(38.dp)) {
+            Icon(
+                imageVector = if (isPlaying && song != null) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = "播放暂停",
+                tint = if (song != null) spec.foregroundInk else spec.mutedInk,
+                modifier = Modifier
+                    .size(25.dp)
+                    .offset(x = if (isPlaying && song != null) 0.dp else 1.dp),
+            )
+        }
+        IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
+            Icon(
+                imageVector = Icons.Rounded.SkipNext,
+                contentDescription = "下一首",
+                tint = if (song != null) spec.foregroundInk else spec.mutedInk,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        IconButton(onClick = onOpenQueue, modifier = Modifier.size(36.dp)) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                contentDescription = "播放列表",
+                tint = spec.secondaryInk,
+                modifier = Modifier.size(21.dp),
+            )
         }
     }
 }

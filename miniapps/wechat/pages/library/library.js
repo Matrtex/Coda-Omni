@@ -49,8 +49,15 @@ Page({
   },
 
   loadPlatforms() {
+    const builtinLogos = { netease: true, qqmusic: true, bilibili: true, kugou: true, itunes: true };
     api.getAuthSummary().then((list) => {
-      this.setData({ platforms: list || [] });
+      const enriched = (list || []).map((item) => {
+        const sid = (item && item.source && item.source.id ? String(item.source.id) : '').toLowerCase();
+        return Object.assign({}, item, {
+          logoPath: builtinLogos[sid] ? `/assets/platforms/${sid}.png` : ''
+        });
+      });
+      this.setData({ platforms: enriched });
     });
   },
 

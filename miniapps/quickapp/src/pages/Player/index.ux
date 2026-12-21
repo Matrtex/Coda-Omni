@@ -134,7 +134,7 @@ export default {
 <style>
 .page {
   flex-direction: column;
-  background-color: #0b0d14;
+  background-color: #0b0b0d;
   padding: 28px 32px 0;
 }
 .empty-box {
@@ -144,12 +144,12 @@ export default {
   align-items: center;
 }
 .empty-title {
-  color: #ffffff;
+  color: #f2f3f6;
   font-size: 32px;
   font-weight: bold;
 }
 .empty-sub {
-  color: #9aa3b8;
+  color: #8e9099;
   font-size: 24px;
   margin-top: 12px;
 }
@@ -167,13 +167,13 @@ export default {
   margin-right: 16px;
 }
 .now-title {
-  color: #ffffff;
+  color: #f2f3f6;
   font-size: 36px;
   font-weight: bold;
   lines: 1;
 }
 .now-artist {
-  color: #aeb7cb;
+  color: #a6a9b2;
   font-size: 25px;
   margin-top: 6px;
   lines: 1;
@@ -184,8 +184,8 @@ export default {
   line-height: 80px;
   text-align: center;
   border-radius: 999px;
-  background-color: #1c2132;
-  color: #cfd6e6;
+  background-color: #1a1b20;
+  color: #d0d3dc;
   font-size: 36px;
 }
 .fav-on {
@@ -197,7 +197,7 @@ export default {
   align-items: center;
 }
 .offset-info {
-  color: #9aa3b8;
+  color: #8e9099;
   font-size: 23px;
 }
 .offset-ops {
@@ -207,14 +207,14 @@ export default {
   padding: 6px 18px;
   margin-left: 10px;
   border-radius: 999px;
-  background-color: #1c2132;
-  color: #ffffff;
+  background-color: #1a1b20;
+  color: #f2f3f6;
   font-size: 22px;
 }
 .lyric-list {
   flex: 1;
   margin: 20px 0;
-  background-color: #131724;
+  background-color: #141418;
   border-radius: 24px;
   padding: 20px;
 }
@@ -223,12 +223,12 @@ export default {
   padding: 14px 8px;
 }
 .lrc-text {
-  color: #7c869d;
+  color: #7c7f89;
   font-size: 26px;
   text-align: center;
 }
 .lrc-active {
-  color: #ffffff;
+  color: #f2f3f6;
   font-size: 32px;
   font-weight: bold;
 }
@@ -236,15 +236,15 @@ export default {
   flex-direction: column;
 }
 .slider {
-  selected-color: #fa2d48;
-  color: #2f364c;
+  selected-color: #f2f3f6;
+  color: #2a2b32;
 }
 .time-row {
   justify-content: space-between;
   margin-top: 4px;
 }
 .time-txt {
-  color: #9aa3b8;
+  color: #8e9099;
   font-size: 22px;
 }
 .controls {
@@ -255,38 +255,39 @@ export default {
 .ctrl-minor {
   padding: 12px 20px;
   border-radius: 999px;
-  background-color: #1b2030;
-  color: #d6dceb;
+  background-color: #1a1b20;
+  color: #d6d8e0;
   font-size: 23px;
 }
 .ctrl-btn {
   padding: 16px 24px;
   border-radius: 999px;
-  background-color: #1e2436;
-  color: #ffffff;
+  background-color: #1a1b20;
+  color: #f2f3f6;
   font-size: 25px;
 }
 .ctrl-main {
   padding: 22px 42px;
   border-radius: 999px;
-  background-color: #fa2d48;
-  color: #ffffff;
+  background-color: #f2f3f6;
+  color: #0e0f12;
   font-size: 28px;
   font-weight: bold;
 }
 .tab-bar {
   height: 96px;
-  background-color: #111420;
+  background-color: #111114;
+  border-top: 1px solid rgba(255, 255, 255, 0.085);
   justify-content: space-around;
   align-items: center;
   margin: 0 -32px;
 }
 .tab-item {
-  color: #8e96a8;
+  color: #8e9099;
   font-size: 26px;
 }
 .tab-active {
-  color: #fa2d48;
+  color: #f2f3f6;
   font-weight: bold;
 }
 </style>

@@ -185,9 +185,25 @@ pub async fn stream_proxy(
     for name in ["content-type", "content-length", "content-range", "accept-ranges"] {
         if let Some(val) = upstream.headers().get(name) {
             if let Ok(hn) = HeaderName::from_bytes(name.as_bytes()) {
+                if name == "content-type" && !is_image {
+                    let raw_ct = val.to_str().unwrap_or("audio/mpeg");
+                    let clean_ct = raw_ct.split(';').next().unwrap_or("audio/mpeg").trim();
+                    let normalized = if clean_ct.eq_ignore_ascii_case("audio/x-m4p") {
+                        "audio/mp4"
+                    } else {
+                        clean_ct
+                    };
+                    if let Ok(hv) = HeaderValue::from_str(normalized) {
+                        out_headers.insert(hn, hv);
+                        continue;
+                    }
+                }
                 out_headers.insert(hn, val.clone());
             }
         }
+    }
+    if !is_image && !out_headers.contains_key("accept-ranges") {
+        out_headers.insert("accept-ranges", HeaderValue::from_static("bytes"));
     }
 
     let body = Body::from_stream(upstream.bytes_stream());

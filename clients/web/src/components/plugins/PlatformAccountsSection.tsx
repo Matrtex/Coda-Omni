@@ -1,13 +1,14 @@
 // 已接入音乐平台账号管理卡片区：展示访客可用状态、扫码/验证码/Cookie 登录入口与平台歌单/红心一键同步。
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, CloudDownload, LogIn, LogOut, Radio, UserCheck } from 'lucide-react';
+import { CloudDownload, LogIn, LogOut } from 'lucide-react';
 import { useApp } from '../../state/AppContext';
 import {
   bridgeApi,
   buildProxiedImageUrl,
   type PlatformAuthSummaryItem,
 } from '../../services/bridgeApi';
+import { PlatformLogo } from '../common/CodaIcons';
 import { GlassButton, GlassCard } from '../common/LiquidGlassUI';
 import { PlatformAuthModal } from './PlatformAuthModal';
 
@@ -15,6 +16,7 @@ export const PlatformAccountsSection: React.FC = () => {
   const {
     bridgeOnline,
     activeSources,
+    refreshAuthSummary,
     isSongLiked,
     toggleLikeSong,
     createLocalPlaylist,
@@ -90,7 +92,7 @@ export const PlatformAccountsSection: React.FC = () => {
     try {
       await bridgeApi.logoutAuth(item.source.id);
       notify(`已退出「${item.source.name}」账号，已切回访客模式`);
-      await loadSummary();
+      await Promise.all([loadSummary(), refreshAuthSummary()]);
     } catch (err) {
       notify(`退出失败：${err instanceof Error ? err.message : String(err)}`);
     }
@@ -107,37 +109,20 @@ export const PlatformAccountsSection: React.FC = () => {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 14 }}>
         {platforms.map((item) => {
           const { source, auth } = item;
-          const avatar = buildProxiedImageUrl(auth.profile?.avatarUrl);
           const nickname = auth.profile?.nickname;
 
           return (
             <GlassCard key={source.id} className="p-5 rounded-[22px]">
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                    {avatar ? (
-                      <img
-                        src={avatar}
-                        alt={nickname || source.name}
-                        style={{ width: 38, height: 38, borderRadius: '50%', objectFit: 'cover' }}
-                      />
-                    ) : (
-                      <div
-                        style={{
-                          width: 38,
-                          height: 38,
-                          borderRadius: '50%',
-                          background: auth.loggedIn ? 'rgba(52, 211, 153, 0.16)' : 'rgba(250, 45, 72, 0.14)',
-                          color: auth.loggedIn ? '#34d399' : '#fa2d48',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {auth.loggedIn ? <UserCheck size={18} /> : <Radio size={18} />}
-                      </div>
-                    )}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    <PlatformLogo
+                      sourceId={source.id}
+                      name={source.name}
+                      size={42}
+                      radius={10}
+                      fallbackColor={source.palette?.[0]}
+                    />
                     <div style={{ minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <strong style={{ fontSize: 15 }}>{source.name}</strong>
@@ -152,10 +137,30 @@ export const PlatformAccountsSection: React.FC = () => {
                           <span className="track-tag">访客音源已就绪</span>
                         )}
                       </div>
-                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                        {auth.loggedIn
-                          ? `当前账号：${nickname || '已认证听友'}`
-                          : '无需登录即可搜索、收听与浏览该平台访客音源'}
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                        {auth.loggedIn ? (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            {buildProxiedImageUrl(auth.profile?.avatarUrl) ? (
+                              <img
+                                className="sidebar-user-avatar"
+                                src={buildProxiedImageUrl(auth.profile?.avatarUrl)}
+                                alt={nickname || '听友'}
+                                style={{ width: 20, height: 20 }}
+                              />
+                            ) : (
+                              <span
+                                className="sidebar-user-avatar sidebar-user-initial"
+                                style={{ width: 20, height: 20, fontSize: 10.5 }}
+                                aria-hidden="true"
+                              >
+                                {(nickname || source.shortName || '乐').trim().slice(0, 1).toUpperCase()}
+                              </span>
+                            )}
+                            <span>当前账号：{nickname || '已认证听友'}</span>
+                          </span>
+                        ) : (
+                          '无需登录即可搜索、收听与浏览该平台访客音源'
+                        )}
                       </div>
                     </div>
                   </div>
@@ -176,7 +181,7 @@ export const PlatformAccountsSection: React.FC = () => {
                     <GlassButton
                       size="sm"
                       material="tinted"
-                      className="bg-[#fa2d48] text-white"
+                      className="bg-[#3f82f8] text-white"
                       icon={<LogIn size={13} />}
                       iconPosition="start"
                       onClick={() => setLoginTarget(item)}
@@ -222,7 +227,7 @@ export const PlatformAccountsSection: React.FC = () => {
           onSuccess={(nick) => {
             setLoginTarget(null);
             notify(`已登录「${loginTarget.source.name}」${nick ? `（${nick}）` : ''}`);
-            void loadSummary();
+            void Promise.all([loadSummary(), refreshAuthSummary()]);
           }}
         />
       )}

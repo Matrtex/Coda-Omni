@@ -29,7 +29,7 @@ async fn start_test_bridge(tag: &str) -> (String, PathBuf) {
         uuid::Uuid::new_v4().simple()
     ));
     std::fs::create_dir_all(&dir).expect("mkdir");
-    let state = BridgeState::new(dir.clone()).expect("state");
+    let state = BridgeState::new_without_builtins(dir.clone()).expect("state");
     let app = create_router(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
@@ -471,6 +471,63 @@ module.exports.activate = function (coda) {
         .await
         .unwrap();
     assert_eq!(boot_after["availablePlatforms"][0]["installed"], Value::Bool(true));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn test_builtin_platforms_out_of_box_and_toggleable() {
+    let dir = std::env::temp_dir().join(format!(
+        "coda-omni-builtin-test-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let state = BridgeState::new(dir.clone()).expect("state");
+    let app = create_router(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let base = format!("http://{addr}");
+    let client = reqwest::Client::new();
+
+    // 默认开箱即有 5 个内置音乐平台
+    let summary: Value = client
+        .get(format!("{base}/api/auth/summary"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let platforms = summary["platforms"].as_array().expect("platforms");
+    assert_eq!(platforms.len(), 5);
+    assert_eq!(platforms[0]["source"]["id"], "netease");
+    assert_eq!(platforms[0]["auth"]["builtIn"], Value::Bool(true));
+    assert_eq!(platforms[0]["auth"]["enabled"], Value::Bool(true));
+
+    // 关闭酷狗后，激活音源减少为 4 个且状态落盘
+    let toggle_res: Value = client
+        .patch(format!("{base}/api/platforms/kugou/toggle"))
+        .json(&json!({ "enabled": false }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(toggle_res["enabled"], Value::Bool(false));
+
+    let sources: Value = client
+        .get(format!("{base}/api/sources"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sources["sources"].as_array().unwrap().len(), 4);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,0 +1,51 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Coda-Omni 极简纯净单色几何矢量图标资源字典（24×24 网格，零冗余装饰与花哨圆点） -->
+
+    <SolidColorBrush x:Key="CodaIconMutedSolid" Color="#9A9EA8" />
+    <Pen x:Key="CodaIconMutedPen" Brush="#9A9EA8" Thickness="1.85" StartLineCap="Round" EndLineCap="Round" LineJoin="Round" />
+    <SolidColorBrush x:Key="CodaIconSunSolid" Color="#E4E8F2" />
+    <Pen x:Key="CodaIconSunPen" Brush="#E4E8F2" Thickness="1.85" StartLineCap="Round" EndLineCap="Round" LineJoin="Round" />
+    <SolidColorBrush x:Key="CodaIconMoonSolid" Color="#343844" />
+
+    <!-- 1. 本地无损音乐（静默中性态） -->
+    <DrawingImage x:Key="CodaIconLocalMusicMuted">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="Transparent">
+                    <GeometryDrawing.Geometry><RectangleGeometry Rect="0,0,24,24" /></GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="{StaticResource CodaIconMutedSolid}"
+                                 Geometry="M 12,3.6 A 8.4,8.4 0 1 0 12,20.4 A 8.4,8.4 0 1 0 12,3.6 Z M 11.1,7.6 C 11.1,7.1 11.5,6.7 12,6.7 C 12.5,6.7 12.9,7.1 12.9,7.6 V 13.0 L 14.8,11.1 C 15.1,10.8 15.7,10.8 16.0,11.1 C 16.3,11.4 16.3,12.0 16.0,12.3 L 12.6,15.7 C 12.3,16.0 11.7,16.0 11.4,15.7 L 8.0,12.3 C 7.7,12.0 7.7,11.4 8.0,11.1 C 8.3,10.8 8.9,10.8 9.2,11.1 L 11.1,13.0 Z" />
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
+    <!-- 2. 切换浅色主题（深色模式下显示：极简实心太阳核心 + 均匀短射线） -->
+    <DrawingImage x:Key="CodaIconThemeLight">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="Transparent">
+                    <GeometryDrawing.Geometry><RectangleGeometry Rect="0,0,24,24" /></GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="{StaticResource CodaIconSunSolid}"
+                                 Geometry="M 12,8.0 A 4.0,4.0 0 1 0 12,16.0 A 4.0,4.0 0 1 0 12,8.0 Z" />
+                <GeometryDrawing Pen="{StaticResource CodaIconSunPen}"
+                                 Geometry="M 12,3.4 V 5.2 M 12,18.8 V 20.6 M 3.4,12 H 5.2 M 18.8,12 H 20.6 M 5.9,5.9 L 7.2,7.2 M 16.8,16.8 L 18.1,18.1 M 18.1,5.9 L 16.8,7.2 M 7.2,16.8 L 5.9,18.1" />
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
+    <!-- 3. 切换深色主题（浅色模式下显示：纯净实心弯月剪影，彻底消除花哨红点） -->
+    <DrawingImage x:Key="CodaIconThemeDark">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="Transparent">
+                    <GeometryDrawing.Geometry><RectangleGeometry Rect="0,0,24,24" /></GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="{StaticResource CodaIconMoonSolid}"
+                                 Geometry="M 19.2,14.6 A 7.4,7.4 0 1 1 9.4,4.8 A 6.0,6.0 0 0 0 19.2,14.6 Z" />
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+</ResourceDictionary>

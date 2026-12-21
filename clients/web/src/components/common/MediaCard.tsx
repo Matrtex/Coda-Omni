@@ -1,9 +1,9 @@
-// 通用专辑 / 歌单 / 歌手封面卡片
+// 通用专辑 / 歌单 / 歌手封面卡片：统一接入液态玻璃 CardPlayButton 悬停播控与声波动画。
 
 import React from 'react';
-import { Play } from 'lucide-react';
 import { buildProxiedImageUrl } from '../../services/bridgeApi';
 import { generateCoverDataUri } from '../../services/localAudio';
+import { CardPlayButton } from './CardPlayButton';
 
 interface MediaCardProps {
   title: string;
@@ -11,6 +11,7 @@ interface MediaCardProps {
   coverUrl?: string;
   rounded?: boolean;
   badge?: string;
+  isPlayingActive?: boolean;
   onClick: () => void;
   onQuickPlay?: () => void;
 }
@@ -21,6 +22,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   coverUrl,
   rounded = false,
   badge,
+  isPlayingActive = false,
   onClick,
   onQuickPlay,
 }) => {
@@ -52,16 +54,11 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           </span>
         )}
         {onQuickPlay && (
-          <button
-            className="media-card-play"
-            title="播放"
-            onClick={(e) => {
-              e.stopPropagation();
-              onQuickPlay();
-            }}
-          >
-            <Play size={16} fill="currentColor" style={{ marginLeft: 2 }} />
-          </button>
+          <CardPlayButton
+            isPlayingActive={isPlayingActive}
+            label={isPlayingActive ? `暂停 ${title}` : `播放 ${title}`}
+            onClick={() => onQuickPlay()}
+          />
         )}
       </div>
       <div className="media-card-title" style={rounded ? { textAlign: 'center' } : undefined}>

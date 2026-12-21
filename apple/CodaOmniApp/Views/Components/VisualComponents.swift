@@ -1,6 +1,93 @@
-// Apple 全端 1:1 极清液态玻璃光学表面（OS 26 原生 .glassEffect + OS 15–18 低不透明度微边与指针聚光灯）与无拇指细轨进度条。
+// Apple 全端深浅双套单一液态玻璃光学基准（CodaLiquidGlassSpec）、iOS 26 原生 .glassEffect、水珠进度条与真实用户头像组件。
 
+import ImageIO
 import SwiftUI
+
+/// 全应用唯一深浅双套液态玻璃与纯净中性色板基准：严禁组件维护独立玻璃常量。
+struct CodaLiquidGlassSpec {
+    let isDark: Bool
+    let pageBg: Color
+    let sidebarBg: Color
+    let accentColor: Color
+    let accentForegroundInk: Color
+    let primaryInk: Color
+    let secondaryInk: Color
+    let cardBg: Color
+    let chipBg: Color
+    let inputBg: Color
+    let hairline: Color
+    let glassFaceTop: Color
+    let glassFaceBottom: Color
+    let sheenTop: Color
+    let sheenBottom: Color
+    let edgeTop: Color
+    let edgeMid: Color
+    let edgeBottom: Color
+    let edgeLineWidth: CGFloat
+    let shadowColor: Color
+    let shadowRadius: CGFloat
+    let shadowY: CGFloat
+
+    /// 深色模式唯一基准：纯净中性黑曜石画布 #0B0B0D、烟熏黑曜石玻璃 #0B0B0E、极隐暗晶细边与纯白高对比强调色。
+    static let dark = CodaLiquidGlassSpec(
+        isDark: true,
+        pageBg: Color(red: 0.043, green: 0.043, blue: 0.051),
+        sidebarBg: Color(red: 0.055, green: 0.055, blue: 0.063),
+        accentColor: Color(red: 0.95, green: 0.955, blue: 0.97),
+        accentForegroundInk: Color(red: 0.06, green: 0.062, blue: 0.075),
+        primaryInk: Color(red: 0.965, green: 0.969, blue: 0.98),
+        secondaryInk: Color.white.opacity(0.62),
+        cardBg: Color.white.opacity(0.055),
+        chipBg: Color.white.opacity(0.11),
+        inputBg: Color.white.opacity(0.09),
+        hairline: Color.white.opacity(0.08),
+        glassFaceTop: Color(red: 0.043, green: 0.043, blue: 0.055).opacity(0.66),
+        glassFaceBottom: Color(red: 0.043, green: 0.043, blue: 0.055).opacity(0.58),
+        sheenTop: Color.white.opacity(0.065),
+        sheenBottom: Color.black.opacity(0.06),
+        edgeTop: Color.white.opacity(0.14),
+        edgeMid: Color.white.opacity(0.06),
+        edgeBottom: Color.white.opacity(0.04),
+        edgeLineWidth: 0.7,
+        shadowColor: Color.black.opacity(0.42),
+        shadowRadius: 18,
+        shadowY: 6
+    )
+
+    /// 浅色模式唯一基准：纯净瓷白画布 #FAFAFB、零黑边瓷白通透磨砂、柔和空气阴影与高对比曜石墨色强调。
+    static let light = CodaLiquidGlassSpec(
+        isDark: false,
+        pageBg: Color(red: 0.98, green: 0.98, blue: 0.984),
+        sidebarBg: Color(red: 0.953, green: 0.953, blue: 0.961),
+        accentColor: Color(red: 0.08, green: 0.085, blue: 0.10),
+        accentForegroundInk: Color.white,
+        primaryInk: Color(red: 0.08, green: 0.085, blue: 0.10),
+        secondaryInk: Color(red: 0.38, green: 0.40, blue: 0.45),
+        cardBg: Color.black.opacity(0.035),
+        chipBg: Color.black.opacity(0.06),
+        inputBg: Color.black.opacity(0.048),
+        hairline: Color.black.opacity(0.07),
+        glassFaceTop: Color.white.opacity(0.76),
+        glassFaceBottom: Color(red: 0.972, green: 0.976, blue: 0.986).opacity(0.64),
+        sheenTop: Color.white.opacity(0.42),
+        sheenBottom: Color.clear,
+        edgeTop: Color.white.opacity(0.68),
+        edgeMid: Color.white.opacity(0.22),
+        edgeBottom: Color.white.opacity(0.32),
+        edgeLineWidth: 0.6,
+        shadowColor: Color.black.opacity(0.11),
+        shadowRadius: 18,
+        shadowY: 6
+    )
+
+    static func resolved(isDark: Bool) -> CodaLiquidGlassSpec {
+        isDark ? .dark : .light
+    }
+
+    static func resolved(for colorScheme: ColorScheme) -> CodaLiquidGlassSpec {
+        colorScheme == .dark ? .dark : .light
+    }
+}
 
 struct CodaGlassSurface<S: Shape>: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
@@ -8,118 +95,78 @@ struct CodaGlassSurface<S: Shape>: ViewModifier {
     let interactive: Bool
     let isOverlay: Bool
 
-    @State private var hoverPoint: CGPoint?
-    @State private var isHovering = false
-
     func body(content: Content) -> some View {
         let dark = isOverlay || colorScheme == .dark
-        let shadowColor = Color.black.opacity(dark ? 0.22 : 0.09)
+        let spec = CodaLiquidGlassSpec.resolved(isDark: dark)
 
         #if compiler(>=6.2)
         if #available(iOS 26.0, macOS 26.0, *) {
             content
-                .glassEffect(interactive ? .clear.interactive() : .clear, in: shape)
-                .shadow(color: shadowColor, radius: 14, y: 5)
+                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+                .shadow(color: spec.shadowColor, radius: spec.shadowRadius, y: spec.shadowY)
         } else {
-            legacyGlass(content, dark: dark, shadowColor: shadowColor)
+            legacyGlass(content, spec: spec)
         }
         #else
-        legacyGlass(content, dark: dark, shadowColor: shadowColor)
+        legacyGlass(content, spec: spec)
         #endif
     }
 
     @ViewBuilder
-    private func legacyGlass(_ content: Content, dark: Bool, shadowColor: Color) -> some View {
-        let faceOpacity = dark ? 0.12 : 0.10
-        let edgeHighlight = dark ? 0.30 : 0.56
-        let edgeMid = dark ? 0.05 : 0.10
-        let edgeEcho = dark ? 0.16 : 0.28
-
-        let layered = content
+    private func legacyGlass(_ content: Content, spec: CodaLiquidGlassSpec) -> some View {
+        content
             .background {
                 ZStack {
                     Color.clear.background(.ultraThinMaterial, in: shape)
 
-                    shape.fill((dark ? Color.black : Color.white).opacity(faceOpacity))
-
                     shape.fill(
                         LinearGradient(
-                            colors: [
-                                Color.white.opacity(dark ? 0.07 : 0.18),
-                                Color.white.opacity(0.01),
-                                Color.black.opacity(dark ? 0.06 : 0.02),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                            colors: [spec.glassFaceTop, spec.glassFaceBottom],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
                     )
 
-                    if interactive, isHovering, let pt = hoverPoint {
-                        GeometryReader { proxy in
-                            let w = max(proxy.size.width, 1)
-                            let h = max(proxy.size.height, 1)
-                            let radius = max(44, min(max(w, h), 240) * 0.55)
-                            let center = UnitPoint(x: pt.x / w, y: pt.y / h)
-                            ZStack {
-                                shape.fill(
-                                    RadialGradient(
-                                        colors: [Color.white.opacity(dark ? 0.15 : 0.28), Color.clear],
-                                        center: center,
-                                        startRadius: 0,
-                                        endRadius: radius
-                                    )
-                                )
-                                shape.stroke(
-                                    RadialGradient(
-                                        colors: [Color.white.opacity(dark ? 0.52 : 0.86), Color.clear],
-                                        center: center,
-                                        startRadius: 0,
-                                        endRadius: radius * 1.1
-                                    ),
-                                    lineWidth: 1.3
-                                )
-                                .clipShape(shape)
-                            }
-                        }
-                    }
+                    shape.fill(
+                        LinearGradient(
+                            colors: [spec.sheenTop, Color.clear, spec.sheenBottom],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
 
-                    // 1pt 极细方向性菲涅尔微边（完全内收裁剪，避免厚重白框感）
+                    // 统一纯白方向性晶光微边（浅色彻底零黑边，深色维持 0.14 极隐暗晶细边）
                     shape.stroke(
                         LinearGradient(
-                            colors: [
-                                Color.white.opacity(edgeHighlight),
-                                Color.white.opacity(edgeMid),
-                                Color.white.opacity(edgeEcho),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                            colors: [spec.edgeTop, spec.edgeMid, spec.edgeBottom],
+                            startPoint: .top,
+                            endPoint: .bottom
                         ),
-                        lineWidth: 1
+                        lineWidth: spec.edgeLineWidth
                     )
                     .clipShape(shape)
                 }
                 .allowsHitTesting(false)
             }
             .clipShape(shape)
-            .shadow(color: shadowColor, radius: 12, y: 4)
+            .shadow(color: spec.shadowColor, radius: spec.shadowRadius, y: spec.shadowY)
+    }
+}
 
-        #if os(macOS)
-        if interactive {
-            layered.onContinuousHover { phase in
-                switch phase {
-                case .active(let location):
-                    hoverPoint = location
-                    if !isHovering { isHovering = true }
-                case .ended:
-                    isHovering = false
-                }
-            }
-        } else {
-            layered
-        }
-        #else
-        layered
-        #endif
+/// Apple 全端统一 iOS G² 连续圆角（Squircle）形状封装，确保所有卡片、搜索栏与弹窗采用 `.continuous` 曲率过渡。
+struct IosSquircleShape: InsettableShape {
+    let radius: CGFloat
+    var insetAmount: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        RoundedRectangle(cornerRadius: max(0, radius - insetAmount), style: .continuous)
+            .path(in: rect.insetBy(dx: insetAmount, dy: insetAmount))
+    }
+
+    func inset(by amount: CGFloat) -> IosSquircleShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
     }
 }
 
@@ -130,6 +177,15 @@ extension View {
         isOverlay: Bool = false
     ) -> some View {
         modifier(CodaGlassSurface(shape: shape, interactive: interactive, isOverlay: isOverlay))
+    }
+
+    @ViewBuilder
+    func codaDisableSystemFocusRing() -> some View {
+        if #available(iOS 17.0, macOS 14.0, *) {
+            self.focusEffectDisabled()
+        } else {
+            self
+        }
     }
 }
 
@@ -148,14 +204,14 @@ struct FluidAmbientBackground: View {
 
     var body: some View {
         ZStack {
-            Color(red: 0.065, green: 0.068, blue: 0.082)
+            CodaLiquidGlassSpec.dark.pageBg
 
             if isLowMemory {
                 LinearGradient(
                     colors: [
                         palette.primary.opacity(hasArtwork ? 0.52 : 0.22),
                         palette.secondary.opacity(hasArtwork ? 0.42 : 0.16),
-                        Color(red: 0.065, green: 0.068, blue: 0.082),
+                        CodaLiquidGlassSpec.dark.pageBg,
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
@@ -180,25 +236,55 @@ struct FluidAmbientBackground: View {
                 }
 
                 RadialGradient(
-                    colors: [Color.black.opacity(0.14), Color.black.opacity(0.56)],
+                    colors: [Color.black.opacity(0.10), Color.black.opacity(0.46)],
                     center: .center,
                     startRadius: 40,
                     endRadius: 560
                 )
+
+                // 细腻胶片颗粒噪点层（柔和雾感并消除渐变色带）
+                Canvas { context, size in
+                    var state: UInt32 = 0x5A17C93D
+                    let step: CGFloat = 4
+                    var y: CGFloat = 0
+                    while y < size.height {
+                        var x: CGFloat = 0
+                        while x < size.width {
+                            state ^= state << 13
+                            state ^= state >> 17
+                            state ^= state << 5
+                            if (state & 0x7) == 0 {
+                                let light = (state & 0x8) != 0
+                                let rect = CGRect(x: x, y: y, width: 1.5, height: 1.5)
+                                context.fill(
+                                    Path(rect),
+                                    with: .color(light ? Color.white.opacity(0.055) : Color.black.opacity(0.045))
+                                )
+                            }
+                            x += step
+                        }
+                        y += step
+                    }
+                }
+                .allowsHitTesting(false)
             }
         }
         .ignoresSafeArea()
     }
 }
 
-/// 1:1 极简无粗点细轨进度条（静止态 4pt 细轨无拇指块，拖拽时轻盈加粗响应）。
+/// 可拖拽 iOS 26 液态玻璃水珠进度条：静息纯简细轨，按住拖拽时轨道平滑加粗并浮现晶透液态玻璃水珠胶囊随指滑动。
 struct FluidScrubberBar: View {
     let progress: Double
     let onScrubChanged: (Double) -> Void
     let onScrubEnded: (Double) -> Void
 
     @State private var isDragging = false
+    @State private var isHovering = false
     @State private var dragFraction: Double = 0
+    @State private var lastDragX: CGFloat?
+    @State private var stretchX: CGFloat = 1.0
+    @State private var squashY: CGFloat = 1.0
 
     private var displayedFraction: Double {
         let raw = isDragging ? dragFraction : progress
@@ -207,8 +293,15 @@ struct FluidScrubberBar: View {
 
     var body: some View {
         GeometryReader { geo in
-            let trackH: CGFloat = isDragging ? 7 : 4.5
-            let fillW = max(trackH, geo.size.width * CGFloat(displayedFraction))
+            let width = max(geo.size.width, 1)
+            let trackH: CGFloat = isDragging ? 7.5 : (isHovering ? 5.5 : 4.5)
+            let fillW = max(trackH, width * CGFloat(displayedFraction))
+            let dropletW: CGFloat = 24
+            let dropletH: CGFloat = 14
+            let dropletX = min(max(fillW - dropletW * 0.5, -2), max(-2, width - dropletW + 2))
+            let dropletOpacity: Double = isDragging ? 1.0 : (isHovering ? 0.78 : 0.0)
+            let dropletScaleX: CGFloat = isDragging ? stretchX : (isHovering ? 0.62 : 0.42)
+            let dropletScaleY: CGFloat = isDragging ? squashY : (isHovering ? 0.72 : 0.42)
 
             ZStack(alignment: .leading) {
                 Capsule()
@@ -216,29 +309,117 @@ struct FluidScrubberBar: View {
                     .frame(height: trackH)
 
                 Capsule()
-                    .fill(Color.white.opacity(isDragging ? 1.0 : 0.9))
+                    .fill(Color.white.opacity(isDragging ? 1.0 : 0.90))
                     .frame(width: fillW, height: trackH)
+
+                // iOS 26 晶透液态玻璃滑动水珠胶囊（复用统一 codaLiquidGlass，零黑边）
+                ZStack {
+                    Capsule()
+                        .fill(Color.white.opacity(0.22))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.56), Color.clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .padding(.horizontal, 3)
+                        .padding(.top, 1.4)
+                        .padding(.bottom, 7.5)
+                }
+                .frame(width: dropletW, height: dropletH)
+                .codaLiquidGlass(in: Capsule(), interactive: true)
+                .scaleEffect(x: dropletScaleX, y: dropletScaleY)
+                .opacity(dropletOpacity)
+                .offset(x: dropletX)
+                .allowsHitTesting(false)
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
+            .onHover { hovering in
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.76)) {
+                    isHovering = hovering
+                }
+            }
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        let frac = min(max(Double(value.location.x / max(geo.size.width, 1)), 0.0), 1.0)
+                        let frac = min(max(Double(value.location.x / width), 0.0), 1.0)
+                        let velocity = lastDragX.map { abs(value.location.x - $0) } ?? 0
+                        lastDragX = value.location.x
                         isDragging = true
                         dragFraction = frac
+                        stretchX = 1.0 + min(velocity * 0.012, 0.16)
+                        squashY = 1.0 - min(velocity * 0.006, 0.09)
                         onScrubChanged(frac)
                     }
                     .onEnded { value in
-                        let frac = min(max(Double(value.location.x / max(geo.size.width, 1)), 0.0), 1.0)
+                        let frac = min(max(Double(value.location.x / width), 0.0), 1.0)
+                        lastDragX = nil
                         isDragging = false
                         dragFraction = frac
+                        stretchX = 1.0
+                        squashY = 1.0
                         onScrubEnded(frac)
                     }
             )
-            .animation(.easeOut(duration: 0.14), value: isDragging)
+            .animation(.spring(response: 0.24, dampingFraction: 0.70), value: isDragging)
         }
-        .frame(height: 20)
+        .frame(height: 24)
+    }
+}
+
+/// 真实用户圆形头像视图：优先加载远程 HTTPS 头像，空缺或加载中平滑回退为高对比首字或账户图标。
+struct UserAvatarCircleView: View {
+    let avatarUrl: String?
+    let fallbackText: String
+    var size: CGFloat = 22
+    var chipBg: Color = Color.white.opacity(0.14)
+    var inkColor: Color = .white
+
+    private var initialGlyph: String {
+        let trimmed = fallbackText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "" : String(trimmed.prefix(1)).uppercased()
+    }
+
+    var body: some View {
+        ZStack {
+            Circle().fill(chipBg)
+
+            if initialGlyph.isEmpty {
+                Image(systemName: "person.fill")
+                    .font(.system(size: max(9, size * 0.44), weight: .semibold))
+                    .foregroundColor(inkColor.opacity(0.84))
+            } else {
+                Text(initialGlyph)
+                    .font(.system(size: max(10, size * 0.44), weight: .semibold))
+                    .foregroundColor(inkColor.opacity(0.90))
+            }
+
+            if let str = avatarUrl, let url = URL(string: str) {
+                if url.isFileURL, let cgImg = loadLocalAvatarCGImage(url: url) {
+                    Image(decorative: cgImg, scale: 1.0)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    AsyncImage(url: url) { phase in
+                        if case .success(let image) = phase {
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+
+    private func loadLocalAvatarCGImage(url: URL) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(src, 0, nil)
     }
 }
 
@@ -246,34 +427,58 @@ struct CodaBrandMarkView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let bg = colorScheme == .light ? Color(red: 0.96, green: 0.965, blue: 0.98) : Color(red: 0.12, green: 0.125, blue: 0.15)
-        let ink = colorScheme == .light ? Color(red: 0.1, green: 0.11, blue: 0.14) : Color(red: 0.96, green: 0.965, blue: 0.98)
+        let isLight = colorScheme == .light
+        let spec = CodaLiquidGlassSpec.resolved(for: colorScheme)
+        let bg = isLight ? spec.pageBg : spec.sidebarBg
+        let stroke = isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.14)
+        let leftInk = spec.primaryInk
+        let rightInk = isLight ? Color(red: 0.435, green: 0.455, blue: 0.502) : Color(red: 0.62, green: 0.64, blue: 0.682)
 
         ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            IosSquircleShape(radius: 8)
                 .fill(bg)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(ink.opacity(0.12), lineWidth: 0.7)
+                    IosSquircleShape(radius: 8)
+                        .stroke(stroke, lineWidth: 0.7)
                 )
 
-            Circle()
-                .trim(from: 0.13, to: 0.87)
-                .stroke(ink, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                .frame(width: 17, height: 17)
+            // 02 · 破界飞跃双音（双阶铂银纯矢量，基于 256×256 画布等比映射）
+            GeometryReader { geo in
+                let scale = min(geo.size.width, geo.size.height) / 256.0
+                let pt: (CGFloat, CGFloat) -> CGPoint = { x, y in
+                    CGPoint(x: (x + 6.0) * scale, y: (y + 6.0) * scale)
+                }
 
-            HStack(spacing: 1.5) {
-                Capsule().fill(ink).frame(width: 1.6, height: 5.0)
-                Capsule().fill(ink).frame(width: 1.6, height: 9.8)
-                Capsule().fill(ink).frame(width: 1.6, height: 7.2)
-                Capsule().fill(ink).frame(width: 1.5, height: 4.4)
+                Path { p in
+                    p.move(to: pt(188.5, 64.5))
+                    p.addCurve(to: pt(171.0, 50.1), control1: pt(188.5, 55.2), control2: pt(180.1, 48.2))
+                    p.addLine(to: pt(106.2, 63.2))
+                    p.addCurve(to: pt(92.8, 79.7), control1: pt(98.3, 64.8), control2: pt(92.8, 71.7))
+                    p.addCurve(to: pt(108.1, 92.1), control1: pt(92.8, 87.8), control2: pt(100.1, 93.7))
+                    p.addLine(to: pt(166.5, 80.2))
+                    p.addCurve(to: pt(172.7, 85.3), control1: pt(169.8, 79.5), control2: pt(172.7, 82.0))
+                    p.addLine(to: pt(172.7, 134.8))
+                    p.addCurve(to: pt(154.5, 131.6), control1: pt(167.8, 131.6), control2: pt(161.3, 130.3))
+                    p.addCurve(to: pt(131.8, 159.2), control1: pt(139.9, 134.4), control2: pt(129.6, 146.6))
+                    p.addCurve(to: pt(162.5, 177.3), control1: pt(134.0, 171.8), control2: pt(147.7, 180.0))
+                    p.addCurve(to: pt(188.5, 149.2), control1: pt(177.6, 174.5), control2: pt(188.5, 162.2))
+                    p.closeSubpath()
+                }
+                .fill(rightInk)
+
+                Path { p in
+                    p.move(to: pt(92.3, 114.2))
+                    p.addCurve(to: pt(100.2, 106.3), control1: pt(92.3, 109.8), control2: pt(95.8, 106.3))
+                    p.addCurve(to: pt(108.1, 114.2), control1: pt(104.6, 106.3), control2: pt(108.1, 109.8))
+                    p.addLine(to: pt(108.1, 165.4))
+                    p.addCurve(to: pt(82.2, 193.5), control1: pt(108.1, 178.4), control2: pt(97.3, 190.7))
+                    p.addCurve(to: pt(51.5, 175.4), control1: pt(67.4, 196.2), control2: pt(53.7, 188.0))
+                    p.addCurve(to: pt(74.2, 147.8), control1: pt(49.3, 162.8), control2: pt(59.6, 150.6))
+                    p.addCurve(to: pt(92.3, 151.0), control1: pt(80.9, 146.5), control2: pt(87.4, 147.8))
+                    p.closeSubpath()
+                }
+                .fill(leftInk)
             }
-            .rotationEffect(.degrees(-11))
-
-            Circle()
-                .fill(Color(red: 0.98, green: 0.18, blue: 0.28))
-                .frame(width: 3.6, height: 3.6)
-                .offset(x: 8.5, y: -1)
         }
         .frame(width: 30, height: 30)
     }

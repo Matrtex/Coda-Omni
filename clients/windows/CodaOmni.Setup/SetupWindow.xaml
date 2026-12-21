@@ -1,0 +1,243 @@
+<Window x:Class="CodaOmni.Setup.SetupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell"
+        Title="Coda-Omni 安装向导"
+        Icon="pack://application:,,,/Assets/app.ico"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
+        Width="536"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        WindowStartupLocation="CenterScreen">
+    <!-- 旗舰级液态玻璃 Windows 原生安装与维护向导：智能识别本机旧安装，支持一键覆盖升级、直接打开与无损卸载 -->
+    <Grid x:Name="CaptureRoot" Background="Transparent">
+        <Grid Margin="16">
+            <!-- 外部柔和悬浮投影（内缩 1.5px，零深色边缘透出） -->
+            <shell:IosSquircleBorder Margin="1.5" CornerRadius="24" Background="#1E000000" ClipContent="False" IsHitTestVisible="False">
+                <shell:IosSquircleBorder.Effect>
+                    <DropShadowEffect BlurRadius="26" ShadowDepth="6" Opacity="0.46" Color="#000000" />
+                </shell:IosSquircleBorder.Effect>
+            </shell:IosSquircleBorder>
+
+            <!-- 圆角黑曜石液态玻璃主体（采用精确 RectangleGeometry 裁剪，保证四角绝对光滑无溢色） -->
+            <Grid x:Name="ShellContainer">
+                <Grid x:Name="ShellClippedHost" ClipToBounds="True" SizeChanged="OnShellSizeChanged">
+                    <!-- 底层纯净碳黑黑曜石画布（零蓝偏、高级静谧） -->
+                    <Border Background="#0B0B0E" />
+
+                    <!-- 极淡中性铂银空气雾光（营造液态玻璃景深，无发蓝偏色） -->
+                    <Ellipse Width="350" Height="270" HorizontalAlignment="Left" VerticalAlignment="Top"
+                             Margin="-90,-110,0,0" IsHitTestVisible="False">
+                        <Ellipse.Fill>
+                            <RadialGradientBrush>
+                                <GradientStop Color="#1CFFFFFF" Offset="0.0" />
+                                <GradientStop Color="#00FFFFFF" Offset="1.0" />
+                            </RadialGradientBrush>
+                        </Ellipse.Fill>
+                    </Ellipse>
+                    <Ellipse Width="340" Height="250" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                             Margin="0,0,-90,-100" IsHitTestVisible="False">
+                        <Ellipse.Fill>
+                            <RadialGradientBrush>
+                                <GradientStop Color="#14D8DCE4" Offset="0.0" />
+                                <GradientStop Color="#00D8DCE4" Offset="1.0" />
+                            </RadialGradientBrush>
+                        </Ellipse.Fill>
+                    </Ellipse>
+
+                    <!-- 极细微颗粒质感层（后台初始化注入平铺纹理） -->
+                    <Rectangle x:Name="SetupGrainLayer" Opacity="0.032" IsHitTestVisible="False" />
+
+                    <!-- 主内容区 -->
+                    <StackPanel Margin="30,22,30,22">
+                        <!-- 顶部栏：拖拽区 + 平台版本胶囊 + 圆形关闭按钮 -->
+                        <Grid Background="Transparent" MouseLeftButtonDown="OnDragWindow" Margin="0,0,0,18">
+                            <Border HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    CornerRadius="12" Background="#14FFFFFF" BorderBrush="#1EFFFFFF"
+                                    BorderThickness="0.8" Padding="11,4">
+                                <TextBlock x:Name="TopVersionPill" Text="v0.1.0 · Windows x64 原生"
+                                           FontSize="11" FontWeight="Medium" Foreground="#BCFFFFFF" />
+                            </Border>
+                            <Button x:Name="BtnClose" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                    Style="{StaticResource SetupIconCloseButton}" Click="OnCloseClick" ToolTip="关闭" />
+                        </Grid>
+
+                        <!-- 中央品牌视觉与状态识别区 -->
+                        <StackPanel HorizontalAlignment="Center" Margin="0,4,0,22">
+                            <Grid Width="78" Height="78" HorizontalAlignment="Center" Margin="0,0,0,16">
+                                <Ellipse Width="74" Height="74" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                                    <Ellipse.Fill>
+                                        <RadialGradientBrush>
+                                            <GradientStop Color="#38FFFFFF" Offset="0.0" />
+                                            <GradientStop Color="#00FFFFFF" Offset="1.0" />
+                                        </RadialGradientBrush>
+                                    </Ellipse.Fill>
+                                </Ellipse>
+                                <Image Source="pack://application:,,,/Assets/logo-dark.png" Width="72" Height="72"
+                                       Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Image.Effect>
+                                        <DropShadowEffect BlurRadius="20" ShadowDepth="6" Opacity="0.52" Color="#000000" />
+                                    </Image.Effect>
+                                </Image>
+                            </Grid>
+
+                            <TextBlock x:Name="HeroTitle" Text="安装 Coda-Omni" FontSize="23" FontWeight="Bold"
+                                       Foreground="#FFFFFF" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="HeroSubtitle" Text="全平台原生高性能音乐客户端 · 零 WebView"
+                                       FontSize="12.5" Foreground="#92FFFFFF" HorizontalAlignment="Center"
+                                       TextAlignment="Center" Margin="0,6,0,0" />
+
+                            <!-- 已安装检测状态胶囊（检测到本机已有安装时自动显示，精确半高圆角呈现标准胶囊形态） -->
+                            <Border x:Name="InstalledBadgeBorder" Visibility="Collapsed"
+                                    HorizontalAlignment="Center" Margin="0,14,0,0"
+                                    CornerRadius="13" Background="#1622C55E" BorderBrush="#4022C55E"
+                                    BorderThickness="0.85" Padding="12,5" MaxWidth="444">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="#22C55E" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <TextBlock x:Name="InstalledBadgeText" Text="已检测到本机安装"
+                                               FontSize="11.5" FontWeight="Medium" Foreground="#E2FFFFFF"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- 主操作按钮区：全新安装模式 -->
+                        <StackPanel x:Name="FreshActionsPanel" Visibility="Visible">
+                            <Button x:Name="BtnFreshInstall" Content="立即安装 Coda-Omni"
+                                    Style="{StaticResource SetupPrimaryPillButton}"
+                                    Click="OnInstallOrUpdateClick" HorizontalAlignment="Stretch" />
+                            <TextBlock x:Name="PathSummaryText" Text="安装至 C:\Users\...\Coda-Omni"
+                                       FontSize="11.5" Foreground="#6EFFFFFF" HorizontalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" MaxWidth="440" Margin="0,10,0,0" />
+                        </StackPanel>
+
+                        <!-- 主操作按钮区：已安装智能维护模式（覆盖更新/升级 + 直接打开应用） -->
+                        <Grid x:Name="MaintenanceActionsGrid" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="BtnUpdateRepair" Grid.Column="0" Content="覆盖更新 / 修复"
+                                    Style="{StaticResource SetupPrimaryPillButton}"
+                                    Click="OnInstallOrUpdateClick" />
+                            <Button x:Name="BtnOpenInstalled" Grid.Column="2" Content="直接打开应用"
+                                    Style="{StaticResource SetupGlassPillButton}"
+                                    Click="OnLaunchInstalledClick" />
+                        </Grid>
+
+                        <!-- 内联卸载确认卡片（零丑陋系统弹窗） -->
+                        <Border x:Name="UninstallConfirmCard" Visibility="Collapsed" Margin="0,14,0,0"
+                                CornerRadius="16" Background="#16FA2D48" BorderBrush="#40FA2D48"
+                                BorderThickness="0.9" Padding="16,14">
+                            <StackPanel>
+                                <TextBlock Text="确定要从本机卸载 Coda-Omni 吗？" FontSize="13.5" FontWeight="SemiBold" Foreground="#FFFFFF" />
+                                <TextBlock Text="将移除主程序、开始菜单与桌面快捷方式，您的歌单与登录缓存会被安全保留。"
+                                           FontSize="12" Foreground="#B0FFFFFF" TextWrapping="Wrap" Margin="0,4,0,12" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="1" Content="取消" Style="{StaticResource SetupCompactGlassButton}"
+                                            Height="34" Padding="16,0" Margin="0,0,8,0" Click="OnCancelUninstallClick" />
+                                    <Button x:Name="BtnConfirmUninstall" Grid.Column="2" Content="确认卸载"
+                                            Style="{StaticResource SetupPrimaryPillButton}"
+                                            Height="34" Padding="18,0" FontSize="12.5" Click="OnConfirmUninstallClick" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 实时安装 / 升级 / 卸载进度卡片 -->
+                        <Border x:Name="ProgressCard" Visibility="Collapsed" Margin="0,14,0,0"
+                                CornerRadius="16" Background="#10FFFFFF" BorderBrush="#1CFFFFFF"
+                                BorderThickness="0.85" Padding="16,14">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="StatusText" Grid.Column="0" Text="正在准备安装…"
+                                               FontSize="12.5" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="PercentText" Grid.Column="1" Text="0%"
+                                               FontSize="12" FontWeight="SemiBold" Foreground="#B4FFFFFF" Margin="10,0,0,0" />
+                                </Grid>
+                                <ProgressBar x:Name="InstallProgress" Style="{StaticResource SetupLiquidProgressBar}"
+                                             Minimum="0" Maximum="100" Value="0" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 次级辅助操作行：展开自定义安装选项 / 卸载入口 -->
+                        <Grid x:Name="UtilityRow" Margin="0,12,0,0">
+                            <Button x:Name="BtnToggleOptions" HorizontalAlignment="Left"
+                                    Content="自定义安装选项 ▾" Style="{StaticResource SetupGhostLinkButton}"
+                                    Click="OnToggleOptionsClick" />
+                            <Button x:Name="BtnUninstallPrompt" HorizontalAlignment="Right" Visibility="Collapsed"
+                                    Content="卸载 Coda-Omni" Foreground="#D4FF7A8B"
+                                    Style="{StaticResource SetupGhostLinkButton}"
+                                    Click="OnShowUninstallConfirmClick" />
+                        </Grid>
+
+                        <!-- 可折叠自定义安装选项玻璃卡片 -->
+                        <Border x:Name="CustomOptionsCard" Visibility="Collapsed" Margin="0,8,0,0"
+                                CornerRadius="16" Background="#0DFFFFFF" BorderBrush="#1AFFFFFF"
+                                BorderThickness="0.85" Padding="16,14">
+                            <StackPanel>
+                                <TextBlock Text="安装目录" FontSize="12" FontWeight="SemiBold" Foreground="#BAFFFFFF" Margin="0,0,0,7" />
+                                <Grid Margin="0,0,0,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="TxtInstallDir" Grid.Column="0" Style="{StaticResource SetupGlassTextBox}"
+                                             TextChanged="OnInstallDirTextChanged" />
+                                    <Button x:Name="BtnBrowse" Grid.Column="1" Content="更改目录"
+                                            Style="{StaticResource SetupCompactGlassButton}"
+                                            Margin="8,0,0,0" Click="OnBrowseClick" />
+                                </Grid>
+
+                                <CheckBox x:Name="ChkDesktop" Content="创建桌面快捷方式" IsChecked="True"
+                                          Style="{StaticResource SetupModernCheckBox}" Margin="0,0,0,10" />
+                                <CheckBox x:Name="ChkStartMenu" Content="添加到开始菜单并注册「应用和功能」卸载项" IsChecked="True"
+                                          Style="{StaticResource SetupModernCheckBox}" Margin="0,0,0,10" />
+                                <CheckBox x:Name="ChkLaunch" Content="完成后自动启动 Coda-Omni" IsChecked="True"
+                                          Style="{StaticResource SetupModernCheckBox}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 极简底部版权栏（严格双列无重叠） -->
+                        <Border BorderBrush="#12FFFFFF" BorderThickness="0,0.8,0,0" Margin="0,18,0,0" Padding="0,12,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="PolyForm Noncommercial 1.0.0 · 免费非商业开源"
+                                           FontSize="11" Foreground="#5CFFFFFF" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="原生 WPF + Rust 音频引擎"
+                                           FontSize="11" Foreground="#5CFFFFFF" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+
+                <!-- 极隐暗晶微边（iOS 连续圆角自然收口，绝不泛白） -->
+                <shell:IosSquircleBorder CornerRadius="24" BorderThickness="0.75" ClipContent="False" IsHitTestVisible="False">
+                    <shell:IosSquircleBorder.BorderBrush>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#16FFFFFF" Offset="0.0" />
+                            <GradientStop Color="#0AFFFFFF" Offset="0.5" />
+                            <GradientStop Color="#08FFFFFF" Offset="1.0" />
+                        </LinearGradientBrush>
+                    </shell:IosSquircleBorder.BorderBrush>
+                </shell:IosSquircleBorder>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

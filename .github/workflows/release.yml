@@ -87,7 +87,7 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - name: 全量检查并生成每端唯一 C 端包
+      - name: 全量检查并生成 Web 与 Linux .deb 原生安装包
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -97,7 +97,7 @@ jobs:
           python3 tools/build_miniapp_targets.py --check
           mkdir -p out-pkg
           (cd clients/web/dist && zip -qry "../../../out-pkg/Coda-Omni-${VERSION}-Web.zip" .)
-          tar -czf "out-pkg/Coda-Omni-${VERSION}-Linux-x64.tar.gz" -C clients/linux src assets pyproject.toml README.md
+          python3 tools/build_linux_deb.py --version "${VERSION}" --out "out-pkg/Coda-Omni-${VERSION}-Linux-amd64.deb"
           zip -qry "out-pkg/Coda-Omni-${VERSION}-Miniapps.zip" miniapps/
 
       - uses: actions/upload-artifact@v4
@@ -107,7 +107,7 @@ jobs:
           if-no-files-found: error
 
   windows-release:
-    name: 打包 Windows 单文件开箱版（内嵌 Rust 引擎）
+    name: 打包 Windows 原生安装向导 Setup.exe（含静默热更新）
     needs: prepare
     runs-on: windows-latest
     steps:
@@ -117,7 +117,7 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: 编译内嵌 Rust 引擎并打包单一 Windows EXE
+      - name: 编译内嵌 Rust 引擎并打包 Windows 正式安装包 Setup.exe
         shell: pwsh
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -126,9 +126,13 @@ jobs:
           cargo test --manifest-path server/bridge-rs/Cargo.toml
           cargo build --release --manifest-path server/bridge-rs/Cargo.toml
           dotnet run --project clients/windows/CodaOmni.Windows.Tests/CodaOmni.Windows.Tests.csproj -c Release
-          dotnet publish clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o out-win-sc
+          dotnet publish clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:DebugType=none -p:DebugSymbols=false -p:EmbeddedBridgeBinaryPath=__NONE__ -o out-win-app
+          Copy-Item server/bridge-rs/target/release/coda-bridge.exe out-win-app/coda-bridge.exe
+          Compress-Archive -Path out-win-app/* -DestinationPath out-win-payload.zip -Force
+          $payloadAbs = (Resolve-Path out-win-payload.zip).Path
+          dotnet publish clients/windows/CodaOmni.Setup/CodaOmni.Setup.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false "-p:PayloadZipPath=$payloadAbs" -o out-win-setup
           New-Item -ItemType Directory -Force out-pkg | Out-Null
-          Copy-Item out-win-sc/CodaOmni.exe "out-pkg/Coda-Omni-${env:VERSION}-Windows-x64.exe"
+          Copy-Item out-win-setup/CodaOmniSetup.exe "out-pkg/Coda-Omni-${env:VERSION}-Windows-x64-Setup.exe"
 
       - uses: actions/upload-artifact@v4
         with:

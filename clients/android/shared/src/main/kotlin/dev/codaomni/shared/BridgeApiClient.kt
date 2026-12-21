@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 class BridgeApiClient(initialBaseUrl: String = "http://10.0.2.2:4318") {
     private var normalizedBase = initialBaseUrl.trim().trimEnd('/')
@@ -77,13 +78,92 @@ class BridgeApiClient(initialBaseUrl: String = "http://10.0.2.2:4318") {
         }.getOrDefault(false)
     }
 
-    suspend fun fetchRecommend(): List<SongModel> = withContext(Dispatchers.IO) {
+    suspend fun fetchRecommend(): List<SongModel> = fetchRecommendBundle().tracks
+
+    /** 按平台拉取实时公开热门搜索词（服务端随机打乱）。 */
+    suspend fun fetchHotSearchKeywords(sourceId: String = "aggregate"): List<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val root = request("GET", "/api/recommend")
-            val arr = root.optJSONArray("tracks") ?: return@runCatching emptyList()
+            val sid = sourceId.trim().ifEmpty { "aggregate" }
+            val enc = URLEncoder.encode(sid, "UTF-8")
+            val root = request("GET", "/api/search/hot?sourceId=$enc")
+            val arr = root.optJSONArray("keywords") ?: return@runCatching emptyList()
             buildList {
                 for (i in 0 until arr.length()) {
-                    add(parseSongObject(arr.getJSONObject(i), "plugin"))
+                    val kw = arr.optString(i).trim()
+                    if (kw.isNotEmpty()) add(kw)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun fetchRecommendBundle(pluginId: String? = null): RecommendBundleModel = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanId = pluginId?.trim().orEmpty()
+            val path = if (cleanId.isEmpty() || cleanId.equals("aggregate", ignoreCase = true)) {
+                "/api/recommend"
+            } else {
+                "/api/recommend?pluginId=${URLEncoder.encode(cleanId, "UTF-8")}"
+            }
+            val root = request("GET", path)
+            val tracks = buildList {
+                val arr = root.optJSONArray("tracks")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        add(parseSongObject(arr.getJSONObject(i), cleanId.ifEmpty { "plugin" }))
+                    }
+                }
+            }
+            val playlists = buildList {
+                val arr = root.optJSONArray("playlists")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        parsePlaylistObject(arr.optJSONObject(i), cleanId.ifEmpty { "netease" })?.let { add(it) }
+                    }
+                }
+            }
+            val albums = buildList {
+                val arr = root.optJSONArray("albums")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        parseAlbumObject(arr.optJSONObject(i), cleanId.ifEmpty { "netease" })?.let { add(it) }
+                    }
+                }
+            }
+            RecommendBundleModel(tracks = tracks, playlists = playlists, albums = albums)
+        }.getOrDefault(RecommendBundleModel())
+    }
+
+    suspend fun fetchSourcePlaylists(sourceId: String): List<PlaylistItemModel> = withContext(Dispatchers.IO) {
+        runCatching {
+            val enc = URLEncoder.encode(sourceId, "UTF-8")
+            val root = request("GET", "/api/sources/$enc/library")
+            val arr = root.optJSONArray("playlists") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    parsePlaylistObject(arr.optJSONObject(i), sourceId)?.let { add(it) }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun fetchPlaylistDetail(
+        sourceId: String,
+        playlistId: String,
+        name: String = "",
+    ): List<SongModel> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+                .put("sourceId", sourceId.ifBlank { "netease" })
+                .put("kind", "playlist")
+                .put("id", playlistId)
+                .put("name", name)
+            val root = request("POST", "/api/detail", body.toString())
+            val detail = root.optJSONObject("detail") ?: return@runCatching emptyList()
+            val arr = detail.optJSONArray("tracks") ?: detail.optJSONArray("songs") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val song = parseSongObject(arr.getJSONObject(i), sourceId)
+                    if (song.id.isNotBlank() && song.title.isNotBlank()) add(song)
                 }
             }
         }.getOrDefault(emptyList())
@@ -126,7 +206,9 @@ class BridgeApiClient(initialBaseUrl: String = "http://10.0.2.2:4318") {
                 if (url.isBlank()) return@runCatching null
                 val q = audio.optString("quality", quality)
                 val br = if (audio.has("bitrate")) audio.optDouble("bitrate", 0.0) else null
-                url to MusicFormatters.formatQualityLabel(q, br)
+                val isTrial = audio.optBoolean("isTrial", false)
+                val label = if (isTrial) "试听片段 · 30s" else MusicFormatters.formatQualityLabel(q, br)
+                url to label
             }.getOrNull()
         }
 
@@ -145,26 +227,45 @@ class BridgeApiClient(initialBaseUrl: String = "http://10.0.2.2:4318") {
         }.getOrDefault(Triple(null, null, null))
     }
 
-    suspend fun fetchComments(song: SongModel): List<CommentItemModel> = withContext(Dispatchers.IO) {
+    suspend fun fetchComments(song: SongModel): List<CommentItemModel> =
+        fetchCommentsWithTotal(song, "hot").first
+
+    suspend fun fetchCommentsWithTotal(
+        song: SongModel,
+        sort: String = "hot",
+    ): Pair<List<CommentItemModel>, Long> = withContext(Dispatchers.IO) {
         runCatching {
-            val body = JSONObject().put("song", songToJson(song)).put("limit", 20).put("offset", 0)
+            val normalizedSort = if (sort.equals("latest", ignoreCase = true)) "latest" else "hot"
+            val body = JSONObject()
+                .put("song", songToJson(song))
+                .put("sort", normalizedSort)
+                .put("limit", 25)
+                .put("offset", 0)
             val root = request("POST", "/api/comments", body.toString())
-            val arr = root.optJSONArray("items") ?: return@runCatching emptyList()
-            buildList {
+            val arr = root.optJSONArray("items") ?: return@runCatching (emptyList<CommentItemModel>() to 0L)
+            val rawTotal = root.optLong("total", 0L).coerceAtLeast(0L)
+            val items = buildList {
                 for (i in 0 until arr.length()) {
                     val row = arr.getJSONObject(i)
                     val user = row.optJSONObject("user")
+                    val rawAvatar = user?.optString("avatarUrl")?.ifBlank { null }
+                    val avatarUrl = rawAvatar?.let {
+                        if (it.startsWith("http://", ignoreCase = true)) "https://${it.substring(7)}" else it
+                    }
                     add(
                         CommentItemModel(
                             id = row.optString("id"),
-                            nickname = user?.optString("nickname", "听友") ?: "听友",
+                            nickname = user?.optString("nickname", "听友")?.ifBlank { "听友" } ?: "听友",
                             content = row.optString("content"),
                             likedCount = row.optInt("likedCount", 0),
+                            avatarUrl = avatarUrl,
+                            timeLabel = row.optString("timeStr", ""),
                         ),
                     )
                 }
             }
-        }.getOrDefault(emptyList())
+            items to maxOf(rawTotal, items.size.toLong())
+        }.getOrDefault(emptyList<CommentItemModel>() to 0L)
     }
 
     suspend fun pushSyncSnapshot(likedSongs: List<SongModel>): Boolean = withContext(Dispatchers.IO) {
@@ -218,13 +319,66 @@ class BridgeApiClient(initialBaseUrl: String = "http://10.0.2.2:4318") {
             ?: ""
         return SongModel(
             id = s.optString("id"),
-            sourceId = s.optString("sourceId", fallbackSource),
+            sourceId = s.optString("sourceId", fallbackSource).ifBlank { fallbackSource },
             title = s.optString("title"),
             artistText = extractArtistText(s),
             albumName = albumName,
             durationMs = s.optLong("durationMs", 0L),
-            coverUrl = s.optString("coverUrl").ifBlank { null },
+            coverUrl = normalizeHttpsUrl(s.optString("coverUrl").ifBlank { null }),
         )
+    }
+
+    private fun parsePlaylistObject(p: JSONObject?, fallbackSource: String): PlaylistItemModel? {
+        if (p == null) return null
+        val id = p.optString("id").trim()
+        val name = p.optString("name").ifBlank { p.optString("title") }.trim()
+        if (id.isEmpty() || name.isEmpty()) return null
+        val srcId = p.optString("sourceId", fallbackSource).ifBlank { fallbackSource }
+        val srcName = p.optString("sourceName", srcId).ifBlank { srcId }
+        return PlaylistItemModel(
+            id = id,
+            sourceId = srcId,
+            sourceName = srcName,
+            name = name,
+            coverUrl = normalizeHttpsUrl(p.optString("coverUrl").ifBlank { null }),
+            copywriter = p.optString("copywriter", ""),
+            trackCount = p.optInt("trackCount", 0),
+            isPersonalized = p.optBoolean("isPersonalized", false),
+            isCloud = p.optBoolean("isCloud", true),
+        )
+    }
+
+    private fun parseAlbumObject(a: JSONObject?, fallbackSource: String): AlbumItemModel? {
+        if (a == null) return null
+        val id = a.optString("id").trim()
+        val name = a.optString("name").ifBlank { a.optString("title") }.trim()
+        if (id.isEmpty() || name.isEmpty()) return null
+        val srcId = a.optString("sourceId", fallbackSource).ifBlank { fallbackSource }
+        val artistName = a.optString("artistName").ifBlank { extractArtistText(a) }
+        return AlbumItemModel(
+            id = id,
+            sourceId = srcId,
+            name = name,
+            artistName = artistName.ifBlank { "未知歌手" },
+            coverUrl = normalizeHttpsUrl(a.optString("coverUrl").ifBlank { null }),
+            publishDate = a.optString("publishDate", ""),
+            trackCount = a.optInt("trackCount", 0),
+        )
+    }
+
+    private fun normalizeHttpsUrl(raw: String?): String? {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isEmpty()) return null
+        if (clean.startsWith("http://", ignoreCase = true)) {
+            val host = clean.substring(7).substringBefore('/')
+            val isLocal = host.startsWith("127.0.0.1") ||
+                host.startsWith("10.0.2.2") ||
+                host.startsWith("localhost") ||
+                host.startsWith("192.168.") ||
+                host.startsWith("10.")
+            return if (isLocal) clean else "https://${clean.substring(7)}"
+        }
+        return clean
     }
 
     private fun songToJson(song: SongModel): JSONObject = JSONObject()

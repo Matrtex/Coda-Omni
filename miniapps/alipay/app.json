@@ -7,29 +7,37 @@
   ],
   "window": {
     "defaultTitle": "Coda-Omni",
-    "titleBarColor": "#0B0D14",
-    "backgroundColor": "#0B0D14"
+    "titleBarColor": "#0B0B0D",
+    "backgroundColor": "#0B0B0D"
   },
   "tabBar": {
-    "textColor": "#8E96A8",
-    "selectedColor": "#FA2D48",
-    "backgroundColor": "#111420",
+    "textColor": "#8E9099",
+    "selectedColor": "#F2F3F6",
+    "backgroundColor": "#111114",
     "items": [
       {
         "pagePath": "pages/index/index",
-        "name": "推荐"
+        "name": "主页",
+        "icon": "assets/icons/home.png",
+        "activeIcon": "assets/icons/home-active.png"
       },
       {
         "pagePath": "pages/search/search",
-        "name": "搜索"
+        "name": "搜索",
+        "icon": "assets/icons/search.png",
+        "activeIcon": "assets/icons/search-active.png"
       },
       {
         "pagePath": "pages/player/player",
-        "name": "正在播放"
+        "name": "正在播放",
+        "icon": "assets/icons/player.png",
+        "activeIcon": "assets/icons/player-active.png"
       },
       {
         "pagePath": "pages/library/library",
-        "name": "音乐库"
+        "name": "音乐库",
+        "icon": "assets/icons/library.png",
+        "activeIcon": "assets/icons/library-active.png"
       }
     ]
   }

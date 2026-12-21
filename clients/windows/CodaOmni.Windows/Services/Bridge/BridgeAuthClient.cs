@@ -46,20 +46,49 @@ public sealed class BridgeAuthClient
                     }
                 }
                 var nickname = string.Empty;
+                string? avatarUrl = null;
                 if (auth.TryGetProperty("profile", out var prof) && prof.ValueKind == JsonValueKind.Object)
                 {
                     if (prof.TryGetProperty("nickname", out var nk)) nickname = nk.GetString() ?? string.Empty;
+                    if (prof.TryGetProperty("avatarUrl", out var av) && av.ValueKind == JsonValueKind.String)
+                    {
+                        avatarUrl = av.GetString();
+                    }
+                    else if (prof.TryGetProperty("avatar", out var av2) && av2.ValueKind == JsonValueKind.String)
+                    {
+                        avatarUrl = av2.GetString();
+                    }
+                    if (!string.IsNullOrWhiteSpace(avatarUrl) && avatarUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        avatarUrl = "https://" + avatarUrl[7..];
+                    }
                 }
                 var memberLabel = string.Empty;
                 if (auth.TryGetProperty("membership", out var mem) && mem.ValueKind == JsonValueKind.Object)
                 {
                     if (mem.TryGetProperty("label", out var ml)) memberLabel = ml.GetString() ?? string.Empty;
                 }
+                var brandColor = auth.TryGetProperty("brandColor", out var bc) && bc.ValueKind == JsonValueKind.String
+                    ? bc.GetString() ?? "#5E9EFF"
+                    : "#5E9EFF";
+                var description = auth.TryGetProperty("description", out var desc) && desc.ValueKind == JsonValueKind.String
+                    ? desc.GetString() ?? string.Empty
+                    : string.Empty;
+                var builtIn = auth.TryGetProperty("builtIn", out var bi) && bi.GetBoolean();
+                var enabled = !auth.TryGetProperty("enabled", out var en) || en.GetBoolean();
+                var glyph = src.TryGetProperty("glyph", out var gl) && gl.ValueKind == JsonValueKind.String
+                    ? gl.GetString() ?? "♪"
+                    : "♪";
                 result.Add(new PlatformAccountItem
                 {
                     SourceId = src.GetProperty("id").GetString() ?? string.Empty,
                     Name = src.GetProperty("name").GetString() ?? string.Empty,
                     ShortName = src.TryGetProperty("shortName", out var sn) ? sn.GetString() ?? string.Empty : string.Empty,
+                    Description = description,
+                    BrandColor = brandColor,
+                    Glyph = glyph,
+                    BuiltIn = builtIn,
+                    Enabled = enabled,
                     Supported = auth.TryGetProperty("supported", out var sup) && sup.GetBoolean(),
                     LoggedIn = auth.TryGetProperty("loggedIn", out var li) && li.GetBoolean(),
                     SupportsQr = auth.TryGetProperty("qr", out var qr) && qr.GetBoolean(),
@@ -67,6 +96,7 @@ public sealed class BridgeAuthClient
                     SupportsCookie = auth.TryGetProperty("cookie", out var ck) && ck.GetBoolean(),
                     HasLibrary = auth.TryGetProperty("hasLibrary", out var hl) && hl.GetBoolean(),
                     Nickname = nickname,
+                    AvatarUrl = string.IsNullOrWhiteSpace(avatarUrl) ? null : avatarUrl,
                     MembershipLabel = memberLabel,
                     QrChannels = channels,
                 });
@@ -139,22 +169,94 @@ public sealed class BridgeAuthClient
         return ExtractProfileNickname(text);
     }
 
+    public async Task<bool> TogglePlatformAsync(string sourceId, bool enabled)
+    {
+        using var doc = await _transport.PatchJsonAsync(
+            $"/api/platforms/{Uri.EscapeDataString(sourceId)}/toggle",
+            new { enabled }
+        );
+        return doc is not null;
+    }
+
     public async Task LogoutAsync(string sourceId)
     {
         await _transport.PostJsonAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/logout", new { });
     }
 
-    public async Task<List<SongItem>> FetchLibraryLikedSongsAsync(string sourceId)
+    public async Task<(List<UserPlaylistItem> Playlists, List<SongItem> LikedSongs)> FetchLibraryAsync(string sourceId)
     {
+        var playlists = new List<UserPlaylistItem>();
         var songs = new List<SongItem>();
         using var doc = await _transport.GetJsonAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/library");
-        if (doc is null || !doc.RootElement.TryGetProperty("likedSongs", out var arr) || arr.ValueKind != JsonValueKind.Array) return songs;
-        foreach (var el in arr.EnumerateArray())
+        if (doc is null) return (playlists, songs);
+
+        if (doc.RootElement.TryGetProperty("playlists", out var plArr) && plArr.ValueKind == JsonValueKind.Array)
         {
-            var song = BridgeHttpTransport.ParseSongElement(el, sourceId);
-            if (!string.IsNullOrWhiteSpace(song.Id) && !string.IsNullOrWhiteSpace(song.Title))
+            foreach (var el in plArr.EnumerateArray())
             {
-                songs.Add(song);
+                var id = el.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? string.Empty : string.Empty;
+                var name = el.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? string.Empty : string.Empty;
+                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name)) continue;
+                var cover = el.TryGetProperty("coverUrl", out var cEl) ? cEl.GetString() : null;
+                var srcName = el.TryGetProperty("sourceName", out var snEl) ? snEl.GetString() ?? sourceId : sourceId;
+                var count = el.TryGetProperty("trackCount", out var tcEl) && tcEl.ValueKind == JsonValueKind.Number
+                    ? tcEl.GetInt32()
+                    : 0;
+                playlists.Add(new UserPlaylistItem
+                {
+                    Id = id,
+                    SourceId = sourceId,
+                    SourceName = srcName,
+                    Name = name,
+                    CoverUrl = string.IsNullOrWhiteSpace(cover) ? null : cover,
+                    TrackCount = count,
+                    IsCloud = true,
+                });
+            }
+        }
+
+        if (doc.RootElement.TryGetProperty("likedSongs", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in arr.EnumerateArray())
+            {
+                var song = BridgeHttpTransport.ParseSongElement(el, sourceId);
+                if (!string.IsNullOrWhiteSpace(song.Id) && !string.IsNullOrWhiteSpace(song.Title))
+                {
+                    songs.Add(song);
+                }
+            }
+        }
+        return (playlists, songs);
+    }
+
+    public async Task<List<SongItem>> FetchLibraryLikedSongsAsync(string sourceId)
+    {
+        var (_, liked) = await FetchLibraryAsync(sourceId);
+        return liked;
+    }
+
+    public async Task<List<SongItem>> FetchPlaylistTracksAsync(string sourceId, string playlistId)
+    {
+        var songs = new List<SongItem>();
+        using var doc = await _transport.PostJsonAsync("/api/detail", new
+        {
+            sourceId,
+            kind = "playlist",
+            id = playlistId,
+        });
+        if (doc is null || !doc.RootElement.TryGetProperty("detail", out var detail) || detail.ValueKind != JsonValueKind.Object)
+        {
+            return songs;
+        }
+        if (detail.TryGetProperty("tracks", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in arr.EnumerateArray())
+            {
+                var song = BridgeHttpTransport.ParseSongElement(el, sourceId);
+                if (!string.IsNullOrWhiteSpace(song.Id) && !string.IsNullOrWhiteSpace(song.Title))
+                {
+                    songs.Add(song);
+                }
             }
         }
         return songs;

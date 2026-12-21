@@ -1,11 +1,13 @@
-// 全屏影院级「正在播放」沉浸页：1:1 无外框纯白大图标播控、4px 极细进度/音量条、微描边音质徽章与景深大歌词。
+// 全屏影院级「正在播放」沉浸页：下拉抓手关闭、弹性 6 档音质下拉、真实评论总数角标与景深同步歌词。
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
   Clock,
   Heart,
   Laptop,
   ListMusic,
+  ListOrdered,
   MessageSquare,
   MessageSquareQuote,
   Pause,
@@ -18,10 +20,15 @@ import {
   Volume1,
   Volume2,
 } from 'lucide-react';
-import { formatArtists, formatDuration, formatQualityLabel } from '@coda-omni/core';
+import { formatArtists, formatDuration, formatQualityLabel, getSongKey } from '@coda-omni/core';
 import { useApp, usePlaybackProgress } from '../../state/AppContext';
-import { buildProxiedImageUrl } from '../../services/bridgeApi';
+import { bridgeApi, buildProxiedImageUrl } from '../../services/bridgeApi';
 import { generateCoverDataUri } from '../../services/localAudio';
+import {
+  formatCommentCountCompact,
+  normalizePickerQuality,
+  QUALITY_PICKER_OPTIONS,
+} from '../../utils/formatters';
 import { LiquidGlassCapsule } from '../common/LiquidGlassUI';
 import { LyricsPanel } from './LyricsPanel';
 import { CommentsPanel, QueuePanel } from './CommentsQueuePanel';
@@ -42,6 +49,7 @@ export const NowPlayingOverlay: React.FC = () => {
     playPrevious,
     seekToMs,
     cyclePlayMode,
+    switchQuality,
     isSongLiked,
     toggleLikeSong,
     preferences,
@@ -54,6 +62,75 @@ export const NowPlayingOverlay: React.FC = () => {
   const [rightTab, setRightTab] = useState<RightPanelTab>('lyrics');
   const [mobileShowRight, setMobileShowRight] = useState(false);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
+  const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
+  const [commentTotal, setCommentTotal] = useState<number>(0);
+
+  // 下拉抓手手势状态（> 96px 松手关闭，零悬停方框）
+  const [dragY, setDragY] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const dragStartRef = useRef<{ y: number; pointerId: number } | null>(null);
+  const qualityWrapRef = useRef<HTMLDivElement>(null);
+
+  const songKey = currentSong ? getSongKey(currentSong) : '';
+
+  // 每次打开播放大屏自动重置评论/队列面板为默认歌词态，避免上次状态残留
+  useEffect(() => {
+    if (nowPlayingOpen) {
+      setRightTab('lyrics');
+      setMobileShowRight(false);
+    }
+  }, [nowPlayingOpen]);
+
+  // 切换曲目或打开沉浸页时预取真实评论总数角标
+  useEffect(() => {
+    if (!nowPlayingOpen || !currentSong) return;
+    setQualityMenuOpen(false);
+    setSleepMenuOpen(false);
+    setDragY(0);
+    setDragging(false);
+
+    if (currentSong.sourceId === 'local') {
+      setCommentTotal(0);
+      return;
+    }
+    let cancelled = false;
+    bridgeApi
+      .getComments(currentSong, 'hot', 0, 1)
+      .then((res) => {
+        if (!cancelled) {
+          const total = typeof res.total === 'number' && res.total > 0 ? res.total : (res.items?.length ?? 0);
+          setCommentTotal(total);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCommentTotal(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nowPlayingOpen, songKey]);
+
+  // 点击外部或按 Escape 收起音质下拉菜单
+  useEffect(() => {
+    if (!qualityMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (qualityWrapRef.current && !qualityWrapRef.current.contains(e.target as Node)) {
+        setQualityMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setQualityMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [qualityMenuOpen]);
 
   if (!nowPlayingOpen || !currentSong) return null;
 
@@ -67,8 +144,10 @@ export const NowPlayingOverlay: React.FC = () => {
         bitrate: currentAudio.bitrate,
         sizeBytes: currentAudio.size,
         durationMs: currentAudio.durationMs ?? durationMs,
-      }).split(' · ')[0]
+      })
     : '高品质';
+  const activeQualityKey = normalizePickerQuality(currentAudio?.quality ?? preferences.preferredQuality);
+  const commentBadgeText = formatCommentCountCompact(commentTotal);
 
   const maxDur = Math.max(durationMs, 1000);
   const safePos = Math.min(positionMs, maxDur);
@@ -79,6 +158,12 @@ export const NowPlayingOverlay: React.FC = () => {
     : null;
 
   const switchPanel = (tab: RightPanelTab) => {
+    if (tab !== 'lyrics' && rightTab === tab) {
+      // 再次点击已激活的评论或队列按钮时收起并回到默认歌词/封面视图
+      setRightTab('lyrics');
+      setMobileShowRight(false);
+      return;
+    }
     if (rightTab === tab && mobileShowRight) {
       setMobileShowRight(false);
     } else {
@@ -87,24 +172,77 @@ export const NowPlayingOverlay: React.FC = () => {
     }
   };
 
+  const handleGrabberPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStartRef.current = { y: e.clientY, pointerId: e.pointerId };
+    setDragging(true);
+  };
+
+  const handleGrabberPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const start = dragStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    const delta = Math.max(0, e.clientY - start.y);
+    setDragY(delta);
+  };
+
+  const finishGrabberDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const start = dragStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const delta = Math.max(0, e.clientY - start.y);
+    dragStartRef.current = null;
+    setDragging(false);
+    if (delta > 96 || delta < 6) {
+      setDragY(0);
+      setNowPlayingOpen(false);
+    } else {
+      setDragY(0);
+    }
+  };
+
+  const dragScale = 1 - Math.min(dragY / 1600, 0.08);
+  const dragRadius = Math.min(dragY * 0.22, 26);
+
   return (
-    <div className="now-playing-overlay dark" role="dialog" aria-label="正在播放">
+    <div
+      className={`now-playing-overlay dark ${dragging ? 'is-dragging' : ''}`}
+      role="dialog"
+      aria-label="正在播放"
+      style={
+        dragY > 0
+          ? {
+              transform: `translateY(${dragY}px) scale(${dragScale.toFixed(4)})`,
+              borderRadius: dragRadius,
+            }
+          : undefined
+      }
+    >
       <div className="fluid-bg">
+        <img className="fluid-cover-mist" src={cover} alt="" aria-hidden="true" />
         <div className="fluid-blob b0" style={{ background: palette.blobs[0] }} />
         <div className="fluid-blob b1" style={{ background: palette.blobs[1] }} />
         <div className="fluid-blob b2" style={{ background: palette.blobs[2] }} />
         <div className="fluid-blob b3" style={{ background: palette.blobs[3] }} />
         <div className="fluid-scrim" />
+        <div className="fluid-grain" aria-hidden="true" />
       </div>
 
       <div className="np-content">
         <div className="np-grabber-wrap">
           <button
+            type="button"
             className="np-grabber"
-            aria-label="收起正在播放"
-            title="收起正在播放"
-            onClick={() => setNowPlayingOpen(false)}
-          />
+            aria-label="下拉或点击收起正在播放"
+            title="下拉或点击收起"
+            onPointerDown={handleGrabberPointerDown}
+            onPointerMove={handleGrabberPointerMove}
+            onPointerUp={finishGrabberDrag}
+            onPointerCancel={finishGrabberDrag}
+          >
+            <span className="np-grabber-bar" aria-hidden="true" />
+          </button>
         </div>
 
         <div className="np-grid">
@@ -191,7 +329,7 @@ export const NowPlayingOverlay: React.FC = () => {
               </div>
             </div>
 
-            {/* 极简无粗点细轨进度条 + 居中细描边音质徽章 */}
+            {/* 极简无粗点细轨进度条 + 居中弹性 6 档音质下拉选择器 */}
             <div>
               <input
                 type="range"
@@ -220,7 +358,51 @@ export const NowPlayingOverlay: React.FC = () => {
                 }}
               >
                 <span>{formatDuration(positionMs)}</span>
-                <span className="np-quality-badge">{qualityText}</span>
+
+                <div ref={qualityWrapRef} className="np-quality-wrap">
+                  <button
+                    type="button"
+                    className={`np-quality-badge ${qualityMenuOpen ? 'open' : ''}`}
+                    aria-expanded={qualityMenuOpen}
+                    title="切换播放音质"
+                    onClick={() => setQualityMenuOpen((v) => !v)}
+                  >
+                    <span>{qualityText}</span>
+                    <ChevronDown size={12} className="np-quality-chevron" aria-hidden="true" />
+                  </button>
+
+                  {qualityMenuOpen && (
+                    <div className="np-quality-popover" role="group" aria-label="选择音质档位">
+                      <div className="np-quality-header">切换音质</div>
+                      {QUALITY_PICKER_OPTIONS.map((opt) => {
+                        const isSelected = activeQualityKey === opt.quality;
+                        return (
+                          <button
+                            key={opt.quality}
+                            type="button"
+                            className={`np-quality-option ${isSelected ? 'active' : ''}`}
+                            aria-pressed={isSelected}
+                            onClick={() => {
+                              setQualityMenuOpen(false);
+                              void switchQuality(opt.quality);
+                            }}
+                          >
+                            <span className="np-quality-option-left">
+                              <span
+                                className="np-quality-dot"
+                                style={{ opacity: isSelected ? 1 : 0 }}
+                                aria-hidden="true"
+                              />
+                              <span>{opt.title}</span>
+                            </span>
+                            <span className="np-quality-tag">{opt.tag}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
                 <span style={{ textAlign: 'right' }}>-{formatDuration(remainMs)}</span>
               </div>
             </div>
@@ -250,14 +432,37 @@ export const NowPlayingOverlay: React.FC = () => {
               <button
                 className={`np-transport-btn ${queue.mode !== 'sequence' ? 'active' : ''}`}
                 onClick={cyclePlayMode}
-                title="循环模式"
+                title={
+                  queue.mode === 'repeat-one'
+                    ? '单曲循环'
+                    : queue.mode === 'repeat-all'
+                      ? '列表循环'
+                      : queue.mode === 'shuffle'
+                        ? '随机播放'
+                        : '顺序播放'
+                }
               >
-                {queue.mode === 'repeat-one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
+                {queue.mode === 'repeat-one' ? (
+                  <Repeat1 size={18} />
+                ) : queue.mode === 'sequence' ? (
+                  <ListOrdered size={18} />
+                ) : (
+                  <Repeat size={18} />
+                )}
               </button>
             </div>
 
-            {/* 极简无粗点双侧喇叭细轨音量条 */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {/* 极简无粗点双侧喇叭细轨音量条（支持悬停滚轮微调） */}
+            <div
+              style={{ display: 'flex', alignItems: 'center', gap: 10 }}
+              title="滚动滚轮微调音量"
+              onWheel={(e) => {
+                e.preventDefault();
+                const delta = e.deltaY < 0 ? 0.05 : -0.05;
+                const next = Math.max(0, Math.min(1, Math.round((preferences.volume + delta) * 100) / 100));
+                updatePreferences({ volume: next });
+              }}
+            >
               <Volume1 size={15} style={{ opacity: 0.65, flexShrink: 0 }} />
               <input
                 type="range"
@@ -277,7 +482,7 @@ export const NowPlayingOverlay: React.FC = () => {
               <Volume2 size={15} style={{ opacity: 0.65, flexShrink: 0 }} />
             </div>
 
-            {/* 极简底部设备与评论 / 队列 / 歌词切换 */}
+            {/* 极简底部设备与评论（含真实总数角标）/ 队列 / 歌词切换 */}
             <div className="np-bottom-bar">
               <div
                 style={{
@@ -295,17 +500,22 @@ export const NowPlayingOverlay: React.FC = () => {
                 </span>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <button
-                  className={`np-panel-icon ${rightTab === 'comments' ? 'active' : ''}`}
-                  title="听友评论"
-                  onClick={() => switchPanel('comments')}
-                >
-                  <MessageSquare size={17} />
-                </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="np-comments-btn-wrap">
+                  <button
+                    className={`np-panel-icon ${rightTab === 'comments' ? 'active' : ''}`}
+                    title={commentTotal > 0 ? `听友评论 (${commentTotal.toLocaleString()})` : '听友评论'}
+                    aria-label="听友评论"
+                    onClick={() => switchPanel('comments')}
+                  >
+                    <MessageSquare size={17} />
+                  </button>
+                  {commentBadgeText && <span className="np-comment-badge tabular-nums">{commentBadgeText}</span>}
+                </span>
                 <button
                   className={`np-panel-icon ${rightTab === 'queue' ? 'active' : ''}`}
                   title="播放队列"
+                  aria-label="播放队列"
                   onClick={() => switchPanel('queue')}
                 >
                   <ListMusic size={17} />
@@ -313,6 +523,7 @@ export const NowPlayingOverlay: React.FC = () => {
                 <button
                   className={`np-panel-icon ${rightTab === 'lyrics' ? 'active' : ''}`}
                   title="沉浸歌词"
+                  aria-label="沉浸歌词"
                   onClick={() => switchPanel('lyrics')}
                 >
                   <MessageSquareQuote size={17} />
@@ -361,7 +572,13 @@ export const NowPlayingOverlay: React.FC = () => {
             )}
 
             {rightTab === 'lyrics' && <LyricsPanel visible={nowPlayingOpen} />}
-            {rightTab === 'comments' && <CommentsPanel visible={nowPlayingOpen} />}
+            {rightTab === 'comments' && (
+              <CommentsPanel
+                visible={nowPlayingOpen}
+                totalCount={commentTotal}
+                onTotalChange={setCommentTotal}
+              />
+            )}
             {rightTab === 'queue' && <QueuePanel />}
           </div>
         </div>

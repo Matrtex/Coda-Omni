@@ -1,12 +1,141 @@
 <UserControl x:Class="CodaOmni.Windows.Views.Pages.LibraryPageView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- 我喜欢的音乐资料库页 -->
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:services="clr-namespace:CodaOmni.Windows.Services"
+             xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
+    <!-- 个人资料库与云端/本地歌单统一详情页：高清零黑边封面头图 + 液态铂银播放胶囊 + 双列紧凑曲目矩阵 -->
     <StackPanel>
-        <TextBlock Text="我喜欢的音乐" FontSize="30" FontWeight="Bold" Margin="0,0,0,18" />
-        <ListBox ItemsSource="{Binding LikedSongs}"
-                 Style="{StaticResource ModernListBoxStyle}"
-                 ItemTemplate="{StaticResource SongRowTemplate}"
-                 MinHeight="440" MouseDoubleClick="OnSongListDoubleClick" />
+        <!-- 打开歌单详情时的顶部圆润返回/收起按钮（与歌手/专辑详情页一致） -->
+        <Button Click="OnBackPlaylistClick"
+                Visibility="{Binding HasPlaylistBackVisibility}"
+                Style="{StaticResource IconCircleButtonStyle}"
+                Width="34" Height="34" HorizontalAlignment="Left" Margin="0,0,0,16"
+                Background="{DynamicResource InputBgBrush}" ToolTip="返回 / 收起歌单">
+            <Path Data="M 14,6 L 8,12 L 14,18"
+                  Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="1.9"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                  Width="13" Height="13" Stretch="Uniform" />
+        </Button>
+
+        <Grid Margin="0,4,0,28">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 148x148 头图容器：iOS 连续曲率圆角 + 零黑边 -->
+            <Grid Width="148" Height="148" Margin="0,0,26,0">
+                <shell:IosSquircleBorder CornerRadius="18" Visibility="{Binding IsLikedHeaderVisibility}" ClipContent="True">
+                    <shell:IosSquircleBorder.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#2C1C26" Offset="0.0" />
+                            <GradientStop Color="#441827" Offset="0.55" />
+                            <GradientStop Color="#1B1922" Offset="1.0" />
+                        </LinearGradientBrush>
+                    </shell:IosSquircleBorder.Background>
+                    <Path Data="M 12,20.2 C 12,20.2 4.2,15.2 4.2,9.5 C 4.2,6.5 6.5,4.3 9.2,4.3 C 10.8,4.3 12,5.4 12,5.4 C 12,5.4 13.2,4.3 14.8,4.3 C 17.5,4.3 19.8,6.5 19.8,9.5 C 19.8,15.2 12,20.2 12,20.2 Z"
+                          Fill="#FFFFFF" Width="56" Height="56" Stretch="Uniform"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </shell:IosSquircleBorder>
+                <shell:IosSquircleBorder CornerRadius="18" Background="{DynamicResource WaterCardBgBrush}"
+                                         BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75"
+                                         Visibility="{Binding IsPlaylistFallbackVisibility}" ClipContent="False">
+                    <Path Data="M 10,5 V 15 A 2.5,2.5 0 1 1 8,12.6 V 7.5 L 15,6.2 V 13.5 A 2.5,2.5 0 1 1 13,11.1 V 4.5 Z"
+                          Fill="{DynamicResource TextSecondaryBrush}" Width="46" Height="46" Stretch="Uniform"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </shell:IosSquircleBorder>
+                <shell:IosSquircleBorder Visibility="{Binding IsPlaylistCoverVisibility}" CornerRadius="18"
+                                         Background="{DynamicResource InputBgBrush}" ClipContent="True">
+                    <Image services:ArtworkImageHelper.CoverUrl="{Binding LibraryCoverUrl}"
+                           services:ArtworkImageHelper.DecodeWidth="320"
+                           Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                </shell:IosSquircleBorder>
+            </Grid>
+
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="{Binding LibraryHeaderTitle}" FontSize="30" FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding LibraryHeaderSubtitle}" FontSize="13"
+                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,18" />
+                <StackPanel Orientation="Horizontal">
+                    <Button Style="{StaticResource PrimaryPillButtonStyle}" Click="OnPlayAllLikedClick" Padding="24,9">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="M 4,2 L 18,10 L 4,18 Z" Fill="{DynamicResource PrimaryCtaFgBrush}" Width="11" Height="11"
+                                  Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock Text="播放全部" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+
+        <shell:IosSquircleBorder Visibility="{Binding PlaylistLoadingVisibility}" CornerRadius="16"
+                                 Background="{DynamicResource WaterCardBgBrush}" Padding="20" Margin="0,0,0,16" ClipContent="False">
+            <TextBlock Text="正在加载歌单曲目…" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}"
+                       HorizontalAlignment="Center" />
+        </shell:IosSquircleBorder>
+
+        <shell:IosSquircleBorder Visibility="{Binding PlaylistEmptyVisibility}" CornerRadius="16"
+                                 Background="{DynamicResource WaterCardBgBrush}"
+                                 BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.7"
+                                 Padding="26" Margin="0,0,0,16" ClipContent="False">
+            <TextBlock Text="当前列表还没有歌曲，播放时点击红心收藏或登录后同步云端歌单即可填充。"
+                       FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+        </shell:IosSquircleBorder>
+
+        <ItemsControl ItemsSource="{Binding CurrentLibraryTracks}" Margin="0,0,-28,0">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <UniformGrid Columns="2" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,22,2"
+                                    Cursor="Hand" MouseLeftButtonUp="OnLikedTrackClick">
+                        <ContentControl.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="立即播放" Click="OnLibraryMenuPlayClick" />
+                                <MenuItem Header="下一首播放" Click="OnLibraryMenuPlayNextClick" />
+                                <MenuItem Header="加入播放列表" Click="OnLibraryMenuAddQueueClick" />
+                                <Separator />
+                                <MenuItem Header="查看歌手" Click="OnLibraryMenuArtistClick" />
+                                <MenuItem Header="查看专辑" Click="OnLibraryMenuAlbumClick" />
+                            </ContextMenu>
+                        </ContentControl.ContextMenu>
+                        <Grid Height="58" Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="56" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <shell:IosSquircleBorder Width="46" Height="46" CornerRadius="8" HorizontalAlignment="Left"
+                                                     Background="{DynamicResource InputBgBrush}" ClipContent="True">
+                                <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                       services:ArtworkImageHelper.DecodeWidth="128"
+                                       Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                            </shell:IosSquircleBorder>
+                            <Border Grid.Column="1" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,0.7">
+                                <DockPanel VerticalAlignment="Center">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding DurationLabel}" FontSize="11.5"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" Margin="10,0,2,0" />
+                                    <Border DockPanel.Dock="Right" CornerRadius="5" Background="{DynamicResource BadgeBgBrush}"
+                                            Padding="6,2" VerticalAlignment="Center" Margin="8,0,0,0">
+                                        <TextBlock Text="{Binding PlatformTag}" FontSize="10" FontWeight="Medium"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding SubtitleLine}" FontSize="11.5"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                        </Grid>
+                    </ContentControl>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
     </StackPanel>
 </UserControl>

@@ -11,6 +11,7 @@ import { tryHandleBootstrapRoutes } from './routes/bootstrapRoutes.js';
 import { tryHandleMediaRoutes } from './routes/mediaRoutes.js';
 import { tryHandlePluginRoutes } from './routes/pluginRoutes.js';
 import { tryHandleProxySyncRoutes } from './routes/proxySyncRoutes.js';
+import { tryHandleUpdateRoutes } from './routes/updateRoutes.js';
 import { PluginHostManager } from './runtime/pluginHost.js';
 
 export interface BridgeServerOptions {
@@ -45,7 +46,7 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
         return sendJson(res, 200, {
           ok: true,
           name: 'Coda-Omni Bridge',
-          version: '0.0.1',
+          version: '0.1.0',
           pluginCount: pluginManager.listPlugins().length,
           sourceCount: pluginManager.listSources().length,
           lxSourceCount: lxManager.list().length,
@@ -71,6 +72,7 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
       if (await tryHandleAuthRoutes(method, pathname, req, res, pluginManager, authStore, readJson, sendJson)) return;
       if (await tryHandleMediaRoutes(method, pathname, url, req, res, pluginManager, lxManager)) return;
       if (await tryHandleProxySyncRoutes(method, pathname, url, req, res, syncPath)) return;
+      if (await tryHandleUpdateRoutes(method, pathname, url, res)) return;
 
       sendJson(res, 404, { error: `接口不存在: ${method} ${pathname}` });
     } catch (err) {

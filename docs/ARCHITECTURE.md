@@ -4,7 +4,8 @@
 1. **每端独立成家，边界干净利落**：7 个顶层目录严格分工（`core/`、`server/`、`apple/`、`clients/`、`miniapps/`、`tools/`、`docs/`），客户端之间零跨目录源码耦合，所有端仅通过标准 Bridge HTTP 协议与本地原生能力交互。
 2. **全端纯原生，零 WebView 套壳**：桌面端（Windows WPF / Linux GTK4）、移动端（Android Compose / Apple SwiftUI）、手表端（Wear OS / watchOS）及小程序/元服务全部采用各自平台官方原生 UI 框架与原生音频管线。
 3. **单一行为基线（`core/`）**：将领域模型、音质命名、`.codaplugin` 清单校验、LRC/YRC/TTML 逐字歌词解析、队列洗牌、封面主色量化与听歌报告算法沉淀在 `@coda-omni/core`，作为全端对拍基准。
-4. **纯净宿主原则**：任何平台版本均不内置、不预置、不分发第三方商业音乐平台插件；宿主仅提供沙盒插件运行时（`.codaplugin` / `.qplug` / 洛雪 `globalThis.lx`）与本地离线播放。
+4. **合规开箱多平台与扩展沙盒并行**：通过 `server/bridge-rs/src/providers/` 内置网易云音乐、QQ 音乐（QQ 互联 OAuth2 + 微信双通道扫码）、哔哩哔哩音乐、酷狗音乐、Apple 音乐发现五大合规公开适配器与本地离线无损播放，仅访问公开内容与用户本人合法登录权限（严禁破解 DRM / VIP）；完整保留 `.codaplugin` / `.qplug` / 洛雪 `globalThis.lx` 扩展沙盒作为高级实验室能力。
+5. **统一深浅液态玻璃与动态对比度**：全端深色（烟熏黑曜石）与浅色（iPadOS 26 双区折射）各维护唯一一套光学参数基准，并由 `AdaptiveContrast` 动态背景亮度检测组件统一保障高光封面与浅色页面的前景可读性。
 
 ---
 

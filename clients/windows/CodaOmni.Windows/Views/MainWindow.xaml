@@ -3,79 +3,200 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell"
         xmlns:pages="clr-namespace:CodaOmni.Windows.Views.Pages"
-        Title="Coda-Omni · Windows 原生音乐客户端"
+        Title="Coda-Omni"
         Icon="pack://application:,,,/Assets/app.ico"
-        Width="1260"
-        Height="810"
-        MinWidth="980"
-        MinHeight="650"
-        Background="{DynamicResource AppBgBrush}"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="ClearType"
+        Width="1300"
+        Height="840"
+        MinWidth="1000"
+        MinHeight="660"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        ResizeMode="CanResize"
+        Background="Transparent"
         Foreground="{DynamicResource TextPrimaryBrush}"
         AllowDrop="True"
         Drop="OnWindowDrop"
+        Closing="OnWindowClosing"
+        StateChanged="OnWindowStateChanged"
         WindowStartupLocation="CenterScreen">
-    <Grid x:Name="RootViewportGrid" Background="{DynamicResource AppBgBrush}">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="244" />
-            <ColumnDefinition Width="*" />
-        </Grid.ColumnDefinitions>
+    <!-- 全系统通用平滑 iOS G² 连续圆角（Squircle）无边框外壳（单一超椭圆矢量裁剪消除锯齿台阶，独立阴影背板保持 ClearType 锐利） -->
+    <Grid x:Name="WindowCaptureRoot" Background="Transparent">
+        <Grid x:Name="WindowShadowHost" Margin="10" Background="Transparent">
+            <shell:IosSquircleBorder x:Name="WindowShadowBackdrop"
+                                     Margin="2.5"
+                                     CornerRadius="24"
+                                     Background="#16000000"
+                                     ClipContent="False"
+                                     IsHitTestVisible="False">
+                <shell:IosSquircleBorder.Effect>
+                    <DropShadowEffect x:Name="WindowOuterDropShadow" BlurRadius="26" ShadowDepth="6" Opacity="0.36" Color="#000000" />
+                </shell:IosSquircleBorder.Effect>
+            </shell:IosSquircleBorder>
 
-        <!-- 深浅模式平衡柔和环境景深光 -->
-        <Grid Grid.ColumnSpan="2" IsHitTestVisible="False">
-            <Ellipse Width="780" Height="780" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-220,-240,0,0"
-                     Fill="{DynamicResource AmbientGlow1Brush}" />
-            <Ellipse Width="740" Height="740" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-200,-220"
-                     Fill="{DynamicResource AmbientGlow2Brush}" />
-            <Ellipse Width="580" Height="580" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="140,-80,0,0"
-                     Fill="{DynamicResource AmbientGlow3Brush}" />
-        </Grid>
+            <shell:IosSquircleBorder x:Name="WindowOuterBorder"
+                                     CornerRadius="24"
+                                     ClipContent="True">
+                <Grid x:Name="RootViewportGrid" Background="{DynamicResource AppBgBrush}" SizeChanged="OnViewportSizeChanged">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="240" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
 
-        <!-- 侧边导航栏 -->
-        <shell:SidebarView x:Name="SidebarControl" Grid.Column="0"
-                           ToggleThemeRequested="OnToggleThemeRequested"
-                           ToggleDesktopLyricsRequested="OnToggleDesktopLyricsRequested" />
+                    <!-- 克制空气感环境景深光 -->
+                    <Grid Grid.ColumnSpan="2" IsHitTestVisible="False">
+                        <Ellipse Width="760" Height="760" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-260,-280,0,0"
+                                 Fill="{DynamicResource AmbientGlow1Brush}" />
+                        <Ellipse Width="720" Height="720" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-220,-240"
+                                 Fill="{DynamicResource AmbientGlow2Brush}" />
+                        <Ellipse Width="560" Height="560" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="160,-100,0,0"
+                                 Fill="{DynamicResource AmbientGlow3Brush}" />
+                    </Grid>
 
-        <!-- 主内容视口 + 底部悬浮液态玻璃播放胶囊 -->
-        <Grid x:Name="WorkspaceHostGrid" Grid.Column="1">
-            <!-- 正在播放与歌词态专属柔光氛围背景 -->
-            <Grid Visibility="{Binding LyricsVisibility}" IsHitTestVisible="False">
-                <Ellipse Width="640" Height="640" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-140,-160,0,0">
-                    <Ellipse.Fill>
-                        <RadialGradientBrush>
-                            <GradientStop Color="#445C3E6E" Offset="0.0" />
-                            <GradientStop Color="#00111216" Offset="1.0" />
-                        </RadialGradientBrush>
-                    </Ellipse.Fill>
-                </Ellipse>
-                <Ellipse Width="680" Height="680" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-160,-140">
-                    <Ellipse.Fill>
-                        <RadialGradientBrush>
-                            <GradientStop Color="#3A2D4F6A" Offset="0.0" />
-                            <GradientStop Color="#00111216" Offset="1.0" />
-                        </RadialGradientBrush>
-                    </Ellipse.Fill>
-                </Ellipse>
-            </Grid>
+                    <!-- Apple Music / Coda 侧边导航栏 -->
+                    <shell:SidebarView x:Name="SidebarControl" Grid.Column="0"
+                                       ImportAudioRequested="OnImportAudioRequested"
+                                       ToggleDesktopLyricsRequested="OnToggleDesktopLyricsRequested"
+                                       PlatformLoginRequested="OnPlatformLoginRequested" />
 
-            <ScrollViewer x:Name="MainContentScroll" Padding="32,26,32,96" VerticalScrollBarVisibility="Auto"
-                          ScrollChanged="OnWorkspaceVisualChanged">
-                <StackPanel MaxWidth="1180">
-                    <pages:HomePageView Visibility="{Binding HomeVisibility}"
-                                        ImportAudioRequested="OnImportAudioRequested"
-                                        RefreshBridgeRequested="OnRefreshBridgeRequested" />
-                    <pages:SearchPageView Visibility="{Binding SearchVisibility}" />
-                    <pages:LibraryPageView Visibility="{Binding LikedVisibility}" />
-                    <pages:NowPlayingPageView Visibility="{Binding LyricsVisibility}" />
-                    <pages:ReportPageView Visibility="{Binding ReportVisibility}" />
-                    <pages:PlatformsPageView Visibility="{Binding PluginsVisibility}"
-                                             PlatformLoginRequested="OnPlatformLoginRequested"
-                                             RefreshBridgeRequested="OnRefreshBridgeRequested"
-                                             InstallPluginRequested="OnInstallPluginRequested" />
-                </StackPanel>
-            </ScrollViewer>
+                    <!-- 右侧主内容工作区：通顶全高可取景背景容器（零 36px 横向色差断层）+ 底部全透液态磨砂玻璃播控 -->
+                    <Grid x:Name="WorkspaceHostGrid" Grid.Column="1">
+                        <Grid x:Name="WorkspaceBackdropSource" Background="{DynamicResource AppBgBrush}">
+                            <Grid IsHitTestVisible="False">
+                                <Ellipse Width="700" Height="700" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-200,-260,0,0"
+                                         Fill="{DynamicResource AmbientGlow1Brush}" />
+                                <Ellipse Width="640" Height="640" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-180,-200"
+                                         Fill="{DynamicResource AmbientGlow2Brush}" />
+                                <Ellipse Width="520" Height="520" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="80,-80,0,0"
+                                         Fill="{DynamicResource AmbientGlow3Brush}" />
+                            </Grid>
+                            <ScrollViewer x:Name="MainContentScroll" Padding="0"
+                                          VerticalScrollBarVisibility="Hidden"
+                                          HorizontalScrollBarVisibility="Disabled"
+                                          ScrollChanged="OnWorkspaceVisualChanged">
+                                <StackPanel MaxWidth="1180" Margin="34,40,34,104">
+                                    <pages:HomePageView Visibility="{Binding HomeVisibility}"
+                                                        ImportAudioRequested="OnImportAudioRequested"
+                                                        RefreshBridgeRequested="OnRefreshBridgeRequested" />
+                                    <pages:SearchPageView Visibility="{Binding SearchVisibility}" />
+                                    <pages:ArtistDetailPageView Visibility="{Binding ArtistDetailVisibility}" />
+                                    <pages:AlbumDetailPageView Visibility="{Binding AlbumDetailVisibility}" />
+                                    <pages:CollectionPageView Visibility="{Binding CollectionVisibility}" />
+                                    <pages:LibraryPageView Visibility="{Binding LikedVisibility}" />
+                                    <pages:ReportPageView Visibility="{Binding ReportVisibility}" />
+                                    <pages:PlatformsPageView Visibility="{Binding PluginsVisibility}"
+                                                             PlatformLoginRequested="OnPlatformLoginRequested"
+                                                             ImportAudioRequested="OnImportAudioRequested"
+                                                             RefreshBridgeRequested="OnRefreshBridgeRequested"
+                                                             InstallPluginRequested="OnInstallPluginRequested"
+                                                             InstallLxFileRequested="OnInstallLxFileRequested" />
+                                    <pages:SettingsPageView Visibility="{Binding SettingsVisibility}"
+                                                            ToggleThemeRequested="OnSettingsThemeToggleRequested"
+                                                            ToggleDesktopLyricsRequested="OnToggleDesktopLyricsRequested" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
 
-            <shell:FloatingPlayerBarView x:Name="FloatingPlayerBar"
-                                         VisualLayoutChanged="OnFloatingBarVisualChanged" />
+                        <!-- 顶部无痕渐隐雾幕：页面向下滚动时平滑柔化进入顶栏区域的卡片与文字，杜绝与右上角控制簇重叠 -->
+                        <Border x:Name="TopScrollDissolveCurtain"
+                                Height="56"
+                                VerticalAlignment="Top"
+                                Panel.ZIndex="15"
+                                Opacity="0"
+                                IsHitTestVisible="False"
+                                Background="{DynamicResource TopScrollFadeBrush}" />
+
+                        <Grid x:Name="FloatingBarMotionHost" Panel.ZIndex="20">
+                            <Grid.RenderTransform>
+                                <TranslateTransform x:Name="FloatingBarTranslate" Y="0" />
+                            </Grid.RenderTransform>
+                            <shell:FloatingPlayerBarView x:Name="FloatingPlayerBar"
+                                                         VisualLayoutChanged="OnFloatingBarVisualChanged"
+                                                         QueueDrawerToggleRequested="OnToggleQueueDrawerRequested" />
+                        </Grid>
+                    </Grid>
+
+                    <!-- 全窗口沉浸式正在播放舞台（纯 GPU 弹性滑入缩放动效，铺满整窗无侧边栏） -->
+                    <Grid x:Name="NowPlayingMotionHost" Grid.ColumnSpan="2" Panel.ZIndex="40"
+                          Visibility="Collapsed" Opacity="0" RenderTransformOrigin="0.5,0.58">
+                        <Grid.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform x:Name="NowPlayingScale" ScaleX="0.94" ScaleY="0.94" />
+                                <TranslateTransform x:Name="NowPlayingTranslate" Y="72" />
+                            </TransformGroup>
+                        </Grid.RenderTransform>
+                        <pages:NowPlayingPageView x:Name="NowPlayingStage"
+                                                  InteractiveDismissDragUpdated="OnNowPlayingInteractiveDrag"
+                                                  InteractiveDismissDragEnded="OnNowPlayingInteractiveDragEnded" />
+                    </Grid>
+
+                    <!-- 全局右侧液态玻璃播放列表抽屉 -->
+                    <shell:PlayQueueDrawer x:Name="PlayQueueDrawerHost" Grid.ColumnSpan="2" Panel.ZIndex="920" />
+
+                    <!-- 全局居中 3 秒自动消失液态玻璃轻提示 -->
+                    <shell:CenterToastOverlay x:Name="CenterToastHost" Grid.ColumnSpan="2" Panel.ZIndex="960" />
+
+                    <!-- 浏览态顶栏拖拽区（支持双击最大化/还原与最大化下拉缩小拖动窗口） -->
+                    <Grid x:Name="BrowseTitleDragBar" Grid.Column="1" Height="36" VerticalAlignment="Top" Panel.ZIndex="10"
+                          Visibility="{Binding NotLyricsVisibility}"
+                          Background="Transparent"
+                          MouseLeftButtonDown="OnTitleBarMouseDown"
+                          MouseMove="OnTitleBarMouseMove"
+                          MouseLeftButtonUp="OnTitleBarMouseUp"
+                          LostMouseCapture="OnTitleBarLostCapture" />
+
+                    <!-- 顶层右上角窗口控制簇（始终悬浮最顶层：设置、主题切换与最小化/最大化/关闭） -->
+                    <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right"
+                                VerticalAlignment="Top" Margin="0,6,12,0" Panel.ZIndex="60">
+                        <Button x:Name="BtnSettings" Style="{StaticResource WindowCaptionButtonStyle}"
+                                Visibility="{Binding NotLyricsVisibility}"
+                                Click="OnTitleBarSettingsClick" ToolTip="设置与关于（检查更新 / 热更新）" Margin="0,0,4,0">
+                            <Image x:Name="SettingsToggleIcon" Width="15.5" Height="15.5"
+                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Button>
+                        <Button x:Name="BtnThemeToggle" Style="{StaticResource WindowCaptionButtonStyle}"
+                                Visibility="{Binding NotLyricsVisibility}"
+                                Click="OnTitleBarThemeToggleClick" ToolTip="切换到浅色外观" Margin="0,0,6,0">
+                            <Image x:Name="ThemeToggleIcon" Source="{StaticResource CodaIconThemeLight}"
+                                   Width="15.5" Height="15.5" RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Button>
+                        <Border Width="1" Height="13" Background="{DynamicResource DividerBrush}"
+                                Visibility="{Binding NotLyricsVisibility}"
+                                VerticalAlignment="Center" Margin="2,0,8,0" IsHitTestVisible="False" />
+                        <Button x:Name="BtnMinimize" Style="{StaticResource WindowCaptionButtonStyle}" Click="OnMinimizeClick" ToolTip="最小化" Margin="0,0,4,0">
+                            <Path Data="M 0,5 H 10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Width="10" Height="10" Stretch="Uniform" />
+                        </Button>
+                        <Button x:Name="BtnMaximize" Style="{StaticResource WindowCaptionButtonStyle}" Click="OnMaximizeRestoreClick" ToolTip="最大化 / 还原" Margin="0,0,4,0">
+                            <Path x:Name="MaximizeGlyph"
+                                  Data="M 1.5,1.5 H 9.5 V 9.5 H 1.5 Z"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.3" StrokeLineJoin="Round"
+                                  Width="10" Height="10" Stretch="Uniform" />
+                        </Button>
+                        <Button x:Name="BtnClose" Style="{StaticResource WindowCloseButtonStyle}" Click="OnCloseClick" ToolTip="关闭">
+                            <Path Data="M 1,1 L 9,9 M 9,1 L 1,9"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Width="9.5" Height="9.5" Stretch="Uniform" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </shell:IosSquircleBorder>
+
+            <!-- 双缓冲零闪屏 GPU 液态玻璃主题波纹覆盖层（与 WindowOuterBorder 同级，100% 覆盖背景与侧栏边缝） -->
+            <shell:ThemeWaveOverlay x:Name="ThemeWaveHost" Panel.ZIndex="999" />
+
+            <!-- 顶层亚像素 iOS 连续曲率微边（深色模式柔和收口，浅色模式完全透明杜绝黑边） -->
+            <shell:IosSquircleBorder x:Name="WindowOuterStroke"
+                                     CornerRadius="24"
+                                     BorderBrush="{DynamicResource WindowFrameEdgeBrush}"
+                                     BorderThickness="0.75"
+                                     ClipContent="False"
+                                     IsHitTestVisible="False" />
         </Grid>
     </Grid>
 </Window>

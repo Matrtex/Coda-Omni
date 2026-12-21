@@ -95,6 +95,7 @@ async function handleRecommendAggregation(
 async function handleCommentsResolve(
   pluginManager: PluginHostManager,
   song: Song,
+  sort = 'hot',
   limit = 20,
   offset = 0
 ): Promise<{ items: Record<string, unknown>[]; total?: number; hasMore?: boolean }> {
@@ -113,7 +114,7 @@ async function handleCommentsResolve(
   if (rt.capabilities['coda.comments@1']) {
     page = (await pluginManager.invokeCapability(song.sourceId, 'coda.comments@1', 'getComments', [
       song,
-      'hot',
+      sort,
       offset,
       limit,
     ])) as typeof page;
@@ -174,8 +175,14 @@ export async function tryHandleMediaRoutes(
   }
 
   if (method === 'POST' && pathname === '/api/comments') {
-    const body = await readJson<{ song: Song; limit?: number; offset?: number }>(req);
-    const page = await handleCommentsResolve(pluginManager, body.song, body.limit ?? 20, body.offset ?? 0);
+    const body = await readJson<{ song: Song; sort?: string; limit?: number; offset?: number }>(req);
+    const page = await handleCommentsResolve(
+      pluginManager,
+      body.song,
+      body.sort ?? 'hot',
+      body.limit ?? 20,
+      body.offset ?? 0
+    );
     sendJson(res, 200, page);
     return true;
   }
@@ -334,6 +341,12 @@ export async function tryHandleMediaRoutes(
     }
 
     sendJson(res, 200, { lyrics: null });
+    return true;
+  }
+
+  if (method === 'GET' && pathname === '/api/search/hot') {
+    const sourceId = (url.searchParams.get('sourceId') || 'aggregate').trim();
+    sendJson(res, 200, { sourceId, keywords: [] });
     return true;
   }
 

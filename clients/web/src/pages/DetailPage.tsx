@@ -1,21 +1,23 @@
 // 歌单 / 专辑 / 歌手详情页：封面动态取色头图融合液态玻璃动作按钮与排序透镜。
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Play, Search as SearchIcon, Shuffle } from 'lucide-react';
+import { ChevronLeft, Play, Search as SearchIcon, Shuffle } from 'lucide-react';
 import { DEFAULT_PALETTE, formatArtists, formatDuration, getSongKey } from '@coda-omni/core';
-import type { ArtworkPalette, Song } from '@coda-omni/core';
+import type { Album, ArtworkPalette, Song } from '@coda-omni/core';
 import { useApp, type DetailRoute } from '../state/AppContext';
 import { bridgeApi, buildProxiedImageUrl } from '../services/bridgeApi';
 import { extractArtworkPalette } from '../services/artworkColor';
 import { generateCoverDataUri } from '../services/localAudio';
 import { TrackList } from '../components/common/TrackList';
+import { MediaCard } from '../components/common/MediaCard';
 import { GlassButton, GlassCard, LiquidSegmentTabs } from '../components/common/LiquidGlassUI';
 
 type SortKey = 'default' | 'title' | 'artist' | 'duration';
 
 export const DetailPage: React.FC<{ route: DetailRoute }> = ({ route }) => {
-  const { closeDetail, playTracks, localPlaylists, removeSongFromLocalPlaylist } = useApp();
+  const { closeDetail, openDetail, playTracks, localPlaylists, removeSongFromLocalPlaylist } = useApp();
   const [songs, setSongs] = useState<Song[]>([]);
+  const [artistAlbums, setArtistAlbums] = useState<Album[]>([]);
   const [description, setDescription] = useState<string>('');
   const [coverUrl, setCoverUrl] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState<string>('');
@@ -43,57 +45,108 @@ export const DetailPage: React.FC<{ route: DetailRoute }> = ({ route }) => {
     }
 
     setLoading(true);
+    setArtistAlbums([]);
     (async () => {
       try {
         if (route.kind === 'playlist') {
           setTitle(route.playlist.title);
           setCoverUrl(route.playlist.coverUrl);
           setSubtitle(route.playlist.creatorName || route.playlist.sourceId);
-          const detail = await bridgeApi.invokeSource<{
-            playlist?: { title?: string; description?: string; coverUrl?: string; creatorName?: string };
-            songs: Song[];
-          }>(route.playlist.sourceId, 'catalog@1', 'getPlaylistDetail', [route.playlist]);
+          const { detail } = await bridgeApi.getDetail<{
+            name?: string;
+            title?: string;
+            description?: string;
+            coverUrl?: string;
+            playlist?: { title?: string; description?: string; coverUrl?: string };
+            songs?: Song[];
+            tracks?: Song[];
+          }>({ sourceId: route.playlist.sourceId, kind: 'playlist', id: route.playlist.id, name: route.playlist.title });
 
-          if (!cancelled) {
-            const finalCover = detail.playlist?.coverUrl || route.playlist.coverUrl || detail.songs[0]?.coverUrl;
-            setTitle(detail.playlist?.title || route.playlist.title);
-            setDescription(detail.playlist?.description || route.playlist.description || '');
+          if (!cancelled && detail) {
+            const list = detail.songs ?? detail.tracks ?? [];
+            const finalCover = detail.playlist?.coverUrl || detail.coverUrl || route.playlist.coverUrl || list[0]?.coverUrl;
+            setTitle(detail.playlist?.title || detail.name || detail.title || route.playlist.title);
+            setDescription(detail.playlist?.description || detail.description || route.playlist.description || '');
             setCoverUrl(finalCover);
-            setSongs((detail.songs ?? []).map((s) => ({ ...s, sourceId: route.playlist.sourceId })));
+            setSongs(list.map((s) => ({ ...s, sourceId: s.sourceId || route.playlist.sourceId })));
             void extractArtworkPalette(finalCover).then((p) => !cancelled && setHeroPalette(p));
           }
         } else if (route.kind === 'album') {
+          const fallbackArtist = formatArtists(route.album.artists);
           setTitle(route.album.title);
           setCoverUrl(route.album.coverUrl);
-          setSubtitle(formatArtists(route.album.artists));
-          const detail = await bridgeApi.invokeSource<{
+          setSubtitle(fallbackArtist);
+          const { detail } = await bridgeApi.getDetail<{
+            name?: string;
+            title?: string;
+            description?: string;
+            coverUrl?: string;
+            artistName?: string;
+            publishDate?: string;
             album?: { title?: string; description?: string; coverUrl?: string };
-            songs: Song[];
-          }>(route.album.sourceId, 'catalog@1', 'getAlbumDetail', [route.album]);
+            songs?: Song[];
+            tracks?: Song[];
+          }>({
+            sourceId: route.album.sourceId,
+            kind: 'album',
+            id: route.album.id,
+            name: route.album.title,
+            artist: fallbackArtist,
+          });
 
-          if (!cancelled) {
-            const finalCover = detail.album?.coverUrl || route.album.coverUrl;
-            setTitle(detail.album?.title || route.album.title);
-            setDescription(detail.album?.description || route.album.description || '');
+          if (!cancelled && detail) {
+            const list = detail.songs ?? detail.tracks ?? [];
+            const finalCover = detail.album?.coverUrl || detail.coverUrl || route.album.coverUrl;
+            setTitle(detail.album?.title || detail.name || detail.title || route.album.title);
+            setSubtitle([detail.artistName || fallbackArtist, detail.publishDate].filter(Boolean).join(' · '));
+            setDescription(detail.album?.description || detail.description || route.album.description || '');
             setCoverUrl(finalCover);
-            setSongs((detail.songs ?? []).map((s) => ({ ...s, sourceId: route.album.sourceId })));
+            setSongs(list.map((s) => ({ ...s, sourceId: s.sourceId || route.album.sourceId })));
             void extractArtworkPalette(finalCover).then((p) => !cancelled && setHeroPalette(p));
           }
         } else if (route.kind === 'artist') {
           setTitle(route.artist.name);
           setCoverUrl(route.artist.coverUrl);
           setSubtitle('歌手主页');
-          const detail = await bridgeApi.invokeSource<{
+          const { detail } = await bridgeApi.getDetail<{
+            name?: string;
+            aliases?: string[];
+            musicSize?: number;
+            albumSize?: number;
+            briefDesc?: string;
+            avatarUrl?: string;
+            coverUrl?: string;
             artist?: { name?: string; description?: string; coverUrl?: string };
-            songs: Song[];
-          }>(route.artist.sourceId, 'catalog@1', 'getArtistDetail', [route.artist]);
+            hotSongs?: Song[];
+            songs?: Song[];
+            albums?: Array<Album & { name?: string }>;
+          }>({
+            sourceId: route.artist.sourceId,
+            kind: 'artist',
+            id: route.artist.id,
+            name: route.artist.name,
+          });
 
-          if (!cancelled) {
-            const finalCover = detail.artist?.coverUrl || route.artist.coverUrl || detail.songs[0]?.coverUrl;
-            setTitle(detail.artist?.name || route.artist.name);
-            setDescription(detail.artist?.description || route.artist.description || '');
+          if (!cancelled && detail) {
+            const list = detail.hotSongs ?? detail.songs ?? [];
+            const finalCover = detail.avatarUrl || detail.artist?.coverUrl || detail.coverUrl || route.artist.coverUrl || list[0]?.coverUrl;
+            const stats = [
+              detail.aliases && detail.aliases.length > 0 ? detail.aliases.slice(0, 3).join(' / ') : '',
+              detail.musicSize ? `${detail.musicSize} 首歌曲` : '',
+              detail.albumSize ? `${detail.albumSize} 张专辑` : '',
+            ].filter(Boolean);
+            setTitle(detail.artist?.name || detail.name || route.artist.name);
+            setSubtitle(stats.join(' · ') || '歌手主页');
+            setDescription(detail.briefDesc || detail.artist?.description || route.artist.description || '');
             setCoverUrl(finalCover);
-            setSongs((detail.songs ?? []).map((s) => ({ ...s, sourceId: route.artist.sourceId })));
+            setSongs(list.map((s) => ({ ...s, sourceId: s.sourceId || route.artist.sourceId })));
+            setArtistAlbums(
+              (detail.albums ?? []).map((a) => ({
+                ...a,
+                title: a.title || a.name || '未知专辑',
+                sourceId: a.sourceId || route.artist.sourceId,
+              }))
+            );
             void extractArtworkPalette(finalCover).then((p) => !cancelled && setHeroPalette(p));
           }
         }
@@ -130,10 +183,19 @@ export const DetailPage: React.FC<{ route: DetailRoute }> = ({ route }) => {
 
   return (
     <div className="page-container">
-      <div style={{ marginBottom: 16 }}>
-        <GlassButton size="sm" icon={<ArrowLeft size={15} />} iconPosition="start" onClick={closeDetail}>
-          返回
-        </GlassButton>
+      <div className="detail-top-nav">
+        <button
+          type="button"
+          className="detail-back-btn"
+          aria-label="返回"
+          title="返回"
+          onClick={closeDetail}
+        >
+          <ChevronLeft size={19} />
+        </button>
+        <span className="detail-back-crumb">
+          {route.kind === 'playlist' ? '歌单详情' : route.kind === 'album' ? '专辑详情' : '歌手详情'}
+        </span>
       </div>
 
       <div
@@ -237,14 +299,35 @@ export const DetailPage: React.FC<{ route: DetailRoute }> = ({ route }) => {
           <span style={{ color: 'var(--text-secondary)' }}>正在加载曲目列表...</span>
         </GlassCard>
       ) : (
-        <TrackList
-          songs={displayedSongs}
-          onRemoveFromList={
-            route.kind === 'playlist' && route.localPlaylistId
-              ? (song) => removeSongFromLocalPlaylist(route.localPlaylistId!, getSongKey(song))
-              : undefined
-          }
-        />
+        <>
+          <TrackList
+            songs={displayedSongs}
+            onRemoveFromList={
+              route.kind === 'playlist' && route.localPlaylistId
+                ? (song) => removeSongFromLocalPlaylist(route.localPlaylistId!, getSongKey(song))
+                : undefined
+            }
+          />
+
+          {route.kind === 'artist' && artistAlbums.length > 0 && (
+            <section className="section-block" style={{ marginTop: 28 }}>
+              <div className="section-header">
+                <h2 className="section-title">专辑</h2>
+              </div>
+              <div className="card-grid">
+                {artistAlbums.map((al) => (
+                  <MediaCard
+                    key={`${al.sourceId}-${al.id}`}
+                    title={al.title}
+                    subtitle={formatArtists(al.artists)}
+                    coverUrl={al.coverUrl}
+                    onClick={() => openDetail({ kind: 'album', album: al })}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+        </>
       )}
     </div>
   );

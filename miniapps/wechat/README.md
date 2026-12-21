@@ -19,7 +19,7 @@ python tools/build_miniapp_targets.py
 2. 使用「微信开发者工具」打开 `miniapps/wechat/`（开启“不校验合法域名”以便本机调试，或配置 HTTPS 反向代理到自托管 Bridge）。
 3. 支付宝小程序请用「支付宝小程序开发者工具」打开 `miniapps/alipay/`；抖音小程序请用「抖音开发者工具」打开 `miniapps/douyin/`。
 
-## 合规与纯净宿主声明
+## 合规与开源声明
 
-- 本小程序仅作为自托管 `Coda-Omni Bridge` 的原生前端宿主，**不内置、不预置、不分发任何第三方商业音乐平台插件或爬虫规则**。
+- 本小程序作为 `Coda-Omni Bridge` 的纯原生前端（零 `<web-view>` 套壳），仅接入桥接端提供的合规公开音源与用户本人授权会话，严禁绕过平台付费或 DRM 限制。
 - 遵循仓库根目录 `LICENSE`（PolyForm Noncommercial License 1.0.0），严禁用于任何商业用途。

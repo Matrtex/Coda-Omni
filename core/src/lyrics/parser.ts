@@ -165,6 +165,86 @@ export function parseYrc(yrcText: string): LyricLine[] {
   return lines;
 }
 
+/** 解析 KRC 逐字歌词：[lineStart,lineDur]<wordOffset,wordDur,0>字（兼容酷狗开源逐字格式） */
+export function parseKrc(krcText: string): LyricLine[] {
+  const rawLines = krcText.split(/\r?\n/);
+  const lines: LyricLine[] = [];
+  const lineRe = /^\[(\d+),(\d+)\](.*)$/;
+  const wordRe = /<(\d+),(\d+),\d+>([^<]*)/g;
+
+  for (const raw of rawLines) {
+    const trimmed = raw.trim();
+    const lm = lineRe.exec(trimmed);
+    if (!lm) continue;
+    const startMs = parseInt(lm[1]!, 10);
+    const durationMs = parseInt(lm[2]!, 10);
+    const body = lm[3] ?? '';
+    const words: LyricWord[] = [];
+    let wm: RegExpExecArray | null;
+    wordRe.lastIndex = 0;
+    while ((wm = wordRe.exec(body)) !== null) {
+      const offset = parseInt(wm[1]!, 10);
+      const dur = parseInt(wm[2]!, 10);
+      const wText = wm[3] ?? '';
+      if (!wText) continue;
+      words.push({
+        text: wText,
+        startMs: startMs + offset,
+        endMs: startMs + offset + Math.max(dur, 1),
+      });
+    }
+    const fullText = words.map((w) => w.text).join('').trim();
+    if (!fullText) continue;
+    lines.push({
+      id: `krc-${startMs}-${lines.length}`,
+      startMs,
+      endMs: startMs + Math.max(durationMs, 1),
+      text: fullText,
+      words: words.length > 0 ? words : undefined,
+    });
+  }
+  lines.sort((a, b) => a.startMs - b.startMs);
+  return lines;
+}
+
+/** 解析 LRCX 逐字歌词：[mm:ss.xx]字<offsetMs,durMs>（兼容开源 LRCX 逐字格式） */
+export function parseLrcx(lrcxText: string): LyricLine[] {
+  const rawLines = lrcxText.split(/\r?\n/);
+  const lines: LyricLine[] = [];
+  const lineRe = /^\[(\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?)\](.*)$/;
+  const wordRe = /([^<]+)<(\d+),(\d+)>/g;
+
+  for (const raw of rawLines) {
+    const lm = lineRe.exec(raw.trim());
+    if (!lm) continue;
+    const startMs = parseTimestampToMs(lm[1]!);
+    const body = lm[2] ?? '';
+    const words: LyricWord[] = [];
+    let wm: RegExpExecArray | null;
+    wordRe.lastIndex = 0;
+    while ((wm = wordRe.exec(body)) !== null) {
+      const wText = wm[1] ?? '';
+      const off = parseInt(wm[2]!, 10);
+      const dur = parseInt(wm[3]!, 10);
+      if (!wText) continue;
+      words.push({ text: wText, startMs: startMs + off, endMs: startMs + off + Math.max(dur, 1) });
+    }
+    if (words.length === 0) continue;
+    const fullText = words.map((w) => w.text).join('').trim();
+    if (!fullText) continue;
+    lines.push({
+      id: `lrcx-${startMs}-${lines.length}`,
+      startMs,
+      endMs: words[words.length - 1]!.endMs,
+      text: fullText,
+      words,
+    });
+  }
+  lines.sort((a, b) => a.startMs - b.startMs);
+  fillLineEndTimes(lines);
+  return lines;
+}
+
 /** 解码基础 XML 实体 */
 function decodeXmlEntities(text: string): string {
   return text
@@ -311,17 +391,34 @@ export function parseLyricsPayload(
   let isWordTimed = false;
 
   if (payload.main?.text) {
-    if (payload.main.format === 'ttml') {
+    if (payload.main.format === 'ttml' || payload.main.text.includes('<tt')) {
       lines = parseTtml(payload.main.text);
       isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
     } else if (payload.main.format === 'yrc') {
       lines = parseYrc(payload.main.text);
       isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
+    } else if (payload.main.text.includes('<') && /\[\d+,\d+\]<\d+,\d+,\d+>/.test(payload.main.text)) {
+      lines = parseKrc(payload.main.text);
+      isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
+    } else if (/\[\d{1,3}:\d{1,2}[^\]]*\][^<]+<\d+,\d+>/.test(payload.main.text)) {
+      lines = parseLrcx(payload.main.text);
+      isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
     }
   }
 
   if (lines.length === 0 && payload.lrc) {
-    lines = parseLrc(payload.lrc);
+    if (payload.lrc.includes('<tt') && payload.lrc.includes('<p')) {
+      lines = parseTtml(payload.lrc);
+      isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
+    } else if (/\[\d+,\d+\]<\d+,\d+,\d+>/.test(payload.lrc)) {
+      lines = parseKrc(payload.lrc);
+      isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
+    } else if (/\[\d{1,3}:\d{1,2}[^\]]*\][^<]+<\d+,\d+>/.test(payload.lrc)) {
+      lines = parseLrcx(payload.lrc);
+      isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
+    } else {
+      lines = parseLrc(payload.lrc);
+    }
   }
 
   if (payload.translation) {

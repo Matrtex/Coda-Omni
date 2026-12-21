@@ -2,13 +2,17 @@
 
 本指南覆盖 `Coda-Omni` 全部原生端点的环境要求、构建命令与自动化校验方式。
 
-## 1. 全仓统一门禁与 Core / Bridge / Web（Node.js >= 20、Python >= 3.10）
+## 1. 全仓统一门禁与 Core / Bridge / Web（Node.js >= 20、Python >= 3.10、Rust Stable）
 
 ```bash
 # 安装工作区依赖
 npm install
 
-# 启动本地插件桥接网关（http://127.0.0.1:4318）与原生 Web 端（http://127.0.0.1:5173）
+# 构建零依赖本地 Rust 桥接网关（支持多平台开箱发现、热门热搜与 QQ/微信/网易云/B 站合规扫码登录）
+cargo test --manifest-path server/bridge-rs/Cargo.toml
+cargo build --release --manifest-path server/bridge-rs/Cargo.toml
+
+# 启动本地桥接网关（http://127.0.0.1:4318）与原生 Web 端（http://127.0.0.1:5173）
 npm run dev
 
 # 一键运行全仓门禁（check_repo.py + TypeScript 类型检查 + core/bridge 测试 + Web 构建）

@@ -20,8 +20,8 @@
   line-height: 72rpx;
   padding: 0 32rpx;
   border-radius: 999rpx;
-  background: linear-gradient(135deg, #ff3b5c 0%, #fa2d48 100%);
-  color: #ffffff;
+  background: #f2f3f6;
+  color: #0e0f12;
   font-size: 26rpx;
   font-weight: 600;
 }

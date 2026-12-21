@@ -1,5 +1,17 @@
 /* Apple Music / Coda 标志性主页排版系统：分割线大标题、竖版编辑精选大卡、齐整 1:1 封面书架与缩进细线歌曲矩阵。 */
 
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .am-page-header {
   display: flex;
   align-items: center;
@@ -24,6 +36,59 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* 顶部极简登录账号液态玻璃胶囊（展示真实圆形头像 + 昵称） */
+.am-account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px 0 6px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--glass-border);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  max-width: 180px;
+  transition: transform 0.24s ease-out, background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+[data-theme="light"] .am-account-pill {
+  background: rgba(255, 255, 255, 0.94);
+  border: none;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.055), inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.am-account-pill:hover {
+  background: var(--bg-surface-hover);
+  transform: translateY(-1px) scale(1.02);
+}
+
+.am-account-avatar {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--bg-surface-hover);
+  display: block;
+}
+
+.am-account-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-left: 4px;
+  background: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.am-account-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .am-section {
@@ -51,6 +116,30 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  cursor: pointer;
+}
+
+.am-collection-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 22px 18px;
+}
+
+.hot-search-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 44px 4px 2px;
+  margin-bottom: 16px;
+  margin-right: -24px;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 42px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 42px), transparent 100%);
+}
+
+.hot-search-strip::-webkit-scrollbar {
+  display: none;
 }
 
 .am-section-chevron {
@@ -63,14 +152,53 @@
   transform: translateX(2px);
 }
 
-/* Apple Music 标志性「为你精选」竖版 3:4 杂志大卡货架 */
+/* Apple Music / Coda 标志性「为你精选」单行水平轮播大卡货架（右侧柔和渐隐视觉引导） */
 .am-editorial-shelf {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 18px;
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 42px;
+  padding: 4px 44px 10px 2px;
+  margin-right: -28px;
+  scrollbar-width: none;
+  --fade-size: 42px;
+  mask:
+    linear-gradient(#000, #000) no-clip subtract,
+    linear-gradient(to right, #000, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+    linear-gradient(to right, transparent, #000) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+  animation: shelfRevealFadeStart linear both, shelfHideFadeEnd linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+}
+
+@supports not (animation-timeline: scroll()) {
+  .am-editorial-shelf,
+  .am-square-grid {
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 42px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 42px), transparent 100%);
+  }
+}
+
+@keyframes shelfRevealFadeStart {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+
+@keyframes shelfHideFadeEnd {
+  from {
+    --fade-end: var(--fade-size);
+  }
+}
+
+.am-editorial-shelf::-webkit-scrollbar {
+  display: none;
 }
 
 .am-editorial-item {
+  flex: 0 0 220px;
+  scroll-snap-align: start;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -96,15 +224,30 @@
   background: var(--bg-surface);
   box-shadow: var(--shadow-card);
   border: 1px solid rgba(255, 255, 255, 0.09);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease;
+  transition:
+    transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 0.28s ease,
+    border-color 0.24s ease;
 }
 
 [data-theme="light"] .am-editorial-card {
-  border-color: rgba(0, 0, 0, 0.06);
+  border-color: transparent;
 }
 
 .am-editorial-item:hover .am-editorial-card {
-  transform: translateY(-2px);
+  transform: translateY(-5px) scale(1.028);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 20px 38px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+[data-theme="light"] .am-editorial-item:hover .am-editorial-card {
+  border-color: transparent;
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.14);
+}
+
+.am-editorial-item:active .am-editorial-card {
+  transform: translateY(-1px) scale(0.98);
+  transition-duration: 0.12s;
 }
 
 .am-editorial-img {
@@ -112,6 +255,11 @@
   height: 100%;
   object-fit: cover;
   display: block;
+  transition: transform 0.44s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.am-editorial-item:hover .am-editorial-img {
+  transform: scale(1.06);
 }
 
 .am-editorial-footer {
@@ -158,41 +306,33 @@
   text-overflow: ellipsis;
 }
 
-.am-editorial-play {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.1));
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 4px 12px rgba(0, 0, 0, 0.28);
-  backdrop-filter: blur(8px) saturate(180%);
-  -webkit-backdrop-filter: blur(8px) saturate(180%);
-  color: #ffffff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  opacity: 0.96;
-  transition: background-color 0.16s ease, transform 0.16s ease, border-color 0.16s ease;
-}
-
-.am-editorial-play svg {
-  display: block;
-}
-
-.am-editorial-item:hover .am-editorial-play {
-  background: var(--accent);
-  transform: scale(1.06);
-}
-
-/* Apple Music 齐整 5 列 1:1 唱片货架（杜绝半截截断） */
+/* Apple Music / Coda 单行水平轮播 1:1 唱片与歌单货架（右侧柔和渐隐引导横滑） */
 .am-square-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 18px;
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 42px;
+  padding: 4px 44px 10px 2px;
+  margin-right: -28px;
+  scrollbar-width: none;
+  --fade-size: 42px;
+  mask:
+    linear-gradient(#000, #000) no-clip subtract,
+    linear-gradient(to right, #000, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+    linear-gradient(to right, transparent, #000) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+  animation: shelfRevealFadeStart linear both, shelfHideFadeEnd linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+}
+
+.am-square-grid::-webkit-scrollbar {
+  display: none;
 }
 
 .am-square-card {
+  flex: 0 0 168px;
+  scroll-snap-align: start;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -208,15 +348,30 @@
   background: var(--bg-surface);
   box-shadow: var(--shadow-card);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 0.26s ease,
+    border-color 0.22s ease;
 }
 
 [data-theme="light"] .am-square-cover-wrap {
-  border-color: rgba(0, 0, 0, 0.06);
+  border-color: transparent;
 }
 
 .am-square-card:hover .am-square-cover-wrap {
-  transform: translateY(-2px);
+  transform: translateY(-4px) scale(1.032);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 16px 30px rgba(0, 0, 0, 0.3);
+}
+
+[data-theme="light"] .am-square-card:hover .am-square-cover-wrap {
+  border-color: transparent;
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.12);
+}
+
+.am-square-card:active .am-square-cover-wrap {
+  transform: scale(0.975);
+  transition-duration: 0.12s;
 }
 
 .am-square-title {
@@ -255,11 +410,16 @@
   padding: 0 6px;
   border-radius: 8px;
   cursor: pointer;
-  transition: background-color 0.14s ease;
+  transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.16s ease;
 }
 
 .am-song-cell:hover {
   background: var(--bg-surface);
+  transform: translateY(-1.5px) scale(1.012);
+}
+
+.am-song-cell:active {
+  transform: scale(0.985);
 }
 
 .am-song-cover-wrap {
@@ -291,8 +451,24 @@
 
 .am-eq-bar {
   width: 2.5px;
+  height: 13px;
   border-radius: 99px;
   background: #ffffff;
+  transform-origin: bottom center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .am-eq-bar:nth-child(1) {
+    animation: codaCardEqA 0.72s ease-in-out infinite alternate;
+  }
+
+  .am-eq-bar:nth-child(2) {
+    animation: codaCardEqB 0.56s ease-in-out 0.12s infinite alternate;
+  }
+
+  .am-eq-bar:nth-child(3) {
+    animation: codaCardEqC 0.68s ease-in-out 0.24s infinite alternate;
+  }
 }
 
 .am-song-body {
@@ -329,28 +505,18 @@
 }
 
 @media (max-width: 1180px) {
-  .am-editorial-shelf {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .am-square-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
   .am-song-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 767px) {
-  .am-editorial-shelf {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+  .am-editorial-item {
+    flex: 0 0 184px;
   }
 
-  .am-square-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+  .am-square-card {
+    flex: 0 0 144px;
   }
 
   .am-song-grid {

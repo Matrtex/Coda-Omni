@@ -66,6 +66,28 @@ struct Index {
     this.currentTab = 2;
   }
 
+  @Builder
+  private buildCodaTab(index: number, label: string, commands: string) {
+    Column({ space: 3 }) {
+      Path()
+        .width(20)
+        .height(20)
+        .commands(commands)
+        .fill(this.currentTab === index ? '#26F2F3F6' : '#1A8E9099')
+        .stroke(this.currentTab === index ? '#F2F3F6' : '#8E9099')
+        .strokeWidth(1.8)
+        .strokeLineCap(LineCapStyle.Round)
+        .strokeLineJoin(LineJoinStyle.Round)
+      Text(label)
+        .fontSize(10)
+        .fontWeight(this.currentTab === index ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.currentTab === index ? '#F2F3F6' : '#8E9099')
+    }
+    .justifyContent(FlexAlign.Center)
+    .width('100%')
+    .height('100%')
+  }
+
   build() {
     Tabs({ barPosition: BarPosition.End, index: this.currentTab }) {
       TabContent() {
@@ -82,7 +104,7 @@ struct Index {
             this.playTrackAndOpenPlayer(track, list);
           }
         })
-      }.tabBar('推荐')
+      }.tabBar(this.buildCodaTab(0, '主页', 'M 4 10 C 4 6 7 3 10 3 C 13 3 16 6 16 10 V 15 C 16 16.4 15 17.2 13.6 17.2 H 6.4 C 5 17.2 4 16.4 4 15 Z'))
 
       TabContent() {
         SearchTabView({
@@ -95,11 +117,11 @@ struct Index {
             this.playTrackAndOpenPlayer(track, list);
           }
         })
-      }.tabBar('搜索')
+      }.tabBar(this.buildCodaTab(1, '搜索', 'M 9 3.5 A 5.5 5.5 0 1 0 9 14.5 A 5.5 5.5 0 1 0 9 3.5 Z M 13.2 13.2 L 17 17'))
 
       TabContent() {
         PlayerTabView({ playerState: this.playerState })
-      }.tabBar('播放')
+      }.tabBar(this.buildCodaTab(2, '播放', 'M 6.5 4 H 13.5 A 3.2 3.2 0 0 1 16.7 7.2 V 12.8 A 3.2 3.2 0 0 1 13.5 16 H 6.5 A 3.2 3.2 0 0 1 3.3 12.8 V 7.2 A 3.2 3.2 0 0 1 6.5 4 Z'))
 
       TabContent() {
         LibraryTabView({
@@ -108,13 +130,13 @@ struct Index {
             this.playTrackAndOpenPlayer(track, list);
           }
         })
-      }.tabBar('音乐库')
+      }.tabBar(this.buildCodaTab(3, '音乐库', 'M 5.5 4 H 11.5 A 2.2 2.2 0 0 1 13.7 6.2 V 13.8 A 2.2 2.2 0 0 1 11.5 16 H 5.5 A 2.2 2.2 0 0 1 3.3 13.8 V 6.2 A 2.2 2.2 0 0 1 5.5 4 Z'))
     }
     .onChange((idx: number) => {
       this.currentTab = idx;
     })
-    .backgroundColor('#111216')
-    .barBackgroundColor('#99181B24')
+    .backgroundColor('#0B0B0D')
+    .barBackgroundColor('#CC111114')
     .barBackgroundBlurStyle(BlurStyle.COMPONENT_THIN)
     .width('100%')
     .height('100%')

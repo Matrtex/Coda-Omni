@@ -1,4 +1,4 @@
-// Wear OS 安卓手表纯原生界面：流光表盘背景、Canvas 矢量播控、Media3 ExoPlayer 音频流与实时同步歌词。
+// Wear OS 安卓手表纯原生界面：纯净黑曜石液态玻璃表盘、#15FFFFFF 暗晶细边播控、Media3 ExoPlayer 真播放与实时同步歌词。
 
 package dev.codaomni.wear
 
@@ -8,7 +8,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -31,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +53,14 @@ import dev.codaomni.shared.QueueController
 import dev.codaomni.shared.SongModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+// 与全端统一深色 LiquidGlassSpec.Dark 完全一致的黑曜石画布与暗晶细边常量
+private val WEAR_OBSIDIAN_CANVAS = Color(0xFF0B0B0D)
+private val WEAR_GLASS_SURFACE = Color(0xFF151519)
+private val WEAR_GLASS_PRIMARY = Color(0xFF1D1E24)
+private val WEAR_GLASS_HAIRLINE = Color(0x15FFFFFF)
+private val WEAR_INK_PRIMARY = Color(0xFFF2F3F6)
+private val WEAR_INK_SECONDARY = Color(0xA6FFFFFF)
 
 class WearMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -152,21 +159,17 @@ private fun WearPlayerScreen() {
         }
     }
 
-    val watchBrush = Brush.verticalGradient(
-        colors = listOf(Color(0xFF191A20), Color(0xFF0A0B0E)),
-    )
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(watchBrush)
+            .background(WEAR_OBSIDIAN_CANVAS)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
             text = currentSong?.title ?: "Coda-Omni",
-            color = Color.White,
+            color = WEAR_INK_PRIMARY,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -176,7 +179,7 @@ private fun WearPlayerScreen() {
         Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = currentSong?.artistText ?: "Wear OS 原生腕表",
-            color = Color.White.copy(alpha = 0.68f),
+            color = WEAR_INK_SECONDARY,
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -184,7 +187,7 @@ private fun WearPlayerScreen() {
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = lyricSnippet,
-            color = Color.White.copy(alpha = 0.88f),
+            color = WEAR_INK_PRIMARY.copy(alpha = 0.86f),
             fontSize = 11.sp,
             maxLines = 2,
             textAlign = TextAlign.Center,
@@ -199,8 +202,10 @@ private fun WearPlayerScreen() {
         ) {
             Button(
                 onClick = { if (queue.movePrevious() != null) playCurrentTrack() },
-                modifier = Modifier.size(38.dp),
-                colors = ButtonDefaults.buttonColors(backgroundColor = Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier
+                    .size(38.dp)
+                    .border(0.75.dp, WEAR_GLASS_HAIRLINE, CircleShape),
+                colors = ButtonDefaults.buttonColors(backgroundColor = WEAR_GLASS_SURFACE),
             ) {
                 WearTransportGlyph(kind = "prev")
             }
@@ -221,22 +226,18 @@ private fun WearPlayerScreen() {
                 },
                 modifier = Modifier
                     .size(48.dp)
-                    .border(
-                        width = 1.1.dp,
-                        brush = Brush.linearGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.78f), Color.White.copy(alpha = 0.1f), Color.White.copy(alpha = 0.48f)),
-                        ),
-                        shape = CircleShape,
-                    ),
-                colors = ButtonDefaults.buttonColors(backgroundColor = Color.White.copy(alpha = 0.2f)),
+                    .border(0.75.dp, WEAR_GLASS_HAIRLINE, CircleShape),
+                colors = ButtonDefaults.buttonColors(backgroundColor = WEAR_GLASS_PRIMARY),
             ) {
                 WearTransportGlyph(kind = if (isPlaying) "pause" else "play")
             }
 
             Button(
                 onClick = { if (queue.moveNext(true) != null) playCurrentTrack() },
-                modifier = Modifier.size(38.dp),
-                colors = ButtonDefaults.buttonColors(backgroundColor = Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier
+                    .size(38.dp)
+                    .border(0.75.dp, WEAR_GLASS_HAIRLINE, CircleShape),
+                colors = ButtonDefaults.buttonColors(backgroundColor = WEAR_GLASS_SURFACE),
             ) {
                 WearTransportGlyph(kind = "next")
             }
@@ -251,8 +252,8 @@ private fun WearTransportGlyph(kind: String) {
         val h = size.height
         when (kind) {
             "pause" -> {
-                drawRoundRect(Color.White, Offset(w * 0.2f, h * 0.14f), Size(w * 0.22f, h * 0.72f), CornerRadius(3f, 3f))
-                drawRoundRect(Color.White, Offset(w * 0.58f, h * 0.14f), Size(w * 0.22f, h * 0.72f), CornerRadius(3f, 3f))
+                drawRoundRect(WEAR_INK_PRIMARY, Offset(w * 0.2f, h * 0.14f), Size(w * 0.22f, h * 0.72f), CornerRadius(3f, 3f))
+                drawRoundRect(WEAR_INK_PRIMARY, Offset(w * 0.58f, h * 0.14f), Size(w * 0.22f, h * 0.72f), CornerRadius(3f, 3f))
             }
             "play" -> {
                 val p = Path().apply {
@@ -261,27 +262,27 @@ private fun WearTransportGlyph(kind: String) {
                     lineTo(w * 0.30f, h * 0.86f)
                     close()
                 }
-                drawPath(p, Color.White)
+                drawPath(p, WEAR_INK_PRIMARY)
             }
             "prev" -> {
-                drawRoundRect(Color.White, Offset(w * 0.15f, h * 0.18f), Size(w * 0.14f, h * 0.64f), CornerRadius(2f, 2f))
+                drawRoundRect(WEAR_INK_PRIMARY, Offset(w * 0.15f, h * 0.18f), Size(w * 0.14f, h * 0.64f), CornerRadius(2f, 2f))
                 val p = Path().apply {
                     moveTo(w * 0.85f, h * 0.18f)
                     lineTo(w * 0.34f, h * 0.5f)
                     lineTo(w * 0.85f, h * 0.82f)
                     close()
                 }
-                drawPath(p, Color.White)
+                drawPath(p, WEAR_INK_PRIMARY)
             }
             else -> {
-                drawRoundRect(Color.White, Offset(w * 0.71f, h * 0.18f), Size(w * 0.14f, h * 0.64f), CornerRadius(2f, 2f))
+                drawRoundRect(WEAR_INK_PRIMARY, Offset(w * 0.71f, h * 0.18f), Size(w * 0.14f, h * 0.64f), CornerRadius(2f, 2f))
                 val p = Path().apply {
                     moveTo(w * 0.15f, h * 0.18f)
                     lineTo(w * 0.66f, h * 0.5f)
                     lineTo(w * 0.15f, h * 0.82f)
                     close()
                 }
-                drawPath(p, Color.White)
+                drawPath(p, WEAR_INK_PRIMARY)
             }
         }
     }

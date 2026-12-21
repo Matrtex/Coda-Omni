@@ -1,13 +1,13 @@
 # Coda-Omni Linux 纯原生桌面端
 
-基于 **GTK4 + Libadwaita + GStreamer + MPRIS 2 D-Bus** 构建（零 WebView / Electron 套壳），原生融入 GNOME / KDE / Wayland 桌面环境。
+基于 **GTK4 + Libadwaita + GStreamer + MPRIS 2 D-Bus** 构建（零 WebView / Electron 套壳），原生融入 GNOME / KDE / Wayland 桌面环境，并与全平台统一深浅双套液态玻璃配色体系及核心交互。
 
 ## 功能特性
-- Libadwaita `Adw.NavigationSplitView` 原生磨砂侧边栏与自适应主窗口
-- GStreamer `playbin` 原生无损音频解码与播放队列状态机
+- Libadwaita `Adw.NavigationSplitView` 原生磨砂侧边栏、统一烟熏黑曜石 / 瓷白双主题与水平轮播货架
+- GStreamer `playbin` 原生无损音频解码、四态播放模式队列状态机与 6 档音质切换
 - 标准 `org.mpris.MediaPlayer2` D-Bus 媒体集成（系统锁屏、顶栏与硬件媒体键控制）
-- 原生透明悬浮桌面歌词窗口与双语 LRC 歌词同步
-- 纯净宿主，不内置任何平台插件；对接本地 `@coda-omni/bridge` 加载 `.codaplugin`，同时支持本机离线音频播放
+- 原生透明悬浮桌面歌词窗口、多格式逐字/双语歌词解析（LRC / YRC / TTML）与评论总数展示
+- 对接 `coda-bridge` 内置多平台合规适配与 `.codaplugin` / 洛雪脚本沙盒，支持本机离线音频播放与一键 `.deb` 打包
 
 ## 安装与运行（Ubuntu / Fedora / Arch）
 

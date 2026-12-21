@@ -73,7 +73,9 @@ export function generateListeningReport(
     }
 
     const artistNames = Array.isArray(rec.song.artists)
-      ? rec.song.artists.map((a) => a.name.trim()).filter(Boolean)
+      ? (rec.song.artists as Array<{ name?: string } | string>)
+          .map((a) => (typeof a === 'string' ? a.trim() : typeof a?.name === 'string' ? a.name.trim() : ''))
+          .filter(Boolean)
       : formatArtists(rec.song.artists)
           .split(/\s*\/\s*/)
           .filter(Boolean);

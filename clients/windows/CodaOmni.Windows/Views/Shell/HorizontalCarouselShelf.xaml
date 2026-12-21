@@ -1,0 +1,66 @@
+<UserControl x:Class="CodaOmni.Windows.Views.Shell.HorizontalCarouselShelf"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Apple Music / Coda 风格极简无按钮单行水平轮播货架：鼠标滚轮直接横向惯性滑动 + 右侧柔焦渐隐视觉引导 -->
+    <StackPanel>
+        <!-- 顶部可点击标题行（点击标题或 > 图标直接进入对应完整分类列表视图，悬停微动引导） -->
+        <StackPanel x:Name="HeaderHitArea" Orientation="Horizontal" HorizontalAlignment="Left"
+                    VerticalAlignment="Center" Margin="0,0,0,10" Background="Transparent"
+                    Cursor="Hand"
+                    MouseEnter="OnHeaderMouseEnter"
+                    MouseLeave="OnHeaderMouseLeave"
+                    MouseLeftButtonUp="OnHeaderMouseLeftButtonUp">
+            <TextBlock x:Name="TitleText" FontSize="20" FontWeight="Bold"
+                       Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+            <Path x:Name="HeaderChevron" Data="M 9,6 L 15,12 L 9,18" Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="2"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  Width="11.5" Height="11.5" Stretch="Uniform" Margin="5,1.5,0,0" VerticalAlignment="Center">
+                <Path.RenderTransform>
+                    <TranslateTransform x:Name="HeaderChevronShift" X="0" />
+                </Path.RenderTransform>
+            </Path>
+            <TextBlock x:Name="CountBadgeText" FontSize="12.5" FontWeight="Medium"
+                       Foreground="{DynamicResource TextTertiaryBrush}" Margin="6,2,0,0" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- 水平滚动视口容器（向右侧外扩，配合动态柔焦羽化遮罩自然引导用户滚轮横滑） -->
+        <Grid x:Name="ShelfViewportHost" Margin="-4,0,-32,0">
+            <ScrollViewer x:Name="ShelfScroll"
+                          Padding="4,4,48,12"
+                          HorizontalScrollBarVisibility="Hidden"
+                          VerticalScrollBarVisibility="Disabled"
+                          PanningMode="HorizontalOnly"
+                          PreviewMouseWheel="OnShelfPreviewMouseWheel"
+                          PreviewMouseLeftButtonDown="OnShelfMouseDown"
+                          PreviewMouseMove="OnShelfMouseMove"
+                          PreviewMouseLeftButtonUp="OnShelfMouseUp"
+                          ScrollChanged="OnShelfScrollChanged">
+                <ContentPresenter x:Name="ShelfContentHost" Margin="4,4,48,10" />
+            </ScrollViewer>
+
+            <!-- 右侧实时柔焦模糊渐隐引导带（自然羽化露边卡片，滑至最右端时自动消隐） -->
+            <Rectangle x:Name="RightBlurGuide"
+                       Width="72"
+                       HorizontalAlignment="Right"
+                       VerticalAlignment="Stretch"
+                       IsHitTestVisible="False"
+                       Opacity="0">
+                <Rectangle.Fill>
+                    <VisualBrush Visual="{Binding ElementName=ShelfScroll}"
+                                 AlignmentX="Right"
+                                 Stretch="None" />
+                </Rectangle.Fill>
+                <Rectangle.Effect>
+                    <BlurEffect Radius="10" RenderingBias="Performance" />
+                </Rectangle.Effect>
+                <Rectangle.OpacityMask>
+                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                        <GradientStop Color="#00000000" Offset="0.00" />
+                        <GradientStop Color="#A8000000" Offset="0.46" />
+                        <GradientStop Color="#00000000" Offset="1.00" />
+                    </LinearGradientBrush>
+                </Rectangle.OpacityMask>
+            </Rectangle>
+        </Grid>
+    </StackPanel>
+</UserControl>

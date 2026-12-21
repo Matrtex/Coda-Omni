@@ -1,4 +1,4 @@
-// Apple 全端插件中心与跨端同步视图：Bridge 网关设置、插件模式切换、URL/洛雪安装、本机沙盒测试与跨端快照同步。
+// Apple 全端平台与账号中心视图：真实登录头像卡片、Bridge 网关设置、插件管理、本机沙盒自检与跨端快照同步。
 
 import SwiftUI
 
@@ -8,7 +8,9 @@ struct PlatformsView: View {
     @Binding var plugins: [PluginSummaryModel]
     @Binding var bridgeOnline: Bool
     @Binding var bridgeInput: String
+    @Binding var authPlatforms: [PlatformAccountSummary]
     let pagePadding: CGFloat
+    let isWide: Bool
     let onRefresh: () async -> Void
 
     @State private var lxScriptInput = ""
@@ -17,368 +19,52 @@ struct PlatformsView: View {
     @State private var catalogName = "云端音乐平台"
     @State private var repoEntries: [PluginRepoEntry] = []
     @State private var selectedRepoIds: Set<String> = []
-    @State private var platforms: [PlatformAccountSummary] = []
     @State private var loginPlatform: PlatformAccountSummary?
     @State private var showAdvanced = false
     @State private var sandboxCheckResult = "尚未执行本机沙盒测试"
 
-    private let accentColor = Color(red: 0.988, green: 0.235, blue: 0.267)
-    private var primaryInk: Color { colorScheme == .light ? Color(red: 0.09, green: 0.10, blue: 0.14) : .white }
-    private var secondaryInk: Color { colorScheme == .light ? Color(red: 0.36, green: 0.39, blue: 0.46) : .white.opacity(0.68) }
-    private var cardBg: Color { colorScheme == .light ? Color.white.opacity(0.86) : Color.white.opacity(0.06) }
-    private var chipBg: Color { colorScheme == .light ? Color.black.opacity(0.07) : Color.white.opacity(0.14) }
-    private var inputBg: Color { colorScheme == .light ? Color.black.opacity(0.05) : Color.white.opacity(0.1) }
+    private var spec: CodaLiquidGlassSpec {
+        CodaLiquidGlassSpec.resolved(for: colorScheme)
+    }
 
     var body: some View {
-        ScrollView {
+        let currentSpec = spec
+        ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
                 Text("平台与账号中心")
-                    .font(.title2.bold())
-                    .foregroundColor(primaryInk)
+                    .font(.system(size: isWide ? 32 : 28, weight: .bold))
+                    .foregroundColor(currentSpec.primaryInk)
+                    .padding(.trailing, isWide ? 44 : 122)
 
-                if !platforms.isEmpty {
+                if !authPlatforms.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("已接入平台与账号（\(platforms.count)）")
+                        Text("已接入平台与账号（\(authPlatforms.count)）")
                             .font(.headline)
-                            .foregroundColor(primaryInk)
-                        ForEach(platforms) { pf in
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(pf.name)
-                                            .font(.subheadline.weight(.bold))
-                                            .foregroundColor(primaryInk)
-                                        Text(pf.loggedIn
-                                             ? "已登录：\(pf.nickname.isEmpty ? "已认证听友" : pf.nickname)\(pf.membershipLabel.isEmpty ? "" : " · \(pf.membershipLabel)")"
-                                             : "访客音源已就绪 · 无需登录即可浏览搜索，或登录同步歌单")
-                                            .font(.caption)
-                                            .foregroundColor(secondaryInk)
-                                    }
-                                    Spacer()
-                                }
-                                HStack(spacing: 8) {
-                                    if pf.supported && !pf.loggedIn {
-                                        Button(pf.supportsQr ? "扫码 / 账号登录" : "登录账号") {
-                                            loginPlatform = pf
-                                        }
-                                        .buttonStyle(.plain)
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(accentColor, in: Capsule())
-                                        .foregroundColor(.white)
-                                    }
-                                    if pf.loggedIn && pf.hasLibrary {
-                                        Button("同步喜欢") {
-                                            Task {
-                                                let liked = await audio.bridge.fetchSourceLibraryLikedSongs(sourceId: pf.sourceId)
-                                                await MainActor.run {
-                                                    let added = audio.mergeFavorites(liked)
-                                                    audio.statusText = "已同步「\(pf.name)」喜欢曲目 \(added) 首"
-                                                }
-                                            }
-                                        }
-                                        .buttonStyle(.plain)
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(chipBg, in: Capsule())
-                                        .foregroundColor(primaryInk)
-                                    }
-                                    if pf.loggedIn {
-                                        Button("退出登录") {
-                                            Task {
-                                                await audio.bridge.logoutAuth(sourceId: pf.sourceId)
-                                                await reloadPlatforms()
-                                            }
-                                        }
-                                        .buttonStyle(.plain)
-                                        .font(.caption)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(chipBg, in: Capsule())
-                                        .foregroundColor(primaryInk)
-                                    }
-                                }
-                            }
-                            .padding(14)
-                            .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .foregroundColor(currentSpec.primaryInk)
+                        ForEach(authPlatforms) { pf in
+                            platformAccountCard(pf, spec: currentSpec)
                         }
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(repoEntries.isEmpty ? "绑定云端音乐平台目录" : "可接入的音乐平台 · \(catalogName)")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(primaryInk)
-                    if repoEntries.isEmpty {
-                        HStack(spacing: 8) {
-                            TextField("输入默认云端平台目录地址（绑定一次自动热更新）", text: $repoUrlInput)
-                                .textFieldStyle(.plain)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(inputBg, in: RoundedRectangle(cornerRadius: 10))
-                                .foregroundColor(primaryInk)
-                            Button("获取列表") {
-                                let target = repoUrlInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !target.isEmpty else { return }
-                                Task {
-                                    if let res = await audio.bridge.setBootstrapConfig(repoUrl: target) {
-                                        await MainActor.run {
-                                            catalogName = res.catalogName
-                                            repoEntries = res.items
-                                            selectedRepoIds = Set(res.items.map(\.id))
-                                            repoUrlInput = ""
-                                            audio.statusText = "已同步「\(res.catalogName)」共 \(res.items.count) 个平台"
-                                        }
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(accentColor, in: RoundedRectangle(cornerRadius: 10))
-                            .foregroundColor(.white)
-                        }
-                    } else {
-                        ForEach(repoEntries) { item in
-                            Button(action: {
-                                if selectedRepoIds.contains(item.id) {
-                                    selectedRepoIds.remove(item.id)
-                                } else {
-                                    selectedRepoIds.insert(item.id)
-                                }
-                            }) {
-                                HStack {
-                                    Image(systemName: (item.installed || selectedRepoIds.contains(item.id)) ? "checkmark.circle.fill" : "circle")
-                                        .foregroundColor(item.installed ? .green : (selectedRepoIds.contains(item.id) ? accentColor : secondaryInk))
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(item.name)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundColor(primaryInk)
-                                        Text(item.installed ? "已接入 · 访客音源就绪" : item.description)
-                                            .font(.caption2)
-                                            .foregroundColor(secondaryInk)
-                                    }
-                                    Spacer()
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        Button("开始听歌（接入所选 \(selectedRepoIds.count) 个平台）") {
-                            Task {
-                                let cnt = await audio.bridge.connectBootstrapPlatforms(ids: Array(selectedRepoIds))
-                                await onRefresh()
-                                await reloadPlatforms()
-                                await MainActor.run { audio.statusText = "已接入 \(cnt) 个音乐平台，访客音源已就绪" }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(accentColor, in: Capsule())
-                        .foregroundColor(.white)
-                    }
-                }
-                .padding(16)
-                .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                cloudCatalogSection(spec: currentSpec)
 
                 DisclosureGroup("高级扩展与手动配置", isExpanded: $showAdvanced) {
-                VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("自托管 Coda-Omni Bridge 地址")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(primaryInk)
-                    HStack(spacing: 10) {
-                        TextField("http://127.0.0.1:4318", text: $bridgeInput)
-                            .textFieldStyle(.plain)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .background(inputBg, in: RoundedRectangle(cornerRadius: 10))
-                            .foregroundColor(primaryInk)
-
-                        Button(action: {
-                            audio.bridge.baseUrl = bridgeInput
-                            Task { await onRefresh() }
-                        }) {
-                            Text("连接")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
-                                .background(accentColor, in: RoundedRectangle(cornerRadius: 10))
-                                .foregroundColor(.white)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Text(bridgeOnline ? "当前状态：Bridge 在线（已加载 \(plugins.count) 个插件）" : "当前状态：Bridge 未连接，已自动使用本机离线模式")
-                        .font(.caption)
-                        .foregroundColor(secondaryInk)
+                    advancedConfigSections(spec: currentSpec)
+                        .padding(.top, 10)
                 }
-                .padding(16)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("开放跨端同步（替代 iCloud）")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(primaryInk)
-                    Text("将 Apple 端我喜欢的音乐推送至 Bridge，或拉取 Web / Windows / Linux / Android 的收藏快照合并。")
-                        .font(.caption)
-                        .foregroundColor(secondaryInk)
-                    HStack(spacing: 10) {
-                        Button(action: { Task { _ = await audio.pushCloudSync() } }) {
-                            Label("推送我喜欢 (\(audio.favorites.count))", systemImage: "icloud.and.arrow.up")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(accentColor, in: Capsule())
-                                .foregroundColor(.white)
-                        }
-                        .buttonStyle(.plain)
-
-                        Button(action: { Task { _ = await audio.pullCloudSync() } }) {
-                            Label("拉取跨端快照", systemImage: "icloud.and.arrow.down")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(chipBg, in: Capsule())
-                                .foregroundColor(primaryInk)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(16)
-                .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("安装外部 .codaplugin URL 或洛雪音源脚本")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(primaryInk)
-                    HStack(spacing: 8) {
-                        TextField("输入 .codaplugin 下载直链", text: $pluginUrlInput)
-                            .textFieldStyle(.plain)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(inputBg, in: RoundedRectangle(cornerRadius: 10))
-                            .foregroundColor(primaryInk)
-                        Button("安装") {
-                            let target = pluginUrlInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !target.isEmpty else { return }
-                            Task {
-                                if await audio.bridge.installPluginFromUrl(target) {
-                                    pluginUrlInput = ""
-                                    await onRefresh()
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(chipBg, in: RoundedRectangle(cornerRadius: 10))
-                        .foregroundColor(primaryInk)
-                    }
-
-                    HStack(spacing: 8) {
-                        TextField("粘贴洛雪 globalThis.lx JS 源码", text: $lxScriptInput)
-                            .textFieldStyle(.plain)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(inputBg, in: RoundedRectangle(cornerRadius: 10))
-                            .foregroundColor(primaryInk)
-                        Button("导入 LX") {
-                            let code = lxScriptInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !code.isEmpty else { return }
-                            Task {
-                                if await audio.bridge.installLxScript(code: code) {
-                                    lxScriptInput = ""
-                                    audio.statusText = "已导入洛雪自定义音源"
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(chipBg, in: RoundedRectangle(cornerRadius: 10))
-                        .foregroundColor(primaryInk)
-                    }
-                }
-                .padding(16)
-                .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("本机 JavaScriptCore 沙盒自检")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(primaryInk)
-                    Text(sandboxCheckResult)
-                        .font(.caption)
-                        .foregroundColor(secondaryInk)
-                    Button(action: runLocalSandboxSelfTest) {
-                        Label("验证 .codaplugin 原生能力执行", systemImage: "checkmark.shield")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(chipBg, in: Capsule())
-                            .foregroundColor(primaryInk)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(16)
-                .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                Text("已加载插件（\(plugins.count)）")
-                    .font(.headline)
-                    .foregroundColor(primaryInk)
-
-                if plugins.isEmpty {
-                    Text("纯净宿主不内置或发布第三方商业平台插件。请在 Bridge 中手动导入外部 .codaplugin 或洛雪音源脚本。")
-                        .font(.caption)
-                        .foregroundColor(secondaryInk)
-                } else {
-                    ForEach(plugins) { plugin in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(plugin.name) v\(plugin.version)")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundColor(primaryInk)
-                                Text("模式：\(plugin.mode) · \(plugin.active ? "运行中" : "已停用")")
-                                    .font(.caption)
-                                    .foregroundColor(secondaryInk)
-                            }
-                            Spacer()
-                            Button(plugin.mode == "enabled" ? "仅换源" : "全部启用") {
-                                let nextMode = plugin.mode == "enabled" ? "match-only" : "enabled"
-                                Task {
-                                    if await audio.bridge.setPluginMode(pluginId: plugin.id, mode: nextMode) {
-                                        await onRefresh()
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .font(.caption)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(chipBg, in: Capsule())
-                            .foregroundColor(primaryInk)
-                        }
-                        .padding(14)
-                        .background(cardBg, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                }
-                }
-                .padding(.top, 10)
-                }
-                .foregroundColor(primaryInk)
+                .foregroundColor(currentSpec.primaryInk)
             }
             .padding(.horizontal, pagePadding)
-            .padding(.top, 16)
-            .padding(.bottom, 130)
+            .padding(.top, isWide ? 18 : 14)
+            .padding(.bottom, 146)
         }
         .onAppear { Task { await reloadPlatforms() } }
         .onChange(of: plugins.count) { _ in Task { await reloadPlatforms() } }
         .sheet(item: $loginPlatform) { pf in
             PlatformAuthSheetView(bridge: audio.bridge, platform: pf) { nick in
                 audio.statusText = "已登录「\(pf.name)」（\(nick)）"
+                audio.showToast("已登录「\(pf.name)」（\(nick)）")
                 Task {
                     await reloadPlatforms()
                     await onRefresh()
@@ -387,11 +73,399 @@ struct PlatformsView: View {
         }
     }
 
+    private func platformAccountCard(_ pf: PlatformAccountSummary, spec: CodaLiquidGlassSpec) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                PlatformLogoView(sourceId: pf.sourceId, name: pf.name, size: 38, radius: 10)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pf.name)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(spec.primaryInk)
+                    Text(
+                        pf.loggedIn
+                            ? "已登录：\(pf.nickname.isEmpty ? "已认证听友" : pf.nickname)\(pf.membershipLabel.isEmpty ? "" : " · \(pf.membershipLabel)")"
+                            : "访客音源已就绪 · 无需登录即可浏览搜索，或登录同步歌单"
+                    )
+                    .font(.caption)
+                    .foregroundColor(spec.secondaryInk)
+                }
+
+                Spacer(minLength: 0)
+
+                if pf.loggedIn {
+                    UserAvatarCircleView(
+                        avatarUrl: pf.avatarUrl,
+                        fallbackText: pf.nickname.isEmpty ? pf.shortName : pf.nickname,
+                        size: 34,
+                        chipBg: spec.chipBg,
+                        inkColor: spec.primaryInk
+                    )
+                    .overlay(
+                        Circle()
+                            .strokeBorder(spec.hairline, lineWidth: 0.7)
+                    )
+                }
+            }
+
+            HStack(spacing: 8) {
+                if pf.supported && !pf.loggedIn {
+                    Button(action: { loginPlatform = pf }) {
+                        Text(pf.supportsQr ? "扫码 / 账号登录" : "登录账号")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(spec.accentColor, in: Capsule())
+                            .foregroundColor(spec.accentForegroundInk)
+                    }
+                    .buttonStyle(LiquidGlassButtonStyle())
+                }
+                if pf.loggedIn && pf.hasLibrary {
+                    Button(action: {
+                        Task {
+                            let liked = await audio.bridge.fetchSourceLibraryLikedSongs(sourceId: pf.sourceId)
+                            await MainActor.run {
+                                let added = audio.mergeFavorites(liked)
+                                audio.statusText = "已同步「\(pf.name)」喜欢曲目 \(added) 首"
+                                audio.showToast("已同步「\(pf.name)」喜欢曲目 \(added) 首")
+                            }
+                        }
+                    }) {
+                        Text("同步喜欢")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(spec.chipBg, in: Capsule())
+                            .foregroundColor(spec.primaryInk)
+                    }
+                    .buttonStyle(LiquidGlassButtonStyle())
+                }
+                if pf.loggedIn {
+                    Button(action: {
+                        Task {
+                            await audio.bridge.logoutAuth(sourceId: pf.sourceId)
+                            await reloadPlatforms()
+                            await onRefresh()
+                        }
+                    }) {
+                        Text("退出登录")
+                            .font(.caption)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(spec.chipBg, in: Capsule())
+                            .foregroundColor(spec.primaryInk)
+                    }
+                    .buttonStyle(LiquidGlassButtonStyle())
+                }
+            }
+        }
+        .padding(14)
+        .background(spec.cardBg, in: IosSquircleShape(radius: 16))
+        .overlay(
+            IosSquircleShape(radius: 16)
+                .strokeBorder(spec.hairline, lineWidth: 0.7)
+        )
+    }
+
+    private func cloudCatalogSection(spec: CodaLiquidGlassSpec) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(repoEntries.isEmpty ? "绑定云端音乐平台目录" : "可接入的音乐平台 · \(catalogName)")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(spec.primaryInk)
+            if repoEntries.isEmpty {
+                HStack(spacing: 8) {
+                    TextField("输入默认云端平台目录地址（绑定一次自动热更新）", text: $repoUrlInput)
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(spec.inputBg, in: IosSquircleShape(radius: 10))
+                        .foregroundColor(spec.primaryInk)
+                    Button(action: {
+                        let target = repoUrlInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !target.isEmpty else { return }
+                        Task {
+                            if let res = await audio.bridge.setBootstrapConfig(repoUrl: target) {
+                                await MainActor.run {
+                                    catalogName = res.catalogName
+                                    repoEntries = res.items
+                                    selectedRepoIds = Set(res.items.map(\.id))
+                                    repoUrlInput = ""
+                                    audio.statusText = "已同步「\(res.catalogName)」共 \(res.items.count) 个平台"
+                                    audio.showToast("已同步「\(res.catalogName)」共 \(res.items.count) 个平台")
+                                }
+                            }
+                        }
+                    }) {
+                        Text("获取列表")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(spec.accentColor, in: IosSquircleShape(radius: 10))
+                            .foregroundColor(spec.accentForegroundInk)
+                    }
+                    .buttonStyle(LiquidGlassButtonStyle())
+                }
+            } else {
+                ForEach(repoEntries) { item in
+                    Button(action: {
+                        if selectedRepoIds.contains(item.id) {
+                            selectedRepoIds.remove(item.id)
+                        } else {
+                            selectedRepoIds.insert(item.id)
+                        }
+                    }) {
+                        HStack {
+                            Image(systemName: (item.installed || selectedRepoIds.contains(item.id)) ? "checkmark.circle.fill" : "circle")
+                                .foregroundColor(item.installed ? .green : (selectedRepoIds.contains(item.id) ? spec.accentColor : spec.secondaryInk))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundColor(spec.primaryInk)
+                                Text(item.installed ? "已接入 · 访客音源就绪" : item.description)
+                                    .font(.caption2)
+                                    .foregroundColor(spec.secondaryInk)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button(action: {
+                    Task {
+                        let cnt = await audio.bridge.connectBootstrapPlatforms(ids: Array(selectedRepoIds))
+                        await onRefresh()
+                        await reloadPlatforms()
+                        await MainActor.run {
+                            audio.statusText = "已接入 \(cnt) 个音乐平台，访客音源已就绪"
+                            audio.showToast("已接入 \(cnt) 个音乐平台")
+                        }
+                    }
+                }) {
+                    Text("开始听歌（接入所选 \(selectedRepoIds.count) 个平台）")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(spec.accentColor, in: Capsule())
+                        .foregroundColor(spec.accentForegroundInk)
+                }
+                .buttonStyle(LiquidGlassButtonStyle())
+            }
+        }
+        .padding(16)
+        .background(spec.cardBg, in: IosSquircleShape(radius: 16))
+        .overlay(
+            IosSquircleShape(radius: 16)
+                .strokeBorder(spec.hairline, lineWidth: 0.7)
+        )
+    }
+
+    private func advancedConfigSections(spec: CodaLiquidGlassSpec) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("自托管 Coda-Omni Bridge 地址")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(spec.primaryInk)
+                HStack(spacing: 10) {
+                    TextField("http://127.0.0.1:4318", text: $bridgeInput)
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(spec.inputBg, in: IosSquircleShape(radius: 10))
+                        .foregroundColor(spec.primaryInk)
+
+                    Button(action: {
+                        audio.bridge.baseUrl = bridgeInput
+                        Task { await onRefresh() }
+                    }) {
+                        Text("连接")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(spec.accentColor, in: IosSquircleShape(radius: 10))
+                            .foregroundColor(spec.accentForegroundInk)
+                    }
+                    .buttonStyle(LiquidGlassButtonStyle())
+                }
+                Text(bridgeOnline ? "当前状态：Bridge 在线（已加载 \(plugins.count) 个插件）" : "当前状态：Bridge 未连接，已自动使用本机离线模式")
+                    .font(.caption)
+                    .foregroundColor(spec.secondaryInk)
+            }
+            .padding(16)
+            .codaLiquidGlass(in: IosSquircleShape(radius: 16), interactive: false)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("开放跨端同步（替代 iCloud）")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(spec.primaryInk)
+                Text("将 Apple 端我喜欢的音乐推送至 Bridge，或拉取 Web / Windows / Linux / Android 的收藏快照合并。")
+                    .font(.caption)
+                    .foregroundColor(spec.secondaryInk)
+                HStack(spacing: 10) {
+                    Button(action: { Task { _ = await audio.pushCloudSync() } }) {
+                        Label("推送我喜欢 (\(audio.favorites.count))", systemImage: "icloud.and.arrow.up")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(spec.accentColor, in: Capsule())
+                            .foregroundColor(spec.accentForegroundInk)
+                    }
+                    .buttonStyle(LiquidGlassButtonStyle())
+
+                    Button(action: { Task { _ = await audio.pullCloudSync() } }) {
+                        Label("拉取跨端快照", systemImage: "icloud.and.arrow.down")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(spec.chipBg, in: Capsule())
+                            .foregroundColor(spec.primaryInk)
+                    }
+                    .buttonStyle(LiquidGlassButtonStyle())
+                }
+            }
+            .padding(16)
+            .background(spec.cardBg, in: IosSquircleShape(radius: 16))
+            .overlay(IosSquircleShape(radius: 16).strokeBorder(spec.hairline, lineWidth: 0.7))
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("安装外部 .codaplugin URL 或洛雪音源脚本")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(spec.primaryInk)
+                HStack(spacing: 8) {
+                    TextField("输入 .codaplugin 下载直链", text: $pluginUrlInput)
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(spec.inputBg, in: IosSquircleShape(radius: 10))
+                        .foregroundColor(spec.primaryInk)
+                    Button(action: {
+                        let target = pluginUrlInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !target.isEmpty else { return }
+                        Task {
+                            if await audio.bridge.installPluginFromUrl(target) {
+                                pluginUrlInput = ""
+                                await onRefresh()
+                            }
+                        }
+                    }) {
+                        Text("安装")
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(spec.chipBg, in: IosSquircleShape(radius: 10))
+                            .foregroundColor(spec.primaryInk)
+                    }
+                    .buttonStyle(LiquidGlassButtonStyle())
+                }
+
+                HStack(spacing: 8) {
+                    TextField("粘贴洛雪 globalThis.lx JS 源码", text: $lxScriptInput)
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(spec.inputBg, in: IosSquircleShape(radius: 10))
+                        .foregroundColor(spec.primaryInk)
+                    Button(action: {
+                        let code = lxScriptInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !code.isEmpty else { return }
+                        Task {
+                            if await audio.bridge.installLxScript(code: code) {
+                                lxScriptInput = ""
+                                audio.statusText = "已导入洛雪自定义音源"
+                                audio.showToast("已导入洛雪自定义音源")
+                            }
+                        }
+                    }) {
+                        Text("导入 LX")
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(spec.chipBg, in: IosSquircleShape(radius: 10))
+                            .foregroundColor(spec.primaryInk)
+                    }
+                    .buttonStyle(LiquidGlassButtonStyle())
+                }
+            }
+            .padding(16)
+            .background(spec.cardBg, in: IosSquircleShape(radius: 16))
+            .overlay(IosSquircleShape(radius: 16).strokeBorder(spec.hairline, lineWidth: 0.7))
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("本机 JavaScriptCore 沙盒自检")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(spec.primaryInk)
+                Text(sandboxCheckResult)
+                    .font(.caption)
+                    .foregroundColor(spec.secondaryInk)
+                Button(action: runLocalSandboxSelfTest) {
+                    Label("验证 .codaplugin 原生能力执行", systemImage: "checkmark.shield")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(spec.chipBg, in: Capsule())
+                        .foregroundColor(spec.primaryInk)
+                }
+                .buttonStyle(LiquidGlassButtonStyle())
+            }
+            .padding(16)
+            .background(spec.cardBg, in: IosSquircleShape(radius: 16))
+            .overlay(IosSquircleShape(radius: 16).strokeBorder(spec.hairline, lineWidth: 0.7))
+
+            Text("已加载插件（\(plugins.count)）")
+                .font(.headline)
+                .foregroundColor(spec.primaryInk)
+
+            if plugins.isEmpty {
+                Text("内置主流音乐平台已自动就绪；如需更多自定义数据源，可在此手动导入扩展包或洛雪音源脚本。")
+                    .font(.caption)
+                    .foregroundColor(spec.secondaryInk)
+            } else {
+                ForEach(plugins) { plugin in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(plugin.name) v\(plugin.version)")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(spec.primaryInk)
+                            Text("模式：\(plugin.mode) · \(plugin.active ? "运行中" : "已停用")")
+                                .font(.caption)
+                                .foregroundColor(spec.secondaryInk)
+                        }
+                        Spacer()
+                        Button(action: {
+                            let nextMode = plugin.mode == "enabled" ? "match-only" : "enabled"
+                            Task {
+                                if await audio.bridge.setPluginMode(pluginId: plugin.id, mode: nextMode) {
+                                    await onRefresh()
+                                }
+                            }
+                        }) {
+                            Text(plugin.mode == "enabled" ? "仅换源" : "全部启用")
+                                .font(.caption)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(spec.chipBg, in: Capsule())
+                                .foregroundColor(spec.primaryInk)
+                        }
+                        .buttonStyle(LiquidGlassButtonStyle())
+                    }
+                    .padding(14)
+                    .background(spec.cardBg, in: IosSquircleShape(radius: 12))
+                    .overlay(IosSquircleShape(radius: 12).strokeBorder(spec.hairline, lineWidth: 0.7))
+                }
+            }
+        }
+    }
+
     private func reloadPlatforms() async {
+        if ShowcaseLaunchOptions.isDemoShowcase {
+            await MainActor.run {
+                if authPlatforms.isEmpty {
+                    authPlatforms = ShowcaseSeed.demoPlatforms()
+                }
+            }
+            return
+        }
         let items = await audio.bridge.fetchAuthSummary()
         let boot = await audio.bridge.fetchBootstrap()
         await MainActor.run {
-            platforms = items
+            authPlatforms = items
             if !boot.catalogName.isEmpty { catalogName = boot.catalogName }
             if !boot.items.isEmpty {
                 repoEntries = boot.items

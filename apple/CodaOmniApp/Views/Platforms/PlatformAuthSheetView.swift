@@ -8,6 +8,7 @@ import AppKit
 #endif
 
 struct PlatformAuthSheetView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     let bridge: BridgeClient
     let platform: PlatformAccountSummary
@@ -26,7 +27,9 @@ struct PlatformAuthSheetView: View {
     @State private var errorMsg = ""
     @State private var pollTask: Task<Void, Never>?
 
-    private let accentColor = Color(red: 0.98, green: 0.176, blue: 0.282)
+    private var spec: CodaLiquidGlassSpec {
+        CodaLiquidGlassSpec.resolved(for: colorScheme)
+    }
 
     init(bridge: BridgeClient, platform: PlatformAccountSummary, onLoggedIn: @escaping (String) -> Void) {
         self.bridge = bridge
@@ -159,7 +162,7 @@ struct PlatformAuthSheetView: View {
                 .buttonStyle(.bordered)
                 .disabled(phone.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            Button("验证并登录") {
+            Button(action: {
                 Task {
                     if let nick = await bridge.smsLogin(sourceId: platform.sourceId, phone: phone, code: smsCode, countryCode: countryCode) {
                         onLoggedIn(nick)
@@ -168,9 +171,15 @@ struct PlatformAuthSheetView: View {
                         errorMsg = "短信验证登录失败"
                     }
                 }
+            }) {
+                Text("验证并登录")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(spec.accentForegroundInk)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(spec.accentColor, in: Capsule())
             }
-            .buttonStyle(.borderedProminent)
-            .tint(accentColor)
+            .buttonStyle(LiquidGlassButtonStyle())
         }
     }
 
@@ -182,7 +191,7 @@ struct PlatformAuthSheetView: View {
             TextEditor(text: $cookieText)
                 .frame(height: 110)
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.25), lineWidth: 1))
-            Button("保存凭据并登录") {
+            Button(action: {
                 Task {
                     if let nick = await bridge.cookieLogin(sourceId: platform.sourceId, cookie: cookieText) {
                         onLoggedIn(nick)
@@ -191,10 +200,15 @@ struct PlatformAuthSheetView: View {
                         errorMsg = "凭据校验失败，请检查 Cookie 内容"
                     }
                 }
+            }) {
+                Text("保存凭据并登录")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(spec.accentForegroundInk)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(spec.accentColor, in: Capsule())
             }
-            .buttonStyle(.borderedProminent)
-            .tint(accentColor)
-            .frame(maxWidth: .infinity)
+            .buttonStyle(LiquidGlassButtonStyle())
         }
     }
 

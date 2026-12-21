@@ -3,6 +3,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CodaOmni.Windows.Models;
@@ -17,6 +18,7 @@ public partial class PlatformAuthDialog : Window
     private readonly DispatcherTimer _pollTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private string _activeQrKey = string.Empty;
     private bool _isInitializing = true;
+    private bool _isPolling;
 
     public string? LoggedInNickname { get; private set; }
 
@@ -60,6 +62,21 @@ public partial class PlatformAuthDialog : Window
     {
         if (sender is Button { Tag: string tab }) SwitchTab(tab);
     }
+
+    private void OnHeaderMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left) return;
+        try
+        {
+            DragMove();
+        }
+        catch
+        {
+            // 忽略非按下态拖拽异常
+        }
+    }
+
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 
     private void SwitchTab(string tab)
     {
@@ -136,7 +153,8 @@ public partial class PlatformAuthDialog : Window
 
     private async Task PollQrAsync()
     {
-        if (string.IsNullOrEmpty(_activeQrKey)) return;
+        if (string.IsNullOrEmpty(_activeQrKey) || _isPolling) return;
+        _isPolling = true;
         try
         {
             var poll = await _client.PollQrAsync(_platform.SourceId, _activeQrKey);
@@ -147,7 +165,7 @@ public partial class PlatformAuthDialog : Window
             else if (poll.Status == "expired")
             {
                 _pollTimer.Stop();
-                QrStatusText.Text = "二维码已过期，请点击下方按钮重新生成";
+                QrStatusText.Text = poll.Message ?? "二维码已过期，请点击下方按钮重新生成";
             }
             else if (poll.Status == "confirmed")
             {
@@ -165,6 +183,10 @@ public partial class PlatformAuthDialog : Window
         catch
         {
             // 忽略单次轮询网络抖动
+        }
+        finally
+        {
+            _isPolling = false;
         }
     }
 

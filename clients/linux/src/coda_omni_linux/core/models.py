@@ -17,8 +17,17 @@ QUALITY_NAMES: dict[str, str] = {
     'hires': 'Hi-Res',
     'jyeffect': '高清臻音',
     'sky': '全景声',
-    'jymaster': '母带',
+    'jymaster': '超清母带',
 }
+
+QUALITY_TIERS: tuple[tuple[str, str, str], ...] = (
+    ('jymaster', '超清母带', 'Master'),
+    ('hires', 'Hi-Res', '24bit'),
+    ('lossless', '无损', 'FLAC'),
+    ('exhigh', '极高', '320k'),
+    ('higher', '较高', '192k'),
+    ('standard', '标准', '128k'),
+)
 
 LRC_TIME_RE = re.compile(r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]')
 YRC_LINE_RE = re.compile(r'^\[(\d+),(\d+)\](.*)$')
@@ -70,6 +79,8 @@ class CommentItem:
     nickname: str
     content: str
     liked_count: int = 0
+    time_label: str = ''
+    avatar_url: str | None = None
 
 
 @dataclass
@@ -108,6 +119,29 @@ def format_quality_label(quality: str, bitrate: float | None = None) -> str:
         num = str(int(rounded)) if rounded.is_integer() else f'{rounded:.1f}'
         return f'{name} · {num} kbps'
     return name
+
+
+def normalize_quality(quality: str | None) -> str:
+    """归一化音质标识至 6 档标准键，兼容历史 high 别名。"""
+    q = (quality or 'lossless').strip().lower()
+    if q == 'high':
+        return 'exhigh'
+    valid = {tier[0] for tier in QUALITY_TIERS}
+    return q if q in valid else 'lossless'
+
+
+def format_comment_count_compact(total: int | None) -> str:
+    """将评论总数格式化为紧凑角标（999 / 999+ / 2.2万 / 10万+）。"""
+    if total is None or total <= 0:
+        return ''
+    if total >= 100_000:
+        return '10万+'
+    if total >= 10_000:
+        val = round(total / 10_000.0, 1)
+        return f'{int(val)}万' if val.is_integer() else f'{val:.1f}万'
+    if total > 999:
+        return '999+'
+    return str(int(total))
 
 
 def _parse_timestamp_ms(raw: str) -> int:

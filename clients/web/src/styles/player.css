@@ -8,20 +8,26 @@
   display: flex;
   flex-direction: column;
   color: #fff;
-  background: #090a0f;
+  background: #0b0b0d;
   overflow: hidden;
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.34s ease;
+}
+
+.now-playing-overlay.is-dragging {
+  animation: none !important;
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .now-playing-overlay {
-    animation: npReveal 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+    animation: npReveal 0.38s cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 
 @keyframes npReveal {
   from {
     opacity: 0;
-    transform: translateY(24px) scale(0.985);
+    transform: translateY(56px) scale(0.95);
   }
   to {
     opacity: 1;
@@ -34,14 +40,26 @@
   inset: -14%;
   z-index: 0;
   overflow: hidden;
-  background: #0a0b10;
+  background: #0e0e12;
+}
+
+.fluid-cover-mist {
+  position: absolute;
+  inset: -8%;
+  width: 116%;
+  height: 116%;
+  object-fit: cover;
+  filter: blur(88px) saturate(140%);
+  opacity: 0.56;
+  pointer-events: none;
+  user-select: none;
 }
 
 .fluid-blob {
   position: absolute;
   border-radius: 50%;
-  filter: blur(110px) saturate(155%);
-  opacity: 0.72;
+  filter: blur(116px) saturate(150%);
+  opacity: 0.68;
   transition: background-color 1.2s ease;
   will-change: transform;
 }
@@ -96,7 +114,17 @@
 .fluid-scrim {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at 28% 28% var(--in-oklab), rgba(8, 10, 16, 0.08), rgba(6, 7, 12, 0.52));
+  background: radial-gradient(circle at 28% 28% var(--in-oklab), rgba(11, 11, 14, 0.18), rgba(11, 11, 14, 0.52));
+}
+
+.fluid-grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.058;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 200px 200px;
 }
 
 @keyframes fluidMove0 {
@@ -148,11 +176,34 @@
 .np-grabber-wrap {
   display: flex;
   justify-content: center;
-  padding: 2px 0 12px;
+  padding: 0 0 8px;
   flex-shrink: 0;
 }
 
+/* 顶部下拉关闭抓手：零悬停方框，扩大触控热区并支持向下拖拽收起 */
 .np-grabber {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 28px;
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.np-grabber:hover,
+.np-grabber:focus-visible {
+  background: transparent;
+}
+
+.np-grabber:active {
+  cursor: grabbing;
+}
+
+.np-grabber-bar {
+  display: block;
   width: 42px;
   height: 5px;
   border-radius: 999px;
@@ -160,7 +211,7 @@
   transition: background-color 0.16s ease, transform 0.16s ease;
 }
 
-.np-grabber:hover {
+.np-grabber:hover .np-grabber-bar {
   background: rgba(255, 255, 255, 0.68);
   transform: scaleX(1.12);
 }
@@ -205,17 +256,6 @@
   height: 100%;
   object-fit: cover;
   display: block;
-}
-
-.np-quality-badge {
-  font-size: 10.5px;
-  font-weight: 500;
-  padding: 2px 9px;
-  border-radius: 999px;
-  border: 0.75px solid rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.05);
-  color: rgba(255, 255, 255, 0.8);
-  letter-spacing: 0.01em;
 }
 
 .np-sleep-popover {
@@ -327,9 +367,9 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24vh 10px 36vh;
-  mask-image: linear-gradient(to bottom, transparent 0%, black 16%, black 80%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 16%, black 80%, transparent 100%);
+  padding: 28vh 10px 38vh;
+  mask-image: linear-gradient(to bottom, transparent 0%, black 14%, black 82%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 14%, black 82%, transparent 100%);
   scrollbar-width: none;
 }
 
@@ -337,26 +377,27 @@
   display: none;
 }
 
+/* 歌词行禁止鼠标悬停背景与去虚化高亮，保持纯粹光学景深层次 */
 .lyric-line {
-  padding: 13px 16px;
+  padding: 12px 16px;
   border-radius: 16px;
   cursor: pointer;
-  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s ease, filter 0.42s ease,
-    background-color 0.2s ease;
+  background: transparent;
+  outline: none;
+  transition: transform 0.44s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.44s ease, filter 0.44s ease;
   transform-origin: left center;
-  opacity: 0.3;
-  filter: blur(var(--lyric-blur, 2px));
+  opacity: var(--lyric-opacity, 0.3);
+  filter: blur(var(--lyric-blur, 2.2px));
+}
+
+.lyric-line:hover,
+.lyric-line:active {
+  background: transparent;
 }
 
 .lyric-line.right-agent {
   text-align: right;
   transform-origin: right center;
-}
-
-.lyric-line:hover {
-  background: rgba(255, 255, 255, 0.08);
-  opacity: 0.92;
-  filter: none;
 }
 
 .lyric-line.active {
@@ -365,11 +406,25 @@
   transform: scale(1.03);
 }
 
+.lyric-line.scroll-focused {
+  opacity: 0.96;
+  filter: none;
+  transform: scale(1.015);
+}
+
 .lyric-main-text {
-  font-size: calc(31px * var(--lyrics-scale, 1));
+  font-size: calc(24px * var(--lyrics-scale, 1));
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  transition: font-size 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lyric-line.active .lyric-main-text {
+  font-size: calc(33px * var(--lyrics-scale, 1));
   font-weight: 700;
-  line-height: 1.3;
-  letter-spacing: -0.02em;
+  line-height: 1.28;
+  letter-spacing: -0.025em;
 }
 
 .lyric-word {
@@ -381,8 +436,8 @@
     90deg,
     rgba(255, 255, 255, 1) 0%,
     rgba(255, 255, 255, 1) var(--word-progress, 0%),
-    rgba(255, 255, 255, 0.4) var(--word-progress, 0%),
-    rgba(255, 255, 255, 0.4) 100%
+    rgba(255, 255, 255, 0.42) calc(var(--word-progress, 0%) + 10%),
+    rgba(255, 255, 255, 0.42) 100%
   );
 }
 

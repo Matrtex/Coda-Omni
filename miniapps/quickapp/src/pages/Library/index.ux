@@ -119,18 +119,18 @@ export default {
 <style>
 .page {
   flex-direction: column;
-  background-color: #0b0d14;
+  background-color: #0b0b0d;
   padding: 24px 28px 0;
 }
 .report-card {
   flex-direction: column;
-  background-color: #161a27;
+  background-color: #141418;
   border-radius: 26px;
   padding: 24px;
   margin-bottom: 20px;
 }
 .report-title {
-  color: #ffffff;
+  color: #f2f3f6;
   font-size: 32px;
   font-weight: bold;
   margin-bottom: 18px;
@@ -142,19 +142,19 @@ export default {
   flex: 1;
   flex-direction: column;
   align-items: center;
-  background-color: #1d2233;
+  background-color: #1a1b20;
   padding: 18px 8px;
   margin: 0 6px;
   border-radius: 18px;
 }
 .stat-val {
-  color: #ff6b84;
+  color: #f2f3f6;
   font-size: 30px;
   font-weight: bold;
   lines: 1;
 }
 .stat-key {
-  color: #9aa3b8;
+  color: #8e9099;
   font-size: 22px;
   margin-top: 6px;
 }
@@ -165,13 +165,14 @@ export default {
   padding: 10px 24px;
   margin-right: 14px;
   border-radius: 999px;
-  background-color: #1a1f2e;
-  color: #cfd6e6;
+  background-color: #1a1b20;
+  color: #cfd2da;
   font-size: 24px;
 }
 .pill-active {
-  background-color: #461b29;
-  color: #ffffff;
+  background-color: #f2f3f6;
+  color: #0e0f12;
+  font-weight: bold;
 }
 .track-list {
   flex: 1;
@@ -182,26 +183,26 @@ export default {
   padding: 20px;
   margin-bottom: 14px;
   border-radius: 20px;
-  background-color: #151926;
+  background-color: #141418;
 }
 .track-info {
   flex-direction: column;
   flex: 1;
 }
 .track-title {
-  color: #ffffff;
+  color: #f2f3f6;
   font-size: 28px;
   font-weight: bold;
   lines: 1;
 }
 .track-artist {
-  color: #9aa3b8;
+  color: #8e9099;
   font-size: 23px;
   margin-top: 4px;
   lines: 1;
 }
 .play-tag {
-  color: #ff7f95;
+  color: #f2f3f6;
   font-size: 24px;
 }
 .empty-box {
@@ -209,22 +210,23 @@ export default {
   justify-content: center;
 }
 .empty-text {
-  color: #8e96a8;
+  color: #8e9099;
   font-size: 24px;
 }
 .tab-bar {
   height: 96px;
-  background-color: #111420;
+  background-color: #111114;
+  border-top: 1px solid rgba(255, 255, 255, 0.085);
   justify-content: space-around;
   align-items: center;
   margin: 0 -28px;
 }
 .tab-item {
-  color: #8e96a8;
+  color: #8e9099;
   font-size: 26px;
 }
 .tab-active {
-  color: #fa2d48;
+  color: #f2f3f6;
   font-weight: bold;
 }
 </style>

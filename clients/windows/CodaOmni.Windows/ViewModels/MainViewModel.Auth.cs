@@ -1,4 +1,4 @@
-// Windows 主视图模型平台与插件域：负责平台账号管理、云端目录接入、插件安装、空态引导显隐与深浅主题状态。
+// Windows 主视图模型平台与账号域：内置多平台管理、启停切换、扫码登录、歌单同步与折叠扩展实验室状态。
 
 using System.Collections.ObjectModel;
 using System.IO;
@@ -12,11 +12,14 @@ public sealed partial class MainViewModel
     private string _repoUrlInput = string.Empty;
     private string _selectedPlatformId = "aggregate";
     private string _catalogName = string.Empty;
+    private string _catalogFeedback = string.Empty;
     private bool _isLightTheme;
     private bool _showAdvancedExtensions;
 
     public ObservableCollection<PlatformAccountItem> PlatformAccounts { get; } = new();
     public ObservableCollection<PluginRepoPluginItem> RepoFeedItems { get; } = new();
+
+    public IEnumerable<PlatformAccountItem> EnabledPlatforms => PlatformAccounts.Where(p => p.Enabled);
 
     public string RepoUrlInput
     {
@@ -27,15 +30,81 @@ public sealed partial class MainViewModel
     public string SelectedPlatformId
     {
         get => _selectedPlatformId;
-        set => SetField(ref _selectedPlatformId, value);
+        set
+        {
+            if (SetField(ref _selectedPlatformId, value))
+            {
+                OnPropertyChanged(nameof(HomeHeaderTitle));
+                OnPropertyChanged(nameof(HomePlatformSubtitle));
+                OnPropertyChanged(nameof(ClearPlatformFilterVisibility));
+                OnPropertyChanged(nameof(ActiveAccountAvatarUrl));
+                OnPropertyChanged(nameof(HasActiveAccountAvatarVisibility));
+                OnPropertyChanged(nameof(NoActiveAccountAvatarVisibility));
+                RebuildUserPlaylists();
+                SavePersistedSettings();
+            }
+        }
     }
+
+    public string HomeHeaderTitle => SelectedPlatformId == "aggregate"
+        ? "主页"
+        : (PlatformAccounts.FirstOrDefault(p => p.SourceId == SelectedPlatformId)?.Name ?? "主页");
+
+    public string HomePlatformSubtitle => SelectedPlatformId == "aggregate"
+        ? "全平台声源聚合推荐"
+        : $"正在浏览 {HomeHeaderTitle} 音源";
+
+    public Visibility ClearPlatformFilterVisibility =>
+        SelectedPlatformId != "aggregate" ? Visibility.Visible : Visibility.Collapsed;
+
+    public string AccountPillLabel
+    {
+        get
+        {
+            var logged = PlatformAccounts.Where(p => p.LoggedIn).ToList();
+            if (logged.Count == 1)
+            {
+                var nick = string.IsNullOrWhiteSpace(logged[0].Nickname) ? logged[0].ShortName : logged[0].Nickname;
+                return nick;
+            }
+            if (logged.Count > 1) return $"已登录 {logged.Count} 个平台";
+            return "登录账号";
+        }
+    }
+
+    public string? ActiveAccountAvatarUrl
+    {
+        get
+        {
+            if (SelectedPlatformId != "aggregate")
+            {
+                var current = PlatformAccounts.FirstOrDefault(p =>
+                    string.Equals(p.SourceId, SelectedPlatformId, StringComparison.OrdinalIgnoreCase)
+                    && p.LoggedIn && !string.IsNullOrWhiteSpace(p.AvatarUrl));
+                if (current is not null) return current.AvatarUrl;
+            }
+            return PlatformAccounts
+                .FirstOrDefault(p => p.LoggedIn && !string.IsNullOrWhiteSpace(p.AvatarUrl))
+                ?.AvatarUrl;
+        }
+    }
+
+    public Visibility HasActiveAccountAvatarVisibility =>
+        !string.IsNullOrWhiteSpace(ActiveAccountAvatarUrl) ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility NoActiveAccountAvatarVisibility =>
+        string.IsNullOrWhiteSpace(ActiveAccountAvatarUrl) ? Visibility.Visible : Visibility.Collapsed;
 
     public bool IsLightTheme
     {
         get => _isLightTheme;
         set
         {
-            if (SetField(ref _isLightTheme, value)) OnPropertyChanged(nameof(ThemeToggleLabel));
+            if (SetField(ref _isLightTheme, value))
+            {
+                OnPropertyChanged(nameof(ThemeToggleLabel));
+                SavePersistedSettings();
+            }
         }
     }
 
@@ -45,6 +114,18 @@ public sealed partial class MainViewModel
     {
         get => _catalogName;
         set => SetField(ref _catalogName, value);
+    }
+
+    public string CatalogFeedback
+    {
+        get => _catalogFeedback;
+        set
+        {
+            if (SetField(ref _catalogFeedback, value))
+            {
+                OnPropertyChanged(nameof(HasCatalogFeedbackVisibility));
+            }
+        }
     }
 
     public bool ShowAdvancedExtensions
@@ -62,23 +143,52 @@ public sealed partial class MainViewModel
 
     public Visibility AdvancedExtensionsVisibility => ShowAdvancedExtensions ? Visibility.Visible : Visibility.Collapsed;
     public string AdvancedToggleLabel => ShowAdvancedExtensions
-        ? "收起高级扩展与手动配置 ▴"
-        : "高级扩展与手动配置（本地插件包 / 洛雪脚本 / 桥接设置）▾";
+        ? "收起扩展实验室 ▴"
+        : "扩展实验室（导入自定义扩展 / 跨端同步）▾";
 
     public Visibility HasHomeContentVisibility =>
         (RecommendTracks.Count > 0 || LocalTracks.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility EmptyHomeVisibility =>
-        (RecommendTracks.Count == 0 && LocalTracks.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
+        (!IsLoadingHome && RecommendTracks.Count == 0 && LocalTracks.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasPlatformsVisibility => PlatformAccounts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility NoPlatformsVisibility => PlatformAccounts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasRepoFeedVisibility => RepoFeedItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility NeedCatalogInputVisibility => RepoFeedItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility HasCatalogFeedbackVisibility =>
+        string.IsNullOrWhiteSpace(CatalogFeedback) ? Visibility.Collapsed : Visibility.Visible;
 
     public void NotifyHomeContentChanged()
     {
         OnPropertyChanged(nameof(FeaturedTracks));
+        OnPropertyChanged(nameof(PickTracks));
         OnPropertyChanged(nameof(RecentAlbumTracks));
+        OnPropertyChanged(nameof(HasRecommendPlaylistsVisibility));
+        OnPropertyChanged(nameof(RecommendPlaylistsTitle));
+        OnPropertyChanged(nameof(RecommendPlaylistsCountText));
+        OnPropertyChanged(nameof(HasRecommendAlbumsVisibility));
+        OnPropertyChanged(nameof(RecommendAlbumsCountText));
+        OnPropertyChanged(nameof(ShowFallbackRecentTracksVisibility));
         OnPropertyChanged(nameof(HasHomeContentVisibility));
         OnPropertyChanged(nameof(EmptyHomeVisibility));
+        OnPropertyChanged(nameof(LoadingHomeVisibility));
+    }
+
+    private void NotifyCatalogStateChanged()
+    {
+        OnPropertyChanged(nameof(EnabledPlatforms));
+        OnPropertyChanged(nameof(HasPlatformsVisibility));
+        OnPropertyChanged(nameof(NoPlatformsVisibility));
+        OnPropertyChanged(nameof(HasRepoFeedVisibility));
+        OnPropertyChanged(nameof(AccountPillLabel));
+        OnPropertyChanged(nameof(ActiveAccountAvatarUrl));
+        OnPropertyChanged(nameof(HasActiveAccountAvatarVisibility));
+        OnPropertyChanged(nameof(NoActiveAccountAvatarVisibility));
+        OnPropertyChanged(nameof(HomeHeaderTitle));
+        OnPropertyChanged(nameof(HomePlatformSubtitle));
+        OnPropertyChanged(nameof(ShowPlaylistSyncHintVisibility));
+        OnPropertyChanged(nameof(HasCloudLibraryLoginVisibility));
+        OnPropertyChanged(nameof(PlaylistSyncHintTitle));
+        OnPropertyChanged(nameof(PlaylistSyncHintDesc));
+        OnPropertyChanged(nameof(PlaylistSyncHintButtonLabel));
     }
 
     public async Task RefreshPluginsAsync()
@@ -89,9 +199,31 @@ public sealed partial class MainViewModel
 
     public async Task RefreshRecommendAsync()
     {
+        var filter = SelectedPlatformId == "aggregate" ? null : SelectedPlatformId;
+        var (tracks, playlists, albums) = await _bridge.FetchRecommendBundleAsync(filter);
         RecommendTracks.Clear();
-        foreach (var t in await _bridge.FetchRecommendAsync()) RecommendTracks.Add(t);
+        foreach (var t in tracks) RecommendTracks.Add(t);
+        RecommendPlaylists.Clear();
+        foreach (var p in playlists) RecommendPlaylists.Add(p);
+        RecommendAlbums.Clear();
+        foreach (var a in albums) RecommendAlbums.Add(a);
+        RefreshCardPlayingStates();
         NotifyHomeContentChanged();
+    }
+
+    public async Task TogglePlatformAsync(PlatformAccountItem platform)
+    {
+        var next = !platform.Enabled;
+        if (await _bridge.Auth.TogglePlatformAsync(platform.SourceId, next))
+        {
+            await RefreshPlatformAccountsAsync();
+            if (!next && SelectedPlatformId == platform.SourceId)
+            {
+                SelectedPlatformId = "aggregate";
+            }
+            await RefreshRecommendAsync();
+            StatusMessage = next ? $"已开启「{platform.Name}」" : $"已停用「{platform.Name}」";
+        }
     }
 
     public async Task InstallPluginZipAsync(string zipPath)
@@ -102,12 +234,37 @@ public sealed partial class MainViewModel
             await RefreshPluginsAsync();
             await RefreshPlatformAccountsAsync();
             await RefreshRecommendAsync();
-            NotifyHomeContentChanged();
-            StatusMessage = $"平台插件接入成功：{Path.GetFileName(zipPath)}（访客音源已就绪）";
+            StatusMessage = $"扩展已加载：{Path.GetFileName(zipPath)}";
+            CatalogFeedback = StatusMessage;
         }
         else
         {
-            StatusMessage = "插件安装失败，请检查 .codaplugin/.qplug 文件与 Bridge 服务状态";
+            CatalogFeedback = "加载扩展包失败，请检查文件格式";
+            StatusMessage = CatalogFeedback;
+        }
+    }
+
+    public async Task InstallLxScriptFileAsync(string filePath)
+    {
+        try
+        {
+            var code = await File.ReadAllTextAsync(filePath);
+            if (string.IsNullOrWhiteSpace(code)) return;
+            var ok = await _bridge.InstallLxScriptAsync(code, Path.GetFileName(filePath));
+            if (ok)
+            {
+                await RefreshPluginsAsync();
+                StatusMessage = $"已导入自定义音源脚本：{Path.GetFileName(filePath)}";
+                CatalogFeedback = StatusMessage;
+            }
+            else
+            {
+                CatalogFeedback = "导入音源脚本失败，请检查脚本格式";
+            }
+        }
+        catch (Exception ex)
+        {
+            CatalogFeedback = $"读取脚本失败：{ex.Message}";
         }
     }
 
@@ -119,11 +276,12 @@ public sealed partial class MainViewModel
         if (ok)
         {
             LxScriptInput = string.Empty;
-            StatusMessage = "已成功导入洛雪自定义音源脚本";
+            StatusMessage = "已导入自定义音源脚本";
+            CatalogFeedback = StatusMessage;
         }
         else
         {
-            StatusMessage = "导入洛雪音源脚本失败，请检查 Bridge 连接状态";
+            CatalogFeedback = "导入音源脚本失败";
         }
     }
 
@@ -134,14 +292,13 @@ public sealed partial class MainViewModel
         {
             PlatformAccounts.Add(item);
         }
-        OnPropertyChanged(nameof(HasPlatformsVisibility));
 
         var (_, name, catalogItems) = await _bridge.Plugins.GetBootstrapAsync();
-        CatalogName = string.IsNullOrWhiteSpace(name) ? "云端音乐平台" : name;
+        CatalogName = string.IsNullOrWhiteSpace(name) ? "扩展目录" : name;
         RepoFeedItems.Clear();
         foreach (var item in catalogItems) RepoFeedItems.Add(item);
-        OnPropertyChanged(nameof(HasRepoFeedVisibility));
-        OnPropertyChanged(nameof(NeedCatalogInputVisibility));
+        await RefreshCloudPlaylistsAsync();
+        NotifyCatalogStateChanged();
     }
 
     public async Task FetchPluginRepoAsync()
@@ -150,19 +307,17 @@ public sealed partial class MainViewModel
         if (string.IsNullOrWhiteSpace(url)) return;
         try
         {
-            StatusMessage = "正在同步云端音乐平台目录…";
             var (_, name, items) = await _bridge.Plugins.SetBootstrapConfigAsync(url);
-            CatalogName = string.IsNullOrWhiteSpace(name) ? "云端音乐平台" : name;
+            CatalogName = string.IsNullOrWhiteSpace(name) ? "扩展目录" : name;
             RepoFeedItems.Clear();
             foreach (var item in items) RepoFeedItems.Add(item);
             RepoUrlInput = string.Empty;
-            OnPropertyChanged(nameof(HasRepoFeedVisibility));
-            OnPropertyChanged(nameof(NeedCatalogInputVisibility));
-            StatusMessage = $"已同步「{CatalogName}」共 {items.Count} 个平台，勾选即可免登录听歌";
+            NotifyCatalogStateChanged();
+            CatalogFeedback = $"已同步「{CatalogName}」共 {items.Count} 项";
         }
         catch (Exception ex)
         {
-            StatusMessage = $"拉取平台列表失败：{ex.Message}";
+            CatalogFeedback = $"拉取目录失败：{ex.Message}";
         }
     }
 
@@ -172,17 +327,15 @@ public sealed partial class MainViewModel
         if (picked.Count == 0) return;
         try
         {
-            StatusMessage = $"正在一键接入所选 {picked.Count} 个音乐平台…";
             var count = await _bridge.Plugins.ConnectBootstrapPlatformsAsync(picked);
             await RefreshPluginsAsync();
             await RefreshPlatformAccountsAsync();
             await RefreshRecommendAsync();
-            NotifyHomeContentChanged();
-            StatusMessage = $"已接入 {count} 个音乐平台，访客音源已就绪";
+            CatalogFeedback = $"已加载 {count} 项扩展";
         }
         catch (Exception ex)
         {
-            StatusMessage = $"接入平台失败：{ex.Message}";
+            CatalogFeedback = $"加载扩展失败：{ex.Message}";
         }
     }
 
@@ -190,17 +343,14 @@ public sealed partial class MainViewModel
     {
         try
         {
-            StatusMessage = $"正在接入「{item.Name}」…";
             await _bridge.Plugins.ConnectBootstrapPlatformsAsync(new[] { item.Id });
             await RefreshPluginsAsync();
             await RefreshPlatformAccountsAsync();
             await RefreshRecommendAsync();
-            NotifyHomeContentChanged();
-            StatusMessage = $"已接入「{item.Name}」，免登录即可收听访客音源";
         }
         catch (Exception ex)
         {
-            StatusMessage = $"接入「{item.Name}」失败：{ex.Message}";
+            CatalogFeedback = $"接入失败：{ex.Message}";
         }
     }
 
@@ -208,7 +358,8 @@ public sealed partial class MainViewModel
     {
         try
         {
-            var liked = await _bridge.Auth.FetchLibraryLikedSongsAsync(platform.SourceId);
+            var (playlists, liked) = await _bridge.Auth.FetchLibraryAsync(platform.SourceId);
+            MergeCloudPlaylists(platform.SourceId, playlists);
             var added = 0;
             foreach (var song in liked)
             {
@@ -218,8 +369,13 @@ public sealed partial class MainViewModel
                     added++;
                 }
             }
-            if (added > 0) _library.SaveLikedSongs(LikedSongs);
-            StatusMessage = $"已同步「{platform.Name}」资料库：新增我喜欢的音乐 {added} 首";
+            if (added > 0)
+            {
+                _library.SaveLikedSongs(LikedSongs);
+                OnPropertyChanged(nameof(LikedCountLabel));
+                OnPropertyChanged(nameof(LikedCountBadgeText));
+            }
+            StatusMessage = $"已同步「{platform.Name}」{playlists.Count} 个歌单与 {added} 首红心曲目";
         }
         catch (Exception ex)
         {
@@ -231,19 +387,22 @@ public sealed partial class MainViewModel
     {
         await _bridge.Auth.LogoutAsync(platform.SourceId);
         await RefreshPlatformAccountsAsync();
-        StatusMessage = $"已退出「{platform.Name}」账号，已切换为访客音源模式";
+        StatusMessage = $"已退出「{platform.Name}」账号";
     }
 
     public async Task SelectPlatformFilterAsync(string sourceId)
     {
         SelectedPlatformId = sourceId;
         ActivePage = "home";
-        RecommendTracks.Clear();
-        var list = await _bridge.FetchRecommendAsync(sourceId == "aggregate" ? null : sourceId);
-        foreach (var t in list) RecommendTracks.Add(t);
-        NotifyHomeContentChanged();
-        StatusMessage = sourceId == "aggregate"
-            ? "已切换至全部已接入平台聚合推荐"
-            : $"已切换至平台：{PlatformAccounts.FirstOrDefault(p => p.SourceId == sourceId)?.Name ?? sourceId}";
+        IsLoadingHome = true;
+        try
+        {
+            await RefreshRecommendAsync();
+        }
+        finally
+        {
+            IsLoadingHome = false;
+            NotifyHomeContentChanged();
+        }
     }
 }

@@ -3,14 +3,14 @@
 
   <h1>Coda-Omni</h1>
   <h3>好的音乐，没有“围墙”。</h3>
-  <p>面向 Web、Windows、Linux、Android、Wear OS、iOS、iPadOS、iPod touch、macOS、watchOS、全平台小程序与原生轻应用的全端原生音乐播放器宿主。</p>
+  <p>面向 Web、Windows、Linux、Android、Wear OS、iOS、iPadOS、iPod touch、macOS、watchOS、全平台小程序与原生轻应用的全端纯原生音乐播放器。</p>
 
   <p>
     <a href="docs/ARCHITECTURE.md"><img alt="全平台" src="https://img.shields.io/badge/全平台-Apple_·_Android_·_桌面_·_Web_·_小程序-34424F?style=flat-square"></a>
     <a href="https://github.com/Matrtex/Coda-Omni/releases/latest"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/Matrtex/Coda-Omni?style=flat-square&amp;color=27796C"></a>
     <a href="https://github.com/Matrtex/Coda-Omni/actions/workflows/check.yml"><img alt="Check Status" src="https://img.shields.io/github/actions/workflow/status/Matrtex/Coda-Omni/check.yml?branch=main&amp;style=flat-square&amp;label=Check"></a>
     <a href="https://github.com/Matrtex/Coda-Omni/actions/workflows/build-native-platforms.yml"><img alt="Native CI" src="https://img.shields.io/github/actions/workflow/status/Matrtex/Coda-Omni/build-native-platforms.yml?branch=main&amp;style=flat-square&amp;label=Native%20CI"></a>
-    <a href="docs/PLUGIN_PROTOCOL.md"><img alt="插件兼容" src="https://img.shields.io/badge/扩展-兼容_.codaplugin_与_LX_脚本-0F766E?style=flat-square"></a>
+    <a href="docs/PLUGIN_PROTOCOL.md"><img alt="扩展协议" src="https://img.shields.io/badge/扩展-多平台原生适配_·_.codaplugin_·_LX-0F766E?style=flat-square"></a>
     <a href="LICENSE"><img alt="非商业使用协议 · 禁止商用" src="https://img.shields.io/badge/许可协议-严禁任何形式商用-B45309?style=flat-square"></a>
   </p>
 
@@ -22,7 +22,7 @@
     <a href="#本地运行与门禁检查">本地开发</a> ·
     <a href="docs/BUILD.md">多端构建</a> ·
     <a href="docs/CONVENTIONS.md">工程规范</a> ·
-    <a href="docs/PLUGIN_PROTOCOL.md">插件协议</a>
+    <a href="docs/PLUGIN_PROTOCOL.md">扩展协议</a>
   </p>
 
   <br>
@@ -31,41 +31,52 @@
   <br><br>
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/ios/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/ios/home-light.png"><img src="docs/images/screenshots/ios/home-light.png" width="23%" alt="Coda-Omni iPhone 推荐主页"></picture>
   &nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/ios/nowplaying-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/ios/nowplaying-light.png"><img src="docs/images/screenshots/ios/nowplaying-light.png" width="23%" alt="Coda-Omni iPhone 逐字歌词页"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/ios/nowplaying-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/ios/nowplaying-light.png"><img src="docs/images/screenshots/ios/nowplaying-light.png" width="23%" alt="Coda-Omni iPhone 逐字进度歌词页"></picture>
   &nbsp;
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/ios/coverflow-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/ios/coverflow-light.png"><img src="docs/images/screenshots/ios/coverflow-light.png" width="23%" alt="Coda-Omni iPhone 3D Cover Flow"></picture>
   &nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/ios/plugins-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/ios/plugins-light.png"><img src="docs/images/screenshots/ios/plugins-light.png" width="23%" alt="Coda-Omni iPhone 插件与跨端同步"></picture>
-  <p><sub>Web / 桌面端与原生 iPhone / iPad / iPod touch / Apple Watch / Windows 实机截图 · 随 GitHub 深浅模式自动切换银白/深空灰 MacBook Pro、iPad 与 iPod touch、冰川蓝/深空灰 iPhone 及原色钛银/深空黑 Apple Watch Ultra · 纯净离线示范曲库渲染，零内置商业音乐平台插件</sub></p>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/ios/plugins-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/ios/plugins-light.png"><img src="docs/images/screenshots/ios/plugins-light.png" width="23%" alt="Coda-Omni iPhone 平台与扩展中心"></picture>
+  <p><sub>Web / 桌面端与原生 iPhone / iPad / iPod touch / Apple Watch / Windows 实机截图 · 随 GitHub 深浅模式自动切换银白/深空灰硬件外壳 · 采用干净室示范曲库渲染，零第三方版权素材</sub></p>
 </div>
 
 ---
 
-> **纯净与合规声明**：
-> 1. **干净室独立实现**：本项目为参考现代音乐客户端交互理念、从零独立编写的全平台原生实现，未复制任何受 AGPL / GPL 约束的外部源码或素材。
-> 2. **零内置平台 / 不发布插件**：Coda-Omni 仅为纯净音乐播放器宿主，**不内置、不预置、不发布任何第三方商业音乐平台插件或插件源**。用户可自行导入兼容的 `.codaplugin`（格式 1）插件包或洛雪 `globalThis.lx` 脚本；未安装插件时亦可直接导入本地音频与歌词离线聆听。
-> 3. **严禁商用**：本项目采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)**，严格禁止一切直接或间接的商业使用。
+> **合规与开源声明**：
+> 1. **干净室纯原生实现**：本项目从零独立编写全平台原生 UI 与音频管线（零 Electron / WebView 套壳），未复制任何受 AGPL / GPL 约束的外部源码或商业素材。
+> 2. **合规多平台与扩展实验室**：内置网易云音乐、QQ 音乐、哔哩哔哩音乐、酷狗音乐、Apple 音乐发现五大合规公开适配器与本地离线无损播放，免登录即可浏览公开曲库，登录后仅同步用户本人合法权限内的歌单与音质；**严禁破解 VIP 付费锁、绕过 DRM 加密或人机校验**。同时保留 `.codaplugin`（格式 1）、`.qplug` 与洛雪 `globalThis.lx` 隔离沙盒扩展能力。
+> 3. **严禁商用**：本项目采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)**，严格禁止一切直接或间接的商业使用，永无广告、内购或第三方追踪 SDK。
 
 ---
 
-<h2 id="界面预览">液态玻璃视效、逐字歌词、3D Cover Flow 与插件沙盒</h2>
+<h2 id="界面预览">统一深浅双套液态玻璃、Apple Music 逐字变色歌词与 3D 封面流</h2>
 
-Web / PWA 工作台采用 React 19 + WebGL2 光学液态玻璃引擎构建，实时提取专辑封面四色呼吸流光，支持 LRC / YRC / AMLL TTML 逐字渐变高亮、3D 镜像倒影 Cover Flow、24 小时听歌节奏分布与高清 PNG 分享卡片导出，并统一对接自托管 `@coda-omni/bridge` 插件沙盒。
+全端共用同一套深色烟熏黑曜石与浅色 iPadOS 26 双区晶透折射液态玻璃参数，搭配 iOS G²+G³ 连续曲率圆角、`AdaptiveContrast` 动态背景对比度自适应引擎、单行水平渐隐货架、动态随机平台热搜词、弹性 6 档音质切换与 3D Cover Flow 封面舞台。
 
 <div align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/nowplaying-lyrics-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/nowplaying-lyrics-light.png"><img src="docs/images/screenshots/web/nowplaying-lyrics-light.png" width="48%" alt="全屏正在播放与逐字渐变歌词"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/nowplaying-lyrics-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/nowplaying-lyrics-light.png"><img src="docs/images/screenshots/web/nowplaying-lyrics-light.png" width="48%" alt="全屏正在播放与逐字进度变色歌词"></picture>
   &nbsp;
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/coverflow-stage-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/coverflow-stage-light.png"><img src="docs/images/screenshots/web/coverflow-stage-light.png" width="48%" alt="3D Cover Flow 封面流"></picture>
   <br><br>
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/report-overview-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/report-overview-light.png"><img src="docs/images/screenshots/web/report-overview-light.png" width="48%" alt="听歌报告与 24 小时分布"></picture>
   &nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/plugins-sandbox-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/plugins-sandbox-light.png"><img src="docs/images/screenshots/web/plugins-sandbox-light.png" width="48%" alt="插件中心与洛雪兼容沙盒"></picture>
-  <p><sub>上：正在播放四色流光与逐字卡拉OK同步歌词 · 3D 镜像倒影 Cover Flow ｜ 下：24 小时听歌节奏分布与分享卡片 · `.codaplugin` 与洛雪脚本沙盒中心</sub></p>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/plugins-sandbox-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/plugins-sandbox-light.png"><img src="docs/images/screenshots/web/plugins-sandbox-light.png" width="48%" alt="音乐平台账号与扩展沙盒中心"></picture>
+  <p><sub>上：全屏四色流光与逐字进度变色歌词 · 3D 镜像倒影 Cover Flow ｜ 下：24 小时听歌节奏分布与分享卡片 · 内置多平台账号与扩展实验室</sub></p>
+</div>
+
+## Windows 原生旗舰桌面端（.NET 10 WPF + GPU 液态折光着色器）
+
+零 WebView2 / Electron 封装的纯原生 WPF 客户端，内嵌单文件 Rust 桥接引擎（`coda-bridge.exe`），搭载自定义 HLSL 实时光学折射着色器、全应用统一 `LiquidGlassSurface` 与 `AdaptiveContrast` 动态对比度组件、120fps 离屏缓存大屏动效、对标网易云 / QQ 音乐的原生液态玻璃托盘右键菜单与无底框液态水波进度桌面歌词。
+
+<div align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/windows/home-light.png"><img src="docs/images/screenshots/windows/home-light.png" width="48%" alt="Coda-Omni Windows 原生主页（深浅自适应）"></picture>
+  &nbsp;
+  <img src="docs/images/screenshots/windows/lyrics-dark.png" width="48%" alt="Coda-Omni Windows 逐字进度变色歌词与景深舞台">
+  <p><sub>左：Windows 原生主页（随深浅主题切换烟熏黑曜石 / iPadOS 26 晶透折光胶囊与单行渐隐货架） ｜ 右：Apple Music 风格逐字进度变色歌词、对称景深模糊与弹性 6 档音质切换</sub></p>
 </div>
 
 ## iPad 原生客户端（大屏双栏与 3D 封面流）
 
-针对 iPadOS 宽屏与分屏深度适配侧边导航栏、本地离线曲库、音乐库统计报告与手势 Cover Flow，内置 `JavaScriptCore` 本地安全沙盒并随系统浅色/深色外观无缝切换。
+针对 iPadOS 宽屏与分屏深度适配侧边导航栏、单行水平渐隐货架、点击 `>` 展开完整集合页、同心圆角评论排序、弹性音质下拉、手势下拉关闭与 3D Cover Flow，内置 `JavaScriptCore` 本地安全沙盒并随系统浅色/深色外观无缝切换。
 
 <div align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/ipad/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/ipad/home-light.png"><img src="docs/images/screenshots/ipad/home-light.png" width="48%" alt="Coda-Omni iPad 推荐主页"></picture>
@@ -75,7 +86,7 @@ Web / PWA 工作台采用 React 19 + WebGL2 光学液态玻璃引擎构建，实
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/ipad/coverflow-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/ipad/coverflow-light.png"><img src="docs/images/screenshots/ipad/coverflow-light.png" width="48%" alt="Coda-Omni iPad 3D Cover Flow"></picture>
   &nbsp;
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/ipad/library-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/ipad/library-light.png"><img src="docs/images/screenshots/ipad/library-light.png" width="48%" alt="Coda-Omni iPad 音乐库与听歌报告"></picture>
-  <p><sub>上：iPad 宽屏首页推荐 · 全屏正在播放逐字歌词弹窗 ｜ 下：3D Cover Flow 立体封面舞台 · 音乐库与累计听歌报告（浅色银白 / 深色深空灰边框）</sub></p>
+  <p><sub>上：iPad 宽屏首页推荐 · 全屏正在播放逐字进度歌词弹窗 ｜ 下：3D Cover Flow 立体封面舞台 · 音乐库与累计听歌报告（浅色银白 / 深色深空灰边框）</sub></p>
 </div>
 
 ## iPod touch 经典专版（iOS 15.0+）与 Apple Watch 独立伴侣端
@@ -91,45 +102,33 @@ Web / PWA 工作台采用 React 19 + WebGL2 光学液态玻璃引擎构建，实
   <p><sub>左起：iPod touch 紧凑主页 · iPod touch 逐字歌词页（经典银白 / 深空灰机身） ｜ 右：Apple Watch 原生腕表播控与同步歌词（原色钛银 / 深空黑表壳）</sub></p>
 </div>
 
-## Windows 原生桌面端（.NET 10 WPF + DWM Acrylic/Mica）
-
-零 WebView2 / Electron 封装的纯原生 WPF 桌面客户端，接入系统底层 DWM Mica 半透明质感、硬件媒体键与独立透明桌面歌词悬浮窗，完整覆盖本地导入、逐字/双语歌词微调、评论查看与开放跨端同步。
-
-<div align="center">
-  <img src="docs/images/screenshots/windows/home-dark.png" width="48%" alt="Coda-Omni Windows 原生主页">
-  &nbsp;
-  <img src="docs/images/screenshots/windows/lyrics-dark.png" width="48%" alt="Coda-Omni Windows 同步歌词与评论">
-  <p><sub>左：Windows 原生本地曲库与插件聚合推荐主页 ｜ 右：多格式逐字双语同步歌词、时间轴偏移微调与听友评论</sub></p>
-</div>
-
 ---
 
 <h2 id="全平台原生进度">全平台原生交付矩阵（严禁 Web 套壳）</h2>
 
-全仓每个端均采用所属生态原生 UI 与原生音频框架实现，并通过 `tools/check_repo.py` 强制执行防 WebView 套壳静态扫描：
+全仓每个端均采用所属生态原生 UI 与原生音频框架实现，并通过 `tools/check_repo.py` 强制执行防 WebView 套壳、单文件 600 行红线与全端版本号一致性静态扫描：
 
 | 阶段 | 平台 | 目录 | 技术栈（纯原生） | 交付状态 |
 | --- | --- | --- | --- | --- |
-| Phase 0 | 共享核心 & 插件桥接 | `core/`、`server/bridge/` | TypeScript + Node.js VM 隔离沙盒 | ✅ 已交付（单测与门禁通过） |
-| Phase 1 | **Web 端（含 PWA）** | `clients/web/` | React 19 + Vite + WebGL2 液态玻璃 + Web Audio API | ✅ 已交付（生产构建与双色实机截图） |
-| Phase 2 | **Windows 桌面端** | `clients/windows/` | .NET 10 WPF + DWM Acrylic/Mica + 桌面歌词窗 | ✅ 已交付（18 项回归测试 + 原生截图） |
-| Phase 3 | **Linux 桌面端** | `clients/linux/` | GTK4 + Libadwaita + GStreamer + MPRIS2 D-Bus | ✅ 已交付（字节码校验与核心单测通过） |
-| Phase 4 | **Android & Wear OS** | `clients/android/` | Kotlin + Jetpack Compose + Media3 + Compose for Wear OS | ✅ 已交付（4/4 单测 + APK/Wear 包体 CI 通过） |
-| Phase 5 | **Apple 全端（iOS / iPadOS / iPod touch / macOS / watchOS）** | `apple/` | SwiftUI（下探 iOS 15.0 兼容 iPod touch 7 代）+ AVPlayer + JavaScriptCore + WatchKit | ✅ 已交付（全端 CI 编译测试 + 模拟器真机截图） |
-| Phase 6 | **全平台原生小程序** | `miniapps/{wechat,alipay,douyin}/` | 原生 WXML/AXML/TTML + `BackgroundAudioManager` + 自动派生工具 | ✅ 已交付（主源与派生一致性及联调单测通过） |
+| Phase 0 | 共享核心 & 双核桥接引擎 | `core/`、`server/bridge-rs/`、`server/bridge/` | TypeScript + Rust/QuickJS 单文件引擎 + Node.js VM 沙盒 | ✅ 已交付（核心 8 项 + Rust 9 项 + Bridge 3 项测试通过） |
+| Phase 1 | **Web 端（含 PWA）** | `clients/web/` | React 19 + Vite + WebGL2 液态玻璃 + 双轨 Crossfade Audio | ✅ 已交付（生产构建与双色实机截图） |
+| Phase 2 | **Windows 桌面端** | `clients/windows/` | .NET 10 WPF + HLSL 液态折光着色器 + 托盘玻璃菜单 + 水波桌面歌词 | ✅ 已交付（131 项回归测试 + 一键 `.exe` 安装向导） |
+| Phase 3 | **Linux 桌面端** | `clients/linux/` | GTK4 + Libadwaita + GStreamer + MPRIS2 D-Bus | ✅ 已交付（6/6 单测 + `.deb` 安装包） |
+| Phase 4 | **Android & Wear OS** | `clients/android/` | Kotlin + Jetpack Compose + Media3 + 8 厂商媒体适配 + Wear OS | ✅ 已交付（单测 + APK / Wear APK 自动发版） |
+| Phase 5 | **Apple 全端（iOS / iPadOS / iPod touch / macOS / watchOS）** | `apple/` | SwiftUI（下探 iOS 15.0）+ AVPlayer + JavaScriptCore + WatchKit | ✅ 已交付（全端 CI 编译测试 + `.dmg` / `.ipa` 自动发版） |
+| Phase 6 | **全平台原生小程序** | `miniapps/{wechat,alipay,douyin}/` | 原生 WXML/AXML/TTML + `BackgroundAudioManager` + 自动派生工具 | ✅ 已交付（主源与派生 40 文件一致及联调单测通过） |
 | Phase 7 | **全平台原生轻应用** | `miniapps/{quickapp,harmonyos-atomic}/` | 安卓快应用 `.ux` (`@system.audio`) + 鸿蒙元服务 ArkTS (`AVPlayer` + 桌面卡片) | ✅ 已交付（静态门禁与零套壳校验通过） |
 
 ---
 
 <h2 id="核心特性">核心特性</h2>
 
-- **通透的 4px 设计语言与液态玻璃材质**：Web 端接入 MIT 开源 WebGL2 液态玻璃组件（支持全屏液态波浪深浅切换），Windows 端使用原生 DWM Acrylic/Mica，Linux 端使用 Libadwaita，Apple 端使用 SwiftUI Material 并针对 iPod touch 7 代（4 英寸 320pt / 2GB 内存）做紧凑与低开销流光降级。
-- **每张封面都是一种颜色**：离屏量化算法实时提取专辑封面四色流光色板，驱动全屏正在播放页多层呼吸渐变背景与主窗口微环境光。
-- **逐字同步歌词引擎**：支持标准 LRC、网易云 YRC、AMLL TTML 逐字渐变扫字高亮、对唱左右分栏、双语翻译、罗马音显示、片头制作人员自动过滤及 `±0.5s` 歌词时间轴微调。
-- **3D Cover Flow 封面流**：带镜像倒影的 3D 封面翻阅舞台（Web 与 Apple 横屏原生均支持），支持滚轮/手势与方向键切换。
-- **完整插件沙盒互操作**：支持上传 `.codaplugin`（ZIP 校验 + SHA-256）、挂载本机开发目录、订阅用户自定义插件源 JSON、导入洛雪 `globalThis.lx` 音源脚本；内置独立 Cookie 罐、4 MB 隔离存储、`hosts` 域名白名单及 `Range` 断点流代理；Apple 端提供原生 `JavaScriptCore` 本地沙盒。
-- **离线本地曲库与听歌报告**：支持本地音频/歌词离线导入与播放统计，Web 端支持一键导出高清 PNG 分享卡片。
-- **开放跨端同步**：通过 `@coda-omni/bridge` 快照接口与 JSON 导入导出替代封闭生态云同步，贯通桌面、移动、手表、小程序与轻应用。
+- **深浅双套单一液态玻璃光学基准**：全端所有液态玻璃组件统一共享一套深色（烟熏黑曜石 `#720B0B0E`）与浅色（iPadOS 26 双区折射零黑边）参数；搭配 `AdaptiveContrast` 动态背景亮度检测器，确保亮色封面与浅色页面上文字和按钮始终锐利可读。
+- **Apple Music 风格进度同步歌词变色**：覆盖 YRC / KRC / AMLL TTML 逐字与标准 LRC 逐行柔焦流光变色、对称高斯景深模糊、滚轮 38% 黄金区阅读聚焦（3.2s 自动回弹）、对唱分栏、双语翻译、罗马音及 `±0.5s` 偏移微调。
+- **内置多平台合规适配 + 扩展实验室**：开箱即用网易云音乐、QQ 音乐（支持 QQ 互联 OAuth2 与微信开放平台双通道扫码）、哔哩哔哩音乐、酷狗音乐、Apple 音乐发现与本地离线无损播放；同时完整兼容 `.codaplugin`（格式 1）、`.qplug` 与洛雪 `globalThis.lx` 隔离沙盒脚本。
+- **单行水平渐隐货架与全页深入探索**：所有推荐歌单、精选专辑与搜索热词均支持流畅横向滚动与右侧柔焦渐隐引导，所有带 `>` 的分区标题均可一键展开完整集合视图；搜索页按选中平台实时拉取并随机展示热门搜索词。
+- **精细桌面与移动交互**：弹性 6 档音质正下方下拉切换、真实评论总数角标与同心圆角「热门 / 最新」排序、四态动态播放模式图标、鼠标悬停音量区滚轮调音、顶部抓手随手势下拉缩放收起、Windows 液态玻璃系统托盘菜单与无底框液态水波桌面歌词。
+- **3D Cover Flow 与开放跨端同步**：支持镜像倒影 3D 封面舞台、30 天听歌报告统计、高清 PNG 分享卡片，并通过 `/api/sync` 开放快照打通桌面、手机、手表、小程序与轻应用。
 
 ---
 
@@ -140,15 +139,15 @@ Web / PWA 工作台采用 React 19 + WebGL2 光学液态玻璃引擎构建，实
 ```text
 Coda-Omni/
 ├── core/        # 零平台依赖核心算法与协议规范（@coda-omni/core）
-├── server/      # 本地/自托管插件桥接网关与流代理（server/bridge）
+├── server/      # 双实现跨端桥接网关（Rust 单文件引擎 bridge-rs/ 与 Node.js 沙盒 bridge/）
 ├── apple/       # Apple 全端纯原生工程（iOS / iPadOS / iPod touch / macOS / watchOS + AppIcon 资源）
 ├── clients/     # 非 Apple 纯原生客户端（web / windows / linux / android 含 wear）
 ├── miniapps/    # 全平台原生小程序与轻应用（wechat / alipay / douyin / quickapp / harmonyos-atomic）
-├── tools/       # 全端高清图标生成（make_icon.py）、硬件外壳渲染（frame_screenshots.py）、小程序派生与静态门禁（check_repo.py）
-└── docs/        # 工程规范、架构设计、设计系统、插件契约、多端构建手册及双主题展示素材（images/）
+├── tools/       # 图标生成（make_icon.py）、硬件外壳渲染（frame_screenshots.py）、小程序派生、全平台打包与静态门禁（check_repo.py）
+└── docs/        # 工程规范、架构设计、设计系统、扩展契约、多端构建手册及双主题展示素材（images/）
 ```
 
-### 快速启动（核心联调：Node.js >= 20、Python >= 3.10）
+### 快速启动（核心联调：Node.js >= 20、Python >= 3.10、Rust >= 1.80）
 
 ```bash
 # 1. 安装工作区依赖
@@ -156,15 +155,18 @@ npm install
 
 # 2. 启动插件桥接服务（4318）与原生 Web 端（5173）
 npm run dev
+
+# 或运行轻量 Rust 桥接引擎（内置 5 平台合规适配 + QuickJS 沙盒）
+cargo run --release --manifest-path server/bridge-rs/Cargo.toml
 ```
 
 ### 自动化门禁、图标生成与多端构建
 
 ```bash
-# 全仓静态门禁（含目录边界、600 行红线、防 WebView 套壳、小程序派生一致性）+ 类型检查 + 单测 + Web 构建
+# 全仓静态门禁（含目录边界、600 行红线、防 WebView 套壳、全端版本号校验、小程序派生一致性）+ 类型检查 + 单测 + Web 构建
 npm run check
 
-# 一键重新生成 docs/images/logo-squircle.png 与 Apple / Android / Windows / Linux / Web / 轻应用高清应用图标
+# 一键重新生成 docs/images/logo-squircle.png 与全端高清「破界飞跃双音」应用图标
 python tools/make_icon.py
 
 # 为多平台实机原始截图批量渲染双色硬件外壳（MacBook Pro / iPhone / iPad / iPod touch / Watch / Windows）

@@ -4,6 +4,7 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
 
 :root {
+  color-scheme: dark;
   --in-oklab: ;
   --in-oklch: ;
 
@@ -20,31 +21,41 @@
   --player-bar-height: 62px;
   --mobile-tab-height: 62px;
 
-  --bg-base: #111216;
-  --bg-sidebar: #17181d;
-  --bg-elevated: #1c1d23;
+  /* 深色纯净黑曜石中性色板 + 唯一统一烟熏液态玻璃参数（零蓝偏、零刺眼白框） */
+  --bg-base: #0b0b0d;
+  --bg-sidebar: #111114;
+  --bg-elevated: #16161a;
   --bg-surface: rgba(255, 255, 255, 0.05);
   --bg-surface-hover: rgba(255, 255, 255, 0.09);
   --bg-surface-active: rgba(255, 255, 255, 0.13);
-  --glass-bg: rgba(23, 24, 29, 0.86);
-  --glass-pill-bg: rgba(28, 29, 35, 0.88);
-  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-bg: rgba(17, 17, 20, 0.84);
+  --glass-pill-bg: rgba(11, 11, 14, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.08);
   --border-subtle: rgba(255, 255, 255, 0.07);
-  --divider-hairline: rgba(255, 255, 255, 0.065);
+  --divider-hairline: rgba(255, 255, 255, 0.07);
 
-  --text-primary: rgba(255, 255, 255, 0.95);
+  --liquid-glass-face: rgba(11, 11, 14, 0.72);
+  --liquid-glass-panel-face: linear-gradient(180deg, rgba(22, 22, 26, 0.88) 0%, rgba(15, 15, 19, 0.84) 100%);
+  --liquid-glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.05) 100%);
+  --liquid-glass-edge: rgba(255, 255, 255, 0.085);
+  --liquid-glass-blur: 32px;
+  --liquid-glass-saturate: 145%;
+  --liquid-glass-shadow: 0 18px 44px rgba(0, 0, 0, 0.52), 0 4px 14px rgba(0, 0, 0, 0.3);
+  --liquid-glass-ink: rgba(255, 255, 255, 0.96);
+  --liquid-glass-ink-muted: rgba(255, 255, 255, 0.65);
+
+  --text-primary: rgba(255, 255, 255, 0.96);
   --text-secondary: rgba(255, 255, 255, 0.62);
   --text-tertiary: rgba(255, 255, 255, 0.42);
 
-  --accent: #fa2d48;
-  --accent-soft: rgba(250, 45, 72, 0.16);
-  --blob-0: #334278;
-  --blob-1: #62326f;
-  --blob-2: #1c546e;
-  --blob-3: #14192a;
+  --accent: #f2f3f6;
+  --accent-soft: rgba(255, 255, 255, 0.14);
+  --blob-0: #36373f;
+  --blob-1: #2b2c33;
+  --blob-2: #444650;
+  --blob-3: #141418;
 
-  --shadow-floating: 0 20px 48px rgba(0, 0, 0, 0.5), 0 4px 14px rgba(0, 0, 0, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --shadow-floating: 0 20px 48px rgba(0, 0, 0, 0.5), 0 4px 14px rgba(0, 0, 0, 0.28);
   --shadow-card: 0 12px 28px rgba(0, 0, 0, 0.34), 0 2px 6px rgba(0, 0, 0, 0.18);
 
   --radius-sm: 8px;
@@ -68,27 +79,41 @@
 }
 
 [data-theme="light"] {
-  --bg-base: #f5f6f9;
-  --bg-sidebar: rgba(246, 246, 249, 0.88);
-  --bg-elevated: rgba(255, 255, 255, 0.92);
-  --bg-surface: rgba(0, 0, 0, 0.042);
-  --bg-surface-hover: rgba(0, 0, 0, 0.072);
-  --bg-surface-active: rgba(0, 0, 0, 0.095);
-  --glass-bg: rgba(249, 249, 252, 0.84);
-  --glass-pill-bg: rgba(250, 250, 253, 0.86);
-  --glass-border: rgba(0, 0, 0, 0.08);
-  --border-subtle: rgba(0, 0, 0, 0.065);
-  --divider-hairline: rgba(0, 0, 0, 0.06);
+  color-scheme: light;
+  /* 浅色纯净瓷白中性色板 + iOS 26 晶透液态玻璃（彻底零黑边、柔空气阴影） */
+  --bg-base: #fafafb;
+  --bg-sidebar: #f3f3f5;
+  --bg-elevated: rgba(255, 255, 255, 0.96);
+  --bg-surface: rgba(0, 0, 0, 0.04);
+  --bg-surface-hover: rgba(0, 0, 0, 0.068);
+  --bg-surface-active: rgba(0, 0, 0, 0.09);
+  --accent: #141518;
+  --accent-soft: rgba(20, 21, 24, 0.1);
+  --glass-bg: rgba(255, 255, 255, 0.88);
+  --glass-pill-bg: rgba(255, 255, 255, 0.62);
+  --glass-border: transparent;
+  --border-subtle: transparent;
+  --divider-hairline: rgba(0, 0, 0, 0.045);
 
-  --text-primary: rgba(18, 19, 24, 0.94);
-  --text-secondary: rgba(18, 19, 24, 0.58);
-  --text-tertiary: rgba(18, 19, 24, 0.38);
+  --liquid-glass-face: rgba(255, 255, 255, 0.26);
+  --liquid-glass-panel-face: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(246, 247, 250, 0.92) 100%);
+  --liquid-glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0) 50%);
+  --liquid-glass-edge: transparent;
+  --liquid-glass-blur: 14px;
+  --liquid-glass-saturate: 140%;
+  --liquid-glass-shadow: 0 8px 26px rgba(0, 0, 0, 0.088), 0 1px 4px rgba(0, 0, 0, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --liquid-glass-ink: rgba(20, 21, 24, 0.92);
+  --liquid-glass-ink-muted: rgba(26, 27, 31, 0.62);
 
-  --shadow-floating: 0 14px 36px rgba(0, 0, 0, 0.12), 0 2px 10px rgba(0, 0, 0, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --shadow-card: 0 8px 22px rgba(0, 0, 0, 0.08), 0 1px 4px rgba(0, 0, 0, 0.05);
+  --text-primary: rgba(20, 21, 24, 0.94);
+  --text-secondary: rgba(26, 27, 31, 0.62);
+  --text-tertiary: rgba(26, 27, 31, 0.4);
 
-  --scrollbar-thumb: rgba(18, 19, 24, 0.45);
+  --shadow-floating: 0 10px 30px rgba(0, 0, 0, 0.1), 0 2px 8px rgba(0, 0, 0, 0.045);
+  --shadow-card: 0 8px 22px rgba(0, 0, 0, 0.075), 0 1px 4px rgba(0, 0, 0, 0.04);
+
+  --scrollbar-thumb: rgba(20, 21, 24, 0.45);
   --scrollbar-track: transparent;
 }
 
@@ -106,6 +131,24 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"],
+  .selectable-text {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  .ios-squircle {
+    corner-shape: squircle;
   }
 
   button,
@@ -129,29 +172,12 @@
 
 .sidebar,
 .main-viewport {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: none;
 }
 
-@supports not (scrollbar-color: auto) {
-  .sidebar,
-  .main-viewport {
-    scrollbar-width: auto;
-  }
-
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background: var(--scrollbar-track);
-  }
-
-  ::-webkit-scrollbar-thumb {
-    background: var(--scrollbar-thumb);
-    border-radius: 999px;
-  }
+.sidebar::-webkit-scrollbar,
+.main-viewport::-webkit-scrollbar {
+  display: none;
 }
 
 @keyframes spin {

@@ -10,6 +10,7 @@ public sealed class BridgeClient
     public BridgeMediaClient Media { get; }
     public BridgePluginClient Plugins { get; }
     public BridgeAuthClient Auth { get; }
+    public BridgeUpdateClient Update { get; }
 
     public string BaseUrl
     {
@@ -23,6 +24,7 @@ public sealed class BridgeClient
         Media = new BridgeMediaClient(Transport);
         Plugins = new BridgePluginClient(Transport);
         Auth = new BridgeAuthClient(Transport);
+        Update = new BridgeUpdateClient(Transport);
     }
 
     public Task<bool> CheckHealthAsync() => Transport.CheckHealthAsync();
@@ -31,10 +33,17 @@ public sealed class BridgeClient
     public Task<bool> SetPluginModeAsync(string pluginId, string mode) => Plugins.SetPluginModeAsync(pluginId, mode);
     public Task<bool> InstallLxScriptAsync(string code, string filename = "custom-lx.js") => Plugins.InstallLxScriptAsync(code, filename);
     public Task<List<SongItem>> FetchRecommendAsync(string? pluginId = null) => Media.FetchRecommendAsync(pluginId);
-    public Task<List<SongItem>> AggregateSearchSongsAsync(string keyword) => Media.AggregateSearchSongsAsync(keyword);
+    public Task<(List<SongItem> Tracks, List<UserPlaylistItem> Playlists, List<AlbumItem> Albums)> FetchRecommendBundleAsync(string? pluginId = null) => Media.FetchRecommendBundleAsync(pluginId);
+    public Task<List<string>> FetchHotSearchKeywordsAsync(string? sourceId = null) => Media.FetchHotSearchKeywordsAsync(sourceId);
+    public Task<List<SongItem>> AggregateSearchSongsAsync(string keyword, string? sourceId = null) => Media.AggregateSearchSongsAsync(keyword, sourceId);
+    public Task<List<ArtistItem>> AggregateSearchArtistsAsync(string keyword, string? sourceId = null) => Media.AggregateSearchArtistsAsync(keyword, sourceId);
+    public Task<List<AlbumItem>> AggregateSearchAlbumsAsync(string keyword, string? sourceId = null) => Media.AggregateSearchAlbumsAsync(keyword, sourceId);
+    public Task<(ArtistItem Artist, List<SongItem> HotSongs, List<AlbumItem> Albums)?> FetchArtistDetailAsync(string sourceId, string artistId, string? fallbackName = null) => Media.FetchArtistDetailAsync(sourceId, artistId, fallbackName);
+    public Task<(AlbumItem Album, List<SongItem> Tracks)?> FetchAlbumDetailAsync(string sourceId, string albumId, string? fallbackName = null, string? fallbackArtist = null) => Media.FetchAlbumDetailAsync(sourceId, albumId, fallbackName, fallbackArtist);
     public Task<(string Url, string QualityLabel)?> ResolveAudioAsync(SongItem song, string quality = "lossless") => Media.ResolveAudioAsync(song, quality);
     public Task<(string? Lrc, string? Translation, string? Romanization)> ResolveLyricsAsync(SongItem song) => Media.ResolveLyricsAsync(song);
-    public Task<List<CommentItem>> FetchCommentsAsync(SongItem song) => Media.FetchCommentsAsync(song);
+    public Task<List<CommentItem>> FetchCommentsAsync(SongItem song, string sort = "hot") => Media.FetchCommentsAsync(song, sort);
+    public Task<(List<CommentItem> Items, long Total)> FetchCommentsWithTotalAsync(SongItem song, string sort = "hot") => Media.FetchCommentsWithTotalAsync(song, sort);
     public Task<bool> PushSyncSnapshotAsync(IEnumerable<SongItem> likedSongs) => Media.PushSyncSnapshotAsync(likedSongs);
     public Task<List<SongItem>> PullSyncLikedSongsAsync() => Media.PullSyncLikedSongsAsync();
 }

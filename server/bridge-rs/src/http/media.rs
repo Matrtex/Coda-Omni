@@ -1,6 +1,6 @@
 // 聚合推荐、聚合搜索、音频解析与防盗链票据、歌词回退、评论及详情转发路由。
 
-use super::{err_resp, ok, BridgeState};
+use super::{builtin_media, err_resp, ok, BridgeState};
 use crate::domain::models::{extract_artist_text, PluginEnableMode, QUALITY_ORDER};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -8,9 +8,8 @@ use axum::response::Response;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 #[derive(Deserialize)]
 pub(crate) struct RecommendQuery {
@@ -25,6 +24,7 @@ pub(crate) async fn aggregate_recommend(
 ) -> Response {
     let filter_id = q.plugin_id.unwrap_or_default();
     let sources = st.plugin_manager.list_sources();
+    let plugin_ids: HashSet<String> = sources.iter().map(|s| s.id.clone()).collect();
     let mut tracks: Vec<Value> = Vec::new();
     let mut playlists: Vec<Value> = Vec::new();
 
@@ -114,7 +114,14 @@ pub(crate) async fn aggregate_recommend(
         }
     }
 
-    ok(json!({ "tracks": tracks, "playlists": playlists }))
+    let (builtin_tracks, (builtin_playlists, builtin_albums)) = tokio::join!(
+        builtin_media::collect_builtin_recommendations(&st, &filter_id, &plugin_ids),
+        builtin_media::collect_builtin_discover_shelves(&st, &filter_id, &plugin_ids),
+    );
+    tracks.extend(builtin_tracks);
+    playlists.extend(builtin_playlists);
+
+    ok(json!({ "tracks": tracks, "playlists": playlists, "albums": builtin_albums }))
 }
 
 #[derive(Deserialize)]
@@ -139,6 +146,12 @@ pub(crate) async fn resolve_comments(
     let limit = body.limit.unwrap_or(20);
     let offset = body.offset.unwrap_or(0);
     let sort = body.sort.unwrap_or_else(|| "hot".to_string());
+
+    if let Some((items, total)) =
+        builtin_media::resolve_builtin_comments(&st, &source_id, &body.song, &sort, limit, offset).await
+    {
+        return ok(json!({ "items": items, "total": total, "hasMore": total > (items.len() as u64) }));
+    }
 
     let Some(rt) = st.plugin_manager.get_source_runtime(&source_id) else {
         return ok(json!({ "items": [], "total": 0, "hasMore": false }));
@@ -191,13 +204,27 @@ pub(crate) struct DetailBody {
     source_id: String,
     kind: String,
     id: String,
+    name: Option<String>,
+    artist: Option<String>,
 }
 
-/// 歌单/专辑/歌手详情转发（同时兼容 catalog@1 与旧版 playlist@1 / album@1 / artist@1）。
+/// 歌单/专辑/歌手详情转发（优先内置合规适配器，其次兼容外部插件 catalog@1 与旧版能力）。
 pub(crate) async fn resolve_detail(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<DetailBody>,
 ) -> Response {
+    if let Some(detail) = builtin_media::resolve_builtin_detail(
+        &st,
+        &body.source_id,
+        &body.kind,
+        &body.id,
+        body.name.as_deref(),
+        body.artist.as_deref(),
+    )
+    .await
+    {
+        return ok(json!({ "detail": detail }));
+    }
     let Some(rt) = st.plugin_manager.get_source_runtime(&body.source_id) else {
         return ok(json!({ "detail": null }));
     };
@@ -259,6 +286,7 @@ pub(crate) async fn aggregate_search(
         .filter(|s| s.mode == PluginEnableMode::Enabled && s.capabilities.iter().any(|c| c == "search@1"))
         .filter(|s| filter_ids.is_empty() || filter_ids.contains(&s.id))
         .collect();
+    let plugin_ids: HashSet<String> = targets.iter().map(|s| s.id.clone()).collect();
 
     let mut handles = Vec::new();
     for src in targets {
@@ -313,6 +341,17 @@ pub(crate) async fn aggregate_search(
             results.push(bucket);
         }
     }
+    let builtin_buckets = builtin_media::collect_builtin_search(
+        &st,
+        &body.keyword,
+        stype,
+        limit,
+        offset,
+        &filter_ids,
+        &plugin_ids,
+    )
+    .await;
+    results.extend(builtin_buckets);
     ok(json!({ "results": results }))
 }
 
@@ -329,19 +368,22 @@ fn attach_proxy_ticket(st: &BridgeState, audio: &mut Value) {
     let Some(url) = obj.get("url").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
         return;
     };
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return;
+    }
+    let mut map: HashMap<String, String> = HashMap::new();
     if let Some(hdrs) = obj.get("headers").and_then(|v| v.as_object()) {
-        if !hdrs.is_empty() {
-            let map: HashMap<String, String> = hdrs
-                .iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                .collect();
-            let ticket = st.proxy_tickets.issue(url, map);
-            obj.insert(
-                "proxiedUrl".to_string(),
-                Value::String(format!("/api/proxy/audio?ticket={ticket}")),
-            );
+        for (k, v) in hdrs {
+            if let Some(s) = v.as_str() {
+                map.insert(k.clone(), s.to_string());
+            }
         }
     }
+    let ticket = st.proxy_tickets.issue(url, map);
+    obj.insert(
+        "proxiedUrl".to_string(),
+        Value::String(format!("/api/proxy/audio?ticket={ticket}")),
+    );
 }
 
 pub(crate) async fn resolve_playback(
@@ -386,6 +428,42 @@ pub(crate) async fn resolve_playback(
                 }
             }
         }
+    }
+
+    // 1.5 内置多平台合规适配器音频流解析：若原平台仅有 30s 试听片段或无访客流，自动合规匹配其他已启用平台的完整公开音频
+    let primary_builtin =
+        builtin_media::resolve_builtin_audio(&st, source_id, &body.song, &requested).await;
+    if let Some(mut builtin_audio) = primary_builtin.clone() {
+        if !builtin_media::is_trial_audio(&builtin_audio) {
+            attach_proxy_ticket(&st, &mut builtin_audio);
+            return ok(json!({ "audio": builtin_audio }));
+        }
+        if let Some(mut full_audio) = builtin_media::resolve_builtin_cross_platform(
+            &st,
+            source_id,
+            &body.song,
+            &requested,
+            true,
+        )
+        .await
+        {
+            attach_proxy_ticket(&st, &mut full_audio);
+            return ok(json!({ "audio": full_audio }));
+        }
+        attach_proxy_ticket(&st, &mut builtin_audio);
+        return ok(json!({ "audio": builtin_audio }));
+    }
+    if let Some(mut fallback_audio) = builtin_media::resolve_builtin_cross_platform(
+        &st,
+        source_id,
+        &body.song,
+        &requested,
+        false,
+    )
+    .await
+    {
+        attach_proxy_ticket(&st, &mut fallback_audio);
+        return ok(json!({ "audio": fallback_audio }));
     }
 
     // 2. 支持 foreignSongs 的跨源换源插件
@@ -475,43 +553,44 @@ pub(crate) async fn resolve_lyrics(
     }
 
     if body.allow_community_fallback.unwrap_or(true) {
-        if let Some(fallback) = fetch_community_lyrics(&st.http_client, &body.song).await {
+        if let Some(ttml) = builtin_media::fetch_amll_ttml_lyrics(&st.http_client, source_id, &body.song).await {
+            return ok(json!({ "lyrics": ttml }));
+        }
+    }
+
+    if let Some(builtin_lyrics) = builtin_media::resolve_builtin_lyrics(&st, source_id, &body.song).await {
+        return ok(json!({ "lyrics": builtin_lyrics }));
+    }
+
+    if body.allow_community_fallback.unwrap_or(true) {
+        if let Some(fallback) = builtin_media::fetch_community_lyrics(&st.http_client, &body.song).await {
             return ok(json!({ "lyrics": fallback }));
         }
     }
     ok(json!({ "lyrics": null }))
 }
 
-async fn fetch_community_lyrics(client: &reqwest::Client, song: &Value) -> Option<Value> {
-    let title = song.get("title").and_then(|v| v.as_str())?;
-    let artist = extract_artist_text(song);
-    let primary_artist = artist.split('/').next().unwrap_or("").trim();
-    let mut query = vec![
-        ("track_name", title.to_string()),
-        ("artist_name", primary_artist.to_string()),
-    ];
-    if let Some(dur) = song.get("durationMs").and_then(|v| v.as_f64()).filter(|&d| d > 0.0) {
-        query.push(("duration", (dur / 1000.0).round().to_string()));
-    }
-    let res = client
-        .get("https://lrclib.net/api/get")
-        .query(&query)
-        .timeout(Duration::from_secs(8))
-        .send()
-        .await
-        .ok()?;
-    if !res.status().is_success() {
-        return None;
-    }
-    let data: Value = res.json().await.ok()?;
-    if data.get("instrumental").and_then(|v| v.as_bool()).unwrap_or(false) {
-        return Some(json!({ "instrumental": true, "provider": "LRCLIB" }));
-    }
-    if let Some(s) = data.get("syncedLyrics").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-        return Some(json!({ "lrc": s, "provider": "LRCLIB" }));
-    }
-    if let Some(p) = data.get("plainLyrics").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-        return Some(json!({ "lrc": p, "provider": "LRCLIB" }));
-    }
-    None
+#[derive(Deserialize)]
+pub(crate) struct HotSearchQuery {
+    #[serde(rename = "sourceId")]
+    source_id: Option<String>,
+}
+
+/// 获取指定平台或聚合多平台的实时热门搜索词（每次随机洗牌返回）。
+pub(crate) async fn hot_search_keywords(
+    State(st): State<Arc<BridgeState>>,
+    Query(q): Query<HotSearchQuery>,
+) -> Response {
+    let source_id = q.source_id.unwrap_or_else(|| "aggregate".to_string());
+    let keywords = if st.builtin_enabled {
+        st.providers
+            .hot_search_keywords(&st.http_client, &source_id)
+            .await
+    } else {
+        Vec::new()
+    };
+    ok(json!({
+        "sourceId": source_id,
+        "keywords": keywords,
+    }))
 }

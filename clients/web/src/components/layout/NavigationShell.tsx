@@ -1,20 +1,11 @@
 // Apple Music 布局风格液态玻璃侧边栏（顶部搜索栏 + 精炼主导航 + 封面缩略图歌单）与手机端光学透镜底栏。
 
-import React, { useEffect, useState } from 'react';
-import {
-  BarChart3,
-  Compass,
-  Disc3,
-  Home,
-  Library,
-  Puzzle,
-  Radio,
-  Search,
-  Settings,
-} from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp, type NavTab } from '../../state/AppContext';
-import { buildProxiedImageUrl } from '../../services/bridgeApi';
+import { buildProxiedImageUrl, type PlatformAuthSummaryItem } from '../../services/bridgeApi';
 import { generateCoverDataUri } from '../../services/localAudio';
+import type { CodaIconName } from '@coda-omni/core';
+import { CodaIcon, PlatformLogo } from '../common/CodaIcons';
 import {
   GlassButton,
   GlassLens,
@@ -22,20 +13,58 @@ import {
   LiquidGlassCapsule,
 } from '../common/LiquidGlassUI';
 
-const PRIMARY_ITEMS: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
-  { id: 'home', label: '主页', icon: <Home size={17} /> },
-  { id: 'explore', label: '新发现', icon: <Compass size={17} /> },
-  { id: 'coverflow', label: '封面流', icon: <Disc3 size={17} /> },
+function pickActiveLoggedInAccount(
+  authPlatforms: PlatformAuthSummaryItem[],
+  selectedSourceId: string
+): PlatformAuthSummaryItem | null {
+  if (selectedSourceId !== 'aggregate') {
+    const matched = authPlatforms.find((p) => p.source.id === selectedSourceId && p.auth.loggedIn);
+    if (matched) return matched;
+  }
+  return authPlatforms.find((p) => p.auth.loggedIn) ?? null;
+}
+
+const UserAvatarChip: React.FC<{
+  account: PlatformAuthSummaryItem;
+  size?: number;
+}> = ({ account, size = 22 }) => {
+  const avatarUrl = buildProxiedImageUrl(account.auth.profile?.avatarUrl);
+  const nick = account.auth.profile?.nickname || account.source.shortName || '乐';
+  if (avatarUrl) {
+    return (
+      <img
+        className="sidebar-user-avatar"
+        src={avatarUrl}
+        alt={nick}
+        style={{ width: size, height: size }}
+      />
+    );
+  }
+  return (
+    <span
+      className="sidebar-user-avatar sidebar-user-initial"
+      style={{ width: size, height: size }}
+      aria-hidden="true"
+    >
+      {nick.trim().slice(0, 1).toUpperCase()}
+    </span>
+  );
+};
+
+const PRIMARY_ITEMS: Array<{ id: NavTab; label: string; icon: CodaIconName }> = [
+  { id: 'home', label: '主页', icon: 'home' },
+  { id: 'explore', label: '新发现', icon: 'explore' },
+  { id: 'coverflow', label: '封面流', icon: 'coverFlow' },
 ];
 
-const LIBRARY_ITEMS: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
-  { id: 'library', label: '音乐库', icon: <Library size={17} /> },
-  { id: 'report', label: '听歌报告', icon: <BarChart3 size={17} /> },
+const LIBRARY_ITEMS: Array<{ id: NavTab; label: string; icon: CodaIconName }> = [
+  { id: 'library', label: '音乐库', icon: 'library' },
+  { id: 'report', label: '听歌报告', icon: 'report' },
 ];
 
-const SYSTEM_ITEMS: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
-  { id: 'plugins', label: '平台与账号', icon: <Puzzle size={17} /> },
-  { id: 'settings', label: '设置', icon: <Settings size={17} /> },
+const SYSTEM_ITEMS: Array<{ id: NavTab; label: string; icon: CodaIconName }> = [
+  { id: 'plugins', label: '平台与账号', icon: 'platforms' },
+  { id: 'settings', label: '设置', icon: 'settings' },
 ];
 
 const CodaBrandMark: React.FC<{ isPlaying: boolean; isDark: boolean }> = ({ isPlaying, isDark }) => (
@@ -47,23 +76,20 @@ const CodaBrandMark: React.FC<{ isPlaying: boolean; isDark: boolean }> = ({ isPl
         width="240"
         height="240"
         rx="58"
-        fill={isDark ? '#1c1d23' : '#f4f4f7'}
-        stroke={isDark ? 'rgba(255,255,255,0.14)' : 'rgba(18,19,24,0.1)'}
-        strokeWidth="4"
+        fill={isDark ? '#111114' : '#FAFAFB'}
+        stroke={isDark ? 'rgba(255,255,255,0.14)' : 'rgba(18,20,24,0.08)'}
+        strokeWidth="3"
       />
-      <path
-        d="M178.5 74.5 A72 72 0 1 0 173.5 182"
-        stroke={isDark ? '#f5f6fa' : '#18191f'}
-        strokeWidth="16"
-        strokeLinecap="round"
-      />
-      <g transform="rotate(-11 128 128)" fill={isDark ? '#f5f6fa' : '#18191f'}>
-        <rect className="wave-bar w1" x="95" y="114" width="10" height="37" rx="5" />
-        <rect className="wave-bar w2" x="114" y="86" width="10.5" height="70" rx="5.25" />
-        <rect className="wave-bar w3" x="133" y="106" width="10.5" height="52" rx="5.25" />
-        <rect className="wave-bar w4" x="152" y="108" width="9.5" height="32" rx="4.75" />
+      <g transform="translate(6 6)">
+        <path
+          d="M 188.5 64.5 C 188.5 55.2 180.1 48.2 171.0 50.1 L 106.2 63.2 C 98.3 64.8 92.8 71.7 92.8 79.7 C 92.8 87.8 100.1 93.7 108.1 92.1 L 166.5 80.2 C 169.8 79.5 172.7 82.0 172.7 85.3 L 172.7 134.8 C 167.8 131.6 161.3 130.3 154.5 131.6 C 139.9 134.4 129.6 146.6 131.8 159.2 C 134.0 171.8 147.7 180.0 162.5 177.3 C 177.6 174.5 188.5 162.2 188.5 149.2 Z"
+          fill={isDark ? '#9EA3AE' : '#6F7480'}
+        />
+        <path
+          d="M 92.3 114.2 C 92.3 109.8 95.8 106.3 100.2 106.3 C 104.6 106.3 108.1 109.8 108.1 114.2 L 108.1 165.4 C 108.1 178.4 97.3 190.7 82.2 193.5 C 67.4 196.2 53.7 188.0 51.5 175.4 C 49.3 162.8 59.6 150.6 74.2 147.8 C 80.9 146.5 87.4 147.8 92.3 151.0 Z"
+          fill={isDark ? '#F6F7FA' : '#141518'}
+        />
       </g>
-      <circle cx="186" cy="116" r="11" fill="#fa2d48" />
     </svg>
   </span>
 );
@@ -74,6 +100,8 @@ export const Sidebar: React.FC = () => {
     setActiveTab,
     bridgeOnline,
     activeSources,
+    authPlatforms,
+    cloudPlaylists,
     selectedSourceId,
     setSelectedSourceId,
     localPlaylists,
@@ -83,164 +111,261 @@ export const Sidebar: React.FC = () => {
     updatePreferences,
   } = useApp();
 
+  const railRef = useRef<HTMLDivElement>(null);
+
+  const activeAccount = useMemo(
+    () => pickActiveLoggedInAccount(authPlatforms, selectedSourceId),
+    [authPlatforms, selectedSourceId]
+  );
+
+  const filteredCloudPlaylists = useMemo(() => {
+    if (selectedSourceId === 'aggregate') return cloudPlaylists;
+    return cloudPlaylists.filter((pl) => pl.sourceId === selectedSourceId);
+  }, [cloudPlaylists, selectedSourceId]);
+
+  const showLocalPlaylists = selectedSourceId === 'aggregate' ? localPlaylists : [];
+  const hasAnySidebarPlaylists = filteredCloudPlaylists.length > 0 || showLocalPlaylists.length > 0;
+
+  const handleRailWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const el = railRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      el.scrollBy({ left: e.deltaY * 0.9, behavior: 'smooth' });
+    }
+  };
+
+  const selectPlatformOnRail = (
+    sourceId: string,
+    e: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    setSelectedSourceId(sourceId);
+    setActiveTab('home');
+  };
+
   return (
-    <aside
-      className="sidebar ios-crystal-panel"
-      aria-label="主导航栏"
-      onPointerMove={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        e.currentTarget.style.setProperty('--glass-mx', `${Math.round(e.clientX - rect.left)}px`);
-        e.currentTarget.style.setProperty('--glass-my', `${Math.round(e.clientY - rect.top)}px`);
-        e.currentTarget.style.setProperty('--glass-glow', '1');
-      }}
-      onPointerLeave={(e) => {
-        e.currentTarget.style.setProperty('--glass-glow', '0');
-      }}
-    >
+    <aside className="sidebar" aria-label="主导航栏">
       <div className="sidebar-scroll">
         <div className="brand-header">
           <CodaBrandMark isPlaying={isPlaying} isDark={isDarkTheme} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="brand-title">Coda-Omni</div>
           </div>
-          <GlassThemeSwitchButton
-            isDark={isDarkTheme}
-            onToggle={(next) => updatePreferences({ themeMode: next })}
-          />
         </div>
 
-        {/* Apple Music 经典侧栏顶部水感玻璃搜索入口 */}
+        {/* 侧栏顶部搜索入口 */}
         <button
           type="button"
           className="sidebar-search"
           aria-label="搜索歌曲、艺人或专辑"
           onClick={() => setActiveTab('search')}
         >
-          <Search size={14} />
+          <CodaIcon name="search" size={15} />
           <span>搜索</span>
         </button>
 
+        {/* 横向左右羽化渐隐声源轨道（滚轮横滑 + 点击居中微弹，零冗余垂向占位） */}
+        {activeSources.length > 0 && (
+          <div className="platform-rail-section">
+            <div className="platform-rail-header">
+              <span>音乐声源</span>
+              <button type="button" className="platform-rail-manage" onClick={() => setActiveTab('plugins')}>
+                管理
+              </button>
+            </div>
+            <div className="platform-rail-wrap">
+              <div ref={railRef} className="platform-rail" onWheel={handleRailWheel}>
+                <button
+                  type="button"
+                  title="全部平台聚合"
+                  className={`platform-rail-pill ${selectedSourceId === 'aggregate' ? 'active' : ''}`}
+                  onClick={(e) => selectPlatformOnRail('aggregate', e)}
+                >
+                  <CodaIcon name="allPlatforms" size={16} active={selectedSourceId === 'aggregate'} />
+                  {selectedSourceId === 'aggregate' && <span>全部</span>}
+                </button>
+                {activeSources.map((src) => {
+                  const selected = selectedSourceId === src.id;
+                  return (
+                    <button
+                      key={src.id}
+                      type="button"
+                      title={src.name}
+                      className={`platform-rail-pill ${selected ? 'active' : ''}`}
+                      onClick={(e) => selectPlatformOnRail(src.id, e)}
+                    >
+                      <PlatformLogo
+                        sourceId={src.id}
+                        name={src.name}
+                        size={20}
+                        radius={5.5}
+                        fallbackColor={src.palette?.[0]}
+                      />
+                      {selected && <span>{src.shortName || src.name}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="nav-group">
-          {PRIMARY_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
-              onClick={() => setActiveTab(item.id)}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
+          {PRIMARY_ITEMS.map((item) => {
+            const selected = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                className={`nav-item ${selected ? 'active' : ''}`}
+                onClick={() => {
+                  if (item.id === 'home' && selectedSourceId !== 'aggregate') {
+                    setSelectedSourceId('aggregate');
+                  }
+                  setActiveTab(item.id);
+                }}
+              >
+                <CodaIcon name={item.icon} size={18} active={selected} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="nav-group">
           <div className="nav-group-label">资料库</div>
-          {LIBRARY_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
-              onClick={() => setActiveTab(item.id)}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
+          {LIBRARY_ITEMS.map((item) => {
+            const selected = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                className={`nav-item ${selected ? 'active' : ''}`}
+                onClick={() => setActiveTab(item.id)}
+              >
+                <CodaIcon name={item.icon} size={18} active={selected} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {activeSources.length > 0 && (
-          <div className="nav-group">
-            <div className="nav-group-label">音乐平台</div>
-            <button
-              className={`nav-item ${activeTab === 'home' && selectedSourceId === 'aggregate' ? 'active' : ''}`}
-              onClick={() => {
-                setSelectedSourceId('aggregate');
-                setActiveTab('home');
-              }}
-            >
-              <Radio size={15} />
-              <span>全部平台</span>
-            </button>
-            {activeSources.map((src) => (
-              <button
-                key={src.id}
-                className={`nav-item ${activeTab === 'home' && selectedSourceId === src.id ? 'active' : ''}`}
-                onClick={() => {
-                  setSelectedSourceId(src.id);
-                  setActiveTab('home');
-                }}
-              >
-                <span
-                  style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: '50%',
-                    background: src.palette?.[0] || '#fa2d48',
-                    flexShrink: 0,
-                  }}
-                />
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {src.name}
-                </span>
+        {/* 置顶核心个人歌单分区（按当前声源同步筛选云端与本地歌单） */}
+        <div className="nav-group">
+          <div className="nav-group-label">我的歌单</div>
+          {hasAnySidebarPlaylists ? (
+            <>
+              {filteredCloudPlaylists.slice(0, 10).map((pl) => {
+                const thumb = buildProxiedImageUrl(pl.coverUrl) || generateCoverDataUri(pl.title);
+                return (
+                  <button
+                    key={`cloud-${pl.sourceId}-${pl.id}`}
+                    className="nav-item"
+                    style={{ fontSize: 13 }}
+                    onClick={() => openDetail({ kind: 'playlist', playlist: pl })}
+                  >
+                    <img className="sidebar-playlist-thumb" src={thumb} alt="" />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {pl.title}
+                    </span>
+                    {typeof pl.trackCount === 'number' && pl.trackCount > 0 && (
+                      <span className="nav-item-badge">{pl.trackCount}</span>
+                    )}
+                  </button>
+                );
+              })}
+              {showLocalPlaylists.slice(0, 10).map((pl) => {
+                const thumb =
+                  buildProxiedImageUrl(pl.coverUrl || pl.songs[0]?.coverUrl) ||
+                  generateCoverDataUri(pl.title);
+                return (
+                  <button
+                    key={pl.id}
+                    className="nav-item"
+                    style={{ fontSize: 13 }}
+                    onClick={() =>
+                      openDetail({
+                        kind: 'playlist',
+                        localPlaylistId: pl.id,
+                        playlist: {
+                          id: pl.id,
+                          sourceId: 'local',
+                          title: pl.title,
+                          description: pl.description,
+                          coverUrl: pl.coverUrl || pl.songs[0]?.coverUrl,
+                          trackCount: pl.songs.length,
+                        },
+                      })
+                    }
+                  >
+                    <img className="sidebar-playlist-thumb" src={thumb} alt="" />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {pl.title}
+                    </span>
+                    <span className="nav-item-badge">{pl.songs.length}</span>
+                  </button>
+                );
+              })}
+            </>
+          ) : (
+            <div className="sidebar-playlist-hint">
+              <div className="sidebar-playlist-hint-title">同步你的云端歌单</div>
+              <p className="sidebar-playlist-hint-desc">登录网易云等平台账号或在音乐库新建歌单，个人收藏将常驻于此</p>
+              <button type="button" className="sidebar-playlist-hint-btn" onClick={() => setActiveTab('plugins')}>
+                连接账号
               </button>
-            ))}
-          </div>
-        )}
-
-        {localPlaylists.length > 0 && (
-          <div className="nav-group">
-            <div className="nav-group-label">播放列表</div>
-            {localPlaylists.slice(0, 6).map((pl) => {
-              const thumb =
-                buildProxiedImageUrl(pl.coverUrl || pl.songs[0]?.coverUrl) ||
-                generateCoverDataUri(pl.title);
-              return (
-                <button
-                  key={pl.id}
-                  className="nav-item"
-                  style={{ fontSize: 13 }}
-                  onClick={() =>
-                    openDetail({
-                      kind: 'playlist',
-                      localPlaylistId: pl.id,
-                      playlist: {
-                        id: pl.id,
-                        sourceId: 'local',
-                        title: pl.title,
-                        description: pl.description,
-                        coverUrl: pl.coverUrl || pl.songs[0]?.coverUrl,
-                        trackCount: pl.songs.length,
-                      },
-                    })
-                  }
-                >
-                  <img className="sidebar-playlist-thumb" src={thumb} alt="" />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {pl.title}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
+            </div>
+          )}
+        </div>
 
         <div className="sidebar-footer">
-          {SYSTEM_ITEMS.map((item) => (
+          {activeAccount && (
             <button
-              key={item.id}
-              className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
-              onClick={() => setActiveTab(item.id)}
+              type="button"
+              className="sidebar-user-strip"
+              title={`已登录 ${activeAccount.source.name}`}
+              onClick={() => setActiveTab('plugins')}
             >
-              {item.icon}
-              <span>{item.label}</span>
-              {item.id === 'plugins' && (
-                <span
-                  className="sidebar-status-dot"
-                  title={bridgeOnline ? '插件桥接服务在线' : '离线本地模式'}
-                  style={{ background: bridgeOnline ? '#34d399' : 'var(--text-tertiary)' }}
-                />
-              )}
+              <UserAvatarChip account={activeAccount} size={24} />
+              <div className="sidebar-user-meta">
+                <div className="sidebar-user-name">
+                  {activeAccount.auth.profile?.nickname || activeAccount.source.name}
+                </div>
+                <div className="sidebar-user-sub">
+                  {activeAccount.source.shortName}
+                  {activeAccount.auth.membership?.label ? ` · ${activeAccount.auth.membership.label}` : ' · 已登录'}
+                </div>
+              </div>
+              <span className="sidebar-status-dot" style={{ background: '#34d399' }} />
             </button>
-          ))}
+          )}
+          <div className="sidebar-footer-row">
+            <div className="sidebar-footer-links">
+              {SYSTEM_ITEMS.map((item) => {
+                const selected = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    className={`nav-item ${selected ? 'active' : ''}`}
+                    onClick={() => setActiveTab(item.id)}
+                  >
+                    <CodaIcon name={item.icon} size={18} active={selected} />
+                    <span>{item.label}</span>
+                    {item.id === 'plugins' && (
+                      <span
+                        className="sidebar-status-dot"
+                        title={bridgeOnline ? '音乐服务在线' : '离线本地模式'}
+                        style={{ background: bridgeOnline ? '#34d399' : 'var(--text-tertiary)' }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <GlassThemeSwitchButton
+              isDark={isDarkTheme}
+              onToggle={(next) => updatePreferences({ themeMode: next })}
+            />
+          </div>
         </div>
       </div>
     </aside>
@@ -248,7 +373,15 @@ export const Sidebar: React.FC = () => {
 };
 
 export const MobileTopBar: React.FC = () => {
-  const { activeTab, setActiveTab, isDarkTheme, isPlaying, updatePreferences } = useApp();
+  const {
+    activeTab,
+    setActiveTab,
+    authPlatforms,
+    selectedSourceId,
+    isDarkTheme,
+    isPlaying,
+    updatePreferences,
+  } = useApp();
   const [isMobile, setIsMobile] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
   );
@@ -260,6 +393,11 @@ export const MobileTopBar: React.FC = () => {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
+  const activeAccount = useMemo(
+    () => pickActiveLoggedInAccount(authPlatforms, selectedSourceId),
+    [authPlatforms, selectedSourceId]
+  );
+
   if (!isMobile) return null;
 
   return (
@@ -269,13 +407,24 @@ export const MobileTopBar: React.FC = () => {
         <span className="brand-title">Coda-Omni</span>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        {activeAccount && (
+          <button
+            type="button"
+            className="btn-icon"
+            title={activeAccount.auth.profile?.nickname || activeAccount.source.name}
+            aria-label="已登录账号"
+            onClick={() => setActiveTab('plugins')}
+          >
+            <UserAvatarChip account={activeAccount} size={22} />
+          </button>
+        )}
         <button
           className={`btn-icon ${activeTab === 'coverflow' ? 'active' : ''}`}
           title="封面流"
           aria-label="封面流"
           onClick={() => setActiveTab('coverflow')}
         >
-          <Disc3 size={17} />
+          <CodaIcon name="coverFlow" size={18} />
         </button>
         <button
           className={`btn-icon ${activeTab === 'report' ? 'active' : ''}`}
@@ -283,7 +432,7 @@ export const MobileTopBar: React.FC = () => {
           aria-label="听歌报告"
           onClick={() => setActiveTab('report')}
         >
-          <BarChart3 size={17} />
+          <CodaIcon name="report" size={18} />
         </button>
         <button
           className={`btn-icon ${activeTab === 'settings' ? 'active' : ''}`}
@@ -291,7 +440,7 @@ export const MobileTopBar: React.FC = () => {
           aria-label="设置"
           onClick={() => setActiveTab('settings')}
         >
-          <Settings size={17} />
+          <CodaIcon name="settings" size={18} />
         </button>
         <GlassThemeSwitchButton
           isDark={isDarkTheme}
@@ -318,10 +467,10 @@ export const MobileTabBar: React.FC = () => {
   if (!isMobile) return null;
 
   const items: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
-    { id: 'home', label: '主页', icon: <Home size={18} /> },
-    { id: 'explore', label: '新发现', icon: <Compass size={18} /> },
-    { id: 'library', label: '音乐库', icon: <Library size={18} /> },
-    { id: 'plugins', label: '扩展', icon: <Puzzle size={18} /> },
+    { id: 'home', label: '主页', icon: <CodaIcon name="home" size={19} /> },
+    { id: 'explore', label: '新发现', icon: <CodaIcon name="explore" size={19} /> },
+    { id: 'library', label: '音乐库', icon: <CodaIcon name="library" size={19} /> },
+    { id: 'plugins', label: '平台', icon: <CodaIcon name="platforms" size={19} /> },
   ];
 
   const mainValue = items.some((i) => i.id === activeTab) ? activeTab : null;
@@ -368,13 +517,13 @@ export const MobileTabBar: React.FC = () => {
         size="lg"
         material="clear"
         className={`mobile-search-orb ios-liquid-orb ${
-          activeTab === 'search' ? '!text-[#fa2d48]' : 'text-neutral-800 dark:text-white/90'
+          activeTab === 'search' ? '!text-[var(--accent)]' : 'text-neutral-800 dark:text-white/90'
         }`}
         aria-label="搜索"
         title="搜索"
         onClick={() => setActiveTab('search')}
       >
-        <Search size={21} />
+        <CodaIcon name="search" size={21} />
       </GlassButton>
     </div>
   );

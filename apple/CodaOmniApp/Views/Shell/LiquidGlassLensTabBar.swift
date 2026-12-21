@@ -7,7 +7,7 @@ import SwiftUI
 struct LiquidGlassTabDescriptor: Identifiable {
     let id: Int
     let title: String
-    let symbol: String
+    let icon: CodaIconKind
 }
 
 /// 独立干净室二阶阻尼弹簧物理，用于驱动液态透镜滑动与抬升放大。
@@ -243,11 +243,12 @@ private final class CleanRoomLensRenderer: NSObject, MTKViewDelegate {
         let scale = Float(view.window?.backingScaleFactor ?? 2.0)
         #endif
 
+        let neutralAccent: Float = isDark ? 0.96 : 0.10
         var uniforms = LensShaderUniforms(
             viewport: SIMD4<Float>(Float(barWidth), Float(barHeight), scale, count),
             lensRect: SIMD4<Float>(cx, cy, hw, hh),
-            optical: SIMD4<Float>(Float(liftSpring.value), isDark ? 1.0 : 0.0, 0.98, 0.18),
-            extra: SIMD4<Float>(0.28, Float(posSpring.velocity * 0.015), 0, 0)
+            optical: SIMD4<Float>(Float(liftSpring.value), isDark ? 1.0 : 0.0, neutralAccent, neutralAccent),
+            extra: SIMD4<Float>(neutralAccent, Float(posSpring.velocity * 0.015), 0, 0)
         )
 
         guard let cmd = q.makeCommandBuffer(),
@@ -337,10 +338,10 @@ struct LiquidGlassFloatingTabBar: View {
     @State private var dragFraction: Double?
 
     private let mainTabs: [LiquidGlassTabDescriptor] = [
-        .init(id: 0, title: "推荐", symbol: "house.fill"),
-        .init(id: 2, title: "封面流", symbol: "square.stack.3d.forward.dottedline"),
-        .init(id: 3, title: "音乐库", symbol: "music.note.list"),
-        .init(id: 4, title: "扩展", symbol: "puzzlepiece.extension.fill"),
+        .init(id: 0, title: "推荐", icon: .home),
+        .init(id: 2, title: "封面流", icon: .coverFlow),
+        .init(id: 3, title: "音乐库", icon: .library),
+        .init(id: 4, title: "平台", icon: .platforms),
     ]
 
     private var activeIndex: Int {
@@ -349,7 +350,8 @@ struct LiquidGlassFloatingTabBar: View {
 
     var body: some View {
         let barH: CGFloat = compact ? 52 : 58
-        let inactiveInk = colorScheme == .light ? Color.black.opacity(0.68) : Color.white.opacity(0.72)
+        let spec = CodaLiquidGlassSpec.resolved(for: colorScheme)
+        let inactiveInk = spec.secondaryInk
 
         HStack(spacing: compact ? 8 : 10) {
             GeometryReader { geo in
@@ -358,7 +360,7 @@ struct LiquidGlassFloatingTabBar: View {
                         MetalLensOverlayView(
                             selectedIndex: activeIndex,
                             itemCount: mainTabs.count,
-                            isDark: colorScheme == .dark,
+                            isDark: spec.isDark,
                             size: geo.size,
                             dragFraction: dragFraction
                         )
@@ -369,8 +371,12 @@ struct LiquidGlassFloatingTabBar: View {
                             let active = selectedTab == item.id
                             Button(action: { selectedTab = item.id }) {
                                 VStack(spacing: 2) {
-                                    Image(systemName: item.symbol)
-                                        .font(.system(size: compact ? 15 : 17, weight: .semibold))
+                                    CodaIconView(
+                                        kind: item.icon,
+                                        color: active ? accentColor : inactiveInk,
+                                        size: compact ? 16 : 18,
+                                        isActive: active
+                                    )
                                     Text(item.title)
                                         .font(.system(size: compact ? 9.5 : 10, weight: active ? .semibold : .medium))
                                 }
@@ -401,11 +407,14 @@ struct LiquidGlassFloatingTabBar: View {
             .codaLiquidGlass(in: Capsule(), interactive: true)
 
             Button(action: { selectedTab = 1 }) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: compact ? 18 : 20, weight: .semibold))
-                    .foregroundColor(selectedTab == 1 ? accentColor : (colorScheme == .light ? .black.opacity(0.84) : .white.opacity(0.9)))
-                    .frame(width: barH, height: barH)
-                    .codaLiquidGlass(in: Circle(), interactive: true)
+                CodaIconView(
+                    kind: .search,
+                    color: selectedTab == 1 ? accentColor : spec.primaryInk.opacity(0.86),
+                    size: compact ? 18 : 20,
+                    isActive: selectedTab == 1
+                )
+                .frame(width: barH, height: barH)
+                .codaLiquidGlass(in: Circle(), interactive: true)
             }
             .buttonStyle(LiquidGlassButtonStyle())
         }
