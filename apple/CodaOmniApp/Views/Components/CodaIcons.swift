@@ -104,13 +104,13 @@ struct ThemeWaveRippleOverlay: View {
                     let fade = pow(1.0 - k, 0.72) * min(1.0, k * 14.0 + 0.35)
 
                     Canvas { context, size in
-                        let maxR = max(
-                            hypot(origin.x, origin.y),
-                            hypot(size.width - origin.x, origin.y),
-                            hypot(origin.x, size.height - origin.y),
-                            hypot(size.width - origin.x, size.height - origin.y)
-                        ) + 84
-                        let r = max(2, maxR * ease)
+                        let maxR = CGFloat(max(
+                            hypot(Double(origin.x), Double(origin.y)),
+                            hypot(Double(size.width - origin.x), Double(origin.y)),
+                            hypot(Double(origin.x), Double(size.height - origin.y)),
+                            hypot(Double(size.width - origin.x), Double(size.height - origin.y))
+                        )) + 84
+                        let r = max(2, maxR * CGFloat(ease))
                         let outerR = r + 42
                         let stops: [Gradient.Stop] = toLight ? [
                             .init(color: .clear, location: max(0, (r - 96) / outerR)),
@@ -136,14 +136,17 @@ struct ThemeWaveRippleOverlay: View {
                         func organicWavePath(radius: CGFloat, phase: Double) -> Path {
                             var p = Path()
                             let steps = 96
-                            let swell = min(30.0, radius * 0.08 + 10.0) * fade
+                            let swell = min(30.0, Double(radius) * 0.08 + 10.0) * fade
                             for i in 0...steps {
-                                let a = Double(i) / Double(steps) * .pi * 2.0
-                                let harm = 0.46 * sin(2.0 * a + phase * 2.8)
-                                    + 0.30 * sin(3.0 * a - phase * 3.5 + 1.6)
-                                    + 0.24 * sin(5.0 * a + phase * 4.4 + 0.8)
-                                let rr = max(2.0, radius + CGFloat(swell * harm))
-                                let pt = CGPoint(x: origin.x + cos(a) * rr, y: origin.y + sin(a) * rr)
+                                let a: Double = Double(i) / Double(steps) * .pi * 2.0
+                                let s1: Double = sin(2.0 * a + phase * 2.8)
+                                let s2: Double = sin(3.0 * a - phase * 3.5 + 1.6)
+                                let s3: Double = sin(5.0 * a + phase * 4.4 + 0.8)
+                                let harm: Double = 0.46 * s1 + 0.30 * s2 + 0.24 * s3
+                                let rr = max(CGFloat(2.0), radius + CGFloat(swell * harm))
+                                let cx: Double = cos(a)
+                                let sy: Double = sin(a)
+                                let pt = CGPoint(x: origin.x + CGFloat(cx) * rr, y: origin.y + CGFloat(sy) * rr)
                                 if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
                             }
                             p.closeSubpath()
