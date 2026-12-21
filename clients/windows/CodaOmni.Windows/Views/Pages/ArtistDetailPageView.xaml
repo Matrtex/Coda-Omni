@@ -86,9 +86,10 @@
                        Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
         </shell:IosSquircleBorder>
 
-        <!-- 1. 「热门单曲 >」3 列高密度紧凑矩阵（与参考图 1:1 排布） -->
+        <!-- 1. 「热门单曲 >」3 列高密度紧凑矩阵（点击标题进入完整单曲浏览页） -->
         <StackPanel Visibility="{Binding HasArtistSongsVisibility}" Margin="0,0,0,30">
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,12" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,12" VerticalAlignment="Center"
+                        Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OnArtistSongsHeaderClick">
                 <TextBlock Text="热门单曲" FontSize="19" FontWeight="Bold"
                            Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                 <Path Data="M 9,6 L 15,12 L 9,18" Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="2"
@@ -145,9 +146,10 @@
             </ItemsControl>
         </StackPanel>
 
-        <!-- 2. 「专辑 >」5 列高清方形专辑墙（点击直达专辑详情） -->
+        <!-- 2. 「专辑 >」5 列高清方形专辑墙（点击标题展开全部专辑，点击卡片直达专辑详情） -->
         <StackPanel Visibility="{Binding HasArtistAlbumsVisibility}">
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,14" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,14" VerticalAlignment="Center"
+                        Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OnArtistAlbumsHeaderClick">
                 <TextBlock Text="专辑" FontSize="19" FontWeight="Bold"
                            Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                 <Path Data="M 9,6 L 15,12 L 9,18" Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="2"

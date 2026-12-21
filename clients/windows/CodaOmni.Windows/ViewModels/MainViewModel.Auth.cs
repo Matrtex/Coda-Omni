@@ -405,4 +405,84 @@ public sealed partial class MainViewModel
             NotifyHomeContentChanged();
         }
     }
+
+    /// 公开文档截图前仅对当前登录用户的个人身份信息（昵称、真实头像、含昵称歌单前缀）脱敏，保留 100% 真实曲目与封面。
+    public void AnonymizeUserIdentityForScreenshot()
+    {
+        var realNicks = PlatformAccounts
+            .Where(p => p.LoggedIn && !string.IsNullOrWhiteSpace(p.Nickname))
+            .Select(p => p.Nickname.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(n => n.Length)
+            .ToList();
+
+        for (var i = 0; i < PlatformAccounts.Count; i++)
+        {
+            var p = PlatformAccounts[i];
+            if (!p.LoggedIn) continue;
+            PlatformAccounts[i] = new PlatformAccountItem
+            {
+                SourceId = p.SourceId,
+                Name = p.Name,
+                ShortName = p.ShortName,
+                Description = p.Description,
+                BrandColor = p.BrandColor,
+                Glyph = p.Glyph,
+                BuiltIn = p.BuiltIn,
+                Enabled = p.Enabled,
+                Supported = p.Supported,
+                LoggedIn = true,
+                SupportsQr = p.SupportsQr,
+                SupportsSms = p.SupportsSms,
+                SupportsCookie = p.SupportsCookie,
+                HasLibrary = p.HasLibrary,
+                Nickname = "Coda 听友",
+                AvatarUrl = null,
+                MembershipLabel = p.MembershipLabel,
+                QrChannels = p.QrChannels,
+            };
+        }
+
+        void ScrubPlaylists(IEnumerable<UserPlaylistItem> list)
+        {
+            foreach (var pl in list)
+            {
+                var name = pl.Name ?? string.Empty;
+                foreach (var nick in realNicks)
+                {
+                    name = name.Replace($"@{nick}的", string.Empty, StringComparison.OrdinalIgnoreCase);
+                    name = name.Replace($"{nick}的", string.Empty, StringComparison.OrdinalIgnoreCase);
+                    name = name.Replace($"@{nick}", string.Empty, StringComparison.OrdinalIgnoreCase);
+                    name = name.Replace(nick, string.Empty, StringComparison.OrdinalIgnoreCase);
+                }
+                name = name.Trim();
+                if (name.StartsWith("喜欢的音乐", StringComparison.Ordinal))
+                {
+                    name = "我" + name;
+                }
+                else if (name.StartsWith("的", StringComparison.Ordinal) && name.Length > 1)
+                {
+                    name = name[1..].Trim();
+                }
+                pl.Name = string.IsNullOrWhiteSpace(name) ? "精选私藏歌单" : name;
+
+                if (!string.IsNullOrWhiteSpace(pl.Copywriter))
+                {
+                    var cw = pl.Copywriter;
+                    foreach (var nick in realNicks)
+                    {
+                        cw = cw.Replace(nick, "Coda 听友", StringComparison.OrdinalIgnoreCase);
+                    }
+                    pl.Copywriter = cw;
+                }
+            }
+        }
+
+        ScrubPlaylists(_cloudPlaylists);
+        ScrubPlaylists(_localPlaylists);
+        ScrubPlaylists(RecommendPlaylists);
+        RebuildUserPlaylists();
+        NotifyCatalogStateChanged();
+        NotifyHomeContentChanged();
+    }
 }

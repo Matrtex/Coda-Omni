@@ -44,6 +44,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     public ObservableCollection<AlbumItem> ArtistAlbums { get; } = new();
     public ObservableCollection<SongItem> AlbumTracks { get; } = new();
     public ObservableCollection<UserPlaylistItem> CollectionPlaylists { get; } = new();
+    public ObservableCollection<ArtistItem> CollectionArtists { get; } = new();
     public ObservableCollection<AlbumItem> CollectionAlbums { get; } = new();
     public ObservableCollection<SongItem> CollectionTracks { get; } = new();
     public ObservableCollection<PluginSummary> Plugins { get; } = new();
@@ -107,6 +108,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             {
                 OnPropertyChanged(nameof(HomeVisibility));
                 OnPropertyChanged(nameof(SearchVisibility));
+                OnPropertyChanged(nameof(CoverFlowVisibility));
                 OnPropertyChanged(nameof(LikedVisibility));
                 OnPropertyChanged(nameof(LyricsVisibility));
                 OnPropertyChanged(nameof(FloatingBarVisibility));
@@ -131,6 +133,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
     public Visibility HomeVisibility => ActivePage == "home" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility SearchVisibility => ActivePage == "search" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CoverFlowVisibility => ActivePage == "coverflow" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LikedVisibility => ActivePage is "liked" or "playlist" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LyricsVisibility => ActivePage == "lyrics" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility FloatingBarVisibility => ActivePage == "lyrics" ? Visibility.Collapsed : Visibility.Visible;

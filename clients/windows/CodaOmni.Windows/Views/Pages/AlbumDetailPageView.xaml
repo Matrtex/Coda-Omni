@@ -38,9 +38,8 @@
                 <TextBlock Text="{Binding ActiveAlbum.Name, FallbackValue=专辑}" FontSize="30" FontWeight="Bold"
                            Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
                 <Button Click="OnOpenAlbumArtistClick"
-                        Focusable="False" FocusVisualStyle="{x:Null}"
-                        Background="Transparent" BorderThickness="0" Padding="0" Margin="0,6,0,0"
-                        HorizontalAlignment="Left" Cursor="Hand">
+                        Style="{StaticResource TextLinkButtonStyle}"
+                        Padding="4,2" Margin="-4,5,0,0" HorizontalAlignment="Left">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="{Binding ActiveAlbum.ArtistName, FallbackValue=歌手}" FontSize="15.5" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextSecondaryBrush}" />

@@ -44,6 +44,14 @@ public partial class CollectionPageView : UserControl
         }
     }
 
+    private async void OnArtistCardClick(object sender, MouseButtonEventArgs e)
+    {
+        if (Vm is not null && sender is FrameworkElement { DataContext: ArtistItem artist })
+        {
+            await Vm.OpenArtistDetailAsync(artist.SourceId, artist.Id, artist.Name);
+        }
+    }
+
     private async void OnAlbumCardClick(object sender, MouseButtonEventArgs e)
     {
         if (Vm is not null && sender is FrameworkElement { DataContext: AlbumItem album })

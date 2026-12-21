@@ -162,10 +162,11 @@ async fn fetch_qq_hot(client: &reqwest::Client) -> Vec<String> {
 }
 
 async fn fetch_bilibili_hot(client: &reqwest::Client) -> Vec<String> {
+    // 使用 B 站音乐分区热门榜（rid=3），确保热搜词全部聚焦音乐与歌手而非全站科技/游戏新闻
     let Ok(resp) = client
-        .get("https://s.search.bilibili.com/main/hotword")
+        .get("https://api.bilibili.com/x/web-interface/ranking/v2?rid=3&type=all")
         .header("User-Agent", UA)
-        .header("Referer", "https://www.bilibili.com/")
+        .header("Referer", "https://www.bilibili.com/v/music/")
         .timeout(Duration::from_secs(6))
         .send()
         .await
@@ -175,18 +176,32 @@ async fn fetch_bilibili_hot(client: &reqwest::Client) -> Vec<String> {
     let Ok(data) = resp.json::<Value>().await else {
         return Vec::new();
     };
-    let Some(arr) = data.get("list").and_then(|v| v.as_array()) else {
+    let Some(arr) = data
+        .get("data")
+        .and_then(|d| d.get("list"))
+        .and_then(|v| v.as_array())
+    else {
         return Vec::new();
     };
-    arr.iter()
-        .filter_map(|item| {
-            item.get("show_name")
-                .or_else(|| item.get("keyword"))
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-        })
-        .take(20)
-        .collect()
+    let mut out = Vec::new();
+    for item in arr.iter().take(24) {
+        if let Some(author) = item
+            .get("owner")
+            .and_then(|o| o.get("name"))
+            .and_then(|v| v.as_str())
+        {
+            out.push(author.to_string());
+        }
+        if let Some(title) = item.get("title").and_then(|v| v.as_str()) {
+            // 优先提取《歌名》里的纯净曲目名
+            if let (Some(s), Some(e)) = (title.find('《'), title.find('》')) {
+                if e > s + 3 {
+                    out.push(title[s + 3..e].to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 async fn fetch_kugou_hot(client: &reqwest::Client) -> Vec<String> {

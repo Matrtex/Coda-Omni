@@ -60,8 +60,8 @@
                         <!-- 1. 扫码登录面板 -->
                         <StackPanel x:Name="PanelQr" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <StackPanel x:Name="ChannelPanel" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,12" Visibility="Collapsed">
-                                <TextBlock Text="扫码渠道：" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,8,0" FontSize="12" />
-                                <ComboBox x:Name="ChannelCombo" Width="170" DisplayMemberPath="Label" SelectedValuePath="Id" SelectionChanged="OnChannelChanged" />
+                                <TextBlock Text="扫码方式" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,10,0" FontSize="12" />
+                                <StackPanel x:Name="ChannelPillsPanel" Orientation="Horizontal" VerticalAlignment="Center" />
                             </StackPanel>
                             <shell:IosSquircleBorder Width="216" Height="216" CornerRadius="18" Background="#FFFFFF" Padding="10" HorizontalAlignment="Center" ClipContent="True">
                                 <Image x:Name="QrImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor" />

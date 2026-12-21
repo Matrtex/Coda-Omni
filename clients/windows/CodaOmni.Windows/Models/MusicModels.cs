@@ -141,6 +141,16 @@ public sealed class ArtistItem
     }
 
     public string InitialGlyph => string.IsNullOrWhiteSpace(Name) ? "歌" : Name.Trim()[..1].ToUpperInvariant();
+    public string PlatformTag => SourceId switch
+    {
+        "netease" => "网易云",
+        "qqmusic" => "QQ音乐",
+        "bilibili" => "B站",
+        "kugou" => "酷狗",
+        "itunes" => "Apple",
+        "local" => "本地",
+        _ => string.IsNullOrWhiteSpace(SourceName) ? SourceId : SourceName
+    };
     public System.Windows.Visibility AvatarVisibility =>
         string.IsNullOrWhiteSpace(AvatarUrl) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
     public System.Windows.Visibility FallbackVisibility =>

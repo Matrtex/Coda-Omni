@@ -112,9 +112,8 @@
 
         <!-- 极客扩展实验室：默认完全隐藏，普通 C 端用户无需关心 -->
         <Button Content="{Binding AdvancedToggleLabel}" Click="OnToggleAdvancedClick"
-                Background="Transparent" BorderThickness="0" Cursor="Hand"
-                Foreground="{DynamicResource TextTertiaryBrush}" FontSize="12"
-                HorizontalAlignment="Left" Padding="4,4" Margin="0,0,0,12" />
+                Style="{StaticResource TextLinkButtonStyle}"
+                FontSize="12" HorizontalAlignment="Left" Padding="8,4" Margin="0,0,0,12" />
 
         <StackPanel Visibility="{Binding AdvancedExtensionsVisibility}">
             <shell:IosSquircleBorder CornerRadius="18" Background="{DynamicResource WaterCardBgBrush}"

@@ -96,6 +96,17 @@ public static class ArtworkImageHelper
         }
     }
 
+    /// 供 3D 封面流与自绘视觉元素异步加载并复用共享封面内存缓存。
+    public static Task<BitmapImage?> LoadBitmapAsync(string? rawUrl, int decodeWidth = 320)
+    {
+        var resolved = ResolveImageUrl(rawUrl);
+        if (string.IsNullOrEmpty(resolved)) return Task.FromResult<BitmapImage?>(null);
+        var width = Math.Clamp(decodeWidth, 64, 800);
+        var cacheKey = $"{width}|{resolved}";
+        if (Cache.TryGetValue(cacheKey, out var cached)) return Task.FromResult<BitmapImage?>(cached);
+        return FetchBitmapAsync(resolved, width, cacheKey);
+    }
+
     private static Task<BitmapImage?> FetchBitmapAsync(string url, int decodeWidth, string cacheKey)
     {
         return InFlight.GetOrAdd(cacheKey, _ => LoadCoreAsync(url, decodeWidth, cacheKey));

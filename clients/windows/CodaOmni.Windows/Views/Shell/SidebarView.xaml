@@ -39,9 +39,8 @@
             <StackPanel DockPanel.Dock="Top" Visibility="{Binding HasPlatformsVisibility}" Margin="0,0,0,10">
                 <DockPanel Margin="6,0,4,4">
                     <Button DockPanel.Dock="Right" Content="管理" Click="OnNavClick" Tag="plugins"
-                            Focusable="False" FocusVisualStyle="{x:Null}"
-                            Background="Transparent" BorderThickness="0" Cursor="Hand"
-                            FontSize="10.5" Foreground="{DynamicResource TextTertiaryBrush}" Padding="4,0" />
+                            Style="{StaticResource TextLinkButtonStyle}"
+                            FontSize="10.5" Padding="6,1.5" />
                     <TextBlock Text="音乐声源" FontSize="10.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
                 </DockPanel>
@@ -164,6 +163,12 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Image x:Name="IconSearch" Width="17.5" Height="17.5" Margin="0,0,10,0" />
                             <TextBlock Text="搜索发现" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnCoverFlow" Style="{StaticResource NavItemButtonStyle}" Click="OnNavClick" Tag="coverflow">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Image x:Name="IconCoverFlow" Width="17.5" Height="17.5" Margin="0,0,10,0" />
+                            <TextBlock Text="封面流" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <Button x:Name="BtnLyrics" Style="{StaticResource NavItemButtonStyle}" Click="OnNavClick" Tag="lyrics">

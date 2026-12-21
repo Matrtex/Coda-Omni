@@ -15,9 +15,37 @@ public sealed partial class MainViewModel
     private bool _expandAllSearchSongs;
     private string _searchKeyword = string.Empty;
     private string _searchPlatformId = "aggregate";
+    private string _searchDiscoveryTopic = string.Empty;
+    private bool _isLoadingSearchDiscovery;
 
     public IEnumerable<SongItem> SearchDisplayedSongs =>
         _expandAllSearchSongs ? SearchResults : SearchResults.Take(12);
+
+    public IEnumerable<ArtistItem> SearchDisplayedArtists => SearchArtists.Take(7);
+
+    public IEnumerable<AlbumItem> SearchDisplayedAlbums => SearchAlbums.Take(10);
+
+    public string SearchDiscoveryTopic
+    {
+        get => _searchDiscoveryTopic;
+        private set
+        {
+            if (SetField(ref _searchDiscoveryTopic, value))
+            {
+                OnPropertyChanged(nameof(SearchDiscoveryLabel));
+                OnPropertyChanged(nameof(HasSearchDiscoveryBannerVisibility));
+            }
+        }
+    }
+
+    public string SearchDiscoveryLabel => string.IsNullOrWhiteSpace(_searchDiscoveryTopic)
+        ? "随机探索热门音乐"
+        : $"随机探索 · 热门主题「{_searchDiscoveryTopic}」";
+
+    public Visibility HasSearchDiscoveryBannerVisibility =>
+        string.IsNullOrWhiteSpace(SearchKeyword) && !string.IsNullOrWhiteSpace(_searchDiscoveryTopic)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
     public string SearchSongsToggleLabel =>
         SearchResults.Count <= 12
@@ -69,6 +97,7 @@ public sealed partial class MainViewModel
             if (SetField(ref _searchKeyword, value))
             {
                 OnPropertyChanged(nameof(SearchClearBtnVisibility));
+                OnPropertyChanged(nameof(HasSearchDiscoveryBannerVisibility));
             }
         }
     }
@@ -354,22 +383,65 @@ public sealed partial class MainViewModel
         SearchArtists.Clear();
         SearchAlbums.Clear();
         NotifySearchResultsChanged();
+        _ = LoadRandomSearchDiscoveryAsync(forceRefresh: true);
+    }
+
+    /// 搜索发现页未输入关键词时，从平台实时热搜随机抽取主题拉取单曲/歌手/专辑，杜绝固定死数据或空屏。
+    public async Task LoadRandomSearchDiscoveryAsync(bool forceRefresh = false)
+    {
+        if (!string.IsNullOrWhiteSpace(SearchKeyword)) return;
+        if (!forceRefresh && SearchResults.Count > 0 && !string.IsNullOrWhiteSpace(SearchDiscoveryTopic)) return;
+        if (_isLoadingSearchDiscovery) return;
+        _isLoadingSearchDiscovery = true;
+        try
+        {
+            if (HotSearchKeywords.Count == 0 || forceRefresh)
+            {
+                await RefreshHotSearchKeywordsAsync(SearchPlatformId);
+            }
+            var candidates = HotSearchKeywords
+                .Where(k => !string.IsNullOrWhiteSpace(k) && !string.Equals(k, _searchDiscoveryTopic, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (candidates.Count == 0) candidates = HotSearchKeywords.ToList();
+            if (candidates.Count == 0) return;
+
+            var picked = candidates[Random.Shared.Next(candidates.Count)];
+            SearchDiscoveryTopic = picked;
+            await ExecuteSearchQueryAsync(picked, includeLocalMatches: false, shuffleResults: true);
+        }
+        finally
+        {
+            _isLoadingSearchDiscovery = false;
+        }
     }
 
     public async Task SearchAsync()
     {
         var kw = SearchKeyword.Trim();
-        if (string.IsNullOrEmpty(kw)) return;
+        if (string.IsNullOrEmpty(kw))
+        {
+            await LoadRandomSearchDiscoveryAsync(forceRefresh: true);
+            return;
+        }
+        SearchDiscoveryTopic = string.Empty;
+        await ExecuteSearchQueryAsync(kw, includeLocalMatches: true, shuffleResults: false);
+    }
+
+    private async Task ExecuteSearchQueryAsync(string kw, bool includeLocalMatches, bool shuffleResults)
+    {
         _expandAllSearchSongs = false;
         SearchResults.Clear();
         SearchArtists.Clear();
         SearchAlbums.Clear();
 
-        foreach (var local in LocalTracks.Where(s =>
-                     s.Title.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
-                     s.ArtistText.Contains(kw, StringComparison.OrdinalIgnoreCase)))
+        if (includeLocalMatches)
         {
-            SearchResults.Add(local);
+            foreach (var local in LocalTracks.Where(s =>
+                         s.Title.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
+                         s.ArtistText.Contains(kw, StringComparison.OrdinalIgnoreCase)))
+            {
+                SearchResults.Add(local);
+            }
         }
 
         if (BridgeOnline)
@@ -380,22 +452,43 @@ public sealed partial class MainViewModel
             var albumsTask = _bridge.AggregateSearchAlbumsAsync(kw, srcFilter);
             await Task.WhenAll(songsTask, artistsTask, albumsTask);
 
-            foreach (var r in songsTask.Result) SearchResults.Add(r);
-            foreach (var a in artistsTask.Result.Take(7)) SearchArtists.Add(a);
-            foreach (var al in albumsTask.Result.Take(10)) SearchAlbums.Add(al);
+            var songs = songsTask.Result.ToList();
+            var artists = artistsTask.Result.Take(28).ToList();
+            var albums = albumsTask.Result.Take(30).ToList();
+            if (shuffleResults)
+            {
+                ShuffleList(songs);
+                ShuffleList(artists);
+                ShuffleList(albums);
+            }
+            foreach (var r in songs) SearchResults.Add(r);
+            foreach (var a in artists) SearchArtists.Add(a);
+            foreach (var al in albums) SearchAlbums.Add(al);
         }
         NotifySearchResultsChanged();
         StatusMessage = $"搜索“{kw}”找到 {SearchResults.Count} 首单曲、{SearchArtists.Count} 位歌手、{SearchAlbums.Count} 张专辑";
     }
 
+    private static void ShuffleList<T>(IList<T> list)
+    {
+        for (var i = list.Count - 1; i > 0; i--)
+        {
+            var j = Random.Shared.Next(i + 1);
+            (list[i], list[j]) = (list[j], list[i]);
+        }
+    }
+
     private void NotifySearchResultsChanged()
     {
         OnPropertyChanged(nameof(SearchDisplayedSongs));
+        OnPropertyChanged(nameof(SearchDisplayedArtists));
+        OnPropertyChanged(nameof(SearchDisplayedAlbums));
         OnPropertyChanged(nameof(SearchSongsToggleLabel));
         OnPropertyChanged(nameof(HasSearchSongsVisibility));
         OnPropertyChanged(nameof(HasSearchArtistsVisibility));
         OnPropertyChanged(nameof(HasSearchAlbumsVisibility));
         OnPropertyChanged(nameof(SearchClearBtnVisibility));
+        OnPropertyChanged(nameof(HasSearchDiscoveryBannerVisibility));
     }
 
     public void ToggleLikeCurrent()

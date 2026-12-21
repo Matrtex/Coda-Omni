@@ -79,18 +79,24 @@ public sealed partial class MainViewModel
 
     public Visibility CollectionPlaylistsVisibility =>
         _activeCollectionKind == "playlists" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CollectionArtistsVisibility =>
+        _activeCollectionKind == "artists" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility CollectionAlbumsVisibility =>
         _activeCollectionKind == "albums" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility CollectionTracksVisibility =>
         _activeCollectionKind == "tracks" ? Visibility.Visible : Visibility.Collapsed;
 
-    /// 从主页点击任意分区标题（我的歌单 / 推荐歌单 / 为你精选 / 为你挑选 / 热门唱片与发现）进入完整浏览视图。
+    /// 从主页或搜索发现点击任意带「>」的分区标题进入完整浏览视图。
     public void OpenHomeCollection(string sectionKey)
     {
         PushCurrentDetailHistory();
         CollectionPlaylists.Clear();
+        CollectionArtists.Clear();
         CollectionAlbums.Clear();
         CollectionTracks.Clear();
+        var topicLabel = !string.IsNullOrWhiteSpace(SearchKeyword)
+            ? SearchKeyword.Trim()
+            : SearchDiscoveryTopic;
 
         switch (sectionKey)
         {
@@ -124,17 +130,35 @@ public sealed partial class MainViewModel
                 foreach (var t in RecentAlbumTracks) CollectionTracks.Add(t);
                 ActiveCollectionSubtitle = $"共 {CollectionTracks.Count} 首热门发现曲目";
                 break;
+            case "search-artists":
+                _activeCollectionKind = "artists";
+                ActiveCollectionTitle = string.IsNullOrWhiteSpace(topicLabel) ? "热门歌手" : $"「{topicLabel}」相关歌手";
+                foreach (var ar in SearchArtists) CollectionArtists.Add(ar);
+                ActiveCollectionSubtitle = $"共 {CollectionArtists.Count} 位相关歌手";
+                break;
             case "search-albums":
                 _activeCollectionKind = "albums";
-                ActiveCollectionTitle = string.IsNullOrWhiteSpace(SearchKeyword) ? "搜索专辑" : $"「{SearchKeyword}」相关专辑";
+                ActiveCollectionTitle = string.IsNullOrWhiteSpace(topicLabel) ? "热门专辑" : $"「{topicLabel}」相关专辑";
                 foreach (var al in SearchAlbums) CollectionAlbums.Add(al);
                 ActiveCollectionSubtitle = $"共 {CollectionAlbums.Count} 张相关专辑";
                 break;
             case "search-songs":
                 _activeCollectionKind = "tracks";
-                ActiveCollectionTitle = string.IsNullOrWhiteSpace(SearchKeyword) ? "搜索单曲" : $"「{SearchKeyword}」全部单曲";
+                ActiveCollectionTitle = string.IsNullOrWhiteSpace(topicLabel) ? "热门单曲" : $"「{topicLabel}」全部单曲";
                 foreach (var t in SearchResults) CollectionTracks.Add(t);
-                ActiveCollectionSubtitle = $"共 {CollectionTracks.Count} 首搜索结果曲目";
+                ActiveCollectionSubtitle = $"共 {CollectionTracks.Count} 首单曲";
+                break;
+            case "artist-songs":
+                _activeCollectionKind = "tracks";
+                ActiveCollectionTitle = ActiveArtist is null ? "热门单曲" : $"{ActiveArtist.Name} · 热门单曲";
+                foreach (var t in ArtistHotSongs) CollectionTracks.Add(t);
+                ActiveCollectionSubtitle = $"共 {CollectionTracks.Count} 首热门作品";
+                break;
+            case "artist-albums":
+                _activeCollectionKind = "albums";
+                ActiveCollectionTitle = ActiveArtist is null ? "全部专辑" : $"{ActiveArtist.Name} · 全部专辑";
+                foreach (var al in ArtistAlbums) CollectionAlbums.Add(al);
+                ActiveCollectionSubtitle = $"共 {CollectionAlbums.Count} 张发行专辑";
                 break;
             default:
                 _activeCollectionKind = "tracks";
@@ -146,6 +170,7 @@ public sealed partial class MainViewModel
         }
 
         OnPropertyChanged(nameof(CollectionPlaylistsVisibility));
+        OnPropertyChanged(nameof(CollectionArtistsVisibility));
         OnPropertyChanged(nameof(CollectionAlbumsVisibility));
         OnPropertyChanged(nameof(CollectionTracksVisibility));
         ActivePage = "collection";
@@ -263,6 +288,37 @@ public sealed partial class MainViewModel
 
     public Task OpenAlbumFromSongAsync(SongItem song) =>
         OpenAlbumDetailAsync(song.SourceId, song.AlbumId, song.AlbumName, song.PrimaryArtistName);
+
+    /// 供 3D Cover Flow 翻转查看曲目时按需解析云端歌单曲目。
+    public async Task<List<SongItem>> ResolvePlaylistTracksAsync(UserPlaylistItem playlist)
+    {
+        if (playlist.Songs.Count > 0) return playlist.Songs.ToList();
+        if (!playlist.IsCloud) return new List<SongItem>();
+        try
+        {
+            var tracks = await _bridge.Auth.FetchPlaylistTracksAsync(playlist.SourceId, playlist.Id);
+            playlist.Songs = tracks;
+            return tracks;
+        }
+        catch
+        {
+            return new List<SongItem>();
+        }
+    }
+
+    /// 供 3D Cover Flow 翻转查看或播放推荐专辑时按需解析曲目。
+    public async Task<List<SongItem>> ResolveAlbumTracksAsync(AlbumItem album)
+    {
+        try
+        {
+            var res = await _bridge.FetchAlbumDetailAsync(album.SourceId, album.Id, album.Name, album.ArtistName);
+            return res.HasValue ? res.Value.Tracks : new List<SongItem>();
+        }
+        catch
+        {
+            return new List<SongItem>();
+        }
+    }
 
     public async Task NavigateBackFromDetailAsync()
     {

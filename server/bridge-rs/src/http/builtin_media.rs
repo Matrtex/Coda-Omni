@@ -3,7 +3,33 @@
 use super::{builtin_auth, BridgeState};
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static SHUFFLE_NONCE: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+
+/// 基于系统纳秒熵的轻量 Fisher-Yates 洗牌，让主页推荐单曲、歌单与专辑每次进入或刷新都富有变化。
+fn shuffle_values(items: &mut [Value]) {
+    if items.len() <= 1 {
+        return;
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x517C_C1B7_2722_0A95);
+    let mut state = nanos ^ SHUFFLE_NONCE.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed);
+    if state == 0 {
+        state = 0x2545_F491_4F6C_DD1D;
+    }
+    for i in (1..items.len()).rev() {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let j = (state as usize) % (i + 1);
+        items.swap(i, j);
+    }
+}
 
 /// 并发拉取所有已启用的内置平台推荐曲目，并按平台轮询交错合并以呈现丰富主页。
 pub(crate) async fn collect_builtin_recommendations(
@@ -37,8 +63,9 @@ pub(crate) async fn collect_builtin_recommendations(
 
     let mut buckets: Vec<Vec<Value>> = Vec::new();
     for h in handles {
-        if let Ok(list) = h.await {
+        if let Ok(mut list) = h.await {
             if !list.is_empty() {
+                shuffle_values(&mut list);
                 buckets.push(list);
             }
         }
@@ -106,9 +133,21 @@ pub(crate) async fn collect_builtin_discover_shelves(
 
     let mut pl_buckets: Vec<Vec<Value>> = Vec::new();
     for h in pl_handles {
-        if let Ok(list) = h.await {
+        if let Ok(mut list) = h.await {
             if !list.is_empty() {
-                pl_buckets.push(list);
+                // 保持登录态个人专属歌单（如每日歌曲推荐）优先置顶，仅对其余公开推荐歌单随机洗牌
+                let mut personalized = Vec::new();
+                let mut general = Vec::new();
+                for item in list.drain(..) {
+                    if item.get("isPersonalized").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        personalized.push(item);
+                    } else {
+                        general.push(item);
+                    }
+                }
+                shuffle_values(&mut general);
+                personalized.extend(general);
+                pl_buckets.push(personalized);
             }
         }
     }
@@ -124,8 +163,9 @@ pub(crate) async fn collect_builtin_discover_shelves(
 
     let mut album_buckets: Vec<Vec<Value>> = Vec::new();
     for h in al_handles {
-        if let Ok(list) = h.await {
+        if let Ok(mut list) = h.await {
             if !list.is_empty() {
+                shuffle_values(&mut list);
                 album_buckets.push(list);
             }
         }

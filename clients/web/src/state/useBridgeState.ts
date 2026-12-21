@@ -31,7 +31,12 @@ export function useBridgeState() {
         try {
           const lib = await bridgeApi.fetchSourceLibrary(item.source.id);
           for (const pl of lib.playlists ?? []) {
-            collected.push({ ...pl, sourceId: pl.sourceId || item.source.id });
+            const raw = pl as Playlist & { name?: string };
+            collected.push({
+              ...pl,
+              title: raw.title || raw.name || '未命名歌单',
+              sourceId: pl.sourceId || item.source.id,
+            });
           }
         } catch {
           // 忽略单个平台云端歌单拉取异常

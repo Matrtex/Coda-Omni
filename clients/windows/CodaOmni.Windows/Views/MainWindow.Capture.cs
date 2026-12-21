@@ -43,6 +43,73 @@ public partial class MainWindow
             return true;
         }
 
+        var readmeIdx = Array.IndexOf(args, "--screenshot-readme");
+        if (readmeIdx >= 0 && readmeIdx + 1 < args.Length)
+        {
+            _vm.SuppressSettingsSave = true;
+            ApplyThemeMode(light: false);
+            var outDir = args[readmeIdx + 1];
+            Directory.CreateDirectory(outDir);
+            var probePort = new TcpListener(IPAddress.Loopback, 0);
+            probePort.Start();
+            var readmePort = ((IPEndPoint)probePort.LocalEndpoint).Port;
+            probePort.Stop();
+            _vm.BridgeUrl = $"http://127.0.0.1:{readmePort}";
+            await _bridgeHost.EnsureStartedAsync(_vm.BridgeUrl);
+            await _vm.InitializeAsync();
+            await Task.Delay(2600);
+            _vm.AnonymizeUserIdentityForScreenshot();
+
+            // 从真实推荐曲目中挑选具备同步歌词的歌曲播放，确保主页胶囊与歌词大屏均呈现真实封面与逐字进度变色
+            var candidates = _vm.RecommendTracks.ToList();
+            for (var i = 0; i < Math.Min(candidates.Count, 6); i++)
+            {
+                await _vm.PlaySongsAsync(candidates, i);
+                await Task.Delay(1800);
+                if (_vm.LyricLines.Count >= 6) break;
+            }
+            if (_vm.LyricLines.Count > 5)
+            {
+                var line = _vm.LyricLines[5];
+                var span = Math.Max(900, line.EndMs - line.StartMs);
+                _vm.SeekToMs(line.StartMs + span * 45 / 100);
+            }
+            else if (_vm.DurationMs > 30_000)
+            {
+                _vm.SeekToMs(28_000);
+            }
+            await Task.Delay(450);
+
+            _vm.ActivePage = "home";
+            SyncNowPlayingStageTransition(open: false, instant: true);
+            await Task.Delay(1400);
+            await CaptureVisualAsync(Path.Combine(outDir, "win-home-dark.png"));
+
+            // 采集真实 Windows 3D Cover Flow 封面流（深色）与随机搜索发现页
+            _vm.ActivePage = "coverflow";
+            await Task.Delay(1800);
+            await CaptureVisualAsync(Path.Combine(outDir, "win-coverflow-dark.png"));
+
+            _vm.ActivePage = "search";
+            await _vm.LoadRandomSearchDiscoveryAsync(forceRefresh: true);
+            await Task.Delay(1800);
+            await CaptureVisualAsync(Path.Combine(outDir, "win-search-dark.png"));
+
+            ApplyThemeMode(light: true);
+            _vm.ActivePage = "home";
+            SyncNowPlayingStageTransition(open: false, instant: true);
+            await Task.Delay(1200);
+            await CaptureVisualAsync(Path.Combine(outDir, "win-home-light.png"));
+
+            _vm.ActivePage = "coverflow";
+            await Task.Delay(1000);
+            await CaptureVisualAsync(Path.Combine(outDir, "win-coverflow-light.png"));
+
+            _allowRealExit = true;
+            Application.Current.Shutdown(0);
+            return true;
+        }
+
         var inspectIdx = Array.IndexOf(args, "--screenshot-live");
         if (inspectIdx < 0 || inspectIdx + 1 >= args.Length) return false;
 

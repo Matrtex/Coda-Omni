@@ -71,6 +71,12 @@ public partial class ArtistDetailPageView : UserControl
         await Vm.OpenAlbumFromSongAsync(song);
     }
 
+    private void OnArtistSongsHeaderClick(object sender, MouseButtonEventArgs e) =>
+        Vm?.OpenHomeCollection("artist-songs");
+
+    private void OnArtistAlbumsHeaderClick(object sender, MouseButtonEventArgs e) =>
+        Vm?.OpenHomeCollection("artist-albums");
+
     private async void OnArtistAlbumClick(object sender, MouseButtonEventArgs e)
     {
         if (Vm is null || sender is not FrameworkElement { DataContext: AlbumItem album }) return;

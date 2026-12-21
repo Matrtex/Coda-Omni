@@ -69,6 +69,7 @@ public partial class SidebarView : UserControl
 
         ApplyNav(BtnHome, IconHome, "home", activePage == "home");
         ApplyNav(BtnSearch, IconSearch, "search", activePage == "search");
+        ApplyNav(BtnCoverFlow, IconCoverFlow, "coverFlow", activePage == "coverflow");
         ApplyNav(BtnLyrics, IconLyrics, "nowPlaying", activePage == "lyrics");
         ApplyNav(BtnLiked, IconLiked, "liked", activePage == "liked");
         ApplyNav(BtnReport, IconReport, "report", activePage == "report");

@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,13 +84,25 @@ fun SearchScreen(
     val inputShape = IosSquircleShape(16.dp)
     var selectedSourceId by remember { mutableStateOf("aggregate") }
     var hotKeywords by remember { mutableStateOf<List<String>>(emptyList()) }
+    var discoveryTopic by remember { mutableStateOf("") }
+    var discoverySongs by remember { mutableStateOf<List<SongModel>>(emptyList()) }
+    var discoveryNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(selectedSourceId, bridgeOnline) {
+    LaunchedEffect(selectedSourceId, bridgeOnline, discoveryNonce) {
         if (!bridgeOnline) {
             hotKeywords = emptyList()
+            discoverySongs = emptyList()
+            discoveryTopic = ""
             return@LaunchedEffect
         }
-        hotKeywords = bridge.fetchHotSearchKeywords(selectedSourceId)
+        val fetched = bridge.fetchHotSearchKeywords(selectedSourceId)
+        hotKeywords = fetched
+        if (keyword.isBlank() && fetched.isNotEmpty()) {
+            val pool = fetched.filter { it != discoveryTopic }.ifEmpty { fetched }
+            val picked = pool.random()
+            discoveryTopic = picked
+            discoverySongs = bridge.aggregateSearchSongs(picked).shuffled()
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -236,9 +249,32 @@ fun SearchScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        if (results.isEmpty()) {
+        val showingDiscovery = keyword.isBlank() && discoverySongs.isNotEmpty()
+        val displaySongs = if (showingDiscovery) discoverySongs else results
+        if (showingDiscovery && discoveryTopic.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp, start = 2.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "随机探索 · 热门主题「$discoveryTopic」",
+                    color = spec.secondaryInk,
+                    fontSize = 12.5.sp,
+                )
+                Text(
+                    text = "↻ 换一批",
+                    color = spec.accentColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clickable { discoveryNonce += 1 }.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+
+        if (displaySongs.isEmpty()) {
             Text(
                 text = if (keyword.isBlank()) "轻点上方热门搜索词，或输入关键词跨平台联合搜索" else "暂无匹配曲目，请尝试更换关键词",
                 color = spec.secondaryInk,
@@ -247,11 +283,17 @@ fun SearchScreen(
             )
         } else {
             TrackLazyList(
-                songs = results,
+                songs = displaySongs,
                 activeSongKey = activeSongKey,
                 isPlaying = isPlaying,
                 isLight = isLight,
-                onPlay = onPlayIndex,
+                onPlay = { idx ->
+                    if (showingDiscovery && idx in discoverySongs.indices) {
+                        onEnqueueNext(discoverySongs[idx])
+                    } else {
+                        onPlayIndex(idx)
+                    }
+                },
                 onEnqueueNext = onEnqueueNext,
             )
         }

@@ -13,6 +13,8 @@ struct SearchView: View {
 
     @State private var selectedSourceId = "aggregate"
     @State private var hotKeywords: [String] = []
+    @State private var discoveryTopic = ""
+    @State private var discoveryTracks: [SongModel] = []
 
     private let platformChips: [(id: String, label: String)] = [
         ("aggregate", "综合"),
@@ -115,7 +117,26 @@ struct SearchView: View {
                 }
                 .modifier(TrailingSoftFadeMask())
 
-                if searchResults.isEmpty {
+                let displayedTracks = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? discoveryTracks
+                    : searchResults
+
+                if searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !discoveryTopic.isEmpty {
+                    HStack {
+                        Text("随机探索 · 热门主题「\(discoveryTopic)」")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(spec.secondaryInk)
+                        Spacer()
+                        Button(action: { Task { await loadRandomDiscovery(force: true) } }) {
+                            Text("↻ 换一批")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(spec.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if displayedTracks.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 24, weight: .medium))
@@ -135,7 +156,7 @@ struct SearchView: View {
                     )
                 } else {
                     TrackListView(
-                        tracks: searchResults,
+                        tracks: displayedTracks,
                         accentColor: spec.accentColor,
                         primaryInk: spec.primaryInk,
                         secondaryInk: spec.secondaryInk,
@@ -154,6 +175,19 @@ struct SearchView: View {
         let fetched = await audio.bridge.fetchHotSearchKeywords(sourceId: selectedSourceId)
         if !fetched.isEmpty {
             hotKeywords = fetched
+            if searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                await loadRandomDiscovery(force: true)
+            }
         }
+    }
+
+    private func loadRandomDiscovery(force: Bool) async {
+        if !force && !discoveryTracks.isEmpty { return }
+        let pool = hotKeywords.filter { $0 != discoveryTopic }
+        let source = pool.isEmpty ? hotKeywords : pool
+        guard let picked = source.randomElement() else { return }
+        discoveryTopic = picked
+        let fetched = await audio.bridge.aggregateSearchSongs(keyword: picked)
+        discoveryTracks = fetched.shuffled()
     }
 }

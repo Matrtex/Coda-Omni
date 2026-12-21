@@ -491,7 +491,7 @@
                             <Grid>
                                 <TextBlock x:Name="CommentPlaceholder" Text="写下你的感受..." FontSize="13" Foreground="{DynamicResource AdaptiveInkMutedBrush}"
                                            VerticalAlignment="Center" IsHitTestVisible="False" />
-                                <TextBox x:Name="CommentInputBox" Background="Transparent" BorderThickness="0"
+                                <TextBox x:Name="CommentInputBox" Style="{StaticResource TransparentInputBoxStyle}"
                                          Foreground="{DynamicResource AdaptiveInkPrimaryBrush}" CaretBrush="{DynamicResource AdaptiveCaretBrush}" FontSize="13"
                                          VerticalContentAlignment="Center" Padding="0"
                                          TextChanged="OnCommentInputTextChanged"

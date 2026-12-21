@@ -512,6 +512,14 @@ public partial class MainWindow : Window
                     e.Handled = true;
                 }
                 break;
+            case Key.Left when _vm.ActivePage == "coverflow":
+                CoverFlowPage.StepSelection(-1);
+                e.Handled = true;
+                break;
+            case Key.Right when _vm.ActivePage == "coverflow":
+                CoverFlowPage.StepSelection(1);
+                e.Handled = true;
+                break;
             case Key.MediaPlayPause:
                 _vm.TogglePlayPause();
                 e.Handled = true;

@@ -1,7 +1,7 @@
 // 综合聚合搜索页（参考旗舰三段式布局）：默认一次展示单曲、圆形歌手与方形专辑，并支持分项与平台切换。
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, X } from 'lucide-react';
+import { ChevronRight, Clock, RefreshCw, X } from 'lucide-react';
 import { formatArtists } from '@coda-omni/core';
 import type { Album, Artist, Playlist, Song } from '@coda-omni/core';
 import { useApp } from '../state/AppContext';
@@ -27,6 +27,7 @@ export const SearchPage: React.FC = () => {
   const [albumBuckets, setAlbumBuckets] = useState<AggregateSearchBucket<Album>[]>([]);
   const [playlistBuckets, setPlaylistBuckets] = useState<AggregateSearchBucket<Playlist>[]>([]);
   const [searchedKeyword, setSearchedKeyword] = useState('');
+  const [discoveryTopic, setDiscoveryTopic] = useState('');
   const [recentQueries, setRecentQueries] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]') as string[];
@@ -35,16 +36,20 @@ export const SearchPage: React.FC = () => {
     }
   });
 
-  // 按当前选中平台拉取实时公开热搜词（服务端随机打乱），避免固定写死词条
+  // 按当前选中平台拉取实时公开热搜词（服务端随机打乱），并在空搜索态自动随机拉取单曲/歌手/专辑
   useEffect(() => {
     let cancelled = false;
     const sid = selectedSource === 'all' ? 'aggregate' : selectedSource;
     bridgeApi
       .getHotSearch(sid)
       .then((res) => {
-        if (!cancelled && Array.isArray(res.keywords)) {
-          setHotKeywords(res.keywords);
-          if (hotStripRef.current) hotStripRef.current.scrollLeft = 0;
+        if (cancelled) return;
+        const kws = Array.isArray(res.keywords) ? res.keywords : [];
+        setHotKeywords(kws);
+        if (hotStripRef.current) hotStripRef.current.scrollLeft = 0;
+        if (!searchedKeyword && kws.length > 0 && activeSources.length > 0) {
+          const picked = kws[Math.floor(Math.random() * kws.length)]!;
+          void loadRandomDiscovery(picked, sid);
         }
       })
       .catch(() => {
@@ -53,7 +58,37 @@ export const SearchPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedSource]);
+  }, [selectedSource, activeSources.length]);
+
+  const loadRandomDiscovery = async (pickedKw: string, src = selectedSource) => {
+    const kw = pickedKw.trim();
+    if (!kw || activeSources.length === 0) return;
+    setDiscoveryTopic(kw);
+    const sourceIds = src === 'all' || src === 'aggregate' ? undefined : [src];
+    setLoading(true);
+    try {
+      const [sRes, arRes, alRes] = await Promise.all([
+        bridgeApi.aggregateSearch<Song>({ keyword: kw, type: 'songs', sourceIds, limit: 15, offset: 0 }),
+        bridgeApi.aggregateSearch<Artist>({ keyword: kw, type: 'artists', sourceIds, limit: 14, offset: 0 }),
+        bridgeApi.aggregateSearch<Album>({ keyword: kw, type: 'albums', sourceIds, limit: 15, offset: 0 }),
+      ]);
+      setSongBuckets(sRes.results);
+      setArtistBuckets(arRes.results);
+      setAlbumBuckets(alRes.results);
+    } catch {
+      // 忽略随机发现网络异常
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const shuffleDiscovery = () => {
+    const pool = hotKeywords.filter((k) => k !== discoveryTopic);
+    const list = pool.length > 0 ? pool : hotKeywords;
+    if (list.length === 0) return;
+    const next = list[Math.floor(Math.random() * list.length)]!;
+    void loadRandomDiscovery(next, selectedSource);
+  };
 
   const localMatches = useMemo(() => {
     const q = searchedKeyword.trim().toLowerCase();
@@ -71,6 +106,7 @@ export const SearchPage: React.FC = () => {
   const executeSearch = async (rawKw = keyword, type = searchType, src = selectedSource) => {
     const kw = rawKw.trim();
     if (!kw) return;
+    setDiscoveryTopic('');
     setSearchedKeyword(kw);
     const nextRecent = [kw, ...recentQueries.filter((x) => x !== kw)].slice(0, 10);
     setRecentQueries(nextRecent);
@@ -219,7 +255,8 @@ export const SearchPage: React.FC = () => {
           value={searchType}
           onChange={(id) => {
             setSearchType(id);
-            if (searchedKeyword) void executeSearch(searchedKeyword, id, selectedSource);
+            const activeKw = searchedKeyword || discoveryTopic;
+            if (activeKw) void executeSearch(activeKw, id, selectedSource);
           }}
           ariaLabel="搜索结果分类"
           options={[
@@ -267,17 +304,40 @@ export const SearchPage: React.FC = () => {
         </div>
       )}
 
-      {searchedKeyword && (
+      {!searchedKeyword && discoveryTopic && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+          <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+            随机探索 · 热门主题「{discoveryTopic}」
+          </span>
+          <GlassButton size="sm" onClick={shuffleDiscovery}>
+            <RefreshCw size={13} /> 换一批
+          </GlassButton>
+        </div>
+      )}
+
+      {(searchedKeyword || discoveryTopic) && (
         <>
           {(searchType === 'all' || searchType === 'songs') && (
             <section className="section-block">
               <div className="section-header">
-                <h2 className="section-title">单曲</h2>
+                <button
+                  type="button"
+                  className="am-section-title am-section-title-btn"
+                  onClick={() => setSearchType(searchType === 'songs' ? 'all' : 'songs')}
+                >
+                  <span>单曲</span>
+                  <ChevronRight size={19} className="am-section-chevron" />
+                </button>
+                {searchType === 'all' && mergedSongs.length > 12 && (
+                  <GlassButton size="sm" onClick={() => setSearchType('songs')}>
+                    全部 {mergedSongs.length} 首
+                  </GlassButton>
+                )}
               </div>
               <TrackList
                 songs={searchType === 'all' ? mergedSongs.slice(0, 12) : mergedSongs}
                 showSourceTag
-                emptyText={`未找到与“${searchedKeyword}”相关的歌曲`}
+                emptyText={`未找到与“${searchedKeyword || discoveryTopic}”相关的歌曲`}
               />
             </section>
           )}
@@ -285,7 +345,14 @@ export const SearchPage: React.FC = () => {
           {(searchType === 'all' || searchType === 'artists') && mergedArtists.length > 0 && (
             <section className="section-block">
               <div className="section-header">
-                <h2 className="section-title">歌手</h2>
+                <button
+                  type="button"
+                  className="am-section-title am-section-title-btn"
+                  onClick={() => setSearchType(searchType === 'artists' ? 'all' : 'artists')}
+                >
+                  <span>歌手</span>
+                  <ChevronRight size={19} className="am-section-chevron" />
+                </button>
               </div>
               <div className="card-grid">
                 {(searchType === 'all' ? mergedArtists.slice(0, 7) : mergedArtists).map((artist) => (
@@ -305,7 +372,14 @@ export const SearchPage: React.FC = () => {
           {(searchType === 'all' || searchType === 'albums') && mergedAlbums.length > 0 && (
             <section className="section-block">
               <div className="section-header">
-                <h2 className="section-title">专辑</h2>
+                <button
+                  type="button"
+                  className="am-section-title am-section-title-btn"
+                  onClick={() => setSearchType(searchType === 'albums' ? 'all' : 'albums')}
+                >
+                  <span>专辑</span>
+                  <ChevronRight size={19} className="am-section-chevron" />
+                </button>
               </div>
               <div className="card-grid">
                 {(searchType === 'all' ? mergedAlbums.slice(0, 10) : mergedAlbums).map((album) => (

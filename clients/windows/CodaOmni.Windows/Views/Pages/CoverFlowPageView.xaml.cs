@@ -1,0 +1,599 @@
+// Windows 纯原生 3D Cover Flow 封面流后台逻辑：Viewport3D 透视排版、倒影纹理、120fps 弹簧缓动与翻转曲目加载。
+
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Media.Media3D;
+using CodaOmni.Windows.Models;
+using CodaOmni.Windows.Services;
+using CodaOmni.Windows.ViewModels;
+
+namespace CodaOmni.Windows.Views.Pages;
+
+public partial class CoverFlowPageView : UserControl
+{
+    private sealed class CoverCardItem
+    {
+        public string Id { get; init; } = string.Empty;
+        public string Title { get; init; } = string.Empty;
+        public string Subtitle { get; init; } = string.Empty;
+        public string? CoverUrl { get; init; }
+        public List<SongItem> Songs { get; set; } = new();
+        public UserPlaylistItem? SourcePlaylist { get; init; }
+        public AlbumItem? SourceAlbum { get; init; }
+        public string? FallbackGlyph { get; init; }
+    }
+
+    private sealed class CoverSlot3D
+    {
+        public required ModelVisual3D Visual { get; init; }
+        public required GeometryModel3D CoverModel { get; init; }
+        public required GeometryModel3D ReflectionModel { get; init; }
+        public required AxisAngleRotation3D Rotation { get; init; }
+        public required ScaleTransform3D Scale { get; init; }
+        public required TranslateTransform3D Translation { get; init; }
+        public int BoundItemIndex { get; set; } = -1;
+        public string? LoadedCoverUrl { get; set; }
+    }
+
+    private const int VisibleRadius = 4;
+    private static readonly MeshGeometry3D CoverQuadMesh = CreateQuadMesh(-1.05, -1.05, 1.05, 1.05, flipV: false);
+    private static readonly MeshGeometry3D ReflectionQuadMesh = CreateQuadMesh(-1.05, -2.06, 1.05, -1.10, flipV: true);
+    private static readonly Color[] FallbackPalette =
+    [
+        Color.FromRgb(0x3B, 0x67, 0xB2),
+        Color.FromRgb(0x7A, 0x3E, 0x9D),
+        Color.FromRgb(0xC8, 0x4B, 0x6F),
+        Color.FromRgb(0x16, 0x8F, 0x9E),
+        Color.FromRgb(0x2A, 0x8C, 0x68),
+        Color.FromRgb(0xB8, 0x6B, 0x35),
+    ];
+
+    private readonly List<CoverCardItem> _items = new();
+    private readonly List<CoverSlot3D> _slots = new();
+    private readonly Dictionary<string, Brush> _brushCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private MainViewModel? Vm => DataContext as MainViewModel;
+    private int _activeIndex;
+    private double _visualIndex;
+    private bool _isFlipped;
+    private bool _animSubscribed;
+    private long _lastRenderTicks;
+
+    public CoverFlowPageView()
+    {
+        InitializeComponent();
+        BuildSceneSlots();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                RebuildDeck();
+                EnsureRenderLoop(true);
+            }
+            else
+            {
+                EnsureRenderLoop(false);
+            }
+        };
+        Unloaded += (_, _) => EnsureRenderLoop(false);
+    }
+
+    /// 供主窗口键盘左右方向键调用。
+    public void StepSelection(int delta)
+    {
+        if (_items.Count == 0) return;
+        var next = Math.Clamp(_activeIndex + delta, 0, _items.Count - 1);
+        if (next == _activeIndex) return;
+        if (_isFlipped) SetFlipped(false);
+        _activeIndex = next;
+        UpdateMetaOverlay();
+        EnsureRenderLoop(true);
+    }
+
+    private void BuildSceneSlots()
+    {
+        CoversRootVisual.Children.Clear();
+        _slots.Clear();
+        // 由外向内添加，确保居中唱片最后绘制形成自然景深遮挡
+        var order = new List<int>();
+        for (var d = VisibleRadius; d >= 1; d--)
+        {
+            order.Add(-d);
+            order.Add(d);
+        }
+        order.Add(0);
+
+        foreach (var _ in order)
+        {
+            var rot = new AxisAngleRotation3D(new Vector3D(0, 1, 0), 0);
+            var scale = new ScaleTransform3D(1, 1, 1);
+            var trans = new TranslateTransform3D(0, 0, -20);
+            var grp = new Transform3DGroup();
+            grp.Children.Add(scale);
+            grp.Children.Add(new RotateTransform3D(rot));
+            grp.Children.Add(trans);
+
+            var coverModel = new GeometryModel3D(CoverQuadMesh, new DiffuseMaterial(Brushes.Transparent));
+            var reflModel = new GeometryModel3D(ReflectionQuadMesh, new DiffuseMaterial(Brushes.Transparent));
+            var modelGroup = new Model3DGroup();
+            modelGroup.Children.Add(reflModel);
+            modelGroup.Children.Add(coverModel);
+            modelGroup.Transform = grp;
+
+            var vis = new ModelVisual3D { Content = modelGroup };
+            CoversRootVisual.Children.Add(vis);
+            _slots.Add(new CoverSlot3D
+            {
+                Visual = vis,
+                CoverModel = coverModel,
+                ReflectionModel = reflModel,
+                Rotation = rot,
+                Scale = scale,
+                Translation = trans,
+            });
+        }
+    }
+
+    public void RebuildDeck()
+    {
+        _items.Clear();
+        if (Vm is null) return;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void TryAdd(CoverCardItem item)
+        {
+            if (string.IsNullOrWhiteSpace(item.Title)) return;
+            var key = $"{item.Id}:{item.Title}";
+            if (seen.Add(key)) _items.Add(item);
+        }
+
+        if (Vm.LikedSongs.Count > 0)
+        {
+            TryAdd(new CoverCardItem
+            {
+                Id = "liked",
+                Title = "我喜欢的音乐",
+                Subtitle = $"{Vm.LikedSongs.Count} 首红心收藏",
+                CoverUrl = Vm.LikedSongs.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.CoverUrl))?.CoverUrl,
+                Songs = Vm.LikedSongs.ToList(),
+                FallbackGlyph = "♥",
+            });
+        }
+
+        foreach (var pl in Vm.UserPlaylists.Take(8))
+        {
+            TryAdd(new CoverCardItem
+            {
+                Id = $"upl-{pl.PlaylistKey}",
+                Title = pl.Name,
+                Subtitle = pl.SubtitleLine,
+                CoverUrl = pl.CoverUrl ?? pl.Songs.FirstOrDefault()?.CoverUrl,
+                Songs = pl.Songs.ToList(),
+                SourcePlaylist = pl,
+                FallbackGlyph = "♫",
+            });
+        }
+
+        foreach (var pl in Vm.RecommendPlaylists.Take(10))
+        {
+            TryAdd(new CoverCardItem
+            {
+                Id = $"rpl-{pl.PlaylistKey}",
+                Title = pl.Name,
+                Subtitle = pl.CardSubtitle,
+                CoverUrl = pl.CoverUrl,
+                Songs = pl.Songs.ToList(),
+                SourcePlaylist = pl,
+                FallbackGlyph = "♪",
+            });
+        }
+
+        foreach (var al in Vm.RecommendAlbums.Take(10))
+        {
+            TryAdd(new CoverCardItem
+            {
+                Id = $"alb-{al.SourceId}-{al.Id}",
+                Title = al.Name,
+                Subtitle = al.SubtitleLine,
+                CoverUrl = al.CoverUrl,
+                SourceAlbum = al,
+                FallbackGlyph = "◎",
+            });
+        }
+
+        if (_items.Count < 4)
+        {
+            foreach (var grp in Vm.RecommendTracks.Concat(Vm.LocalTracks)
+                         .GroupBy(s => string.IsNullOrWhiteSpace(s.AlbumName) ? s.Title : s.AlbumName))
+            {
+                var tracks = grp.ToList();
+                var first = tracks[0];
+                TryAdd(new CoverCardItem
+                {
+                    Id = $"trk-{first.SongKey}",
+                    Title = grp.Key,
+                    Subtitle = $"{first.ArtistText} · {tracks.Count} 首",
+                    CoverUrl = first.CoverUrl,
+                    Songs = tracks,
+                    FallbackGlyph = "♪",
+                });
+                if (_items.Count >= 16) break;
+            }
+        }
+
+        if (_activeIndex == 0 && _items.Count >= 5)
+        {
+            // 初次进入默认定位至第 3 张高清封面，让左右两侧 3D 倾角唱片同时对称铺开
+            _activeIndex = 2;
+        }
+        if (_activeIndex >= _items.Count) _activeIndex = Math.Max(0, _items.Count - 1);
+        _visualIndex = _activeIndex;
+        SetFlipped(false, instant: true);
+        UpdateSlotTransforms();
+        UpdateMetaOverlay();
+    }
+
+    private void EnsureRenderLoop(bool enable)
+    {
+        if (enable && !_animSubscribed)
+        {
+            _lastRenderTicks = Environment.TickCount64;
+            CompositionTarget.Rendering += OnCompositionRendering;
+            _animSubscribed = true;
+        }
+        else if (!enable && _animSubscribed)
+        {
+            CompositionTarget.Rendering -= OnCompositionRendering;
+            _animSubscribed = false;
+        }
+    }
+
+    private void OnCompositionRendering(object? sender, EventArgs e)
+    {
+        var now = Environment.TickCount64;
+        var dt = Math.Clamp((now - _lastRenderTicks) / 1000.0, 0.004, 0.05);
+        _lastRenderTicks = now;
+
+        var diff = _activeIndex - _visualIndex;
+        if (Math.Abs(diff) < 0.0025)
+        {
+            _visualIndex = _activeIndex;
+            UpdateSlotTransforms();
+            EnsureRenderLoop(false);
+            return;
+        }
+        var alpha = 1.0 - Math.Exp(-dt * 12.5);
+        _visualIndex += diff * alpha;
+        UpdateSlotTransforms();
+    }
+
+    private void UpdateSlotTransforms()
+    {
+        if (_items.Count == 0)
+        {
+            foreach (var slot in _slots)
+            {
+                slot.Translation.OffsetZ = -40;
+                slot.BoundItemIndex = -1;
+            }
+            return;
+        }
+
+        var centerIdx = (int)Math.Round(_visualIndex);
+        // 对应 BuildSceneSlots 的绘制顺序：-4,+4,-3,+3,-2,+2,-1,+1,0
+        var offsets = new List<int>();
+        for (var d = VisibleRadius; d >= 1; d--)
+        {
+            offsets.Add(-d);
+            offsets.Add(d);
+        }
+        offsets.Add(0);
+
+        for (var i = 0; i < _slots.Count && i < offsets.Count; i++)
+        {
+            var slot = _slots[i];
+            var itemIdx = centerIdx + offsets[i];
+            if (itemIdx < 0 || itemIdx >= _items.Count)
+            {
+                slot.Translation.OffsetZ = -40;
+                slot.BoundItemIndex = -1;
+                continue;
+            }
+
+            var rel = itemIdx - _visualIndex;
+            var absRel = Math.Abs(rel);
+            var sign = rel < 0 ? -1.0 : (rel > 0 ? 1.0 : 0.0);
+            var blend = Math.Min(1.0, absRel);
+
+            var x = sign * (blend * 1.62 + Math.Max(0.0, absRel - 1.0) * 0.78);
+            var z = (1.0 - blend) * 1.15 - blend * (0.55 + Math.Max(0.0, absRel - 1.0) * 0.28);
+            var rotY = -sign * blend * 54.0;
+            var sc = 1.0 - blend * 0.14 - Math.Max(0.0, absRel - 1.0) * 0.04;
+            sc = Math.Max(0.66, sc);
+
+            slot.Translation.OffsetX = x;
+            slot.Translation.OffsetY = 0.04;
+            slot.Translation.OffsetZ = z;
+            slot.Rotation.Angle = rotY;
+            slot.Scale.ScaleX = sc;
+            slot.Scale.ScaleY = sc;
+            slot.Scale.ScaleZ = sc;
+
+            if (slot.BoundItemIndex != itemIdx)
+            {
+                slot.BoundItemIndex = itemIdx;
+                BindSlotArtwork(slot, _items[itemIdx], itemIdx);
+            }
+        }
+    }
+
+    private void BindSlotArtwork(CoverSlot3D slot, CoverCardItem item, int itemIdx)
+    {
+        var fallbackBrush = BuildFallbackCoverBrush(itemIdx, item.FallbackGlyph ?? "♪");
+        ApplySlotMaterial(slot, fallbackBrush);
+        slot.LoadedCoverUrl = item.CoverUrl;
+
+        if (string.IsNullOrWhiteSpace(item.CoverUrl)) return;
+        if (_brushCache.TryGetValue(item.CoverUrl, out var cached))
+        {
+            ApplySlotMaterial(slot, cached);
+            return;
+        }
+
+        var url = item.CoverUrl;
+        _ = LoadCoverBrushAsync(slot, itemIdx, url);
+    }
+
+    private async Task LoadCoverBrushAsync(CoverSlot3D slot, int expectedIdx, string url)
+    {
+        var bmp = await ArtworkImageHelper.LoadBitmapAsync(url, 420);
+        if (bmp is null) return;
+        await Dispatcher.InvokeAsync(() =>
+        {
+            var coverBrush = BuildRoundedCoverBrush(bmp);
+            _brushCache[url] = coverBrush;
+            if (slot.BoundItemIndex == expectedIdx && string.Equals(slot.LoadedCoverUrl, url, StringComparison.Ordinal))
+            {
+                ApplySlotMaterial(slot, coverBrush);
+            }
+        });
+    }
+
+    private static void ApplySlotMaterial(CoverSlot3D slot, Brush coverBrush)
+    {
+        slot.CoverModel.Material = new DiffuseMaterial(coverBrush);
+        slot.ReflectionModel.Material = new DiffuseMaterial(BuildReflectionFadeBrush(coverBrush));
+    }
+
+    private static Brush BuildReflectionFadeBrush(Brush source)
+    {
+        // 因 ReflectionQuadMesh 垂直翻转了 UV（v=0 在底部、v=1 在顶部紧邻封面下沿），渐变从顶部 0.36 平滑淡出至底部 0
+        var dg = new DrawingGroup();
+        var fadeMask = new LinearGradientBrush(
+            new GradientStopCollection
+            {
+                new(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 0.00),
+                new(Color.FromArgb(0x16, 0x00, 0x00, 0x00), 0.45),
+                new(Color.FromArgb(0x5C, 0x00, 0x00, 0x00), 1.00),
+            },
+            new Point(0.5, 0),
+            new Point(0.5, 1));
+        fadeMask.Freeze();
+        dg.OpacityMask = fadeMask;
+        dg.Children.Add(new GeometryDrawing(source, null, new RectangleGeometry(new Rect(0, 0, 400, 400))));
+        dg.Freeze();
+        var db = new DrawingBrush(dg) { Stretch = Stretch.Fill };
+        db.Freeze();
+        return db;
+    }
+
+    private static Brush BuildRoundedCoverBrush(BitmapSource bmp)
+    {
+        var dg = new DrawingGroup();
+        var rect = new Rect(0, 0, 400, 400);
+        dg.ClipGeometry = new RectangleGeometry(rect, 32, 32);
+        dg.Children.Add(new ImageDrawing(bmp, rect));
+        var rimPen = new Pen(new SolidColorBrush(Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF)), 3);
+        rimPen.Freeze();
+        dg.Children.Add(new GeometryDrawing(null, rimPen, new RectangleGeometry(new Rect(1.5, 1.5, 397, 397), 31, 31)));
+        dg.Freeze();
+        var db = new DrawingBrush(dg) { Stretch = Stretch.UniformToFill };
+        db.Freeze();
+        return db;
+    }
+
+    private static Brush BuildFallbackCoverBrush(int idx, string glyph)
+    {
+        var c1 = FallbackPalette[Math.Abs(idx) % FallbackPalette.Length];
+        var c2 = FallbackPalette[(Math.Abs(idx) + 2) % FallbackPalette.Length];
+        var grad = new LinearGradientBrush(c1, c2, 45);
+        grad.Freeze();
+        var dg = new DrawingGroup();
+        var rect = new Rect(0, 0, 400, 400);
+        dg.ClipGeometry = new RectangleGeometry(rect, 32, 32);
+        dg.Children.Add(new GeometryDrawing(grad, null, new RectangleGeometry(rect)));
+        var ringPen = new Pen(new SolidColorBrush(Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF)), 6);
+        ringPen.Freeze();
+        dg.Children.Add(new GeometryDrawing(null, ringPen, new EllipseGeometry(new Point(200, 200), 104, 104)));
+        var discBrush = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+        discBrush.Freeze();
+        dg.Children.Add(new GeometryDrawing(discBrush, null, new EllipseGeometry(new Point(200, 200), 48, 48)));
+        dg.Freeze();
+        var db = new DrawingBrush(dg) { Stretch = Stretch.Fill };
+        db.Freeze();
+        return db;
+    }
+
+    private void UpdateMetaOverlay()
+    {
+        if (_items.Count == 0 || _activeIndex < 0 || _activeIndex >= _items.Count)
+        {
+            ActiveTitleText.Text = "暂无可浏览的唱片与歌单";
+            ActiveMetaText.Text = "登录平台或导入本地无损音频后即可使用 3D 封面流";
+            return;
+        }
+        var cur = _items[_activeIndex];
+        ActiveTitleText.Text = cur.Title;
+        ActiveMetaText.Text = $"{cur.Subtitle} · {_activeIndex + 1} / {_items.Count}";
+        BtnToggleFlip.Content = _isFlipped ? "返回封面" : "↻ 翻转曲目";
+    }
+
+    private void SetFlipped(bool flipped, bool instant = false)
+    {
+        _isFlipped = flipped;
+        BtnToggleFlip.Content = _isFlipped ? "返回封面" : "↻ 翻转曲目";
+        if (instant)
+        {
+            FlipTracklistCard.Visibility = flipped ? Visibility.Visible : Visibility.Collapsed;
+            FlipTracklistCard.Opacity = flipped ? 1 : 0;
+            FlipCardScale.ScaleX = flipped ? 1 : 0.86;
+            FlipCardScale.ScaleY = flipped ? 1 : 0.94;
+            return;
+        }
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        if (flipped)
+        {
+            FlipTracklistCard.Visibility = Visibility.Visible;
+            FlipTracklistCard.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+            FlipCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.72, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+            FlipCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+            _ = PopulateFlippedTracksAsync();
+        }
+        else
+        {
+            var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
+            fade.Completed += (_, _) =>
+            {
+                if (!_isFlipped) FlipTracklistCard.Visibility = Visibility.Collapsed;
+            };
+            FlipTracklistCard.BeginAnimation(OpacityProperty, fade);
+            FlipCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.76, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+        }
+    }
+
+    private async Task PopulateFlippedTracksAsync()
+    {
+        if (Vm is null || _activeIndex < 0 || _activeIndex >= _items.Count) return;
+        var item = _items[_activeIndex];
+        FlipHeaderTitle.Text = item.Title;
+        FlipTracksList.ItemsSource = null;
+
+        if (item.Songs.Count == 0)
+        {
+            FlipEmptyHint.Text = "正在加载曲目列表…";
+            FlipEmptyHint.Visibility = Visibility.Visible;
+            if (item.SourcePlaylist is not null)
+            {
+                var loaded = await Vm.ResolvePlaylistTracksAsync(item.SourcePlaylist);
+                item.Songs = loaded;
+            }
+            else if (item.SourceAlbum is not null)
+            {
+                var loaded = await Vm.ResolveAlbumTracksAsync(item.SourceAlbum);
+                item.Songs = loaded;
+            }
+        }
+
+        if (!_isFlipped || _activeIndex < 0 || _activeIndex >= _items.Count || _items[_activeIndex] != item) return;
+        FlipTracksList.ItemsSource = item.Songs;
+        FlipEmptyHint.Text = "该唱片暂无可展示曲目";
+        FlipEmptyHint.Visibility = item.Songs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnStagePreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_isFlipped) return;
+        if (_items.Count <= 1) return;
+        StepSelection(e.Delta > 0 ? -1 : 1);
+        e.Handled = true;
+    }
+
+    private void OnViewportMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_items.Count == 0) return;
+        var pt = e.GetPosition(CoverViewport);
+        var hit = VisualTreeHelper.HitTest(CoverViewport, pt) as RayMeshGeometry3DHitTestResult;
+        if (hit is not null)
+        {
+            var slot = _slots.FirstOrDefault(s => ReferenceEquals(s.CoverModel, hit.ModelHit));
+            if (slot is not null && slot.BoundItemIndex >= 0 && slot.BoundItemIndex < _items.Count)
+            {
+                if (slot.BoundItemIndex == _activeIndex)
+                {
+                    SetFlipped(!_isFlipped);
+                }
+                else
+                {
+                    if (_isFlipped) SetFlipped(false);
+                    _activeIndex = slot.BoundItemIndex;
+                    UpdateMetaOverlay();
+                    EnsureRenderLoop(true);
+                }
+                return;
+            }
+        }
+        // 未命中具体 3D 模型时按点击左右象限切换
+        if (pt.X < CoverViewport.ActualWidth * 0.34) StepSelection(-1);
+        else if (pt.X > CoverViewport.ActualWidth * 0.66) StepSelection(1);
+    }
+
+    private void OnPrevClick(object sender, RoutedEventArgs e) => StepSelection(-1);
+    private void OnNextClick(object sender, RoutedEventArgs e) => StepSelection(1);
+    private void OnToggleFlipClick(object sender, RoutedEventArgs e) => SetFlipped(!_isFlipped);
+
+    private async void OnPlayActiveClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is null || _activeIndex < 0 || _activeIndex >= _items.Count) return;
+        var item = _items[_activeIndex];
+        if (item.Songs.Count > 0)
+        {
+            await Vm.PlaySongsAsync(item.Songs.ToList(), 0);
+            return;
+        }
+        if (item.SourcePlaylist is not null)
+        {
+            await Vm.PlayPlaylistDirectAsync(item.SourcePlaylist);
+            return;
+        }
+        if (item.SourceAlbum is not null)
+        {
+            var tracks = await Vm.ResolveAlbumTracksAsync(item.SourceAlbum);
+            item.Songs = tracks;
+            if (tracks.Count > 0) await Vm.PlaySongsAsync(tracks, 0);
+        }
+    }
+
+    private async void OnFlipTrackClick(object sender, MouseButtonEventArgs e)
+    {
+        if (Vm is null || sender is not FrameworkElement { DataContext: SongItem song }) return;
+        if (_activeIndex < 0 || _activeIndex >= _items.Count) return;
+        var list = _items[_activeIndex].Songs.ToList();
+        var idx = list.FindIndex(s => s.SongKey == song.SongKey);
+        await Vm.PlaySongsAsync(list, Math.Max(0, idx));
+    }
+
+    private static MeshGeometry3D CreateQuadMesh(double left, double bottom, double right, double top, bool flipV)
+    {
+        var mesh = new MeshGeometry3D
+        {
+            Positions = new Point3DCollection
+            {
+                new(left, bottom, 0),
+                new(right, bottom, 0),
+                new(right, top, 0),
+                new(left, top, 0),
+            },
+            TextureCoordinates = flipV
+                ? new PointCollection { new(0, 0), new(1, 0), new(1, 1), new(0, 1) }
+                : new PointCollection { new(0, 1), new(1, 1), new(1, 0), new(0, 0) },
+            TriangleIndices = new Int32Collection { 0, 1, 2, 0, 2, 3 },
+        };
+        mesh.Freeze();
+        return mesh;
+    }
+}

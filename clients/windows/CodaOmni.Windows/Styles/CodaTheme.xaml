@@ -236,7 +236,7 @@
                                         <Setter TargetName="RowBd" Property="Background" Value="{DynamicResource HoverBgBrush}" />
                                     </Trigger>
                                     <Trigger Property="IsSelected" Value="True">
-                                        <Setter TargetName="RowBd" Property="Background" Value="#1CFFFFFF" />
+                                        <Setter TargetName="RowBd" Property="Background" Value="{DynamicResource HoverBgBrush}" />
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>

@@ -81,6 +81,7 @@
                                                         ImportAudioRequested="OnImportAudioRequested"
                                                         RefreshBridgeRequested="OnRefreshBridgeRequested" />
                                     <pages:SearchPageView Visibility="{Binding SearchVisibility}" />
+                                    <pages:CoverFlowPageView x:Name="CoverFlowPage" Visibility="{Binding CoverFlowVisibility}" />
                                     <pages:ArtistDetailPageView Visibility="{Binding ArtistDetailVisibility}" />
                                     <pages:AlbumDetailPageView Visibility="{Binding AlbumDetailVisibility}" />
                                     <pages:CollectionPageView Visibility="{Binding CollectionVisibility}" />

@@ -27,7 +27,7 @@
 
   <br>
 
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/workbench-hero-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/workbench-hero-light.png"><img src="docs/images/screenshots/web/workbench-hero-light.png" width="90%" alt="Coda-Omni Web 工作台"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/windows/home-light.png"><img src="docs/images/screenshots/windows/home-light.png" width="90%" alt="Coda-Omni Windows 纯原生桌面端实机主页"></picture>
   <br><br>
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/ios/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/ios/home-light.png"><img src="docs/images/screenshots/ios/home-light.png" width="23%" alt="Coda-Omni iPhone 推荐主页"></picture>
   &nbsp;
@@ -36,7 +36,7 @@
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/ios/coverflow-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/ios/coverflow-light.png"><img src="docs/images/screenshots/ios/coverflow-light.png" width="23%" alt="Coda-Omni iPhone 3D Cover Flow"></picture>
   &nbsp;
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/ios/plugins-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/ios/plugins-light.png"><img src="docs/images/screenshots/ios/plugins-light.png" width="23%" alt="Coda-Omni iPhone 平台与扩展中心"></picture>
-  <p><sub>Web / 桌面端与原生 iPhone / iPad / iPod touch / Apple Watch / Windows 实机截图 · 随 GitHub 深浅模式自动切换银白/深空灰硬件外壳 · 采用干净室示范曲库渲染，零第三方版权素材</sub></p>
+  <p><sub>Windows 纯原生桌面旗舰端实机截图（账号个人信息已脱敏）与原生移动端生态预览 · 随 GitHub 深浅模式自动切换</sub></p>
 </div>
 
 ---
@@ -48,30 +48,34 @@
 
 ---
 
-<h2 id="界面预览">统一深浅双套液态玻璃、Apple Music 逐字变色歌词与 3D 封面流</h2>
+<h2 id="界面预览">Windows 原生旗舰桌面端（.NET 10 WPF + GPU 液态折光着色器）</h2>
 
-全端共用同一套深色烟熏黑曜石与浅色 iPadOS 26 双区晶透折射液态玻璃参数，搭配 iOS G²+G³ 连续曲率圆角、`AdaptiveContrast` 动态背景对比度自适应引擎、单行水平渐隐货架、动态随机平台热搜词、弹性 6 档音质切换与 3D Cover Flow 封面舞台。
+零 WebView2 / Electron 封装的纯原生 WPF 旗舰客户端，内嵌单文件 Rust 桥接引擎（`coda-bridge.exe`），搭载自定义 HLSL 实时光学折射着色器、全应用深浅单一参数 `LiquidGlassSurface` 与 `AdaptiveContrast` 动态背景对比度自适应组件、120fps 离屏缓存大屏动效、纯原生硬件加速 3D `Cover Flow 封面流`、对标网易云 / QQ 音乐的原生液态玻璃托盘右键菜单与无底框液态水波进度桌面歌词。
 
 <div align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/nowplaying-lyrics-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/nowplaying-lyrics-light.png"><img src="docs/images/screenshots/web/nowplaying-lyrics-light.png" width="48%" alt="全屏正在播放与逐字进度变色歌词"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows/home-light.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/windows/home-dark.png"><img src="docs/images/screenshots/windows/home-dark.png" width="48%" alt="Coda-Omni Windows 原生深浅双色主页"></picture>
   &nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/coverflow-stage-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/coverflow-stage-light.png"><img src="docs/images/screenshots/web/coverflow-stage-light.png" width="48%" alt="3D Cover Flow 封面流"></picture>
+  <img src="docs/images/screenshots/windows/lyrics-dark.png" width="48%" alt="Coda-Omni Windows 沉浸式正在播放与同步歌词舞台">
   <br><br>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/report-overview-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/report-overview-light.png"><img src="docs/images/screenshots/web/report-overview-light.png" width="48%" alt="听歌报告与 24 小时分布"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows/coverflow-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/windows/coverflow-light.png"><img src="docs/images/screenshots/windows/coverflow-light.png" width="48%" alt="Coda-Omni Windows 原生 3D Cover Flow 封面流"></picture>
   &nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/plugins-sandbox-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/plugins-sandbox-light.png"><img src="docs/images/screenshots/web/plugins-sandbox-light.png" width="48%" alt="音乐平台账号与扩展沙盒中心"></picture>
-  <p><sub>上：全屏四色流光与逐字进度变色歌词 · 3D 镜像倒影 Cover Flow ｜ 下：24 小时听歌节奏分布与分享卡片 · 内置多平台账号与扩展实验室</sub></p>
+  <img src="docs/images/screenshots/windows/search-dark.png" width="48%" alt="Coda-Omni Windows 聚合搜索与动态随机热词探索">
+  <p><sub>上：Windows 原生主页（深色烟熏黑曜石 / 浅色 iPadOS 26 晶透折光胶囊与单行渐隐货架） · 沉浸式封面流光与逐字进度同步歌词大屏 ｜ 下：纯原生 WPF 3D Cover Flow 镜像倒影封面流 · 按平台实时随机音乐热词与全量单曲/歌手/专辑浏览页</sub></p>
 </div>
 
-## Windows 原生旗舰桌面端（.NET 10 WPF + GPU 液态折光着色器）
+## Web / PWA 原生客户端（浏览器实机效果）
 
-零 WebView2 / Electron 封装的纯原生 WPF 客户端，内嵌单文件 Rust 桥接引擎（`coda-bridge.exe`），搭载自定义 HLSL 实时光学折射着色器、全应用统一 `LiquidGlassSurface` 与 `AdaptiveContrast` 动态对比度组件、120fps 离屏缓存大屏动效、对标网易云 / QQ 音乐的原生液态玻璃托盘右键菜单与无底框液态水波进度桌面歌词。
+全端统一设计语言在现代浏览器中的原生实现（React 19 + WebGL2 液态玻璃 + 双轨 Crossfade 音频引擎），支持离线 PWA 安装、3D Cover Flow 封面舞台、30 天听歌报告导出分享卡片与全平台扫码账号同步。
 
 <div align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/windows/home-light.png"><img src="docs/images/screenshots/windows/home-light.png" width="48%" alt="Coda-Omni Windows 原生主页（深浅自适应）"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/workbench-hero-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/workbench-hero-light.png"><img src="docs/images/screenshots/web/workbench-hero-light.png" width="48%" alt="Coda-Omni Web 工作台主页"></picture>
   &nbsp;
-  <img src="docs/images/screenshots/windows/lyrics-dark.png" width="48%" alt="Coda-Omni Windows 逐字进度变色歌词与景深舞台">
-  <p><sub>左：Windows 原生主页（随深浅主题切换烟熏黑曜石 / iPadOS 26 晶透折光胶囊与单行渐隐货架） ｜ 右：Apple Music 风格逐字进度变色歌词、对称景深模糊与弹性 6 档音质切换</sub></p>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/nowplaying-lyrics-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/nowplaying-lyrics-light.png"><img src="docs/images/screenshots/web/nowplaying-lyrics-light.png" width="48%" alt="Coda-Omni Web 全屏正在播放与同步歌词"></picture>
+  <br><br>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/coverflow-stage-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/coverflow-stage-light.png"><img src="docs/images/screenshots/web/coverflow-stage-light.png" width="48%" alt="Coda-Omni Web 3D Cover Flow 封面流"></picture>
+  &nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/web/report-overview-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/web/report-overview-light.png"><img src="docs/images/screenshots/web/report-overview-light.png" width="48%" alt="Coda-Omni Web 听歌报告与 24 小时分布"></picture>
+  <p><sub>上：Web 原生主页工作台 · 全屏流光与同步歌词 ｜ 下：Web 3D 镜像倒影 Cover Flow · 24 小时听歌节奏分布与分享卡片</sub></p>
 </div>
 
 ## iPad 原生客户端（大屏双栏与 3D 封面流）

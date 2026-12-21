@@ -31,6 +31,10 @@ public partial class SearchPageView : UserControl
             {
                 await Vm.RefreshHotSearchKeywordsAsync(Vm.SearchPlatformId);
                 UpdateHotSearchEdgeFade();
+                if (string.IsNullOrWhiteSpace(Vm.SearchKeyword))
+                {
+                    await Vm.LoadRandomSearchDiscoveryAsync();
+                }
             }
         };
         Loaded += (_, _) =>
@@ -146,6 +150,7 @@ public partial class SearchPageView : UserControl
         else
         {
             await hotTask;
+            await Vm.LoadRandomSearchDiscoveryAsync(forceRefresh: true);
         }
     }
 
@@ -222,15 +227,14 @@ public partial class SearchPageView : UserControl
         return brush;
     }
 
+    private async void OnShuffleDiscoveryClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null) await Vm.LoadRandomSearchDiscoveryAsync(forceRefresh: true);
+    }
+
     private void OnSearchSongsHeaderClick(object sender, MouseButtonEventArgs e) => Vm?.OpenHomeCollection("search-songs");
 
-    private async void OnSearchArtistsHeaderClick(object sender, MouseButtonEventArgs e)
-    {
-        if (Vm?.SearchArtists.FirstOrDefault() is { } first)
-        {
-            await Vm.OpenArtistDetailAsync(first.SourceId, first.Id, first.Name);
-        }
-    }
+    private void OnSearchArtistsHeaderClick(object sender, MouseButtonEventArgs e) => Vm?.OpenHomeCollection("search-artists");
 
     private void OnSearchAlbumsHeaderClick(object sender, MouseButtonEventArgs e) => Vm?.OpenHomeCollection("search-albums");
 

@@ -16,8 +16,9 @@ public partial class PlatformAuthDialog : Window
     private readonly BridgeAuthClient _client;
     private readonly PlatformAccountItem _platform;
     private readonly DispatcherTimer _pollTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+    private readonly List<Button> _channelButtons = new();
     private string _activeQrKey = string.Empty;
-    private bool _isInitializing = true;
+    private string? _selectedChannelId;
     private bool _isPolling;
 
     public string? LoggedInNickname { get; private set; }
@@ -37,8 +38,8 @@ public partial class PlatformAuthDialog : Window
 
         if (platform.QrChannels.Count > 1)
         {
-            ChannelCombo.ItemsSource = platform.QrChannels;
-            ChannelCombo.SelectedIndex = 0;
+            _selectedChannelId = platform.QrChannels[0].Id;
+            BuildChannelButtons(platform.QrChannels);
             ChannelPanel.Visibility = Visibility.Visible;
         }
 
@@ -53,7 +54,6 @@ public partial class PlatformAuthDialog : Window
             }
         };
 
-        _isInitializing = false;
         var initialTab = platform.SupportsQr ? "qr" : (platform.SupportsSms ? "sms" : "cookie");
         SwitchTab(initialTab);
     }
@@ -101,9 +101,45 @@ public partial class PlatformAuthDialog : Window
         }
     }
 
-    private void OnChannelChanged(object sender, SelectionChangedEventArgs e)
+    private void BuildChannelButtons(List<QrChannelItem> channels)
     {
-        if (!_isInitializing && PanelQr.Visibility == Visibility.Visible)
+        ChannelPillsPanel.Children.Clear();
+        _channelButtons.Clear();
+        foreach (var ch in channels)
+        {
+            var btn = new Button
+            {
+                Content = ch.Label,
+                Tag = ch.Id,
+                Padding = new Thickness(12, 5, 12, 5),
+                FontSize = 12,
+                Margin = new Thickness(0, 0, 8, 0),
+            };
+            btn.Click += OnChannelPillClick;
+            _channelButtons.Add(btn);
+            ChannelPillsPanel.Children.Add(btn);
+        }
+        UpdateChannelButtonStyles();
+    }
+
+    private void UpdateChannelButtonStyles()
+    {
+        var primary = (Style)FindResource("PrimaryPillButtonStyle");
+        var glass = (Style)FindResource("GlassPillButtonStyle");
+        foreach (var btn in _channelButtons)
+        {
+            var active = string.Equals(btn.Tag as string, _selectedChannelId, StringComparison.OrdinalIgnoreCase);
+            btn.Style = active ? primary : glass;
+        }
+    }
+
+    private void OnChannelPillClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id }) return;
+        if (string.Equals(id, _selectedChannelId, StringComparison.OrdinalIgnoreCase)) return;
+        _selectedChannelId = id;
+        UpdateChannelButtonStyles();
+        if (PanelQr.Visibility == Visibility.Visible)
         {
             _ = RefreshQrAsync();
         }
@@ -123,8 +159,7 @@ public partial class PlatformAuthDialog : Window
                 await _client.CancelQrAsync(_platform.SourceId, _activeQrKey);
                 _activeQrKey = string.Empty;
             }
-            var channel = ChannelCombo.SelectedValue as string;
-            var res = await _client.CreateQrAsync(_platform.SourceId, channel);
+            var res = await _client.CreateQrAsync(_platform.SourceId, _selectedChannelId);
             _activeQrKey = res.Key;
             QrStatusText.Text = string.IsNullOrWhiteSpace(res.Prompt)
                 ? "请打开手机客户端扫描二维码并确认登录"

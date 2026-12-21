@@ -103,7 +103,47 @@
             </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <!-- 2. 专辑全量网格（热门唱片与发现） -->
+        <!-- 1.5 歌手全量圆形肖像网格（搜索歌手 > 完整浏览页） -->
+        <ItemsControl ItemsSource="{Binding CollectionArtists}"
+                      Visibility="{Binding CollectionArtistsVisibility}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <WrapPanel Orientation="Horizontal" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <ContentControl Style="{StaticResource LiquidAlbumCardStyle}" Width="140" Margin="0,0,16,22"
+                                    Cursor="Hand" MouseLeftButtonUp="OnArtistCardClick">
+                        <StackPanel HorizontalAlignment="Center">
+                            <Grid Width="118" Height="118" HorizontalAlignment="Center">
+                                <Grid services:RoundedClipHelper.CornerRadius="59">
+                                    <Border CornerRadius="59" Background="{DynamicResource InputBgBrush}"
+                                            Visibility="{Binding FallbackVisibility}">
+                                        <TextBlock Text="{Binding InitialGlyph}" FontSize="30" FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <Image services:ArtworkImageHelper.CoverUrl="{Binding AvatarUrl}"
+                                           services:ArtworkImageHelper.DecodeWidth="240"
+                                           Visibility="{Binding AvatarVisibility}"
+                                           Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                </Grid>
+                            </Grid>
+                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       HorizontalAlignment="Center" TextAlignment="Center"
+                                       Margin="0,9,0,0" MaxWidth="130" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding PlatformTag}" FontSize="11"
+                                       Foreground="{DynamicResource TextTertiaryBrush}"
+                                       HorizontalAlignment="Center" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </ContentControl>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- 2. 专辑全量网格（热门唱片与发现 / 搜索专辑） -->
         <ItemsControl ItemsSource="{Binding CollectionAlbums}"
                       Visibility="{Binding CollectionAlbumsVisibility}">
             <ItemsControl.ItemsPanel>

@@ -112,14 +112,22 @@
             </ItemsControl>
         </WrapPanel>
 
+        <!-- 3.5 随机发现提示条（未输入关键词时自动按当前平台实时随机探索，支持一键换一批） -->
+        <DockPanel Visibility="{Binding HasSearchDiscoveryBannerVisibility}" Margin="2,0,2,14">
+            <Button DockPanel.Dock="Right" Content="↻ 换一批" Click="OnShuffleDiscoveryClick"
+                    Style="{StaticResource TextLinkButtonStyle}"
+                    FontSize="12" Padding="8,3" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding SearchDiscoveryLabel}" FontSize="12.5" FontWeight="Medium"
+                       Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+        </DockPanel>
+
         <!-- 4. 「单曲 >」3 列高密度紧凑曲目矩阵（默认 4×3 首让单曲/歌手/专辑一屏同框，可一键展开全部） -->
         <StackPanel Visibility="{Binding HasSearchSongsVisibility}" Margin="0,0,0,22">
             <DockPanel Margin="0,0,0,10">
                 <Button DockPanel.Dock="Right" Content="{Binding SearchSongsToggleLabel}"
-                        Click="OnToggleExpandSongsClick" Focusable="False" FocusVisualStyle="{x:Null}"
-                        Background="Transparent" BorderThickness="0" Cursor="Hand"
-                        FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}" Padding="4,0"
-                        VerticalAlignment="Center" />
+                        Click="OnToggleExpandSongsClick"
+                        Style="{StaticResource TextLinkButtonStyle}"
+                        FontSize="12" Padding="8,2" VerticalAlignment="Center" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center"
                             Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OnSearchSongsHeaderClick">
                     <TextBlock Text="单曲" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
@@ -188,7 +196,7 @@
                       StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                       Width="11" Height="11" Stretch="Uniform" Margin="5,1,0,0" VerticalAlignment="Center" />
             </StackPanel>
-            <ItemsControl ItemsSource="{Binding SearchArtists}" Margin="0,0,-14,0">
+            <ItemsControl ItemsSource="{Binding SearchDisplayedArtists}" Margin="0,0,-14,0">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <UniformGrid Columns="7" />
@@ -233,7 +241,7 @@
                       StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                       Width="11" Height="11" Stretch="Uniform" Margin="5,1,0,0" VerticalAlignment="Center" />
             </StackPanel>
-            <ItemsControl ItemsSource="{Binding SearchAlbums}" Margin="0,0,-18,0">
+            <ItemsControl ItemsSource="{Binding SearchDisplayedAlbums}" Margin="0,0,-18,0">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <UniformGrid Columns="5" />
