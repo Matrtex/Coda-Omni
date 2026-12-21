@@ -256,7 +256,7 @@ public final class NativeAudioPlayer: ObservableObject {
         player.replaceCurrentItem(with: AVPlayerItem(url: streamUrl))
         if resumeMs > 500 {
             let target = CMTime(seconds: Double(resumeMs) / 1000.0, preferredTimescale: 600)
-            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+            _ = await player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
             positionMs = resumeMs
         }
         if wasPlaying {
