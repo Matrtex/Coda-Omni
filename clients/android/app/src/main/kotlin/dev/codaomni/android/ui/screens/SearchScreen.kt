@@ -266,7 +266,7 @@ fun SearchScreen(
                 )
                 Text(
                     text = "↻ 换一批",
-                    color = spec.accentColor,
+                    color = spec.foregroundInk,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.clickable { discoveryNonce += 1 }.padding(horizontal = 6.dp, vertical = 2.dp),

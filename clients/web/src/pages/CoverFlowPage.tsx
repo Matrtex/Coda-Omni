@@ -98,31 +98,30 @@ export const CoverFlowPage: React.FC = () => {
   }, [decks.length]);
 
   return (
-    <div className="page-container">
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Cover Flow 封面流</h1>
-          <p className="page-subtitle">使用滚轮或左右方向键翻阅唱片，点击居中封面翻转查看曲目</p>
-        </div>
-      </div>
-
+    <div style={{ width: '100%', minHeight: 'calc(100vh - 110px)', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
       {decks.length === 0 ? (
-        <GlassCard className="p-12 text-center rounded-[26px]">
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-            <Disc3 size={42} style={{ opacity: 0.45, marginBottom: 14 }} />
-            <h3 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700 }}>封面流还没有唱片</h3>
-            <p style={{ margin: '0 0 20px', color: 'var(--text-secondary)', fontSize: 13.5, maxWidth: 420 }}>
-              收藏喜欢的歌曲、创建歌单或导入本地离线音频后，你的音乐库会自动汇聚成带倒影的 3D 封面流。
-            </p>
-            <GlassButton material="tinted" className="bg-[#3f82f8] text-white" onClick={() => setActiveTab('library')}>
-              前往音乐库
-            </GlassButton>
-          </div>
-        </GlassCard>
+        <div className="page-container">
+          <GlassCard className="p-12 text-center rounded-[26px]">
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+              <Disc3 size={42} style={{ opacity: 0.45, marginBottom: 14 }} />
+              <h3 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700 }}>封面流还没有唱片</h3>
+              <p style={{ margin: '0 0 20px', color: 'var(--text-secondary)', fontSize: 13.5, maxWidth: 420 }}>
+                收藏喜欢的歌曲、创建歌单或导入本地离线音频后，你的音乐库会自动汇聚成带倒影的 3D 封面流。
+              </p>
+              <GlassButton material="tinted" className="bg-[#3f82f8] text-white" onClick={() => setActiveTab('library')}>
+                前往音乐库
+              </GlassButton>
+            </div>
+          </GlassCard>
+        </div>
       ) : (
-        <GlassCard live className="px-4 py-6 rounded-[28px]">
+        <div style={{ width: '100%', padding: '12px 0 36px' }}>
           <div
             className="coverflow-stage"
+            style={{
+              WebkitMaskImage: 'linear-gradient(90deg, transparent 0%, #000 8%, #000 92%, transparent 100%)',
+              maskImage: 'linear-gradient(90deg, transparent 0%, #000 8%, #000 92%, transparent 100%)',
+            }}
             onWheel={(e) => {
               if (Math.abs(e.deltaY) + Math.abs(e.deltaX) < 18) return;
               const dir = e.deltaY + e.deltaX > 0 ? 1 : -1;
@@ -262,7 +261,7 @@ export const CoverFlowPage: React.FC = () => {
               </div>
             </div>
           )}
-        </GlassCard>
+        </div>
       )}
     </div>
   );

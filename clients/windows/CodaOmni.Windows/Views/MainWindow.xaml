@@ -81,7 +81,6 @@
                                                         ImportAudioRequested="OnImportAudioRequested"
                                                         RefreshBridgeRequested="OnRefreshBridgeRequested" />
                                     <pages:SearchPageView Visibility="{Binding SearchVisibility}" />
-                                    <pages:CoverFlowPageView x:Name="CoverFlowPage" Visibility="{Binding CoverFlowVisibility}" />
                                     <pages:ArtistDetailPageView Visibility="{Binding ArtistDetailVisibility}" />
                                     <pages:AlbumDetailPageView Visibility="{Binding AlbumDetailVisibility}" />
                                     <pages:CollectionPageView Visibility="{Binding CollectionVisibility}" />
@@ -98,6 +97,9 @@
                                                             ToggleDesktopLyricsRequested="OnToggleDesktopLyricsRequested" />
                                 </StackPanel>
                             </ScrollViewer>
+
+                            <!-- 3D Cover Flow 封面流直接占满右侧整个核心区域（通顶通边、零浮动框、自然渐变羽化） -->
+                            <pages:CoverFlowPageView x:Name="CoverFlowPage" Visibility="{Binding CoverFlowVisibility}" />
                         </Grid>
 
                         <!-- 顶部无痕渐隐雾幕：页面向下滚动时平滑柔化进入顶栏区域的卡片与文字，杜绝与右上角控制簇重叠 -->

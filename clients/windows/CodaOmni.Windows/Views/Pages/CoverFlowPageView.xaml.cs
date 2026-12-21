@@ -39,18 +39,10 @@ public partial class CoverFlowPageView : UserControl
         public string? LoadedCoverUrl { get; set; }
     }
 
-    private const int VisibleRadius = 4;
-    private static readonly MeshGeometry3D CoverQuadMesh = CreateQuadMesh(-1.05, -1.05, 1.05, 1.05, flipV: false);
-    private static readonly MeshGeometry3D ReflectionQuadMesh = CreateQuadMesh(-1.05, -2.06, 1.05, -1.10, flipV: true);
-    private static readonly Color[] FallbackPalette =
-    [
-        Color.FromRgb(0x3B, 0x67, 0xB2),
-        Color.FromRgb(0x7A, 0x3E, 0x9D),
-        Color.FromRgb(0xC8, 0x4B, 0x6F),
-        Color.FromRgb(0x16, 0x8F, 0x9E),
-        Color.FromRgb(0x2A, 0x8C, 0x68),
-        Color.FromRgb(0xB8, 0x6B, 0x35),
-    ];
+    private const int VisibleRadius = 5;
+    // 为 3D 面片四周预留透明抗锯齿缓冲带（18/512），让可见专辑边缘完全位于双线性滤波纹理内部，彻底消除斜边锯齿与白/黑边
+    private static readonly MeshGeometry3D CoverQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(-1.14, -1.14, 1.14, 1.14, flipV: false);
+    private static readonly MeshGeometry3D ReflectionQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(-1.14, -2.06, 1.14, -0.94, flipV: true);
 
     private readonly List<CoverCardItem> _items = new();
     private readonly List<CoverSlot3D> _slots = new();
@@ -225,9 +217,13 @@ public partial class CoverFlowPageView : UserControl
             }
         }
 
-        if (_activeIndex == 0 && _items.Count >= 5)
+        if (_activeIndex == 0 && _items.Count >= 6)
         {
-            // 初次进入默认定位至第 3 张高清封面，让左右两侧 3D 倾角唱片同时对称铺开
+            // 初次进入默认定位至中段高清封面，让左右两侧对称铺满核心区并自然渐隐
+            _activeIndex = 3;
+        }
+        else if (_activeIndex == 0 && _items.Count >= 4)
+        {
             _activeIndex = 2;
         }
         if (_activeIndex >= _items.Count) _activeIndex = Math.Max(0, _items.Count - 1);
@@ -309,14 +305,14 @@ public partial class CoverFlowPageView : UserControl
             var sign = rel < 0 ? -1.0 : (rel > 0 ? 1.0 : 0.0);
             var blend = Math.Min(1.0, absRel);
 
-            var x = sign * (blend * 1.62 + Math.Max(0.0, absRel - 1.0) * 0.78);
-            var z = (1.0 - blend) * 1.15 - blend * (0.55 + Math.Max(0.0, absRel - 1.0) * 0.28);
-            var rotY = -sign * blend * 54.0;
-            var sc = 1.0 - blend * 0.14 - Math.Max(0.0, absRel - 1.0) * 0.04;
+            var x = sign * (blend * 1.66 + Math.Max(0.0, absRel - 1.0) * 0.78);
+            var z = (1.0 - blend) * 1.18 - blend * (0.52 + Math.Max(0.0, absRel - 1.0) * 0.24);
+            var rotY = -sign * blend * 53.0;
+            var sc = 1.0 - blend * 0.14 - Math.Max(0.0, absRel - 1.0) * 0.035;
             sc = Math.Max(0.66, sc);
 
             slot.Translation.OffsetX = x;
-            slot.Translation.OffsetY = 0.04;
+            slot.Translation.OffsetY = -0.02;
             slot.Translation.OffsetZ = z;
             slot.Rotation.Angle = rotY;
             slot.Scale.ScaleX = sc;
@@ -333,7 +329,7 @@ public partial class CoverFlowPageView : UserControl
 
     private void BindSlotArtwork(CoverSlot3D slot, CoverCardItem item, int itemIdx)
     {
-        var fallbackBrush = BuildFallbackCoverBrush(itemIdx, item.FallbackGlyph ?? "♪");
+        var fallbackBrush = CoverFlowTextureBuilder.BuildFallbackCoverBrush(itemIdx);
         ApplySlotMaterial(slot, fallbackBrush);
         slot.LoadedCoverUrl = item.CoverUrl;
 
@@ -350,11 +346,11 @@ public partial class CoverFlowPageView : UserControl
 
     private async Task LoadCoverBrushAsync(CoverSlot3D slot, int expectedIdx, string url)
     {
-        var bmp = await ArtworkImageHelper.LoadBitmapAsync(url, 420);
+        var bmp = await ArtworkImageHelper.LoadBitmapAsync(url, 512);
         if (bmp is null) return;
         await Dispatcher.InvokeAsync(() =>
         {
-            var coverBrush = BuildRoundedCoverBrush(bmp);
+            var coverBrush = CoverFlowTextureBuilder.BuildRoundedCoverBrush(bmp);
             _brushCache[url] = coverBrush;
             if (slot.BoundItemIndex == expectedIdx && string.Equals(slot.LoadedCoverUrl, url, StringComparison.Ordinal))
             {
@@ -366,66 +362,7 @@ public partial class CoverFlowPageView : UserControl
     private static void ApplySlotMaterial(CoverSlot3D slot, Brush coverBrush)
     {
         slot.CoverModel.Material = new DiffuseMaterial(coverBrush);
-        slot.ReflectionModel.Material = new DiffuseMaterial(BuildReflectionFadeBrush(coverBrush));
-    }
-
-    private static Brush BuildReflectionFadeBrush(Brush source)
-    {
-        // 因 ReflectionQuadMesh 垂直翻转了 UV（v=0 在底部、v=1 在顶部紧邻封面下沿），渐变从顶部 0.36 平滑淡出至底部 0
-        var dg = new DrawingGroup();
-        var fadeMask = new LinearGradientBrush(
-            new GradientStopCollection
-            {
-                new(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 0.00),
-                new(Color.FromArgb(0x16, 0x00, 0x00, 0x00), 0.45),
-                new(Color.FromArgb(0x5C, 0x00, 0x00, 0x00), 1.00),
-            },
-            new Point(0.5, 0),
-            new Point(0.5, 1));
-        fadeMask.Freeze();
-        dg.OpacityMask = fadeMask;
-        dg.Children.Add(new GeometryDrawing(source, null, new RectangleGeometry(new Rect(0, 0, 400, 400))));
-        dg.Freeze();
-        var db = new DrawingBrush(dg) { Stretch = Stretch.Fill };
-        db.Freeze();
-        return db;
-    }
-
-    private static Brush BuildRoundedCoverBrush(BitmapSource bmp)
-    {
-        var dg = new DrawingGroup();
-        var rect = new Rect(0, 0, 400, 400);
-        dg.ClipGeometry = new RectangleGeometry(rect, 32, 32);
-        dg.Children.Add(new ImageDrawing(bmp, rect));
-        var rimPen = new Pen(new SolidColorBrush(Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF)), 3);
-        rimPen.Freeze();
-        dg.Children.Add(new GeometryDrawing(null, rimPen, new RectangleGeometry(new Rect(1.5, 1.5, 397, 397), 31, 31)));
-        dg.Freeze();
-        var db = new DrawingBrush(dg) { Stretch = Stretch.UniformToFill };
-        db.Freeze();
-        return db;
-    }
-
-    private static Brush BuildFallbackCoverBrush(int idx, string glyph)
-    {
-        var c1 = FallbackPalette[Math.Abs(idx) % FallbackPalette.Length];
-        var c2 = FallbackPalette[(Math.Abs(idx) + 2) % FallbackPalette.Length];
-        var grad = new LinearGradientBrush(c1, c2, 45);
-        grad.Freeze();
-        var dg = new DrawingGroup();
-        var rect = new Rect(0, 0, 400, 400);
-        dg.ClipGeometry = new RectangleGeometry(rect, 32, 32);
-        dg.Children.Add(new GeometryDrawing(grad, null, new RectangleGeometry(rect)));
-        var ringPen = new Pen(new SolidColorBrush(Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF)), 6);
-        ringPen.Freeze();
-        dg.Children.Add(new GeometryDrawing(null, ringPen, new EllipseGeometry(new Point(200, 200), 104, 104)));
-        var discBrush = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
-        discBrush.Freeze();
-        dg.Children.Add(new GeometryDrawing(discBrush, null, new EllipseGeometry(new Point(200, 200), 48, 48)));
-        dg.Freeze();
-        var db = new DrawingBrush(dg) { Stretch = Stretch.Fill };
-        db.Freeze();
-        return db;
+        slot.ReflectionModel.Material = new DiffuseMaterial(CoverFlowTextureBuilder.BuildReflectionFadeBrush(coverBrush));
     }
 
     private void UpdateMetaOverlay()
@@ -575,25 +512,5 @@ public partial class CoverFlowPageView : UserControl
         var list = _items[_activeIndex].Songs.ToList();
         var idx = list.FindIndex(s => s.SongKey == song.SongKey);
         await Vm.PlaySongsAsync(list, Math.Max(0, idx));
-    }
-
-    private static MeshGeometry3D CreateQuadMesh(double left, double bottom, double right, double top, bool flipV)
-    {
-        var mesh = new MeshGeometry3D
-        {
-            Positions = new Point3DCollection
-            {
-                new(left, bottom, 0),
-                new(right, bottom, 0),
-                new(right, top, 0),
-                new(left, top, 0),
-            },
-            TextureCoordinates = flipV
-                ? new PointCollection { new(0, 0), new(1, 0), new(1, 1), new(0, 1) }
-                : new PointCollection { new(0, 1), new(1, 1), new(1, 0), new(0, 0) },
-            TriangleIndices = new Int32Collection { 0, 1, 2, 0, 2, 3 },
-        };
-        mesh.Freeze();
-        return mesh;
     }
 }
