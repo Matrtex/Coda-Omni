@@ -273,6 +273,38 @@ public sealed partial class MainViewModel
         StatusMessage = "已保存本机听歌笔记";
     }
 
+    public bool IsMuted => _volume <= 0.001;
+
+    public string VolumeIconKey => _volume switch
+    {
+        <= 0.001 => "volumeMute",
+        <= 0.50 => "volumeLow",
+        _ => "volumeHigh"
+    };
+
+    public string VolumePercentLabel => IsMuted ? "静音" : $"{Math.Round(_volume * 100.0):0}%";
+
+    private void NotifyVolumeVisualsChanged()
+    {
+        OnPropertyChanged(nameof(IsMuted));
+        OnPropertyChanged(nameof(VolumeIconKey));
+        OnPropertyChanged(nameof(VolumePercentLabel));
+    }
+
+    /// 点击扬声器图标一键静音 / 恢复上次音量。
+    public void ToggleMute()
+    {
+        if (IsMuted)
+        {
+            Volume = _volumeBeforeMute > 0.05 ? _volumeBeforeMute : 0.5;
+        }
+        else
+        {
+            _volumeBeforeMute = _volume > 0.05 ? _volume : 0.5;
+            Volume = 0.0;
+        }
+    }
+
     /// 鼠标悬停音量区域滚动微调音量（每次滚轮步进 5%）。
     public void AdjustVolumeByDelta(double delta)
     {

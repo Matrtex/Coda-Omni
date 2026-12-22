@@ -133,6 +133,41 @@ internal static class LyricsExperienceTests
         AssertTrue(scrollCs.Contains("LyricsScrollMode.Inertia") && scrollCs.Contains("ApplyContinuousLyricsFocus"), "全屏歌词已升级为临界阻尼弹簧、惯性滑行与连续景深聚焦");
         AssertTrue(desktopCs.Contains("SaveDesktopLyricsPosition") && desktopCs.Contains("UpdateCompactWindowBounds"), "桌面歌词已接入位置持久化与紧贴歌词自适应尺寸");
 
+        // 8. 音量与液态玻璃滑块边缘严丝合缝对齐、通透光学透镜与三态静音联动回归
+        var (zeroLeft, zeroFill) = CodaOmni.Windows.Views.Shell.LiquidProgressBar.ComputeThumbGeometry(74.0, 0.0, 11.0, thumbVisible: true);
+        AssertEqual(zeroLeft, 0.0, "0% 音量滑珠左缘齐平轨道起点");
+        AssertEqual(zeroFill, 0.0, "0% 音量填充轨完全归零");
+
+        var (maxRestLeft, maxRestFill) = CodaOmni.Windows.Views.Shell.LiquidProgressBar.ComputeThumbGeometry(74.0, 1.0, 11.0, thumbVisible: true);
+        AssertEqual(maxRestLeft + 11.0, 74.0, "100% 最大音量静息圆珠右缘严丝合缝齐平轨道终点不缩进");
+        AssertEqual(maxRestFill, 74.0, "100% 最大音量填充轨满宽无露尾错位");
+
+        var (maxDragLeft, maxDragFill) = CodaOmni.Windows.Views.Shell.LiquidProgressBar.ComputeThumbGeometry(74.0, 1.0, 22.0, thumbVisible: true);
+        AssertEqual(maxDragLeft + 22.0, 74.0, "100% 最大音量拖拽态液态玻璃胶囊右缘严丝合缝齐平终点");
+        AssertEqual(maxDragFill, 74.0, "100% 拖拽态填充轨完全对齐");
+
+        var (midLeft, midFill) = CodaOmni.Windows.Views.Shell.LiquidProgressBar.ComputeThumbGeometry(74.0, 0.5, 22.0, thumbVisible: true);
+        AssertEqual(midLeft + 11.0, 37.0, "50% 音量滑珠中心精准对齐轨道中点");
+        AssertEqual(midFill, 37.0, "50% 填充轨终止于晶透玻璃胶囊正中透出折射分界");
+
+        var lightLensGrad = (System.Windows.Media.LinearGradientBrush)LiquidGlassMaterial.LightSliderLensSpec.BodyBrush;
+        AssertTrue(lightLensGrad.GradientStops[1].Color.A < 0x80, "浅色液态玻璃滑珠中段高通透折射（非实心灰泥）");
+        var darkLensGrad = (System.Windows.Media.LinearGradientBrush)LiquidGlassMaterial.DarkSliderLensSpec.BodyBrush;
+        AssertTrue(darkLensGrad.GradientStops[1].Color.A < 0x60, "深色液态玻璃滑珠中段高通透折射");
+
+        var volVm = new CodaOmni.Windows.ViewModels.MainViewModel { SuppressSettingsSave = true };
+        volVm.Volume = 0.8;
+        AssertEqual(volVm.VolumeIconKey, "volumeHigh", "高音量自动展示双波扬声器图标");
+        AssertEqual(volVm.VolumePercentLabel, "80%", "音量百分比文案准确");
+        volVm.ToggleMute();
+        AssertEqual(volVm.IsMuted, true, "一键静音成功归零");
+        AssertEqual(volVm.VolumeIconKey, "volumeMute", "静音态自动切换静音斜杠图标");
+        AssertEqual(volVm.VolumePercentLabel, "静音", "静音文案准确");
+        volVm.ToggleMute();
+        AssertTrue(Math.Abs(volVm.Volume - 0.8) < 0.01, "再次点击静音键精准恢复静音前音量");
+        volVm.Volume = 0.35;
+        AssertEqual(volVm.VolumeIconKey, "volumeLow", "中低音量自动切换单波低音量图标");
+
         return count;
     }
 }
