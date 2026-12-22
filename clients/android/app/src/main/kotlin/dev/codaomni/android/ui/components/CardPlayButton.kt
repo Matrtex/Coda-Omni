@@ -31,10 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -56,6 +53,29 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+
+/** Apple Music 风格无矩形灰框的弹性按压点击修饰符：去除默认方框水波纹，按压平滑微缩弹回。 */
+fun Modifier.iosTactileClickable(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.95f,
+    onClick: () -> Unit,
+): Modifier = composed {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = 500f),
+        label = "iosTactileScale",
+    )
+    this
+        .graphicsLayer(scaleX = scale, scaleY = scale)
+        .clickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            onClick = onClick,
+        )
+}
 
 /** 歌单与精选卡片右下角液态玻璃播放钮：播放中展示三柱律动声波，非播放态展示播放三角，前景墨色随深浅玻璃参数自动切换。 */
 @Composable
@@ -98,13 +118,12 @@ fun CardPlayOrbButton(
         if (isPlayingActive) {
             AnimatedEqualizerWave(color = spec.foregroundInk)
         } else {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
+            CodaSfIcon(
+                glyph = CodaSfGlyph.Play,
                 contentDescription = "播放",
                 tint = spec.foregroundInk,
-                modifier = Modifier
-                    .size(size * 0.56f)
-                    .offset(x = 1.dp),
+                size = size * 0.44f,
+                modifier = Modifier.offset(x = 1.dp),
             )
         }
     }
@@ -217,11 +236,10 @@ fun CenterLiquidToast(
                     .background(if (isLight) Color(0x10141518) else Color(0x1AFFFFFF)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.MusicNote,
                     tint = spec.foregroundInk,
-                    modifier = Modifier.size(14.dp),
+                    size = 13.5.dp,
                 )
             }
             Text(

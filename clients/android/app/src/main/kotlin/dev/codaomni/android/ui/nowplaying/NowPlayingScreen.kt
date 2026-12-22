@@ -14,7 +14,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -32,11 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.playback.OemMediaCompat
+import dev.codaomni.android.ui.components.CodaSfGlyph
+import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.FluidColors
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.iosLiquidGlass
@@ -249,7 +245,9 @@ fun NowPlayingScreen(
         )
     }
 
-    Box(
+    NowPlayingBackdropStage(
+        artwork = artwork,
+        fluidColors = fluidColors,
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -260,8 +258,6 @@ fun NowPlayingScreen(
             .clip(IosSquircleShape(stageCornerDp))
             .background(Color(0xFF101118)),
     ) {
-        NowPlayingBackdrop(artwork = artwork, fluidColors = fluidColors)
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -368,7 +364,6 @@ fun NowPlayingScreen(
                         )
                         .clip(coverShape)
                         .background(Color(0xFF1A1C24))
-                        .border(0.8.dp, Color.White.copy(alpha = 0.18f), coverShape)
                         .clickable {
                             qualityMenuOpen = false
                             isLyricsMode = !isLyricsMode
@@ -383,11 +378,10 @@ fun NowPlayingScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
+                        CodaSfIcon(
+                            glyph = CodaSfGlyph.MusicNote,
                             tint = Color.White.copy(alpha = 0.40f),
-                            modifier = Modifier.size(lerp(66.dp, 24.dp, p)),
+                            size = lerp(64.dp, 24.dp, p),
                         )
                     }
                 }
@@ -423,11 +417,11 @@ fun NowPlayingScreen(
                         )
                     }
                     IconButton(onClick = onToggleLike) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        CodaSfIcon(
+                            glyph = if (isLiked) CodaSfGlyph.HeartFill else CodaSfGlyph.HeartOutline,
                             contentDescription = "喜欢",
                             tint = if (isLiked) Color(0xFFFA2D48) else Color.White.copy(alpha = 0.90f),
-                            modifier = Modifier.size(23.dp),
+                            size = 22.dp,
                         )
                     }
                 }

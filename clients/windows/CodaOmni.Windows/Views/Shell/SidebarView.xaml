@@ -229,9 +229,9 @@
                                         MouseLeftButtonUp="OnOpenMyPlaylistsPageClick">
                                 <TextBlock Text="我的歌单" FontSize="11" FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
-                                <TextBlock Text=" ›" FontSize="12.5" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"
-                                           Margin="1,-1,0,0" Visibility="{Binding HasUserPlaylistsVisibility}" />
+                                <shell:CodaGlyphIcon Icon="chevronRight" Tint="{DynamicResource TextTertiaryBrush}"
+                                                     Width="8" Height="8" Margin="3.5,0.5,0,0"
+                                                     VerticalAlignment="Center" Visibility="{Binding HasUserPlaylistsVisibility}" />
                             </StackPanel>
                         </DockPanel>
 
@@ -255,10 +255,10 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <StackPanel Margin="0,2,0,4">
-                                        <!-- 分组可折叠标题行 -->
-                                        <Button Click="OnPlaylistGroupHeaderClick" Cursor="Hand" Height="26"
-                                                Background="Transparent" BorderThickness="0" Padding="8,0,6,0"
-                                                HorizontalContentAlignment="Stretch" Margin="0,0,0,2">
+                                        <!-- 分组极简折叠标题行（纯净无冗余红标，与资料库/歌单左缘精准对齐并配纤细矢量展开箭头） -->
+                                        <Button Click="OnPlaylistGroupHeaderClick" Cursor="Hand" Height="25"
+                                                Background="Transparent" BorderThickness="0" Padding="11,0,6,0"
+                                                HorizontalContentAlignment="Stretch" Margin="0,2,0,2">
                                             <Button.Template>
                                                 <ControlTemplate TargetType="Button">
                                                     <Border x:Name="GrpBd" CornerRadius="8" Background="Transparent" Padding="{TemplateBinding Padding}">
@@ -266,36 +266,27 @@
                                                     </Border>
                                                     <ControlTemplate.Triggers>
                                                         <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter TargetName="GrpBd" Property="Background" Value="{DynamicResource InputBgBrush}" />
+                                                            <Setter TargetName="GrpBd" Property="Background" Value="{DynamicResource HoverBgBrush}" />
                                                         </Trigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                             </Button.Template>
                                             <DockPanel LastChildFill="True">
                                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding CountLabel}" FontSize="10"
+                                                    <TextBlock Text="{Binding CountLabel}" FontSize="10.5"
                                                                Foreground="{DynamicResource TextTertiaryBrush}"
-                                                               VerticalAlignment="Center" Margin="4,0,4,0" />
-                                                    <TextBlock Text="{Binding ChevronGlyph}" FontSize="10"
-                                                               Foreground="{DynamicResource TextTertiaryBrush}"
-                                                               VerticalAlignment="Center" />
+                                                               VerticalAlignment="Center" Margin="4,0,5,0" />
+                                                    <shell:CodaGlyphIcon Icon="chevronRight" Tint="{DynamicResource TextTertiaryBrush}"
+                                                                         Width="7.5" Height="7.5" VerticalAlignment="Center"
+                                                                         RenderTransformOrigin="0.5,0.5">
+                                                        <shell:CodaGlyphIcon.RenderTransform>
+                                                            <RotateTransform Angle="{Binding ChevronAngle}" />
+                                                        </shell:CodaGlyphIcon.RenderTransform>
+                                                    </shell:CodaGlyphIcon>
                                                 </StackPanel>
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <shell:IosSquircleBorder Width="14" Height="14" CornerRadius="3.5" Margin="0,0,6,0"
-                                                                             ClipContent="True" Visibility="{Binding HasPlatformLogoVisibility}"
-                                                                             VerticalAlignment="Center">
-                                                        <Image services:ArtworkImageHelper.CoverUrl="{Binding IconUrl}"
-                                                               services:ArtworkImageHelper.DecodeWidth="64"
-                                                               Stretch="UniformToFill"
-                                                               RenderOptions.BitmapScalingMode="HighQuality" />
-                                                    </shell:IosSquircleBorder>
-                                                    <shell:CodaGlyphIcon Icon="musicNote" Tint="{DynamicResource TextTertiaryBrush}"
-                                                                         Width="11.5" Height="11.5" Margin="1,0,6,0"
-                                                                         VerticalAlignment="Center" Visibility="{Binding LocalIconVisibility}" />
-                                                    <TextBlock Text="{Binding DisplayTitle}" FontSize="11" FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
+                                                <TextBlock Text="{Binding DisplayTitle}" FontSize="11" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextTertiaryBrush}"
+                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                             </DockPanel>
                                         </Button>
 

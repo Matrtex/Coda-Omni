@@ -25,8 +25,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,11 +42,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -63,20 +66,61 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.ui.components.CodaSfGlyph
+import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.FluidColors
 import dev.codaomni.android.ui.components.IosSquircleShape
+import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
+import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.MusicFormatters
 import kotlin.math.roundToInt
+
+/** 正在播放页实时光学背景舞台：将多彩流光背景录制至 GPU Layer，供底栏歌词球、音质胶囊、输出胶囊与水状黏性球实时折射。 */
+@Composable
+internal fun NowPlayingBackdropStage(
+    artwork: ImageBitmap?,
+    fluidColors: FluidColors,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val bgLayer = rememberGraphicsLayer()
+    val backdropHost = remember(bgLayer) { LiquidGlassBackdropHost(bgLayer) }
+    LaunchedEffect(artwork, fluidColors) {
+        backdropHost.notifyChanged()
+    }
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    backdropHost.originInRoot = coords.positionInRoot()
+                    backdropHost.sizePx = coords.size
+                }
+                .drawWithContent {
+                    bgLayer.record { this@drawWithContent.drawContent() }
+                    drawLayer(bgLayer)
+                },
+        ) {
+            NowPlayingBackdrop(artwork = artwork, fluidColors = fluidColors)
+        }
+        CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdropHost) {
+            content()
+        }
+    }
+}
 
 /** 竖屏优化版 Coda 多彩流体虚化光幕：FillBounds 完整保留封面四角色彩（告别竖屏 Crop 裁成单色）+ 双层高饱和旋转弥散 + 四色流体云团。 */
 @Composable
@@ -355,14 +399,24 @@ internal fun QualityPillTrigger(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "qualityChevron",
     )
-    val pillShape = IosSquircleShape(99.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressGlow by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+        label = "qualityPressGlow",
+    )
     Row(
         modifier = modifier
-            .clip(pillShape)
-            .background(Color.White.copy(alpha = if (expanded) 0.22f else 0.12f))
-            .border(0.75.dp, Color.White.copy(alpha = if (expanded) 0.36f else 0.22f), pillShape)
-            .clickable(onClick = onClick)
-            .padding(start = 11.dp, end = 7.dp, top = 3.dp, bottom = 3.dp),
+            .iosLiquidGlass(
+                cornerRadius = 99.dp,
+                tintAlpha = if (expanded) 0.42f else 0.24f,
+                elevation = 4.dp,
+                isLight = false,
+                pressGlow = pressGlow,
+            )
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(start = 11.dp, end = 7.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -372,13 +426,12 @@ internal fun QualityPillTrigger(
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
         )
-        Icon(
-            imageVector = Icons.Rounded.KeyboardArrowDown,
+        CodaSfIcon(
+            glyph = CodaSfGlyph.ChevronDown,
             contentDescription = "切换播放音质",
             tint = Color.White.copy(alpha = 0.84f),
-            modifier = Modifier
-                .size(15.dp)
-                .graphicsLayer { rotationZ = chevronAngle },
+            size = 11.dp,
+            modifier = Modifier.graphicsLayer { rotationZ = chevronAngle },
         )
     }
 }
@@ -468,29 +521,53 @@ internal fun QualityPickerDropdown(
     }
 }
 
-/** 正在播放页底栏面板切换图标按钮（Apple Music 风格激活液态高亮圆底 + 可选右上角评论角标）。 */
+/** 正在播放页底栏面板切换图标按钮（OriginOS 7 真实折射液态玻璃球 + 点触弥散光，零白边，与右侧水状球严格 42dp 对称）。 */
 @Composable
 internal fun PanelIconButton(
-    icon: ImageVector,
+    glyph: CodaSfGlyph,
     active: Boolean,
     badge: String = "",
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 1.07f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
+        label = "panelOrbScale",
+    )
+    val pressGlow by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+        label = "panelOrbGlow",
+    )
     Box(contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
                 .size(42.dp)
-                .clip(CircleShape)
-                .background(if (active) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.13f))
-                .border(0.75.dp, Color.White.copy(alpha = if (active) 0.36f else 0.20f), CircleShape)
-                .clickable(onClick = onClick),
+                .graphicsLayer(scaleX = scale, scaleY = scale)
+                .then(
+                    if (active) {
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.90f))
+                    } else {
+                        Modifier.iosLiquidGlass(
+                            cornerRadius = 99.dp,
+                            tintAlpha = 0.22f,
+                            elevation = 6.dp,
+                            isLight = false,
+                            pressGlow = pressGlow,
+                        )
+                    },
+                )
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (active) Color(0xFF14151B) else Color.White.copy(alpha = 0.82f),
-                modifier = Modifier.size(19.dp),
+            CodaSfIcon(
+                glyph = glyph,
+                tint = if (active) Color(0xFF14151B) else Color.White.copy(alpha = 0.90f),
+                size = 18.dp,
             )
         }
         if (badge.isNotEmpty()) {
@@ -500,8 +577,7 @@ internal fun PanelIconButton(
                     .align(Alignment.TopEnd)
                     .offset(x = 5.dp, y = (-3).dp)
                     .clip(badgeShape)
-                    .background(Color(0xE6181A22))
-                    .border(0.65.dp, Color.White.copy(alpha = 0.34f), badgeShape)
+                    .background(Color(0xE0181A22))
                     .padding(horizontal = 4.5.dp, vertical = 1.dp),
             ) {
                 Text(

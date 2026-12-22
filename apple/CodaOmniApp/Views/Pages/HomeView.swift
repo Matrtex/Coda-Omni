@@ -47,72 +47,13 @@ struct HomeView: View {
     }
 
     var body: some View {
-        Group {
-            if let playlist = openedPlaylist {
-                HomePlaylistDetailView(
-                    title: playlist.name,
-                    subtitle: playlist.subtitleText,
-                    coverUrl: playlist.coverUrl,
-                    badgeText: playlist.isPersonalized ? "每日专属歌单" : playlist.sourceName,
-                    tracks: detailTracks,
-                    isLoading: isLoadingDetail,
-                    pagePadding: pagePadding,
-                    isWide: isWide,
-                    spec: spec,
-                    onBack: {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                            openedPlaylist = nil
-                            detailTracks = []
-                        }
-                    },
-                    onOpenArtist: { openArtist(from: $0) }
-                )
-                .task(id: playlist.playlistKey) {
-                    await loadPlaylistDetail(playlist)
-                }
-            } else if let album = openedAlbum {
-                HomePlaylistDetailView(
-                    title: album.name,
-                    subtitle: album.subtitleText,
-                    coverUrl: album.coverUrl,
-                    badgeText: "新碟唱片",
-                    tracks: detailTracks,
-                    isLoading: isLoadingDetail,
-                    pagePadding: pagePadding,
-                    isWide: isWide,
-                    spec: spec,
-                    onBack: {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                            openedAlbum = nil
-                            detailTracks = []
-                        }
-                    },
-                    onOpenArtist: { openArtist(from: $0) }
-                )
-                .task(id: album.albumKey) {
-                    await loadAlbumDetail(album)
-                }
-            } else if let artistSong = openedArtistSong {
-                ArtistDetailView(
-                    sourceId: artistSong.sourceId,
-                    artistId: artistSong.artistId,
-                    artistName: artistSong.artistText.split(separator: "/").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? artistSong.artistText,
-                    pagePadding: pagePadding,
-                    isWide: isWide,
-                    spec: spec,
-                    onBack: {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                            openedArtistSong = nil
-                        }
-                    },
-                    onOpenAlbum: { alb in
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                            openedArtistSong = nil
-                            openedAlbum = alb
-                        }
-                    }
-                )
-            } else if let colKind = openedCollection {
+        let hasOverlay = openedPlaylist != nil || openedAlbum != nil || openedArtistSong != nil || openedCollection != nil
+        // ZStack 叠加层导航：主页所有纵/横向货架完整保活，进入详情返回后保持原滑动位置不重刷
+        ZStack {
+            homeFeedScrollView
+                .allowsHitTesting(!hasOverlay)
+
+            if let colKind = openedCollection {
                 HomeSectionCollectionView(
                     kind: colKind,
                     title: collectionTitle(for: colKind),
@@ -144,8 +85,80 @@ struct HomeView: View {
                     },
                     onQuickPlayAlbum: { alb in Task { await quickPlayAlbum(alb) } }
                 )
-            } else {
-                homeFeedScrollView
+                .background(spec.pageBg.ignoresSafeArea())
+            }
+
+            if let playlist = openedPlaylist {
+                HomePlaylistDetailView(
+                    title: playlist.name,
+                    subtitle: playlist.subtitleText,
+                    coverUrl: playlist.coverUrl,
+                    badgeText: playlist.isPersonalized ? "每日专属歌单" : playlist.sourceName,
+                    tracks: detailTracks,
+                    isLoading: isLoadingDetail,
+                    pagePadding: pagePadding,
+                    isWide: isWide,
+                    spec: spec,
+                    onBack: {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                            openedPlaylist = nil
+                            detailTracks = []
+                        }
+                    },
+                    onOpenArtist: { openArtist(from: $0) }
+                )
+                .background(spec.pageBg.ignoresSafeArea())
+                .task(id: playlist.playlistKey) {
+                    await loadPlaylistDetail(playlist)
+                }
+            }
+
+            if let album = openedAlbum {
+                HomePlaylistDetailView(
+                    title: album.name,
+                    subtitle: album.subtitleText,
+                    coverUrl: album.coverUrl,
+                    badgeText: "新碟唱片",
+                    tracks: detailTracks,
+                    isLoading: isLoadingDetail,
+                    pagePadding: pagePadding,
+                    isWide: isWide,
+                    spec: spec,
+                    onBack: {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                            openedAlbum = nil
+                            detailTracks = []
+                        }
+                    },
+                    onOpenArtist: { openArtist(from: $0) }
+                )
+                .background(spec.pageBg.ignoresSafeArea())
+                .task(id: album.albumKey) {
+                    await loadAlbumDetail(album)
+                }
+            }
+
+            if let artistSong = openedArtistSong {
+                ArtistDetailView(
+                    sourceId: artistSong.sourceId,
+                    artistId: artistSong.artistId,
+                    artistName: artistSong.artistText.split(separator: "/").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? artistSong.artistText,
+                    pagePadding: pagePadding,
+                    isWide: isWide,
+                    spec: spec,
+                    onBack: {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                            openedArtistSong = nil
+                        }
+                    },
+                    onOpenAlbum: { alb in
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                            openedArtistSong = nil
+                            openedAlbum = alb
+                        }
+                    }
+                )
+                .background(spec.pageBg.ignoresSafeArea())
             }
         }
     }
@@ -431,6 +444,11 @@ struct HomeView: View {
     }
 
     private func loadPlaylistDetail(_ playlist: PlaylistSummaryModel) async {
+        if let cached = DetailPageMemoryCache.shared.playlist(for: playlist.playlistKey) {
+            detailTracks = cached
+            isLoadingDetail = false
+            return
+        }
         isLoadingDetail = true
         defer { isLoadingDetail = false }
         if ShowcaseLaunchOptions.isDemoShowcase {
@@ -442,10 +460,16 @@ struct HomeView: View {
             playlistId: playlist.id,
             name: playlist.name
         )
+        DetailPageMemoryCache.shared.storePlaylist(fetched, for: playlist.playlistKey)
         detailTracks = fetched.isEmpty ? tracks : fetched
     }
 
     private func loadAlbumDetail(_ album: AlbumSummaryModel) async {
+        if let cached = DetailPageMemoryCache.shared.album(for: album.albumKey) {
+            detailTracks = cached
+            isLoadingDetail = false
+            return
+        }
         isLoadingDetail = true
         defer { isLoadingDetail = false }
         if ShowcaseLaunchOptions.isDemoShowcase {
@@ -458,6 +482,7 @@ struct HomeView: View {
             name: album.name,
             artist: album.artistName
         )
+        DetailPageMemoryCache.shared.storeAlbum(fetched, for: album.albumKey)
         detailTracks = fetched.isEmpty ? tracks : fetched
     }
 

@@ -13,12 +13,9 @@
                         Style="{StaticResource PrimaryPillButtonStyle}"
                         VerticalAlignment="Center" Padding="18,7" FontSize="12.5" />
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource IconCircleButtonStyle}" Width="36" Height="36"
-                            Click="OnBackClick" ToolTip="返回上一页 (Esc)" Margin="0,0,12,0"
-                            Background="{DynamicResource InputBgBrush}">
-                        <Path Data="M 15,5 L 8,12 L 15,19" Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="2"
-                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                              Width="14" Height="14" Stretch="Uniform" />
+                    <Button Style="{StaticResource GlassPillButtonStyle}" Width="34" Height="34" Padding="0"
+                            Click="OnBackClick" ToolTip="返回上一页 (Esc)" Margin="0,0,12,0">
+                        <shell:CodaGlyphIcon Icon="chevronLeft" Tint="{DynamicResource TextPrimaryBrush}" Width="14" Height="14" />
                     </Button>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="{Binding ActiveCollectionTitle}" FontSize="28" FontWeight="Bold"
@@ -304,7 +301,10 @@
                       Visibility="{Binding CollectionTracksVisibility}">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
-                    <UniformGrid Columns="2" />
+                    <UniformGrid Columns="2"
+                                 services:ResponsiveGridHelper.TargetItemWidth="440"
+                                 services:ResponsiveGridHelper.MinColumns="2"
+                                 services:ResponsiveGridHelper.MaxColumns="3" />
                 </ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>

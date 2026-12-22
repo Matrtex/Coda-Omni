@@ -1,5 +1,6 @@
 // Bridge HTTP 共享传输层：统一管理 BaseUrl、HttpClient、JSON 错误提取与歌曲对象反序列化。
 
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text;
@@ -28,7 +29,14 @@ public sealed class BridgeHttpTransport
     {
         _baseUrl = baseUrl.TrimEnd('/');
         ArtworkImageHelper.BridgeBaseUrl = _baseUrl;
-        Http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        var handler = new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+            MaxConnectionsPerServer = 16,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+        };
+        Http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
     }
 
     public string BuildUrl(string relativePath) => $"{_baseUrl}{relativePath}";

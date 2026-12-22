@@ -23,12 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
-import androidx.compose.material.icons.rounded.FormatAlignCenter
-import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,7 +49,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.ui.components.CodaSfGlyph
+import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
+import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.LyricCursorModel
 import dev.codaomni.shared.LyricLineModel
 import kotlinx.coroutines.delay
@@ -334,19 +331,21 @@ internal fun NowPlayingLyricsPanel(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (showTranslation) Color.White.copy(alpha = 0.88f)
-                            else Color.White.copy(alpha = 0.16f),
+                        .then(
+                            if (showTranslation) {
+                                Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.90f))
+                            } else {
+                                Modifier.iosLiquidGlass(cornerRadius = 99.dp, tintAlpha = 0.22f, elevation = 4.dp, isLight = false)
+                            },
                         )
                         .clickable { showTranslation = !showTranslation },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Translate,
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.Translate,
                         contentDescription = "切换歌词翻译",
                         tint = if (showTranslation) Color(0xFF14151B) else Color.White,
-                        modifier = Modifier.size(17.dp),
+                        size = 16.dp,
                     )
                 }
             } else {
@@ -360,8 +359,7 @@ internal fun NowPlayingLyricsPanel(
                 AnimatedVisibility(visible = offsetControlsOpen, enter = fadeIn(), exit = fadeOut()) {
                     Row(
                         modifier = Modifier
-                            .clip(IosSquircleShape(99.dp))
-                            .background(Color.White.copy(alpha = 0.16f))
+                            .iosLiquidGlass(cornerRadius = 99.dp, tintAlpha = 0.24f, elevation = 4.dp, isLight = false)
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -397,35 +395,36 @@ internal fun NowPlayingLyricsPanel(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.14f))
+                        .iosLiquidGlass(cornerRadius = 99.dp, tintAlpha = 0.22f, elevation = 4.dp, isLight = false)
                         .clickable { alignOverride = !centerAligned },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = if (centerAligned) Icons.Rounded.FormatAlignCenter else Icons.AutoMirrored.Rounded.FormatAlignLeft,
+                    CodaSfIcon(
+                        glyph = if (centerAligned) CodaSfGlyph.AlignCenter else CodaSfGlyph.AlignLeft,
                         contentDescription = "切换歌词对齐",
                         tint = Color.White,
-                        modifier = Modifier.size(16.dp),
+                        size = 15.dp,
                     )
                 }
 
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (offsetControlsOpen || lyricOffsetMs != 0L) Color.White.copy(alpha = 0.28f)
-                            else Color.White.copy(alpha = 0.14f),
+                        .then(
+                            if (offsetControlsOpen || lyricOffsetMs != 0L) {
+                                Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.90f))
+                            } else {
+                                Modifier.iosLiquidGlass(cornerRadius = 99.dp, tintAlpha = 0.22f, elevation = 4.dp, isLight = false)
+                            },
                         )
                         .clickable { offsetControlsOpen = !offsetControlsOpen },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.Sliders,
                         contentDescription = "调整歌词偏移",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp),
+                        tint = if (offsetControlsOpen || lyricOffsetMs != 0L) Color(0xFF14151B) else Color.White,
+                        size = 15.dp,
                     )
                 }
             }

@@ -1,12 +1,13 @@
-// Windows 纯原生 3D Cover Flow 封面流后台逻辑：Viewport3D 透视排版、倒影纹理、120fps 弹簧缓动与翻转曲目加载。
+// Windows 纯原生 3D Cover Flow 封面流后台逻辑：稳定槽位复用、预冻结成对倒影材质、空闲预热与 120fps 零卡顿弹簧滑轨。
 
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
+using System.Windows.Threading;
 using CodaOmni.Windows.Models;
 using CodaOmni.Windows.Services;
 using CodaOmni.Windows.ViewModels;
@@ -40,17 +41,21 @@ public partial class CoverFlowPageView : UserControl
     }
 
     private const int VisibleRadius = 5;
-    // 为 3D 面片四周预留透明抗锯齿缓冲带（18/512），让可见专辑边缘完全位于双线性滤波纹理内部，彻底消除斜边锯齿与白/黑边
-    private static readonly MeshGeometry3D CoverQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(-1.14, -1.14, 1.14, 1.14, flipV: false);
-    private static readonly MeshGeometry3D ReflectionQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(-1.14, -2.06, 1.14, -0.94, flipV: true);
+    private const int SlotCount = VisibleRadius * 2 + 1;
+    // 为 3D 面片四周预留透明抗锯齿缓冲带（14/384），倒影严格位于 y∈[-2.065,-1.065] 且 z=-0.015（杜绝共面 Z-fighting 花屏）
+    private static readonly MeshGeometry3D CoverQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(-1.14, -1.14, 1.14, 1.14, flipV: false, z: 0.0);
+    private static readonly MeshGeometry3D ReflectionQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(-1.14, -2.065, 1.14, -1.065, flipV: true, z: -0.015, vMin: 0.530, vMax: 0.96354);
 
     private readonly List<CoverCardItem> _items = new();
     private readonly List<CoverSlot3D> _slots = new();
-    private readonly Dictionary<string, Brush> _brushCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, CoverMaterialPair> _materialCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _loadingUrls = new(StringComparer.OrdinalIgnoreCase);
 
+    private MainViewModel? _boundVm;
     private MainViewModel? Vm => DataContext as MainViewModel;
     private int _activeIndex;
     private double _visualIndex;
+    private int _lastOrderedCenterIdx = int.MinValue;
     private bool _isFlipped;
     private bool _animSubscribed;
     private long _lastRenderTicks;
@@ -59,10 +64,12 @@ public partial class CoverFlowPageView : UserControl
     {
         InitializeComponent();
         BuildSceneSlots();
+        DataContextChanged += (_, _) => RebindVm();
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible)
             {
+                RebindVm();
                 RebuildDeck();
                 EnsureRenderLoop(true);
             }
@@ -71,7 +78,29 @@ public partial class CoverFlowPageView : UserControl
                 EnsureRenderLoop(false);
             }
         };
-        Unloaded += (_, _) => EnsureRenderLoop(false);
+        Unloaded += (_, _) =>
+        {
+            EnsureRenderLoop(false);
+            if (_boundVm is not null) _boundVm.PropertyChanged -= OnVmPropertyChanged;
+            _boundVm = null;
+        };
+    }
+
+    private void RebindVm()
+    {
+        if (ReferenceEquals(_boundVm, Vm)) return;
+        if (_boundVm is not null) _boundVm.PropertyChanged -= OnVmPropertyChanged;
+        _boundVm = Vm;
+        if (_boundVm is not null) _boundVm.PropertyChanged += OnVmPropertyChanged;
+    }
+
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainViewModel.CurrentSong) or nameof(MainViewModel.IsPlaying)
+            && _isFlipped && Vm is not null && _activeIndex >= 0 && _activeIndex < _items.Count)
+        {
+            Vm.SyncTrackListPlayingStates(_items[_activeIndex].Songs);
+        }
     }
 
     /// 供主窗口键盘左右方向键调用。
@@ -84,26 +113,18 @@ public partial class CoverFlowPageView : UserControl
         _activeIndex = next;
         UpdateMetaOverlay();
         EnsureRenderLoop(true);
+        PrewarmNeighbors(_activeIndex);
     }
 
     private void BuildSceneSlots()
     {
         CoversRootVisual.Children.Clear();
         _slots.Clear();
-        // 由外向内添加，确保居中唱片最后绘制形成自然景深遮挡
-        var order = new List<int>();
-        for (var d = VisibleRadius; d >= 1; d--)
-        {
-            order.Add(-d);
-            order.Add(d);
-        }
-        order.Add(0);
-
-        foreach (var _ in order)
+        for (var i = 0; i < SlotCount; i++)
         {
             var rot = new AxisAngleRotation3D(new Vector3D(0, 1, 0), 0);
             var scale = new ScaleTransform3D(1, 1, 1);
-            var trans = new TranslateTransform3D(0, 0, -20);
+            var trans = new TranslateTransform3D(0, 0, -40);
             var grp = new Transform3DGroup();
             grp.Children.Add(scale);
             grp.Children.Add(new RotateTransform3D(rot));
@@ -133,6 +154,13 @@ public partial class CoverFlowPageView : UserControl
     public void RebuildDeck()
     {
         _items.Clear();
+        _lastOrderedCenterIdx = int.MinValue;
+        foreach (var slot in _slots)
+        {
+            slot.BoundItemIndex = -1;
+            slot.LoadedCoverUrl = null;
+            slot.Translation.OffsetZ = -40;
+        }
         if (Vm is null) return;
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -217,20 +245,14 @@ public partial class CoverFlowPageView : UserControl
             }
         }
 
-        if (_activeIndex == 0 && _items.Count >= 6)
-        {
-            // 初次进入默认定位至中段高清封面，让左右两侧对称铺满核心区并自然渐隐
-            _activeIndex = 3;
-        }
-        else if (_activeIndex == 0 && _items.Count >= 4)
-        {
-            _activeIndex = 2;
-        }
+        if (_activeIndex == 0 && _items.Count >= 6) _activeIndex = 3;
+        else if (_activeIndex == 0 && _items.Count >= 4) _activeIndex = 2;
         if (_activeIndex >= _items.Count) _activeIndex = Math.Max(0, _items.Count - 1);
         _visualIndex = _activeIndex;
         SetFlipped(false, instant: true);
         UpdateSlotTransforms();
         UpdateMetaOverlay();
+        PrewarmNeighbors(_activeIndex);
     }
 
     private void EnsureRenderLoop(bool enable)
@@ -255,7 +277,7 @@ public partial class CoverFlowPageView : UserControl
         _lastRenderTicks = now;
 
         var diff = _activeIndex - _visualIndex;
-        if (Math.Abs(diff) < 0.0025)
+        if (Math.Abs(diff) < 0.002)
         {
             _visualIndex = _activeIndex;
             UpdateSlotTransforms();
@@ -267,6 +289,7 @@ public partial class CoverFlowPageView : UserControl
         UpdateSlotTransforms();
     }
 
+    /// 稳定槽位池更新：保持可见窗口内已有专辑与 3D 槽位固定绑定（切换时零材质重建），仅回收滑出视口的 1 个槽位。
     private void UpdateSlotTransforms()
     {
         if (_items.Count == 0)
@@ -280,26 +303,42 @@ public partial class CoverFlowPageView : UserControl
         }
 
         var centerIdx = (int)Math.Round(_visualIndex);
-        // 对应 BuildSceneSlots 的绘制顺序：-4,+4,-3,+3,-2,+2,-1,+1,0
-        var offsets = new List<int>();
-        for (var d = VisibleRadius; d >= 1; d--)
-        {
-            offsets.Add(-d);
-            offsets.Add(d);
-        }
-        offsets.Add(0);
+        var minIdx = Math.Max(0, centerIdx - VisibleRadius);
+        var maxIdx = Math.Min(_items.Count - 1, centerIdx + VisibleRadius);
 
-        for (var i = 0; i < _slots.Count && i < offsets.Count; i++)
+        // 1. 仅释放已经滚出可见窗口的槽位，保留窗口内所有已有绑定
+        var boundMap = new Dictionary<int, CoverSlot3D>(SlotCount);
+        var freeSlots = new List<CoverSlot3D>(SlotCount);
+        foreach (var slot in _slots)
         {
-            var slot = _slots[i];
-            var itemIdx = centerIdx + offsets[i];
-            if (itemIdx < 0 || itemIdx >= _items.Count)
+            if (slot.BoundItemIndex >= minIdx && slot.BoundItemIndex <= maxIdx && !boundMap.ContainsKey(slot.BoundItemIndex))
             {
-                slot.Translation.OffsetZ = -40;
-                slot.BoundItemIndex = -1;
-                continue;
+                boundMap[slot.BoundItemIndex] = slot;
             }
+            else
+            {
+                slot.BoundItemIndex = -1;
+                slot.LoadedCoverUrl = null;
+                slot.Translation.OffsetZ = -40;
+                freeSlots.Add(slot);
+            }
+        }
 
+        // 2. 仅为新进入可见窗口的曲目分配空闲槽位（单次切换最多 1 张新卡）
+        var freeCursor = 0;
+        for (var itemIdx = minIdx; itemIdx <= maxIdx; itemIdx++)
+        {
+            if (boundMap.ContainsKey(itemIdx)) continue;
+            if (freeCursor >= freeSlots.Count) break;
+            var slot = freeSlots[freeCursor++];
+            slot.BoundItemIndex = itemIdx;
+            boundMap[itemIdx] = slot;
+            BindSlotArtwork(slot, _items[itemIdx], itemIdx);
+        }
+
+        // 3. 实时更新 3D 透视坐标与倾角（纯变换零分配）
+        foreach (var (itemIdx, slot) in boundMap)
+        {
             var rel = itemIdx - _visualIndex;
             var absRel = Math.Abs(rel);
             var sign = rel < 0 ? -1.0 : (rel > 0 ? 1.0 : 0.0);
@@ -308,8 +347,7 @@ public partial class CoverFlowPageView : UserControl
             var x = sign * (blend * 1.66 + Math.Max(0.0, absRel - 1.0) * 0.78);
             var z = (1.0 - blend) * 1.18 - blend * (0.52 + Math.Max(0.0, absRel - 1.0) * 0.24);
             var rotY = -sign * blend * 53.0;
-            var sc = 1.0 - blend * 0.14 - Math.Max(0.0, absRel - 1.0) * 0.035;
-            sc = Math.Max(0.66, sc);
+            var sc = Math.Max(0.66, 1.0 - blend * 0.14 - Math.Max(0.0, absRel - 1.0) * 0.035);
 
             slot.Translation.OffsetX = x;
             slot.Translation.OffsetY = -0.02;
@@ -318,51 +356,90 @@ public partial class CoverFlowPageView : UserControl
             slot.Scale.ScaleX = sc;
             slot.Scale.ScaleY = sc;
             slot.Scale.ScaleZ = sc;
+        }
 
-            if (slot.BoundItemIndex != itemIdx)
-            {
-                slot.BoundItemIndex = itemIdx;
-                BindSlotArtwork(slot, _items[itemIdx], itemIdx);
-            }
+        // 4. 仅在焦点跨过整张边界时由外向内调整透明边缘绘制顺序（居中唱片最后绘制）
+        if (centerIdx != _lastOrderedCenterIdx)
+        {
+            _lastOrderedCenterIdx = centerIdx;
+            ReorderVisualDepth(centerIdx);
+        }
+    }
+
+    private void ReorderVisualDepth(int centerIdx)
+    {
+        var ordered = _slots
+            .OrderByDescending(s => s.BoundItemIndex < 0 ? int.MaxValue : Math.Abs(s.BoundItemIndex - centerIdx))
+            .ThenBy(s => s.BoundItemIndex)
+            .ToList();
+        CoversRootVisual.Children.Clear();
+        foreach (var s in ordered)
+        {
+            CoversRootVisual.Children.Add(s.Visual);
         }
     }
 
     private void BindSlotArtwork(CoverSlot3D slot, CoverCardItem item, int itemIdx)
     {
-        var fallbackBrush = CoverFlowTextureBuilder.BuildFallbackCoverBrush(itemIdx);
-        ApplySlotMaterial(slot, fallbackBrush);
         slot.LoadedCoverUrl = item.CoverUrl;
-
-        if (string.IsNullOrWhiteSpace(item.CoverUrl)) return;
-        if (_brushCache.TryGetValue(item.CoverUrl, out var cached))
+        if (!string.IsNullOrWhiteSpace(item.CoverUrl) && _materialCache.TryGetValue(item.CoverUrl, out var cached))
         {
-            ApplySlotMaterial(slot, cached);
+            ApplySlotMaterials(slot, cached);
             return;
         }
 
-        var url = item.CoverUrl;
-        _ = LoadCoverBrushAsync(slot, itemIdx, url);
-    }
-
-    private async Task LoadCoverBrushAsync(CoverSlot3D slot, int expectedIdx, string url)
-    {
-        var bmp = await ArtworkImageHelper.LoadBitmapAsync(url, 512);
-        if (bmp is null) return;
-        await Dispatcher.InvokeAsync(() =>
+        ApplySlotMaterials(slot, CoverFlowTextureBuilder.GetFallbackMaterialPair(itemIdx));
+        if (!string.IsNullOrWhiteSpace(item.CoverUrl))
         {
-            var coverBrush = CoverFlowTextureBuilder.BuildRoundedCoverBrush(bmp);
-            _brushCache[url] = coverBrush;
-            if (slot.BoundItemIndex == expectedIdx && string.Equals(slot.LoadedCoverUrl, url, StringComparison.Ordinal))
-            {
-                ApplySlotMaterial(slot, coverBrush);
-            }
-        });
+            _ = EnsureMaterialLoadedAsync(item.CoverUrl, itemIdx);
+        }
     }
 
-    private static void ApplySlotMaterial(CoverSlot3D slot, Brush coverBrush)
+    private void PrewarmNeighbors(int centerIndex)
     {
-        slot.CoverModel.Material = new DiffuseMaterial(coverBrush);
-        slot.ReflectionModel.Material = new DiffuseMaterial(CoverFlowTextureBuilder.BuildReflectionFadeBrush(coverBrush));
+        var start = Math.Max(0, centerIndex - VisibleRadius - 2);
+        var end = Math.Min(_items.Count - 1, centerIndex + VisibleRadius + 2);
+        for (var i = start; i <= end; i++)
+        {
+            var url = _items[i].CoverUrl;
+            if (!string.IsNullOrWhiteSpace(url) && !_materialCache.ContainsKey(url))
+            {
+                _ = EnsureMaterialLoadedAsync(url, i);
+            }
+        }
+    }
+
+    private async Task EnsureMaterialLoadedAsync(string url, int itemIdx)
+    {
+        if (_materialCache.ContainsKey(url) || !_loadingUrls.Add(url)) return;
+        try
+        {
+            var bmp = await ArtworkImageHelper.LoadBitmapAsync(url, CoverFlowTextureBuilder.TextureSize);
+            if (bmp is null) return;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (_materialCache.Count > 64) _materialCache.Clear();
+                var pair = CoverFlowTextureBuilder.BuildMaterialPair(bmp);
+                _materialCache[url] = pair;
+                foreach (var slot in _slots)
+                {
+                    if (slot.BoundItemIndex >= 0 && string.Equals(slot.LoadedCoverUrl, url, StringComparison.Ordinal))
+                    {
+                        ApplySlotMaterials(slot, pair);
+                    }
+                }
+            }, DispatcherPriority.Background);
+        }
+        finally
+        {
+            _loadingUrls.Remove(url);
+        }
+    }
+
+    private static void ApplySlotMaterials(CoverSlot3D slot, CoverMaterialPair pair)
+    {
+        slot.CoverModel.Material = pair.CoverMaterial;
+        slot.ReflectionModel.Material = pair.ReflectionMaterial;
     }
 
     private void UpdateMetaOverlay()
@@ -437,6 +514,7 @@ public partial class CoverFlowPageView : UserControl
         }
 
         if (!_isFlipped || _activeIndex < 0 || _activeIndex >= _items.Count || _items[_activeIndex] != item) return;
+        Vm.SyncTrackListPlayingStates(item.Songs);
         FlipTracksList.ItemsSource = item.Songs;
         FlipEmptyHint.Text = "该唱片暂无可展示曲目";
         FlipEmptyHint.Visibility = item.Songs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -444,8 +522,7 @@ public partial class CoverFlowPageView : UserControl
 
     private void OnStagePreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (_isFlipped) return;
-        if (_items.Count <= 1) return;
+        if (_isFlipped || _items.Count <= 1) return;
         StepSelection(e.Delta > 0 ? -1 : 1);
         e.Handled = true;
     }
@@ -470,11 +547,11 @@ public partial class CoverFlowPageView : UserControl
                     _activeIndex = slot.BoundItemIndex;
                     UpdateMetaOverlay();
                     EnsureRenderLoop(true);
+                    PrewarmNeighbors(_activeIndex);
                 }
                 return;
             }
         }
-        // 未命中具体 3D 模型时按点击左右象限切换
         if (pt.X < CoverViewport.ActualWidth * 0.34) StepSelection(-1);
         else if (pt.X > CoverViewport.ActualWidth * 0.66) StepSelection(1);
     }

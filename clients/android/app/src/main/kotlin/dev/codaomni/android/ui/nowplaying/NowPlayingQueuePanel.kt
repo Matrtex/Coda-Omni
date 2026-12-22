@@ -24,13 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,6 +54,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.codaomni.android.ui.components.AnimatedEqualizerWave
 import dev.codaomni.android.ui.components.ArtworkCache
+import dev.codaomni.android.ui.components.CodaSfGlyph
+import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.shared.MusicFormatters
 import dev.codaomni.shared.SongModel
@@ -173,11 +169,11 @@ internal fun ColumnScope.NowPlayingQueuePanel(
                     .clickable(onClick = onClose),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "收起队列",
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.ChevronDown,
                     tint = Color.White.copy(alpha = 0.90f),
-                    modifier = Modifier.size(18.dp),
+                    size = 15.dp,
+                    contentDescription = "收起队列",
                 )
             }
         }
@@ -194,11 +190,10 @@ internal fun ColumnScope.NowPlayingQueuePanel(
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.MusicNote,
                     tint = Color.White.copy(alpha = 0.42f),
-                    modifier = Modifier.size(32.dp),
+                    size = 32.dp,
                 )
                 Text("待播队列暂无歌曲", color = Color.White.copy(alpha = 0.68f), fontSize = 14.sp)
             }
@@ -346,11 +341,10 @@ private fun NowPlayingQueueRow(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.MusicNote,
                     tint = Color.White.copy(alpha = 0.42f),
-                    modifier = Modifier.size(18.dp),
+                    size = 18.dp,
                 )
             }
             if (isCurrent) {
@@ -431,11 +425,11 @@ private fun NowPlayingQueueRow(
                 .clip(CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Rounded.DragHandle,
-                contentDescription = "按住拖动排序",
+            CodaSfIcon(
+                glyph = CodaSfGlyph.DragHandle,
                 tint = Color.White.copy(alpha = if (isDragged) 0.96f else 0.50f),
-                modifier = Modifier.size(18.dp),
+                size = 16.dp,
+                contentDescription = "按住拖动排序",
             )
         }
 
@@ -447,11 +441,11 @@ private fun NowPlayingQueueRow(
                     .background(Color.White.copy(alpha = 0.10f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "从队列移除",
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.Close,
                     tint = Color.White.copy(alpha = 0.68f),
-                    modifier = Modifier.size(12.5.dp),
+                    size = 11.dp,
+                    contentDescription = "从队列移除",
                 )
             }
         }

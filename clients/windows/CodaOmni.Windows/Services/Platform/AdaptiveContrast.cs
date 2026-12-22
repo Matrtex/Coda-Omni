@@ -144,6 +144,7 @@ public static class AdaptiveContrast
         res[ButtonBgKey] = p.ButtonBg;
         res[ButtonFgKey] = p.ButtonFg;
         res[CaretKey] = p.Caret;
+        res["IsLightThemeFlag"] = p.IsBrightBackdrop;
     }
 
     public static void ApplyToHost(FrameworkElement host, bool isBrightBackdrop) =>
@@ -199,7 +200,7 @@ public static class AdaptiveContrast
             Divider: Freeze(0x1A, 0x14, 0x16, 0x20),
             Surface: Freeze(0x12, 0x14, 0x16, 0x20),
             SurfaceStrong: Freeze(0x1E, 0x14, 0x16, 0x20),
-            Border: Freeze(0x1E, 0x14, 0x16, 0x20),
+            Border: Freeze(0x00, 0xFF, 0xFF, 0xFF),
             ButtonBg: Freeze(0xFF, 0x14, 0x15, 0x18),
             ButtonFg: Freeze(0xFF, 0xFF, 0xFF, 0xFF),
             Caret: Freeze(0xFF, 0x14, 0x16, 0x20));

@@ -8,7 +8,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -84,36 +83,36 @@ data class LiquidGlassSpec(
     val trackFill: Color,
 ) {
     companion object {
-        /** 深色模式唯一参数（1:1 同步 Windows DarkSpec：黑曜石画布 #0B0B0D、烟熏黑曜石玻璃 #720B0B0E、0.6dp #15FFFFFF 细边）。 */
+        /** 深色模式唯一参数：黑曜石画布 #0B0B0D、通透液态黑曜水晶、360° 零生硬白边。 */
         val Dark = LiquidGlassSpec(
             isLight = false,
             pageCanvas = Color(0xFF0B0B0D),
-            fallbackFillTop = Color(0xEE16171D),
-            fallbackFillBottom = Color(0xEB0F1015),
-            sheenTop = Color(0x07FFFFFF),
+            fallbackFillTop = Color(0xCC191B22),
+            fallbackFillBottom = Color(0xC4111319),
+            sheenTop = Color(0x0BFFFFFF),
             sheenMid = Color.Transparent,
-            sheenBottom = Color(0x06000000),
-            borderTop = Color(0x15FFFFFF),
-            borderMid = Color(0x0AFFFFFF),
-            borderBottom = Color(0x08FFFFFF),
-            borderWidth = 0.65.dp,
-            shadowColor = Color.Black.copy(alpha = 0.52f),
+            sheenBottom = Color(0x0A000000),
+            borderTop = Color.Transparent,
+            borderMid = Color.Transparent,
+            borderBottom = Color.Transparent,
+            borderWidth = 0.dp,
+            shadowColor = Color.Black.copy(alpha = 0.46f),
             foregroundInk = Color(0xFFF5FFFFFF),
-            secondaryInk = Color(0xA6FFFFFF),
+            secondaryInk = Color(0xA8FFFFFF),
             mutedInk = Color(0x6EFFFFFF),
-            activeAccent = Color(0xFFF2F3F6),
-            activePillBg = Color(0x1CFFFFFF),
-            activePillBorder = Color(0x15FFFFFF),
+            activeAccent = Color(0xFFF5F7FA),
+            activePillBg = Color(0x1EFFFFFF),
+            activePillBorder = Color.Transparent,
             surfaceCardBg = Color(0x12FFFFFF),
-            surfaceBorder = Color(0x15FFFFFF),
-            dividerColor = Color(0x14FFFFFF),
+            surfaceBorder = Color(0x0BFFFFFF),
+            dividerColor = Color(0x12FFFFFF),
             primaryCtaBg = Color(0xFFF2F3F6),
             primaryCtaFg = Color(0xFF0E0F12),
             secondaryCtaBg = Color(0x18FFFFFF),
             secondaryCtaFg = Color(0xFFF2F3F6),
             inputBg = Color(0x12FFFFFF),
-            inputBorder = Color(0x18FFFFFF),
-            inputFocusBorder = Color(0x3CFFFFFF),
+            inputBorder = Color(0x12FFFFFF),
+            inputFocusBorder = Color(0x32FFFFFF),
             trackBg = Color(0x2EFFFFFF),
             trackFill = Color(0xFFF2F3F6),
         )
@@ -156,12 +155,13 @@ data class LiquidGlassSpec(
     }
 }
 
-/** 统一液态玻璃修饰符：存在实时取景宿主时执行 Windows 1:1 真磨砂与浅色光学着色器；独立卡片回落 Windows Standalone 配方。 */
+/** 统一液态玻璃修饰符：存在实时取景宿主时执行 OriginOS 7 / iOS 26 深浅双模式全物理凸面折射着色器；独立卡片平滑回落。 */
 fun Modifier.iosLiquidGlass(
     cornerRadius: Dp = 99.dp,
     tintAlpha: Float = 0.46f,
     elevation: Dp = 10.dp,
     isLight: Boolean = false,
+    pressGlow: Float = 0f,
 ): Modifier = composed {
     val spec = LiquidGlassSpec.of(isLight)
     val shape = IosSquircleShape(cornerRadius)
@@ -178,9 +178,9 @@ fun Modifier.iosLiquidGlass(
     } else {
         null
     }
-    val lightShader = remember(backdrop != null) {
+    val glassShader = remember(backdrop != null) {
         if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(WINDOWS_LIGHT_LIQUID_GLASS_AGSL) }.getOrNull()
+            runCatching { RuntimeShader(ORIGIN_LIQUID_GLASS_AGSL) }.getOrNull()
         } else {
             null
         }
@@ -209,18 +209,19 @@ fun Modifier.iosLiquidGlass(
             val renderedLive = backdrop != null &&
                 blurLayer != null &&
                 myOriginInRoot != Offset.Unspecified &&
-                drawLiveWindowsLiquidGlass(
+                drawLiveOriginLiquidGlass(
                     backdrop = backdrop,
                     myOriginInRoot = myOriginInRoot,
                     cornerRadiusPx = radiusPx,
                     spec = spec,
+                    tintAlpha = tintAlpha,
+                    pressGlow = pressGlow,
                     blurLayer = blurLayer,
                     lensLayer = lensLayer ?: blurLayer,
-                    lightShader = lightShader,
+                    glassShader = glassShader,
                 )
 
             if (!renderedLive) {
-                // 独立态：1:1 对齐 Windows StandaloneFaceBrush（浅色中性银白霜雾零顶面白带 / 深色烟熏黑曜石）
                 if (spec.isLight) {
                     drawRoundRect(
                         brush = Brush.verticalGradient(
@@ -228,14 +229,8 @@ fun Modifier.iosLiquidGlass(
                         ),
                         cornerRadius = CornerRadius(radiusPx, radiusPx),
                     )
-                    // 极轻 0.75dp 外缘轮廓收口，白底清晰独立且彻底零黑边
-                    drawRoundRect(
-                        color = Color(0x0B000000),
-                        cornerRadius = CornerRadius(radiusPx, radiusPx),
-                        style = Stroke(width = 0.75.dp.toPx()),
-                    )
                 } else {
-                    val alphaScale = (0.78f + tintAlpha * 0.22f).coerceIn(0.76f, 0.96f)
+                    val alphaScale = (0.72f + tintAlpha * 0.24f).coerceIn(0.68f, 0.94f)
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
@@ -253,23 +248,23 @@ fun Modifier.iosLiquidGlass(
                         ),
                         cornerRadius = CornerRadius(radiusPx, radiusPx),
                     )
-                    if (spec.borderWidth > 0.dp) {
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                0.0f to spec.borderTop,
-                                0.50f to spec.borderMid,
-                                1.0f to spec.borderBottom,
+                }
+                if (pressGlow > 0.01f) {
+                    drawRoundRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = pressGlow * (if (spec.isLight) 0.24f else 0.16f)),
+                                Color.Transparent,
                             ),
-                            cornerRadius = CornerRadius(radiusPx, radiusPx),
-                            style = Stroke(width = spec.borderWidth.toPx()),
-                        )
-                    }
+                        ),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                    )
                 }
             }
         }
 }
 
-/** 带弹簧膨大反馈的 1:1 极清圆形悬浮玻璃控制球（复用统一深浅液态玻璃参数）。 */
+/** 带弹簧膨大与 OriginOS 7 点触弥散光反馈的圆形悬浮液态玻璃控制球。 */
 @Composable
 fun LiquidGlassOrbButton(
     size: Dp,
@@ -281,9 +276,14 @@ fun LiquidGlassOrbButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 1.06f else 1f,
+        targetValue = if (pressed) 1.07f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "orbScale",
+    )
+    val pressGlow by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+        label = "orbTouchGlow",
     )
 
     Box(
@@ -292,9 +292,10 @@ fun LiquidGlassOrbButton(
             .graphicsLayer(scaleX = scale, scaleY = scale)
             .iosLiquidGlass(
                 cornerRadius = 99.dp,
-                tintAlpha = if (isLight) 0.78f else 0.56f,
+                tintAlpha = if (isLight) 0.45f else 0.36f,
                 elevation = if (isLight) 8.dp else 10.dp,
                 isLight = isLight,
+                pressGlow = pressGlow,
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -341,13 +342,6 @@ fun LiquidGlassFloatingDock(
                         .weight(1f)
                         .clip(RoundedCornerShape(99.dp))
                         .background(if (selected) spec.activePillBg else Color.Transparent)
-                        .then(
-                            if (selected && !spec.isLight) {
-                                Modifier.border(0.65.dp, spec.activePillBorder, RoundedCornerShape(99.dp))
-                            } else {
-                                Modifier
-                            },
-                        )
                         .clickable { onSelectTab(tab.id) }
                         .padding(vertical = 5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -355,7 +349,7 @@ fun LiquidGlassFloatingDock(
                     CodaIcon(
                         kind = tab.icon,
                         tint = itemInk,
-                        size = 20.dp,
+                        size = 19.dp,
                         active = selected,
                     )
                     Text(
@@ -363,6 +357,7 @@ fun LiquidGlassFloatingDock(
                         color = itemInk,
                         fontSize = 10.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
                     )
                 }
             }

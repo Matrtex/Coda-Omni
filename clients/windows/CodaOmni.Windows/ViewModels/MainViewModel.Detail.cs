@@ -8,9 +8,15 @@ namespace CodaOmni.Windows.ViewModels;
 public sealed partial class MainViewModel
 {
     private sealed record DetailBackEntry(string Page, ArtistItem? Artist = null, AlbumItem? Album = null);
+    private sealed record CachedArtistDetail(DateTimeOffset ExpiresAt, ArtistItem Artist, List<SongItem> HotSongs, List<AlbumItem> Albums);
+    private sealed record CachedAlbumDetail(DateTimeOffset ExpiresAt, AlbumItem Album, List<SongItem> Tracks);
+
+    private static readonly TimeSpan DetailCacheTtl = TimeSpan.FromMinutes(5);
 
     private readonly Stack<DetailBackEntry> _detailBackStack = new();
     private readonly HashSet<string> _followedArtists = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, CachedArtistDetail> _artistDetailCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, CachedAlbumDetail> _albumDetailCache = new(StringComparer.OrdinalIgnoreCase);
 
     private ArtistItem? _activeArtist;
     private AlbumItem? _activeAlbum;
@@ -19,6 +25,9 @@ public sealed partial class MainViewModel
     private string _activeCollectionKind = "tracks";
     private string _selectedCollectionGroupKey = "all";
     private bool _isLoadingDetail;
+    private int _artistSongsColumns = 3;
+    private int _artistLoadGen;
+    private int _albumLoadGen;
 
     public ArtistItem? ActiveArtist
     {
@@ -63,6 +72,23 @@ public sealed partial class MainViewModel
         ArtistHotSongs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasArtistAlbumsVisibility =>
         ArtistAlbums.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public AlbumItem? ArtistLatestAlbum => ArtistAlbums.FirstOrDefault();
+    public Visibility HasArtistLatestAlbumVisibility =>
+        ArtistLatestAlbum is not null ? Visibility.Visible : Visibility.Collapsed;
+    public IEnumerable<SongItem> ArtistTopSongsPreview => ArtistHotSongs.Take(Math.Clamp(_artistSongsColumns, 2, 4) * 3);
+
+    public void UpdateArtistSongsColumns(int columns)
+    {
+        var clamped = Math.Clamp(columns, 2, 4);
+        if (_artistSongsColumns == clamped) return;
+        _artistSongsColumns = clamped;
+        OnPropertyChanged(nameof(ArtistTopSongsPreview));
+    }
+    public string FollowArtistIconKey => IsActiveArtistFollowed ? "starFill" : "starOutline";
+    public string ArtistBioText =>
+        !string.IsNullOrWhiteSpace(ActiveArtist?.BriefDesc)
+            ? ActiveArtist.BriefDesc.Trim()
+            : (ActiveArtist is null ? string.Empty : $"{ActiveArtist.Name} · {ActiveArtist.StatsLine}");
     public Visibility HasAlbumDescVisibility =>
         !string.IsNullOrWhiteSpace(ActiveAlbum?.Description) ? Visibility.Visible : Visibility.Collapsed;
 
@@ -250,6 +276,7 @@ public sealed partial class MainViewModel
         }
         OnPropertyChanged(nameof(IsActiveArtistFollowed));
         OnPropertyChanged(nameof(FollowArtistGlyph));
+        OnPropertyChanged(nameof(FollowArtistIconKey));
     }
 
     public async Task OpenArtistDetailAsync(
@@ -269,6 +296,21 @@ public sealed partial class MainViewModel
             SourceId = sourceId ?? string.Empty,
             Name = artistName,
         };
+        var cacheKey = $"{placeholder.SourceId}|{placeholder.Id}|{artistName.Trim()}";
+        var gen = ++_artistLoadGen;
+        if (_artistDetailCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > DateTimeOffset.UtcNow)
+        {
+            ActiveArtist = cached.Artist;
+            ArtistHotSongs.Clear();
+            foreach (var s in cached.HotSongs) ArtistHotSongs.Add(s);
+            ArtistAlbums.Clear();
+            foreach (var al in cached.Albums) ArtistAlbums.Add(al);
+            IsLoadingDetail = false;
+            ActivePage = "artist";
+            NotifyArtistDetailChanged();
+            return;
+        }
+
         ActiveArtist = placeholder;
         ArtistHotSongs.Clear();
         ArtistAlbums.Clear();
@@ -279,19 +321,31 @@ public sealed partial class MainViewModel
         try
         {
             var res = await _bridge.FetchArtistDetailAsync(placeholder.SourceId, placeholder.Id, artistName);
+            if (_artistLoadGen != gen) return;
             if (res.HasValue)
             {
+                var topSongs = res.Value.HotSongs.Take(24).ToList();
+                var topAlbums = res.Value.Albums.Take(24).ToList();
+                if (_artistDetailCache.Count > 48) _artistDetailCache.Clear();
+                _artistDetailCache[cacheKey] = new CachedArtistDetail(
+                    DateTimeOffset.UtcNow + DetailCacheTtl,
+                    res.Value.Artist,
+                    topSongs,
+                    topAlbums);
                 ActiveArtist = res.Value.Artist;
                 ArtistHotSongs.Clear();
-                foreach (var s in res.Value.HotSongs.Take(21)) ArtistHotSongs.Add(s);
+                foreach (var s in topSongs) ArtistHotSongs.Add(s);
                 ArtistAlbums.Clear();
-                foreach (var al in res.Value.Albums.Take(20)) ArtistAlbums.Add(al);
+                foreach (var al in topAlbums) ArtistAlbums.Add(al);
             }
         }
         finally
         {
-            IsLoadingDetail = false;
-            NotifyArtistDetailChanged();
+            if (_artistLoadGen == gen)
+            {
+                IsLoadingDetail = false;
+                NotifyArtistDetailChanged();
+            }
         }
     }
 
@@ -314,6 +368,19 @@ public sealed partial class MainViewModel
             Name = albumName,
             ArtistName = string.IsNullOrWhiteSpace(artistName) ? "未知歌手" : artistName,
         };
+        var cacheKey = $"{placeholder.SourceId}|{placeholder.Id}|{albumName.Trim()}|{artistName?.Trim()}";
+        var gen = ++_albumLoadGen;
+        if (_albumDetailCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > DateTimeOffset.UtcNow)
+        {
+            ActiveAlbum = cached.Album;
+            AlbumTracks.Clear();
+            foreach (var t in cached.Tracks) AlbumTracks.Add(t);
+            IsLoadingDetail = false;
+            ActivePage = "album";
+            NotifyAlbumDetailChanged();
+            return;
+        }
+
         ActiveAlbum = placeholder;
         AlbumTracks.Clear();
         ActivePage = "album";
@@ -323,8 +390,14 @@ public sealed partial class MainViewModel
         try
         {
             var res = await _bridge.FetchAlbumDetailAsync(placeholder.SourceId, placeholder.Id, albumName, artistName);
+            if (_albumLoadGen != gen) return;
             if (res.HasValue)
             {
+                if (_albumDetailCache.Count > 48) _albumDetailCache.Clear();
+                _albumDetailCache[cacheKey] = new CachedAlbumDetail(
+                    DateTimeOffset.UtcNow + DetailCacheTtl,
+                    res.Value.Album,
+                    res.Value.Tracks);
                 ActiveAlbum = res.Value.Album;
                 AlbumTracks.Clear();
                 foreach (var t in res.Value.Tracks) AlbumTracks.Add(t);
@@ -332,8 +405,11 @@ public sealed partial class MainViewModel
         }
         finally
         {
-            IsLoadingDetail = false;
-            NotifyAlbumDetailChanged();
+            if (_albumLoadGen == gen)
+            {
+                IsLoadingDetail = false;
+                NotifyAlbumDetailChanged();
+            }
         }
     }
 
@@ -416,8 +492,13 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasArtistAliasVisibility));
         OnPropertyChanged(nameof(HasArtistSongsVisibility));
         OnPropertyChanged(nameof(HasArtistAlbumsVisibility));
+        OnPropertyChanged(nameof(ArtistLatestAlbum));
+        OnPropertyChanged(nameof(HasArtistLatestAlbumVisibility));
+        OnPropertyChanged(nameof(ArtistTopSongsPreview));
+        OnPropertyChanged(nameof(ArtistBioText));
         OnPropertyChanged(nameof(IsActiveArtistFollowed));
         OnPropertyChanged(nameof(FollowArtistGlyph));
+        OnPropertyChanged(nameof(FollowArtistIconKey));
     }
 
     private void NotifyAlbumDetailChanged()

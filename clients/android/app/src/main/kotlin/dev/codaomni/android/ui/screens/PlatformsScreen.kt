@@ -1,4 +1,4 @@
-// Android 平台与个人中心视图：统一聚合账号头像、插件中心按需下载、本地导入、全源刷新、已下载平台登录与设置子页。
+// Android「我的」个人与音乐平台中心视图：整合听歌概览、我喜欢的音乐/最近播放/本地无损入口、社区插件按需下载、账号同步与设置子页。
 
 package dev.codaomni.android.ui.screens
 
@@ -10,31 +10,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,30 +35,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.playback.OemMediaCompat
-import dev.codaomni.android.ui.components.CodaIcon
-import dev.codaomni.android.ui.components.CodaIconKind
+import dev.codaomni.android.ui.components.CodaSfGlyph
+import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlatformAccountCard
 import dev.codaomni.android.ui.components.PlatformAuthDialog
 import dev.codaomni.android.ui.components.PlatformsAdvancedSection
 import dev.codaomni.android.ui.components.PluginHubCatalogCard
-import dev.codaomni.android.ui.components.QuickToolTile
+import dev.codaomni.android.ui.components.ProfileHeaderHubCard
+import dev.codaomni.android.ui.components.ProfilePersonalAssetCard
+import dev.codaomni.android.ui.components.ProfileSubpage
+import dev.codaomni.android.ui.components.ProfileTrackCollectionSubpage
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
 import dev.codaomni.android.ui.components.rememberPageTopInset
 import dev.codaomni.shared.BootstrapCatalogModel
 import dev.codaomni.shared.BridgeApiClient
+import dev.codaomni.shared.ListeningRecordModel
+import dev.codaomni.shared.ListeningReportModel
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginSummaryModel
 import dev.codaomni.shared.SongModel
@@ -90,11 +80,17 @@ fun PlatformsScreen(
     onBridgeUrlChange: (String) -> Unit,
     onConnectBridge: () -> Unit,
     plugins: List<PluginSummaryModel>,
-    likedCount: Int,
+    records: List<ListeningRecordModel>,
+    localTracks: List<SongModel>,
+    likedTracks: List<SongModel>,
+    activeSongKey: String?,
+    isPlaying: Boolean,
     syncStatus: String,
     loggedInAccount: PlatformAccountModel?,
     headerAvatarBmp: ImageBitmap?,
     isLight: Boolean,
+    onPlayTracks: (List<SongModel>, Int, String?) -> Unit,
+    onEnqueueNext: (SongModel) -> Unit,
     onStatusMessage: (String) -> Unit,
     onAuthChanged: () -> Unit,
     onImportLikedSongs: (List<SongModel>) -> Unit,
@@ -109,7 +105,7 @@ fun PlatformsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val spec = LiquidGlassSpec.of(isLight)
-    var settingsOpen by remember { mutableStateOf(false) }
+    var activeSubpage by remember { mutableStateOf(ProfileSubpage.NONE) }
     var hubUrlInput by remember { mutableStateOf(bridge.pluginEngine.getHubUrl()) }
     var hubCatalog by remember { mutableStateOf(BootstrapCatalogModel(false)) }
     var busyPluginId by remember { mutableStateOf<String?>(null) }
@@ -121,9 +117,20 @@ fun PlatformsScreen(
     val oemProfile = remember { OemMediaCompat.detectOemProfile() }
     val notifGranted = OemMediaCompat.hasNotificationPermission(context)
     val batteryOk = OemMediaCompat.isIgnoringBatteryOptimizations(context)
+    val report = remember(records) { ListeningReportModel.build(records) }
+    val recentSongs = remember(records) {
+        val seen = HashSet<String>()
+        buildList {
+            for (r in records.asReversed()) {
+                val song = r.song
+                if (song.id.isNotBlank() && seen.add(song.songKey)) add(song)
+                if (size >= 40) break
+            }
+        }
+    }
 
-    BackHandler(enabled = settingsOpen) {
-        settingsOpen = false
+    BackHandler(enabled = activeSubpage != ProfileSubpage.NONE) {
+        activeSubpage = ProfileSubpage.NONE
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -155,9 +162,9 @@ fun PlatformsScreen(
     }
 
     AnimatedContent(
-        targetState = settingsOpen,
+        targetState = activeSubpage,
         transitionSpec = {
-            if (targetState) {
+            if (targetState != ProfileSubpage.NONE) {
                 (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200))) togetherWith
                     (slideOutHorizontally(tween(200)) { -it / 5 } + fadeOut(tween(150)))
             } else {
@@ -165,43 +172,49 @@ fun PlatformsScreen(
                     (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(160)))
             }
         },
-        label = "platformsSettingsNav",
-    ) { inSettings ->
-        if (inSettings) {
-            val topInset = rememberPageTopInset()
-            Column(
-                modifier = Modifier.fillMaxSize().padding(top = topInset),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(IosSquircleShape(99.dp))
-                        .background(spec.surfaceCardBg)
-                        .clickable { settingsOpen = false }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回平台",
-                        tint = spec.foregroundInk,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "设置与关于",
-                        color = spec.foregroundInk,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+        label = "profileSubpageNav",
+    ) { subpage ->
+        when (subpage) {
+            ProfileSubpage.SETTINGS -> {
+                val topInset = rememberPageTopInset()
+                Column(modifier = Modifier.fillMaxSize().padding(top = topInset), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.clip(IosSquircleShape(99.dp)).background(spec.surfaceCardBg).clickable { activeSubpage = ProfileSubpage.NONE }.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CodaSfIcon(glyph = CodaSfGlyph.ChevronLeft, tint = spec.foregroundInk, size = 14.dp, contentDescription = "返回我的")
+                        Text("设置与关于", color = spec.foregroundInk, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    SettingsScreen(bridge = bridge, isLight = isLight, onRefreshBridge = onRefreshAll)
                 }
-                SettingsScreen(
-                    bridge = bridge,
-                    isLight = isLight,
-                    onRefreshBridge = onRefreshAll,
-                )
+                return@AnimatedContent
             }
-            return@AnimatedContent
+            ProfileSubpage.LIKED -> {
+                ProfileTrackCollectionSubpage(
+                    title = "我喜欢的音乐", emptyTitle = "还没有收藏的曲目", emptyHint = "在正在播放页点击红心，或在下方登录平台账号后同步喜爱歌单。",
+                    tracks = likedTracks, activeSongKey = activeSongKey, isPlaying = isPlaying, isLight = isLight,
+                    onBack = { activeSubpage = ProfileSubpage.NONE }, onPlayTracks = onPlayTracks, onEnqueueNext = onEnqueueNext,
+                )
+                return@AnimatedContent
+            }
+            ProfileSubpage.RECENT -> {
+                ProfileTrackCollectionSubpage(
+                    title = "最近播放", emptyTitle = "暂无播放历史", emptyHint = "播放任意曲目后，听歌历史与统计将自动汇聚于此。",
+                    tracks = recentSongs, activeSongKey = activeSongKey, isPlaying = isPlaying, isLight = isLight,
+                    onBack = { activeSubpage = ProfileSubpage.NONE }, onPlayTracks = onPlayTracks, onEnqueueNext = onEnqueueNext,
+                )
+                return@AnimatedContent
+            }
+            ProfileSubpage.LOCAL -> {
+                ProfileTrackCollectionSubpage(
+                    title = "本地无损", emptyTitle = "暂未导入本地音频", emptyHint = "支持 FLAC / WAV / ALAC / MP3 / M4A 等本机无损离线音频。",
+                    tracks = localTracks, activeSongKey = activeSongKey, isPlaying = isPlaying, isLight = isLight, showImportAction = true,
+                    onBack = { activeSubpage = ProfileSubpage.NONE }, onImportLocalAudio = onImportLocalAudio, onPlayTracks = onPlayTracks, onEnqueueNext = onEnqueueNext,
+                )
+                return@AnimatedContent
+            }
+            ProfileSubpage.NONE -> Unit
         }
 
         val loggedInCount = platforms.count { it.loggedIn }
@@ -216,158 +229,40 @@ fun PlatformsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "mobile-hub-card") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .iosLiquidGlass(
-                            cornerRadius = 20.dp,
-                            tintAlpha = if (isLight) 0.84f else 0.40f,
-                            elevation = if (isLight) 10.dp else 8.dp,
-                            isLight = isLight,
-                        )
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(CircleShape)
-                                .background(spec.inputBg),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (headerAvatarBmp != null) {
-                                Image(
-                                    bitmap = headerAvatarBmp,
-                                    contentDescription = loggedInAccount?.nickname ?: "账号",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else if (loggedInAccount != null) {
-                                Text(
-                                    text = loggedInAccount.nickname.take(1).uppercase().ifEmpty { "乐" },
-                                    color = spec.foregroundInk,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            } else {
-                                CodaIcon(kind = CodaIconKind.Platforms, tint = spec.secondaryInk, size = 22.dp)
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = loggedInAccount?.nickname?.ifBlank { "已登录听友" } ?: "访客畅听模式",
-                                color = spec.foregroundInk,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (loggedInCount > 0) {
-                                    "已连接 $loggedInCount 个音乐平台 · 喜爱 $likedCount 首"
-                                } else if (platforms.isNotEmpty()) {
-                                    "已下载 ${platforms.size} 个平台插件 · 登录可同步个人歌单"
-                                } else {
-                                    "纯净播放器 · 在下方插件中心按需点击下载平台"
-                                },
-                                color = spec.secondaryInk,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                ProfileHeaderHubCard(
+                    loggedInAccount = loggedInAccount,
+                    headerAvatarBmp = headerAvatarBmp,
+                    loggedInCount = loggedInCount,
+                    installedPlatformCount = platforms.size,
+                    likedCount = likedTracks.size,
+                    romName = oemProfile.romName,
+                    notifGranted = notifGranted,
+                    batteryOk = batteryOk,
+                    isLight = isLight,
+                    spec = spec,
+                    primaryBtnColors = primaryBtnColors,
+                    secondaryBtnColors = secondaryBtnColors,
+                    onImportLocalAudio = onImportLocalAudio,
+                    onRefreshAll = {
+                        onRefreshAll()
+                        onStatusMessage("已刷新全平台推荐与歌单数据")
+                    },
+                    onOpenSettings = { activeSubpage = ProfileSubpage.SETTINGS },
+                    onOpenNotificationSettings = { OemMediaCompat.openNotificationSettings(context) },
+                    onOpenBatterySettings = { OemMediaCompat.openBatteryOptimizationSettings(context) },
+                )
+            }
 
-                    HorizontalDivider(color = spec.dividerColor, thickness = 0.7.dp)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        QuickToolTile(
-                            label = "导入本地音频",
-                            spec = spec,
-                            modifier = Modifier.weight(1f),
-                            onClick = onImportLocalAudio,
-                        ) {
-                            CodaIcon(kind = CodaIconKind.LocalMusic, tint = spec.foregroundInk, size = 18.dp)
-                        }
-                        QuickToolTile(
-                            label = "刷新全源",
-                            spec = spec,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                onRefreshAll()
-                                onStatusMessage("已刷新全平台推荐与歌单数据")
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "刷新",
-                                tint = if (isLight) Color(0xFF15803D) else Color(0xFF4ADE80),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(IosSquircleShape(14.dp))
-                            .background(spec.surfaceCardBg)
-                            .clickable { settingsOpen = true }
-                            .padding(horizontal = 12.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CodaIcon(kind = CodaIconKind.Settings, tint = spec.foregroundInk, size = 18.dp)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "设置与关于",
-                                color = spec.foregroundInk,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "${oemProfile.romName} · 版本检查与系统播控适配",
-                                color = spec.secondaryInk,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "进入设置",
-                            tint = spec.mutedInk,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-
-                    if (!notifGranted || !batteryOk) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (!notifGranted) {
-                                Button(
-                                    onClick = { OemMediaCompat.openNotificationSettings(context) },
-                                    shape = IosSquircleShape(99.dp),
-                                    colors = primaryBtnColors,
-                                ) { Text("开启通知/灵动岛", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
-                            }
-                            if (!batteryOk) {
-                                Button(
-                                    onClick = { OemMediaCompat.openBatteryOptimizationSettings(context) },
-                                    shape = IosSquircleShape(99.dp),
-                                    colors = secondaryBtnColors,
-                                ) { Text("后台防杀白名单", fontSize = 11.5.sp) }
-                            }
-                        }
-                    }
-                }
+            item(key = "personal-assets") {
+                ProfilePersonalAssetCard(
+                    report = report,
+                    likedCount = likedTracks.size,
+                    recentCount = recentSongs.size,
+                    localCount = localTracks.size,
+                    isLight = isLight,
+                    spec = spec,
+                    onOpenSubpage = { activeSubpage = it },
+                )
             }
 
             item(key = "plugin-hub-catalog") {
@@ -547,7 +442,7 @@ fun PlatformsScreen(
                         bridgeUrlInput = bridgeUrlInput,
                         onBridgeUrlChange = onBridgeUrlChange,
                         onConnectBridge = onConnectBridge,
-                        likedCount = likedCount,
+                        likedCount = likedTracks.size,
                         syncStatus = syncStatus,
                         pluginUrlInput = pluginUrlInput,
                         onPluginUrlChange = { pluginUrlInput = it },

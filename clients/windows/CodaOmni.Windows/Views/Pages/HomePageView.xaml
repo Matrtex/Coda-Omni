@@ -317,7 +317,10 @@
                     <ItemsControl ItemsSource="{Binding PickTracks}" Margin="0,0,-28,0">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
-                                <UniformGrid Columns="2" />
+                                <UniformGrid Columns="2"
+                                             services:ResponsiveGridHelper.TargetItemWidth="440"
+                                             services:ResponsiveGridHelper.MinColumns="2"
+                                             services:ResponsiveGridHelper.MaxColumns="3" />
                             </ItemsPanelTemplate>
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>

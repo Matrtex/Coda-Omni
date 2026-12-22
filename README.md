@@ -60,7 +60,24 @@
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows/coverflow-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/windows/coverflow-light.png"><img src="docs/images/screenshots/windows/coverflow-light.png" width="48%" alt="Coda-Omni Windows 原生 3D Cover Flow 封面流"></picture>
   &nbsp;
   <img src="docs/images/screenshots/windows/search-dark.png" width="48%" alt="Coda-Omni Windows 聚合搜索与动态随机热词探索">
-  <p><sub>上：Windows 原生主页（深色烟熏黑曜石 / 浅色 iPadOS 26 晶透折光胶囊与单行渐隐货架） · 沉浸式封面流光与逐字进度同步歌词大屏 ｜ 下：纯原生 WPF 3D Cover Flow 镜像倒影封面流 · 按平台实时随机音乐热词与全量单曲/歌手/专辑浏览页</sub></p>
+  <p><sub>上：Windows 原生主页（深色黑曜水晶 / 浅色晶透银雾折光胶囊与单行渐隐货架） · 沉浸式封面流光与逐字进度同步歌词大屏 ｜ 下：纯原生 WPF 3D Cover Flow 镜像倒影封面流 · 按平台实时随机音乐热词与全量单曲/歌手/专辑浏览页</sub></p>
+</div>
+
+## Android 15 原生旗舰移动端（Jetpack Compose + OriginOS 7 物理液态玻璃）
+
+纯原生 Kotlin + Jetpack Compose + Media3 + 本地 QuickJS 隔离沙盒实现，搭载 Android 13+ **AGSL 深浅双模式实时物理液态玻璃着色器**（轻透空间模糊 + 紧凑外缘光学倒角折射 + 1dp 纤锐 45° 斜角边缘光 + 点触弥散光）、极简 **`3 + 1`（主页 · 新发现 · 我的 + 搜索球）** 悬浮底栏、水状黏性 Metaball 播放功能展开球以及去中心化社区插件按需一键下载。
+
+<div align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/home-light.png"><img src="docs/images/screenshots/android/home-light.png" width="18.8%" alt="Coda-Omni Android 主页与 3+1 液态玻璃底栏"></picture>
+  &nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/discover-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/discover-light.png"><img src="docs/images/screenshots/android/discover-light.png" width="18.8%" alt="Coda-Omni Android 新发现与多源探索"></picture>
+  &nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/nowplaying-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/nowplaying-light.png"><img src="docs/images/screenshots/android/nowplaying-light.png" width="18.8%" alt="Coda-Omni Android 正在播放与多彩流光液态玻璃底栏"></picture>
+  &nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/lyrics-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/lyrics-light.png"><img src="docs/images/screenshots/android/lyrics-light.png" width="18.8%" alt="Coda-Omni Android 进度同步逐字歌词舞台"></picture>
+  &nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/profile-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/profile-light.png"><img src="docs/images/screenshots/android/profile-light.png" width="18.8%" alt="Coda-Omni Android 我的个人资产与去中心化插件中心"></picture>
+  <p><sub>左起：Android 15 原生主页（7 平台插件 Logo + 3+1 实时折射底栏与播放胶囊） · 1:1 桌面级「新发现」 · 正在播放多彩流光与零白边水状黏性底栏 · 逐字进度歌词大屏 · 「我的」个人资产与开放社区插件中心（随 GitHub 深浅模式自动切换）</sub></p>
 </div>
 
 ## Web / PWA 原生客户端（浏览器实机效果）
@@ -114,9 +131,9 @@
 
 | 阶段 | 平台 | 目录 | 技术栈（纯原生） | 交付状态 |
 | --- | --- | --- | --- | --- |
-| Phase 0 | 共享核心 & 双核桥接引擎 | `core/`、`server/bridge-rs/`、`server/bridge/` | TypeScript + Rust/QuickJS 单文件引擎 + Node.js VM 沙盒 | ✅ 已交付（核心 8 项 + Rust 9 项 + Bridge 3 项测试通过） |
+| Phase 0 | 共享核心 & 双核桥接引擎 | `core/`、`server/bridge-rs/`、`server/bridge/` | TypeScript + Rust/QuickJS 单文件引擎 + Node.js VM 沙盒 | ✅ 已交付（核心 8 项 + Rust 13 项 + Bridge 3 项测试通过） |
 | Phase 1 | **Web 端（含 PWA）** | `clients/web/` | React 19 + Vite + WebGL2 液态玻璃 + 双轨 Crossfade Audio | ✅ 已交付（生产构建与双色实机截图） |
-| Phase 2 | **Windows 桌面端** | `clients/windows/` | .NET 10 WPF + HLSL 液态折光着色器 + 托盘玻璃菜单 + 水波桌面歌词 | ✅ 已交付（131 项回归测试 + 一键 `.exe` 安装向导） |
+| Phase 2 | **Windows 桌面端** | `clients/windows/` | .NET 10 WPF + HLSL 物理液态玻璃着色器 + 托盘玻璃菜单 + 水波桌面歌词 | ✅ 已交付（285 项回归测试 + 一键 `.exe` 安装向导） |
 | Phase 3 | **Linux 桌面端** | `clients/linux/` | GTK4 + Libadwaita + GStreamer + MPRIS2 D-Bus | ✅ 已交付（6/6 单测 + `.deb` 安装包） |
 | Phase 4 | **Android & Wear OS** | `clients/android/` | Kotlin + Jetpack Compose + Media3 + 8 厂商媒体适配 + Wear OS | ✅ 已交付（单测 + APK / Wear APK 自动发版） |
 | Phase 5 | **Apple 全端（iOS / iPadOS / iPod touch / macOS / watchOS）** | `apple/` | SwiftUI（下探 iOS 15.0）+ AVPlayer + JavaScriptCore + WatchKit | ✅ 已交付（全端 CI 编译测试 + `.dmg` / `.ipa` 自动发版） |
@@ -127,7 +144,7 @@
 
 <h2 id="核心特性">核心特性</h2>
 
-- **深浅双套单一液态玻璃光学基准**：全端所有液态玻璃组件统一共享一套深色（烟熏黑曜石 `#720B0B0E`）与浅色（iPadOS 26 双区折射零黑边）参数；搭配 `AdaptiveContrast` 动态背景亮度检测器，确保亮色封面与浅色页面上文字和按钮始终锐利可读。
+- **OriginOS 7 / iOS 26 统一物理液态玻璃光学基准**：全端统一采用空间体系轻透模糊（`10–11.5dp`）、紧凑外缘倒角光学折射与微色散、动态透彩增艳及物理级 `1dp` 45° 斜角边缘光（彻底告别 360° 死板白边），搭配点触弥散光与 `AdaptiveContrast` 动态亮度护字，确保深浅双色与多彩封面上文字始终锐利通透。
 - **Apple Music 风格进度同步歌词变色**：覆盖 YRC / KRC / AMLL TTML 逐字与标准 LRC 逐行柔焦流光变色、对称高斯景深模糊、滚轮 38% 黄金区阅读聚焦（3.2s 自动回弹）、对唱分栏、双语翻译、罗马音及 `±0.5s` 偏移微调。
 - **纯插件按需下载 + 跨端隔离沙盒**：主程序零内置商业平台，零法律与合规包袱；用户连接外部插件分发源（如独立部署的插件 Hub 或开源订阅源）后可按需点击下载目标平台插件包至本机沙盒运行（Windows/Linux/Web/小程序走 `coda-bridge`，Android 走本机 QuickJS，Apple 走本机 JavaScriptCore），支持 SHA-256 完整性校验、动态图标与一键卸载，同时完整兼容 `.codaplugin`（格式 1）、`.qplug` 与洛雪 `globalThis.lx` 脚本。
 - **单行水平渐隐货架与全页深入探索**：所有推荐歌单、精选专辑与搜索热词均支持流畅横向滚动与右侧柔焦渐隐引导，所有带 `>` 的分区标题均可一键展开完整集合视图；搜索页按选中平台实时拉取并随机展示热门搜索词。
@@ -160,7 +177,7 @@ npm install
 # 2. 启动插件桥接服务（4318）与原生 Web 端（5173）
 npm run dev
 
-# 或运行轻量 Rust 桥接引擎（内置 5 平台合规适配 + QuickJS 沙盒）
+# 或运行轻量 Rust 桥接引擎（纯插件零内置 + QuickJS 隔离沙盒）
 cargo run --release --manifest-path server/bridge-rs/Cargo.toml
 ```
 

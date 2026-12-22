@@ -9,6 +9,7 @@ struct PlatformsView: View {
     @Binding var bridgeOnline: Bool
     @Binding var bridgeInput: String
     @Binding var authPlatforms: [PlatformAccountSummary]
+    var localTracks: [SongModel] = []
     let pagePadding: CGFloat
     let isWide: Bool
     var onImportLocal: (() -> Void)? = nil
@@ -28,7 +29,7 @@ struct PlatformsView: View {
     @State private var hubErrorMsg = ""
     @State private var loginPlatform: PlatformAccountSummary?
     @State private var showAdvanced = false
-    @State private var showSettingsSubpage = false
+    @State private var activeSubpage: MobileProfileSubpage = .none
 
     private var spec: CodaLiquidGlassSpec {
         CodaLiquidGlassSpec.resolved(for: colorScheme)
@@ -37,16 +38,16 @@ struct PlatformsView: View {
     var body: some View {
         let currentSpec = spec
         Group {
-            if !isWide && showSettingsSubpage {
+            if !isWide && activeSubpage == .settings {
                 VStack(alignment: .leading, spacing: 8) {
                     Button(action: {
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                            showSettingsSubpage = false
+                            activeSubpage = .none
                         }
                     }) {
                         HStack(spacing: 5) {
                             Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
-                            Text("返回平台").font(.system(size: 13.5, weight: .semibold))
+                            Text("返回我的").font(.system(size: 13.5, weight: .semibold))
                         }
                         .foregroundColor(currentSpec.primaryInk)
                         .padding(.horizontal, 12)
@@ -69,21 +70,61 @@ struct PlatformsView: View {
                     DragGesture(minimumDistance: 20).onEnded { value in
                         if value.startLocation.x < 34 && value.translation.width > 64 {
                             withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                                showSettingsSubpage = false
+                                activeSubpage = .none
                             }
                         }
                     }
                 )
+            } else if !isWide && activeSubpage == .liked {
+                ProfileTrackSubpageView(
+                    title: "我喜欢的音乐",
+                    emptyTitle: "还没有收藏的曲目",
+                    emptyHint: "在正在播放页点击红心，或在下方登录平台账号后同步喜爱歌单。",
+                    tracks: audio.favorites,
+                    pagePadding: pagePadding,
+                    spec: currentSpec,
+                    onBack: { withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) { activeSubpage = .none } }
+                )
+            } else if !isWide && activeSubpage == .recent {
+                ProfileTrackSubpageView(
+                    title: "最近播放",
+                    emptyTitle: "暂无播放历史",
+                    emptyHint: "播放任意曲目后，听歌历史与统计将自动汇聚于此。",
+                    tracks: audio.history.map { $0.song },
+                    pagePadding: pagePadding,
+                    spec: currentSpec,
+                    onBack: { withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) { activeSubpage = .none } }
+                )
+            } else if !isWide && activeSubpage == .local {
+                ProfileTrackSubpageView(
+                    title: "本地无损",
+                    emptyTitle: "暂未导入本地音频",
+                    emptyHint: "支持 FLAC / WAV / ALAC / MP3 / M4A 等本机无损离线音频。",
+                    tracks: localTracks,
+                    pagePadding: pagePadding,
+                    spec: currentSpec,
+                    onImportLocal: onImportLocal,
+                    onBack: { withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) { activeSubpage = .none } }
+                )
             } else {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 18) {
-                        Text(isWide ? "音乐平台与插件中心" : "平台")
+                        Text(isWide ? "音乐平台与插件中心" : "我的")
                             .font(.system(size: isWide ? 32 : 28, weight: .bold))
                             .foregroundColor(currentSpec.primaryInk)
                             .padding(.trailing, isWide ? 44 : 52)
 
                         if !isWide {
                             mobileHubCard(spec: currentSpec)
+                            ProfilePersonalAssetsCardView(
+                                localTracksCount: localTracks.count,
+                                spec: currentSpec,
+                                onOpenSubpage: { target in
+                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                                        activeSubpage = target
+                                    }
+                                }
+                            )
                         }
 
                         PluginHubCatalogCardView(
@@ -229,7 +270,7 @@ struct PlatformsView: View {
 
             Button(action: {
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-                    showSettingsSubpage = true
+                    activeSubpage = .settings
                 }
             }) {
                 HStack(spacing: 10) {

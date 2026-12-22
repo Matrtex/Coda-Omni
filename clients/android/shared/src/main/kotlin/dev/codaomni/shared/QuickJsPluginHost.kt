@@ -107,16 +107,19 @@ internal class QuickJsPluginHost(
 
     private suspend fun evalAsyncJson(runtime: QuickJs, promiseExpr: String, fileName: String): JSONObject {
         val runner = """
-            (function () {
-              globalThis.__codaPendingResult = null;
-              Promise.resolve($promiseExpr).then(
-                function (v) { globalThis.__codaPendingResult = typeof v === 'string' ? v : JSON.stringify({ ok: v === undefined ? null : v }); },
-                function (e) { globalThis.__codaPendingResult = JSON.stringify({ __err: (e && e.name) || 'Error', message: (e && e.message) || String(e) }); }
-              );
-            })();
+            globalThis.__coda_res = null;
+            Promise.resolve($promiseExpr).then(
+              function (v) {
+                globalThis.__coda_res = typeof v === 'string' ? v : JSON.stringify({ ok: v === undefined ? null : v });
+              },
+              function (e) {
+                globalThis.__coda_res = JSON.stringify({ __err: (e && e.name) || 'Error', message: (e && e.message) || String(e) });
+              }
+            );
+            undefined;
         """.trimIndent()
         runtime.evaluate<Any?>(runner, fileName)
-        val raw = runtime.evaluate<String?>("globalThis.__codaPendingResult", "${fileName}_res.js")
+        val raw = runtime.evaluate<String?>("globalThis.__coda_res", "${fileName}_res.js")
             ?: throw IllegalStateException("插件沙盒未返回结果")
         return JSONObject(raw)
     }
@@ -283,7 +286,7 @@ internal class QuickJsPluginHost(
         when {
             p.has("json") && !p.isNull("json") -> {
                 contentType = "application/json; charset=utf-8"
-                bodyBytes = p.opt("json").toString().toByteArray(Charsets.UTF_8)
+                bodyBytes = p.opt("json")?.toString().orEmpty().toByteArray(Charsets.UTF_8)
             }
             p.has("form") && !p.isNull("form") -> {
                 contentType = "application/x-www-form-urlencoded; charset=utf-8"
@@ -297,7 +300,7 @@ internal class QuickJsPluginHost(
                     }
                     parts.joinToString("&")
                 } else {
-                    formRaw.toString()
+                    formRaw?.toString().orEmpty()
                 }
                 bodyBytes = formStr.toByteArray(Charsets.UTF_8)
             }

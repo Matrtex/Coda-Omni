@@ -407,8 +407,8 @@ if (repoRoot is not null)
     // 14. 全应用深浅双套单一液态玻璃参数基准回归（播放胶囊、卡片按钮、轻提示、抽屉、音质浮层、托盘菜单与进度水珠零独立参数）
     var floatingXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "FloatingPlayerBarView.xaml"));
     var floatingCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "FloatingPlayerBarView.xaml.cs"));
-    AssertTrue(LiquidGlassMaterial.LightSpec.IsLight && LiquidGlassMaterial.LightSpec.UsesLightLensShader, "浅色唯一液态玻璃基准启用 GPU 折射透镜");
-    AssertTrue(!LiquidGlassMaterial.DarkSpec.IsLight && !LiquidGlassMaterial.DarkSpec.UsesLightLensShader, "深色唯一液态玻璃基准采用烟熏黑曜石全透磨砂");
+    AssertTrue(LiquidGlassMaterial.LightSpec.IsLight && LiquidGlassMaterial.LightSpec.UsesLightLensShader, "浅色唯一液态玻璃基准启用 ps_2_0 物理折射透镜");
+    AssertTrue(!LiquidGlassMaterial.DarkSpec.IsLight && LiquidGlassMaterial.DarkSpec.UsesLightLensShader, "深色唯一液态玻璃基准统一启用 ps_2_0 黑曜水晶物理折射透镜");
     AssertTrue(floatingXaml.Contains("LiquidGlassSurface") && !floatingCs.Contains("new LightLiquidGlassEffect"), "底部播放胶囊直接复用唯一 LiquidGlassSurface 无独立参数");
     AssertTrue(cardPlayXaml.Contains("LiquidGlassSurface") && !cardPlayXaml.Contains("#6EFFFFFF"), "卡片播放按钮直接复用唯一 LiquidGlassSurface 与底部播放胶囊参数一致");
 
@@ -460,7 +460,7 @@ if (repoRoot is not null)
 
     // 18. 浅色 Apple Music 霜雾珍珠玻璃基准、黄金比例悬浮播放条与右上角悬停展开控制簇回归
     var topBarXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "TopBarWindowControls.xaml"));
-    AssertTrue(Math.Abs(LiquidGlassMaterial.LightSpec.BackdropBlurRadius - 28.0) < 0.01 && Math.Abs(LiquidGlassMaterial.LightSpec.VeilAlpha - 0.45) < 0.001 && LiquidGlassMaterial.LightSpec.TopGloss == 0.0 && LiquidGlassMaterial.LightSpec.EdgeThickness == 0.0, "浅色唯一液态玻璃精确对齐 Apple Music Web 均匀霜雾磨砂（零顶面白边）");
+    AssertTrue(Math.Abs(LiquidGlassMaterial.LightSpec.BackdropBlurRadius - 10.0) < 0.01 && Math.Abs(LiquidGlassMaterial.DarkSpec.BackdropBlurRadius - 11.5) < 0.01 && Math.Abs(LiquidGlassMaterial.LightSpec.BevelPx - 7.5) < 0.01 && Math.Abs(LiquidGlassMaterial.LightSpec.RefractPx - 6.5) < 0.01 && Math.Abs(LiquidGlassMaterial.LightSpec.ChromaticAberrationPx - 0.75) < 0.01 && LiquidGlassMaterial.LightSpec.EdgeThickness == 0.0 && LiquidGlassMaterial.DarkSpec.EdgeThickness == 0.0, "深浅双色统一对齐 OriginOS 7 / iOS 26 物理液态玻璃基准（10/11.5px 轻透模糊、7.5px 倒角折射与零 360° 白边）");
     AssertTrue(Math.Abs(CodaOmni.Windows.Views.Shell.FloatingPlayerBarView.ComputeGoldenPillWidth(1040.0) - 643.0) < 1.0, "默认窗口工作区下悬浮播放条精确遵循 0.618 黄金占比");
     AssertTrue(Math.Abs(CodaOmni.Windows.Views.Shell.FloatingPlayerBarView.ComputeGoldenPillWidth(1680.0) - 720.0) < 1.0, "宽屏最大化下悬浮播放条优雅收敛至 720px 上限");
     AssertTrue(floatingXaml.Contains("Height=\"52\"") && floatingXaml.Contains("CodaGlyphIcon"), "悬浮播放条采用 52px 黄金高度与全套纯色微颗粒 iOS 小图标");

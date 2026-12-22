@@ -362,6 +362,37 @@ def wrap_ipod_touch(src: Path, dst: Path, is_light: bool, target_w: int = 440) -
     canvas.resize((target_w, out_h), Image.Resampling.LANCZOS).save(dst, optimize=True)
 
 
+def wrap_android_phone(src: Path, dst: Path, is_light: bool, target_w: int = 560) -> None:
+    """渲染旗舰全面屏 Android 机身（钛银 / 深空黑金属中框 + 极窄四等边 + 居中微孔前摄）。"""
+    raw = Image.open(src).convert("RGBA")
+    scr_w = 1080
+    scr_h = round(scr_w * (raw.height / raw.width))
+    content = raw.resize((scr_w, scr_h), Image.Resampling.LANCZOS)
+    pal = get_palette("ipad", is_light)
+    scr_r = 104
+    canvas, bx, by, body_w, body_h, sx, sy = make_base_shell(scr_w, scr_h, 22, 16, scr_r, 80, 44, 84, pal)
+
+    draw = ImageDraw.Draw(canvas)
+    # 右侧音量与电源实体按键
+    draw.rounded_rectangle((bx + body_w - 4, by + 500, bx + body_w + 8, by + 630), radius=4, fill=pal["btn_fill"])
+    draw.rounded_rectangle((bx + body_w - 4, by + 680, bx + body_w + 8, by + 900), radius=4, fill=pal["btn_fill"])
+
+    mask = Image.new("L", (scr_w, scr_h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, scr_w - 1, scr_h - 1), radius=scr_r, fill=255)
+    canvas.paste(content, (sx, sy), mask)
+
+    # 居中微孔前置摄像头
+    cam_cx, cam_cy = sx + scr_w // 2, sy + 54
+    draw.ellipse((cam_cx - 18, cam_cy - 18, cam_cx + 18, cam_cy + 18), fill=(8, 10, 14, 255))
+    draw.ellipse((cam_cx - 8, cam_cy - 8, cam_cx + 8, cam_cy + 8), fill=(26, 36, 56, 255))
+    draw.ellipse((cam_cx - 3, cam_cy - 3, cam_cx + 3, cam_cy + 3), fill=(84, 132, 206, 215))
+    draw.rounded_rectangle((sx, sy, sx + scr_w - 1, sy + scr_h - 1), radius=scr_r, outline=(255, 255, 255, 28), width=2)
+
+    out_h = round(target_w * canvas.height / canvas.width)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    canvas.resize((target_w, out_h), Image.Resampling.LANCZOS).save(dst, optimize=True)
+
+
 def wrap_desktop_window(src: Path, dst: Path, is_light: bool, target_w: int = 1240) -> None:
     """为 Windows / macOS / Linux 原生桌面截屏增加透明圆角阴影框。"""
     raw = Image.open(src).convert("RGBA")
@@ -399,6 +430,7 @@ def main() -> None:
     handlers = (
         ("web", "web-", wrap_macbook),
         ("ios", "ios-", wrap_iphone),
+        ("android", "android-", wrap_android_phone),
         ("ipad", "ipad-", wrap_ipad),
         ("touch", "touch-", wrap_ipod_touch),
         ("watch", "watch-", wrap_watch),

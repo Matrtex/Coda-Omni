@@ -242,7 +242,7 @@ struct NowPlayingSideColumnView: View {
                                         Spacer()
                                         HStack(spacing: 4) {
                                             Text("\(item.likedCount)").font(.system(size: 11.5).monospacedDigit())
-                                            Image(systemName: "hand.thumbsup").font(.system(size: 11))
+                                            Image(systemName: "hand.thumbsup.fill").font(.system(size: 11))
                                         }
                                         .foregroundColor(.white.opacity(0.58))
                                     }

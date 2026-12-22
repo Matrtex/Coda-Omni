@@ -45,6 +45,7 @@ pub(crate) async fn install_plugin_zip(
 ) -> Response {
     match st.plugin_manager.install_from_zip(&body, q.sha256.as_deref()).await {
         Ok(plugin) => {
+            st.media_cache.clear();
             auth::restore_saved_sessions(&st).await;
             ok(json!({ "plugin": plugin }))
         }
@@ -68,6 +69,7 @@ pub(crate) async fn install_plugin_url(
         .await
     {
         Ok(plugin) => {
+            st.media_cache.clear();
             auth::restore_saved_sessions(&st).await;
             ok(json!({ "plugin": plugin }))
         }
@@ -90,6 +92,7 @@ pub(crate) async fn install_plugin_dir(
         .await
     {
         Ok(plugin) => {
+            st.media_cache.clear();
             auth::restore_saved_sessions(&st).await;
             ok(json!({ "plugin": plugin }))
         }
@@ -109,6 +112,7 @@ pub(crate) async fn set_plugin_mode(
 ) -> Response {
     match st.plugin_manager.set_plugin_mode(&id, body.mode).await {
         Ok(plugin) => {
+            st.media_cache.clear();
             if body.mode != PluginEnableMode::Disabled {
                 auth::restore_saved_sessions(&st).await;
             }
@@ -127,6 +131,7 @@ pub(crate) async fn uninstall_plugin(
         .find_plugin_id_by_source(&id)
         .unwrap_or_else(|| id.clone());
     st.plugin_manager.uninstall_plugin(&plugin_id);
+    st.media_cache.clear();
     st.auth_store.remove(&id);
     if plugin_id != id {
         st.auth_store.remove(&plugin_id);

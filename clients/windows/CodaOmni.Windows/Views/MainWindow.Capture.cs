@@ -85,15 +85,48 @@ public partial class MainWindow
             await Task.Delay(1400);
             await CaptureVisualAsync(Path.Combine(outDir, "win-home-dark.png"));
 
+            // 采集真实沉浸式正在播放与逐字进度歌词大屏（深色）
+            _vm.ActivePage = "lyrics";
+            SyncNowPlayingStageTransition(open: true, instant: true);
+            NowPlayingStage.SelectRightPanelMode("lyrics", animate: false);
+            await Task.Delay(450);
+            NowPlayingStage.ScrollLyricIntoFocusImmediate();
+            await CaptureVisualAsync(Path.Combine(outDir, "win-lyrics-dark.png"));
+            SyncNowPlayingStageTransition(open: false, instant: true);
+
             // 采集真实 Windows 3D Cover Flow 封面流（深色）与随机搜索发现页
             _vm.ActivePage = "coverflow";
-            await Task.Delay(1800);
+            SyncNowPlayingStageTransition(open: false, instant: true);
+            await Task.Delay(1600);
             await CaptureVisualAsync(Path.Combine(outDir, "win-coverflow-dark.png"));
 
-            _vm.ActivePage = "search";
+            _vm.OpenDiscoverView();
+            SyncNowPlayingStageTransition(open: false, instant: true);
             await _vm.LoadRandomSearchDiscoveryAsync(forceRefresh: true);
-            await Task.Delay(1800);
+            for (var wait = 0; wait < 30 && _vm.SearchResults.Count == 0; wait++)
+            {
+                await Task.Delay(220);
+            }
+            await Task.Delay(800);
+            SyncNowPlayingStageTransition(open: false, instant: true);
             await CaptureVisualAsync(Path.Combine(outDir, "win-search-dark.png"));
+
+            // 额外输出歌手电影级通顶 Hero、进度条磨砂聚焦与点击展开音量胶囊验收图（不带 win- 前缀以免写入 README）
+            var sampleArtist = _vm.SearchArtists.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.AvatarUrl))
+                ?? _vm.SearchArtists.FirstOrDefault();
+            if (sampleArtist is not null)
+            {
+                await _vm.OpenArtistDetailAsync(sampleArtist.SourceId, sampleArtist.Id, sampleArtist.Name);
+                await Task.Delay(2000);
+                ArtistDetailScroll.ScrollToVerticalOffset(0);
+                await CaptureVisualAsync(Path.Combine(outDir, "preview-artist-dark.png"));
+                FloatingPlayerBar.SetPreviewScrubVisual(true, 0.36);
+                await CaptureVisualAsync(Path.Combine(outDir, "preview-scrub-frost-dark.png"));
+                FloatingPlayerBar.SetPreviewScrubVisual(false);
+                FloatingPlayerBar.SetPreviewVolumeExpanded(true);
+                await CaptureVisualAsync(Path.Combine(outDir, "preview-volume-expanded-dark.png"));
+                FloatingPlayerBar.SetPreviewVolumeExpanded(false);
+            }
 
             ApplyThemeMode(light: true);
             _vm.ActivePage = "home";
@@ -102,6 +135,7 @@ public partial class MainWindow
             await CaptureVisualAsync(Path.Combine(outDir, "win-home-light.png"));
 
             _vm.ActivePage = "coverflow";
+            SyncNowPlayingStageTransition(open: false, instant: true);
             await Task.Delay(1000);
             await CaptureVisualAsync(Path.Combine(outDir, "win-coverflow-light.png"));
 

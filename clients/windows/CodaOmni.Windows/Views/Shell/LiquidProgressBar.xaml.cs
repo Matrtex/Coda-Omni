@@ -42,6 +42,14 @@ public partial class LiquidProgressBar : UserControl
         DependencyProperty.Register(nameof(AlwaysShowThumb), typeof(bool), typeof(LiquidProgressBar),
             new PropertyMetadata(false, OnAlwaysShowThumbChanged));
 
+    public static readonly DependencyProperty SlimIdleModeProperty =
+        DependencyProperty.Register(nameof(SlimIdleMode), typeof(bool), typeof(LiquidProgressBar),
+            new PropertyMetadata(false, OnTrackStyleModeChanged));
+
+    public static readonly DependencyProperty ApplePillVolumeModeProperty =
+        DependencyProperty.Register(nameof(ApplePillVolumeMode), typeof(bool), typeof(LiquidProgressBar),
+            new PropertyMetadata(false, OnTrackStyleModeChanged));
+
     public event Action? ScrubStarted;
     public event Action<double>? ScrubPreview;
     public event Action<double>? ScrubCommitted;
@@ -59,6 +67,8 @@ public partial class LiquidProgressBar : UserControl
     public bool IsLightBackdrop { get => (bool)GetValue(IsLightBackdropProperty); set => SetValue(IsLightBackdropProperty, value); }
     public bool IsLiveCommit { get => (bool)GetValue(IsLiveCommitProperty); set => SetValue(IsLiveCommitProperty, value); }
     public bool AlwaysShowThumb { get => (bool)GetValue(AlwaysShowThumbProperty); set => SetValue(AlwaysShowThumbProperty, value); }
+    public bool SlimIdleMode { get => (bool)GetValue(SlimIdleModeProperty); set => SetValue(SlimIdleModeProperty, value); }
+    public bool ApplePillVolumeMode { get => (bool)GetValue(ApplePillVolumeModeProperty); set => SetValue(ApplePillVolumeModeProperty, value); }
 
     public LiquidProgressBar()
     {
@@ -94,6 +104,21 @@ public partial class LiquidProgressBar : UserControl
     {
         if (d is LiquidProgressBar bar)
         {
+            bar.ApplyThumbVisualState(instant: true);
+            bar.UpdateVisualLayout();
+        }
+    }
+
+    private static void OnTrackStyleModeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is LiquidProgressBar bar)
+        {
+            var h = bar.ApplePillVolumeMode ? 5.6 : (bar.SlimIdleMode ? 2.4 : 4.0);
+            var r = new CornerRadius(h * 0.5);
+            bar.RailBg.Height = h;
+            bar.RailBg.CornerRadius = r;
+            bar.FillBar.Height = h;
+            bar.FillBar.CornerRadius = r;
             bar.ApplyThumbVisualState(instant: true);
             bar.UpdateVisualLayout();
         }
@@ -151,22 +176,38 @@ public partial class LiquidProgressBar : UserControl
         DropletDropShadow.Opacity = lens.ShadowOpacity;
     }
 
-    /// 供自动化视觉验收强制展示按住拖拽态的 iOS 26 晶透液态玻璃胶囊。
+    /// 供自动化视觉验收强制展示悬停或按住拖拽态（SlimIdleMode 下悬停呈现 Apple Music 圆润胶囊厚轨）。
     public void SetPreviewScrubVisual(bool active, double previewRatio = 0.36)
     {
         if (active)
         {
-            _targetThumbW = DragCapsuleWidth;
-            _targetThumbH = DragCapsuleHeight;
-            ApplyThumbDimensionsInstant(DragCapsuleWidth, DragCapsuleHeight, opacity: 1.0);
-            RailScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            FillScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            RailScale.ScaleY = 1.48;
-            FillScale.ScaleY = 1.48;
-            var width = Math.Max(1.0, RootTrackGrid.ActualWidth);
-            var (left, fillW) = ComputeThumbGeometry(width, previewRatio, DragCapsuleWidth, thumbVisible: true);
-            FillBar.Width = fillW;
-            DropletTranslate.X = left;
+            if (SlimIdleMode)
+            {
+                _targetThumbW = RestBeadWidth;
+                _targetThumbH = RestBeadHeight;
+                ApplyThumbDimensionsInstant(RestBeadWidth, RestBeadHeight, opacity: 0.0);
+                RailScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                FillScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                RailScale.ScaleY = 2.15;
+                FillScale.ScaleY = 2.15;
+                var width = Math.Max(1.0, RootTrackGrid.ActualWidth);
+                var (_, fillW) = ComputeThumbGeometry(width, previewRatio, RestBeadWidth, thumbVisible: false);
+                FillBar.Width = fillW;
+            }
+            else
+            {
+                _targetThumbW = DragCapsuleWidth;
+                _targetThumbH = DragCapsuleHeight;
+                ApplyThumbDimensionsInstant(DragCapsuleWidth, DragCapsuleHeight, opacity: 1.0);
+                RailScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                FillScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                RailScale.ScaleY = 1.48;
+                FillScale.ScaleY = 1.48;
+                var width = Math.Max(1.0, RootTrackGrid.ActualWidth);
+                var (left, fillW) = ComputeThumbGeometry(width, previewRatio, DragCapsuleWidth, thumbVisible: true);
+                FillBar.Width = fillW;
+                DropletTranslate.X = left;
+            }
         }
         else
         {
@@ -179,7 +220,7 @@ public partial class LiquidProgressBar : UserControl
 
     private void OnTrackSizeChanged(object sender, SizeChangedEventArgs e) => UpdateVisualLayout();
 
-    private bool IsThumbVisuallyShown => AlwaysShowThumb || _isDragging || IsMouseOver;
+    private bool IsThumbVisuallyShown => AlwaysShowThumb || _isDragging || (!SlimIdleMode && !ApplePillVolumeMode && IsMouseOver);
 
     private void UpdateVisualLayout()
     {
@@ -224,15 +265,16 @@ public partial class LiquidProgressBar : UserControl
         {
             targetW = DragCapsuleWidth;
             targetH = DragCapsuleHeight;
-            targetOpacity = 1.0;
-            targetTrackScaleY = 1.48;
+            targetOpacity = ApplePillVolumeMode ? 0.0 : 1.0;
+            targetTrackScaleY = ApplePillVolumeMode ? 1.24 : (SlimIdleMode ? 2.15 : 1.48);
         }
         else if (IsMouseOver && Maximum - Minimum > 0.0001)
         {
             targetW = HoverBeadWidth;
             targetH = HoverBeadHeight;
-            targetOpacity = 1.0;
-            targetTrackScaleY = 1.32;
+            // SlimIdleMode / ApplePillVolumeMode：悬停呈现 Apple Music 饱满圆润胶囊轨，干净利落无突兀滑珠遮挡
+            targetOpacity = (SlimIdleMode || ApplePillVolumeMode) ? 0.0 : 1.0;
+            targetTrackScaleY = ApplePillVolumeMode ? 1.16 : (SlimIdleMode ? 2.08 : 1.32);
         }
         else if (AlwaysShowThumb)
         {

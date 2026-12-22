@@ -56,8 +56,8 @@
                 </Border.Effect>
             </Border>
 
-            <!-- 2. 外定界微环（确保浅色霜雾玻璃底上也有清澈立体轮廓，绝不发灰隐身） -->
-            <Border x:Name="DropletOuterRim" CornerRadius="7.5" BorderThickness="0.65" BorderBrush="#28141A28" Background="Transparent" />
+            <!-- 2. 外定界微环（零黑边透明，交由菲涅尔白晶环与柔影塑造立体透镜） -->
+            <Border x:Name="DropletOuterRim" CornerRadius="7.5" BorderThickness="0.65" BorderBrush="Transparent" Background="Transparent" />
 
             <!-- 3. iOS 26 晶透折射玻璃透镜主体（中段通透折射露出下方黑白轨道分界 + 环绕菲涅尔晶光边） -->
             <Border x:Name="DropletGlassPill" Margin="0.5" CornerRadius="7" BorderThickness="0.95" />

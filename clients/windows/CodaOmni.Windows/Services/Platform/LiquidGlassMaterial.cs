@@ -10,7 +10,8 @@ public enum LiquidGlassVariant
 {
     Pill,
     FeatheredNav,
-    Panel
+    Panel,
+    Chip
 }
 
 /// 不可变液态玻璃单一光学参数集：严格区分深色与浅色两套唯一配方，杜绝组件各自为政。
@@ -41,72 +42,100 @@ public sealed class LiquidGlassOpticalSpec
     public required Brush LiveSheenBrush { get; init; }
     public required Brush StandaloneSheenBrush { get; init; }
     public required Brush EdgeBrush { get; init; }
+    public required Brush StandaloneRimEdgeBrush { get; init; }
+    public required Brush StandalonePressGlowBrush { get; init; }
+    public double StandaloneEdgeThickness { get; init; } = 0.85;
     public required Brush ForegroundInkBrush { get; init; }
     public required Brush SecondaryInkBrush { get; init; }
 }
 
 public static class LiquidGlassMaterial
 {
-    /// 浅色模式唯一液态玻璃光学参数（1:1 对齐 Apple Music Web 纯净均匀霜雾磨砂：高半径柔焦 + 中性银白雾面 + 零顶面白边/零描边）。
+    /// 浅色模式唯一 OriginOS 7 / iOS 26 物理液态玻璃光学参数（晶透银雾：10px 轻透空间模糊 + 7.5px 倒角折射 + 1.32x 透彩 + 1px 45° 边缘光）。
     public static LiquidGlassOpticalSpec LightSpec { get; } = new()
     {
         IsLight = true,
-        BackdropBlurRadius = 28.0,
-        BlurBleedPx = 48.0,
+        BackdropBlurRadius = 10.0,
+        BlurBleedPx = 16.0,
         UsesLightLensShader = true,
         ReferenceMinDimPx = 52.0,
-        BevelPx = 5.0,
-        RefractPx = 1.6,
-        ChromaticAberrationPx = 0.0,
-        CenterSaturation = 1.12,
-        VeilAlpha = 0.45,
-        ShadowLift = 0.13,
-        EdgeDarken = 0.036,
-        TopGloss = 0.0,
-        LensMagnification = 0.0,
-        GrainOpacity = 0.008,
+        BevelPx = 7.5,
+        RefractPx = 6.5,
+        ChromaticAberrationPx = 0.75,
+        CenterSaturation = 1.32,
+        VeilAlpha = 0.22,
+        ShadowLift = 0.22,
+        EdgeDarken = 0.05,
+        TopGloss = 0.36,
+        LensMagnification = 0.018,
+        GrainOpacity = 0.006,
         EdgeThickness = 0.0,
-        ShadowBlurRadius = 20.0,
-        ShadowDepth = 4.5,
-        ShadowOpacity = 0.13,
-        ShadowPlateAlpha = 0x16,
+        ShadowBlurRadius = 18.0,
+        ShadowDepth = 3.5,
+        ShadowOpacity = 0.085,
+        ShadowPlateAlpha = 0xE8,
         LiveFaceBrush = Brushes.Transparent,
-        StandaloneFaceBrush = CreateVerticalGradient(Color.FromArgb(0xF5, 0xF5, 0xF6, 0xF9), Color.FromArgb(0xF0, 0xEC, 0xED, 0xF2)),
+        StandaloneFaceBrush = CreateVerticalGradient(Color.FromArgb(0xFD, 0xFF, 0xFF, 0xFF), Color.FromArgb(0xF5, 0xF8, 0xFB, 0xFF)),
         LiveSheenBrush = Brushes.Transparent,
-        StandaloneSheenBrush = Brushes.Transparent,
+        StandaloneSheenBrush = CreateDiagonalSpecularBrush(
+            Color.FromArgb(0x74, 0xFF, 0xFF, 0xFF), 0.00,
+            Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.42,
+            Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.68,
+            Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF), 1.00),
         EdgeBrush = Brushes.Transparent,
+        // 浅色模式彻底零黑边：仅以纯净 45° 白色光学掠射高光勾勒倒角，绝不含任何暗灰/黑色描边
+        StandaloneRimEdgeBrush = CreateDiagonalRimBrush(
+            Color.FromArgb(0xFC, 0xFF, 0xFF, 0xFF), 0.00,
+            Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF), 0.18,
+            Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.50,
+            Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF), 0.82,
+            Color.FromArgb(0xDE, 0xFF, 0xFF, 0xFF), 1.00),
+        StandalonePressGlowBrush = CreateRadialPressGlow(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+        StandaloneEdgeThickness = 0.85,
         ForegroundInkBrush = CreateFrozenSolid(0xE8, 0x14, 0x15, 0x18),
         SecondaryInkBrush = CreateFrozenSolid(0xA4, 0x1A, 0x1B, 0x1F)
     };
 
-    /// 深色模式唯一液态玻璃光学参数（1:1 同步底部烟熏黑曜石全透磨砂播放胶囊）。
+    /// 深色模式唯一 OriginOS 7 / iOS 26 物理液态玻璃光学参数（黑曜水晶：11.5px 轻透空间模糊 + 7.5px 倒角折射 + 1.38x 透彩 + 1px 45° 边缘光，零 360° 白边）。
     public static LiquidGlassOpticalSpec DarkSpec { get; } = new()
     {
         IsLight = false,
-        BackdropBlurRadius = 34.0,
-        BlurBleedPx = 42.0,
-        UsesLightLensShader = false,
+        BackdropBlurRadius = 11.5,
+        BlurBleedPx = 19.0,
+        UsesLightLensShader = true,
         ReferenceMinDimPx = 52.0,
-        BevelPx = 8.0,
-        RefractPx = 0.0,
-        ChromaticAberrationPx = 0.0,
-        CenterSaturation = 1.0,
-        VeilAlpha = 0.0,
-        ShadowLift = 0.0,
+        BevelPx = 7.5,
+        RefractPx = 6.5,
+        ChromaticAberrationPx = 0.75,
+        CenterSaturation = 1.38,
+        VeilAlpha = 0.22,
+        ShadowLift = 0.24,
         EdgeDarken = 0.0,
-        TopGloss = 0.0,
-        LensMagnification = 0.0,
-        GrainOpacity = 0.022,
-        EdgeThickness = 0.6,
-        ShadowBlurRadius = 36.0,
-        ShadowDepth = 10.0,
-        ShadowOpacity = 0.52,
-        ShadowPlateAlpha = 0x20,
-        LiveFaceBrush = CreateFrozenSolid(0x72, 0x0B, 0x0B, 0x0E),
-        StandaloneFaceBrush = CreateVerticalGradient(Color.FromArgb(0xEE, 0x16, 0x17, 0x1D), Color.FromArgb(0xEB, 0x0F, 0x10, 0x15)),
-        LiveSheenBrush = CreateThreeStopGradient(Color.FromArgb(0x07, 0xFF, 0xFF, 0xFF), 0.0, Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.45, Color.FromArgb(0x06, 0x00, 0x00, 0x00), 1.0),
-        StandaloneSheenBrush = CreateThreeStopGradient(Color.FromArgb(0x07, 0xFF, 0xFF, 0xFF), 0.0, Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.45, Color.FromArgb(0x06, 0x00, 0x00, 0x00), 1.0),
-        EdgeBrush = CreateThreeStopGradient(Color.FromArgb(0x15, 0xFF, 0xFF, 0xFF), 0.0, Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF), 0.50, Color.FromArgb(0x08, 0xFF, 0xFF, 0xFF), 1.0),
+        TopGloss = 0.22,
+        LensMagnification = 0.018,
+        GrainOpacity = 0.008,
+        EdgeThickness = 0.0,
+        ShadowBlurRadius = 26.0,
+        ShadowDepth = 6.5,
+        ShadowOpacity = 0.34,
+        ShadowPlateAlpha = 0xC0,
+        LiveFaceBrush = Brushes.Transparent,
+        StandaloneFaceBrush = CreateVerticalGradient(Color.FromArgb(0xEA, 0x16, 0x18, 0x20), Color.FromArgb(0xE2, 0x0F, 0x11, 0x18)),
+        LiveSheenBrush = Brushes.Transparent,
+        StandaloneSheenBrush = CreateDiagonalSpecularBrush(
+            Color.FromArgb(0x0F, 0xFF, 0xFF, 0xFF), 0.00,
+            Color.FromArgb(0x03, 0xFF, 0xFF, 0xFF), 0.36,
+            Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.66,
+            Color.FromArgb(0x07, 0xFF, 0xFF, 0xFF), 1.00),
+        EdgeBrush = Brushes.Transparent,
+        StandaloneRimEdgeBrush = CreateDiagonalRimBrush(
+            Color.FromArgb(0x20, 0xE6, 0xEE, 0xFF), 0.00,
+            Color.FromArgb(0x08, 0xE6, 0xEE, 0xFF), 0.16,
+            Color.FromArgb(0x03, 0xFF, 0xFF, 0xFF), 0.50,
+            Color.FromArgb(0x07, 0xE6, 0xEE, 0xFF), 0.84,
+            Color.FromArgb(0x15, 0xE2, 0xEA, 0xFF), 1.00),
+        StandalonePressGlowBrush = CreateRadialPressGlow(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF)),
+        StandaloneEdgeThickness = 0.85,
         ForegroundInkBrush = CreateFrozenSolid(0xF5, 0xFF, 0xFF, 0xFF),
         SecondaryInkBrush = CreateFrozenSolid(0xA6, 0xFF, 0xFF, 0xFF)
     };
@@ -139,7 +168,7 @@ public static class LiquidGlassMaterial
             Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF), 0.00,
             Color.FromArgb(0xA4, 0xFF, 0xFF, 0xFF), 0.48,
             Color.FromArgb(0xCC, 0xDC, 0xE6, 0xF8), 1.00),
-        OuterRimBrush = CreateFrozenSolid(0x28, 0x14, 0x1A, 0x28),
+        OuterRimBrush = Brushes.Transparent,
         TopSheenBrush = CreateVerticalGradient(Color.FromArgb(0xE8, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)),
         BottomCausticBrush = CreateVerticalGradient(Color.FromArgb(0x00, 0xD4, 0xE8, 0xFF), Color.FromArgb(0x9A, 0xE4, 0xF0, 0xFF)),
         RailTrackBrush = CreateFrozenSolid(0x22, 0x14, 0x16, 0x20),
@@ -160,7 +189,7 @@ public static class LiquidGlassMaterial
             Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF), 0.00,
             Color.FromArgb(0x60, 0xFF, 0xFF, 0xFF), 0.50,
             Color.FromArgb(0xAE, 0xFF, 0xFF, 0xFF), 1.00),
-        OuterRimBrush = CreateFrozenSolid(0x2C, 0x00, 0x00, 0x00),
+        OuterRimBrush = Brushes.Transparent,
         TopSheenBrush = CreateVerticalGradient(Color.FromArgb(0xCE, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)),
         BottomCausticBrush = CreateVerticalGradient(Color.FromArgb(0x00, 0x8C, 0xDC, 0xFF), Color.FromArgb(0x78, 0xD6, 0xEE, 0xFF)),
         RailTrackBrush = CreateFrozenSolid(0x36, 0xFF, 0xFF, 0xFF),
@@ -222,7 +251,7 @@ public static class LiquidGlassMaterial
         return hasLiveBackdrop ? spec.LiveSheenBrush : spec.StandaloneSheenBrush;
     }
 
-    public static Brush CreateEdgeBrush(bool light, LiquidGlassVariant variant)
+    public static Brush CreateEdgeBrush(bool light, LiquidGlassVariant variant, bool hasLiveBackdrop = true)
     {
         var spec = GetSpec(light);
         if (variant == LiquidGlassVariant.FeatheredNav)
@@ -235,8 +264,17 @@ public static class LiquidGlassMaterial
             brush.Freeze();
             return brush;
         }
-        return spec.EdgeBrush;
+        return hasLiveBackdrop ? spec.EdgeBrush : spec.StandaloneRimEdgeBrush;
     }
+
+    public static double ResolveEdgeThickness(bool light, LiquidGlassVariant variant, bool hasLiveBackdrop)
+    {
+        if (variant == LiquidGlassVariant.FeatheredNav) return light ? 0.0 : 0.6;
+        var spec = GetSpec(light);
+        return hasLiveBackdrop ? spec.EdgeThickness : spec.StandaloneEdgeThickness;
+    }
+
+    public static Brush CreatePressGlowBrush(bool light) => GetSpec(light).StandalonePressGlowBrush;
 
     public static DropShadowEffect CreateElevationShadow(bool light, LiquidGlassVariant variant, double minDimensionPx = 52.0)
     {
@@ -264,14 +302,18 @@ public static class LiquidGlassMaterial
         if (variant == LiquidGlassVariant.FeatheredNav)
         {
             var fade = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
-            fade.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(spec.ShadowPlateAlpha * 0.65), 0, 0, 0), 0.00));
-            fade.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(spec.ShadowPlateAlpha * 0.30), 0, 0, 0), 0.38));
-            fade.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0, 0, 0), 0.72));
-            fade.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0, 0, 0), 1.00));
+            byte rgb = light ? (byte)0xFF : (byte)0x00;
+            fade.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(spec.ShadowPlateAlpha * 0.58), rgb, rgb, rgb), 0.00));
+            fade.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(spec.ShadowPlateAlpha * 0.26), rgb, rgb, rgb), 0.38));
+            fade.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, rgb, rgb, rgb), 0.72));
+            fade.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, rgb, rgb, rgb), 1.00));
             fade.Freeze();
             return fade;
         }
-        return CreateFrozenSolid(spec.ShadowPlateAlpha, 0, 0, 0);
+        // 浅色投影背板采用纯白像素：DropShadowEffect 仅用 Alpha 生成自然空气柔影，绝不向半透玻璃底层渗漏暗灰黑底
+        return light
+            ? CreateFrozenSolid(spec.ShadowPlateAlpha, 0xFF, 0xFF, 0xFF)
+            : CreateFrozenSolid(spec.ShadowPlateAlpha, 0x00, 0x00, 0x00);
     }
 
     private static SolidColorBrush CreateFrozenSolid(byte a, byte r, byte g, byte b)
@@ -296,6 +338,44 @@ public static class LiquidGlassMaterial
         brush.GradientStops.Add(new GradientStop(c0, o0));
         brush.GradientStops.Add(new GradientStop(c1, o1));
         brush.GradientStops.Add(new GradientStop(c2, o2));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static LinearGradientBrush CreateDiagonalSpecularBrush(Color c0, double o0, Color c1, double o1, Color c2, double o2, Color c3, double o3)
+    {
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        brush.GradientStops.Add(new GradientStop(c0, o0));
+        brush.GradientStops.Add(new GradientStop(c1, o1));
+        brush.GradientStops.Add(new GradientStop(c2, o2));
+        brush.GradientStops.Add(new GradientStop(c3, o3));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static LinearGradientBrush CreateDiagonalRimBrush(Color c0, double o0, Color c1, double o1, Color c2, double o2, Color c3, double o3, Color c4, double o4)
+    {
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        brush.GradientStops.Add(new GradientStop(c0, o0));
+        brush.GradientStops.Add(new GradientStop(c1, o1));
+        brush.GradientStops.Add(new GradientStop(c2, o2));
+        brush.GradientStops.Add(new GradientStop(c3, o3));
+        brush.GradientStops.Add(new GradientStop(c4, o4));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static RadialGradientBrush CreateRadialPressGlow(Color centerColor)
+    {
+        var brush = new RadialGradientBrush
+        {
+            GradientOrigin = new Point(0.5, 0.5),
+            Center = new Point(0.5, 0.5),
+            RadiusX = 0.72,
+            RadiusY = 0.85
+        };
+        brush.GradientStops.Add(new GradientStop(centerColor, 0.0));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, centerColor.R, centerColor.G, centerColor.B), 1.0));
         brush.Freeze();
         return brush;
     }

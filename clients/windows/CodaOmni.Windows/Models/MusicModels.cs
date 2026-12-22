@@ -20,8 +20,25 @@ public sealed class ArtistCredit
 public sealed class SongItem : INotifyPropertyChanged
 {
     private bool _isNowPlaying;
+    private bool _isCurrentTrack;
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    [JsonIgnore]
+    public bool IsCurrentTrack
+    {
+        get => _isCurrentTrack;
+        set
+        {
+            if (_isCurrentTrack == value) return;
+            _isCurrentTrack = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsCurrentTrack)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentTrackVisibility)));
+        }
+    }
+
+    [JsonIgnore]
+    public Visibility CurrentTrackVisibility => _isCurrentTrack ? Visibility.Visible : Visibility.Collapsed;
 
     [JsonIgnore]
     public bool IsNowPlaying
@@ -168,6 +185,10 @@ public sealed class AlbumItem
             return parts.Count > 0 ? string.Join(" · ", parts) : SourceName;
         }
     }
+
+    public string TrackCountLabel => TrackCount > 0
+        ? $"{TrackCount} 首歌曲"
+        : (!string.IsNullOrWhiteSpace(Company) ? Company : SourceName);
 
     public string SubtitleLine => string.IsNullOrWhiteSpace(PublishDate)
         ? ArtistName

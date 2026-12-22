@@ -1,4 +1,4 @@
-// Android 实时背景取景与 Windows 1:1 液态玻璃 GPU 着色器引擎（严格复刻 LightLiquidGlassEffect.fx 与 DarkSpec 光学配方）。
+// Android 实时背景取景与 OriginOS 7 / iOS 26 物理光学液态玻璃 AGSL 着色引擎（深浅双模式真折射、动态透彩与方向性边缘光）。
 
 package dev.codaomni.android.ui.components
 
@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -29,16 +28,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** 实时液态玻璃背景取景宿主：由主壳页面层录制，供悬浮胶囊与顶栏球实时取景折射（零自递归、零空闲重绘）。 */
+/** 实时液态玻璃背景取景宿主：由主壳页面层或播放页背景层录制，供悬浮胶囊与控制球实时取景折射（零自递归、零空闲重绘）。 */
 @Stable
 class LiquidGlassBackdropHost(val layer: GraphicsLayer) {
     var originInRoot by mutableStateOf(Offset.Zero)
@@ -57,6 +56,9 @@ val LocalLiquidGlassBackdrop = staticCompositionLocalOf<LiquidGlassBackdropHost?
 /** 向页面内部滚动列表提供的轻通知句柄（仅触发悬浮玻璃重采样，不暴露取景绘制能力）。 */
 val LocalBackdropScrollNotifier = staticCompositionLocalOf<(() -> Unit)?> { null }
 
+/** 控制主壳进入全幅通顶无边距沉浸模式（用于歌手详情页通顶大屏，自动隐藏顶部页面标题栏并放开左右边距）。 */
+val LocalImmersiveHeroSetter = staticCompositionLocalOf<((Boolean) -> Unit)?> { null }
+
 /** 将 LazyColumn 滚动与布局变化实时同步至悬浮液态玻璃取景器（零重组、仅在滚动帧触发）。 */
 @Composable
 fun SyncLiquidGlassScroll(listState: LazyListState) {
@@ -74,7 +76,7 @@ fun SyncLiquidGlassScroll(listState: LazyListState) {
     }
 }
 
-/** 全屏通顶通底滚动区统一安全内边距：顶部避让标题栏与柔和雾幕，底部留足悬浮播放胶囊+底栏穿行高度（彻底消除底部白块）。 */
+/** 全屏通顶通底滚动区统一安全内边距：顶部避让标题栏与柔和雾幕，底部留足悬浮播放胶囊+底栏穿行高度。 */
 @Composable
 fun rememberPageScrollPadding(extraTop: Dp = 68.dp, extraBottom: Dp = 166.dp): PaddingValues {
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -101,87 +103,130 @@ fun SyncLiquidGlassScroll(scrollState: ScrollState) {
     }
 }
 
-// 1:1 复刻 Windows LightLiquidGlassEffect.fx（Apple Music Web 纯净中性银白霜雾磨砂：零顶面白带、零彩虹色散、零黑边）
-internal const val WINDOWS_LIGHT_LIQUID_GLASS_AGSL = """
+// OriginOS 7 / iOS 26 物理液态玻璃统一 AGSL 着色器：
+// 1. 紧凑外缘光学倒角折射（仅外缘 7dp 真实透镜弯曲 + 极细晶边微色散，中腹 80% 保持文字区绝对通透清晰）
+// 2. OriginOS 7 动态透彩三层着色（彩色通透增艳 + 像素级局部亮度自适应防误读）
+// 3. 物理级 1dp 纤锐 45° 斜角边缘光（彻底消除宽糊亮雾带与整条顶面白杠）
+internal const val ORIGIN_LIQUID_GLASS_AGSL = """
     uniform shader uInput;
     uniform float2 uSize;
     uniform float uRadius;
-    uniform float uInvBevel;
+    uniform float uPxPerDp;
+    uniform float uBevelPx;
     uniform float uRefractPx;
+    uniform float uDispersionPx;
+    uniform float uIsLight;
+    uniform float uTintAlpha;
     uniform float uSaturation;
-    uniform float uVeilAlpha;
-    uniform float uShadowLift;
-    uniform float uEdgeDarken;
-    uniform float uGrainOpacity;
+    uniform float uPressGlow;
+
+    float pillSdf(float2 p, float2 innerHalf, float r) {
+        float2 q = abs(p) - innerHalf;
+        return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+    }
 
     half4 main(float2 fragCoord) {
         float2 halfSize = uSize * 0.5;
         float2 p = fragCoord - halfSize;
         float r = min(uRadius, min(halfSize.x, halfSize.y));
         float2 innerHalf = max(halfSize - float2(r), float2(0.0));
-        float2 q = abs(p) - innerHalf;
-        float2 qPos = max(q, float2(0.0));
-        float lenPos = length(qPos);
-        float d = lenPos + min(max(q.x, q.y), 0.0) - r;
+        float d = pillSdf(p, innerHalf, r);
 
-        float2 flatN = (q.x > q.y) ? float2(1.0, 0.0) : float2(0.0, 1.0);
-        float isCorner = step(0.001, max(q.x, q.y));
-        float2 n = mix(flatN, qPos / max(lenPos, 0.0001), isCorner) * sign(p);
+        // 连续有限差分求 C1 光滑法线，彻底消除直线段与圆弧交界折痕
+        float eps = 1.0;
+        float gx = pillSdf(p + float2(eps, 0.0), innerHalf, r) - pillSdf(p - float2(eps, 0.0), innerHalf, r);
+        float gy = pillSdf(p + float2(0.0, eps), innerHalf, r) - pillSdf(p - float2(0.0, eps), innerHalf, r);
+        float2 g = float2(gx, gy);
+        float gLen = length(g);
+        float2 n = (gLen > 0.0001) ? (g / gLen) : float2(0.0, -1.0);
 
-        float edge = clamp(1.0 + d * uInvBevel, 0.0, 1.0);
-        float edge2 = edge * edge;
-        float edge4 = edge2 * edge2;
-        float edge6 = edge4 * edge2;
+        // 紧凑玻璃边缘倒角（仅外缘 7~8dp 弯折光线，内区平滑无畸变）
+        float edgeDistPx = max(-d, 0.0);
+        float inset = clamp(edgeDistPx / max(uBevelPx, 1.0), 0.0, 1.0);
+        float bevelSlope = pow(1.0 - inset, 2.8);
 
-        // 纯净直采高半径磨砂底色（极微边缘收敛，零重影与色散）
-        float2 samplePos = clamp(
-            fragCoord - n * (edge2 * uRefractPx),
-            float2(0.0),
-            max(uSize - float2(1.0), float2(0.0))
-        );
-        float3 rgb = uInput.eval(samplePos).rgb;
+        float2 basePos = fragCoord - n * (bevelSlope * uRefractPx) - p * (0.018 * inset);
+        float2 disp = n * (bevelSlope * uDispersionPx);
+        float2 maxC = max(uSize - float2(1.0), float2(0.0));
 
-        // Windows 终版中性银白霜雾半透（通体一致、暗封面上呈现通透浅银灰）
+        float rCh = uInput.eval(clamp(basePos - disp, float2(0.0), maxC)).r;
+        float gCh = uInput.eval(clamp(basePos,        float2(0.0), maxC)).g;
+        float bCh = uInput.eval(clamp(basePos + disp, float2(0.0), maxC)).b;
+        float3 rgb = float3(rCh, gCh, bCh);
+
+        // OriginOS 7 动态透彩：彩色区域增艳通透，暗部抑制噪点
         float luma = dot(rgb, float3(0.299, 0.587, 0.114));
-        rgb = clamp(mix(float3(luma), rgb, uSaturation), 0.0, 1.0);
-        float veil = clamp(uVeilAlpha + uShadowLift * (1.0 - luma), 0.0, 1.0);
-        float3 frostTint = float3(0.945, 0.948, 0.955);
-        rgb = mix(rgb, frostTint, veil);
+        float satBoost = mix(1.0, uSaturation, smoothstep(0.05, 0.28, luma));
+        rgb = clamp(mix(float3(luma), rgb, satBoost), 0.0, 1.0);
 
-        // 最外缘 1~1.5px 极克制轮廓厚度 + 细腻微颗粒（白底清晰独立，彻底零顶面白带）
-        float rimDepth = edge6 * uEdgeDarken;
+        if (uIsLight > 0.5) {
+            // 浅色晶透玻璃：清澈通透（告别浑浊灰白膜），暗底经过时温和提亮护字
+            float adaptiveVeil = clamp(uTintAlpha + 0.22 * (1.0 - luma), 0.16, 0.46);
+            float3 crystalTint = float3(0.968, 0.974, 0.986);
+            rgb = mix(rgb, crystalTint, adaptiveVeil);
+            // 最外缘 1.2dp 极轻玻璃厚度收敛，白底上轮廓自然独立
+            float rimShade = smoothstep(1.4 * uPxPerDp, 0.0, edgeDistPx) * 0.05;
+            rgb -= float3(rimShade);
+        } else {
+            // 深色液态水晶：保留背后多彩封面鲜活透出，仅在背后高亮时柔和压暗护字
+            float adaptiveShade = clamp(uTintAlpha + 0.24 * smoothstep(0.32, 0.88, luma), 0.16, 0.46);
+            float3 obsidianTint = float3(0.050, 0.055, 0.070);
+            rgb = mix(rgb, obsidianTint, adaptiveShade);
+            rgb += float3(0.018, 0.022, 0.030) * (1.0 - bevelSlope * 0.5);
+        }
+
+        // 纤锐物理级 1dp 边缘光（仅贴外沿 0.15~1.25dp，聚焦 45° 左上与右下弧面，告别宽糊顶边亮带！）
+        float crispRim = smoothstep(1.35 * uPxPerDp, 0.45 * uPxPerDp, edgeDistPx) * smoothstep(0.0, 0.35 * uPxPerDp, edgeDistPx);
+        float2 lightDir = normalize(float2(-0.74, -0.67));
+        float cornerTopLeft = pow(max(dot(n, lightDir), 0.0), 5.0);
+        float cornerBotRight = pow(max(dot(n, -lightDir), 0.0), 6.0);
+        // 极微全周切角基底（让曲线连贯但绝不形成白边）+ 45° 宝石切面斜角高光
+        float specularMask = 0.12 + cornerTopLeft * 0.88 + cornerBotRight * 0.48;
+        float3 envLight = mix(float3(0.92, 0.95, 1.0), clamp(rgb * 1.45 + 0.22, 0.0, 1.0), 0.55);
+        float rimPower = (uIsLight > 0.5) ? 0.36 : 0.22;
+        rgb += envLight * (crispRim * specularMask * rimPower);
+
+        // OriginOS 7 点触弥散光反馈
+        if (uPressGlow > 0.005) {
+            float radial = 1.0 - clamp(length(p / max(halfSize, float2(1.0))), 0.0, 1.0);
+            float glow = radial * radial * uPressGlow * ((uIsLight > 0.5) ? 0.18 : 0.14);
+            rgb += float3(glow);
+        }
+
+        // 细腻光学防带噪点
         float noise = fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
-        rgb = clamp(rgb - float3(rimDepth) + float3(noise * uGrainOpacity * 2.0), 0.0, 1.0);
+        rgb = clamp(rgb + float3(noise * 0.010), 0.0, 1.0);
 
         return half4(rgb, 1.0);
     }
 """
 
-/** 1:1 执行与 Windows PC 终版完全统一的实时背景液态玻璃绘制（API 31+ 真磨砂，API 33+ 含浅色光学着色器）。 */
-internal fun DrawScope.drawLiveWindowsLiquidGlass(
+/** 统一实时背景 OriginOS 7 光学液态玻璃绘制（API 31+ 空间体系模糊，API 33+ 深浅双模式全物理凸面折射着色器）。 */
+internal fun DrawScope.drawLiveOriginLiquidGlass(
     backdrop: LiquidGlassBackdropHost,
     myOriginInRoot: Offset,
     cornerRadiusPx: Float,
     spec: LiquidGlassSpec,
+    tintAlpha: Float,
+    pressGlow: Float,
     blurLayer: GraphicsLayer,
     lensLayer: GraphicsLayer,
-    lightShader: RuntimeShader?,
+    glassShader: RuntimeShader?,
 ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
     val w = size.width.roundToInt()
     val h = size.height.roundToInt()
     if (w < 2 || h < 2 || backdrop.sizePx.width < 2 || backdrop.sizePx.height < 2) return false
 
-    // 读取 revision 建立仅限绘制阶段（Draw Phase）的依赖订阅
     @Suppress("UNUSED_VARIABLE")
     val rev = backdrop.revision
 
     val relX = myOriginInRoot.x - backdrop.originInRoot.x
     val relY = myOriginInRoot.y - backdrop.originInRoot.y
 
-    // 对齐 Windows WPF BlurEffect（浅色 28dp / 深色 34dp 等效柔和磨砂半径）并外扩 bleed 杜绝边缘暗边
-    val blurRadiusPx = (if (spec.isLight) 20.dp else 26.dp).toPx()
-    val bleedPx = ceil(blurRadiusPx * 1.4f).toInt().coerceAtLeast(16)
+    // OriginOS 7 轻透空间模糊（10~12dp 柔和去噪但保留底层色彩与形体清晰度，告别死灰泥浆感）
+    val blurRadiusPx = (if (spec.isLight) 10.dp else 11.5.dp).toPx()
+    val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(14)
     val blurW = w + bleedPx * 2
     val blurH = h + bleedPx * 2
 
@@ -197,76 +242,57 @@ internal fun DrawScope.drawLiveWindowsLiquidGlass(
         }
     }
 
-    if (spec.isLight) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && lightShader != null) {
-            val minDimDp = minOf(size.width, size.height) / density
-            val dimScale = (minDimDp / 52f).coerceIn(0.38f, 1f)
-            val bevelPx = (5.0f * dimScale).dp.toPx().coerceAtLeast(1f)
-            val refractPx = (1.6f * dimScale).dp.toPx()
-
-            lightShader.setFloatUniform("uSize", size.width, size.height)
-            lightShader.setFloatUniform("uRadius", cornerRadiusPx)
-            lightShader.setFloatUniform("uInvBevel", 1f / bevelPx)
-            lightShader.setFloatUniform("uRefractPx", refractPx)
-            lightShader.setFloatUniform("uSaturation", 1.14f)
-            lightShader.setFloatUniform("uVeilAlpha", 0.50f)
-            lightShader.setFloatUniform("uShadowLift", 0.17f)
-            lightShader.setFloatUniform("uEdgeDarken", 0.036f)
-            lightShader.setFloatUniform("uGrainOpacity", 0.008f)
-
-            lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(
-                lightShader,
-                "uInput",
-            ).asComposeRenderEffect()
-            lensLayer.record(size = IntSize(w, h)) {
-                translate(left = -bleedPx.toFloat(), top = -bleedPx.toFloat()) {
-                    drawLayer(blurLayer)
-                }
-            }
-            drawLayer(lensLayer)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && glassShader != null) {
+        val minDimDp = minOf(size.width, size.height) / density
+        val dimScale = (minDimDp / 52f).coerceIn(0.45f, 1.12f)
+        val bevelPx = (7.5f * dimScale).dp.toPx().coerceAtLeast(6f)
+        val refractPx = (6.5f * dimScale).dp.toPx()
+        val dispersionPx = (0.75f * dimScale).dp.toPx()
+        val baseTint = if (spec.isLight) {
+            (0.18f + tintAlpha * 0.14f).coerceIn(0.18f, 0.34f)
         } else {
+            (0.16f + tintAlpha * 0.18f).coerceIn(0.16f, 0.35f)
+        }
+
+        glassShader.setFloatUniform("uSize", size.width, size.height)
+        glassShader.setFloatUniform("uRadius", cornerRadiusPx)
+        glassShader.setFloatUniform("uPxPerDp", density)
+        glassShader.setFloatUniform("uBevelPx", bevelPx)
+        glassShader.setFloatUniform("uRefractPx", refractPx)
+        glassShader.setFloatUniform("uDispersionPx", dispersionPx)
+        glassShader.setFloatUniform("uIsLight", if (spec.isLight) 1f else 0f)
+        glassShader.setFloatUniform("uTintAlpha", baseTint)
+        glassShader.setFloatUniform("uSaturation", if (spec.isLight) 1.32f else 1.38f)
+        glassShader.setFloatUniform("uPressGlow", pressGlow.coerceIn(0f, 1f))
+
+        lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(
+            glassShader,
+            "uInput",
+        ).asComposeRenderEffect()
+        lensLayer.record(size = IntSize(w, h)) {
             translate(left = -bleedPx.toFloat(), top = -bleedPx.toFloat()) {
                 drawLayer(blurLayer)
             }
-            drawRoundRect(
-                color = Color(0x88F1F2F4),
-                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-            )
-            drawRoundRect(
-                color = Color(0x0E000000),
-                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                style = Stroke(width = 0.75.dp.toPx()),
-            )
         }
+        drawLayer(lensLayer)
         return true
     }
 
-    // 深色模式：1:1 对齐 Windows DarkSpec（高半径实景磨砂 + #720B0B0E 烟熏黑曜石 + 极隐高光 + 0.6dp 暗晶细边）
+    // API 31–32 回退：轻透空间模糊 + 动态透彩半透，彻底零死白边
     translate(left = -bleedPx.toFloat(), top = -bleedPx.toFloat()) {
         drawLayer(blurLayer)
     }
     drawRoundRect(
-        color = Color(0x720B0B0E),
+        color = if (spec.isLight) Color(0x52F6F8FC) else Color(0x4A0E1016),
         cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
     )
     drawRoundRect(
         brush = Brush.verticalGradient(
-            0.0f to spec.sheenTop,
-            0.45f to spec.sheenMid,
-            1.0f to spec.sheenBottom,
+            0.0f to Color.White.copy(alpha = if (spec.isLight) 0.16f else 0.06f),
+            0.42f to Color.Transparent,
+            1.0f to Color.Black.copy(alpha = if (spec.isLight) 0.03f else 0.08f),
         ),
         cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
     )
-    if (spec.borderWidth > 0.dp) {
-        drawRoundRect(
-            brush = Brush.verticalGradient(
-                0.0f to spec.borderTop,
-                0.50f to spec.borderMid,
-                1.0f to spec.borderBottom,
-            ),
-            cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-            style = Stroke(width = spec.borderWidth.toPx()),
-        )
-    }
     return true
 }

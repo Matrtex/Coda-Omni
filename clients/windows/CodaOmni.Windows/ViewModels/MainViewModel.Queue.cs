@@ -79,15 +79,43 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasPlayQueueVisibility));
     }
 
-    /// 同步主页「为你精选」「推荐歌单」「我的歌单」的实时律动声波状态。
+    /// 同步任意曲目集合的「当前曲目」与「正在播放律动声波」实时状态（供 Cover Flow 翻转列表、队列与详情页复用）。
+    public void SyncTrackListPlayingStates(IEnumerable<SongItem>? tracks)
+    {
+        if (tracks is null) return;
+        var currentKey = CurrentSong?.SongKey;
+        var playingKey = IsPlaying ? currentKey : null;
+        foreach (var s in tracks)
+        {
+            s.IsCurrentTrack = currentKey is not null && s.SongKey == currentKey;
+            s.IsNowPlaying = playingKey is not null && s.SongKey == playingKey;
+        }
+    }
+
+    /// 同步主页、队列、搜索、歌手/专辑详情与 Cover Flow 歌单曲目的实时律动声波状态。
     public void RefreshCardPlayingStates()
     {
-        var activeKey = IsPlaying ? CurrentSong?.SongKey : null;
         var activePl = IsPlaying ? _playingPlaylistKey : null;
-        foreach (var s in RecommendTracks) s.IsNowPlaying = activeKey is not null && s.SongKey == activeKey;
-        foreach (var s in LocalTracks) s.IsNowPlaying = activeKey is not null && s.SongKey == activeKey;
-        foreach (var pl in RecommendPlaylists) pl.IsNowPlaying = activePl is not null && pl.PlaylistKey == activePl;
-        foreach (var pl in UserPlaylists) pl.IsNowPlaying = activePl is not null && pl.PlaylistKey == activePl;
+        SyncTrackListPlayingStates(RecommendTracks);
+        SyncTrackListPlayingStates(LocalTracks);
+        SyncTrackListPlayingStates(PlayQueue);
+        SyncTrackListPlayingStates(ActivePlaylistTracks);
+        SyncTrackListPlayingStates(LikedSongs);
+        SyncTrackListPlayingStates(SearchResults);
+        SyncTrackListPlayingStates(SearchDisplayedSongs);
+        SyncTrackListPlayingStates(ArtistHotSongs);
+        SyncTrackListPlayingStates(AlbumTracks);
+        SyncTrackListPlayingStates(CollectionTracks);
+        foreach (var pl in RecommendPlaylists)
+        {
+            pl.IsNowPlaying = activePl is not null && pl.PlaylistKey == activePl;
+            if (pl.Songs.Count > 0) SyncTrackListPlayingStates(pl.Songs);
+        }
+        foreach (var pl in UserPlaylists)
+        {
+            pl.IsNowPlaying = activePl is not null && pl.PlaylistKey == activePl;
+            if (pl.Songs.Count > 0) SyncTrackListPlayingStates(pl.Songs);
+        }
     }
 
     /// 点击精选大卡播控按钮：若正是当前曲目直接切换播放/暂停，否则立即起播。
@@ -315,6 +343,7 @@ public sealed partial class MainViewModel
     {
         PlayQueue.Clear();
         foreach (var item in _audio.Queue) PlayQueue.Add(item);
+        SyncTrackListPlayingStates(PlayQueue);
         NotifyQueueStateChanged();
     }
 

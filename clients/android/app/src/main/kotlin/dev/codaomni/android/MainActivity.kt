@@ -14,14 +14,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -67,22 +60,28 @@ import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
 import dev.codaomni.android.ui.components.LiquidGlassFloatingDock
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.LocalBackdropScrollNotifier
+import dev.codaomni.android.ui.components.LocalImmersiveHeroSetter
 import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
+import dev.codaomni.android.ui.components.LocalScrollPositionRegistry
 import dev.codaomni.android.ui.components.MainHeaderBar
-import dev.codaomni.android.ui.components.PlayQueueSheet
 import dev.codaomni.android.ui.components.ThemeWaveTransitionOverlay
 import dev.codaomni.android.ui.components.rememberThemeWaveController
-import dev.codaomni.android.ui.nowplaying.NowPlayingScreen
+import dev.codaomni.android.ui.screens.DiscoverScreen
 import dev.codaomni.android.ui.screens.HomeScreen
-import dev.codaomni.android.ui.screens.LibraryScreen
 import dev.codaomni.android.ui.screens.PlatformsScreen
 import dev.codaomni.android.ui.screens.SearchScreen
+import dev.codaomni.shared.AlbumItemModel
+import dev.codaomni.shared.ArtistItemModel
 import dev.codaomni.shared.BridgeApiClient
-import dev.codaomni.shared.LyricParser
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginSummaryModel
 import dev.codaomni.shared.SongModel
+import dev.codaomni.shared.aggregateSearchAlbums
+import dev.codaomni.shared.aggregateSearchArtists
 import dev.codaomni.shared.fetchAuthSummary
+import dev.codaomni.shared.fetchSourceLibraryLikedSongs
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -147,23 +146,31 @@ private fun CodaOmniAndroidApp(
     var headerAvatarBmp by remember { mutableStateOf<ImageBitmap?>(null) }
 
     val localTracks = remember { mutableStateListOf<SongModel>() }
-    val recommendTracks = remember { mutableStateListOf<SongModel>() }
     val likedTracks = remember { mutableStateListOf<SongModel>().apply { addAll(localStore.loadLikedSongs()) } }
     val searchResults = remember { mutableStateListOf<SongModel>() }
+    val searchArtistResults = remember { mutableStateListOf<ArtistItemModel>() }
+    val searchAlbumResults = remember { mutableStateListOf<AlbumItemModel>() }
     val plugins = remember { mutableStateListOf<PluginSummaryModel>() }
+    val feedState = remember { AppFeedState() }
+    val homeListState = rememberLazyListState()
+    val discoverListState = rememberLazyListState()
 
     val isLight = !isDarkTheme
     val spec = LiquidGlassSpec.of(isLight)
+    var immersiveHeroActive by remember { mutableStateOf(false) }
     val loggedInAccount = remember(authPlatforms) { authPlatforms.firstOrNull { it.loggedIn } }
 
-    // 同步状态栏与导航栏明暗图标（正在播放页全屏暗场时自动切换亮色状态栏图标）
+    LaunchedEffect(activeTab) {
+        immersiveHeroActive = false
+    }
+
+    // 同步状态栏与导航栏明暗图标（正在播放页与通顶歌手大屏时状态栏自动切换亮色图标）
     SideEffect {
         val act = context as? Activity ?: return@SideEffect
-        val useLightBars = isLight && !nowPlayingOpen
         runCatching {
             val ctrl = WindowCompat.getInsetsController(act.window, view)
-            ctrl.isAppearanceLightStatusBars = useLightBars
-            ctrl.isAppearanceLightNavigationBars = useLightBars
+            ctrl.isAppearanceLightStatusBars = isLight && !nowPlayingOpen && !immersiveHeroActive
+            ctrl.isAppearanceLightNavigationBars = isLight && !nowPlayingOpen
         }
     }
 
@@ -182,12 +189,25 @@ private fun CodaOmniAndroidApp(
         if (bridgeOnline) {
             plugins.addAll(bridge.listPlugins())
         }
-        authPlatforms = bridge.fetchAuthSummary()
+        val nextPlatforms = bridge.fetchAuthSummary()
+        authPlatforms = nextPlatforms
         refreshNonce += 1
-        val tracks = bridge.fetchRecommend()
-        if (tracks.isNotEmpty()) {
-            recommendTracks.clear()
-            recommendTracks.addAll(tracks)
+        // 原子并发刷新主页推荐与全部已登录平台云端歌单，消除打开主页跳动
+        feedState.loadHomeAtomically(bridge, nextPlatforms)
+        // 若本地喜欢列表尚空且存在已登录云端资料库，自动同步首平台喜爱曲目填充音乐库
+        if (likedTracks.isEmpty()) {
+            val firstLib = nextPlatforms.firstOrNull { it.enabled && it.loggedIn && it.hasLibrary }
+            if (firstLib != null) {
+                val cloudLiked = runCatching { bridge.fetchSourceLibraryLikedSongs(firstLib.sourceId) }.getOrDefault(emptyList())
+                if (cloudLiked.isNotEmpty()) {
+                    likedTracks.addAll(cloudLiked)
+                    localStore.saveLikedSongs(likedTracks)
+                }
+            }
+        }
+        // 后台静默预热「新发现」首屏，切换时零等待
+        if (!feedState.discoverInitialized && nextPlatforms.any { it.enabled }) {
+            scope.launch { feedState.loadDiscover(bridge, nextPlatforms) }
         }
     }
 
@@ -239,8 +259,8 @@ private fun CodaOmniAndroidApp(
     val navTabs = remember {
         listOf(
             LiquidDockItem("home", "主页", CodaIconKind.Home),
-            LiquidDockItem("library", "音乐库", CodaIconKind.Library),
-            LiquidDockItem("plugins", "平台", CodaIconKind.Platforms),
+            LiquidDockItem("discover", "新发现", CodaIconKind.Explore),
+            LiquidDockItem("plugins", "我的", CodaIconKind.Platforms),
         )
     }
 
@@ -252,7 +272,7 @@ private fun CodaOmniAndroidApp(
         }
     }
 
-    LaunchedEffect(activeTab, isLight, refreshNonce, authPlatforms.size, recommendTracks.size) {
+    LaunchedEffect(activeTab, isLight, immersiveHeroActive, refreshNonce, authPlatforms.size, feedState.homeBundle.tracks.size) {
         backdropHost.notifyChanged()
     }
 
@@ -279,50 +299,83 @@ private fun CodaOmniAndroidApp(
                         drawLayer(pageBackdropLayer)
                     },
             ) {
-                CompositionLocalProvider(LocalBackdropScrollNotifier provides { backdropHost.notifyChanged() }) {
-                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+                CompositionLocalProvider(
+                    LocalBackdropScrollNotifier provides { backdropHost.notifyChanged() },
+                    LocalImmersiveHeroSetter provides { immersiveHeroActive = it },
+                    LocalScrollPositionRegistry provides feedState.scrollRegistry,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = if (immersiveHeroActive) 0.dp else 18.dp),
+                    ) {
             when (activeTab) {
+                "discover" -> DiscoverScreen(
+                    bridge = bridge,
+                    feedState = feedState,
+                    listState = discoverListState,
+                    authPlatforms = authPlatforms,
+                    activeSongKey = playback.currentSong?.songKey,
+                    activePlaylistKey = playback.activePlaylistKey,
+                    isPlaying = playback.isPlaying,
+                    isLight = isLight,
+                    onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
+                    onTogglePlayPause = { playback.togglePlayPause() },
+                    onEnqueueNext = { song -> playback.enqueueNext(song) },
+                    onAddToQueue = { song -> playback.addToQueue(song) },
+                    onShowToast = { msg -> playback.showToast(msg) },
+                    onOpenPlatforms = { activeTab = "plugins" },
+                )
+
                 "search" -> SearchScreen(
                     bridge = bridge,
+                    feedState = feedState,
                     authPlatforms = authPlatforms,
                     keyword = searchKeyword,
                     onKeywordChange = { searchKeyword = it },
                     selectedSourceId = searchSourceId,
                     onSelectSourceId = { searchSourceId = it },
                     results = searchResults,
+                    artistResults = searchArtistResults,
+                    albumResults = searchAlbumResults,
                     searching = isSearching,
                     activeSongKey = playback.currentSong?.songKey,
+                    activePlaylistKey = playback.activePlaylistKey,
                     isPlaying = playback.isPlaying,
                     isLight = isLight,
                     onSearch = { targetSource ->
                         scope.launch {
                             val kw = searchKeyword.trim()
+                            feedState.scrollRegistry.clearPrefix("search:shelf:")
+                            feedState.scrollRegistry.clearPrefix("search:main")
                             searchResults.clear()
+                            searchArtistResults.clear()
+                            searchAlbumResults.clear()
                             if (kw.isNotEmpty()) {
                                 isSearching = true
-                                searchResults.addAll(
-                                    localTracks.filter {
-                                        it.title.contains(kw, ignoreCase = true) ||
-                                            it.artistText.contains(kw, ignoreCase = true)
-                                    },
-                                )
-                                searchResults.addAll(bridge.aggregateSearchSongs(kw, targetSource))
+                                val localMatched = localTracks.filter {
+                                    it.title.contains(kw, ignoreCase = true) ||
+                                        it.artistText.contains(kw, ignoreCase = true)
+                                }
+                                val (songs, artists, albums) = coroutineScope {
+                                    val sDef = async { bridge.aggregateSearchSongs(kw, targetSource) }
+                                    val arDef = async { bridge.aggregateSearchArtists(kw, targetSource) }
+                                    val alDef = async { bridge.aggregateSearchAlbums(kw, targetSource) }
+                                    Triple(sDef.await(), arDef.await(), alDef.await())
+                                }
+                                searchResults.addAll(localMatched)
+                                searchResults.addAll(songs)
+                                searchArtistResults.addAll(artists)
+                                searchAlbumResults.addAll(albums)
                                 isSearching = false
                             }
                         }
                     },
-                    onPlayList = { list, idx -> playback.playSongList(list, idx) },
+                    onPlayList = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
+                    onTogglePlayPause = { playback.togglePlayPause() },
                     onEnqueueNext = { song -> playback.enqueueNext(song) },
-                )
-
-                "library" -> LibraryScreen(
-                    records = playback.records,
-                    likedTracks = likedTracks,
-                    activeSongKey = playback.currentSong?.songKey,
-                    isPlaying = playback.isPlaying,
-                    isLight = isLight,
-                    onPlayLikedIndex = { idx -> playback.playSongList(likedTracks, idx) },
-                    onEnqueueNext = { song -> playback.enqueueNext(song) },
+                    onAddToQueue = { song -> playback.addToQueue(song) },
+                    onShowToast = { msg -> playback.showToast(msg) },
                 )
 
                 "plugins" -> PlatformsScreen(
@@ -338,16 +391,22 @@ private fun CodaOmniAndroidApp(
                         }
                     },
                     plugins = plugins,
-                    likedCount = likedTracks.size,
+                    records = playback.records,
+                    localTracks = localTracks,
+                    likedTracks = likedTracks,
+                    activeSongKey = playback.currentSong?.songKey,
+                    isPlaying = playback.isPlaying,
                     syncStatus = syncStatus,
                     loggedInAccount = loggedInAccount,
                     headerAvatarBmp = headerAvatarBmp,
                     isLight = isLight,
+                    onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
+                    onEnqueueNext = { song -> playback.enqueueNext(song) },
                     onStatusMessage = { msg ->
                         syncStatus = msg
                         playback.showToast(msg)
                     },
-                    onAuthChanged = { scope.launch { authPlatforms = bridge.fetchAuthSummary() } },
+                    onAuthChanged = { scope.launch { refreshEngineData() } },
                     onImportLikedSongs = { incoming ->
                         val existing = likedTracks.map { it.songKey }.toSet()
                         likedTracks.addAll(0, incoming.filter { it.songKey !in existing })
@@ -395,14 +454,18 @@ private fun CodaOmniAndroidApp(
 
                 else -> HomeScreen(
                     bridge = bridge,
-                    refreshNonce = refreshNonce,
+                    feedState = feedState,
+                    homeListState = homeListState,
                     authPlatforms = authPlatforms,
                     localTracks = localTracks,
-                    recommendTracks = recommendTracks,
                     activeSongKey = playback.currentSong?.songKey,
                     activePlaylistKey = playback.activePlaylistKey,
                     isPlaying = playback.isPlaying,
                     isLight = isLight,
+                    onSelectSource = { sid ->
+                        scope.launch { feedState.loadHomeAtomically(bridge, authPlatforms, sid) }
+                    },
+                    onRetry = { scope.launch { refreshEngineData() } },
                     onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
                     onTogglePlayPause = { playback.togglePlayPause() },
                     onEnqueueNext = { song -> playback.enqueueNext(song) },
@@ -417,26 +480,28 @@ private fun CodaOmniAndroidApp(
             }
 
             CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdropHost) {
-                MainHeaderBar(
-                    activeTab = activeTab,
-                    isDarkTheme = isDarkTheme,
-                    isLight = isLight,
-                    onThemeButtonPositioned = { themeBtnCenter = it },
-                    onToggleTheme = {
-                        val nextDark = !isDarkTheme
-                        scope.launch {
-                            themeWaveController.toggleWithWave(
-                                captureLayer = rootCaptureLayer,
-                                origin = themeBtnCenter,
-                                toLight = !nextDark,
-                            ) {
-                                isDarkTheme = nextDark
-                                localStore.saveDarkTheme(nextDark)
+                if (!immersiveHeroActive) {
+                    MainHeaderBar(
+                        activeTab = activeTab,
+                        isDarkTheme = isDarkTheme,
+                        isLight = isLight,
+                        onThemeButtonPositioned = { themeBtnCenter = it },
+                        onToggleTheme = {
+                            val nextDark = !isDarkTheme
+                            scope.launch {
+                                themeWaveController.toggleWithWave(
+                                    captureLayer = rootCaptureLayer,
+                                    origin = themeBtnCenter,
+                                    toLight = !nextDark,
+                                ) {
+                                    isDarkTheme = nextDark
+                                    localStore.saveDarkTheme(nextDark)
+                                }
                             }
-                        }
-                    },
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
+                        },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
 
                 Column(
                     modifier = Modifier
@@ -472,88 +537,19 @@ private fun CodaOmniAndroidApp(
                 }
             }
 
-        PlayQueueSheet(
-            visible = queueSheetOpen,
-            queue = playback.allQueueTracks,
-            currentQueueIndex = playback.currentQueueIndex,
-            isPlaying = playback.isPlaying,
-            loopModeLabel = playback.loopModeLabel(),
-            isLight = isLight,
-            onDismiss = { queueSheetOpen = false },
-            onCycleLoopMode = { playback.cycleLoopMode() },
-            onClearQueue = { playback.clearQueue() },
-            onSelectIndex = { idx -> playback.selectQueueIndex(idx) },
-            onMoveIndex = { from, to -> playback.moveQueueItem(from, to) },
-            onRemoveIndex = { idx -> playback.removeFromQueue(idx) },
-            onGoHome = { activeTab = "home" },
-        )
+            AppPlaybackOverlays(
+                playback = playback,
+                localStore = localStore,
+                likedTracks = likedTracks,
+                queueSheetOpen = queueSheetOpen,
+                nowPlayingOpen = nowPlayingOpen,
+                isLight = isLight,
+                onDismissQueue = { queueSheetOpen = false },
+                onDismissNowPlaying = { nowPlayingOpen = false },
+                onGoHome = { activeTab = "home" },
+            )
 
-        AnimatedVisibility(
-            visible = nowPlayingOpen && playback.currentSong != null,
-            enter = slideInVertically(
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
-                initialOffsetY = { it / 4 },
-            ) + fadeIn(tween(240)),
-            exit = slideOutVertically(
-                animationSpec = tween(250, easing = CubicBezierEasing(0.4f, 0f, 1f, 1f)),
-                targetOffsetY = { it / 4 },
-            ) + fadeOut(tween(200)),
-        ) {
-            playback.currentSong?.let { song ->
-                val cursor = LyricParser.findCursor(playback.lyrics, playback.positionMs, playback.lyricOffsetMs)
-                NowPlayingScreen(
-                    song = song,
-                    artwork = playback.currentArtwork,
-                    fluidColors = playback.fluidColors,
-                    isPlaying = playback.isPlaying,
-                    isLiked = likedTracks.any { it.songKey == song.songKey },
-                    loopMode = playback.loopMode,
-                    positionMs = playback.positionMs,
-                    durationMs = playback.durationMs,
-                    preferredQuality = playback.preferredQuality,
-                    qualityLabel = playback.qualityLabel,
-                    lyrics = playback.lyrics,
-                    cursor = cursor,
-                    lyricOffsetMs = playback.lyricOffsetMs,
-                    queue = playback.allQueueTracks,
-                    currentQueueIndex = playback.currentQueueIndex,
-                    loopModeLabel = playback.loopModeLabel(),
-                    comments = playback.comments,
-                    commentTotalCount = playback.commentTotalCount,
-                    commentSort = playback.commentSort,
-                    commentsLoading = playback.commentsLoading,
-                    sleepMinutesLeft = playback.sleepMinutesLeft,
-                    onDismiss = { nowPlayingOpen = false },
-                    onTogglePlay = { playback.togglePlayPause() },
-                    onToggleLike = {
-                        val idx = likedTracks.indexOfFirst { it.songKey == song.songKey }
-                        if (idx >= 0) {
-                            likedTracks.removeAt(idx)
-                            playback.showToast("已取消喜欢")
-                        } else {
-                            likedTracks.add(0, song)
-                            playback.showToast("已加入我喜欢的音乐")
-                        }
-                        localStore.saveLikedSongs(likedTracks)
-                    },
-                    onCycleLoopMode = { playback.cycleLoopMode() },
-                    onCycleSleepTimer = { playback.cycleSleepTimer() },
-                    onSelectQuality = { qualityId -> playback.switchQuality(qualityId) },
-                    onSwitchCommentSort = { sort -> playback.switchCommentSort(sort) },
-                    onSubmitCommentNote = { note -> playback.submitLocalCommentNote(note) },
-                    onAdjustLyricOffset = { playback.adjustLyricOffset(it) },
-                    onSelectQueueIndex = { playback.selectQueueIndex(it) },
-                    onMoveQueueIndex = { from, to -> playback.moveQueueItem(from, to) },
-                    onRemoveQueueIndex = { playback.removeFromQueue(it) },
-                    onClearQueue = { playback.clearQueue() },
-                    onPrev = { playback.playPrevious() },
-                    onNext = { playback.playNext(manual = true) },
-                    onSeek = { playback.seekTo(it) },
-                )
-            }
-        }
-
-        CenterLiquidToast(
+            CenterLiquidToast(
             message = playback.toastMessage,
             toastId = playback.toastId,
             isLight = if (nowPlayingOpen) false else isLight,

@@ -64,21 +64,15 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ContextMenu">
                     <Grid Margin="10">
-                        <shell:IosSquircleBorder CornerRadius="14" Background="#20000000" ClipContent="False" IsHitTestVisible="False">
-                            <shell:IosSquircleBorder.Effect>
-                                <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.34" Color="#000000" />
-                            </shell:IosSquircleBorder.Effect>
-                        </shell:IosSquircleBorder>
+                        <shell:LiquidGlassSurface CornerRadius="14" Variant="Panel"
+                                                  IsGlassActive="True"
+                                                  IsLightTheme="{DynamicResource IsLightThemeFlag}" />
                         <shell:IosSquircleBorder CornerRadius="14"
-                                                 Background="{DynamicResource AppBgBrush}"
-                                                 BorderBrush="{DynamicResource LiquidGlassEdgeBrush}"
-                                                 BorderThickness="0.85"
-                                                 Padding="5"
+                                                 Background="Transparent"
+                                                 Padding="6"
                                                  MinWidth="156"
                                                  ClipContent="True">
-                            <Border Background="{DynamicResource WaterCardBgBrush}" CornerRadius="12" Padding="2">
-                                <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
-                            </Border>
+                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
                         </shell:IosSquircleBorder>
                     </Grid>
                 </ControlTemplate>

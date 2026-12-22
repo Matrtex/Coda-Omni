@@ -62,9 +62,14 @@ public partial class MainWindow : Window
                 if (e.PropertyName == nameof(MainViewModel.ActivePage))
                 {
                     SyncNowPlayingStageTransition(_vm.ActivePage == "lyrics", instant: false);
-                    if (_vm.ActivePage is "collection" or "artist" or "album" or "playlist")
+                    if (_vm.ActivePage is "collection" or "album" or "playlist")
                     {
                         MainContentScroll.ScrollToVerticalOffset(0);
+                    }
+                    else if (_vm.ActivePage == "artist")
+                    {
+                        ArtistDetailScroll.ScrollToVerticalOffset(0);
+                        TopScrollDissolveCurtain.Opacity = 0.0;
                     }
                 }
                 Dispatcher.BeginInvoke(DispatcherPriority.Render, SyncLiquidGlassBackdrop);
@@ -358,9 +363,16 @@ public partial class MainWindow : Window
         {
             Views.Shell.HorizontalCarouselShelf.NotifyVerticalPageScroll();
         }
-        if (TopScrollDissolveCurtain is not null && MainContentScroll is not null)
+        if (TopScrollDissolveCurtain is not null)
         {
-            TopScrollDissolveCurtain.Opacity = Math.Clamp(MainContentScroll.VerticalOffset / 28.0, 0.0, 1.0);
+            if (_vm.ActivePage == "artist" && ArtistDetailScroll is not null)
+            {
+                TopScrollDissolveCurtain.Opacity = Math.Clamp((ArtistDetailScroll.VerticalOffset - 220.0) / 80.0, 0.0, 1.0);
+            }
+            else if (MainContentScroll is not null)
+            {
+                TopScrollDissolveCurtain.Opacity = Math.Clamp(MainContentScroll.VerticalOffset / 28.0, 0.0, 1.0);
+            }
         }
         SyncLiquidGlassBackdrop();
     }

@@ -142,6 +142,18 @@ data class AlbumDetailModel(
     val tracks: List<SongModel> = emptyList(),
 )
 
+data class ArtistItemModel(
+    val id: String,
+    val sourceId: String = "",
+    val sourceName: String = "",
+    val name: String,
+    val avatarUrl: String? = null,
+    val musicSize: Int = 0,
+    val albumSize: Int = 0,
+) {
+    val artistKey: String get() = "$sourceId:$id:$name"
+}
+
 data class ArtistDetailModel(
     val id: String,
     val sourceId: String,

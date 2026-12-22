@@ -58,7 +58,7 @@ public sealed class LyricLineItem : INotifyPropertyChanged
     public void ApplyFocusDistance(int distance, bool lightBackdrop) =>
         ApplyContinuousFocus(distance, lightBackdrop, browseClearFactor: 0.0, isPlaybackActiveLine: distance == 0);
 
-    /// 按与视野聚焦带的连续距离更新 GPU 景深（保持基础字号稳态杜绝回流跳动；手动浏览时平滑消除强模糊保持清晰可读）。
+    /// 按与视野聚焦带的连续距离更新 GPU 景深（保持基础字号稳态杜绝回流跳动；播放与手动滚动均持续保留聚焦带外的光学景深虚化）。
     public void ApplyContinuousFocus(
         double signedDistance,
         bool lightBackdrop,
@@ -81,23 +81,23 @@ public sealed class LyricLineItem : INotifyPropertyChanged
         LineHeightValue = 37.0;
         TranslationFontSize = 14.5;
 
-        // 播放态：当前行 1.14x 突出、邻行柔缓收束；浏览态：柔和缩放方便流畅扫视
+        // 播放态：当前行 1.14x 突出；浏览态：视野聚焦带平滑隆起 1.08x，上下仍保持层次收束
         var playScale = d <= 0.001
             ? 1.14
             : 0.91 + 0.23 * Math.Exp(-d * 0.95);
-        var browseScale = 0.95 + 0.11 * Math.Exp(-d * 1.05);
+        var browseScale = 0.92 + 0.16 * Math.Exp(-d * 0.98);
         var targetScale = Lerp(playScale, browseScale, clear);
 
-        // 播放态：当前行 100% 锐利，向外平滑渐隐；浏览态：抬高全列可见度方便快速定位目标句
+        // 播放态与滚动浏览态均保留由聚焦带向外的自然渐隐，不因滚动而突然全部显现
         var playOpacity = d <= 0.001
             ? 1.00
             : Math.Clamp(0.08 + 0.50 * Math.Exp(-d * 0.56) + 0.42 * focusWeight, 0.08, 1.0);
-        var browseOpacity = Math.Clamp(0.42 + 0.56 * Math.Exp(-d * 0.52), 0.42, 0.98);
+        var browseOpacity = Math.Clamp(0.14 + 0.46 * Math.Exp(-d * 0.56) + 0.38 * focusWeight, 0.14, 0.98);
         var targetOpacity = Lerp(playOpacity, browseOpacity, clear);
 
-        // 播放态：聚焦带 0 模糊，上下柔和景深虚化；浏览态：几乎完全解除模糊（仅留极微弱边缘柔光）
+        // 播放态与滚动浏览态均持续保留光学景深虚化：仅聚焦带清晰，远行始终柔焦虚化不全部显现
         var playBlur = d <= 0.12 ? 0.0 : Math.Min(7.6, Math.Pow(Math.Max(0.0, d - 0.12), 1.08) * 1.85);
-        var browseBlur = d <= 1.2 ? 0.0 : Math.Min(0.85, (d - 1.2) * 0.22);
+        var browseBlur = d <= 0.20 ? 0.0 : Math.Min(6.4, Math.Pow(Math.Max(0.0, d - 0.20), 1.06) * 1.52);
         var targetBlur = Lerp(playBlur, browseBlur, clear);
 
         // 微小阈值降噪，避免高频 60fps 帧间触发无意义的属性通知

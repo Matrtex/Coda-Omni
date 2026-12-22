@@ -37,14 +37,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,6 +64,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.ArtworkCache
+import dev.codaomni.android.ui.components.CodaSfGlyph
+import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.FluidColors
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.shared.CommentItemModel
@@ -253,11 +249,10 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = null,
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.MusicNote,
                         tint = Color.White.copy(alpha = 0.56f),
-                        modifier = Modifier.size(18.dp),
+                        size = 18.dp,
                     )
                 }
             }
@@ -341,11 +336,11 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                     .clickable(onClick = onClose),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "收起评论",
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.ChevronDown,
                     tint = Color.White.copy(alpha = 0.90f),
-                    modifier = Modifier.size(18.dp),
+                    size = 15.dp,
+                    contentDescription = "收起评论",
                 )
             }
         }
@@ -439,11 +434,11 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.Send,
-                contentDescription = "发送随笔",
+            CodaSfIcon(
+                glyph = CodaSfGlyph.SendUp,
                 tint = if (draftNote.isNotBlank()) Color(0xFF0E0F12) else Color.White.copy(alpha = 0.45f),
-                modifier = Modifier.size(14.dp),
+                size = 15.dp,
+                contentDescription = "发送随笔",
             )
         }
     }
@@ -507,11 +502,10 @@ private fun CommentRowItem(comment: CommentItemModel) {
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text("${comment.likedCount}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
-                    Icon(
-                        imageVector = Icons.Rounded.ThumbUpOffAlt,
-                        contentDescription = null,
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.ThumbUp,
                         tint = Color.White.copy(alpha = 0.56f),
-                        modifier = Modifier.size(13.dp),
+                        size = 12.5.dp,
                     )
                 }
             }

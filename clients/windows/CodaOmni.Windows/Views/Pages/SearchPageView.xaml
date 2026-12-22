@@ -32,16 +32,16 @@
             </Grid>
         </Border>
 
-        <!-- 2. 按平台实时随机热搜词单行水平滑动胶囊带（过多自动右侧柔焦渐变模糊引导，支持滚轮横滑与拖拽） -->
-        <Grid x:Name="HotSearchViewport" Visibility="{Binding HasHotSearchKeywordsVisibility}" Margin="0,2,-28,12">
+        <!-- 2. 按平台实时随机热搜词单行水平滑动胶囊带（纯 GPU OpacityMask 羽化渐隐，零多余 VisualBrush 重绘） -->
+        <Grid x:Name="HotSearchViewport" Visibility="{Binding HasHotSearchKeywordsVisibility}" Margin="-4,-5,-28,5">
             <ScrollViewer x:Name="HotSearchScroll"
-                          Padding="2,0,48,2"
+                          Padding="6,7,52,10"
                           HorizontalScrollBarVisibility="Hidden"
                           VerticalScrollBarVisibility="Disabled"
                           PanningMode="HorizontalOnly"
                           PreviewMouseWheel="OnHotSearchPreviewMouseWheel"
                           ScrollChanged="OnHotSearchScrollChanged">
-                <ItemsControl ItemsSource="{Binding HotSearchKeywords}" Margin="0,0,48,0">
+                <ItemsControl ItemsSource="{Binding HotSearchKeywords}" Margin="0,1,48,2">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Orientation="Horizontal" />
@@ -57,30 +57,6 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </ScrollViewer>
-
-            <!-- 右侧实时柔焦模糊渐隐引导带（热搜词超出视口时自然羽化引导横滑，滑到最右自动消隐） -->
-            <Rectangle x:Name="HotSearchRightBlur"
-                       Width="64"
-                       HorizontalAlignment="Right"
-                       VerticalAlignment="Stretch"
-                       IsHitTestVisible="False"
-                       Opacity="0">
-                <Rectangle.Fill>
-                    <VisualBrush Visual="{Binding ElementName=HotSearchScroll}"
-                                 AlignmentX="Right"
-                                 Stretch="None" />
-                </Rectangle.Fill>
-                <Rectangle.Effect>
-                    <BlurEffect Radius="8" RenderingBias="Performance" />
-                </Rectangle.Effect>
-                <Rectangle.OpacityMask>
-                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                        <GradientStop Color="#00000000" Offset="0.00" />
-                        <GradientStop Color="#A8000000" Offset="0.46" />
-                        <GradientStop Color="#00000000" Offset="1.00" />
-                    </LinearGradientBrush>
-                </Rectangle.OpacityMask>
-            </Rectangle>
         </Grid>
 
         <!-- 3. 平台筛选液态玻璃胶囊行（清爽无套娃外框，当前选中平台高对比黑曜石/铂银水晶胶囊） -->
@@ -133,7 +109,10 @@
             <ItemsControl ItemsSource="{Binding SearchDisplayedSongs}" Margin="0,0,-18,0">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <UniformGrid Columns="3" />
+                        <UniformGrid Columns="3"
+                                     services:ResponsiveGridHelper.TargetItemWidth="340"
+                                     services:ResponsiveGridHelper.MinColumns="2"
+                                     services:ResponsiveGridHelper.MaxColumns="4" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
@@ -192,7 +171,10 @@
             <ItemsControl ItemsSource="{Binding SearchDisplayedArtists}" Margin="0,0,-14,0">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <UniformGrid Columns="7" />
+                        <UniformGrid Columns="7"
+                                     services:ResponsiveGridHelper.TargetItemWidth="148"
+                                     services:ResponsiveGridHelper.MinColumns="5"
+                                     services:ResponsiveGridHelper.MaxColumns="10" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
@@ -236,15 +218,18 @@
             <ItemsControl ItemsSource="{Binding SearchDisplayedAlbums}" Margin="0,0,-18,0">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <UniformGrid Columns="5" />
+                        <UniformGrid Columns="5"
+                                     services:ResponsiveGridHelper.TargetItemWidth="202"
+                                     services:ResponsiveGridHelper.MinColumns="4"
+                                     services:ResponsiveGridHelper.MaxColumns="8" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <ContentControl Style="{StaticResource LiquidAlbumCardStyle}" Margin="0,0,18,18"
                                         Cursor="Hand" MouseLeftButtonUp="OnSearchAlbumClick">
-                            <StackPanel>
-                                <shell:IosSquircleBorder Height="164" CornerRadius="14"
+                            <StackPanel x:Name="SearchAlbumCardRoot">
+                                <shell:IosSquircleBorder Height="{Binding ActualWidth, ElementName=SearchAlbumCardRoot}" CornerRadius="14"
                                                          Background="{DynamicResource InputBgBrush}" ClipContent="True">
                                     <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
                                            services:ArtworkImageHelper.DecodeWidth="320"

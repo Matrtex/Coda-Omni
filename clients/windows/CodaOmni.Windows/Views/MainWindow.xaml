@@ -76,12 +76,11 @@
                                           VerticalScrollBarVisibility="Hidden"
                                           HorizontalScrollBarVisibility="Disabled"
                                           ScrollChanged="OnWorkspaceVisualChanged">
-                                <StackPanel MaxWidth="1180" Margin="34,40,34,104">
+                                <StackPanel Margin="36,40,36,104">
                                     <pages:HomePageView Visibility="{Binding HomeVisibility}"
                                                         ImportAudioRequested="OnImportAudioRequested"
                                                         RefreshBridgeRequested="OnRefreshBridgeRequested" />
                                     <pages:SearchPageView Visibility="{Binding SearchVisibility}" />
-                                    <pages:ArtistDetailPageView Visibility="{Binding ArtistDetailVisibility}" />
                                     <pages:AlbumDetailPageView Visibility="{Binding AlbumDetailVisibility}" />
                                     <pages:CollectionPageView Visibility="{Binding CollectionVisibility}" />
                                     <pages:LibraryPageView Visibility="{Binding LikedVisibility}" />
@@ -96,6 +95,16 @@
                                                             ToggleThemeRequested="OnSettingsThemeToggleRequested"
                                                             ToggleDesktopLyricsRequested="OnToggleDesktopLyricsRequested" />
                                 </StackPanel>
+                            </ScrollViewer>
+
+                            <!-- Apple Music 电影级通顶通边歌手详情页（独立铺满核心工作区零四周硬边距） -->
+                            <ScrollViewer x:Name="ArtistDetailScroll"
+                                          Visibility="{Binding ArtistDetailVisibility}"
+                                          Padding="0"
+                                          VerticalScrollBarVisibility="Hidden"
+                                          HorizontalScrollBarVisibility="Disabled"
+                                          ScrollChanged="OnWorkspaceVisualChanged">
+                                <pages:ArtistDetailPageView />
                             </ScrollViewer>
 
                             <!-- 3D Cover Flow 封面流直接占满右侧整个核心区域（通顶通边、零浮动框、自然渐变羽化） -->

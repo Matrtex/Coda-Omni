@@ -278,7 +278,21 @@ class SharedCoreTests {
             CommunityPluginDiscovery.normalizeHubOrDeepLink("codaomni://hub?url=https%3A%2F%2Fexample.invalid%2F"),
         )
 
-        // 2. 验证真实 .codaplugin 全套能力契约（recommendations@1 / searchSongs / getAudioSource / coda.comments@1 / catalog@1 / credentials.cookie）
+        // 2. 验证真实 .codaplugin 全套能力契约（含真实异步 coda.net.fetch HTTP 调用、recommendations@1 / searchSongs / getAudioSource / coda.comments@1 / catalog@1 / credentials.cookie）
+        val mockApiServer = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val mockPort = mockApiServer.localPort
+        val mockThread = thread(isDaemon = true) {
+            runCatching {
+                mockApiServer.accept().use { conn ->
+                    readHttpRequest(conn.getInputStream())
+                    writeHttpResponse(
+                        conn,
+                        "application/json",
+                        """{"title":"异步网络推荐曲"}""".toByteArray(Charsets.UTF_8),
+                    )
+                }
+            }
+        }
         val storage = MemoryDirectStorage()
         assertEquals(false, CommunityPluginDiscovery.isDisclaimerAccepted(storage))
         CommunityPluginDiscovery.setDisclaimerAccepted(storage, true)
@@ -294,7 +308,9 @@ class SharedCoreTests {
                   capabilities: {
                     'recommendations@1': {
                       getRecommendations: async function () {
-                        return { songs: [{ id: 's100', title: '契约推荐曲', artists: ['歌手甲'], durationMs: 210000 }], playlists: [], albums: [] };
+                        var resp = await coda.net.fetch('http://127.0.0.1:$mockPort/rec');
+                        var data = await resp.json();
+                        return { songs: [{ id: 's100', title: data.title || 'fallback', artists: ['歌手甲'], durationMs: 210000 }], playlists: [], albums: [] };
                       }
                     },
                     'search@1': {
@@ -347,7 +363,9 @@ class SharedCoreTests {
         assertNotNull(rec.iconUrl)
 
         val bundle = engine.fetchRecommendBundle()
-        assertEquals("契约推荐曲", bundle.tracks.firstOrNull()?.title)
+        mockApiServer.close()
+        mockThread.join(1_000)
+        assertEquals("异步网络推荐曲", bundle.tracks.firstOrNull()?.title)
 
         val found = engine.searchSongs("青花瓷", "real-contract")
         assertEquals("青花瓷#20:0", found.firstOrNull()?.title)

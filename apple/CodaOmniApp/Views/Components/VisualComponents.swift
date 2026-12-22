@@ -28,7 +28,7 @@ struct CodaLiquidGlassSpec {
     let shadowRadius: CGFloat
     let shadowY: CGFloat
 
-    /// 深色模式唯一基准（1:1 对齐 Windows DarkSpec：黑曜石画布 #0B0B0D、烟熏黑曜石实景磨砂 #720B0B0E、0.6pt #15FFFFFF 细边）。
+    /// 深色模式唯一基准：黑曜石画布 #0B0B0D、OriginOS 7 / iOS 26 晶透液态玻璃、零 360° 死板白边。
     static let dark = CodaLiquidGlassSpec(
         isDark: true,
         pageBg: Color(red: 0.043, green: 0.043, blue: 0.051),
@@ -40,21 +40,21 @@ struct CodaLiquidGlassSpec {
         cardBg: Color.white.opacity(0.055),
         chipBg: Color.white.opacity(0.11),
         inputBg: Color.white.opacity(0.09),
-        hairline: Color.white.opacity(0.08),
-        glassFaceTop: Color(red: 0.043, green: 0.043, blue: 0.055).opacity(0.45),
-        glassFaceBottom: Color(red: 0.043, green: 0.043, blue: 0.055).opacity(0.45),
-        sheenTop: Color.white.opacity(0.03),
-        sheenBottom: Color.black.opacity(0.024),
-        edgeTop: Color.white.opacity(0.085),
-        edgeMid: Color.white.opacity(0.04),
-        edgeBottom: Color.white.opacity(0.032),
-        edgeLineWidth: 0.6,
-        shadowColor: Color.black.opacity(0.52),
+        hairline: Color.white.opacity(0.06),
+        glassFaceTop: Color(red: 0.055, green: 0.060, blue: 0.078).opacity(0.28),
+        glassFaceBottom: Color(red: 0.045, green: 0.048, blue: 0.062).opacity(0.32),
+        sheenTop: Color.white.opacity(0.08),
+        sheenBottom: Color.white.opacity(0.025),
+        edgeTop: Color.white.opacity(0.13),
+        edgeMid: Color.clear,
+        edgeBottom: Color.white.opacity(0.05),
+        edgeLineWidth: 0.55,
+        shadowColor: Color.black.opacity(0.46),
         shadowRadius: 20,
         shadowY: 8
     )
 
-    /// 浅色模式唯一基准（1:1 对齐 Windows LightSpec：瓷白画布 #FAFAFB、中性银白霜雾 #F1F2F4 均匀透彩、零顶面白带/零黑边）。
+    /// 浅色模式唯一基准：瓷白画布 #FAFAFB、OriginOS 7 / iOS 26 高透晶莹银雾、零浑浊灰白幕与零黑边。
     static let light = CodaLiquidGlassSpec(
         isDark: false,
         pageBg: Color(red: 0.98, green: 0.98, blue: 0.984),
@@ -66,16 +66,16 @@ struct CodaLiquidGlassSpec {
         cardBg: Color.black.opacity(0.035),
         chipBg: Color.black.opacity(0.06),
         inputBg: Color.black.opacity(0.048),
-        hairline: Color.black.opacity(0.07),
-        glassFaceTop: Color(red: 0.945, green: 0.948, blue: 0.955).opacity(0.46),
-        glassFaceBottom: Color(red: 0.945, green: 0.948, blue: 0.955).opacity(0.42),
-        sheenTop: Color.clear,
-        sheenBottom: Color.clear,
-        edgeTop: Color.black.opacity(0.045),
-        edgeMid: Color.black.opacity(0.035),
-        edgeBottom: Color.black.opacity(0.045),
-        edgeLineWidth: 0.6,
-        shadowColor: Color.black.opacity(0.13),
+        hairline: Color.black.opacity(0.06),
+        glassFaceTop: Color(red: 0.965, green: 0.972, blue: 0.986).opacity(0.28),
+        glassFaceBottom: Color(red: 0.955, green: 0.962, blue: 0.978).opacity(0.24),
+        sheenTop: Color.white.opacity(0.22),
+        sheenBottom: Color.white.opacity(0.06),
+        edgeTop: Color.white.opacity(0.36),
+        edgeMid: Color.clear,
+        edgeBottom: Color.black.opacity(0.04),
+        edgeLineWidth: 0.55,
+        shadowColor: Color.black.opacity(0.12),
         shadowRadius: 16,
         shadowY: 4.5
     )
@@ -135,12 +135,12 @@ struct CodaGlassSurface<S: Shape>: ViewModifier {
                         )
                     )
 
-                    // 统一纯白方向性晶光微边（浅色彻底零黑边，深色维持 0.14 极隐暗晶细边）
+                    // 斜向方向性物理边缘光（仅左上掠射与右下弱焦散，侧面完全归零无死白描边）
                     shape.stroke(
                         LinearGradient(
                             colors: [spec.edgeTop, spec.edgeMid, spec.edgeBottom],
-                            startPoint: .top,
-                            endPoint: .bottom
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
                         ),
                         lineWidth: spec.edgeLineWidth
                     )

@@ -76,6 +76,36 @@
         </Style.Triggers>
     </Style>
 
+    <!-- 正在播放页与底部播放胶囊通用：随机模式高亮图标样式（Apple Music 5 键播控左侧） -->
+    <Style x:Key="ShuffleToggleGlyphStyle" TargetType="shell:CodaGlyphIcon">
+        <Setter Property="Icon" Value="shuffle" />
+        <Setter Property="Tint" Value="{DynamicResource TextTertiaryBrush}" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding LoopModeKey}" Value="shuffle">
+                <Setter Property="Tint" Value="{DynamicResource PillIconBrush}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- 底部播放胶囊通用：循环模式图标样式（列表/单曲高亮，顺序柔淡） -->
+    <Style x:Key="PillRepeatGlyphStyle" TargetType="shell:CodaGlyphIcon">
+        <Setter Property="Tint" Value="{DynamicResource PillIconBrush}" />
+        <Setter Property="Icon" Value="repeatAll" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding LoopModeKey}" Value="repeat-one">
+                <Setter Property="Icon" Value="repeatOne" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding LoopModeKey}" Value="sequence">
+                <Setter Property="Icon" Value="repeatAll" />
+                <Setter Property="Tint" Value="{DynamicResource TextTertiaryBrush}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding LoopModeKey}" Value="shuffle">
+                <Setter Property="Icon" Value="repeatAll" />
+                <Setter Property="Tint" Value="{DynamicResource TextTertiaryBrush}" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
     <!-- 正在播放页右侧循环/顺序按钮专用纯实心微颗粒小图标样式 -->
     <Style x:Key="RepeatOnlyModeGlyphStyle" TargetType="shell:CodaGlyphIcon">
         <Setter Property="Tint" Value="#B8FFFFFF" />

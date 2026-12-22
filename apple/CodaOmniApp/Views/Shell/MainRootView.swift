@@ -25,6 +25,7 @@ struct MainRootView: View {
     @AppStorage("coda_theme_mode") private var storedThemeMode: String = "system"
     @State private var showNowPlaying = false
     @State private var selectedTab = 0
+    @State private var immersiveArtistHero = false
     @State private var waveTriggerDate: Date? = nil
     @State private var waveOrigin: CGPoint = .zero
     @State private var waveToLight = true
@@ -121,25 +122,27 @@ struct MainRootView: View {
                             activePageContent(pagePadding: pagePad, isWide: true, currentSpec: currentSpec)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                            TopScrollDissolveMist(spec: currentSpec)
+                            if !immersiveArtistHero {
+                                TopScrollDissolveMist(spec: currentSpec)
 
-                            Button(action: {
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-                                    selectedTab = selectedTab == 5 ? 0 : 5
+                                Button(action: {
+                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                                        selectedTab = selectedTab == 5 ? 0 : 5
+                                    }
+                                }) {
+                                    CodaIconView(
+                                        kind: .settings,
+                                        color: selectedTab == 5 ? currentSpec.accentColor : currentSpec.primaryInk,
+                                        size: 16,
+                                        isActive: selectedTab == 5
+                                    )
+                                    .frame(width: 34, height: 34)
+                                    .codaLiquidGlass(in: Circle(), interactive: true)
                                 }
-                            }) {
-                                CodaIconView(
-                                    kind: .settings,
-                                    color: selectedTab == 5 ? currentSpec.accentColor : currentSpec.primaryInk,
-                                    size: 16,
-                                    isActive: selectedTab == 5
-                                )
-                                .frame(width: 34, height: 34)
-                                .codaLiquidGlass(in: Circle(), interactive: true)
+                                .buttonStyle(LiquidGlassButtonStyle())
+                                .padding(.top, 14)
+                                .padding(.trailing, pagePad)
                             }
-                            .buttonStyle(LiquidGlassButtonStyle())
-                            .padding(.top, 14)
-                            .padding(.trailing, pagePad)
                         }
                     }
                 } else {
@@ -147,27 +150,29 @@ struct MainRootView: View {
                         activePageContent(pagePadding: pagePad, isWide: false, currentSpec: currentSpec)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        TopScrollDissolveMist(spec: currentSpec)
+                        if !immersiveArtistHero {
+                            TopScrollDissolveMist(spec: currentSpec)
 
-                        // 移动端右上角仅保留深浅主题切换圆钮，设置与本机导入统一收拢至「平台」页
-                        GeometryReader { proxy in
-                            Button(action: {
-                                let f = proxy.frame(in: .named("codaRootSpace"))
-                                toggleThemeWithWave(from: CGPoint(x: f.midX, y: f.midY))
-                            }) {
-                                CodaIconView(
-                                    kind: effectiveDark ? .themeLight : .themeDark,
-                                    color: currentSpec.primaryInk,
-                                    size: 16
-                                )
-                                .frame(width: 34, height: 34)
-                                .codaLiquidGlass(in: Circle(), interactive: true)
+                            // 移动端右上角仅保留深浅主题切换圆钮，设置与本机导入统一收拢至「平台」页
+                            GeometryReader { proxy in
+                                Button(action: {
+                                    let f = proxy.frame(in: .named("codaRootSpace"))
+                                    toggleThemeWithWave(from: CGPoint(x: f.midX, y: f.midY))
+                                }) {
+                                    CodaIconView(
+                                        kind: effectiveDark ? .themeLight : .themeDark,
+                                        color: currentSpec.primaryInk,
+                                        size: 16
+                                    )
+                                    .frame(width: 34, height: 34)
+                                    .codaLiquidGlass(in: Circle(), interactive: true)
+                                }
+                                .buttonStyle(LiquidGlassButtonStyle())
                             }
-                            .buttonStyle(LiquidGlassButtonStyle())
+                            .frame(width: 34, height: 34)
+                            .padding(.top, 12)
+                            .padding(.trailing, pagePad)
                         }
-                        .frame(width: 34, height: 34)
-                        .padding(.top, 12)
-                        .padding(.trailing, pagePad)
                     }
                 }
 
@@ -252,6 +257,7 @@ struct MainRootView: View {
                 .zIndex(100)
             }
             .coordinateSpace(name: "codaRootSpace")
+            .onPreferenceChange(ImmersiveArtistHeroPreferenceKey.self) { immersiveArtistHero = $0 }
         }
         .codaDisableSystemFocusRing()
         .preferredColorScheme(themeOverride)
@@ -314,9 +320,14 @@ struct MainRootView: View {
             }
         case 3:
             LibraryView(
+                userPlaylists: filteredUserPlaylists,
+                localTracks: localTracks,
                 pagePadding: pagePadding,
                 isWide: isWide,
-                spec: currentSpec
+                spec: currentSpec,
+                onOpenPlaylist: { openPlaylistFromSidebar($0) },
+                onImportLocal: { showImporter = true },
+                onOpenDiscover: { selectedTab = 6 }
             )
         case 4:
             PlatformsView(
@@ -324,6 +335,7 @@ struct MainRootView: View {
                 bridgeOnline: $bridgeOnline,
                 bridgeInput: $bridgeInput,
                 authPlatforms: $authPlatforms,
+                localTracks: localTracks,
                 pagePadding: pagePadding,
                 isWide: isWide,
                 onImportLocal: { showImporter = true },
@@ -336,6 +348,14 @@ struct MainRootView: View {
                 isWide: isWide,
                 spec: currentSpec,
                 onRefreshBridge: refreshBridge
+            )
+        case 6:
+            DiscoverView(
+                authPlatforms: authPlatforms,
+                pagePadding: pagePadding,
+                isWide: isWide,
+                spec: currentSpec,
+                onOpenPlatforms: { selectedTab = 4 }
             )
         default:
             HomeView(
@@ -391,8 +411,18 @@ struct MainRootView: View {
            !authPlatforms.contains(where: { $0.sourceId == selectedSourceId && $0.enabled }) {
             selectedSourceId = "aggregate"
         }
-        await refreshForSelectedSource()
-        await refreshAllUserPlaylists()
+        // 并发原子拉取主页推荐与全部已登录平台云端歌单，避免首屏打开跳动
+        let pluginFilter = selectedSourceId == "aggregate" ? "" : selectedSourceId
+        async let bundleTask = audio.bridge.fetchRecommendBundle(pluginId: pluginFilter)
+        async let playlistsTask = fetchAllUserPlaylists(from: authPlatforms)
+        let (bundle, syncedPlaylists) = await (bundleTask, playlistsTask)
+        recommendTracks = bundle.tracks
+        recommendPlaylists = bundle.playlists.sorted { lhs, rhs in
+            if lhs.isPersonalized != rhs.isPersonalized { return lhs.isPersonalized }
+            return false
+        }
+        recommendAlbums = bundle.albums
+        userPlaylists = syncedPlaylists
         let enabledCount = authPlatforms.filter(\.enabled).count
         audio.statusText = bridgeOnline
             ? "已连接 Bridge · \(plugins.count) 个插件在线"
@@ -403,31 +433,38 @@ struct MainRootView: View {
         isLoadingRecommend = true
         defer { isLoadingRecommend = false }
         let pluginFilter = selectedSourceId == "aggregate" ? "" : selectedSourceId
-        let bundle = await audio.bridge.fetchRecommendBundle(pluginId: pluginFilter)
+        async let bundleTask = audio.bridge.fetchRecommendBundle(pluginId: pluginFilter)
+        let targetPf = selectedSourceId == "aggregate"
+            ? nil
+            : authPlatforms.first(where: { $0.sourceId == selectedSourceId && $0.loggedIn && $0.hasLibrary })
+        async let plTask = fetchSourcePlaylistsIfNeeded(targetPf)
+        let (bundle, fetchedPl) = await (bundleTask, plTask)
         recommendTracks = bundle.tracks
         recommendPlaylists = bundle.playlists.sorted { lhs, rhs in
             if lhs.isPersonalized != rhs.isPersonalized { return lhs.isPersonalized }
             return false
         }
         recommendAlbums = bundle.albums
-
-        if selectedSourceId != "aggregate",
-           let pf = authPlatforms.first(where: { $0.sourceId == selectedSourceId && $0.loggedIn && $0.hasLibrary }) {
-            let fetched = await audio.bridge.fetchSourcePlaylists(sourceId: pf.sourceId)
+        if let pf = targetPf, let fetched = fetchedPl {
             var merged = userPlaylists.filter { $0.sourceId != pf.sourceId }
             merged.insert(contentsOf: fetched, at: 0)
             userPlaylists = merged
         }
     }
 
-    private func refreshAllUserPlaylists() async {
-        let targets = authPlatforms.filter { $0.loggedIn && $0.hasLibrary }
+    private func fetchSourcePlaylistsIfNeeded(_ pf: PlatformAccountSummary?) async -> [PlaylistSummaryModel]? {
+        guard let pf else { return nil }
+        return await audio.bridge.fetchSourcePlaylists(sourceId: pf.sourceId)
+    }
+
+    private func fetchAllUserPlaylists(from platforms: [PlatformAccountSummary]) async -> [PlaylistSummaryModel] {
+        let targets = platforms.filter { $0.loggedIn && $0.hasLibrary }
         var collected: [PlaylistSummaryModel] = []
         for pf in targets {
             let items = await audio.bridge.fetchSourcePlaylists(sourceId: pf.sourceId)
             collected.append(contentsOf: items)
         }
-        userPlaylists = collected
+        return collected
     }
 
     private func performSearch(sourceId: String = "aggregate") async {

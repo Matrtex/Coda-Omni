@@ -130,7 +130,7 @@ public static class FilmGrainHelper
             ViewportUnits = BrushMappingMode.Absolute,
             AlignmentX = AlignmentX.Left,
             AlignmentY = AlignmentY.Top,
-            Opacity = lightInk ? 0.88 : 0.82,
+            Opacity = lightInk ? 0.14 : 0.12,
         };
         RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.NearestNeighbor);
         brush.Freeze();

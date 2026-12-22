@@ -20,21 +20,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,9 +40,12 @@ fun HorizontalAlbumRow(
     isLight: Boolean,
     onOpenAlbum: (AlbumItemModel) -> Unit,
     onPlayAlbum: (AlbumItemModel) -> Unit,
+    persistKey: String? = null,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
+    val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
+        state = rowState,
         modifier = Modifier
             .fillMaxWidth()
             .trailingEdgeFade(),
@@ -60,17 +53,12 @@ fun HorizontalAlbumRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(albums, key = { idx, al -> "${al.albumKey}-$idx" }) { _, album ->
-            var thumb by remember(album.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-            LaunchedEffect(album.coverUrl) {
-                if (!album.coverUrl.isNullOrBlank()) {
-                    thumb = ArtworkCache.loadBitmapAndPalette(album.coverUrl, album.albumKey).first
-                }
-            }
+            val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey)
             val shape = IosSquircleShape(14.dp)
             Column(
                 modifier = Modifier
                     .width(142.dp)
-                    .clickable { onOpenAlbum(album) },
+                    .iosTactileClickable(pressedScale = 0.96f) { onOpenAlbum(album) },
             ) {
                 Box(
                     modifier = Modifier
@@ -88,11 +76,10 @@ fun HorizontalAlbumRow(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Album,
-                            contentDescription = null,
+                        CodaSfIcon(
+                            glyph = CodaSfGlyph.MusicNote,
                             tint = spec.mutedInk,
-                            modifier = Modifier.size(30.dp),
+                            size = 30.dp,
                         )
                     }
                     CardPlayOrbButton(
@@ -144,11 +131,11 @@ fun HomeSectionHeader(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(text = title, color = spec.foregroundInk, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = "查看全部",
+        CodaSfIcon(
+            glyph = CodaSfGlyph.ChevronRight,
             tint = spec.mutedInk,
-            modifier = Modifier.size(20.dp),
+            size = 15.dp,
+            contentDescription = "查看全部",
         )
         if (!countBadge.isNullOrBlank()) {
             Text(text = countBadge, color = spec.mutedInk, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
@@ -176,11 +163,11 @@ fun HomeMoreSectionFooter(
         horizontalArrangement = Arrangement.Center,
     ) {
         Text(text = label, color = spec.secondaryInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = label,
+        CodaSfIcon(
+            glyph = CodaSfGlyph.ChevronRight,
             tint = spec.mutedInk,
-            modifier = Modifier.size(18.dp),
+            size = 14.dp,
+            contentDescription = label,
         )
     }
 }

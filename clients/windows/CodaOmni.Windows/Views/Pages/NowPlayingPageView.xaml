@@ -363,9 +363,9 @@
                         <TextBlock x:Name="StageOffsetText" Text="{Binding LyricOffsetLabel}" VerticalAlignment="Center"
                                    Margin="0,0,8,0" FontSize="11.5" Foreground="{DynamicResource AdaptiveInkMutedBrush}" />
                         <Button Content="-0.5s" Click="OnLyricOffsetMinus" Style="{StaticResource GlassPillButtonStyle}"
-                                Foreground="{DynamicResource AdaptiveInkSecondaryBrush}" Background="{DynamicResource AdaptiveSurfaceBrush}" BorderThickness="0" Padding="9,3" FontSize="11" Margin="0,0,5,0" />
+                                Foreground="{DynamicResource AdaptiveInkSecondaryBrush}" BorderThickness="0" Padding="9,3" FontSize="11" Margin="0,0,5,0" />
                         <Button Content="+0.5s" Click="OnLyricOffsetPlus" Style="{StaticResource GlassPillButtonStyle}"
-                                Foreground="{DynamicResource AdaptiveInkSecondaryBrush}" Background="{DynamicResource AdaptiveSurfaceBrush}" BorderThickness="0" Padding="9,3" FontSize="11" />
+                                Foreground="{DynamicResource AdaptiveInkSecondaryBrush}" BorderThickness="0" Padding="9,3" FontSize="11" />
                     </StackPanel>
                 </Grid>
 
@@ -503,7 +503,7 @@
                         <Button DockPanel.Dock="Right" Content="清空" Click="OnStageClearQueueClick"
                                 Visibility="{Binding HasPlayQueueVisibility}"
                                 Style="{StaticResource GlassPillButtonStyle}"
-                                Foreground="{DynamicResource AdaptiveInkSecondaryBrush}" Background="{DynamicResource AdaptiveSurfaceBrush}" BorderThickness="0"
+                                Foreground="{DynamicResource AdaptiveInkSecondaryBrush}" BorderThickness="0"
                                 Padding="11,4" FontSize="11.5" VerticalAlignment="Center" />
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock x:Name="QueueHeaderTitle" Text="播放列表" FontSize="20" FontWeight="Bold"
@@ -537,9 +537,18 @@
                                                 </Grid.ColumnDefinitions>
                                                 <shell:IosSquircleBorder Width="38" Height="38" CornerRadius="8" HorizontalAlignment="Left"
                                                                          Background="{DynamicResource AdaptiveSurfaceBrush}" ClipContent="True">
-                                                    <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
-                                                           services:ArtworkImageHelper.DecodeWidth="96"
-                                                           Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                    <Grid>
+                                                        <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                                               services:ArtworkImageHelper.DecodeWidth="96"
+                                                               Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                        <Grid Background="#6A000000" Visibility="{Binding CurrentTrackVisibility}"
+                                                              IsHitTestVisible="False">
+                                                            <shell:NowPlayingWaveIndicator IsActive="{Binding IsNowPlaying}"
+                                                                                           Tint="#FFFFFFFF"
+                                                                                           HorizontalAlignment="Center"
+                                                                                           VerticalAlignment="Center" />
+                                                        </Grid>
+                                                    </Grid>
                                                 </shell:IosSquircleBorder>
                                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
                                                     <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold"

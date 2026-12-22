@@ -28,9 +28,10 @@
                 </Grid>
             </Grid>
 
-            <!-- 2b. 主题统一玻璃面层与丝滑微光 + 胶片颗粒 -->
+            <!-- 2b. 主题统一玻璃面层、45° 微光、悬停中心弥散光与胶片颗粒 -->
             <Rectangle x:Name="GlassFaceRect" IsHitTestVisible="False" />
             <Rectangle x:Name="SheenRect" IsHitTestVisible="False" />
+            <Rectangle x:Name="StandalonePressGlowRect" Opacity="0" IsHitTestVisible="False" />
             <Rectangle x:Name="GrainRect" Fill="{x:Static services:FilmGrainHelper.SubtleGrainBrush}"
                        Opacity="0.022" IsHitTestVisible="False" />
         </Grid>

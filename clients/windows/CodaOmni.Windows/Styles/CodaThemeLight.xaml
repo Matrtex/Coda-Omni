@@ -1,5 +1,8 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <sys:Boolean x:Key="IsLightThemeFlag">True</sys:Boolean>
 
     <!-- 浅色纯净瓷白画布与中性雾白一整屏侧栏（零蓝偏、高级克制液态磨砂、全页面圆角零黑边） -->
     <BitmapImage x:Key="BrandLogoSource" UriSource="pack://application:,,,/Assets/logo-light.png" />
@@ -50,6 +53,16 @@
         <GradientStop Color="#00FAFAFB" Offset="1.00" />
     </LinearGradientBrush>
 
+    <!-- 浅色模式歌手页电影级通顶大图底部无缝融合遮罩（上半保留清晰人物全脸，底缘柔和暗晕托字并融进瓷白画布） -->
+    <LinearGradientBrush x:Key="ArtistHeroBottomFadeBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#0C000000" Offset="0.00" />
+        <GradientStop Color="#00000000" Offset="0.24" />
+        <GradientStop Color="#00000000" Offset="0.58" />
+        <GradientStop Color="#48080A10" Offset="0.74" />
+        <GradientStop Color="#E2FAFAFB" Offset="0.91" />
+        <GradientStop Color="#FFFAFAFB" Offset="1.00" />
+    </LinearGradientBrush>
+
     <!-- 浅色模式全组件零黑边（彻底移除暗色描边，依靠纯净瓷白色阶与极柔空气投影自然分层） -->
     <SolidColorBrush x:Key="LiquidGlassEdgeBrush" Color="#00FFFFFF" />
     <SolidColorBrush x:Key="FloatingGlassEdgeBrush" Color="#00FFFFFF" />
@@ -65,7 +78,7 @@
     <SolidColorBrush x:Key="SearchBarBgBrush" Color="#FCFFFFFF" />
     <SolidColorBrush x:Key="SearchMainBgBrush" Color="#EFF0F4" />
     <SolidColorBrush x:Key="SearchBarEdgeBrush" Color="#00FFFFFF" />
-    <SolidColorBrush x:Key="SearchBarFocusEdgeBrush" Color="#18141518" />
+    <SolidColorBrush x:Key="SearchBarFocusEdgeBrush" Color="#00FFFFFF" />
     <LinearGradientBrush x:Key="ChipGlassBgBrush" StartPoint="0,0" EndPoint="0,1">
         <GradientStop Color="#FEFFFFFF" Offset="0.0" />
         <GradientStop Color="#F6F7FA" Offset="1.0" />
@@ -79,15 +92,15 @@
         <GradientStop Color="#00FFFFFF" Offset="0.38" />
         <GradientStop Color="#00FFFFFF" Offset="1.0" />
     </LinearGradientBrush>
-    <LinearGradientBrush x:Key="ChipActiveBgBrush" StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#F41B1E26" Offset="0.0" />
-        <GradientStop Color="#EC232733" Offset="0.52" />
-        <GradientStop Color="#F612141B" Offset="1.0" />
+    <LinearGradientBrush x:Key="ChipActiveBgBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#F61A1D25" Offset="0.0" />
+        <GradientStop Color="#EE12141B" Offset="0.52" />
+        <GradientStop Color="#F5181B23" Offset="1.0" />
     </LinearGradientBrush>
-    <LinearGradientBrush x:Key="ChipActiveEdgeBrush" StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#2CFFFFFF" Offset="0.0" />
-        <GradientStop Color="#00FFFFFF" Offset="0.5" />
-        <GradientStop Color="#00FFFFFF" Offset="1.0" />
+    <LinearGradientBrush x:Key="ChipActiveEdgeBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#44FFFFFF" Offset="0.0" />
+        <GradientStop Color="#0AFFFFFF" Offset="0.50" />
+        <GradientStop Color="#26FFFFFF" Offset="1.0" />
     </LinearGradientBrush>
     <SolidColorBrush x:Key="ChipActiveFgBrush" Color="#FFFFFF" />
 </ResourceDictionary>

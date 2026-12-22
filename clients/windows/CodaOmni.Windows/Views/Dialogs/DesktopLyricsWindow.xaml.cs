@@ -26,9 +26,6 @@ public partial class DesktopLyricsWindow : Window
     private const double SingleLineWindowHeight = 98.0;
     private const double DualLineWindowHeight = 124.0;
 
-    private static readonly Geometry PlayGeometry = Geometry.Parse("M 3,1.5 L 12.5,7 L 3,12.5 Z");
-    private static readonly Geometry PauseGeometry = Geometry.Parse("M 2.6,1.8 H 5.6 V 12.2 H 2.6 Z M 8.4,1.8 H 11.4 V 12.2 H 8.4 Z");
-
     private readonly Stopwatch _frameClock = new();
     private MainViewModel? _boundVm;
     private string _lastLineText = string.Empty;
@@ -332,13 +329,11 @@ public partial class DesktopLyricsWindow : Window
     {
         ToolbarGlass.IsLightTheme = isLight;
         var ink = LiquidGlassMaterial.GetSpec(isLight).ForegroundInkBrush;
-        ToolbarPrevGlyph.Fill = ink;
-        ToolbarPrevGlyph.Stroke = ink;
-        ToolbarPlayGlyph.Fill = ink;
-        ToolbarNextGlyph.Fill = ink;
-        ToolbarNextGlyph.Stroke = ink;
-        ToolbarLockGlyph.Stroke = ink;
-        ToolbarCloseGlyph.Stroke = ink;
+        ToolbarPrevGlyph.Tint = ink;
+        ToolbarPlayGlyph.Tint = ink;
+        ToolbarNextGlyph.Tint = ink;
+        ToolbarLockGlyph.Tint = ink;
+        ToolbarCloseGlyph.Tint = ink;
         HoverOutlineBackdrop.Background = new SolidColorBrush(isLight
             ? Color.FromArgb(0x28, 0xF5, 0xF8, 0xFF)
             : Color.FromArgb(0x36, 0x0E, 0x13, 0x20));
@@ -349,7 +344,7 @@ public partial class DesktopLyricsWindow : Window
 
     private void UpdateToolbarPlayGlyph()
     {
-        ToolbarPlayGlyph.Data = _boundVm is { IsPlaying: true } ? PauseGeometry : PlayGeometry;
+        ToolbarPlayGlyph.Icon = _boundVm is { IsPlaying: true } ? "pause" : "play";
     }
 
     private void SetToolbarVisibility(bool visible, bool instant)
