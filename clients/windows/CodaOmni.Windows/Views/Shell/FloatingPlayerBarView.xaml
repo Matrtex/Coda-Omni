@@ -57,6 +57,9 @@
         <!-- 唯一复用液态玻璃本体（深浅双色统一 OriginOS 7 / iOS 26 实时光学折射着色器） -->
         <shell:LiquidGlassSurface x:Name="BarGlass" CornerRadius="26" Variant="Pill" IsGlassActive="True" />
 
+        <!-- 圆角内全覆盖命中护盾：确保音量胶囊收起瞬间鼠标命中不会穿透至底层歌曲列表引发误悬停 -->
+        <Border x:Name="PillHitTestShield" CornerRadius="26" Background="Transparent" />
+
         <Grid Margin="13,0,12,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />

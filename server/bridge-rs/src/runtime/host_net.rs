@@ -163,9 +163,11 @@ async fn run_coda_fetch(state: Arc<SandboxState>, args: Value) -> Result<Value, 
     }
     let final_url = parsed.to_string();
     if !is_host_allowed(&final_url, &state.hosts, false) {
+        let host = parsed.host_str().unwrap_or("");
+        state.push_log("warn", format!("host-denied: {host} 不在 plugin.json 白名单中 ({final_url})"));
         return Err((
             "host-denied",
-            format!("目标主机不在 plugin.json 白名单中: {}", parsed.host_str().unwrap_or("")),
+            format!("目标主机不在 plugin.json 白名单中: {host}"),
         ));
     }
 
@@ -299,6 +301,7 @@ async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, 
     }
     let raw_url = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
     if !is_host_allowed(raw_url, &state.hosts, true) {
+        state.push_log("warn", format!("host-denied: {raw_url} 不在 networkDomains 白名单中"));
         return Err(("host-denied", format!("目标地址不在 networkDomains 白名单中: {raw_url}")));
     }
     let method = reqwest::Method::from_bytes(

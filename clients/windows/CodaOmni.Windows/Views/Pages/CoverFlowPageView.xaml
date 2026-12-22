@@ -1,6 +1,7 @@
 <UserControl x:Class="CodaOmni.Windows.Views.Pages.CoverFlowPageView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
     <!-- Windows 纯原生全幅 3D Cover Flow 封面流：零浮动边框、零冗余说明，直接占满核心区两边与顶部并配自然渐变模糊边缘 -->
     <Grid x:Name="StageRoot"
@@ -93,7 +94,8 @@
                         <TextBlock x:Name="FlipEmptyHint" Text="正在加载曲目列表…" FontSize="12.5"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
-                        <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
+                                      services:OverlayScrollBarHelper.TrackMargin="0,4,0,4">
                             <ItemsControl x:Name="FlipTracksList">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>

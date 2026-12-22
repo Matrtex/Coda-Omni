@@ -71,9 +71,10 @@
                                 HorizontalAlignment="Center" Padding="18,7.5" FontSize="12.5" />
                     </StackPanel>
 
-                    <!-- 歌曲队列无滚动条流畅清单 -->
+                    <!-- 歌曲队列自动隐藏悬浮滚动清单 -->
                     <ScrollViewer Grid.Row="1" Visibility="{Binding HasPlayQueueVisibility}"
-                                  VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
+                                  Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
+                                  services:OverlayScrollBarHelper.TrackMargin="0,8,2,10"
                                   Padding="10,8,10,12">
                         <ItemsControl ItemsSource="{Binding PlayQueue}">
                             <ItemsControl.ItemTemplate>

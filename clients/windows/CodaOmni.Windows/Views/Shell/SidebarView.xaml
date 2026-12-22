@@ -159,8 +159,10 @@
                 </Grid>
             </StackPanel>
 
-            <!-- 5. 主导航、资料库与置顶核心「我的歌单」全高无滚动条流畅滚动区 -->
-            <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Margin="-4,0,-4,0">
+            <!-- 5. 主导航、资料库与置顶核心「我的歌单」全高自动隐藏悬浮滚动区 -->
+            <ScrollViewer Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
+                          services:OverlayScrollBarHelper.TrackMargin="0,6,0,6"
+                          Margin="-4,0,-4,0">
                 <StackPanel x:Name="SidebarNavPanel" Margin="4,2,4,2">
                     <Button x:Name="BtnHome" Style="{StaticResource NavItemButtonStyle}" Click="OnNavClick" Tag="home">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

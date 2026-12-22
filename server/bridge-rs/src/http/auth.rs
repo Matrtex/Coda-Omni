@@ -72,13 +72,20 @@ async fn finalize_login_session(
         .invoke_capability(source_id, "auth@1", "restoreSession", &[creds_val])
         .await;
     let (mut profile, membership) = fetch_profile_and_membership(st, source_id, &creds).await;
-    if profile.is_none() {
-        if let Some(nick) = fallback_nickname.filter(|s| !s.trim().is_empty()) {
-            profile = Some(json!({
-                "nickname": nick,
-                "avatarUrl": fallback_avatar.unwrap_or_default(),
-            }));
+    let fb_nick = fallback_nickname.filter(|s| !s.trim().is_empty());
+    let fb_av = fallback_avatar.filter(|s| !s.trim().is_empty());
+    match profile.as_mut() {
+        None => if let Some(nick) = fb_nick {
+            profile = Some(json!({ "nickname": nick, "avatarUrl": fb_av.unwrap_or_default() }));
+        },
+        Some(Value::Object(map)) => {
+            // 若插件 getProfile 返回占位 id=0 或空头像，保留登录态回调带来的真实昵称与头像
+            let placeholder_id = map.get("id").and_then(Value::as_str).is_some_and(|s| matches!(s.trim(), "" | "0"));
+            let no_avatar = map.get("avatarUrl").and_then(Value::as_str).map_or(true, |s| s.trim().is_empty());
+            if placeholder_id { if let Some(nick) = fb_nick { map.insert("nickname".into(), Value::String(nick)); } }
+            if no_avatar { if let Some(av) = fb_av { map.insert("avatarUrl".into(), Value::String(av)); } }
         }
+        _ => {}
     }
     st.auth_store
         .save(source_id, creds, profile.clone(), membership.clone());

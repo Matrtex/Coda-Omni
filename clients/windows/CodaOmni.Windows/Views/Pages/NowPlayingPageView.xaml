@@ -338,6 +338,7 @@
                                                        Foreground="{Binding LineForeground}"
                                                        TextWrapping="Wrap"
                                                        LineHeight="{Binding LineHeightValue}"
+                                                       TextOptions.TextHintingMode="Animated"
                                                        services:KaraokeLyricHelper.Line="{Binding}"
                                                        services:KaraokeLyricHelper.IsActive="{Binding IsActive}"
                                                        services:KaraokeLyricHelper.Progress="{Binding DataContext.CurrentLyricLineProgress, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -412,7 +413,9 @@
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Visibility="{Binding CommentsEmptyVisibility}" />
 
-                        <ScrollViewer x:Name="CommentsScrollViewer" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer x:Name="CommentsScrollViewer"
+                                      Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
+                                      services:OverlayScrollBarHelper.TrackMargin="0,4,2,14">
                             <ScrollViewer.OpacityMask>
                                 <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                                     <GradientStop Color="#FFFFFFFF" Offset="0.0" />
@@ -523,7 +526,8 @@
                         </StackPanel>
 
                         <ScrollViewer Visibility="{Binding HasPlayQueueVisibility}"
-                                      VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                                      Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
+                                      services:OverlayScrollBarHelper.TrackMargin="0,4,2,12">
                             <ItemsControl ItemsSource="{Binding PlayQueue}" Padding="0,0,4,16">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>

@@ -385,7 +385,7 @@ if (repoRoot is not null)
     AssertTrue(themeXaml.Contains("<Style TargetType=\"ScrollViewer\">") && themeXaml.Contains("Value=\"{x:Null}\""), "全局消除 ScrollViewer 虚线焦点框");
     AssertTrue(buttonsXaml.Contains("<Grid x:Name=\"Bd\" Background=\"Transparent\" RenderTransformOrigin=\"0.2,0.5\">"), "侧栏导航整行全宽度命中可点击");
     AssertTrue(buttonsXaml.Contains("Property=\"HorizontalContentAlignment\" Value=\"Stretch\""), "侧栏导航内容容器横向铺满整行");
-    AssertTrue(mainXaml.Contains("VerticalScrollBarVisibility=\"Hidden\""), "主工作区彻底隐藏右侧系统滚动条");
+    AssertTrue(mainXaml.Contains("OverlayAutoHideScrollViewerStyle"), "主工作区与歌手页采用自动隐藏悬浮细胶囊滚动条");
     AssertTrue(mainXaml.Contains("x:Name=\"TopScrollDissolveCurtain\""), "顶栏滚动渐隐雾幕防止右上角图标与页面内容重叠");
     AssertTrue(nowPlayingXaml.Contains("x:Name=\"StageGrabberHitArea\"") && !nowPlayingXaml.Contains("x:Name=\"StageGrabberPill\" Width=\"42\""), "全屏顶部抓手移除默认系统蓝色悬停按钮并支持拖拽缩放");
     AssertTrue(!nowPlayingXaml.Contains("OnLyricRowMouseEnter"), "对标 Apple Music 移除歌词悬停高亮");
@@ -444,7 +444,7 @@ if (repoRoot is not null)
     var darkPalette = AdaptiveContrast.ResolvePalette(0.24);
     var brightPalette = AdaptiveContrast.ResolvePalette(0.86);
     AssertTrue(!darkPalette.IsBrightBackdrop && darkPalette.InkPrimary.Color.R == 0xFF, "暗/常规音乐光幕默认保持纯净白色前景");
-    AssertTrue(brightPalette.IsBrightBackdrop && brightPalette.InkPrimary.Color.R < 0x30, "高亮度偏白背景自动微调为高对比深墨色前景");
+    AssertTrue(brightPalette.IsBrightBackdrop && brightPalette.InkPrimary.Color.R == 0x3A && brightPalette.InkPrimary.Color.G == 0x3A, "高亮度偏白背景自动微调为柔和高级 Apple 灰前景");
     AssertTrue(nowPlayingXaml.Contains("services:AdaptiveContrast.BackdropLuminance") && nowPlayingXaml.Contains("AdaptiveInkPrimaryBrush"), "正在播放页评论/队列/输入框全量接入统一 AdaptiveContrast 组件");
 
     // 17. Apple Music 风格单源搜索 + 「新发现」解耦回归（零重复搜索框、Ctrl+K 全局聚焦、状态切换）

@@ -13,7 +13,23 @@ public static class KaraokeLyricHelper
 {
     private const int RampSteps = 16;
     private static readonly SolidColorBrush[] DarkRamp = BuildRamp(0xFF, 0xFF, 0xFF, 0x68, 0xFF);
-    private static readonly SolidColorBrush[] LightRamp = BuildRamp(0x14, 0x16, 0x20, 0x5A, 0xF5);
+    // 浅色背景采用柔和克制的 Apple 灰阶（#3A3A3C），消除刺眼纯黑并提供高级阅读对比度
+    private static readonly SolidColorBrush[] LightRamp = BuildRamp(0x3A, 0x3A, 0x3C, 0x4E, 0xDC);
+
+    private static readonly DependencyProperty RunCacheProperty = DependencyProperty.RegisterAttached(
+        "RunCache", typeof(KaraokeRunCache), typeof(KaraokeLyricHelper),
+        new PropertyMetadata(null));
+
+    private sealed class KaraokeRunCache
+    {
+        public string Text = string.Empty;
+        public Run[] Runs = Array.Empty<Run>();
+        public bool IsKaraokePainted;
+        public int LastSolid = -1;
+        public int LastLeadIdx = -1;
+        public int LastTrailIdx = -1;
+        public bool LastIsLight;
+    }
 
     public static readonly DependencyProperty LineProperty = DependencyProperty.RegisterAttached(
         "Line", typeof(LyricLineItem), typeof(KaraokeLyricHelper),
@@ -154,6 +170,7 @@ public static class KaraokeLyricHelper
         var line = GetLine(tb);
         if (line is null)
         {
+            tb.SetValue(RunCacheProperty, null);
             tb.Inlines.Clear();
             return;
         }
@@ -163,56 +180,129 @@ public static class KaraokeLyricHelper
         var manual = GetIsManualBrowsing(tb);
         var light = GetIsLightBackdrop(tb);
 
-        // 非激活行、手动滚动浏览态或无逐字时间戳且尚无进度时，直接清晰整行显示避免误导性半灰裁切
-        if (!isActive || manual || string.IsNullOrEmpty(text))
+        if (string.IsNullOrEmpty(text))
         {
+            tb.SetValue(RunCacheProperty, null);
             tb.Inlines.Clear();
-            tb.Text = text;
+            tb.Text = string.Empty;
             return;
         }
 
-        var elements = SplitTextElements(text);
-        if (elements.Count == 0)
+        // 稳态逐字 Run 复用缓存：仅在歌词文本变更时构建一次 Run 数组，播放推进全程严禁 Inlines.Clear()，
+        // 只原地替换变更字符的 Foreground 画刷（仅触发 AffectsRender），彻底杜绝 ClearType 亚像素重排与字体闪烁。
+        var cache = EnsureRunCache(tb, text);
+
+        // 非激活行或手动滚动浏览态：还原各 Run 继承 TextBlock.Foreground，零 Inlines 重建闪动
+        if (!isActive || manual)
         {
-            tb.Inlines.Clear();
-            tb.Text = text;
+            if (cache.IsKaraokePainted)
+            {
+                for (var i = 0; i < cache.Runs.Length; i++)
+                {
+                    cache.Runs[i].ClearValue(TextElement.ForegroundProperty);
+                }
+                cache.IsKaraokePainted = false;
+                cache.LastSolid = -1;
+                cache.LastLeadIdx = -1;
+                cache.LastTrailIdx = -1;
+            }
             return;
         }
+
+        var count = cache.Runs.Length;
+        if (count == 0) return;
 
         var ramp = light ? LightRamp : DarkRamp;
         var sungBrush = ramp[^1];
         var unsungBrush = ramp[0];
 
         var cursor = ComputeSungCharPosition(line, GetProgress(tb), GetPositionMs(tb), GetOffsetMs(tb));
-        var solidCount = Math.Clamp((int)Math.Floor(cursor), 0, elements.Count);
+        var solidCount = Math.Clamp((int)Math.Floor(cursor), 0, count);
         var frac = Math.Clamp(cursor - solidCount, 0.0, 1.0);
 
-        tb.Inlines.Clear();
-        if (solidCount > 0)
+        var leadIndex = -1;
+        var trailIndex = -1;
+        if (solidCount < count && cursor > 0.005 && cursor < count)
         {
-            tb.Inlines.Add(new Run(string.Concat(elements.GetRange(0, solidCount))) { Foreground = sungBrush });
-        }
-
-        var nextIdx = solidCount;
-        // 在当前发声字与后续 1 个预告字上应用 16 阶平滑不透明度插值，呈丝滑流光推进感
-        if (nextIdx < elements.Count && cursor > 0.005 && cursor < elements.Count)
-        {
-            var leadIndex = Math.Clamp((int)Math.Round(frac * (RampSteps - 1)), 0, RampSteps - 1);
-            tb.Inlines.Add(new Run(elements[nextIdx]) { Foreground = ramp[leadIndex] });
-            nextIdx++;
-            if (nextIdx < elements.Count && frac > 0.55)
+            leadIndex = Math.Clamp((int)Math.Round(frac * (RampSteps - 1)), 0, RampSteps - 1);
+            if (solidCount + 1 < count && frac > 0.55)
             {
                 var trailRatio = (frac - 0.55) / 0.45 * 0.45;
-                var trailIndex = Math.Clamp((int)Math.Round(trailRatio * (RampSteps - 1)), 0, RampSteps - 1);
-                tb.Inlines.Add(new Run(elements[nextIdx]) { Foreground = ramp[trailIndex] });
-                nextIdx++;
+                trailIndex = Math.Clamp((int)Math.Round(trailRatio * (RampSteps - 1)), 0, RampSteps - 1);
             }
         }
 
-        if (nextIdx < elements.Count)
+        // 逐字进度与主题未发生变化时直接跳过（过滤 Progress 与 PositionMs 双属性同帧重复触发）
+        if (cache.IsKaraokePainted
+            && cache.LastSolid == solidCount
+            && cache.LastLeadIdx == leadIndex
+            && cache.LastTrailIdx == trailIndex
+            && cache.LastIsLight == light)
         {
-            tb.Inlines.Add(new Run(string.Concat(elements.GetRange(nextIdx, elements.Count - nextIdx))) { Foreground = unsungBrush });
+            return;
         }
+
+        for (var i = 0; i < count; i++)
+        {
+            SolidColorBrush target;
+            if (i < solidCount)
+            {
+                target = sungBrush;
+            }
+            else if (i == solidCount && leadIndex >= 0)
+            {
+                target = ramp[leadIndex];
+            }
+            else if (i == solidCount + 1 && trailIndex >= 0)
+            {
+                target = ramp[trailIndex];
+            }
+            else
+            {
+                target = unsungBrush;
+            }
+
+            var run = cache.Runs[i];
+            if (!ReferenceEquals(run.Foreground, target))
+            {
+                run.Foreground = target;
+            }
+        }
+
+        cache.IsKaraokePainted = true;
+        cache.LastSolid = solidCount;
+        cache.LastLeadIdx = leadIndex;
+        cache.LastTrailIdx = trailIndex;
+        cache.LastIsLight = light;
+    }
+
+    private static KaraokeRunCache EnsureRunCache(TextBlock tb, string text)
+    {
+        if (tb.GetValue(RunCacheProperty) is KaraokeRunCache existing
+            && string.Equals(existing.Text, text, StringComparison.Ordinal)
+            && tb.Inlines.Count == existing.Runs.Length)
+        {
+            return existing;
+        }
+
+        var elements = SplitTextElements(text);
+        var runs = new Run[elements.Count];
+        tb.Inlines.Clear();
+        for (var i = 0; i < elements.Count; i++)
+        {
+            var run = new Run(elements[i]);
+            runs[i] = run;
+            tb.Inlines.Add(run);
+        }
+
+        var created = new KaraokeRunCache
+        {
+            Text = text,
+            Runs = runs,
+            IsKaraokePainted = false,
+        };
+        tb.SetValue(RunCacheProperty, created);
+        return created;
     }
 
     private static List<string> SplitTextElements(string text)
