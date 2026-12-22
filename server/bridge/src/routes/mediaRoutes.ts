@@ -38,7 +38,11 @@ async function fetchCommunityLyrics(song: Song): Promise<LyricsPayload | null> {
 async function handleRecommendAggregation(
   pluginManager: PluginHostManager,
   filterPluginId: string
-): Promise<{ tracks: Record<string, unknown>[]; playlists: Record<string, unknown>[] }> {
+): Promise<{
+  tracks: Record<string, unknown>[];
+  playlists: Record<string, unknown>[];
+  albums: Record<string, unknown>[];
+}> {
   const targetSources = pluginManager
     .listSources()
     .filter(
@@ -46,10 +50,11 @@ async function handleRecommendAggregation(
         s.mode === 'enabled' &&
         (s.capabilities.includes('recommendations@1') || s.capabilities.includes('recommend@1'))
     )
-    .filter((s) => !filterPluginId || s.id === filterPluginId || s.pluginId === filterPluginId);
+    .filter((s) => !filterPluginId || filterPluginId === 'aggregate' || s.id === filterPluginId || s.pluginId === filterPluginId);
 
   const tracks: Record<string, unknown>[] = [];
   const playlists: Record<string, unknown>[] = [];
+  const albums: Record<string, unknown>[] = [];
 
   for (const src of targetSources) {
     try {
@@ -58,6 +63,7 @@ async function handleRecommendAggregation(
         songs?: Record<string, unknown>[];
         tracks?: Record<string, unknown>[];
         playlists?: Record<string, unknown>[];
+        albums?: Record<string, unknown>[];
       } = {};
       if (cap === 'recommendations@1') {
         try {
@@ -85,11 +91,14 @@ async function handleRecommendAggregation(
       for (const p of payload?.playlists ?? []) {
         playlists.push({ ...p, sourceId: src.id, sourceName: src.name });
       }
+      for (const a of payload?.albums ?? []) {
+        albums.push({ ...a, sourceId: src.id, sourceName: src.name });
+      }
     } catch {
       // 单个插件推荐失败不影响其余音源返回
     }
   }
-  return { tracks, playlists };
+  return { tracks, playlists, albums };
 }
 
 async function handleCommentsResolve(
@@ -346,7 +355,30 @@ export async function tryHandleMediaRoutes(
 
   if (method === 'GET' && pathname === '/api/search/hot') {
     const sourceId = (url.searchParams.get('sourceId') || 'aggregate').trim();
-    sendJson(res, 200, { sourceId, keywords: [] });
+    const norm = sourceId.toLowerCase();
+    const targets = pluginManager
+      .listSources()
+      .filter((s) => s.mode === 'enabled' && s.capabilities.includes('explore@1'))
+      .filter((s) => !norm || norm === 'aggregate' || s.id.toLowerCase() === norm);
+    const lists = await Promise.all(
+      targets.map((s) =>
+        pluginManager.invokeCapability(s.id, 'explore@1', 'getHotKeywords', []).catch(() => [])
+      )
+    );
+    const seen = new Set<string>();
+    const keywords: string[] = [];
+    for (const arr of lists) {
+      if (!Array.isArray(arr)) continue;
+      for (const raw of arr) {
+        const w = String(raw || '').trim();
+        if (!w || w.length > 16) continue;
+        if (!seen.has(w.toLowerCase())) {
+          seen.add(w.toLowerCase());
+          keywords.push(w);
+        }
+      }
+    }
+    sendJson(res, 200, { sourceId, keywords: keywords.slice(0, 24) });
     return true;
   }
 

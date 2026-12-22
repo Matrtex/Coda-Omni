@@ -1,4 +1,4 @@
-// Android 主页分区「查看全部」完整浏览页：支持我的歌单、推荐歌单、为你精选、热门唱片与为你挑选全量展示及返回。
+// Android 主页分区「查看全部」完整浏览页：我的歌单支持按平台与创建/收藏分组大屏展示，其他分区全量展示曲目与歌单。
 
 package dev.codaomni.android.ui.screens
 
@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.MusicNote
@@ -48,9 +49,14 @@ import dev.codaomni.android.ui.components.CardPlayOrbButton
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassOrbButton
 import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.PlaylistGroupFilterBar
+import dev.codaomni.android.ui.components.PlaylistGroupSectionHeader
+import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
+import dev.codaomni.android.ui.components.rememberPageScrollPadding
 import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.SongModel
+import dev.codaomni.shared.groupUserPlaylistsByPlatform
 
 enum class HomeCollectionSection {
     MY_PLAYLISTS,
@@ -77,12 +83,26 @@ fun HomeCollectionScreen(
     onEnqueueNext: (SongModel) -> Unit,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
+    val listState = rememberLazyListState()
+    SyncLiquidGlassScroll(listState)
+    val scrollPadding = rememberPageScrollPadding()
     val isPlaylists = section == HomeCollectionSection.MY_PLAYLISTS ||
         section == HomeCollectionSection.RECOMMEND_PLAYLISTS
+    val groupedSections = remember(section, playlists) {
+        if (section == HomeCollectionSection.MY_PLAYLISTS) groupUserPlaylistsByPlatform(playlists) else emptyList()
+    }
+    var selectedGroupKey by remember(section) { mutableStateOf("all") }
+
+    LaunchedEffect(groupedSections) {
+        if (selectedGroupKey != "all" && groupedSections.none { it.key == selectedGroupKey }) {
+            selectedGroupKey = "all"
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 28.dp),
+        contentPadding = scrollPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "collection-header") {
@@ -125,27 +145,50 @@ fun HomeCollectionScreen(
             }
         }
 
-        if (isPlaylists) {
+        if (section == HomeCollectionSection.MY_PLAYLISTS && groupedSections.isNotEmpty()) {
+            item(key = "my-playlists-group-filter") {
+                PlaylistGroupFilterBar(
+                    groups = groupedSections,
+                    totalCount = playlists.size,
+                    selectedGroupKey = selectedGroupKey,
+                    spec = spec,
+                    onSelectGroup = { selectedGroupKey = it },
+                )
+            }
+
+            val visibleGroups = if (selectedGroupKey == "all") {
+                groupedSections
+            } else {
+                groupedSections.filter { it.key == selectedGroupKey }
+            }
+
+            visibleGroups.forEach { group ->
+                item(key = "pl-group-hdr-${group.key}") {
+                    PlaylistGroupSectionHeader(section = group, spec = spec)
+                }
+                val rows = group.playlists.chunked(2)
+                itemsIndexed(rows, key = { idx, _ -> "pl-g-${group.key}-row-$idx" }) { _, pair ->
+                    PlaylistGridPairRow(
+                        pair = pair,
+                        activePlaylistKey = activePlaylistKey,
+                        isPlaying = isPlaying,
+                        isLight = isLight,
+                        onOpenPlaylist = onOpenPlaylist,
+                        onPlayPlaylist = onPlayPlaylist,
+                    )
+                }
+            }
+        } else if (isPlaylists) {
             val rows = playlists.chunked(2)
             itemsIndexed(rows, key = { idx, _ -> "pl-row-$idx" }) { _, pair ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    pair.forEach { playlist ->
-                        CollectionPlaylistGridCard(
-                            playlist = playlist,
-                            isPlayingThis = isPlaying && activePlaylistKey == playlist.playlistKey,
-                            isLight = isLight,
-                            onOpen = { onOpenPlaylist(playlist) },
-                            onPlay = { onPlayPlaylist(playlist) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    if (pair.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
+                PlaylistGridPairRow(
+                    pair = pair,
+                    activePlaylistKey = activePlaylistKey,
+                    isPlaying = isPlaying,
+                    isLight = isLight,
+                    onOpenPlaylist = onOpenPlaylist,
+                    onPlayPlaylist = onPlayPlaylist,
+                )
             }
         } else {
             itemsIndexed(tracks, key = { idx, song -> "col-track-${song.songKey}-$idx" }) { idx, song ->
@@ -159,6 +202,35 @@ fun HomeCollectionScreen(
                     showDivider = idx + 1 < tracks.size,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistGridPairRow(
+    pair: List<PlaylistItemModel>,
+    activePlaylistKey: String?,
+    isPlaying: Boolean,
+    isLight: Boolean,
+    onOpenPlaylist: (PlaylistItemModel) -> Unit,
+    onPlayPlaylist: (PlaylistItemModel) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        pair.forEach { playlist ->
+            CollectionPlaylistGridCard(
+                playlist = playlist,
+                isPlayingThis = isPlaying && activePlaylistKey == playlist.playlistKey,
+                isLight = isLight,
+                onOpen = { onOpenPlaylist(playlist) },
+                onPlay = { onPlayPlaylist(playlist) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (pair.size == 1) {
+            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }

@@ -1,4 +1,4 @@
-// Android 1:1 极清液态玻璃光学引擎：深浅双套唯一 LiquidGlassSpec 基准、API 33+ 原生 AGSL 着色器与极清胶囊底栏。
+// Android 1:1 极清液态玻璃光学引擎：严格对齐 Windows PC 终版深浅双套唯一 LiquidGlassSpec 基准、实景折射与悬浮底栏。
 
 package dev.codaomni.android.ui.components
 
@@ -26,7 +26,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -37,15 +39,17 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** 全应用唯一液态玻璃深浅双套光学参数基准（严禁各页面维护独立玻璃色值常量）。 */
+/** 全应用唯一液态玻璃深浅双套光学参数基准（1:1 对齐 Windows LiquidGlassMaterial.cs）。 */
 @Immutable
 data class LiquidGlassSpec(
     val isLight: Boolean,
@@ -80,21 +84,21 @@ data class LiquidGlassSpec(
     val trackFill: Color,
 ) {
     companion object {
-        /** 深色模式唯一参数：纯净黑曜石画布 #0B0B0D、烟熏黑曜石玻璃、极隐暗晶细边 #15FFFFFF、纯白高亮 #F2F3F6。 */
+        /** 深色模式唯一参数（1:1 同步 Windows DarkSpec：黑曜石画布 #0B0B0D、烟熏黑曜石玻璃 #720B0B0E、0.6dp #15FFFFFF 细边）。 */
         val Dark = LiquidGlassSpec(
             isLight = false,
             pageCanvas = Color(0xFF0B0B0D),
-            fallbackFillTop = Color(0xFF131317),
-            fallbackFillBottom = Color(0xFF0F0F13),
-            sheenTop = Color(0x0AFFFFFF),
+            fallbackFillTop = Color(0xEE16171D),
+            fallbackFillBottom = Color(0xEB0F1015),
+            sheenTop = Color(0x07FFFFFF),
             sheenMid = Color.Transparent,
-            sheenBottom = Color(0x08000000),
+            sheenBottom = Color(0x06000000),
             borderTop = Color(0x15FFFFFF),
             borderMid = Color(0x0AFFFFFF),
             borderBottom = Color(0x08FFFFFF),
-            borderWidth = 0.75.dp,
+            borderWidth = 0.65.dp,
             shadowColor = Color.Black.copy(alpha = 0.52f),
-            foregroundInk = Color(0xFFF2F3F6),
+            foregroundInk = Color(0xFFF5FFFFFF),
             secondaryInk = Color(0xA6FFFFFF),
             mutedInk = Color(0x6EFFFFFF),
             activeAccent = Color(0xFFF2F3F6),
@@ -114,25 +118,25 @@ data class LiquidGlassSpec(
             trackFill = Color(0xFFF2F3F6),
         )
 
-        /** 浅色模式唯一参数：纯净瓷白画布 #FAFAFB、iOS 26 晶透液态玻璃（零黑边，仅白晶折光与柔空气投影）、曜石墨色 #141518。 */
+        /** 浅色模式唯一参数（1:1 同步 Windows LightSpec：瓷白画布 #FAFAFB、中性银白霜雾 #F5F6F9/#ECEDF2、零顶面白带与零黑边）。 */
         val Light = LiquidGlassSpec(
             isLight = true,
             pageCanvas = Color(0xFFFAFAFB),
-            fallbackFillTop = Color(0xFAFFFFFF),
-            fallbackFillBottom = Color(0xEFF6F8FC),
-            sheenTop = Color(0x78FFFFFF),
+            fallbackFillTop = Color(0xF5F5F6F9),
+            fallbackFillBottom = Color(0xF0ECEDF2),
+            sheenTop = Color.Transparent,
             sheenMid = Color.Transparent,
             sheenBottom = Color.Transparent,
             borderTop = Color.Transparent,
             borderMid = Color.Transparent,
             borderBottom = Color.Transparent,
             borderWidth = 0.dp,
-            shadowColor = Color(0xFF0F172A).copy(alpha = 0.13f),
-            foregroundInk = Color(0xFF141518),
-            secondaryInk = Color(0x9E1A1B1F),
+            shadowColor = Color.Black.copy(alpha = 0.13f),
+            foregroundInk = Color(0xE8141518),
+            secondaryInk = Color(0xA41A1B1F),
             mutedInk = Color(0x6E1A1B1F),
             activeAccent = Color(0xFF141518),
-            activePillBg = Color(0x12141518),
+            activePillBg = Color(0x14141518),
             activePillBorder = Color.Transparent,
             surfaceCardBg = Color(0xFFF2F3F6),
             surfaceBorder = Color.Transparent,
@@ -152,51 +156,7 @@ data class LiquidGlassSpec(
     }
 }
 
-// Android 13+ (API 33+) 极清通透 AGSL 液态玻璃着色器：深色纯中性烟熏黑曜石 float3(0.06, 0.06, 0.075) / 浅色 iOS 26 晶透水晶
-private const val LIQUID_GLASS_AGSL_SHADER = """
-    uniform float2 uSize;
-    uniform float uRadius;
-    uniform float uTintAlpha;
-    uniform float uIsLight;
-
-    float sdRoundRect(float2 p, float2 b, float r) {
-        float2 q = abs(p) - b + r;
-        return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
-    }
-
-    half4 main(float2 fragCoord) {
-        float2 halfSize = uSize * 0.5;
-        float2 p = fragCoord - halfSize;
-        float r = min(uRadius, min(halfSize.x, halfSize.y));
-        float d = sdRoundRect(p, halfSize, r);
-        if (d > 0.5) {
-            return half4(0.0);
-        }
-
-        float2 uv = fragCoord / max(uSize, float2(1.0));
-        float edgeDist = clamp(-d / max(min(halfSize.x, halfSize.y) * 0.30, 1.0), 0.0, 1.0);
-        float rim = pow(1.0 - edgeDist, 3.0);
-        float topGlow = pow(1.0 - uv.y, 4.0);
-
-        if (uIsLight > 0.5) {
-            float3 crystal = float3(1.0, 1.0, 1.0);
-            float alpha = clamp(uTintAlpha * 0.78 + rim * 0.12 + topGlow * 0.12, 0.0, 0.90);
-            return half4(crystal * alpha, alpha);
-        }
-
-        float diag = clamp(1.0 - (uv.x * 0.62 + uv.y * 0.78), 0.0, 1.0);
-        float echo = clamp((uv.x * 0.62 + uv.y * 0.78) - 0.52, 0.0, 1.0);
-        float meniscus = topGlow * 0.05;
-        float3 neutralRim = float3(1.0, 1.0, 1.0);
-        float spec = pow(diag, 2.0) * 0.18 + pow(echo, 2.2) * 0.10;
-
-        float3 baseCol = float3(0.06, 0.06, 0.075) + float3(meniscus) + rim * neutralRim * spec;
-        float alpha = clamp(uTintAlpha * 0.84 + rim * 0.16 + meniscus * 0.25, 0.0, 0.88);
-        return half4(baseCol * alpha, alpha);
-    }
-"""
-
-/** 统一液态玻璃修饰符：完全由 LiquidGlassSpec.Dark / Light 双套唯一基准驱动。 */
+/** 统一液态玻璃修饰符：存在实时取景宿主时执行 Windows 1:1 真磨砂与浅色光学着色器；独立卡片回落 Windows Standalone 配方。 */
 fun Modifier.iosLiquidGlass(
     cornerRadius: Dp = 99.dp,
     tintAlpha: Float = 0.46f,
@@ -205,15 +165,37 @@ fun Modifier.iosLiquidGlass(
 ): Modifier = composed {
     val spec = LiquidGlassSpec.of(isLight)
     val shape = IosSquircleShape(cornerRadius)
-    val agslShader = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(LIQUID_GLASS_AGSL_SHADER) }.getOrNull()
+    val backdrop = LocalLiquidGlassBackdrop.current
+    var myOriginInRoot by remember { mutableStateOf(Offset.Unspecified) }
+
+    val blurLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        rememberGraphicsLayer()
+    } else {
+        null
+    }
+    val lensLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        rememberGraphicsLayer()
+    } else {
+        null
+    }
+    val lightShader = remember(backdrop != null) {
+        if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(WINDOWS_LIGHT_LIQUID_GLASS_AGSL) }.getOrNull()
         } else {
             null
         }
     }
 
     this
+        .then(
+            if (backdrop != null) {
+                Modifier.onGloballyPositioned { coords ->
+                    myOriginInRoot = coords.positionInRoot()
+                }
+            } else {
+                Modifier
+            },
+        )
         .shadow(
             elevation = elevation,
             shape = shape,
@@ -224,44 +206,65 @@ fun Modifier.iosLiquidGlass(
         .clip(shape)
         .drawBehind {
             val radiusPx = minOf(cornerRadius.toPx(), minOf(size.width, size.height) / 2f)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && agslShader != null) {
-                agslShader.setFloatUniform("uSize", size.width, size.height)
-                agslShader.setFloatUniform("uRadius", radiusPx)
-                agslShader.setFloatUniform("uTintAlpha", tintAlpha)
-                agslShader.setFloatUniform("uIsLight", if (spec.isLight) 1f else 0f)
-                drawRect(brush = ShaderBrush(agslShader))
-            } else {
-                val fillAlpha = if (spec.isLight) (0.76f + tintAlpha * 0.22f).coerceIn(0.76f, 0.96f) else (0.52f + tintAlpha * 0.42f).coerceIn(0.42f, 0.92f)
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            spec.fallbackFillTop.copy(alpha = fillAlpha),
-                            spec.fallbackFillBottom.copy(alpha = fillAlpha),
+            val renderedLive = backdrop != null &&
+                blurLayer != null &&
+                myOriginInRoot != Offset.Unspecified &&
+                drawLiveWindowsLiquidGlass(
+                    backdrop = backdrop,
+                    myOriginInRoot = myOriginInRoot,
+                    cornerRadiusPx = radiusPx,
+                    spec = spec,
+                    blurLayer = blurLayer,
+                    lensLayer = lensLayer ?: blurLayer,
+                    lightShader = lightShader,
+                )
+
+            if (!renderedLive) {
+                // 独立态：1:1 对齐 Windows StandaloneFaceBrush（浅色中性银白霜雾零顶面白带 / 深色烟熏黑曜石）
+                if (spec.isLight) {
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(spec.fallbackFillTop, spec.fallbackFillBottom),
                         ),
-                    ),
-                    cornerRadius = CornerRadius(radiusPx, radiusPx),
-                )
-            }
-
-            // 顶部柔光折光层（浅色仅白晶折光零黑边；深色保持中性暗晶微光）
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(spec.sheenTop, spec.sheenMid, spec.sheenBottom),
-                    startY = 0f,
-                    endY = if (spec.isLight) size.height * 0.55f else size.height,
-                ),
-                cornerRadius = CornerRadius(radiusPx, radiusPx),
-            )
-
-            // 浅色模式彻底零黑边；深色模式保留极隐暗晶细边 #15FFFFFF
-            if (!spec.isLight && spec.borderWidth > 0.dp) {
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(spec.borderTop, spec.borderMid, spec.borderBottom),
-                    ),
-                    cornerRadius = CornerRadius(radiusPx, radiusPx),
-                    style = Stroke(width = spec.borderWidth.toPx()),
-                )
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                    )
+                    // 极轻 0.75dp 外缘轮廓收口，白底清晰独立且彻底零黑边
+                    drawRoundRect(
+                        color = Color(0x0B000000),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                        style = Stroke(width = 0.75.dp.toPx()),
+                    )
+                } else {
+                    val alphaScale = (0.78f + tintAlpha * 0.22f).coerceIn(0.76f, 0.96f)
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                spec.fallbackFillTop.copy(alpha = alphaScale),
+                                spec.fallbackFillBottom.copy(alpha = alphaScale),
+                            ),
+                        ),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to spec.sheenTop,
+                            0.45f to spec.sheenMid,
+                            1.0f to spec.sheenBottom,
+                        ),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                    )
+                    if (spec.borderWidth > 0.dp) {
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to spec.borderTop,
+                                0.50f to spec.borderMid,
+                                1.0f to spec.borderBottom,
+                            ),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(width = spec.borderWidth.toPx()),
+                        )
+                    }
+                }
             }
         }
 }
@@ -323,7 +326,7 @@ fun LiquidGlassFloatingDock(
                 .iosLiquidGlass(
                     cornerRadius = 99.dp,
                     tintAlpha = if (isLight) 0.82f else 0.62f,
-                    elevation = 12.dp,
+                    elevation = if (isLight) 10.dp else 14.dp,
                     isLight = isLight,
                 )
                 .padding(horizontal = 6.dp, vertical = 5.dp),
@@ -340,7 +343,7 @@ fun LiquidGlassFloatingDock(
                         .background(if (selected) spec.activePillBg else Color.Transparent)
                         .then(
                             if (selected && !spec.isLight) {
-                                Modifier.border(0.75.dp, spec.activePillBorder, RoundedCornerShape(99.dp))
+                                Modifier.border(0.65.dp, spec.activePillBorder, RoundedCornerShape(99.dp))
                             } else {
                                 Modifier
                             },

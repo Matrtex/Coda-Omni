@@ -81,6 +81,24 @@ class QueueController {
         return currentSong
     }
 
+    /** 拖动排序待播队列中的曲目，并精确维护当前播放游标（正在播放的歌曲不会中断）。 */
+    fun moveItem(fromIndex: Int, toIndex: Int): Boolean {
+        if (fromIndex !in tracks.indices || toIndex !in tracks.indices || fromIndex == toIndex) {
+            return false
+        }
+        val list = tracks.toMutableList()
+        val moved = list.removeAt(fromIndex)
+        list.add(toIndex, moved)
+        tracks = list
+        cursor = when {
+            cursor == fromIndex -> toIndex
+            fromIndex < cursor && toIndex >= cursor -> cursor - 1
+            fromIndex > cursor && toIndex <= cursor -> cursor + 1
+            else -> cursor
+        }
+        return true
+    }
+
     fun clear() {
         tracks = emptyList()
         cursor = -1

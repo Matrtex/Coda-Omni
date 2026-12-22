@@ -162,12 +162,16 @@ public partial class MainWindow
         CenterToastHost.HideImmediate();
         if (firstRecPl is not null) firstRecPl.IsNowPlaying = false;
 
-        // 浅色模式下切换未登录的 QQ 音乐平台，实机验证侧栏高对比登录引导卡与按钮清晰度
-        await _vm.SelectPlatformFilterAsync("qqmusic");
-        await Task.Delay(900);
-        await CaptureVisualAsync(Path.Combine(liveOut, "win-live-qq-light.png"), includeShadow: true);
-        await _vm.SelectPlatformFilterAsync("aggregate");
-        await Task.Delay(900);
+        // 浅色模式下切换首个未登录平台，实机验证侧栏高对比登录引导卡与按钮清晰度
+        var firstGuestPlatform = _vm.PlatformAccounts.FirstOrDefault(p => !p.LoggedIn);
+        if (firstGuestPlatform is not null)
+        {
+            await _vm.SelectPlatformFilterAsync(firstGuestPlatform.SourceId);
+            await Task.Delay(900);
+            await CaptureVisualAsync(Path.Combine(liveOut, "win-live-guest-platform-light.png"), includeShadow: true);
+            await _vm.SelectPlatformFilterAsync("aggregate");
+            await Task.Delay(900);
+        }
 
         // 浅色模式下滚动令彩色专辑封面直接经过悬浮胶囊全高度 + 激活 iOS 26 晶透进度胶囊拖拽态，1:1 验证折光与新进度条
         MainContentScroll.ScrollToVerticalOffset(380);
@@ -221,10 +225,6 @@ public partial class MainWindow
         {
             await _vm.OpenArtistDetailAsync(topArtist.SourceId, topArtist.Id, topArtist.Name);
         }
-        else
-        {
-            await _vm.OpenArtistDetailAsync("netease", "9621", "王菲");
-        }
         MainContentScroll.ScrollToVerticalOffset(0);
         await Task.Delay(2200);
         ApplyThemeMode(light: true);
@@ -245,8 +245,11 @@ public partial class MainWindow
             ApplyThemeMode(light: false);
         }
 
-        // 5. 设置页（深浅双检，含关闭后台常驻选项）、首次关闭确认液态玻璃弹窗与平台页
+        // 5. 设置页（深浅双检，含「网络与代理」模块与自定义/三通道连通性实测）、首次关闭确认液态玻璃弹窗与平台页
         _vm.ActivePage = "settings";
+        MainContentScroll.ScrollToVerticalOffset(220);
+        await _vm.LoadProxyConfigAsync();
+        await _vm.TestProxyConnectivityAsync();
         await _vm.CheckForUpdatesAsync();
         await CaptureVisualAsync(Path.Combine(liveOut, "win-live-settings.png"), includeShadow: true);
         var closeDlgDark = new CloseBehaviorDialog("minimize") { Owner = this };
@@ -255,12 +258,31 @@ public partial class MainWindow
         closeDlgDark.Close();
 
         ApplyThemeMode(light: true);
+        MainContentScroll.ScrollToVerticalOffset(220);
         await CaptureVisualAsync(Path.Combine(liveOut, "win-live-settings-light.png"), includeShadow: true);
+        _vm.ProxyMode = "custom";
+        await Dispatcher.Yield(DispatcherPriority.Render);
+        await CaptureVisualAsync(Path.Combine(liveOut, "win-live-settings-proxy-custom-light.png"), includeShadow: true);
+        _vm.ProxyMode = "system";
+        MainContentScroll.ScrollToVerticalOffset(0);
         var closeDlgLight = new CloseBehaviorDialog("minimize") { Owner = this };
         closeDlgLight.Show();
         await closeDlgLight.CapturePreviewAsync(Path.Combine(liveOut, "win-live-close-dialog-light.png"));
         closeDlgLight.Close();
         ApplyThemeMode(light: false);
+
+        // 5.1 我的歌单全屏分组页与侧栏分组展示（浅色与深色双检）
+        if (_vm.UserPlaylists.Count > 0)
+        {
+            _vm.OpenHomeCollection("my-playlists");
+            MainContentScroll.ScrollToVerticalOffset(0);
+            await Task.Delay(900);
+            await CaptureVisualAsync(Path.Combine(liveOut, "win-live-my-playlists-dark.png"), includeShadow: true);
+            ApplyThemeMode(light: true);
+            await Task.Delay(500);
+            await CaptureVisualAsync(Path.Combine(liveOut, "win-live-my-playlists-light.png"), includeShadow: true);
+            ApplyThemeMode(light: false);
+        }
 
         _vm.ActivePage = "plugins";
         MainContentScroll.ScrollToVerticalOffset(0);
@@ -268,22 +290,37 @@ public partial class MainWindow
         ApplyThemeMode(light: true);
         await CaptureVisualAsync(Path.Combine(liveOut, "win-live-platforms-light.png"), includeShadow: true);
 
-        // 5.2 酷狗官方扫码弹窗与 Apple Music 官方登录页弹窗实机截图验收
-        var kugouItem = _vm.PlatformAccounts.FirstOrDefault(p => p.SourceId == "kugou");
-        if (kugouItem is not null)
+        // 5.2 已下载平台登录弹窗实机截图验收（按已安装扩展的实际能力自动覆盖扫码/短信/密码/官方页）
+        var qrPlatform = _vm.PlatformAccounts.FirstOrDefault(p => p.SupportsQr);
+        if (qrPlatform is not null)
         {
-            var kgDlg = new PlatformAuthDialog(_vm.AuthClient, kugouItem, lightTheme: true) { Owner = this };
-            kgDlg.Show();
-            await kgDlg.CapturePreviewAsync(Path.Combine(liveOut, "win-live-kugou-qr-light.png"), settleMs: 1400);
-            kgDlg.Close();
+            var qrDlg = new PlatformAuthDialog(_vm.AuthClient, qrPlatform, lightTheme: true) { Owner = this };
+            qrDlg.Show();
+            await qrDlg.CapturePreviewAsync(Path.Combine(liveOut, "win-live-auth-qr-light.png"), settleMs: 1400);
+            qrDlg.Close();
         }
-        var appleItem = _vm.PlatformAccounts.FirstOrDefault(p => p.SourceId == "itunes");
-        if (appleItem is not null)
+        var smsPlatform = _vm.PlatformAccounts.FirstOrDefault(p => p.SupportsSms);
+        if (smsPlatform is not null)
         {
-            var apDlg = new PlatformAuthDialog(_vm.AuthClient, appleItem, lightTheme: true) { Owner = this };
-            apDlg.Show();
-            await apDlg.CapturePreviewAsync(Path.Combine(liveOut, "win-live-apple-login-light.png"), settleMs: 450);
-            apDlg.Close();
+            var smsDlg = new PlatformAuthDialog(_vm.AuthClient, smsPlatform, lightTheme: true) { Owner = this };
+            smsDlg.Show();
+            smsDlg.PreviewSelectTab("sms");
+            await smsDlg.CapturePreviewAsync(Path.Combine(liveOut, "win-live-auth-sms-light.png"), settleMs: 450);
+            if (smsPlatform.SupportsPassword)
+            {
+                smsDlg.PreviewSelectTab("password");
+                await smsDlg.CapturePreviewAsync(Path.Combine(liveOut, "win-live-auth-pwd-light.png"), settleMs: 400);
+            }
+            smsDlg.Close();
+        }
+        var webPlatform = _vm.PlatformAccounts.FirstOrDefault(p => p.SupportsWebLogin);
+        if (webPlatform is not null)
+        {
+            var webDlg = new PlatformAuthDialog(_vm.AuthClient, webPlatform, lightTheme: true) { Owner = this };
+            webDlg.Show();
+            webDlg.PreviewSelectTab("web");
+            await webDlg.CapturePreviewAsync(Path.Combine(liveOut, "win-live-auth-web-light.png"), settleMs: 450);
+            webDlg.Close();
         }
         ApplyThemeMode(light: false);
 

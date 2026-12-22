@@ -41,14 +41,6 @@ const QUALITY_TO_LX: Record<Quality, string> = {
   jymaster: 'flac24bit',
 };
 
-const SOURCE_TO_LX_CODE: Record<string, string> = {
-  netease: 'wy',
-  qq: 'tx',
-  kugou: 'kg',
-  kuwo: 'kw',
-  migu: 'mg',
-};
-
 /** 从脚本头部注释解析 @name / @description / @version / @author */
 function parseScriptHeader(code: string, fallbackName: string) {
   const pick = (tag: string) => {
@@ -266,7 +258,7 @@ export class LxCustomSourceManager {
     song: Song,
     quality: Quality
   ): Promise<{ url: string; quality: Quality; resolvedBy: string } | null> {
-    const lxSource = SOURCE_TO_LX_CODE[song.sourceId] ?? song.sourceId;
+    const lxSource = (song.data && typeof song.data.lxSource === 'string' && song.data.lxSource) || song.sourceId;
     const lxQuality = QUALITY_TO_LX[quality] ?? '320k';
 
     for (const item of this.loaded.values()) {

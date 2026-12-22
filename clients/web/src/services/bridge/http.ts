@@ -11,6 +11,9 @@ export interface ActiveSourceSummary {
   capabilities: string[];
   palette?: [string, string, string, string];
   glyph?: string;
+  iconUrl?: string;
+  brandColor?: string;
+  order?: number;
 }
 
 export interface BridgeHealth {

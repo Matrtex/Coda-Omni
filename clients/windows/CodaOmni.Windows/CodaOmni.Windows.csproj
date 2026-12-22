@@ -17,7 +17,6 @@
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\*.png" />
-    <Resource Include="Assets\Platforms\*.png" />
     <Resource Include="Assets\Shaders\*.ps" />
     <EmbeddedResource Include="$(EmbeddedBridgeBinaryPath)"
                       LogicalName="CodaOmni.EmbeddedBridge.exe"

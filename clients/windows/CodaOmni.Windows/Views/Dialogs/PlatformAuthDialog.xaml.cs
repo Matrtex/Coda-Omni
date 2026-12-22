@@ -1,10 +1,11 @@
-// Windows 原生平台账号登录弹窗后台逻辑：零 WebView2，纯 WPF 原生渲染二维码 PNG 并自动轮询确认登录。
+// Windows 原生平台账号登录弹窗后台逻辑：零 WebView，支持官方扫码、手机验证码倒计时、密码直连、本机 QQ/微信检测与官方页登录。
 
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CodaOmni.Windows.Models;
@@ -17,10 +18,14 @@ public partial class PlatformAuthDialog : Window
     private readonly BridgeAuthClient _client;
     private readonly PlatformAccountItem _platform;
     private readonly DispatcherTimer _pollTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+    private readonly DispatcherTimer _smsCooldownTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly List<Button> _channelButtons = new();
     private string _activeQrKey = string.Empty;
     private string? _selectedChannelId;
+    private string _localQqSessionToken = string.Empty;
+    private int _smsCooldownSeconds;
     private bool _isPolling;
+    private BitmapImage? _currentQrBitmap;
 
     public string? LoggedInNickname { get; private set; }
 
@@ -29,21 +34,9 @@ public partial class PlatformAuthDialog : Window
         _client = client;
         _platform = platform;
         InitializeComponent();
-        TitleText.Text = $"登录 {platform.Name}";
-        Title = $"登录 {platform.Name} · Coda-Omni";
 
-        var isApple = string.Equals(platform.SourceId, "itunes", StringComparison.OrdinalIgnoreCase);
-        if (isApple)
-        {
-            SubtitleText.Text = "通过 Apple 官方页面登录您的 Apple ID，同步 iCloud 资料库歌单、专属推荐与官方同步歌词。";
-            BtnTabWebLogin.Content = "Apple 官方登录";
-        }
-
-        BtnTabWebLogin.Visibility = platform.SupportsWebLogin ? Visibility.Visible : Visibility.Collapsed;
-        BtnTabQr.Visibility = platform.SupportsQr ? Visibility.Visible : Visibility.Collapsed;
-        BtnTabSms.Visibility = platform.SupportsSms ? Visibility.Visible : Visibility.Collapsed;
-        BtnTabCookie.Visibility = (!platform.SupportsWebLogin && (platform.SupportsCookie || (!platform.SupportsQr && !platform.SupportsSms)))
-            ? Visibility.Visible : Visibility.Collapsed;
+        ConfigureHeaderAndTabs(platform);
+        ConfigureWebLoginCopy(platform);
 
         if (platform.QrChannels.Count > 1)
         {
@@ -53,20 +46,156 @@ public partial class PlatformAuthDialog : Window
         }
 
         _pollTimer.Tick += async (_, _) => await PollQrAsync();
+        _smsCooldownTimer.Tick += (_, _) => TickSmsCooldown();
         SourceInitialized += (_, _) => DwmGlassHelper.ApplyNativeBackdrop(this, darkMode: !lightTheme);
         Closed += async (_, _) =>
         {
             _pollTimer.Stop();
+            _smsCooldownTimer.Stop();
             if (!string.IsNullOrEmpty(_activeQrKey))
             {
                 await _client.CancelQrAsync(_platform.SourceId, _activeQrKey);
             }
         };
 
-        var initialTab = platform.SupportsWebLogin
-            ? "web"
-            : (platform.SupportsQr ? "qr" : (platform.SupportsSms ? "sms" : "cookie"));
+        if (platform.SupportsLocalQuick)
+        {
+            _ = DetectLocalDesktopClientsAsync();
+        }
+
+        var initialTab = ChooseInitialTab(platform);
         SwitchTab(initialTab);
+    }
+
+    private void ConfigureHeaderAndTabs(PlatformAccountItem p)
+    {
+        TitleText.Text = $"登录 {p.Name}";
+        Title = $"登录 {p.Name} · Coda-Omni";
+        SubtitleText.Text = !string.IsNullOrWhiteSpace(p.AuthMethodsSummary)
+            ? $"支持 {p.AuthMethodsSummary}（凭据仅存本地）"
+            : "凭据仅存储在本地 Bridge 沙盒中";
+
+        BrandLogoImage.Visibility = Visibility.Collapsed;
+        BrandFallbackBox.Visibility = Visibility.Visible;
+        BrandFallbackBox.Background = p.BrandSoftBrush;
+        BrandGlyphText.Text = p.Glyph;
+        BrandGlyphText.Foreground = p.BrandBrush;
+        if (!string.IsNullOrWhiteSpace(p.IconUrl))
+        {
+            _ = LoadBrandIconAsync(p.IconUrl);
+        }
+
+        BtnTabQr.Visibility = p.SupportsQr ? Visibility.Visible : Visibility.Collapsed;
+        BtnTabSms.Visibility = p.SupportsSms ? Visibility.Visible : Visibility.Collapsed;
+        BtnTabPassword.Visibility = p.SupportsPassword ? Visibility.Visible : Visibility.Collapsed;
+        BtnTabWebLogin.Visibility = p.SupportsWebLogin ? Visibility.Visible : Visibility.Collapsed;
+        BtnTabCookie.Visibility = p.SupportsCookie || (!p.SupportsQr && !p.SupportsSms && !p.SupportsPassword && !p.SupportsWebLogin)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private async Task LoadBrandIconAsync(string iconUrl)
+    {
+        var bmp = await ArtworkImageHelper.LoadBitmapAsync(iconUrl, 128);
+        if (bmp is not null)
+        {
+            BrandLogoImage.Source = bmp;
+            BrandLogoImage.Visibility = Visibility.Visible;
+            BrandFallbackBox.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ConfigureWebLoginCopy(PlatformAccountItem p)
+    {
+        var title = string.IsNullOrWhiteSpace(p.WebLoginTitle) ? "官方登录页" : p.WebLoginTitle;
+        var tokenLabel = string.IsNullOrWhiteSpace(p.WebLoginTokenLabel) ? "登录 Cookie 或凭据" : p.WebLoginTokenLabel;
+        BtnTabWebLogin.Content = title;
+        WebLoginStep1Text.Text = $"1. 在系统浏览器中打开 {p.Name} 官方页面完成登录";
+        WebLoginStep1Desc.Text = !string.IsNullOrWhiteSpace(p.WebLoginHint)
+            ? p.WebLoginHint
+            : "支持手机号、通行密钥、扫码与系统浏览器已保存账号的一键快捷授权。";
+        BtnOpenOfficialLogin.Content = $"打开 {p.Name} 官方登录页";
+        WebLoginStep2Text.Text = $"2. 登录后在浏览器控制台运行提取命令，将 {tokenLabel} 粘贴到下方";
+        TxtWebToken.Tag = $"粘贴 {tokenLabel}...";
+        BtnVerifyWebLogin.Content = $"验证并绑定 {p.Name} 账号";
+    }
+
+    private static string ChooseInitialTab(PlatformAccountItem p)
+    {
+        if (p.SupportsQr) return "qr";
+        if (p.SupportsSms) return "sms";
+        if (p.SupportsWebLogin) return "web";
+        if (p.SupportsPassword) return "password";
+        return "cookie";
+    }
+
+    private async Task DetectLocalDesktopClientsAsync()
+    {
+        var desktop = DesktopAuthDetector.DetectRunningApps();
+        DesktopClientBanner.Visibility = Visibility.Visible;
+
+        if (desktop.QqRunning || desktop.WeChatRunning)
+        {
+            DesktopStatusDot.Fill = new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E));
+            DesktopStatusTitle.Text = desktop.SummaryText;
+        }
+        else
+        {
+            DesktopStatusDot.Fill = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
+            DesktopStatusTitle.Text = "未检测到本机运行中的桌面 QQ / 微信";
+        }
+
+        if (desktop.QqRunning)
+        {
+            DesktopStatusDesc.Text = "正在向本机 QQ 快捷登录协议查询已登录账号…";
+            var detected = await _client.DetectLocalAccountsAsync(_platform.SourceId);
+            _localQqSessionToken = detected.SessionToken;
+            if (detected.Accounts.Count > 0)
+            {
+                LocalQqAccountsList.ItemsSource = detected.Accounts;
+                LocalQqAccountsList.Visibility = Visibility.Visible;
+                BtnDesktopQuickFallback.Visibility = Visibility.Collapsed;
+                DesktopStatusDesc.Text = $"已识别 {detected.Accounts.Count} 个本机登录 QQ 账号，点击右侧「一键登录」直接授权";
+            }
+            else
+            {
+                LocalQqAccountsList.Visibility = Visibility.Collapsed;
+                BtnDesktopQuickFallback.Visibility = Visibility.Visible;
+                DesktopStatusDesc.Text = !string.IsNullOrWhiteSpace(detected.Hint)
+                    ? detected.Hint
+                    : "检测到桌面版 QQ 运行中；新版 QQNT 已关闭本地端口快捷接口，可直接扫码或点击右侧浏览器快捷授权。";
+            }
+        }
+        else if (desktop.WeChatRunning)
+        {
+            BtnDesktopQuickFallback.Visibility = Visibility.Visible;
+            DesktopStatusDesc.Text = "微信桌面端出于安全策略不开放免扫码接口，请切换到「微信扫码登录」扫码或复制二维码图片发送确认。";
+        }
+        else
+        {
+            BtnDesktopQuickFallback.Visibility = Visibility.Collapsed;
+            DesktopStatusDesc.Text = "打开桌面版 QQ / 微信或使用手机端扫描下方二维码即可安全登录 QQ 音乐。";
+        }
+    }
+
+    private async void OnLocalQqQuickLoginClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: LocalQqAccountItem acc } btn) return;
+        ErrorText.Text = string.Empty;
+        try
+        {
+            btn.IsEnabled = false;
+            btn.Content = "授权中…";
+            LoggedInNickname = await _client.LocalQuickLoginAsync(_platform.SourceId, acc.Uin, _localQqSessionToken);
+            DialogResult = true;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            ErrorText.Text = ex.Message;
+            btn.IsEnabled = true;
+            btn.Content = "一键登录";
+        }
     }
 
     private void OnSwitchTab(object sender, RoutedEventArgs e)
@@ -77,14 +206,7 @@ public partial class PlatformAuthDialog : Window
     private void OnHeaderMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left) return;
-        try
-        {
-            DragMove();
-        }
-        catch
-        {
-            // 忽略非按下态拖拽异常
-        }
+        try { DragMove(); } catch { /* 忽略非按下态拖拽异常 */ }
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
@@ -92,26 +214,22 @@ public partial class PlatformAuthDialog : Window
     private void SwitchTab(string tab)
     {
         ErrorText.Text = string.Empty;
-        PanelWebLogin.Visibility = tab == "web" ? Visibility.Visible : Visibility.Collapsed;
         PanelQr.Visibility = tab == "qr" ? Visibility.Visible : Visibility.Collapsed;
         PanelSms.Visibility = tab == "sms" ? Visibility.Visible : Visibility.Collapsed;
+        PanelPassword.Visibility = tab == "password" ? Visibility.Visible : Visibility.Collapsed;
+        PanelWebLogin.Visibility = tab == "web" ? Visibility.Visible : Visibility.Collapsed;
         PanelCookie.Visibility = tab == "cookie" ? Visibility.Visible : Visibility.Collapsed;
 
         var primary = (Style)FindResource("PrimaryPillButtonStyle");
         var glass = (Style)FindResource("GlassPillButtonStyle");
-        BtnTabWebLogin.Style = tab == "web" ? primary : glass;
         BtnTabQr.Style = tab == "qr" ? primary : glass;
         BtnTabSms.Style = tab == "sms" ? primary : glass;
+        BtnTabPassword.Style = tab == "password" ? primary : glass;
+        BtnTabWebLogin.Style = tab == "web" ? primary : glass;
         BtnTabCookie.Style = tab == "cookie" ? primary : glass;
 
-        if (tab == "qr")
-        {
-            _ = RefreshQrAsync();
-        }
-        else
-        {
-            _pollTimer.Stop();
-        }
+        if (tab == "qr") _ = RefreshQrAsync();
+        else _pollTimer.Stop();
     }
 
     private void BuildChannelButtons(List<QrChannelItem> channels)
@@ -152,18 +270,34 @@ public partial class PlatformAuthDialog : Window
         if (string.Equals(id, _selectedChannelId, StringComparison.OrdinalIgnoreCase)) return;
         _selectedChannelId = id;
         UpdateChannelButtonStyles();
-        if (PanelQr.Visibility == Visibility.Visible)
-        {
-            _ = RefreshQrAsync();
-        }
+        if (PanelQr.Visibility == Visibility.Visible) _ = RefreshQrAsync();
     }
 
     private async void OnRefreshQrClick(object sender, RoutedEventArgs e) => await RefreshQrAsync();
+
+    private void OnCopyQrImageClick(object sender, RoutedEventArgs e)
+    {
+        if (_currentQrBitmap is null)
+        {
+            ErrorText.Text = "二维码尚未就绪，请稍候再试";
+            return;
+        }
+        try
+        {
+            Clipboard.SetImage(_currentQrBitmap);
+            BtnCopyQrImage.Content = "已复制二维码";
+        }
+        catch (Exception ex)
+        {
+            ErrorText.Text = $"复制二维码失败：{ex.Message}";
+        }
+    }
 
     private async Task RefreshQrAsync()
     {
         _pollTimer.Stop();
         ErrorText.Text = string.Empty;
+        BtnCopyQrImage.Content = "复制二维码图片";
         QrStatusText.Text = "正在生成二维码…";
         try
         {
@@ -188,6 +322,7 @@ public partial class PlatformAuthDialog : Window
                 bmp.StreamSource = ms;
                 bmp.EndInit();
                 bmp.Freeze();
+                _currentQrBitmap = bmp;
                 QrImage.Source = bmp;
             }
             if (!string.IsNullOrEmpty(_activeQrKey)) _pollTimer.Start();
@@ -238,19 +373,38 @@ public partial class PlatformAuthDialog : Window
         }
     }
 
+    private void TickSmsCooldown()
+    {
+        _smsCooldownSeconds--;
+        if (_smsCooldownSeconds <= 0)
+        {
+            _smsCooldownTimer.Stop();
+            BtnSendSms.IsEnabled = true;
+            BtnSendSms.Content = "重新获取";
+        }
+        else
+        {
+            BtnSendSms.Content = $"{_smsCooldownSeconds}s 后重发";
+        }
+    }
+
     private async void OnSendSmsClick(object sender, RoutedEventArgs e)
     {
         ErrorText.Text = string.Empty;
         try
         {
             BtnSendSms.IsEnabled = false;
+            BtnSendSms.Content = "发送中…";
             await _client.SendSmsCodeAsync(_platform.SourceId, TxtPhone.Text.Trim(), TxtCountryCode.Text.Trim());
-            BtnSendSms.Content = "已发送";
+            _smsCooldownSeconds = 60;
+            BtnSendSms.Content = "60s 后重发";
+            _smsCooldownTimer.Start();
         }
         catch (Exception ex)
         {
             ErrorText.Text = ex.Message;
             BtnSendSms.IsEnabled = true;
+            BtnSendSms.Content = "获取验证码";
         }
     }
 
@@ -259,6 +413,8 @@ public partial class PlatformAuthDialog : Window
         ErrorText.Text = string.Empty;
         try
         {
+            BtnSmsSubmit.IsEnabled = false;
+            BtnSmsSubmit.Content = "正在验证登录…";
             LoggedInNickname = await _client.SmsLoginAsync(
                 _platform.SourceId,
                 TxtPhone.Text.Trim(),
@@ -271,15 +427,58 @@ public partial class PlatformAuthDialog : Window
         catch (Exception ex)
         {
             ErrorText.Text = ex.Message;
+            BtnSmsSubmit.IsEnabled = true;
+            BtnSmsSubmit.Content = "验证码登录";
+        }
+    }
+
+    private void OnPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        PasswordPlaceholder.Visibility = string.IsNullOrEmpty(TxtPassword.Password)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private async void OnPasswordLoginClick(object sender, RoutedEventArgs e)
+    {
+        ErrorText.Text = string.Empty;
+        var phone = TxtPwdPhone.Text.Trim();
+        var pwd = TxtPassword.Password;
+        if (string.IsNullOrWhiteSpace(phone) || string.IsNullOrWhiteSpace(pwd))
+        {
+            ErrorText.Text = "请输入完整的手机号与密码";
+            return;
+        }
+        try
+        {
+            BtnPasswordSubmit.IsEnabled = false;
+            BtnPasswordSubmit.Content = "正在加密认证…";
+            LoggedInNickname = await _client.PasswordLoginAsync(
+                _platform.SourceId,
+                phone,
+                pwd,
+                TxtPwdCountryCode.Text.Trim()
+            );
+            DialogResult = true;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            ErrorText.Text = ex.Message;
+            BtnPasswordSubmit.IsEnabled = true;
+            BtnPasswordSubmit.Content = "手机号密码登录";
         }
     }
 
     private void OnOpenOfficialLoginClick(object sender, RoutedEventArgs e)
     {
         ErrorText.Text = string.Empty;
-        var target = string.IsNullOrWhiteSpace(_platform.WebLoginUrl)
-            ? "https://music.apple.com/cn/login"
-            : _platform.WebLoginUrl;
+        var target = _platform.WebLoginUrl;
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            ErrorText.Text = "当前平台插件未提供官方登录页地址";
+            return;
+        }
         try
         {
             Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
@@ -290,13 +489,15 @@ public partial class PlatformAuthDialog : Window
         }
     }
 
-    private void OnCopyAppleSnippetClick(object sender, RoutedEventArgs e)
+    private void OnCopyWebSnippetClick(object sender, RoutedEventArgs e)
     {
-        const string snippet = "copy(document.cookie.match(/media-user-token=([^;]+)/)?.[1] || '')";
+        var snippet = !string.IsNullOrWhiteSpace(_platform.WebLoginExtractScript)
+            ? _platform.WebLoginExtractScript
+            : "copy(document.cookie)";
         try
         {
             Clipboard.SetText(snippet);
-            BtnCopyAppleSnippet.Content = "已复制命令";
+            BtnCopyWebSnippet.Content = "已复制命令";
         }
         catch (Exception ex)
         {
@@ -310,13 +511,13 @@ public partial class PlatformAuthDialog : Window
         var token = TxtWebToken.Text.Trim();
         if (string.IsNullOrWhiteSpace(token))
         {
-            ErrorText.Text = "请先在 Apple 官方页面完成登录并粘贴 media-user-token 令牌";
+            ErrorText.Text = "请先在官方页面完成登录并将凭据粘贴到上方输入框";
             return;
         }
         try
         {
             BtnVerifyWebLogin.IsEnabled = false;
-            BtnVerifyWebLogin.Content = "正在验证 Apple Music 账号…";
+            BtnVerifyWebLogin.Content = "正在验证账号凭据…";
             LoggedInNickname = await _client.CookieLoginAsync(_platform.SourceId, token);
             DialogResult = true;
             Close();
@@ -325,22 +526,20 @@ public partial class PlatformAuthDialog : Window
         {
             ErrorText.Text = ex.Message;
             BtnVerifyWebLogin.IsEnabled = true;
-            BtnVerifyWebLogin.Content = "验证并同步 Apple Music 资料库";
+            ConfigureWebLoginCopy(_platform);
         }
     }
 
-    public async Task CapturePreviewAsync(string outputPath, int settleMs = 900)
+    private void OnPasteCookieClick(object sender, RoutedEventArgs e)
     {
-        await Task.Delay(settleMs);
-        UpdateLayout();
-        var w = Math.Max(1, (int)Math.Round(ActualWidth > 0 ? ActualWidth : Width));
-        var h = Math.Max(1, (int)Math.Round(ActualHeight > 0 ? ActualHeight : Height));
-        var rtb = new RenderTargetBitmap(w, h, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-        rtb.Render(this);
-        var enc = new PngBitmapEncoder();
-        enc.Frames.Add(BitmapFrame.Create(rtb));
-        await using var fs = File.Create(outputPath);
-        enc.Save(fs);
+        try
+        {
+            if (Clipboard.ContainsText()) TxtCookie.Text = Clipboard.GetText().Trim();
+        }
+        catch
+        {
+            // 忽略剪贴板占用异常
+        }
     }
 
     private async void OnCookieLoginClick(object sender, RoutedEventArgs e)
@@ -356,5 +555,21 @@ public partial class PlatformAuthDialog : Window
         {
             ErrorText.Text = ex.Message;
         }
+    }
+
+    public void PreviewSelectTab(string tab) => SwitchTab(tab);
+
+    public async Task CapturePreviewAsync(string outputPath, int settleMs = 900)
+    {
+        await Task.Delay(settleMs);
+        UpdateLayout();
+        var w = Math.Max(1, (int)Math.Round(ActualWidth > 0 ? ActualWidth : Width));
+        var h = Math.Max(1, (int)Math.Round(ActualHeight > 0 ? ActualHeight : Height));
+        var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(this);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(rtb));
+        await using var fs = File.Create(outputPath);
+        enc.Save(fs);
     }
 }

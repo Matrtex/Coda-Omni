@@ -108,11 +108,22 @@ async function buildAuthState(
 
   return {
     sourceId,
+    builtIn: false,
+    enabled: Boolean(rt),
     supported: Boolean(auth),
     loggedIn,
     qr: typeof auth?.createQr === 'function' && typeof auth?.checkLogin === 'function',
     sms: typeof auth?.sendSmsCode === 'function' && typeof auth?.smsLogin === 'function',
+    password: typeof auth?.passwordLogin === 'function',
+    localQuick: typeof auth?.detectLocalAccounts === 'function' && typeof auth?.localQuickLogin === 'function',
     cookie: typeof auth?.restoreSession === 'function' || typeof auth?.credentialLogin === 'function',
+    webLogin: Boolean(auth?.webLoginUrl),
+    webLoginUrl: (auth?.webLoginUrl as string | undefined) ?? null,
+    webLoginTitle: (auth?.webLoginTitle as string | undefined) ?? null,
+    webLoginHint: (auth?.webLoginHint as string | undefined) ?? null,
+    webLoginExtractScript: (auth?.webLoginExtractScript as string | undefined) ?? null,
+    webLoginTokenLabel: (auth?.webLoginTokenLabel as string | undefined) ?? null,
+    loginButtonLabel: (auth?.loginButtonLabel as string | undefined) ?? null,
     qrChannels: Array.isArray(auth?.qrChannels) ? auth.qrChannels : [],
     hasLibrary: Boolean(rt?.capabilities?.['library@1']),
     hasLogout: typeof auth?.logout === 'function',
@@ -133,9 +144,12 @@ export async function tryHandleAuthRoutes(
   sendJson: (r: http.ServerResponse, status: number, payload: unknown) => void
 ): Promise<boolean> {
   if (method === 'GET' && pathname === '/api/auth/summary') {
-    const sources = pluginManager.listSources();
+    const sources = pluginManager.listAllSources();
     const platforms = await Promise.all(
-      sources.map(async (source) => ({ source, auth: await buildAuthState(pluginManager, authStore, source.id) }))
+      sources.map(async (source) => ({
+        source: { ...source, iconUrl: `/api/plugins/${encodeURIComponent(source.pluginId)}/icon` },
+        auth: await buildAuthState(pluginManager, authStore, source.id),
+      }))
     );
     sendJson(res, 200, { platforms });
     return true;
@@ -235,6 +249,50 @@ export async function tryHandleAuthRoutes(
     const membership = await pluginManager
       .invokeCapability(id, 'auth@1', 'getMembership', [creds])
       .catch(() => null);
+    authStore.save(id, creds, profile, membership);
+    sendJson(res, 200, { ok: true, loggedIn: true, profile, membership });
+    return true;
+  }
+
+  const pwdMatch = /^\/api\/sources\/([^/]+)\/auth\/password$/.exec(pathname);
+  if (method === 'POST' && pwdMatch) {
+    const id = decodeURIComponent(pwdMatch[1]!);
+    const body = await readJson<{ phone: string; password: string; countryCode?: string }>(req);
+    const raw = (await pluginManager.invokeCapability(id, 'auth@1', 'passwordLogin', [
+      { phone: body.phone.trim(), password: body.password, countryCode: body.countryCode || '86' },
+    ])) as Record<string, unknown>;
+    const creds = toStringMap(raw?.credentials ?? raw);
+    await pluginManager.invokeCapability(id, 'auth@1', 'restoreSession', [creds]).catch(() => undefined);
+    const profile = (await pluginManager.invokeCapability(id, 'auth@1', 'getProfile', [creds]).catch(() => null)) ?? (raw?.nickname ? { nickname: String(raw.nickname) } : null);
+    const membership = await pluginManager.invokeCapability(id, 'auth@1', 'getMembership', [creds]).catch(() => null);
+    authStore.save(id, creds, profile, membership);
+    sendJson(res, 200, { ok: true, loggedIn: true, profile, membership });
+    return true;
+  }
+
+  const localAccMatch = /^\/api\/sources\/([^/]+)\/auth\/local-accounts$/.exec(pathname);
+  if (method === 'GET' && localAccMatch) {
+    const id = decodeURIComponent(localAccMatch[1]!);
+    const data = await pluginManager.invokeCapability(id, 'auth@1', 'detectLocalAccounts', []).catch(() => ({
+      supported: false,
+      protocolAvailable: false,
+      accounts: [],
+    }));
+    sendJson(res, 200, data);
+    return true;
+  }
+
+  const localQuickMatch = /^\/api\/sources\/([^/]+)\/auth\/local-quick$/.exec(pathname);
+  if (method === 'POST' && localQuickMatch) {
+    const id = decodeURIComponent(localQuickMatch[1]!);
+    const body = await readJson<{ uin: string; sessionToken: string }>(req);
+    const raw = (await pluginManager.invokeCapability(id, 'auth@1', 'localQuickLogin', [
+      { uin: body.uin.trim(), sessionToken: body.sessionToken.trim() },
+    ])) as Record<string, unknown>;
+    const creds = toStringMap(raw?.credentials ?? raw);
+    await pluginManager.invokeCapability(id, 'auth@1', 'restoreSession', [creds]).catch(() => undefined);
+    const profile = (await pluginManager.invokeCapability(id, 'auth@1', 'getProfile', [creds]).catch(() => null)) ?? (raw?.nickname ? { nickname: String(raw.nickname) } : null);
+    const membership = await pluginManager.invokeCapability(id, 'auth@1', 'getMembership', [creds]).catch(() => null);
     authStore.save(id, creds, profile, membership);
     sendJson(res, 200, { ok: true, loggedIn: true, profile, membership });
     return true;

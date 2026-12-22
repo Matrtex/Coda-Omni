@@ -158,8 +158,10 @@ public enum ShowcaseSeed {
         return [
             PlaylistSummaryModel(
                 id: "demo-daily",
-                sourceId: "netease",
-                sourceName: "网易云音乐",
+                sourceId: "demo-a",
+                sourceName: "演示云音乐 A",
+                shortName: "演示A",
+                sourceOrder: 10,
                 name: "每日歌曲推荐",
                 coverUrl: covers.indices.contains(0) ? covers[0] : nil,
                 copywriter: "根据你的聆听口味生成 · 每日 6:00 更新",
@@ -168,8 +170,10 @@ public enum ShowcaseSeed {
             ),
             PlaylistSummaryModel(
                 id: "demo-pl-glass",
-                sourceId: "netease",
-                sourceName: "网易云音乐",
+                sourceId: "demo-a",
+                sourceName: "演示云音乐 A",
+                shortName: "演示A",
+                sourceOrder: 10,
                 name: "液态玻璃深夜漫游",
                 coverUrl: covers.indices.contains(1) ? covers[1] : nil,
                 copywriter: "纯净氛围合成器与无损空间声景",
@@ -178,8 +182,10 @@ public enum ShowcaseSeed {
             ),
             PlaylistSummaryModel(
                 id: "demo-pl-city",
-                sourceId: "qqmusic",
-                sourceName: "QQ 音乐",
+                sourceId: "demo-b",
+                sourceName: "演示曲库 B",
+                shortName: "演示B",
+                sourceOrder: 20,
                 name: "午夜霓虹 · 城市律动",
                 coverUrl: covers.indices.contains(2) ? covers[2] : nil,
                 copywriter: "晚风与电子霓虹交织的治愈歌单",
@@ -188,8 +194,10 @@ public enum ShowcaseSeed {
             ),
             PlaylistSummaryModel(
                 id: "demo-pl-jade",
-                sourceId: "bilibili",
-                sourceName: "哔哩哔哩",
+                sourceId: "demo-c",
+                sourceName: "演示声景 C",
+                shortName: "演示C",
+                sourceOrder: 30,
                 name: "翡翠林风 · 专注工作流",
                 coverUrl: covers.indices.contains(3) ? covers[3] : nil,
                 copywriter: "低扰动纯音乐与轻器乐精选",
@@ -205,8 +213,10 @@ public enum ShowcaseSeed {
         return [
             PlaylistSummaryModel(
                 id: "demo-user-fav",
-                sourceId: "netease",
-                sourceName: "网易云音乐",
+                sourceId: "demo-a",
+                sourceName: "演示云音乐 A",
+                shortName: "演示A",
+                sourceOrder: 10,
                 name: "我的深夜常听歌单",
                 coverUrl: covers.indices.contains(0) ? covers[0] : nil,
                 copywriter: "已同步云端收藏",
@@ -215,8 +225,10 @@ public enum ShowcaseSeed {
             ),
             PlaylistSummaryModel(
                 id: "demo-user-hi-res",
-                sourceId: "netease",
-                sourceName: "网易云音乐",
+                sourceId: "demo-a",
+                sourceName: "演示云音乐 A",
+                shortName: "演示A",
+                sourceOrder: 10,
                 name: "无损母带试音精选",
                 coverUrl: covers.indices.contains(4) ? covers[4] : nil,
                 copywriter: "24bit Hi-Res 专享",
@@ -225,8 +237,10 @@ public enum ShowcaseSeed {
             ),
             PlaylistSummaryModel(
                 id: "demo-user-focus",
-                sourceId: "qqmusic",
-                sourceName: "QQ 音乐",
+                sourceId: "demo-b",
+                sourceName: "演示曲库 B",
+                shortName: "演示B",
+                sourceOrder: 20,
                 name: "白噪音与海岸线",
                 coverUrl: covers.indices.contains(1) ? covers[1] : nil,
                 copywriter: "已同步个人歌单",
@@ -241,7 +255,7 @@ public enum ShowcaseSeed {
         return songs.enumerated().map { idx, song in
             AlbumSummaryModel(
                 id: "demo-alb-\(idx)",
-                sourceId: idx % 2 == 0 ? "netease" : "qqmusic",
+                sourceId: idx % 2 == 0 ? "demo-a" : "demo-b",
                 name: song.albumName.isEmpty ? song.title : song.albumName,
                 artistName: song.artistText,
                 coverUrl: song.coverUrl,
@@ -260,9 +274,12 @@ public enum ShowcaseSeed {
         )?.absoluteString
         return [
             PlatformAccountSummary(
-                sourceId: "netease",
-                name: "网易云音乐",
-                shortName: "网易云",
+                sourceId: "demo-a",
+                name: "演示云音乐 A",
+                shortName: "演示A",
+                brandColor: "#FA2D48",
+                glyph: "A",
+                order: 10,
                 supported: true,
                 loggedIn: true,
                 supportsQr: true,
@@ -272,24 +289,15 @@ public enum ShowcaseSeed {
                 nickname: "Coda 听友",
                 avatarUrl: avatar,
                 membershipLabel: "无损音质",
-                qrChannels: [QrChannelOption(id: "app", label: "网易云 App 扫码")]
+                qrChannels: [QrChannelOption(id: "app", label: "手机端扫码")]
             ),
             PlatformAccountSummary(
-                sourceId: "qqmusic",
-                name: "QQ 音乐",
-                shortName: "QQ",
-                supported: true,
-                loggedIn: false,
-                supportsQr: true,
-                supportsSms: false,
-                supportsCookie: true,
-                hasLibrary: true,
-                qrChannels: [QrChannelOption(id: "qq", label: "QQ 扫码"), QrChannelOption(id: "wechat", label: "微信扫码")]
-            ),
-            PlatformAccountSummary(
-                sourceId: "bilibili",
-                name: "哔哩哔哩音乐",
-                shortName: "B站",
+                sourceId: "demo-b",
+                name: "演示曲库 B",
+                shortName: "演示B",
+                brandColor: "#20C997",
+                glyph: "B",
+                order: 20,
                 supported: true,
                 loggedIn: false,
                 supportsQr: true,
@@ -298,20 +306,12 @@ public enum ShowcaseSeed {
                 hasLibrary: true
             ),
             PlatformAccountSummary(
-                sourceId: "kugou",
-                name: "酷狗音乐",
-                shortName: "酷狗",
-                supported: true,
-                loggedIn: false,
-                supportsQr: true,
-                supportsSms: true,
-                supportsCookie: true,
-                hasLibrary: true
-            ),
-            PlatformAccountSummary(
-                sourceId: "itunes",
-                name: "Apple 音乐发现",
-                shortName: "Apple",
+                sourceId: "demo-c",
+                name: "演示声景 C",
+                shortName: "演示C",
+                brandColor: "#5E9EFF",
+                glyph: "C",
+                order: 30,
                 supported: false,
                 loggedIn: false,
                 supportsQr: false,
@@ -376,6 +376,7 @@ public enum ShowcaseSeed {
 public struct ArtworkThumbnailView: View {
     public let urlString: String?
     public let cornerRadius: CGFloat
+    @State private var customLoadedImage: CGImage?
 
     public init(urlString: String?, cornerRadius: CGFloat = 14) {
         self.urlString = urlString
@@ -389,6 +390,22 @@ public struct ArtworkThumbnailView: View {
                     Image(decorative: cgImg, scale: 1.0)
                         .resizable()
                         .scaledToFill()
+                } else if MediaArtworkFetcher.requiresCustomHeaders(for: str) {
+                    Group {
+                        if let cgImg = customLoadedImage {
+                            Image(decorative: cgImg, scale: 1.0)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            fallbackView
+                        }
+                    }
+                    .task(id: str) {
+                        guard let data = await MediaArtworkFetcher.fetchData(from: str),
+                              let src = CGImageSourceCreateWithData(data as CFData, nil),
+                              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return }
+                        customLoadedImage = img
+                    }
                 } else {
                     AsyncImage(url: url) { phase in
                         if case .success(let img) = phase {

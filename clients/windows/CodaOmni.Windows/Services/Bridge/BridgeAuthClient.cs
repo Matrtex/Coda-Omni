@@ -79,24 +79,55 @@ public sealed class BridgeAuthClient
                 var glyph = src.TryGetProperty("glyph", out var gl) && gl.ValueKind == JsonValueKind.String
                     ? gl.GetString() ?? "♪"
                     : "♪";
+                var pluginId = src.TryGetProperty("pluginId", out var pidEl) && pidEl.ValueKind == JsonValueKind.String
+                    ? pidEl.GetString() ?? string.Empty
+                    : string.Empty;
+                var iconUrl = src.TryGetProperty("iconUrl", out var icEl) && icEl.ValueKind == JsonValueKind.String
+                    ? icEl.GetString()
+                    : (auth.TryGetProperty("iconUrl", out var aicEl) && aicEl.ValueKind == JsonValueKind.String
+                        ? aicEl.GetString()
+                        : null);
+                var order = src.TryGetProperty("order", out var ordEl) && ordEl.ValueKind == JsonValueKind.Number
+                    ? ordEl.GetInt32()
+                    : 100;
                 result.Add(new PlatformAccountItem
                 {
                     SourceId = src.GetProperty("id").GetString() ?? string.Empty,
+                    PluginId = pluginId,
                     Name = src.GetProperty("name").GetString() ?? string.Empty,
                     ShortName = src.TryGetProperty("shortName", out var sn) ? sn.GetString() ?? string.Empty : string.Empty,
                     Description = description,
                     BrandColor = brandColor,
                     Glyph = glyph,
+                    IconUrl = string.IsNullOrWhiteSpace(iconUrl) ? null : iconUrl,
+                    Order = order,
                     BuiltIn = builtIn,
                     Enabled = enabled,
                     Supported = auth.TryGetProperty("supported", out var sup) && sup.GetBoolean(),
                     LoggedIn = auth.TryGetProperty("loggedIn", out var li) && li.GetBoolean(),
                     SupportsQr = auth.TryGetProperty("qr", out var qr) && qr.GetBoolean(),
                     SupportsSms = auth.TryGetProperty("sms", out var sms) && sms.GetBoolean(),
+                    SupportsPassword = auth.TryGetProperty("password", out var pwd) && pwd.GetBoolean(),
+                    SupportsLocalQuick = auth.TryGetProperty("localQuick", out var lq) && lq.GetBoolean(),
                     SupportsCookie = auth.TryGetProperty("cookie", out var ck) && ck.GetBoolean(),
                     SupportsWebLogin = auth.TryGetProperty("webLogin", out var wl) && wl.GetBoolean(),
                     WebLoginUrl = auth.TryGetProperty("webLoginUrl", out var wlu) && wlu.ValueKind == JsonValueKind.String
                         ? wlu.GetString()
+                        : null,
+                    WebLoginTitle = auth.TryGetProperty("webLoginTitle", out var wlt) && wlt.ValueKind == JsonValueKind.String
+                        ? wlt.GetString()
+                        : null,
+                    WebLoginHint = auth.TryGetProperty("webLoginHint", out var wlh) && wlh.ValueKind == JsonValueKind.String
+                        ? wlh.GetString()
+                        : null,
+                    WebLoginExtractScript = auth.TryGetProperty("webLoginExtractScript", out var wls) && wls.ValueKind == JsonValueKind.String
+                        ? wls.GetString()
+                        : null,
+                    WebLoginTokenLabel = auth.TryGetProperty("webLoginTokenLabel", out var wll) && wll.ValueKind == JsonValueKind.String
+                        ? wll.GetString()
+                        : null,
+                    CustomLoginButtonLabel = auth.TryGetProperty("loginButtonLabel", out var lblEl) && lblEl.ValueKind == JsonValueKind.String
+                        ? lblEl.GetString()
                         : null,
                     HasLibrary = auth.TryGetProperty("hasLibrary", out var hl) && hl.GetBoolean(),
                     Nickname = nickname,
@@ -167,6 +198,60 @@ public sealed class BridgeAuthClient
         return ExtractProfileNickname(text);
     }
 
+    public async Task<string?> PasswordLoginAsync(string sourceId, string phone, string password, string countryCode)
+    {
+        var text = await _transport.PostJsonStrictAsync(
+            $"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/password",
+            new { phone, password, countryCode }
+        );
+        return ExtractProfileNickname(text);
+    }
+
+    public async Task<LocalQqDetectPayload> DetectLocalAccountsAsync(string sourceId)
+    {
+        var accounts = new List<LocalQqAccountItem>();
+        try
+        {
+            using var doc = await _transport.GetJsonAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/local-accounts");
+            if (doc is null) return new LocalQqDetectPayload(false, false, string.Empty, string.Empty, accounts);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("accounts", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in arr.EnumerateArray())
+                {
+                    var uin = el.TryGetProperty("uin", out var u) ? u.GetString() ?? string.Empty : string.Empty;
+                    if (string.IsNullOrWhiteSpace(uin)) continue;
+                    accounts.Add(new LocalQqAccountItem
+                    {
+                        Uin = uin,
+                        Nickname = el.TryGetProperty("nickname", out var n) ? n.GetString() ?? uin : uin,
+                        AvatarUrl = el.TryGetProperty("avatarUrl", out var a) ? a.GetString() ?? string.Empty : string.Empty,
+                    });
+                }
+            }
+            return new LocalQqDetectPayload(
+                root.TryGetProperty("supported", out var s) && s.GetBoolean(),
+                root.TryGetProperty("protocolAvailable", out var pa) && pa.GetBoolean(),
+                root.TryGetProperty("sessionToken", out var st) ? st.GetString() ?? string.Empty : string.Empty,
+                root.TryGetProperty("hint", out var h) ? h.GetString() ?? string.Empty : string.Empty,
+                accounts
+            );
+        }
+        catch
+        {
+            return new LocalQqDetectPayload(false, false, string.Empty, string.Empty, accounts);
+        }
+    }
+
+    public async Task<string?> LocalQuickLoginAsync(string sourceId, string uin, string sessionToken)
+    {
+        var text = await _transport.PostJsonStrictAsync(
+            $"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/local-quick",
+            new { uin, sessionToken }
+        );
+        return ExtractProfileNickname(text);
+    }
+
     public async Task<string?> CookieLoginAsync(string sourceId, string cookie)
     {
         var text = await _transport.PostJsonStrictAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/cookie", new { cookie });
@@ -206,6 +291,19 @@ public sealed class BridgeAuthClient
                 var count = el.TryGetProperty("trackCount", out var tcEl) && tcEl.ValueKind == JsonValueKind.Number
                     ? tcEl.GetInt32()
                     : 0;
+                var groupId = el.TryGetProperty("groupId", out var giEl) && giEl.ValueKind == JsonValueKind.String
+                    ? giEl.GetString() ?? string.Empty
+                    : string.Empty;
+                var groupName = el.TryGetProperty("groupName", out var gnEl) && gnEl.ValueKind == JsonValueKind.String
+                    ? gnEl.GetString() ?? string.Empty
+                    : string.Empty;
+                var groupOrder = el.TryGetProperty("groupOrder", out var goEl) && goEl.ValueKind == JsonValueKind.Number
+                    ? goEl.GetInt32()
+                    : 0;
+                var isSubscribed = el.TryGetProperty("isSubscribed", out var subEl) && subEl.ValueKind == JsonValueKind.True;
+                var creatorName = el.TryGetProperty("creatorName", out var cnEl) && cnEl.ValueKind == JsonValueKind.String
+                    ? cnEl.GetString() ?? string.Empty
+                    : string.Empty;
                 playlists.Add(new UserPlaylistItem
                 {
                     Id = id,
@@ -215,6 +313,11 @@ public sealed class BridgeAuthClient
                     CoverUrl = string.IsNullOrWhiteSpace(cover) ? null : cover,
                     TrackCount = count,
                     IsCloud = true,
+                    GroupId = groupId,
+                    GroupName = groupName,
+                    GroupOrder = groupOrder,
+                    IsSubscribed = isSubscribed,
+                    CreatorName = creatorName,
                 });
             }
         }

@@ -18,7 +18,7 @@ private final class WatchAudioController: ObservableObject {
     @Published var cursor = -1
     @Published var isPlaying = false
     @Published var lyricLines: [LyricLineModel] = []
-    @Published var lyricPreview = "轻点同步连接 Bridge"
+    @Published var lyricPreview = "正在拉取多平台推荐…"
     @Published var volume = 0.8
 
     private let bridge = BridgeClient()
@@ -54,15 +54,12 @@ private final class WatchAudioController: ObservableObject {
     }
 
     func syncFromBridge() async {
-        let ok = await bridge.checkHealth()
-        guard ok else {
-            lyricPreview = "离线腕表模式"
-            return
-        }
+        lyricPreview = "正在加载推荐曲目…"
+        _ = await bridge.checkHealth()
         let fetched = await bridge.fetchRecommend()
         tracks = fetched
         cursor = fetched.isEmpty ? -1 : 0
-        lyricPreview = fetched.isEmpty ? "Bridge 在线 · 暂无推荐" : "已同步 \(fetched.count) 首曲目"
+        lyricPreview = fetched.isEmpty ? "离线腕表模式" : "已就绪 \(fetched.count) 首曲目"
     }
 
     func togglePlay() {
@@ -99,12 +96,19 @@ private final class WatchAudioController: ObservableObject {
     private func playCurrent() async {
         guard let song = currentTrack else { return }
         lyricPreview = "正在解析音源..."
-        guard let resolved = await bridge.resolveAudio(song: song), let streamUrl = URL(string: resolved.url) else {
+        guard let resolved = await bridge.resolveAudioFull(song: song), let streamUrl = URL(string: resolved.url) else {
             isPlaying = false
             lyricPreview = "未能获取可用流地址"
             return
         }
-        player.replaceCurrentItem(with: AVPlayerItem(url: streamUrl))
+        let item: AVPlayerItem
+        if resolved.headers.isEmpty {
+            item = AVPlayerItem(url: streamUrl)
+        } else {
+            let asset = AVURLAsset(url: streamUrl, options: ["AVURLAssetHTTPHeaderFieldsKey": resolved.headers])
+            item = AVPlayerItem(asset: asset)
+        }
+        player.replaceCurrentItem(with: item)
         player.volume = Float(volume)
         player.play()
         isPlaying = true

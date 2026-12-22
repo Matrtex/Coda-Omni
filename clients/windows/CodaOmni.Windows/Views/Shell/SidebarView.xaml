@@ -98,7 +98,9 @@
                                                                            Foreground="{Binding BrandBrush}"
                                                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                             </Border>
-                                                            <Image Source="{Binding LogoImage}" Visibility="{Binding LogoVisibility}"
+                                                            <Image services:ArtworkImageHelper.CoverUrl="{Binding IconUrl}"
+                                                                   services:ArtworkImageHelper.DecodeWidth="64"
+                                                                   Visibility="{Binding LogoVisibility}"
                                                                    Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
                                                         </Grid>
                                                     </shell:IosSquircleBorder>
@@ -205,7 +207,7 @@
                         </StackPanel>
                     </Button>
 
-                    <!-- 个人歌单核心区（登录后自动同步云端歌单 + 支持随时新建本地歌单） -->
+                    <!-- 个人歌单核心区（按平台与创建/收藏分组展示，支持折叠与点击进入大屏分组浏览） -->
                     <StackPanel Margin="0,16,0,6">
                         <DockPanel Margin="11,0,4,6">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -221,8 +223,16 @@
                                     <shell:CodaGlyphIcon Icon="plus" Tint="{DynamicResource TextTertiaryBrush}" Width="11.5" Height="11.5" />
                                 </Button>
                             </StackPanel>
-                            <TextBlock Text="我的歌单" FontSize="11" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                        Cursor="Hand" Background="Transparent"
+                                        ToolTip="打开我的歌单全屏分组页"
+                                        MouseLeftButtonUp="OnOpenMyPlaylistsPageClick">
+                                <TextBlock Text="我的歌单" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text=" ›" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"
+                                           Margin="1,-1,0,0" Visibility="{Binding HasUserPlaylistsVisibility}" />
+                            </StackPanel>
                         </DockPanel>
 
                         <!-- 轻量内联新建歌单输入框 -->
@@ -240,34 +250,87 @@
                                     FontSize="11.5" Margin="6,0,0,0" />
                         </Grid>
 
-                        <!-- 云端同步与自建歌单列表 -->
-                        <ItemsControl x:Name="SidebarPlaylistsList" ItemsSource="{Binding UserPlaylists}">
+                        <!-- 按平台与创建/收藏分组的折叠歌单列表 -->
+                        <ItemsControl x:Name="SidebarPlaylistGroupsList" ItemsSource="{Binding GroupedUserPlaylists}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Button Style="{StaticResource NavItemButtonStyle}" Click="OnPlaylistItemClick" Height="36">
-                                        <DockPanel LastChildFill="True">
-                                            <TextBlock DockPanel.Dock="Right" Text="{Binding CountLabel}"
-                                                       FontSize="10.5" Foreground="{DynamicResource TextTertiaryBrush}"
-                                                       VerticalAlignment="Center" Margin="6,0,2,0" />
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <shell:IosSquircleBorder Width="24" Height="24" Margin="0,0,9,0" CornerRadius="6"
-                                                                         Background="{DynamicResource InputBgBrush}" ClipContent="True">
-                                                    <Grid>
-                                                        <shell:CodaGlyphIcon Icon="musicNote" Tint="{DynamicResource TextSecondaryBrush}"
-                                                                             Width="12.5" Height="12.5"
-                                                                             HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                             Visibility="{Binding FallbackVisibility}" />
-                                                        <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                    <StackPanel Margin="0,2,0,4">
+                                        <!-- 分组可折叠标题行 -->
+                                        <Button Click="OnPlaylistGroupHeaderClick" Cursor="Hand" Height="26"
+                                                Background="Transparent" BorderThickness="0" Padding="8,0,6,0"
+                                                HorizontalContentAlignment="Stretch" Margin="0,0,0,2">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="GrpBd" CornerRadius="8" Background="Transparent" Padding="{TemplateBinding Padding}">
+                                                        <ContentPresenter VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="GrpBd" Property="Background" Value="{DynamicResource InputBgBrush}" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                            <DockPanel LastChildFill="True">
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding CountLabel}" FontSize="10"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}"
+                                                               VerticalAlignment="Center" Margin="4,0,4,0" />
+                                                    <TextBlock Text="{Binding ChevronGlyph}" FontSize="10"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <shell:IosSquircleBorder Width="14" Height="14" CornerRadius="3.5" Margin="0,0,6,0"
+                                                                             ClipContent="True" Visibility="{Binding HasPlatformLogoVisibility}"
+                                                                             VerticalAlignment="Center">
+                                                        <Image services:ArtworkImageHelper.CoverUrl="{Binding IconUrl}"
                                                                services:ArtworkImageHelper.DecodeWidth="64"
-                                                               Visibility="{Binding CoverVisibility}"
-                                                               Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
-                                                    </Grid>
-                                                </shell:IosSquircleBorder>
-                                                <TextBlock Text="{Binding Name}" FontSize="12.8" VerticalAlignment="Center"
-                                                           TextTrimming="CharacterEllipsis" />
-                                            </StackPanel>
-                                        </DockPanel>
-                                    </Button>
+                                                               Stretch="UniformToFill"
+                                                               RenderOptions.BitmapScalingMode="HighQuality" />
+                                                    </shell:IosSquircleBorder>
+                                                    <shell:CodaGlyphIcon Icon="musicNote" Tint="{DynamicResource TextTertiaryBrush}"
+                                                                         Width="11.5" Height="11.5" Margin="1,0,6,0"
+                                                                         VerticalAlignment="Center" Visibility="{Binding LocalIconVisibility}" />
+                                                    <TextBlock Text="{Binding DisplayTitle}" FontSize="11" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Button>
+
+                                        <!-- 分组内歌单条目 -->
+                                        <ItemsControl ItemsSource="{Binding Playlists}" Visibility="{Binding ItemsVisibility}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Style="{StaticResource NavItemButtonStyle}" Click="OnPlaylistItemClick" Height="35">
+                                                        <DockPanel LastChildFill="True">
+                                                            <TextBlock DockPanel.Dock="Right" Text="{Binding CountLabel}"
+                                                                       FontSize="10.5" Foreground="{DynamicResource TextTertiaryBrush}"
+                                                                       VerticalAlignment="Center" Margin="6,0,2,0" />
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <shell:IosSquircleBorder Width="23" Height="23" Margin="0,0,9,0" CornerRadius="6"
+                                                                                         Background="{DynamicResource InputBgBrush}" ClipContent="True">
+                                                                    <Grid>
+                                                                        <shell:CodaGlyphIcon Icon="musicNote" Tint="{DynamicResource TextSecondaryBrush}"
+                                                                                             Width="12" Height="12"
+                                                                                             HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                                             Visibility="{Binding FallbackVisibility}" />
+                                                                        <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                                                               services:ArtworkImageHelper.DecodeWidth="64"
+                                                                               Visibility="{Binding CoverVisibility}"
+                                                                               Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                                    </Grid>
+                                                                </shell:IosSquircleBorder>
+                                                                <TextBlock Text="{Binding Name}" FontSize="12.6" VerticalAlignment="Center"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                            </StackPanel>
+                                                        </DockPanel>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>

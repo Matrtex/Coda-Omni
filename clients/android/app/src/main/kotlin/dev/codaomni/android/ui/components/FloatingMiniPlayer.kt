@@ -57,7 +57,7 @@ fun FloatingMiniPlayer(
             .iosLiquidGlass(
                 cornerRadius = 99.dp,
                 tintAlpha = if (isLight) 0.84f else 0.60f,
-                elevation = 16.dp,
+                elevation = if (isLight) 11.dp else 16.dp,
                 isLight = isLight,
             )
             .clickable(onClick = onOpenNowPlaying)

@@ -1,4 +1,4 @@
-// 全厂商 Android 系统原生媒体播放识别与兼容层：覆盖 vivo OriginOS 原子岛/原子随身听、小米澎湃OS、OPPO ColorOS 流体云、华为鸿蒙、荣耀 MagicOS、三星 One UI、魅族 Flyme 及标准 AOSP/蓝牙车机。
+// 全厂商 Android 系统原生媒体播放识别与兼容层：深度覆盖 vivo OriginOS 5-7、OPPO/一加 ColorOS、小米澎湃 HyperOS、荣耀 MagicOS、华为鸿蒙 HarmonyOS、三星 One UI、魅族 Flyme 与 Google Pixel。
 
 package dev.codaomni.android.playback
 
@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -40,6 +42,9 @@ object OemPlaybackBridge {
     @Volatile
     var lastPlayedItem: MediaItem? = null
 
+    @Volatile
+    var currentAudioHeaders: Map<String, String> = emptyMap()
+
     fun pushArtwork(mediaId: String, bytes: ByteArray) {
         onUpdateArtwork?.invoke(mediaId, bytes)
     }
@@ -50,7 +55,7 @@ object OemMediaCompat {
     private const val ACTION_PLAYSTATE_CHANGED = "com.android.music.playstatechanged"
     private const val ACTION_QUEUE_CHANGED = "com.android.music.queuechanged"
 
-    /** 识别当前厂商系统并返回对应的原生灵动岛/播控中心特性描述。 */
+    /** 精准识别当前厂商系统（覆盖 OriginOS 5-7 / ColorOS / HyperOS / MagicOS / HarmonyOS / One UI / Pixel）并返回原生播控特性说明。 */
     fun detectOemProfile(): OemMediaProfile {
         val mfr = Build.MANUFACTURER.orEmpty().lowercase()
         val brand = Build.BRAND.orEmpty().lowercase()
@@ -58,14 +63,16 @@ object OemMediaCompat {
 
         return when {
             "vivo" in fingerprint || "iqoo" in fingerprint -> {
-                val ver = readSystemProp("ro.vivo.os.build.display.id")
+                val rawVer = readSystemProp("ro.vivo.os.build.display.id")
                     .ifBlank { readSystemProp("ro.vivo.os.version") }
+                    .ifBlank { readSystemProp("ro.vivo.rom.version") }
                     .ifBlank { "OriginOS" }
+                val label = if (rawVer.contains("Origin", ignoreCase = true)) rawVer else "OriginOS $rawVer"
                 OemMediaProfile(
                     vendorKey = "vivo",
-                    romName = "vivo $ver",
-                    nativeFeature = "原子岛 / 原子随身听 / 锁屏封面与进度条",
-                    keepAliveHint = "请在系统设置中允许通知与后台高耗电，原子随身听即可自动识别 Coda-Omni",
+                    romName = "vivo $label",
+                    nativeFeature = "原子岛 / 原子随身听 / 锁屏大封面与实时进度",
+                    keepAliveHint = "允许通知与后台高耗电后，OriginOS 5–7 原子岛与原子随身听即可自动识别 Coda-Omni",
                 )
             }
             "xiaomi" in fingerprint || "redmi" in fingerprint || "poco" in fingerprint -> {
@@ -74,9 +81,9 @@ object OemMediaCompat {
                     .ifBlank { "HyperOS" }
                 OemMediaProfile(
                     vendorKey = "xiaomi",
-                    romName = "小米 $ver",
-                    nativeFeature = "澎湃超级岛 / 控制中心媒体卡片 / 锁屏封面",
-                    keepAliveHint = "建议在省电策略设为「无限制」并开启锁屏通知以保持后台播控稳定",
+                    romName = "小米澎湃 $ver",
+                    nativeFeature = "超级岛 / 小米妙播 / 控制中心媒体卡片",
+                    keepAliveHint = "建议将省电策略设为「无限制」并允许锁屏通知，保证澎湃播控与超级岛持久在线",
                 )
             }
             "oppo" in fingerprint || "oneplus" in fingerprint || "realme" in fingerprint -> {
@@ -85,9 +92,9 @@ object OemMediaCompat {
                     .ifBlank { "ColorOS" }
                 OemMediaProfile(
                     vendorKey = "oppo",
-                    romName = "OPPO / 一加 $ver",
-                    nativeFeature = "流体云音乐胶囊 / 锁屏播控 / 蓝牙音频联动",
-                    keepAliveHint = "建议允许通知与后台运行，流体云即可实时显示封面与切歌",
+                    romName = "ColorOS $ver",
+                    nativeFeature = "流体云音乐胶囊 / 锁屏播控 / 跨设备音频流转",
+                    keepAliveHint = "开启通知权限与后台运行后，ColorOS 流体云即可自动接管封面与切歌",
                 )
             }
             "huawei" in fingerprint -> {
@@ -98,7 +105,7 @@ object OemMediaCompat {
                     vendorKey = "huawei",
                     romName = "华为 $ver",
                     nativeFeature = "播控中心 / 实况窗 / HiCar 车机媒体识别",
-                    keepAliveHint = "建议在应用启动管理中改为手动管理并允许后台活动",
+                    keepAliveHint = "建议在应用启动管理中改为手动管理并允许后台活动，确保实况窗与播控中心常驻",
                 )
             }
             "honor" in fingerprint -> {
@@ -107,15 +114,29 @@ object OemMediaCompat {
                     vendorKey = "honor",
                     romName = "荣耀 $ver",
                     nativeFeature = "灵动胶囊 / YOYO 媒体卡片 / 锁屏控制",
-                    keepAliveHint = "建议允许通知并关闭电池优化，确保灵动胶囊持续响应",
+                    keepAliveHint = "允许通知并关闭电池优化后，荣耀灵动胶囊即可持续响应播控",
                 )
             }
             "samsung" in fingerprint -> {
+                val oneUiRaw = readSystemProp("ro.build.version.oneui").toIntOrNull()
+                val oneUiLabel = if (oneUiRaw != null && oneUiRaw >= 10000) {
+                    "One UI ${oneUiRaw / 10000}.${(oneUiRaw % 10000) / 100}"
+                } else {
+                    "One UI"
+                }
                 OemMediaProfile(
                     vendorKey = "samsung",
-                    romName = "三星 One UI",
-                    nativeFeature = "Now Bar 胶囊 / 锁屏小组件 / 媒体输出面板",
-                    keepAliveHint = "建议将电池使用量设为「不受限制」以防息屏断连",
+                    romName = "三星 $oneUiLabel",
+                    nativeFeature = "Now Bar 灵动胶囊 / 媒体输出面板 / 锁屏音乐小组件",
+                    keepAliveHint = "建议将电池使用量设为「不受限制」，防止息屏后 Now Bar 断开",
+                )
+            }
+            "google" in fingerprint -> {
+                OemMediaProfile(
+                    vendorKey = "google",
+                    romName = "Google Pixel · Android ${Build.VERSION.RELEASE}",
+                    nativeFeature = "原生 Media3 波浪进度条 / Media Resumption / Android Auto",
+                    keepAliveHint = "已完整注册 MediaLibraryService 与 Media Resumption，支持锁屏与车机一键续播",
                 )
             }
             "meizu" in fingerprint -> {
@@ -141,6 +162,35 @@ object OemMediaCompat {
     fun systemOsBadge(): String {
         val p = detectOemProfile()
         return "${p.romName} · ${p.nativeFeature}"
+    }
+
+    /** 返回当前设备的首选 CPU ABI 架构标签（如 arm64-v8a / armeabi-v7a）。 */
+    fun deviceAbiSummary(): String = Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "universal" }
+
+    /** 实时读取当前系统音频输出硬件（蓝牙耳机 / USB DAC / 有线耳机 / 扬声器）。 */
+    fun currentAudioOutputLabel(context: Context): String {
+        val am = context.getSystemService(AudioManager::class.java) ?: return "本机音频"
+        val outputs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull() ?: return "本机音频"
+        val bt = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+        }
+        if (bt != null) {
+            val name = bt.productName?.toString()?.trim().orEmpty()
+            return if (name.isNotEmpty()) name else "蓝牙音频"
+        }
+        val usb = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE
+        }
+        if (usb != null) {
+            val name = usb.productName?.toString()?.trim().orEmpty()
+            return if (name.isNotEmpty()) name else "USB DAC 音频"
+        }
+        val wired = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+        }
+        if (wired != null) return "有线耳机"
+        return "手机扬声器"
     }
 
     /** Android 13+ 检查通知权限，缺失会导致各厂商灵动岛与控制中心无法抓取媒体胶囊。 */

@@ -35,6 +35,14 @@ pub struct RegisteredSourceInfo {
     pub palette: Option<[String; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glyph: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brand_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub order: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,6 +58,14 @@ pub struct ActiveSourceSummary {
     pub palette: Option<[String; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glyph: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brand_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub order: i32,
     pub format: PluginFormat,
 }
 
@@ -126,6 +142,10 @@ pub struct ParsedManifest {
     pub id: String,
     pub name: String,
     pub version: String,
+    pub description: String,
+    pub brand_color: Option<String>,
+    pub overseas: bool,
+    pub order: i32,
     pub main_entry: String,
     pub permissions: Vec<String>,
     pub hosts: Vec<String>,
@@ -143,6 +163,7 @@ pub struct DeclaredSource {
     pub short_name: String,
     pub palette: Option<[String; 4]>,
     pub glyph: Option<String>,
+    pub icon_path: Option<String>,
 }
 
 pub fn now_ms() -> i64 {
@@ -304,14 +325,41 @@ pub fn parse_and_validate_manifest(raw: Value) -> Result<ParsedManifest, String>
                 .and_then(|m| m.get("glyph"))
                 .and_then(|g| g.as_str())
                 .map(|s| s.to_string());
+            let icon_path = s
+                .get("mark")
+                .and_then(|m| m.get("image"))
+                .and_then(|g| g.as_str())
+                .and_then(|rel| validate_safe_rel_path(rel).ok());
             declared_sources.push(DeclaredSource {
                 id: sid,
                 name: sname,
                 short_name,
                 palette,
                 glyph,
+                icon_path,
             });
         }
+
+        let description = resolve_localized_text(obj.get("description"));
+        let brand_color = obj
+            .get("brandColor")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                declared_sources
+                    .first()
+                    .and_then(|d| d.palette.as_ref().map(|p| p[0].clone()))
+            });
+        let overseas = obj
+            .get("overseas")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let order = obj
+            .get("order")
+            .and_then(|v| v.as_i64())
+            .map(|n| n as i32)
+            .unwrap_or(100);
 
         let permissions = obj
             .get("permissions")
@@ -338,6 +386,10 @@ pub fn parse_and_validate_manifest(raw: Value) -> Result<ParsedManifest, String>
             id,
             name,
             version,
+            description,
+            brand_color,
+            overseas,
+            order,
             main_entry,
             permissions,
             hosts,
@@ -394,6 +446,7 @@ pub fn parse_and_validate_manifest(raw: Value) -> Result<ParsedManifest, String>
         short_name: name.clone(),
         palette: None,
         glyph: None,
+        icon_path: None,
     }];
 
     let normalized_manifest = serde_json::json!({
@@ -419,6 +472,10 @@ pub fn parse_and_validate_manifest(raw: Value) -> Result<ParsedManifest, String>
         id,
         name,
         version,
+        description,
+        brand_color: None,
+        overseas: false,
+        order: 200,
         main_entry,
         permissions,
         hosts,

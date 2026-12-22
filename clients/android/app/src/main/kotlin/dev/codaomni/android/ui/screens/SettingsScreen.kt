@@ -1,4 +1,4 @@
-// Android 原生 Jetpack Compose 设置与关于页：支持版本查看、实时检查 APK 更新与零重启音源配置热更新（深浅统一液态玻璃）。
+// Android 原生 Jetpack Compose 设置与关于页：支持端上直连 GitHub 检查最新 APK、热刷新推荐缓存及展示 CPU ABI 与全厂商媒体识别状态。
 
 package dev.codaomni.android.ui.screens
 
@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -28,34 +30,49 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.playback.OemMediaCompat
 import dev.codaomni.android.ui.components.CodaIcon
 import dev.codaomni.android.ui.components.CodaIconKind
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.iosLiquidGlass
-import kotlinx.coroutines.Dispatchers
+import dev.codaomni.android.ui.components.rememberPageBottomInset
+import dev.codaomni.shared.BridgeApiClient
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 @Composable
 fun SettingsScreen(
-    bridgeBaseUrl: String,
+    bridge: BridgeApiClient,
     isLight: Boolean,
     onRefreshBridge: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val spec = LiquidGlassSpec.of(isLight)
+    val oemProfile = remember { OemMediaCompat.detectOemProfile() }
+    val abiText = remember { OemMediaCompat.deviceAbiSummary() }
+    val audioOut = remember { OemMediaCompat.currentAudioOutputLabel(context) }
+    val notifGranted = OemMediaCompat.hasNotificationPermission(context)
+    val batteryOk = OemMediaCompat.isIgnoringBatteryOptimizations(context)
+
     var checking by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("当前版本 v0.1.1 · 点击「检查更新」检测最新 APK 安装包与热更新") }
+    var statusText by remember { mutableStateOf("当前版本 v0.1.1 · 内置 7 大音乐平台端上直连引擎已就绪") }
     var latestVersion by remember { mutableStateOf("v0.1.1") }
     var downloadUrl by remember { mutableStateOf("https://github.com/Matrtex/Coda-Omni/releases") }
     var hasUpdate by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val scrollState = rememberScrollState()
+    SyncLiquidGlassScroll(scrollState)
+    val bottomInset = rememberPageBottomInset()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState)
+            .padding(bottom = bottomInset),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -81,7 +98,7 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Android 原生 Kotlin + Compose · 零 WebView · PolyForm Noncommercial 1.0.0",
+                        text = "Android 原生 Kotlin + Compose · 零 WebView · 架构 $abiText",
                         color = spec.secondaryInk,
                         fontSize = 12.sp,
                     )
@@ -102,22 +119,14 @@ fun SettingsScreen(
                         scope.launch {
                             checking = true
                             statusText = "正在连接官方发行通道检查最新版本…"
-                            val res = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    val conn = URL("$bridgeBaseUrl/api/update/check?platform=android&currentVersion=0.1.1").openConnection() as HttpURLConnection
-                                    conn.connectTimeout = 6000
-                                    conn.readTimeout = 6000
-                                    JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                                }.getOrNull()
-                            }
-                            if (res != null) {
-                                latestVersion = "v${res.optString("latestVersion", "0.1.1")}"
-                                hasUpdate = res.optBoolean("hasUpdate", false)
-                                val asset = res.optString("assetUrl", "")
-                                downloadUrl = if (asset.isNotBlank()) asset else res.optString("releaseUrl", downloadUrl)
-                                statusText = res.optString("message", "当前已是最新版本 v0.1.1")
+                            val info = bridge.checkAppUpdate("0.1.1", "android")
+                            if (info != null) {
+                                latestVersion = "v${info.latestVersion}"
+                                hasUpdate = info.hasUpdate
+                                downloadUrl = info.assetUrl.ifBlank { info.releaseUrl }
+                                statusText = info.message
                             } else {
-                                statusText = "无法连接更新服务，请稍后重试或前往发行页面获取最新 APK。"
+                                statusText = "无法连接 GitHub 发行服务，请检查网络或前往发行页查看最新 APK。"
                             }
                             checking = false
                         }
@@ -133,18 +142,9 @@ fun SettingsScreen(
                         contentColor = spec.secondaryCtaFg,
                     ),
                     onClick = {
-                        scope.launch {
-                            val msg = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    val conn = URL("$bridgeBaseUrl/api/update/hot-refresh").openConnection() as HttpURLConnection
-                                    conn.requestMethod = "POST"
-                                    conn.connectTimeout = 5000
-                                    JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optString("message")
-                                }.getOrNull()
-                            } ?: "已完成本地音源配置热刷新"
-                            statusText = msg
-                            onRefreshBridge()
-                        }
+                        statusText = "正在热刷新全平台推荐、歌单与鉴权状态…"
+                        onRefreshBridge()
+                        statusText = "已完成全平台直连引擎与推荐数据热刷新"
                     },
                 ) {
                     Text("热更新配置")
@@ -164,6 +164,43 @@ fun SettingsScreen(
                     },
                 ) {
                     Text("下载最新 Android 安装包 (.apk)", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .iosLiquidGlass(
+                    cornerRadius = 20.dp,
+                    tintAlpha = if (isLight) 0.82f else 0.40f,
+                    elevation = if (isLight) 10.dp else 8.dp,
+                    isLight = isLight,
+                )
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("系统原生播控识别与硬件状态", color = spec.foregroundInk, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+            Text("识别系统：${oemProfile.romName}", color = spec.foregroundInk, fontSize = 13.sp)
+            Text("支持特性：${oemProfile.nativeFeature}", color = spec.secondaryInk, fontSize = 12.5.sp)
+            Text("当前音频输出：$audioOut · Media3 MediaLibraryService 已注册", color = spec.secondaryInk, fontSize = 12.sp)
+            Text(oemProfile.keepAliveHint, color = spec.mutedInk, fontSize = 11.5.sp, lineHeight = 17.sp)
+            if (!notifGranted || !batteryOk) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!notifGranted) {
+                        Button(
+                            onClick = { OemMediaCompat.openNotificationSettings(context) },
+                            shape = IosSquircleShape(99.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg),
+                        ) { Text("开启通知/灵动岛", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                    if (!batteryOk) {
+                        Button(
+                            onClick = { OemMediaCompat.openBatteryOptimizationSettings(context) },
+                            shape = IosSquircleShape(99.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg),
+                        ) { Text("允许后台保活", fontSize = 12.sp) }
+                    }
                 }
             }
         }

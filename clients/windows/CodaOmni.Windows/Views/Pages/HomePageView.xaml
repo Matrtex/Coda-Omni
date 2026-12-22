@@ -105,16 +105,36 @@
                                  BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75"
                                  Padding="28,36" Margin="0,8,0,24" ClipContent="False">
             <StackPanel HorizontalAlignment="Center">
-                <TextBlock Text="正在汇聚各平台今日精选音乐…" FontSize="16" FontWeight="SemiBold"
+                <TextBlock Text="正在汇聚已安装音乐平台扩展的今日精选…" FontSize="16" FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Center" />
-                <TextBlock Text="网易云音乐 · QQ 音乐 · 哔哩哔哩 · 酷狗音乐 · Apple 发现"
+                <TextBlock Text="按需加载本地沙盒插件 · 聚合推荐歌单与榜单"
                            FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}"
                            TextAlignment="Center" Margin="0,6,0,0" />
             </StackPanel>
         </shell:IosSquircleBorder>
 
-        <!-- 离线回退卡片 -->
-        <shell:IosSquircleBorder Visibility="{Binding EmptyHomeVisibility}" CornerRadius="18"
+        <!-- 尚未下载音乐平台插件时的纯净引导卡片 -->
+        <shell:IosSquircleBorder Visibility="{Binding EmptyHomeNeedPluginsVisibility}" CornerRadius="18"
+                                 Background="{DynamicResource WaterCardBgBrush}"
+                                 BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75"
+                                 Padding="30" Margin="0,8,0,24" ClipContent="False">
+            <StackPanel MaxWidth="540" HorizontalAlignment="Center">
+                <TextBlock Text="欢迎使用 Coda-Omni 纯净音乐播放器" FontSize="20" FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Center" />
+                <TextBlock Text="本程序默认不含内置商业音乐源。您可以前往「音乐平台与插件中心」按需点击下载所需的音乐平台扩展，或直接导入本地无损音频畅听。"
+                           FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,18" LineHeight="20" />
+                <WrapPanel HorizontalAlignment="Center">
+                    <Button Style="{StaticResource PrimaryPillButtonStyle}" Content="前往下载音乐平台插件"
+                            Click="OnOpenPlatformsClick" Margin="0,0,10,0" />
+                    <Button Style="{StaticResource GlassPillButtonStyle}" Content="导入本地无损音乐"
+                            Click="OnImportAudioClick" />
+                </WrapPanel>
+            </StackPanel>
+        </shell:IosSquircleBorder>
+
+        <!-- 离线回退卡片（已安装平台但网络不可达） -->
+        <shell:IosSquircleBorder Visibility="{Binding EmptyHomeOfflineVisibility}" CornerRadius="18"
                                  Background="{DynamicResource WaterCardBgBrush}"
                                  BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75"
                                  Padding="30" Margin="0,8,0,24" ClipContent="False">

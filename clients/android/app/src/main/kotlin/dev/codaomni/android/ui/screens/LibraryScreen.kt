@@ -20,6 +20,7 @@ import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.ReportStatCard
 import dev.codaomni.android.ui.components.TrackLazyList
 import dev.codaomni.android.ui.components.iosLiquidGlass
+import dev.codaomni.android.ui.components.rememberPageTopInset
 import dev.codaomni.shared.ListeningRecordModel
 import dev.codaomni.shared.ListeningReportModel
 import dev.codaomni.shared.SongModel
@@ -37,7 +38,8 @@ fun LibraryScreen(
     val spec = LiquidGlassSpec.of(isLight)
     val report = ListeningReportModel.build(records)
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    val topInset = rememberPageTopInset()
+    Column(modifier = Modifier.fillMaxSize().padding(top = topInset)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ReportStatCard("播放次", "${report.totalPlays}", isLight = isLight, modifier = Modifier.weight(1f))
             ReportStatCard("分钟", "${report.totalMinutes}", isLight = isLight, modifier = Modifier.weight(1f))

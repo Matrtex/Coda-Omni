@@ -39,6 +39,36 @@ export async function tryHandlePluginRoutes(
     return true;
   }
 
+  const iconMatch = /^\/api\/plugins\/([^/]+)\/icon$/.exec(pathname);
+  if (method === 'GET' && iconMatch) {
+    const icon = pluginManager.readPluginIcon(decodeURIComponent(iconMatch[1]!));
+    if (!icon) {
+      sendJson(res, 404, { error: '插件未提供本地图标资源' });
+      return true;
+    }
+    res.writeHead(200, {
+      'Access-Control-Allow-Origin': '*',
+      'Content-Type': icon.mime,
+      'Cache-Control': 'public, max-age=3600',
+    });
+    res.end(icon.bytes);
+    return true;
+  }
+
+  const toggleMatch = /^\/api\/platforms\/([^/]+)\/toggle$/.exec(pathname);
+  if (method === 'PATCH' && toggleMatch) {
+    const id = decodeURIComponent(toggleMatch[1]!);
+    const pid = pluginManager.findPluginIdBySource(id);
+    if (!pid) {
+      sendJson(res, 404, { error: `未找到已安装的平台插件: ${id}` });
+      return true;
+    }
+    const body = await readJson<{ enabled: boolean }>(req);
+    await pluginManager.setPluginMode(pid, body.enabled ? 'enabled' : 'disabled');
+    sendJson(res, 200, { ok: true, id, pluginId: pid, enabled: body.enabled });
+    return true;
+  }
+
   const modeMatch = /^\/api\/plugins\/([^/]+)\/mode$/.exec(pathname);
   if (method === 'PATCH' && modeMatch) {
     const body = await readJson<{ mode: 'enabled' | 'match-only' | 'disabled' }>(req);

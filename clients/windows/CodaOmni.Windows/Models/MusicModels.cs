@@ -89,18 +89,9 @@ public sealed class SongItem : INotifyPropertyChanged
     public string DurationLabel => FormatHelpers.FormatDuration(DurationMs);
 
     [JsonIgnore]
-    public string PlatformTag => SourceId switch
-    {
-        "netease" => "网易云",
-        "qqmusic" => "QQ音乐",
-        "kugou" => "酷狗",
-        "kuwo" => "酷我",
-        "qishui" => "汽水",
-        "itunes" => "Apple",
-        "bilibili" => "B站",
-        "local" => "本地",
-        _ => string.IsNullOrWhiteSpace(SourceName) ? SourceId : SourceName
-    };
+    public string PlatformTag => string.Equals(SourceId, "local", StringComparison.OrdinalIgnoreCase)
+        ? "本地"
+        : (string.IsNullOrWhiteSpace(SourceName) ? SourceId : SourceName);
 
     [JsonIgnore]
     public string SubtitleLine => string.IsNullOrWhiteSpace(AlbumName)
@@ -120,7 +111,7 @@ public sealed class SongItem : INotifyPropertyChanged
 public sealed class ArtistItem
 {
     public string Id { get; set; } = string.Empty;
-    public string SourceId { get; set; } = "netease";
+    public string SourceId { get; set; } = string.Empty;
     public string SourceName { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public List<string> Aliases { get; set; } = new();
@@ -143,18 +134,9 @@ public sealed class ArtistItem
     }
 
     public string InitialGlyph => string.IsNullOrWhiteSpace(Name) ? "歌" : Name.Trim()[..1].ToUpperInvariant();
-    public string PlatformTag => SourceId switch
-    {
-        "netease" => "网易云",
-        "qqmusic" => "QQ音乐",
-        "kugou" => "酷狗",
-        "kuwo" => "酷我",
-        "qishui" => "汽水",
-        "itunes" => "Apple",
-        "bilibili" => "B站",
-        "local" => "本地",
-        _ => string.IsNullOrWhiteSpace(SourceName) ? SourceId : SourceName
-    };
+    public string PlatformTag => string.Equals(SourceId, "local", StringComparison.OrdinalIgnoreCase)
+        ? "本地"
+        : (string.IsNullOrWhiteSpace(SourceName) ? SourceId : SourceName);
     public System.Windows.Visibility AvatarVisibility =>
         string.IsNullOrWhiteSpace(AvatarUrl) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
     public System.Windows.Visibility FallbackVisibility =>
@@ -164,7 +146,7 @@ public sealed class ArtistItem
 public sealed class AlbumItem
 {
     public string Id { get; set; } = string.Empty;
-    public string SourceId { get; set; } = "netease";
+    public string SourceId { get; set; } = string.Empty;
     public string SourceName { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? ArtistId { get; set; }
@@ -248,8 +230,43 @@ public sealed class UserPlaylistItem : INotifyPropertyChanged
     [JsonPropertyName("isPersonalized")]
     public bool IsPersonalized { get; set; }
 
+    [JsonPropertyName("groupId")]
+    public string GroupId { get; set; } = string.Empty;
+
+    [JsonPropertyName("groupName")]
+    public string GroupName { get; set; } = string.Empty;
+
+    [JsonPropertyName("groupOrder")]
+    public int GroupOrder { get; set; } = 50;
+
+    [JsonPropertyName("isSubscribed")]
+    public bool IsSubscribed { get; set; }
+
+    [JsonPropertyName("creatorName")]
+    public string CreatorName { get; set; } = string.Empty;
+
     [JsonPropertyName("songs")]
     public List<SongItem> Songs { get; set; } = new();
+
+    [JsonIgnore]
+    public string ResolvedGroupId => !string.IsNullOrWhiteSpace(GroupId)
+        ? GroupId
+        : (IsCloud ? $"{SourceId}:{(IsSubscribed ? "subscribed" : "created")}" : "local:created");
+
+    [JsonIgnore]
+    public string ResolvedGroupName => !string.IsNullOrWhiteSpace(GroupName)
+        ? GroupName
+        : (IsCloud ? (IsSubscribed ? "收藏的歌单" : "创建的歌单") : "本地歌单");
+
+    [JsonIgnore]
+    public int ResolvedGroupOrder => GroupOrder > 0
+        ? GroupOrder
+        : (IsCloud ? (IsSubscribed ? 20 : 10) : 90);
+
+    [JsonIgnore]
+    public string PlatformShortName => string.Equals(SourceId, "local", StringComparison.OrdinalIgnoreCase)
+        ? "本地"
+        : (string.IsNullOrWhiteSpace(SourceName) ? SourceId : SourceName);
 
     [JsonIgnore]
     public string PlaylistKey => $"{SourceId}:{Id}";
@@ -265,7 +282,7 @@ public sealed class UserPlaylistItem : INotifyPropertyChanged
     {
         get
         {
-            if (IsPersonalized && Id == "netease-daily-recommend") return "每日专属";
+            if (IsPersonalized && Id.EndsWith("-daily-recommend", StringComparison.OrdinalIgnoreCase)) return "每日专属";
             if (PlayCount >= 100_000_000) return $"{PlayCount / 100_000_000.0:0.0}亿";
             if (PlayCount >= 10_000) return $"{PlayCount / 10_000.0:0.#}万";
             if (PlayCount >= 1_000) return $"{PlayCount / 1_000.0:0.#}K";
@@ -293,8 +310,10 @@ public sealed class UserPlaylistItem : INotifyPropertyChanged
     {
         get
         {
-            var tag = IsCloud ? (string.IsNullOrWhiteSpace(SourceName) ? "云端歌单" : SourceName) : "本地歌单";
-            return EffectiveCount > 0 ? $"{tag} · {EffectiveCount} 首" : tag;
+            var groupTag = IsCloud
+                ? $"{PlatformShortName} · {ResolvedGroupName}"
+                : "本地歌单";
+            return EffectiveCount > 0 ? $"{groupTag} · {EffectiveCount} 首" : groupTag;
         }
     }
 

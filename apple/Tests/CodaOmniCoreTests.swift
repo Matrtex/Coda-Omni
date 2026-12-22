@@ -152,6 +152,98 @@ final class CodaOmniCoreTests: XCTestCase {
         XCTAssertEqual(audio?["url"] as? String, "https://music.test/t1.lossless")
     }
 
+    func testPurePluginZeroBuiltinAndJscZipSandbox() async throws {
+        // 1. 零内置商业平台合规校验
+        let storage = MemoryPluginStorage()
+        let standalone = BridgeClient(baseUrl: "", storage: storage)
+        let healthy = await standalone.checkHealth()
+        XCTAssertFalse(healthy)
+        let initialPlatforms = await standalone.fetchAuthSummary()
+        XCTAssertEqual(initialPlatforms.count, 0)
+
+        XCTAssertGreaterThan(PluginZipInstaller.compareSemver("0.2.0", "0.1.1"), 0)
+        XCTAssertEqual(PluginZipInstaller.compareSemver("0.1.1", "0.1.1"), 0)
+        XCTAssertLessThan(PluginZipInstaller.compareSemver("0.1.0", "0.1.1"), 0)
+
+        let darkContrast = AdaptiveContrastPalette.resolve(luminance: 0.20)
+        let lightContrast = AdaptiveContrastPalette.resolve(luminance: 0.78)
+        XCTAssertFalse(darkContrast.isLightBackground)
+        XCTAssertTrue(lightContrast.isLightBackground)
+
+        // 2. 打包真实 .codaplugin ZIP 并验证 SHA-256、JavaScriptCore 沙盒密码学原语、业务能力与卸载全链路
+        let manifestJson = ##"{"id":"demo-hub","name":{"zh-Hans":"演示云音乐"},"shortName":"演示","version":"1.0.0","entry":"main.js","icon":"assets/icon.png","brandColor":"#FA2D48","glyph":"D","order":10,"sources":[{"id":"demo-hub","name":"演示云音乐","shortName":"演示"}]}"##
+        let mainJs = """
+        exports.activate = function (coda) {
+          var md5Val = coda.crypto.md5('hello', 'hex');
+          var enc = coda.crypto.aes.encrypt('test1234', '0123456789abcdef', { mode: 'ecb', output: 'hex' });
+          if (!enc || enc.length < 16) throw new Error('AES failed');
+          coda.sources.register({
+            id: 'demo-hub',
+            capabilities: {
+              'explore@1': {
+                getRecommend: async function () {
+                  return { tracks: [{ id: 't1', sourceId: 'demo-hub', title: 'JSC沙盒曲目', artists: ['测试歌手'], albumName: md5Val, durationMs: 210000 }], playlists: [], albums: [] };
+                },
+                getHotKeywords: async function () { return ['测试热词']; }
+              },
+              'search@1': {
+                search: async function (q) {
+                  return { items: [{ id: 's1', sourceId: 'demo-hub', title: '搜索:' + q.keyword, artists: ['测试歌手'], durationMs: 180000 }] };
+                }
+              },
+              'auth@1': {
+                webLoginUrl: 'https://example.invalid/login',
+                webLoginTitle: '官方网页登录',
+                createQr: async function () { return { key: 'demo-qr-key', url: 'https://example.invalid/qr/1', prompt: '请扫码' }; },
+                checkLogin: async function () { return { status: 'waiting' }; },
+                credentialLogin: async function (p) { return { credential: p.cookie, profile: { nickname: '沙盒听友' } }; },
+                getProfile: async function () { return { nickname: '沙盒听友' }; }
+              },
+              'library@1': {
+                getUserLibrary: async function () {
+                  return { playlists: [{ id: 'p1', name: '我的沙盒歌单', groupName: '创建的歌单', isSubscribed: false, trackCount: 5 }], likedSongs: [] };
+                }
+              }
+            }
+          });
+        };
+        """
+        let zipData = PluginZipInstaller.createStoredZip(entries: [
+            "plugin.json": Data(manifestJson.utf8),
+            "main.js": Data(mainJs.utf8),
+            "assets/icon.png": Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
+        ])
+        let expectedSha = DirectHttp.sha256Hex(zipData)
+        _ = try await standalone.pluginEngine.installPluginZipData(zipData, sha256: expectedSha)
+
+        let platforms = await standalone.fetchAuthSummary()
+        XCTAssertEqual(platforms.count, 1)
+        XCTAssertEqual(platforms[0].sourceId, "demo-hub")
+        XCTAssertTrue(platforms[0].supportsQr && platforms[0].supportsWebLogin && platforms[0].hasLibrary)
+        XCTAssertNotNil(platforms[0].iconUrl)
+
+        let rec = await standalone.fetchRecommendBundle()
+        XCTAssertEqual(rec.tracks.first?.title, "JSC沙盒曲目")
+        XCTAssertEqual(rec.tracks.first?.albumName, "5d41402abc4b2a76b9719d911017c592")
+
+        let search = await standalone.aggregateSearchSongs(keyword: "测试")
+        XCTAssertEqual(search.count, 1)
+
+        let qr = await standalone.createQrLogin(sourceId: "demo-hub")
+        XCTAssertEqual(qr?.key, "demo-qr-key")
+
+        let nick = await standalone.cookieLogin(sourceId: "demo-hub", cookie: "demo_token=ok")
+        XCTAssertEqual(nick, "沙盒听友")
+
+        let userPls = await standalone.fetchSourcePlaylists(sourceId: "demo-hub")
+        XCTAssertEqual(userPls.count, 1)
+
+        let uninstalled = await standalone.uninstallPlugin("demo-hub")
+        XCTAssertTrue(uninstalled)
+        let afterPlatforms = await standalone.fetchAuthSummary()
+        XCTAssertEqual(afterPlatforms.count, 0)
+    }
+
     func testBridgeClientProtocolDecoding() async {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.protocolClasses = [MockBridgeProtocol.self]
@@ -169,8 +261,8 @@ final class CodaOmniCoreTests: XCTestCase {
                     "tracks": [["id": "rec-1", "sourceId": "m", "title": "推荐歌", "artists": [["name": "歌手"]]]],
                     "playlists": [[
                         "id": "pl-1",
-                        "sourceId": "netease",
-                        "sourceName": "网易云音乐",
+                        "sourceId": "demo-a",
+                        "sourceName": "演示平台",
                         "name": "每日歌曲推荐",
                         "coverUrl": "http://img.example.com/pl.jpg",
                         "copywriter": "每日专属",
@@ -179,7 +271,7 @@ final class CodaOmniCoreTests: XCTestCase {
                     ]],
                     "albums": [[
                         "id": "alb-1",
-                        "sourceId": "netease",
+                        "sourceId": "demo-a",
                         "name": "新碟测试",
                         "artistName": "歌手甲",
                         "coverUrl": "http://img.example.com/alb.jpg",
@@ -187,12 +279,12 @@ final class CodaOmniCoreTests: XCTestCase {
                         "trackCount": 10,
                     ]],
                 ]
-            case "/api/sources/netease/library":
+            case "/api/sources/demo-a/library":
                 jsonObj = [
                     "playlists": [[
                         "id": "upl-1",
-                        "sourceId": "netease",
-                        "sourceName": "网易云音乐",
+                        "sourceId": "demo-a",
+                        "sourceName": "演示平台",
                         "name": "我的歌单",
                         "trackCount": 18,
                     ]],
@@ -200,7 +292,7 @@ final class CodaOmniCoreTests: XCTestCase {
             case "/api/detail":
                 jsonObj = [
                     "detail": [
-                        "tracks": [["id": "d-1", "sourceId": "netease", "title": "歌单曲目一", "artists": "歌手丙"]],
+                        "tracks": [["id": "d-1", "sourceId": "demo-a", "title": "歌单曲目一", "artists": "歌手丙"]],
                     ],
                 ]
             case "/api/comments":
@@ -232,11 +324,11 @@ final class CodaOmniCoreTests: XCTestCase {
         XCTAssertEqual(bundle.albums.first?.name, "新碟测试")
         XCTAssertEqual(bundle.albums.first?.artistName, "歌手甲")
 
-        let userPls = await client.fetchSourcePlaylists(sourceId: "netease")
+        let userPls = await client.fetchSourcePlaylists(sourceId: "demo-a")
         XCTAssertEqual(userPls.first?.name, "我的歌单")
         XCTAssertEqual(userPls.first?.trackCount, 18)
 
-        let detailTracks = await client.fetchPlaylistDetail(sourceId: "netease", playlistId: "pl-1", name: "每日歌曲推荐")
+        let detailTracks = await client.fetchPlaylistDetail(sourceId: "demo-a", playlistId: "pl-1", name: "每日歌曲推荐")
         XCTAssertEqual(detailTracks.first?.title, "歌单曲目一")
 
         let (comments, total) = await client.fetchCommentsWithTotal(song: bundle.tracks[0], sort: "hot")
@@ -245,5 +337,100 @@ final class CodaOmniCoreTests: XCTestCase {
         XCTAssertEqual(comments.first?.likedCount, 9)
         XCTAssertEqual(comments.first?.avatarUrl, "https://img.example.com/av.jpg")
         XCTAssertEqual(comments.first?.timeLabel, "2026年12月18日")
+    }
+
+    func testCommunityDiscoveryAndRealPluginContract() async throws {
+        let jsd = "https://cdn.jsdelivr.net/gh/demo-org/demo-pack@main/dist/packages/sample.codaplugin"
+        let raw = "https://raw.githubusercontent.com/demo-org/demo-pack/main/dist/packages/sample.codaplugin"
+        XCTAssertEqual(CommunityPluginDiscovery.deriveFallbackDownloadUrl(jsd), raw)
+        XCTAssertEqual(CommunityPluginDiscovery.deriveFallbackDownloadUrl(raw), jsd)
+        XCTAssertEqual(
+            CommunityPluginDiscovery.normalizeHubOrDeepLink("codaomni://hub?url=https%3A%2F%2Fexample.invalid%2F"),
+            "https://example.invalid/catalog.json"
+        )
+
+        let storage = MemoryPluginStorage()
+        XCTAssertFalse(CommunityPluginDiscovery.isDisclaimerAccepted(storage))
+        CommunityPluginDiscovery.setDisclaimerAccepted(storage, accepted: true)
+        XCTAssertTrue(CommunityPluginDiscovery.isDisclaimerAccepted(storage))
+
+        let manifestJson = ##"{"coda":1,"id":"real-contract","name":{"zh-Hans":"标准契约平台"},"version":"1.2.0","main":"main.js","brandColor":"#E60026","order":10,"sources":[{"id":"real-contract","shortName":{"zh-Hans":"契约"},"mark":{"glyph":"R","image":"assets/icon.png","palette":["#E60026"]}}]}"##
+        let mainJs = """
+        module.exports = {
+          activate: function (coda) {
+            var savedCookie = '';
+            coda.sources.register({
+              id: 'real-contract',
+              capabilities: {
+                'recommendations@1': {
+                  getRecommendations: async function () {
+                    return { songs: [{ id: 's100', title: '契约推荐曲', artists: ['歌手甲'], durationMs: 210000 }], playlists: [], albums: [] };
+                  }
+                },
+                'search@1': {
+                  searchSongs: async function (kw, lim, off) {
+                    return { items: [{ id: 's200', title: kw + '#' + lim + ':' + off, artists: ['歌手乙'], durationMs: 200000 }] };
+                  }
+                },
+                'playback.audio@1': {
+                  getAudioSource: async function (song, q) {
+                    return { url: 'https://cdn.example.invalid/' + song.id + '.' + q + '.flac', quality: q, bitrate: 999000, isTrial: false };
+                  }
+                },
+                'coda.comments@1': {
+                  getComments: async function (song, sort, off, lim) {
+                    return { total: 12800, items: [{ id: 'c1', content: sort + ':' + song.id + ':' + lim, likedCount: 88, user: { nickname: '听友丙' } }] };
+                  }
+                },
+                'catalog@1': {
+                  getPlaylistDetail: async function (entity) {
+                    return { tracks: [{ id: 'p1', title: '歌单曲:' + entity.id, artists: ['歌手丁'], durationMs: 180000 }] };
+                  }
+                },
+                'auth@1': {
+                  createQr: async function (ch) { return { key: 'qr-' + (ch || 'default'), url: 'https://example.invalid/qr' }; },
+                  checkLogin: async function (key) { return { status: 'confirmed', nickname: '扫码听友', credentials: { cookie: 'SID=' + key } }; },
+                  restoreSession: function (creds) { savedCookie = (creds && creds.cookie) || ''; },
+                  getProfile: async function (creds) {
+                    var ck = (creds && creds.cookie) || savedCookie;
+                    return ck ? { id: 'u9', nickname: '用户:' + ck } : null;
+                  }
+                }
+              }
+            });
+          }
+        };
+        """
+        let zipData = PluginZipInstaller.createStoredZip(entries: [
+            "plugin.json": Data(manifestJson.utf8),
+            "main.js": Data(mainJs.utf8),
+            "assets/icon.png": Data([0x89, 0x50, 0x4E, 0x47]),
+        ])
+        let engine = LocalPluginEngine(storage: storage)
+        let rec = try await engine.installPluginZipData(zipData)
+        XCTAssertEqual(rec.shortName, "契约")
+        XCTAssertEqual(rec.glyph, "R")
+
+        let bundle = await engine.fetchRecommendBundle()
+        XCTAssertEqual(bundle.tracks.first?.title, "契约推荐曲")
+
+        let found = await engine.searchSongs(keyword: "青花瓷", sourceId: "real-contract", limit: 20)
+        XCTAssertEqual(found.first?.title, "青花瓷#20:0")
+
+        let audio = await engine.resolveAudio(song: found[0], quality: "lossless")
+        XCTAssertEqual(audio?.url, "https://cdn.example.invalid/s200.lossless.flac")
+
+        let (cmts, total) = await engine.fetchCommentsWithTotal(song: found[0], sort: "latest")
+        XCTAssertEqual(total, 12800)
+        XCTAssertTrue(cmts.first?.content.hasPrefix("latest:s200:") == true)
+
+        let plSongs = await engine.fetchPlaylistDetail(sourceId: "real-contract", playlistId: "pl-99")
+        XCTAssertEqual(plSongs.first?.title, "歌单曲:pl-99")
+
+        let qr = await engine.createQrLogin(sourceId: "real-contract", channel: "wx")
+        XCTAssertEqual(qr?.key, "qr-wx")
+        let poll = await engine.pollQrLogin(sourceId: "real-contract", key: "qr-wx")
+        XCTAssertEqual(poll?.status, "confirmed")
+        XCTAssertEqual(poll?.nickname, "用户:SID=qr-wx")
     }
 }

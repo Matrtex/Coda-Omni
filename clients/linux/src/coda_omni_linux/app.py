@@ -36,7 +36,13 @@ from .ui.pages.platforms_page import (
 from .ui.pages.report_page import build_report_page
 from .ui.pages.search_page import build_search_page
 from .ui.pages.settings_page import build_settings_page
-from .ui.player_helpers import ToastBannerController, build_player_bar, build_sidebar, refresh_queue_popover
+from .ui.player_helpers import (
+    ToastBannerController,
+    build_player_bar,
+    build_sidebar,
+    refresh_queue_popover,
+    refresh_sidebar_rail,
+)
 from .ui.theme import apply_coda_css
 
 EMPTY_TRACK_TOAST = '当前暂无正在播放的音乐，请先在主页或搜索中选择歌曲'
@@ -68,6 +74,7 @@ def main() -> int:
             self.preferred_quality = 'lossless'
             self.comment_sort = 'hot'
             self.comment_total = 0
+            self.disclaimer_accepted = False
             self.history: list[ListeningRecord] = []
             self._session_started_ms = 0
             self._active_lists: dict[str, list[Song]] = {}
@@ -210,19 +217,39 @@ def main() -> int:
             self.root_stack.set_visible_child_name('browse')
             self.stack.set_visible_child_name('home')
 
-        def on_install_repo_platforms(self, _btn: object) -> None:
-            url = self.repo_entry.get_text().strip()
-            if not url:
-                return
+        def on_refresh_catalog(self, _btn: object) -> None:
+            boot = self.bridge.get_bootstrap(refresh=True)
+            self.disclaimer_accepted = bool(boot.get('disclaimerAccepted'))
+            items = list(boot.get('availablePlatforms', []))
+            render_catalog_list(Gtk, self, items)
+            self.plugin_status_label.set_text(
+                f'已刷新「{boot.get("catalogName", "社区扩展目录")}」，发现 {len(items)} 个扩展'
+            )
+
+        def on_reset_discovery(self, _btn: object) -> None:
             try:
-                boot = self.bridge.set_bootstrap_config(url)
+                boot = self.bridge.set_bootstrap_config('', reset=True)
                 self.repo_entry.set_text('')
                 self.plugin_status_label.set_text(
-                    f'已同步「{boot.get("catalogName", "云端平台目录")}」共 {len(boot.get("availablePlatforms", []))} 个平台'
+                    f'已恢复社区自动发现，找到 {len(boot.get("availablePlatforms", []))} 个扩展'
                 )
                 self.refresh_bridge()
             except Exception as exc:
-                self.plugin_status_label.set_text(f'同步目录失败：{exc}')
+                self.plugin_status_label.set_text(f'恢复自动发现失败：{exc}')
+
+        def on_install_repo_platforms(self, _btn: object) -> None:
+            url = self.repo_entry.get_text().strip()
+            if not url:
+                self.on_reset_discovery(_btn)
+                return
+            try:
+                boot = self.bridge.set_bootstrap_config(url)
+                self.plugin_status_label.set_text(
+                    f'已切换「{boot.get("catalogName", "自定义扩展目录")}」共 {len(boot.get("availablePlatforms", []))} 个扩展'
+                )
+                self.refresh_bridge()
+            except Exception as exc:
+                self.plugin_status_label.set_text(f'连接自定义源失败：{exc}')
 
         def on_pull_sync(self, _btn: object) -> None:
             pulled = self.bridge.pull_sync_liked_songs()
@@ -242,14 +269,21 @@ def main() -> int:
                 plugins = self.bridge.list_plugins()
                 platforms = self.bridge.get_auth_summary()
                 boot = self.bridge.get_bootstrap()
+                self.disclaimer_accepted = bool(boot.get('disclaimerAccepted'))
                 self.recommend_tracks = self.bridge.fetch_recommend()
-                self.plugin_status_label.set_text(f'音乐引擎在线 · 已接入 {len(platforms)} 个平台')
+                self.plugin_status_label.set_text(
+                    f'音乐引擎在线 · 已下载 {len(platforms)} 个平台插件'
+                    if platforms
+                    else '音乐引擎在线 · 尚未下载音乐平台插件（请在下方点击下载）'
+                )
+                refresh_sidebar_rail(Gtk, self, platforms)
                 render_platforms_list(Gtk, self, platforms)
                 render_catalog_list(Gtk, self, list(boot.get('availablePlatforms', [])))
                 render_plugins_list(Gtk, self, plugins)
             else:
                 self.recommend_tracks = []
                 self.plugin_status_label.set_text('当前处于本地离线播放模式')
+                refresh_sidebar_rail(Gtk, self, [])
                 render_platforms_list(Gtk, self, [])
                 render_catalog_list(Gtk, self, [])
                 render_plugins_list(Gtk, self, [])

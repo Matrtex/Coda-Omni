@@ -8,6 +8,19 @@ on:
   workflow_dispatch:
 
 jobs:
+  rust-bridge:
+    name: Rust Bridge 纯插件沙盒引擎 (cargo test)
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v5
+
+      - name: 配置 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 运行 Rust Bridge 全量集成与纯插件门禁测试
+        run: cargo test --manifest-path server/bridge-rs/Cargo.toml
+
   windows-native:
     name: Windows 原生端 (.NET 10 WPF)
     runs-on: windows-latest

@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
 using CodaOmni.Windows.Models;
+using CodaOmni.Windows.Services;
 
 namespace CodaOmni.Windows.ViewModels;
 
@@ -13,6 +14,9 @@ public sealed partial class MainViewModel
     private string _selectedPlatformId = "aggregate";
     private string _catalogName = string.Empty;
     private string _catalogFeedback = string.Empty;
+    private string _discoveryMode = "community";
+    private bool _catalogConfigured;
+    private bool _disclaimerAccepted;
     private bool _isLightTheme;
     private bool _showAdvancedExtensions;
 
@@ -116,6 +120,46 @@ public sealed partial class MainViewModel
         set => SetField(ref _catalogName, value);
     }
 
+    public bool CatalogConfigured
+    {
+        get => _catalogConfigured;
+        private set
+        {
+            if (SetField(ref _catalogConfigured, value))
+            {
+                OnPropertyChanged(nameof(NoRepoFeedVisibility));
+            }
+        }
+    }
+
+    public bool DisclaimerAccepted
+    {
+        get => _disclaimerAccepted;
+        set => SetField(ref _disclaimerAccepted, value);
+    }
+
+    public string DiscoveryMode
+    {
+        get => _discoveryMode;
+        private set
+        {
+            if (SetField(ref _discoveryMode, value))
+            {
+                OnPropertyChanged(nameof(CatalogSubtitleText));
+                OnPropertyChanged(nameof(IsCustomDiscoveryVisibility));
+            }
+        }
+    }
+
+    public string CatalogSubtitleText => string.Equals(DiscoveryMode, "custom", StringComparison.OrdinalIgnoreCase)
+        ? "当前使用自定义扩展源；点击下方「点击下载」即可将对应平台扩展装入本机沙盒运行。"
+        : "已通过开放社区协议自动发现第三方扩展，按需点击下载到本机沙盒运行，零配置即装即用。";
+
+    public Visibility IsCustomDiscoveryVisibility =>
+        string.Equals(DiscoveryMode, "custom", StringComparison.OrdinalIgnoreCase)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
     public string CatalogFeedback
     {
         get => _catalogFeedback;
@@ -150,9 +194,22 @@ public sealed partial class MainViewModel
         (RecommendTracks.Count > 0 || LocalTracks.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility EmptyHomeVisibility =>
         (!IsLoadingHome && RecommendTracks.Count == 0 && LocalTracks.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility EmptyHomeNeedPluginsVisibility =>
+        (!IsLoadingHome && RecommendTracks.Count == 0 && LocalTracks.Count == 0 && PlatformAccounts.Count == 0)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    public Visibility EmptyHomeOfflineVisibility =>
+        (!IsLoadingHome && RecommendTracks.Count == 0 && LocalTracks.Count == 0 && PlatformAccounts.Count > 0)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     public Visibility HasPlatformsVisibility => PlatformAccounts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility NoPlatformsVisibility => PlatformAccounts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasRepoFeedVisibility => RepoFeedItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility NoRepoFeedVisibility => RepoFeedItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility HasDownloadableRepoItemsVisibility =>
+        RepoFeedItems.Any(x => !x.Installed || x.UpdateAvailable) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ShowDesktopClientBannerVisibility =>
+        PlatformAccounts.Any(p => p.SupportsLocalQuick) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasCatalogFeedbackVisibility =>
         string.IsNullOrWhiteSpace(CatalogFeedback) ? Visibility.Collapsed : Visibility.Visible;
 
@@ -169,6 +226,8 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(ShowFallbackRecentTracksVisibility));
         OnPropertyChanged(nameof(HasHomeContentVisibility));
         OnPropertyChanged(nameof(EmptyHomeVisibility));
+        OnPropertyChanged(nameof(EmptyHomeNeedPluginsVisibility));
+        OnPropertyChanged(nameof(EmptyHomeOfflineVisibility));
         OnPropertyChanged(nameof(LoadingHomeVisibility));
     }
 
@@ -178,6 +237,11 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasPlatformsVisibility));
         OnPropertyChanged(nameof(NoPlatformsVisibility));
         OnPropertyChanged(nameof(HasRepoFeedVisibility));
+        OnPropertyChanged(nameof(NoRepoFeedVisibility));
+        OnPropertyChanged(nameof(HasDownloadableRepoItemsVisibility));
+        OnPropertyChanged(nameof(ShowDesktopClientBannerVisibility));
+        OnPropertyChanged(nameof(EmptyHomeNeedPluginsVisibility));
+        OnPropertyChanged(nameof(EmptyHomeOfflineVisibility));
         OnPropertyChanged(nameof(AccountPillLabel));
         OnPropertyChanged(nameof(ActiveAccountAvatarUrl));
         OnPropertyChanged(nameof(HasActiveAccountAvatarVisibility));
@@ -285,6 +349,35 @@ public sealed partial class MainViewModel
         }
     }
 
+    public string DesktopClientStatusText => DesktopAuthDetector.DetectRunningApps().SummaryText;
+
+    public System.Windows.Media.Brush DesktopClientStatusDotBrush
+    {
+        get
+        {
+            var st = DesktopAuthDetector.DetectRunningApps();
+            var c = (st.QqRunning || st.WeChatRunning)
+                ? System.Windows.Media.Color.FromRgb(0x22, 0xC5, 0x5E)
+                : System.Windows.Media.Color.FromRgb(0x94, 0xA3, 0xB8);
+            var b = new System.Windows.Media.SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+    }
+
+    public string LoggedInSummaryBadge
+    {
+        get
+        {
+            if (PlatformAccounts.Count == 0) return "尚未下载音乐平台插件";
+            var logged = PlatformAccounts.Count(p => p.LoggedIn);
+            var enabled = PlatformAccounts.Count(p => p.Enabled);
+            return logged > 0
+                ? $"已登录 {logged} / {enabled} 个音乐平台"
+                : $"已安装 {enabled} 个平台插件 · 访客免登畅听";
+        }
+    }
+
     public async Task RefreshPlatformAccountsAsync()
     {
         PlatformAccounts.Clear();
@@ -293,64 +386,82 @@ public sealed partial class MainViewModel
             PlatformAccounts.Add(item);
         }
 
-        var (_, name, catalogItems) = await _bridge.Plugins.GetBootstrapAsync();
-        CatalogName = string.IsNullOrWhiteSpace(name) ? "扩展目录" : name;
-        RepoFeedItems.Clear();
-        foreach (var item in catalogItems) RepoFeedItems.Add(item);
+        var snap = await _bridge.Plugins.GetBootstrapAsync();
+        ApplyBootstrapSnapshot(snap);
         await RefreshCloudPlaylistsAsync();
+        OnPropertyChanged(nameof(LoggedInSummaryBadge));
+        OnPropertyChanged(nameof(DesktopClientStatusText));
         NotifyCatalogStateChanged();
+    }
+
+    private void ApplyBootstrapSnapshot(BridgePluginClient.BootstrapSnapshot snap)
+    {
+        CatalogConfigured = snap.Configured;
+        DiscoveryMode = snap.DiscoveryMode;
+        DisclaimerAccepted = snap.DisclaimerAccepted;
+        if (!string.IsNullOrWhiteSpace(snap.RepoUrl))
+        {
+            RepoUrlInput = snap.RepoUrl;
+        }
+        else if (string.Equals(snap.DiscoveryMode, "community", StringComparison.OrdinalIgnoreCase))
+        {
+            RepoUrlInput = string.Empty;
+        }
+        CatalogName = string.IsNullOrWhiteSpace(snap.CatalogName) ? "社区扩展目录" : snap.CatalogName;
+        RepoFeedItems.Clear();
+        foreach (var item in snap.Platforms) RepoFeedItems.Add(item);
+    }
+
+    public async Task RefreshCatalogDiscoveryAsync()
+    {
+        try
+        {
+            var snap = await _bridge.Plugins.GetBootstrapAsync(refresh: true);
+            ApplyBootstrapSnapshot(snap);
+            NotifyCatalogStateChanged();
+            CatalogFeedback = snap.Platforms.Count > 0
+                ? $"已刷新「{CatalogName}」，发现 {snap.Platforms.Count} 个可下载扩展"
+                : "暂未发现可用扩展，请检查网络或代理设置后重试";
+        }
+        catch (Exception ex)
+        {
+            CatalogFeedback = $"刷新目录失败：{ex.Message}";
+        }
+    }
+
+    public async Task ResetToCommunityDiscoveryAsync()
+    {
+        try
+        {
+            var snap = await _bridge.Plugins.SetBootstrapConfigAsync(string.Empty, reset: true);
+            ApplyBootstrapSnapshot(snap);
+            NotifyCatalogStateChanged();
+            CatalogFeedback = $"已恢复社区开放标签自动发现，共找到 {snap.Platforms.Count} 个扩展";
+        }
+        catch (Exception ex)
+        {
+            CatalogFeedback = $"恢复社区发现失败：{ex.Message}";
+        }
     }
 
     public async Task FetchPluginRepoAsync()
     {
         var url = RepoUrlInput.Trim();
-        if (string.IsNullOrWhiteSpace(url)) return;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            await ResetToCommunityDiscoveryAsync();
+            return;
+        }
         try
         {
-            var (_, name, items) = await _bridge.Plugins.SetBootstrapConfigAsync(url);
-            CatalogName = string.IsNullOrWhiteSpace(name) ? "扩展目录" : name;
-            RepoFeedItems.Clear();
-            foreach (var item in items) RepoFeedItems.Add(item);
-            RepoUrlInput = string.Empty;
+            var snap = await _bridge.Plugins.SetBootstrapConfigAsync(url);
+            ApplyBootstrapSnapshot(snap);
             NotifyCatalogStateChanged();
-            CatalogFeedback = $"已同步「{CatalogName}」共 {items.Count} 项";
+            CatalogFeedback = $"已切换自定义扩展源「{CatalogName}」，发现 {snap.Platforms.Count} 个扩展";
         }
         catch (Exception ex)
         {
-            CatalogFeedback = $"拉取目录失败：{ex.Message}";
-        }
-    }
-
-    public async Task InstallSelectedRepoPluginsAsync()
-    {
-        var picked = RepoFeedItems.Where(x => x.Selected).Select(x => x.Id).ToList();
-        if (picked.Count == 0) return;
-        try
-        {
-            var count = await _bridge.Plugins.ConnectBootstrapPlatformsAsync(picked);
-            await RefreshPluginsAsync();
-            await RefreshPlatformAccountsAsync();
-            await RefreshRecommendAsync();
-            CatalogFeedback = $"已加载 {count} 项扩展";
-        }
-        catch (Exception ex)
-        {
-            CatalogFeedback = $"加载扩展失败：{ex.Message}";
-        }
-    }
-
-    public async Task ConnectSingleCatalogPlatformAsync(PluginRepoPluginItem item)
-    {
-        try
-        {
-            await _bridge.Plugins.ConnectBootstrapPlatformsAsync(new[] { item.Id });
-            await RefreshPluginsAsync();
-            await RefreshPlatformAccountsAsync();
-            await RefreshRecommendAsync();
-        }
-        catch (Exception ex)
-        {
-            CatalogFeedback = $"接入失败：{ex.Message}";
+            CatalogFeedback = $"连接自定义源失败：{ex.Message}";
         }
     }
 
@@ -404,85 +515,5 @@ public sealed partial class MainViewModel
             IsLoadingHome = false;
             NotifyHomeContentChanged();
         }
-    }
-
-    /// 公开文档截图前仅对当前登录用户的个人身份信息（昵称、真实头像、含昵称歌单前缀）脱敏，保留 100% 真实曲目与封面。
-    public void AnonymizeUserIdentityForScreenshot()
-    {
-        var realNicks = PlatformAccounts
-            .Where(p => p.LoggedIn && !string.IsNullOrWhiteSpace(p.Nickname))
-            .Select(p => p.Nickname.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(n => n.Length)
-            .ToList();
-
-        for (var i = 0; i < PlatformAccounts.Count; i++)
-        {
-            var p = PlatformAccounts[i];
-            if (!p.LoggedIn) continue;
-            PlatformAccounts[i] = new PlatformAccountItem
-            {
-                SourceId = p.SourceId,
-                Name = p.Name,
-                ShortName = p.ShortName,
-                Description = p.Description,
-                BrandColor = p.BrandColor,
-                Glyph = p.Glyph,
-                BuiltIn = p.BuiltIn,
-                Enabled = p.Enabled,
-                Supported = p.Supported,
-                LoggedIn = true,
-                SupportsQr = p.SupportsQr,
-                SupportsSms = p.SupportsSms,
-                SupportsCookie = p.SupportsCookie,
-                HasLibrary = p.HasLibrary,
-                Nickname = "Coda 听友",
-                AvatarUrl = null,
-                MembershipLabel = p.MembershipLabel,
-                QrChannels = p.QrChannels,
-            };
-        }
-
-        void ScrubPlaylists(IEnumerable<UserPlaylistItem> list)
-        {
-            foreach (var pl in list)
-            {
-                var name = pl.Name ?? string.Empty;
-                foreach (var nick in realNicks)
-                {
-                    name = name.Replace($"@{nick}的", string.Empty, StringComparison.OrdinalIgnoreCase);
-                    name = name.Replace($"{nick}的", string.Empty, StringComparison.OrdinalIgnoreCase);
-                    name = name.Replace($"@{nick}", string.Empty, StringComparison.OrdinalIgnoreCase);
-                    name = name.Replace(nick, string.Empty, StringComparison.OrdinalIgnoreCase);
-                }
-                name = name.Trim();
-                if (name.StartsWith("喜欢的音乐", StringComparison.Ordinal))
-                {
-                    name = "我" + name;
-                }
-                else if (name.StartsWith("的", StringComparison.Ordinal) && name.Length > 1)
-                {
-                    name = name[1..].Trim();
-                }
-                pl.Name = string.IsNullOrWhiteSpace(name) ? "精选私藏歌单" : name;
-
-                if (!string.IsNullOrWhiteSpace(pl.Copywriter))
-                {
-                    var cw = pl.Copywriter;
-                    foreach (var nick in realNicks)
-                    {
-                        cw = cw.Replace(nick, "Coda 听友", StringComparison.OrdinalIgnoreCase);
-                    }
-                    pl.Copywriter = cw;
-                }
-            }
-        }
-
-        ScrubPlaylists(_cloudPlaylists);
-        ScrubPlaylists(_localPlaylists);
-        ScrubPlaylists(RecommendPlaylists);
-        RebuildUserPlaylists();
-        NotifyCatalogStateChanged();
-        NotifyHomeContentChanged();
     }
 }

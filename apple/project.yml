@@ -25,9 +25,24 @@ targets:
       path: Config/Info-iOS.plist
       properties:
         CFBundleDisplayName: Coda-Omni
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.codaomni.deeplink
+            CFBundleURLSchemes:
+              - codaomni
         UILaunchScreen: {}
         UIBackgroundModes:
           - audio
+        NSSupportsLiveActivities: true
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Audio File
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.audio
+              - public.mp3
+              - org.xiph.flac
+              - public.mpeg-4-audio
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
     settings:
@@ -49,6 +64,10 @@ targets:
       path: Config/Info-macOS.plist
       properties:
         CFBundleDisplayName: Coda-Omni
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.codaomni.deeplink
+            CFBundleURLSchemes:
+              - codaomni
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
     settings:

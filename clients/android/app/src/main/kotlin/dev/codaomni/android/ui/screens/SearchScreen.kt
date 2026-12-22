@@ -1,4 +1,4 @@
-// Android 聚合搜索页视图：按平台实时随机热搜词横向渐隐滑动条 + 本地与多平台联合搜索（全面适配深浅液态玻璃规范）。
+// Android 聚合搜索页视图：按平台端上直连随机热搜词横滑带 + 分平台/全平台联合搜歌 + 直接点击播放与换一批随机探索。
 
 package dev.codaomni.android.ui.screens
 
@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -54,60 +55,51 @@ import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlatformLogoIcon
 import dev.codaomni.android.ui.components.TrackLazyList
+import dev.codaomni.android.ui.components.rememberPageTopInset
 import dev.codaomni.shared.BridgeApiClient
+import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.SongModel
-
-private val SEARCH_PLATFORMS = listOf(
-    "aggregate" to "综合",
-    "netease" to "网易云",
-    "qqmusic" to "QQ音乐",
-    "kugou" to "酷狗",
-    "kuwo" to "酷我",
-    "qishui" to "汽水",
-    "itunes" to "Apple",
-    "bilibili" to "B站音乐",
-)
 
 @Composable
 fun SearchScreen(
     bridge: BridgeApiClient,
-    bridgeOnline: Boolean,
+    authPlatforms: List<PlatformAccountModel> = emptyList(),
     keyword: String,
     onKeywordChange: (String) -> Unit,
+    selectedSourceId: String,
+    onSelectSourceId: (String) -> Unit,
     results: List<SongModel>,
+    searching: Boolean,
     activeSongKey: String?,
     isPlaying: Boolean,
     isLight: Boolean,
-    onSearch: () -> Unit,
-    onPlayIndex: (Int) -> Unit,
+    onSearch: (String) -> Unit,
+    onPlayList: (List<SongModel>, Int) -> Unit,
     onEnqueueNext: (SongModel) -> Unit,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val inputShape = IosSquircleShape(16.dp)
-    var selectedSourceId by remember { mutableStateOf("aggregate") }
     var hotKeywords by remember { mutableStateOf<List<String>>(emptyList()) }
     var discoveryTopic by remember { mutableStateOf("") }
     var discoverySongs by remember { mutableStateOf<List<SongModel>>(emptyList()) }
     var discoveryNonce by remember { mutableIntStateOf(0) }
+    var loadingDiscovery by remember { mutableStateOf(false) }
 
-    LaunchedEffect(selectedSourceId, bridgeOnline, discoveryNonce) {
-        if (!bridgeOnline) {
-            hotKeywords = emptyList()
-            discoverySongs = emptyList()
-            discoveryTopic = ""
-            return@LaunchedEffect
-        }
+    LaunchedEffect(selectedSourceId, discoveryNonce) {
+        loadingDiscovery = true
         val fetched = bridge.fetchHotSearchKeywords(selectedSourceId)
         hotKeywords = fetched
         if (keyword.isBlank() && fetched.isNotEmpty()) {
             val pool = fetched.filter { it != discoveryTopic }.ifEmpty { fetched }
             val picked = pool.random()
             discoveryTopic = picked
-            discoverySongs = bridge.aggregateSearchSongs(picked).shuffled()
+            discoverySongs = bridge.aggregateSearchSongs(picked, selectedSourceId).shuffled()
         }
+        loadingDiscovery = false
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    val topInset = rememberPageTopInset()
+    Column(modifier = Modifier.fillMaxSize().padding(top = topInset)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -119,9 +111,7 @@ fun SearchScreen(
                     .height(46.dp)
                     .clip(inputShape)
                     .background(spec.inputBg)
-                    .then(
-                        if (!spec.isLight) Modifier.border(0.75.dp, spec.inputBorder, inputShape) else Modifier,
-                    )
+                    .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.inputBorder, inputShape) else Modifier)
                     .padding(start = 14.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -129,11 +119,7 @@ fun SearchScreen(
                 CodaIcon(kind = CodaIconKind.Search, tint = spec.mutedInk, size = 18.dp)
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (keyword.isEmpty()) {
-                        Text(
-                            text = "搜索歌曲、歌手或专辑…",
-                            color = spec.mutedInk,
-                            fontSize = 14.sp,
-                        )
+                        Text(text = "搜索歌曲、歌手或专辑…", color = spec.mutedInk, fontSize = 14.sp)
                     }
                     BasicTextField(
                         value = keyword,
@@ -142,7 +128,7 @@ fun SearchScreen(
                         textStyle = TextStyle(color = spec.foregroundInk, fontSize = 14.sp),
                         cursorBrush = SolidColor(spec.foregroundInk),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                        keyboardActions = KeyboardActions(onSearch = { onSearch(selectedSourceId) }),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -163,21 +149,16 @@ fun SearchScreen(
                     .height(46.dp)
                     .clip(IosSquircleShape(16.dp))
                     .background(spec.primaryCtaBg)
-                    .clickable(onClick = onSearch)
+                    .clickable { onSearch(selectedSourceId) }
                     .padding(horizontal = 18.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "搜索",
-                    color = spec.primaryCtaFg,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Text(text = "搜索", color = spec.primaryCtaFg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
-        // 按平台实时随机热门搜索词横向渐隐滑动条（绝不写死固定词条）
-        if (hotKeywords.isNotEmpty()) {
+        // 未输入关键词时展示按平台实时随机热门搜索词横向渐隐滑动条
+        if (keyword.isBlank() && hotKeywords.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -204,16 +185,11 @@ fun SearchScreen(
                             .background(spec.secondaryCtaBg)
                             .clickable {
                                 onKeywordChange(kw)
-                                onSearch()
+                                onSearch(selectedSourceId)
                             }
                             .padding(horizontal = 13.dp, vertical = 7.dp),
                     ) {
-                        Text(
-                            text = kw,
-                            color = spec.foregroundInk,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
+                        Text(text = kw, color = spec.foregroundInk, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -221,32 +197,66 @@ fun SearchScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // 平台切换行：切换后即时刷新该平台的随机热搜词
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(end = 24.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            items(SEARCH_PLATFORMS, key = { it.first }) { (sid, label) ->
-                val active = selectedSourceId == sid
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .clip(IosSquircleShape(99.dp))
-                        .background(if (active) spec.primaryCtaBg else spec.surfaceCardBg)
-                        .clickable { selectedSourceId = sid }
-                        .padding(horizontal = 13.dp, vertical = 7.dp),
-                ) {
-                    if (sid != "aggregate") {
-                        PlatformLogoIcon(sourceId = sid, name = label, size = 16.dp, radius = 4.5.dp)
+        // 平台切换行：按已下载并启用的插件动态构建
+        val enabledPlatforms = remember(authPlatforms) { authPlatforms.filter { it.enabled } }
+        if (enabledPlatforms.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(end = 24.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                item(key = "aggregate") {
+                    val active = selectedSourceId == "aggregate"
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(IosSquircleShape(99.dp))
+                            .background(if (active) spec.primaryCtaBg else spec.surfaceCardBg)
+                            .clickable {
+                                onSelectSourceId("aggregate")
+                                if (keyword.isNotBlank()) onSearch("aggregate")
+                            }
+                            .padding(horizontal = 13.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = "综合",
+                            color = if (active) spec.primaryCtaFg else spec.foregroundInk,
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        )
                     }
-                    Text(
-                        text = label,
-                        color = if (active) spec.primaryCtaFg else spec.foregroundInk,
-                        fontSize = 12.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    )
+                }
+                items(enabledPlatforms, key = { it.sourceId }) { pf ->
+                    val active = selectedSourceId == pf.sourceId
+                    val label = pf.shortName.ifBlank { pf.name }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .clip(IosSquircleShape(99.dp))
+                            .background(if (active) spec.primaryCtaBg else spec.surfaceCardBg)
+                            .clickable {
+                                onSelectSourceId(pf.sourceId)
+                                if (keyword.isNotBlank()) onSearch(pf.sourceId)
+                            }
+                            .padding(horizontal = 13.dp, vertical = 7.dp),
+                    ) {
+                        PlatformLogoIcon(
+                            sourceId = pf.sourceId,
+                            name = label,
+                            size = 16.dp,
+                            radius = 4.5.dp,
+                            iconUrl = pf.iconUrl,
+                            brandColorHex = pf.brandColor,
+                            glyph = pf.glyph,
+                        )
+                        Text(
+                            text = label,
+                            color = if (active) spec.primaryCtaFg else spec.foregroundInk,
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    }
                 }
             }
         }
@@ -261,11 +271,7 @@ fun SearchScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = "随机探索 · 热门主题「$discoveryTopic」",
-                    color = spec.secondaryInk,
-                    fontSize = 12.5.sp,
-                )
+                Text(text = "随机探索 · 热门主题「$discoveryTopic」", color = spec.secondaryInk, fontSize = 12.5.sp)
                 Text(
                     text = "↻ 换一批",
                     color = spec.foregroundInk,
@@ -276,7 +282,11 @@ fun SearchScreen(
             }
         }
 
-        if (displaySongs.isEmpty()) {
+        if (searching || (loadingDiscovery && displaySongs.isEmpty())) {
+            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 38.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = spec.foregroundInk, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+            }
+        } else if (displaySongs.isEmpty()) {
             Text(
                 text = if (keyword.isBlank()) "轻点上方热门搜索词，或输入关键词跨平台联合搜索" else "暂无匹配曲目，请尝试更换关键词",
                 color = spec.secondaryInk,
@@ -289,13 +299,7 @@ fun SearchScreen(
                 activeSongKey = activeSongKey,
                 isPlaying = isPlaying,
                 isLight = isLight,
-                onPlay = { idx ->
-                    if (showingDiscovery && idx in discoverySongs.indices) {
-                        onEnqueueNext(discoverySongs[idx])
-                    } else {
-                        onPlayIndex(idx)
-                    }
-                },
+                onPlay = { idx -> onPlayList(displaySongs, idx) },
                 onEnqueueNext = onEnqueueNext,
             )
         }

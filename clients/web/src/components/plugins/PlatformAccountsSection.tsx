@@ -1,7 +1,7 @@
-// 已接入音乐平台账号管理卡片区：展示访客可用状态、扫码/验证码/Cookie 登录入口与平台歌单/红心一键同步。
+// 已下载音乐平台账号管理卡片区：展示访客可用状态、原生登录入口、歌单同步、启停与卸载。
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { CloudDownload, LogIn, LogOut } from 'lucide-react';
+import { CloudDownload, LogIn, LogOut, Power, Trash2 } from 'lucide-react';
 import { useApp } from '../../state/AppContext';
 import {
   bridgeApi,
@@ -16,6 +16,7 @@ export const PlatformAccountsSection: React.FC = () => {
   const {
     bridgeOnline,
     activeSources,
+    refreshBridgeState,
     refreshAuthSummary,
     isSongLiked,
     toggleLikeSong,
@@ -98,18 +99,47 @@ export const PlatformAccountsSection: React.FC = () => {
     }
   };
 
+  const handleToggle = async (item: PlatformAuthSummaryItem) => {
+    const nextEnabled = item.auth.enabled === false;
+    try {
+      await bridgeApi.togglePlatform(item.source.id, nextEnabled);
+      await Promise.all([refreshBridgeState(), loadSummary()]);
+      notify(nextEnabled ? `已开启「${item.source.name}」` : `已停用「${item.source.name}」`);
+    } catch (err) {
+      notify(`切换状态失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleUninstall = async (item: PlatformAuthSummaryItem) => {
+    try {
+      await bridgeApi.uninstallPlugin(item.source.pluginId || item.source.id);
+      await Promise.all([refreshBridgeState(), loadSummary()]);
+      notify(`已卸载「${item.source.name}」并清理本地会话`);
+    } catch (err) {
+      notify(`卸载失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   if (platforms.length === 0) return null;
 
   return (
     <section className="section-block">
       <div className="section-header">
-        <h2 className="section-title">已接入平台与账号（{platforms.length}）</h2>
+        <h2 className="section-title">已下载平台与账号（{platforms.length}）</h2>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 14 }}>
         {platforms.map((item) => {
           const { source, auth } = item;
           const nickname = auth.profile?.nickname;
+          const enabled = auth.enabled !== false;
+          const loginBtnText =
+            auth.loginButtonLabel ||
+            (auth.webLogin && !auth.qr && !auth.sms
+              ? auth.webLoginTitle || '官方页面登录'
+              : auth.qr
+                ? '扫码 / 账号登录'
+                : '登录账号');
 
           return (
             <GlassCard key={source.id} className="p-5 rounded-[22px]">
@@ -119,14 +149,18 @@ export const PlatformAccountsSection: React.FC = () => {
                     <PlatformLogo
                       sourceId={source.id}
                       name={source.name}
+                      iconUrl={source.iconUrl || auth.iconUrl || undefined}
+                      glyph={source.glyph}
                       size={42}
                       radius={10}
-                      fallbackColor={source.palette?.[0]}
+                      fallbackColor={source.brandColor || auth.brandColor || source.palette?.[0]}
                     />
                     <div style={{ minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <strong style={{ fontSize: 15 }}>{source.name}</strong>
-                        {auth.loggedIn ? (
+                        {!enabled ? (
+                          <span className="track-tag">已停用</span>
+                        ) : auth.loggedIn ? (
                           <span
                             className="track-tag"
                             style={{ background: 'rgba(52, 211, 153, 0.16)', color: '#34d399' }}
@@ -159,7 +193,7 @@ export const PlatformAccountsSection: React.FC = () => {
                             <span>当前账号：{nickname || '已认证听友'}</span>
                           </span>
                         ) : (
-                          '无需登录即可搜索、收听与浏览该平台访客音源'
+                          auth.description || '无需登录即可搜索、收听与浏览该平台访客音源'
                         )}
                       </div>
                     </div>
@@ -167,17 +201,19 @@ export const PlatformAccountsSection: React.FC = () => {
                 </div>
 
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <GlassButton
-                    size="sm"
-                    onClick={() => {
-                      setSelectedSourceId(source.id);
-                      setActiveTab('home');
-                    }}
-                  >
-                    浏览该平台
-                  </GlassButton>
+                  {enabled && (
+                    <GlassButton
+                      size="sm"
+                      onClick={() => {
+                        setSelectedSourceId(source.id);
+                        setActiveTab('home');
+                      }}
+                    >
+                      浏览该平台
+                    </GlassButton>
+                  )}
 
-                  {auth.supported && !auth.loggedIn && (
+                  {enabled && auth.supported && !auth.loggedIn && (
                     <GlassButton
                       size="sm"
                       material="tinted"
@@ -186,17 +222,11 @@ export const PlatformAccountsSection: React.FC = () => {
                       iconPosition="start"
                       onClick={() => setLoginTarget(item)}
                     >
-                      {auth.webLogin
-                        ? source.id === 'itunes'
-                          ? 'Apple 官方登录'
-                          : '官方页面登录'
-                        : auth.qr
-                          ? '扫码 / 账号登录'
-                          : '登录账号'}
+                      {loginBtnText}
                     </GlassButton>
                   )}
 
-                  {auth.loggedIn && auth.hasLibrary && (
+                  {enabled && auth.loggedIn && auth.hasLibrary && (
                     <GlassButton
                       size="sm"
                       icon={<CloudDownload size={13} />}
@@ -218,6 +248,24 @@ export const PlatformAccountsSection: React.FC = () => {
                       退出登录
                     </GlassButton>
                   )}
+
+                  <GlassButton
+                    size="sm"
+                    icon={<Power size={13} />}
+                    iconPosition="start"
+                    onClick={() => void handleToggle(item)}
+                  >
+                    {enabled ? '停用' : '启用'}
+                  </GlassButton>
+
+                  <GlassButton
+                    size="sm"
+                    icon={<Trash2 size={13} />}
+                    iconPosition="start"
+                    onClick={() => void handleUninstall(item)}
+                  >
+                    卸载
+                  </GlassButton>
                 </div>
               </div>
             </GlassCard>

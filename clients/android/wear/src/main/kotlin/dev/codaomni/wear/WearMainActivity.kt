@@ -112,18 +112,14 @@ private fun WearPlayerScreen() {
     }
 
     suspend fun syncQueueFromBridge() {
-        val online = bridge.checkHealth()
-        if (!online) {
-            lyricSnippet = "离线腕表模式"
-            return
-        }
+        bridge.checkHealth()
         val fetched = bridge.fetchRecommend()
         if (fetched.isNotEmpty()) {
             queue.setQueue(fetched, 0)
             currentSong = queue.currentSong
-            lyricSnippet = "已同步 ${fetched.size} 首曲目"
+            lyricSnippet = "已同步 ${fetched.size} 首推荐曲目"
         } else {
-            lyricSnippet = "Bridge 在线 · 暂无推荐"
+            lyricSnippet = "离线腕表模式"
         }
     }
 

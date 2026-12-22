@@ -1,4 +1,4 @@
-// Windows 平台与账号管理页后台逻辑：处理内置平台开关、浏览筛选、扫码登录委托、歌单同步与本地音频导入。
+// Windows 音乐平台与插件中心后台逻辑：处理插件中心目录连接、按需点击下载、更新卸载、启停切换与账号登录委托。
 
 using System.Windows;
 using System.Windows.Controls;
@@ -47,6 +47,35 @@ public partial class PlatformsPageView : UserControl
         }
     }
 
+    private async void OnUninstallPlatformClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null && sender is FrameworkElement { DataContext: PlatformAccountItem platform })
+        {
+            await Vm.UninstallPlatformAsync(platform);
+        }
+    }
+
+    private async void OnDownloadCatalogPlatformClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null && sender is FrameworkElement { DataContext: PluginRepoPluginItem item })
+        {
+            await Vm.ConnectSingleCatalogPlatformAsync(item);
+        }
+    }
+
+    private async void OnUninstallCatalogPlatformClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null && sender is FrameworkElement { DataContext: PluginRepoPluginItem item })
+        {
+            await Vm.UninstallCatalogPlatformAsync(item);
+        }
+    }
+
+    private async void OnDownloadAllRepoClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null) await Vm.DownloadAllPendingRepoPluginsAsync();
+    }
+
     private async void OnSyncPlatformLibraryClick(object sender, RoutedEventArgs e)
     {
         if (Vm is not null && sender is FrameworkElement { DataContext: PlatformAccountItem platform })
@@ -71,6 +100,16 @@ public partial class PlatformsPageView : UserControl
     private async void OnFetchRepoClick(object sender, RoutedEventArgs e)
     {
         if (Vm is not null) await Vm.FetchPluginRepoAsync();
+    }
+
+    private async void OnRefreshCatalogClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null) await Vm.RefreshCatalogDiscoveryAsync();
+    }
+
+    private async void OnResetDiscoveryClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null) await Vm.ResetToCommunityDiscoveryAsync();
     }
 
     private async void OnRepoUrlKeyDown(object sender, KeyEventArgs e)

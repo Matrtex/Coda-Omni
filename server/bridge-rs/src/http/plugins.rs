@@ -1,11 +1,11 @@
-// 插件管理、订阅仓库、洛雪兼容音源脚本与沙盒日志 HTTP 路由。
+// 插件管理、插件图标静态分发、订阅仓库、洛雪兼容音源脚本与沙盒日志 HTTP 路由。
 
 use super::{auth, err_resp, ok, BridgeState};
 use crate::domain::models::PluginEnableMode;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use axum::response::Response;
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
@@ -13,6 +13,24 @@ use std::sync::Arc;
 
 pub(crate) async fn list_plugins(State(st): State<Arc<BridgeState>>) -> Response {
     ok(json!({ "plugins": st.plugin_manager.list_plugins() }))
+}
+
+pub(crate) async fn get_plugin_icon(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+) -> Response {
+    match st.plugin_manager.read_plugin_icon(&id) {
+        Some((bytes, mime)) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, mime),
+                (header::CACHE_CONTROL, "public, max-age=3600"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        None => err_resp(StatusCode::NOT_FOUND, "插件未提供本地图标资源"),
+    }
 }
 
 #[derive(Deserialize)]
@@ -90,7 +108,12 @@ pub(crate) async fn set_plugin_mode(
     Json(body): Json<ModeBody>,
 ) -> Response {
     match st.plugin_manager.set_plugin_mode(&id, body.mode).await {
-        Ok(plugin) => ok(json!({ "plugin": plugin })),
+        Ok(plugin) => {
+            if body.mode != PluginEnableMode::Disabled {
+                auth::restore_saved_sessions(&st).await;
+            }
+            ok(json!({ "plugin": plugin }))
+        }
         Err(e) => err_resp(StatusCode::BAD_REQUEST, e),
     }
 }
@@ -99,7 +122,15 @@ pub(crate) async fn uninstall_plugin(
     State(st): State<Arc<BridgeState>>,
     Path(id): Path<String>,
 ) -> Response {
-    st.plugin_manager.uninstall_plugin(&id);
+    let plugin_id = st
+        .plugin_manager
+        .find_plugin_id_by_source(&id)
+        .unwrap_or_else(|| id.clone());
+    st.plugin_manager.uninstall_plugin(&plugin_id);
+    st.auth_store.remove(&id);
+    if plugin_id != id {
+        st.auth_store.remove(&plugin_id);
+    }
     ok(json!({ "ok": true }))
 }
 

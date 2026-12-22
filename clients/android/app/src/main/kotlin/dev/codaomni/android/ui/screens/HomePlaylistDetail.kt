@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.MusicNote
@@ -46,8 +47,10 @@ import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassOrbButton
 import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.iosLiquidGlass
+import dev.codaomni.android.ui.components.rememberPageScrollPadding
 import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.SongModel
 
@@ -73,9 +76,14 @@ fun HomePlaylistDetail(
         }
     }
 
+    val listState = rememberLazyListState()
+    SyncLiquidGlassScroll(listState)
+    val scrollPadding = rememberPageScrollPadding()
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 18.dp),
+        contentPadding = scrollPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "playlist-back-bar") {

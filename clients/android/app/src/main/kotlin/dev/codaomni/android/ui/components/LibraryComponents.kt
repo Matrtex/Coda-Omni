@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.MusicNote
@@ -433,6 +434,7 @@ fun TrackItemRow(
     isLight: Boolean,
     onPlay: () -> Unit,
     onEnqueueNext: (() -> Unit)? = null,
+    onOpenArtist: (() -> Unit)? = null,
     showDivider: Boolean = false,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
@@ -506,6 +508,11 @@ fun TrackItemRow(
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = if (onOpenArtist != null && song.sourceId != "local") {
+                        Modifier.clickable(onClick = onOpenArtist)
+                    } else {
+                        Modifier
+                    },
                 )
             }
             if (song.durationMs > 0L) {
@@ -545,7 +552,13 @@ fun TrackLazyList(
     onPlay: (Int) -> Unit,
     onEnqueueNext: ((SongModel) -> Unit)? = null,
 ) {
-    LazyColumn {
+    val listState = rememberLazyListState()
+    SyncLiquidGlassScroll(listState)
+    val bottomPad = rememberPageBottomInset()
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(bottom = bottomPad),
+    ) {
         itemsIndexed(songs, key = { idx, song -> "${song.songKey}-$idx" }) { idx, song ->
             TrackItemRow(
                 song = song,

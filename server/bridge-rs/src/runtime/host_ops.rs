@@ -1,6 +1,7 @@
 // QuickJS 同步宿主 RPC 操作实现：承载三生态的密码学、编解码、存储、Cookie、本地模块加载与源注册。
 
 use crate::domain::models::{now_ms, PluginFormat, PluginLogEntry};
+use crate::http::network::NetworkProxyManager;
 use crate::runtime::cookie_jar::{PluginCookie, PluginCookieJar};
 use crate::runtime::crypto_host::{
     compress_bytes, decode_b64_flexible, decode_input, decompress_bytes, encode_output,
@@ -47,7 +48,8 @@ pub struct SandboxState {
     pub registered_sources: Mutex<Vec<RegisteredSourceMeta>>,
     pub lx_platforms: Mutex<Vec<String>>,
     pub logs: Arc<Mutex<Vec<PluginLogEntry>>>,
-    pub http_client: reqwest::Client,
+    pub network: Arc<NetworkProxyManager>,
+    pub overseas: bool,
     pub device_id: String,
 }
 

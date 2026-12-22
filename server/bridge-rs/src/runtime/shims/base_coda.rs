@@ -261,6 +261,7 @@ pub const CODA_SHIM_JS: &str = r#"
             query: queryObj,
             cookies: opts.cookies !== false,
             redirect: opts.redirect || 'follow',
+            insecureLocalTls: !!opts.insecureLocalTls,
             timeout: opts.timeout || 20000
           };
           if (opts.json !== undefined) {
@@ -280,6 +281,7 @@ pub const CODA_SHIM_JS: &str = r#"
               url: res.url,
               redirected: !!res.redirected,
               headers: hdrs,
+              setCookies: Array.isArray(res.setCookies) ? res.setCookies : [],
               bytes: function () { return Promise.resolve(rawBytes); },
               arrayBuffer: function () { return Promise.resolve(rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength)); },
               text: function () { return Promise.resolve(res.text || ''); },
@@ -431,7 +433,16 @@ pub const CODA_SHIM_JS: &str = r#"
         supported: true,
         qr: typeof auth.createQr === 'function' && typeof auth.checkLogin === 'function',
         sms: typeof auth.sendSmsCode === 'function' && typeof auth.smsLogin === 'function',
+        password: typeof auth.passwordLogin === 'function',
+        localQuick: typeof auth.detectLocalAccounts === 'function' && typeof auth.localQuickLogin === 'function',
         cookie: typeof auth.restoreSession === 'function' || typeof auth.credentialLogin === 'function',
+        webLogin: !!(auth.webLoginUrl),
+        webLoginUrl: auth.webLoginUrl || null,
+        webLoginTitle: auth.webLoginTitle || null,
+        webLoginHint: auth.webLoginHint || null,
+        webLoginExtractScript: auth.webLoginExtractScript || null,
+        webLoginTokenLabel: auth.webLoginTokenLabel || null,
+        loginButtonLabel: auth.loginButtonLabel || null,
         qrChannels: Array.isArray(auth.qrChannels) ? auth.qrChannels : [],
         hasProfile: typeof auth.getProfile === 'function',
         hasMembership: typeof auth.getMembership === 'function',

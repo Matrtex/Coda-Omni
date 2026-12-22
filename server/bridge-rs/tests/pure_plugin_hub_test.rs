@@ -1,0 +1,244 @@
+// Coda-Omni 纯插件零内置、动态插件图标、扩展鉴权与启停卸载集成测试。
+
+use coda_bridge::routes::{create_router, BridgeState};
+use serde_json::{json, Value};
+use std::io::{Cursor, Write};
+use tokio::net::TcpListener;
+use zip::write::SimpleFileOptions;
+use zip::ZipWriter;
+
+fn build_zip(files: &[(&str, &str)]) -> Vec<u8> {
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default();
+        for (name, content) in files {
+            zip.start_file(*name, opts).expect("start_file");
+            zip.write_all(content.as_bytes()).expect("write_all");
+        }
+        zip.finish().expect("finish");
+    }
+    cursor.into_inner()
+}
+
+#[tokio::test]
+async fn test_pure_plugin_mode_zero_builtins_and_toggle_uninstall() {
+    let dir = std::env::temp_dir().join(format!(
+        "coda-omni-pure-plugin-test-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let state = BridgeState::new(dir.clone()).expect("state");
+    let app = create_router(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let base = format!("http://{addr}");
+    let client = reqwest::Client::new();
+
+    // 默认纯净启动：零内置商业平台
+    let health: Value = client
+        .get(format!("{base}/api/health"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(health["builtinPlatformCount"], json!(0));
+    assert_eq!(health["pluginOnlyMode"], Value::Bool(true));
+
+    let init_summary: Value = client
+        .get(format!("{base}/api/auth/summary"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(init_summary["platforms"].as_array().unwrap().len(), 0);
+
+    // 安装带图标、密码/本机快捷/官方网页登录元信息及校验拒绝能力的插件
+    let manifest = json!({
+        "coda": 1,
+        "id": "demo-ext",
+        "name": "示例外部平台",
+        "version": "1.0.0",
+        "description": "按需下载的示例平台插件",
+        "brandColor": "#3B82F6",
+        "order": 10,
+        "main": "index.js",
+        "permissions": ["storage"],
+        "sources": [{
+            "id": "demo-ext",
+            "name": "示例外部平台",
+            "shortName": "示例",
+            "mark": { "glyph": "D", "image": "assets/icon.svg", "palette": ["#3B82F6", "#60A5FA", "#1E3A8A", "#0F172A"] }
+        }]
+    })
+    .to_string();
+
+    let script = r#"
+module.exports.activate = function (coda) {
+  coda.sources.register({
+    id: 'demo-ext',
+    capabilities: {
+      'auth@1': {
+        webLoginUrl: 'https://auth.example.com/login',
+        loginButtonLabel: '官方网页登录',
+        async passwordLogin(req) {
+          if (req.password !== 'pass123') throw new Error('密码错误');
+          return { ok: true, nickname: '密码听友', credentials: { cookie: 'PWD=ok' } };
+        },
+        async detectLocalAccounts() {
+          return { supported: true, protocolAvailable: true, accounts: [{ uin: '10086', maskedUin: '100**86', nickname: '本机听友', avatarUrl: '', sessionToken: 'tok-1' }] };
+        },
+        async localQuickLogin(req) {
+          return { ok: true, nickname: '本机听友', credentials: { cookie: 'LOCAL=' + req.uin } };
+        },
+        async validate(creds) {
+          if (!creds || !creds.cookie || creds.cookie.length < 8) throw new Error('令牌无效');
+          return true;
+        },
+        restoreSession() {},
+        getProfile(creds) { return creds && creds.cookie ? { id: 'u1', nickname: '校验听友' } : null; }
+      }
+    }
+  });
+};
+"#;
+    let fake_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+    let zip_bytes = build_zip(&[
+        ("plugin.json", &manifest),
+        ("index.js", script),
+        ("assets/icon.svg", fake_svg),
+    ]);
+    let inst: Value = client
+        .post(format!("{base}/api/plugins/install-zip"))
+        .body(zip_bytes)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(inst["plugin"]["active"], Value::Bool(true));
+
+    // 插件图标静态路由可正常返回
+    let icon_resp = client
+        .get(format!("{base}/api/plugins/demo-ext/icon"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(icon_resp.status().as_u16(), 200);
+
+    // 摘要中自动呈现全部扩展登录能力与动态图标路径
+    let summary: Value = client
+        .get(format!("{base}/api/auth/summary"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let p0 = &summary["platforms"][0];
+    assert_eq!(p0["auth"]["builtIn"], Value::Bool(false));
+    assert_eq!(p0["auth"]["password"], Value::Bool(true));
+    assert_eq!(p0["auth"]["localQuick"], Value::Bool(true));
+    assert_eq!(p0["auth"]["webLogin"], Value::Bool(true));
+    assert_eq!(p0["source"]["iconUrl"], "/api/plugins/demo-ext/icon");
+
+    // 非法短令牌被插件 validate 严格拒绝
+    let bad_tok = client
+        .post(format!("{base}/api/sources/demo-ext/auth/cookie"))
+        .json(&json!({ "cookie": "short" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_tok.status().as_u16(), 401);
+
+    // 密码登录与本机快捷检测均走插件沙盒
+    let pwd_ok: Value = client
+        .post(format!("{base}/api/sources/demo-ext/auth/password"))
+        .json(&json!({ "phone": "13800138000", "password": "pass123" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(pwd_ok["loggedIn"], Value::Bool(true));
+
+    let local_res: Value = client
+        .get(format!("{base}/api/sources/demo-ext/auth/local-accounts"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(local_res["accounts"][0]["uin"], "10086");
+
+    // 停用与卸载生效
+    let toggle_res: Value = client
+        .patch(format!("{base}/api/platforms/demo-ext/toggle"))
+        .json(&json!({ "enabled": false }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(toggle_res["enabled"], Value::Bool(false));
+
+    let sources_after_disable: Value = client
+        .get(format!("{base}/api/sources"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sources_after_disable["sources"].as_array().unwrap().len(), 0);
+
+    let del = client
+        .delete(format!("{base}/api/plugins/demo-ext"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del.status().as_u16(), 200);
+
+    // 验证免责确认持久化、深链解析与 jsDelivr <-> GitHub Raw 双通道推导
+    let disc: Value = client
+        .post(format!("{base}/api/bootstrap/disclaimer"))
+        .json(&json!({ "accepted": true }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(disc["disclaimerAccepted"], Value::Bool(true));
+
+    let jsd = "https://cdn.jsdelivr.net/gh/demo-org/demo-pack@main/dist/packages/a.codaplugin";
+    let raw = "https://raw.githubusercontent.com/demo-org/demo-pack/main/dist/packages/a.codaplugin";
+    assert_eq!(
+        coda_bridge::http::discovery::derive_fallback_download_url(jsd).as_deref(),
+        Some(raw)
+    );
+    assert_eq!(
+        coda_bridge::http::discovery::derive_fallback_download_url(raw).as_deref(),
+        Some(jsd)
+    );
+    assert_eq!(
+        coda_bridge::http::discovery::normalize_hub_or_deeplink_url(
+            "codaomni://hub?url=https%3A%2F%2Fexample.invalid%2F"
+        )
+        .unwrap(),
+        "https://example.invalid/catalog.json"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

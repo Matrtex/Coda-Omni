@@ -30,7 +30,132 @@
             </DockPanel>
         </Border>
 
-        <!-- 1. 歌单全量网格（我的歌单 / 为你专属推荐歌单） -->
+        <!-- 0. 我的歌单：按平台与创建/收藏分组的大屏展示（支持顶部分组筛选胶囊 + 分组卡片矩阵） -->
+        <StackPanel Visibility="{Binding CollectionGroupedPlaylistsVisibility}">
+            <!-- 分组筛选胶囊栏 -->
+            <ItemsControl ItemsSource="{Binding CollectionGroupFilters}" Margin="0,0,0,18">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button Content="{Binding PillText}" Click="OnGroupFilterChipClick"
+                                Margin="0,0,8,8" Padding="13,6" FontSize="12" Cursor="Hand">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource GlassPillButtonStyle}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource ChipActiveBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource ChipActiveEdgeBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource ChipActiveFgBrush}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- 分组区块列表 -->
+            <ItemsControl ItemsSource="{Binding CollectionPlaylistGroups}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,0,0,20">
+                            <DockPanel Margin="0,0,0,14">
+                                <Border DockPanel.Dock="Right" CornerRadius="9" Background="{DynamicResource InputBgBrush}"
+                                        Padding="9,3" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding FullCountLabel}" FontSize="11.2" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </Border>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <shell:IosSquircleBorder Width="24" Height="24" CornerRadius="6" Margin="0,0,9,0"
+                                                             ClipContent="True" Visibility="{Binding HasPlatformLogoVisibility}"
+                                                             VerticalAlignment="Center">
+                                        <Image services:ArtworkImageHelper.CoverUrl="{Binding IconUrl}"
+                                               services:ArtworkImageHelper.DecodeWidth="64"
+                                               Stretch="UniformToFill"
+                                               RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </shell:IosSquircleBorder>
+                                    <shell:IosSquircleBorder Width="24" Height="24" CornerRadius="6" Margin="0,0,9,0"
+                                                             Background="{DynamicResource InputBgBrush}" ClipContent="False"
+                                                             Visibility="{Binding LocalIconVisibility}" VerticalAlignment="Center">
+                                        <shell:CodaGlyphIcon Icon="musicNote" Tint="{DynamicResource TextSecondaryBrush}"
+                                                             Width="13" Height="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </shell:IosSquircleBorder>
+                                    <TextBlock Text="{Binding DisplayTitle}" FontSize="18" FontWeight="Bold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <ItemsControl ItemsSource="{Binding Playlists}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <ContentControl Style="{StaticResource LiquidAlbumCardStyle}" Width="172" Margin="0,0,18,22"
+                                                        Cursor="Hand" MouseLeftButtonUp="OnPlaylistCardClick">
+                                            <StackPanel>
+                                                <Grid Width="172" Height="172">
+                                                    <shell:IosSquircleBorder CornerRadius="14" Background="{DynamicResource InputBgBrush}" ClipContent="True">
+                                                        <Grid>
+                                                            <Grid IsHitTestVisible="False">
+                                                                <Path Data="M 10,5 V 15 A 2.5,2.5 0 1 1 8,12.6 V 7.5 L 15,6.2 V 13.5 A 2.5,2.5 0 1 1 13,11.1 V 4.5 Z"
+                                                                      Fill="{DynamicResource TextTertiaryBrush}" Width="32" Height="32" Stretch="Uniform"
+                                                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                      Visibility="{Binding FallbackVisibility}" />
+                                                                <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                                                       services:ArtworkImageHelper.DecodeWidth="340"
+                                                                       Visibility="{Binding CoverVisibility}"
+                                                                       Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                            </Grid>
+                                                            <shell:CardPlayButton HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                                                  Margin="0,0,9,9" Width="34" Height="34"
+                                                                                  IsPlayingActive="{Binding IsNowPlaying}"
+                                                                                  IsLightTheme="{Binding DataContext.IsLightTheme, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                                  PlayClicked="OnPlaylistPlayBtnClick">
+                                                                <shell:CardPlayButton.Style>
+                                                                    <Style TargetType="shell:CardPlayButton">
+                                                                        <Setter Property="Opacity" Value="0" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsNowPlaying}" Value="True">
+                                                                                <Setter Property="Opacity" Value="1" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ContentControl}}" Value="True">
+                                                                                <Setter Property="Opacity" Value="1" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </shell:CardPlayButton.Style>
+                                                            </shell:CardPlayButton>
+                                                        </Grid>
+                                                    </shell:IosSquircleBorder>
+                                                </Grid>
+                                                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           Margin="1,8,1,0" TextWrapping="Wrap" MaxHeight="36"
+                                                           TextTrimming="CharacterEllipsis" LineHeight="17.5" />
+                                                <TextBlock Text="{Binding CardSubtitle}" FontSize="11.2"
+                                                           Foreground="{DynamicResource TextTertiaryBrush}"
+                                                           Margin="1,3,1,0" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </ContentControl>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <!-- 1. 歌单全量网格（为你专属推荐歌单） -->
         <ItemsControl ItemsSource="{Binding CollectionPlaylists}"
                       Visibility="{Binding CollectionPlaylistsVisibility}">
             <ItemsControl.ItemsPanel>

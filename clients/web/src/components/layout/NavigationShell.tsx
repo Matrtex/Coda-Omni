@@ -125,6 +125,81 @@ export const Sidebar: React.FC = () => {
 
   const showLocalPlaylists = selectedSourceId === 'aggregate' ? localPlaylists : [];
   const hasAnySidebarPlaylists = filteredCloudPlaylists.length > 0 || showLocalPlaylists.length > 0;
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+
+  const sourceMap = useMemo(() => {
+    const map = new Map<string, (typeof activeSources)[number]>();
+    for (const s of activeSources) map.set(s.id, s);
+    return map;
+  }, [activeSources]);
+
+  const groupedSidebarPlaylists = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        key: string;
+        sourceId: string;
+        iconUrl?: string;
+        title: string;
+        order: number;
+        items: Array<{ id: string; title: string; cover?: string; count: number; onOpen: () => void }>;
+      }
+    >();
+    const platformLabel = (sid: string) =>
+      sid === 'local' ? '本地' : sourceMap.get(sid)?.shortName || sourceMap.get(sid)?.name || sid;
+
+    for (const pl of filteredCloudPlaylists) {
+      const cat = pl.groupName || (pl.isSubscribed ? '收藏的歌单' : '创建的歌单');
+      const key = pl.groupId || `${pl.sourceId}:${pl.isSubscribed ? 'subscribed' : 'created'}`;
+      const title = selectedSourceId === 'aggregate' ? `${platformLabel(pl.sourceId)} · ${cat}` : cat;
+      const order = pl.groupOrder ?? (pl.isSubscribed ? 20 : 10);
+      if (!groups.has(key)) {
+        groups.set(key, {
+          key,
+          sourceId: pl.sourceId,
+          iconUrl: sourceMap.get(pl.sourceId)?.iconUrl,
+          title,
+          order,
+          items: [],
+        });
+      }
+      groups.get(key)!.items.push({
+        id: `cloud-${pl.sourceId}-${pl.id}`,
+        title: pl.title,
+        cover: buildProxiedImageUrl(pl.coverUrl) || generateCoverDataUri(pl.title),
+        count: pl.trackCount || 0,
+        onOpen: () => openDetail({ kind: 'playlist', playlist: pl }),
+      });
+    }
+    if (showLocalPlaylists.length > 0) {
+      groups.set('local:created', {
+        key: 'local:created',
+        sourceId: 'local',
+        title: '本地歌单',
+        order: 90,
+        items: showLocalPlaylists.map((pl) => ({
+          id: pl.id,
+          title: pl.title,
+          cover: buildProxiedImageUrl(pl.coverUrl || pl.songs[0]?.coverUrl) || generateCoverDataUri(pl.title),
+          count: pl.songs.length,
+          onOpen: () =>
+            openDetail({
+              kind: 'playlist',
+              localPlaylistId: pl.id,
+              playlist: {
+                id: pl.id,
+                sourceId: 'local',
+                title: pl.title,
+                description: pl.description,
+                coverUrl: pl.coverUrl || pl.songs[0]?.coverUrl,
+                trackCount: pl.songs.length,
+              },
+            }),
+        })),
+      });
+    }
+    return Array.from(groups.values()).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+  }, [filteredCloudPlaylists, showLocalPlaylists, selectedSourceId, sourceMap, openDetail]);
 
   const handleRailWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     const el = railRef.current;
@@ -198,9 +273,11 @@ export const Sidebar: React.FC = () => {
                       <PlatformLogo
                         sourceId={src.id}
                         name={src.name}
+                        iconUrl={src.iconUrl}
+                        glyph={src.glyph}
                         size={20}
                         radius={5.5}
-                        fallbackColor={src.palette?.[0]}
+                        fallbackColor={src.brandColor || src.palette?.[0]}
                       />
                       {selected && <span>{src.shortName || src.name}</span>}
                     </button>
@@ -249,67 +326,56 @@ export const Sidebar: React.FC = () => {
           })}
         </div>
 
-        {/* 置顶核心个人歌单分区（按当前声源同步筛选云端与本地歌单） */}
+        {/* 置顶核心个人歌单分区（按平台与创建/收藏分组折叠展示） */}
         <div className="nav-group">
           <div className="nav-group-label">我的歌单</div>
           {hasAnySidebarPlaylists ? (
             <>
-              {filteredCloudPlaylists.slice(0, 10).map((pl) => {
-                const thumb = buildProxiedImageUrl(pl.coverUrl) || generateCoverDataUri(pl.title);
+              {groupedSidebarPlaylists.map((grp) => {
+                const collapsed = Boolean(collapsedGroups[grp.key]);
                 return (
-                  <button
-                    key={`cloud-${pl.sourceId}-${pl.id}`}
-                    className="nav-item"
-                    style={{ fontSize: 13 }}
-                    onClick={() => openDetail({ kind: 'playlist', playlist: pl })}
-                  >
-                    <img className="sidebar-playlist-thumb" src={thumb} alt="" />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {pl.title}
-                    </span>
-                    {typeof pl.trackCount === 'number' && pl.trackCount > 0 && (
-                      <span className="nav-item-badge">{pl.trackCount}</span>
-                    )}
-                  </button>
-                );
-              })}
-              {showLocalPlaylists.slice(0, 10).map((pl) => {
-                const thumb =
-                  buildProxiedImageUrl(pl.coverUrl || pl.songs[0]?.coverUrl) ||
-                  generateCoverDataUri(pl.title);
-                return (
-                  <button
-                    key={pl.id}
-                    className="nav-item"
-                    style={{ fontSize: 13 }}
-                    onClick={() =>
-                      openDetail({
-                        kind: 'playlist',
-                        localPlaylistId: pl.id,
-                        playlist: {
-                          id: pl.id,
-                          sourceId: 'local',
-                          title: pl.title,
-                          description: pl.description,
-                          coverUrl: pl.coverUrl || pl.songs[0]?.coverUrl,
-                          trackCount: pl.songs.length,
-                        },
-                      })
-                    }
-                  >
-                    <img className="sidebar-playlist-thumb" src={thumb} alt="" />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {pl.title}
-                    </span>
-                    <span className="nav-item-badge">{pl.songs.length}</span>
-                  </button>
+                  <div key={grp.key} style={{ marginBottom: 6 }}>
+                    <button
+                      type="button"
+                      className="nav-item"
+                      style={{ fontSize: 11.5, paddingBlock: 5, opacity: 0.8 }}
+                      onClick={() =>
+                        setCollapsedGroups((prev) => ({ ...prev, [grp.key]: !prev[grp.key] }))
+                      }
+                    >
+                      {grp.sourceId !== 'local' && (
+                        <PlatformLogo sourceId={grp.sourceId} name={grp.title} iconUrl={grp.iconUrl} size={14} radius={3.5} />
+                      )}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
+                        {grp.title}
+                      </span>
+                      <span className="nav-item-badge">
+                        {grp.items.length} {collapsed ? '▸' : '▾'}
+                      </span>
+                    </button>
+                    {!collapsed &&
+                      grp.items.map((pl) => (
+                        <button
+                          key={pl.id}
+                          className="nav-item"
+                          style={{ fontSize: 13 }}
+                          onClick={pl.onOpen}
+                        >
+                          <img className="sidebar-playlist-thumb" src={pl.cover} alt="" />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {pl.title}
+                          </span>
+                          {pl.count > 0 && <span className="nav-item-badge">{pl.count}</span>}
+                        </button>
+                      ))}
+                  </div>
                 );
               })}
             </>
           ) : (
             <div className="sidebar-playlist-hint">
               <div className="sidebar-playlist-hint-title">同步你的云端歌单</div>
-              <p className="sidebar-playlist-hint-desc">登录网易云等平台账号或在音乐库新建歌单，个人收藏将常驻于此</p>
+              <p className="sidebar-playlist-hint-desc">下载音乐平台插件并登录账号，或在音乐库新建歌单，个人收藏将常驻于此</p>
               <button type="button" className="sidebar-playlist-hint-btn" onClick={() => setActiveTab('plugins')}>
                 连接账号
               </button>

@@ -17,6 +17,7 @@ struct MainRootView: View {
     @State private var selectedSourceId: String = "aggregate"
     @State private var openedPlaylist: PlaylistSummaryModel? = nil
     @State private var bridgeOnline = false
+    @State private var isLoadingRecommend = false
     @State private var bridgeInput = ""
     @State private var searchKeyword = ""
     @State private var showImporter = false
@@ -27,6 +28,7 @@ struct MainRootView: View {
     @State private var waveTriggerDate: Date? = nil
     @State private var waveOrigin: CGPoint = .zero
     @State private var waveToLight = true
+    @State private var waveOldSnapshot: CGImage? = nil
 
     private var themeOverride: ColorScheme? {
         switch storedThemeMode {
@@ -103,7 +105,7 @@ struct MainRootView: View {
                             spec: currentSpec,
                             authPlatforms: authPlatforms,
                             userPlaylists: filteredUserPlaylists,
-                            onSearchSubmit: { Task { await performSearch() } },
+                            onSearchSubmit: { Task { await performSearch(sourceId: "aggregate") } },
                             onOpenDiscover: {
                                 searchKeyword = ""
                                 searchResults = []
@@ -147,58 +149,23 @@ struct MainRootView: View {
 
                         TopScrollDissolveMist(spec: currentSpec)
 
-                        HStack(spacing: 8) {
+                        // 移动端右上角仅保留深浅主题切换圆钮，设置与本机导入统一收拢至「平台」页
+                        GeometryReader { proxy in
                             Button(action: {
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-                                    selectedTab = 4
-                                }
-                            }) {
-                                UserAvatarCircleView(
-                                    avatarUrl: activeLoggedInPlatform?.avatarUrl,
-                                    fallbackText: activeLoggedInPlatform?.nickname ?? "",
-                                    size: 24,
-                                    chipBg: currentSpec.chipBg,
-                                    inkColor: currentSpec.primaryInk
-                                )
-                                .frame(width: 34, height: 34)
-                                .codaLiquidGlass(in: Circle(), interactive: true)
-                            }
-                            .buttonStyle(LiquidGlassButtonStyle())
-                            .accessibilityLabel(activeLoggedInPlatform?.nickname ?? "账号与平台中心")
-
-                            Button(action: {
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-                                    selectedTab = selectedTab == 5 ? 0 : 5
-                                }
+                                let f = proxy.frame(in: .named("codaRootSpace"))
+                                toggleThemeWithWave(from: CGPoint(x: f.midX, y: f.midY))
                             }) {
                                 CodaIconView(
-                                    kind: .settings,
-                                    color: selectedTab == 5 ? currentSpec.accentColor : currentSpec.primaryInk,
-                                    size: 16,
-                                    isActive: selectedTab == 5
+                                    kind: effectiveDark ? .themeLight : .themeDark,
+                                    color: currentSpec.primaryInk,
+                                    size: 16
                                 )
                                 .frame(width: 34, height: 34)
                                 .codaLiquidGlass(in: Circle(), interactive: true)
                             }
                             .buttonStyle(LiquidGlassButtonStyle())
-
-                            GeometryReader { proxy in
-                                Button(action: {
-                                    let f = proxy.frame(in: .named("codaRootSpace"))
-                                    toggleThemeWithWave(from: CGPoint(x: f.midX, y: f.midY))
-                                }) {
-                                    CodaIconView(
-                                        kind: effectiveDark ? .themeLight : .themeDark,
-                                        color: currentSpec.primaryInk,
-                                        size: 16
-                                    )
-                                    .frame(width: 34, height: 34)
-                                    .codaLiquidGlass(in: Circle(), interactive: true)
-                                }
-                                .buttonStyle(LiquidGlassButtonStyle())
-                            }
-                            .frame(width: 34, height: 34)
                         }
+                        .frame(width: 34, height: 34)
                         .padding(.top, 12)
                         .padding(.trailing, pagePad)
                     }
@@ -275,7 +242,12 @@ struct MainRootView: View {
                 ThemeWaveRippleOverlay(
                     triggerDate: waveTriggerDate,
                     origin: waveOrigin,
-                    toLight: waveToLight
+                    toLight: waveToLight,
+                    oldSnapshot: waveOldSnapshot,
+                    onFinished: {
+                        waveTriggerDate = nil
+                        waveOldSnapshot = nil
+                    }
                 )
                 .zIndex(100)
             }
@@ -330,10 +302,11 @@ struct MainRootView: View {
             SearchView(
                 searchKeyword: $searchKeyword,
                 searchResults: searchResults,
+                authPlatforms: authPlatforms,
                 pagePadding: pagePadding,
                 isWide: isWide,
                 spec: currentSpec,
-                onSearch: performSearch
+                onSearch: { srcId in await performSearch(sourceId: srcId) }
             )
         case 2:
             CoverFlowView(tracks: allLibraryTracks) { idx in
@@ -353,6 +326,7 @@ struct MainRootView: View {
                 authPlatforms: $authPlatforms,
                 pagePadding: pagePadding,
                 isWide: isWide,
+                onImportLocal: { showImporter = true },
                 onRefresh: refreshBridge
             )
         case 5:
@@ -370,6 +344,7 @@ struct MainRootView: View {
                 userPlaylists: filteredUserPlaylists,
                 recommendAlbums: displayedRecommendAlbums,
                 authPlatforms: authPlatforms,
+                isLoadingRecommend: isLoadingRecommend,
                 selectedSourceId: $selectedSourceId,
                 openedPlaylist: $openedPlaylist,
                 pagePadding: pagePadding,
@@ -377,6 +352,7 @@ struct MainRootView: View {
                 spec: currentSpec,
                 onSelectSource: { selectSource($0) },
                 onImportLocal: { showImporter = true },
+                onOpenPlatforms: { selectedTab = 4 },
                 onRefresh: refreshBridge
             )
         }
@@ -398,34 +374,34 @@ struct MainRootView: View {
 
     private func toggleThemeWithWave(from origin: CGPoint) {
         let nextToLight = effectiveDark
+        waveOldSnapshot = ThemeWindowSnapshotter.captureKeyWindow()
         waveOrigin = origin
         waveToLight = nextToLight
         waveTriggerDate = Date()
-        withAnimation(.easeInOut(duration: 0.36)) {
-            storedThemeMode = nextToLight ? "light" : "dark"
-        }
+        storedThemeMode = nextToLight ? "light" : "dark"
     }
 
     private func refreshBridge() async {
+        isLoadingRecommend = true
+        defer { isLoadingRecommend = false }
         bridgeOnline = await audio.bridge.checkHealth()
-        if bridgeOnline {
-            plugins = await audio.bridge.listPlugins()
-            authPlatforms = await audio.bridge.fetchAuthSummary()
-            await refreshForSelectedSource()
-            await refreshAllUserPlaylists()
-            audio.statusText = "已连接 Bridge · \(plugins.count) 个插件在线"
-        } else {
-            plugins = []
-            authPlatforms = []
-            recommendTracks = []
-            recommendPlaylists = []
-            userPlaylists = []
-            recommendAlbums = []
+        plugins = await audio.bridge.listPlugins()
+        authPlatforms = await audio.bridge.fetchAuthSummary()
+        if selectedSourceId != "aggregate",
+           !authPlatforms.contains(where: { $0.sourceId == selectedSourceId && $0.enabled }) {
+            selectedSourceId = "aggregate"
         }
+        await refreshForSelectedSource()
+        await refreshAllUserPlaylists()
+        let enabledCount = authPlatforms.filter(\.enabled).count
+        audio.statusText = bridgeOnline
+            ? "已连接 Bridge · \(plugins.count) 个插件在线"
+            : (enabledCount > 0 ? "本地沙盒就绪 · 已加载 \(enabledCount) 个平台插件" : "纯净模式 · 可播本地音频或按需下载平台插件")
     }
 
     private func refreshForSelectedSource() async {
-        guard bridgeOnline else { return }
+        isLoadingRecommend = true
+        defer { isLoadingRecommend = false }
         let pluginFilter = selectedSourceId == "aggregate" ? "" : selectedSourceId
         let bundle = await audio.bridge.fetchRecommendBundle(pluginId: pluginFilter)
         recommendTracks = bundle.tracks
@@ -445,7 +421,6 @@ struct MainRootView: View {
     }
 
     private func refreshAllUserPlaylists() async {
-        guard bridgeOnline else { return }
         let targets = authPlatforms.filter { $0.loggedIn && $0.hasLibrary }
         var collected: [PlaylistSummaryModel] = []
         for pf in targets {
@@ -455,16 +430,14 @@ struct MainRootView: View {
         userPlaylists = collected
     }
 
-    private func performSearch() async {
+    private func performSearch(sourceId: String = "aggregate") async {
         let kw = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !kw.isEmpty else { return }
         var matched = localTracks.filter {
             $0.title.localizedCaseInsensitiveContains(kw) || $0.artistText.localizedCaseInsensitiveContains(kw)
         }
-        if bridgeOnline {
-            let remote = await audio.bridge.aggregateSearchSongs(keyword: kw)
-            matched.append(contentsOf: remote)
-        }
+        let remote = await audio.bridge.aggregateSearchSongs(keyword: kw, sourceId: sourceId)
+        matched.append(contentsOf: remote)
         searchResults = matched
     }
 }

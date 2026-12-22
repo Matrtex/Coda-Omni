@@ -44,6 +44,7 @@ fun PlatformAccountCard(
     onLoginClick: () -> Unit,
     onSyncLikedClick: () -> Unit,
     onLogoutClick: () -> Unit,
+    onUninstallClick: () -> Unit = {},
 ) {
     var userAvatarBmp by remember(pf.avatarUrl) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(pf.avatarUrl, pf.loggedIn) {
@@ -70,7 +71,15 @@ fun PlatformAccountCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            PlatformLogoIcon(sourceId = pf.sourceId, name = pf.name, size = 36.dp, radius = 9.dp)
+            PlatformLogoIcon(
+                sourceId = pf.sourceId,
+                name = pf.name,
+                size = 36.dp,
+                radius = 9.dp,
+                iconUrl = pf.iconUrl,
+                brandColorHex = pf.brandColor,
+                glyph = pf.glyph,
+            )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = pf.name,
@@ -134,10 +143,10 @@ fun PlatformAccountCard(
                     colors = primaryBtnColors,
                 ) {
                     Text(
-                        text = when {
-                            pf.supportsWebLogin && pf.sourceId == "itunes" -> "Apple 官方登录"
-                            pf.supportsWebLogin -> "官方页面登录"
-                            pf.supportsQr -> "扫码/账号登录"
+                        text = pf.loginButtonLabel?.takeIf { it.isNotBlank() } ?: when {
+                            pf.supportsWebLogin && !pf.supportsQr && !pf.supportsSms -> pf.webLoginTitle ?: "官方页面登录"
+                            pf.supportsQr && (pf.supportsSms || pf.supportsPassword) -> "扫码 / 手机号登录"
+                            pf.supportsQr -> "扫码 / 快捷登录"
                             else -> "登录账号"
                         },
                         fontSize = 11.5.sp,
@@ -159,6 +168,11 @@ fun PlatformAccountCard(
                     colors = secondaryBtnColors,
                 ) { Text("退出", fontSize = 11.5.sp) }
             }
+            Button(
+                onClick = onUninstallClick,
+                shape = IosSquircleShape(99.dp),
+                colors = secondaryBtnColors,
+            ) { Text("卸载", fontSize = 11.5.sp) }
         }
     }
 }

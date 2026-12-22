@@ -1,4 +1,4 @@
-// Windows 设置与关于页面后台逻辑：转发主题波纹切换、音质偏好、关闭后台常驻行为、桌面歌词、检查更新与静默热更新操作。
+// Windows 设置与关于页面后台逻辑：转发主题波纹切换、音质偏好、网络代理热生效与测试、关闭常驻、桌面歌词与静默热更新。
 
 using System.ComponentModel;
 using System.Diagnostics;
@@ -39,6 +39,9 @@ public partial class SettingsPageView : UserControl
     {
         if (e.PropertyName is nameof(MainViewModel.PreferredQuality)
             or nameof(MainViewModel.CloseBehavior)
+            or nameof(MainViewModel.ProxyMode)
+            or nameof(MainViewModel.ProxyScope)
+            or nameof(MainViewModel.ProxyProtocol)
             or nameof(MainViewModel.IsLightTheme))
         {
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, UpdateOptionChipHighlights);
@@ -55,6 +58,17 @@ public partial class SettingsPageView : UserControl
         ApplyChipHighlight(BtnCloseAsk, Vm.CloseBehavior == "ask");
         ApplyChipHighlight(BtnCloseMinimize, Vm.CloseBehavior == "minimize");
         ApplyChipHighlight(BtnCloseExit, Vm.CloseBehavior == "exit");
+
+        ApplyChipHighlight(BtnProxySystem, Vm.ProxyMode == "system");
+        ApplyChipHighlight(BtnProxyCustom, Vm.ProxyMode == "custom");
+        ApplyChipHighlight(BtnProxyDirect, Vm.ProxyMode == "direct");
+
+        ApplyChipHighlight(BtnScopeOverseas, Vm.ProxyScope == "overseas");
+        ApplyChipHighlight(BtnScopeGlobal, Vm.ProxyScope == "global");
+
+        ApplyChipHighlight(BtnProtoHttp, Vm.ProxyProtocol == "http");
+        ApplyChipHighlight(BtnProtoHttps, Vm.ProxyProtocol == "https");
+        ApplyChipHighlight(BtnProtoSocks5, Vm.ProxyProtocol == "socks5");
     }
 
     private static void ApplyChipHighlight(Button btn, bool active)
@@ -104,6 +118,51 @@ public partial class SettingsPageView : UserControl
         }
     }
 
+    private async void OnProxyModeSelectClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null && sender is Button { Tag: string mode })
+        {
+            Vm.ProxyMode = mode;
+            UpdateOptionChipHighlights();
+            if (mode != "custom")
+            {
+                await Vm.SaveAndApplyProxyAsync();
+            }
+        }
+    }
+
+    private async void OnProxyScopeSelectClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null && sender is Button { Tag: string scope })
+        {
+            Vm.ProxyScope = scope;
+            UpdateOptionChipHighlights();
+            if (Vm.ProxyMode != "custom")
+            {
+                await Vm.SaveAndApplyProxyAsync();
+            }
+        }
+    }
+
+    private void OnProxyProtoSelectClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null && sender is Button { Tag: string proto })
+        {
+            Vm.ProxyProtocol = proto;
+            UpdateOptionChipHighlights();
+        }
+    }
+
+    private async void OnSaveProxyClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null) await Vm.SaveAndApplyProxyAsync();
+    }
+
+    private async void OnTestProxyClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null) await Vm.TestProxyConnectivityAsync();
+    }
+
     private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
     {
         if (Vm is not null) await Vm.CheckForUpdatesAsync();
@@ -119,19 +178,30 @@ public partial class SettingsPageView : UserControl
         if (Vm is not null) await Vm.HotRefreshRuntimeAsync();
     }
 
-    private void OnOpenReleasePageClick(object sender, RoutedEventArgs e) =>
-        Vm?.OpenReleasePage();
-
-    private void OnOpenInstallFolderClick(object sender, RoutedEventArgs e)
+    private void OnOpenReleasePageClick(object sender, RoutedEventArgs e)
     {
-        if (Vm is null) return;
+        var url = string.IsNullOrWhiteSpace(Vm?.ReleaseUrl)
+            ? "https://github.com/Matrtex/Coda-Omni/releases"
+            : Vm.ReleaseUrl;
         try
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", Vm.InstallDirectoryLabel) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         }
         catch
         {
-            // 忽略资源管理器打开异常
+            // 忽略浏览器拉起异常
+        }
+    }
+
+    private void OnOpenInstallFolderClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", AppContext.BaseDirectory) { UseShellExecute = true });
+        }
+        catch
+        {
+            // 忽略资源管理器异常
         }
     }
 }

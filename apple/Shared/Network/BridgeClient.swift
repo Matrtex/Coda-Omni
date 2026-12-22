@@ -1,10 +1,13 @@
-// Apple 全端 Bridge 协议网络客户端：100% 对齐 server/bridge 路由（含插件管理、洛雪脚本、评论、推荐与跨端同步）。
+// Apple 全端纯插件引擎客户端：默认通过本机 JavaScriptCore 沙盒运行按需下载的 .codaplugin，可选协同远程 Bridge。
 
 import Foundation
 
 public final class BridgeClient {
     private let session: URLSession
     private static let bridgeUrlKey = "coda_omni_apple_bridge_url"
+
+    public let pluginEngine: LocalPluginEngine
+    public private(set) var remoteBridgeOnline: Bool = false
 
     public var baseUrl: String {
         didSet {
@@ -13,10 +16,13 @@ public final class BridgeClient {
                 baseUrl = clean
             }
             UserDefaults.standard.set(clean, forKey: Self.bridgeUrlKey)
+            if clean.isEmpty {
+                remoteBridgeOnline = false
+            }
         }
     }
 
-    public init(baseUrl: String? = nil, session: URLSession? = nil) {
+    public init(baseUrl: String? = nil, session: URLSession? = nil, storage: PluginLocalStorage = UserDefaultsPluginStorage()) {
         if let session {
             self.session = session
         } else {
@@ -25,146 +31,215 @@ public final class BridgeClient {
             cfg.timeoutIntervalForResource = 15
             self.session = URLSession(configuration: cfg)
         }
+        self.pluginEngine = LocalPluginEngine(storage: storage)
         let saved = UserDefaults.standard.string(forKey: Self.bridgeUrlKey)
-        self.baseUrl = Self.normalizeUrl(baseUrl ?? saved ?? "http://127.0.0.1:4318")
+        self.baseUrl = Self.normalizeUrl(baseUrl ?? saved ?? "")
     }
 
     public static func normalizeUrl(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "http://127.0.0.1:4318" }
+        guard !trimmed.isEmpty else { return "" }
         return trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
     }
 
     public func checkHealth() async -> Bool {
-        guard let url = URL(string: "\(baseUrl)/api/health") else { return false }
+        guard !baseUrl.isEmpty, let url = URL(string: "\(baseUrl)/api/health") else {
+            remoteBridgeOnline = false
+            return false
+        }
+        var req = URLRequest(url: url, timeoutInterval: 1.6)
+        req.httpMethod = "GET"
         do {
-            let (_, resp) = try await session.data(from: url)
-            return (resp as? HTTPURLResponse)?.statusCode == 200
+            let (_, resp) = try await session.data(for: req)
+            let ok = (resp as? HTTPURLResponse)?.statusCode == 200
+            remoteBridgeOnline = ok
+            return ok
         } catch {
+            remoteBridgeOnline = false
             return false
         }
     }
 
     public func listPlugins() async -> [PluginSummaryModel] {
-        guard let json = await getJson(path: "/api/plugins") else { return [] }
-        let rawList = (json["plugins"] as? [[String: Any]]) ?? []
-        return rawList.compactMap { item in
-            guard let id = item["id"] as? String else { return nil }
-            let manifest = item["manifest"] as? [String: Any]
-            let name = Self.extractLocalizedName(manifest?["name"]) ?? (item["name"] as? String) ?? id
-            let version = (manifest?["version"] as? String) ?? (item["version"] as? String) ?? "1.0.0"
-            let mode = (item["mode"] as? String) ?? "enabled"
-            let active = (item["active"] as? Bool) ?? (mode == "enabled")
-            return PluginSummaryModel(id: id, name: name, version: version, mode: mode, active: active)
+        if remoteBridgeOnline, let json = await getJson(path: "/api/plugins") {
+            let rawList = (json["plugins"] as? [[String: Any]]) ?? []
+            return rawList.compactMap { item in
+                guard let id = item["id"] as? String else { return nil }
+                let manifest = item["manifest"] as? [String: Any]
+                let name = Self.extractLocalizedName(manifest?["name"]) ?? (item["name"] as? String) ?? id
+                let version = (manifest?["version"] as? String) ?? (item["version"] as? String) ?? "1.0.0"
+                let mode = (item["mode"] as? String) ?? "enabled"
+                let active = (item["active"] as? Bool) ?? (mode == "enabled")
+                return PluginSummaryModel(id: id, name: name, version: version, mode: mode, active: active)
+            }
         }
+        return pluginEngine.listPluginSummaries()
     }
 
     public func setPluginMode(pluginId: String, mode: String) async -> Bool {
-        let encoded = pluginId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pluginId
-        return await sendJson(method: "PATCH", path: "/api/plugins/\(encoded)/mode", payload: ["mode": mode]) != nil
+        if remoteBridgeOnline {
+            let encoded = pluginId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pluginId
+            return await sendJson(method: "PATCH", path: "/api/plugins/\(encoded)/mode", payload: ["mode": mode]) != nil
+        }
+        return pluginEngine.setPluginMode(pluginId: pluginId, mode: mode)
+    }
+
+    public func togglePlatform(sourceId: String, enabled: Bool) async -> Bool {
+        if remoteBridgeOnline {
+            let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
+            return await sendJson(method: "PATCH", path: "/api/platforms/\(encoded)/toggle", payload: ["enabled": enabled]) != nil
+        }
+        return pluginEngine.togglePlatform(sourceId: sourceId, enabled: enabled)
     }
 
     public func installPluginFromUrl(_ pluginUrl: String) async -> Bool {
-        await sendJson(method: "POST", path: "/api/plugins/install-url", payload: ["url": pluginUrl]) != nil
+        if remoteBridgeOnline {
+            return await sendJson(method: "POST", path: "/api/plugins/install-url", payload: ["url": pluginUrl]) != nil
+        }
+        return (try? await pluginEngine.installPluginFromUrl(pluginUrl)) != nil
+    }
+
+    public func uninstallPlugin(_ pluginId: String) async -> Bool {
+        if remoteBridgeOnline {
+            let encoded = pluginId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pluginId
+            return await sendJson(method: "DELETE", path: "/api/plugins/\(encoded)", payload: [:]) != nil
+        }
+        return pluginEngine.uninstallPlugin(pluginId)
     }
 
     public func installLxScript(code: String, filename: String = "custom-lx.js") async -> Bool {
-        await sendJson(method: "POST", path: "/api/lx-sources", payload: ["code": code, "filename": filename]) != nil
+        guard remoteBridgeOnline else { return false }
+        return await sendJson(method: "POST", path: "/api/lx-sources", payload: ["code": code, "filename": filename]) != nil
     }
 
     public func fetchRecommend(pluginId: String = "") async -> [SongModel] {
-        let query = pluginId.isEmpty ? "" : "?pluginId=\(encodeQuery(pluginId))"
-        guard let json = await getJson(path: "/api/recommend\(query)") else { return [] }
-        let rows = (json["tracks"] as? [[String: Any]]) ?? []
-        return rows.compactMap { Self.parseSongRow($0, fallbackSource: "bridge") }
+        if remoteBridgeOnline {
+            let query = pluginId.isEmpty ? "" : "?pluginId=\(encodeQuery(pluginId))"
+            if let json = await getJson(path: "/api/recommend\(query)") {
+                let rows = (json["tracks"] as? [[String: Any]]) ?? []
+                let parsed = rows.compactMap { Self.parseSongRow($0, fallbackSource: "bridge") }
+                if !parsed.isEmpty { return parsed }
+            }
+        }
+        return await pluginEngine.fetchRecommendBundle(pluginId: pluginId).tracks
     }
 
-    /// 按平台拉取实时公开热门搜索词（服务端随机打乱）。
+    /// 按平台拉取实时公开热门搜索词（支持端上插件引擎与可选 Bridge 双通道）。
     public func fetchHotSearchKeywords(sourceId: String = "aggregate") async -> [String] {
         let sid = sourceId.trimmingCharacters(in: .whitespacesAndNewlines)
         let query = sid.isEmpty ? "aggregate" : sid
-        guard let json = await getJson(path: "/api/search/hot?sourceId=\(encodeQuery(query))"),
-              let arr = json["keywords"] as? [String] else {
-            return []
+        if remoteBridgeOnline,
+           let json = await getJson(path: "/api/search/hot?sourceId=\(encodeQuery(query))"),
+           let arr = json["keywords"] as? [String] {
+            let parsed = arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            if !parsed.isEmpty { return parsed }
         }
-        return arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return await pluginEngine.fetchHotSearchKeywords(sourceId: query)
     }
 
-    public func aggregateSearchSongs(keyword: String) async -> [SongModel] {
+    public func aggregateSearchSongs(keyword: String, sourceId: String = "aggregate") async -> [SongModel] {
         let kw = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !kw.isEmpty else { return [] }
-        let body: [String: Any] = ["keyword": kw, "type": "songs", "limit": 25, "offset": 0]
-        guard let json = await sendJson(method: "POST", path: "/api/aggregate/search", payload: body) else { return [] }
-        let buckets = (json["results"] as? [[String: Any]]) ?? []
-        var out: [SongModel] = []
-        for bucket in buckets {
-            let srcId = (bucket["sourceId"] as? String) ?? "plugin"
-            let items = (bucket["items"] as? [[String: Any]]) ?? []
-            for item in items {
-                if let song = Self.parseSongRow(item, fallbackSource: srcId) {
-                    out.append(song)
+        if remoteBridgeOnline {
+            var body: [String: Any] = ["keyword": kw, "type": "songs", "limit": 25, "offset": 0]
+            if !sourceId.isEmpty && sourceId != "aggregate" {
+                body["sourceIds"] = [sourceId]
+            }
+            if let json = await sendJson(method: "POST", path: "/api/aggregate/search", payload: body) {
+                let buckets = (json["results"] as? [[String: Any]]) ?? []
+                var out: [SongModel] = []
+                for bucket in buckets {
+                    let srcId = (bucket["sourceId"] as? String) ?? "plugin"
+                    let items = (bucket["items"] as? [[String: Any]]) ?? []
+                    for item in items {
+                        if let song = Self.parseSongRow(item, fallbackSource: srcId) {
+                            out.append(song)
+                        }
+                    }
                 }
+                if !out.isEmpty { return out }
             }
         }
-        return out
+        return await pluginEngine.searchSongs(keyword: kw, sourceId: sourceId)
     }
 
-    public func resolveAudio(song: SongModel, quality: String = "lossless") async -> (url: String, qualityLabel: String)? {
+    public func resolveAudioFull(song: SongModel, quality: String = "lossless") async -> ResolvedAudioResult? {
         if let direct = song.audioUrl, !direct.isEmpty {
-            return (direct, MusicFormatters.formatQualityLabel(quality: song.quality ?? quality))
+            return ResolvedAudioResult(
+                url: direct,
+                qualityLabel: MusicFormatters.formatQualityLabel(quality: song.quality ?? quality)
+            )
         }
-        let body: [String: Any] = [
-            "song": [
+        if remoteBridgeOnline {
+            var songDict: [String: Any] = [
                 "id": song.id,
                 "sourceId": song.sourceId,
                 "title": song.title,
                 "artists": song.artistText,
                 "album": song.albumName,
                 "durationMs": song.durationMs,
-            ],
-            "quality": quality,
-        ]
-        guard let json = await sendJson(method: "POST", path: "/api/playback/resolve", payload: body),
-              let audio = json["audio"] as? [String: Any] else {
-            return nil
+            ]
+            if let exStr = song.extraJson,
+               let exData = exStr.data(using: .utf8),
+               let exObj = try? JSONSerialization.jsonObject(with: exData) {
+                songDict["extra"] = exObj
+            }
+            let body: [String: Any] = ["song": songDict, "quality": quality]
+            if let json = await sendJson(method: "POST", path: "/api/playback/resolve", payload: body),
+               let audio = json["audio"] as? [String: Any] {
+                let proxied = audio["proxiedUrl"] as? String
+                let rawUrl = audio["url"] as? String
+                let resolvedUrl: String?
+                if let p = proxied, !p.isEmpty {
+                    resolvedUrl = p.hasPrefix("http") ? p : "\(baseUrl)\(p)"
+                } else {
+                    resolvedUrl = rawUrl
+                }
+                if let urlStr = resolvedUrl, !urlStr.isEmpty {
+                    let q = (audio["quality"] as? String) ?? quality
+                    let br = audio["bitrate"] as? Double
+                    let headers = (audio["headers"] as? [String: String]) ?? [:]
+                    return ResolvedAudioResult(
+                        url: urlStr,
+                        qualityLabel: MusicFormatters.formatQualityLabel(quality: q, bitrate: br),
+                        headers: headers
+                    )
+                }
+            }
         }
-        let proxied = audio["proxiedUrl"] as? String
-        let rawUrl = audio["url"] as? String
-        let resolvedUrl: String?
-        if let p = proxied, !p.isEmpty {
-            resolvedUrl = p.hasPrefix("http") ? p : "\(baseUrl)\(p)"
-        } else {
-            resolvedUrl = rawUrl
-        }
-        guard let urlStr = resolvedUrl, !urlStr.isEmpty else {
-            return nil
-        }
-        let q = (audio["quality"] as? String) ?? quality
-        let br = audio["bitrate"] as? Double
-        return (urlStr, MusicFormatters.formatQualityLabel(quality: q, bitrate: br))
+        return await pluginEngine.resolveAudio(song: song, quality: quality)
+    }
+
+    public func resolveAudio(song: SongModel, quality: String = "lossless") async -> (url: String, qualityLabel: String)? {
+        guard let res = await resolveAudioFull(song: song, quality: quality) else { return nil }
+        return (res.url, res.qualityLabel)
     }
 
     public func resolveLyrics(song: SongModel) async -> (lrc: String?, translation: String?, romanization: String?) {
-        let body: [String: Any] = [
-            "song": [
-                "id": song.id,
-                "sourceId": song.sourceId,
-                "title": song.title,
-                "artists": song.artistText,
-                "durationMs": song.durationMs,
-            ],
-            "allowCommunityFallback": true,
-        ]
-        guard let json = await sendJson(method: "POST", path: "/api/lyrics/resolve", payload: body),
-              let lyr = json["lyrics"] as? [String: Any] else {
-            return (nil, nil, nil)
+        if remoteBridgeOnline {
+            let body: [String: Any] = [
+                "song": [
+                    "id": song.id,
+                    "sourceId": song.sourceId,
+                    "title": song.title,
+                    "artists": song.artistText,
+                    "durationMs": song.durationMs,
+                ],
+                "allowCommunityFallback": true,
+            ]
+            if let json = await sendJson(method: "POST", path: "/api/lyrics/resolve", payload: body),
+               let lyr = json["lyrics"] as? [String: Any] {
+                let mainObj = lyr["main"] as? [String: Any]
+                let mainText = mainObj?["text"] as? String
+                let lrc = mainText ?? (lyr["lrc"] as? String) ?? (lyr["lyric"] as? String)
+                let trans = (lyr["translation"] as? String) ?? (lyr["tlyric"] as? String)
+                let roman = lyr["romanization"] as? String
+                if let lrc, !lrc.isEmpty {
+                    return (lrc, trans, roman)
+                }
+            }
         }
-        let mainObj = lyr["main"] as? [String: Any]
-        let mainText = mainObj?["text"] as? String
-        let lrc = mainText ?? (lyr["lrc"] as? String) ?? (lyr["lyric"] as? String)
-        let trans = (lyr["translation"] as? String) ?? (lyr["tlyric"] as? String)
-        let roman = lyr["romanization"] as? String
-        return (lrc, trans, roman)
+        return await pluginEngine.resolveLyrics(song: song)
     }
 
     public func fetchComments(song: SongModel, sort: String = "hot") async -> [CommentItemModel] {
@@ -174,68 +249,78 @@ public final class BridgeClient {
     /// 拉取歌曲评论列表与真实总评论数，支持按热门（"hot"）或最新（"latest"）排序。
     public func fetchCommentsWithTotal(song: SongModel, sort: String = "hot") async -> (items: [CommentItemModel], total: Int) {
         let normalizedSort = sort.lowercased() == "latest" ? "latest" : "hot"
-        let body: [String: Any] = [
-            "song": [
-                "id": song.id,
-                "sourceId": song.sourceId,
-                "title": song.title,
-                "artists": song.artistText,
-                "durationMs": song.durationMs,
-            ],
-            "sort": normalizedSort,
-            "limit": 25,
-            "offset": 0,
-        ]
-        guard let json = await sendJson(method: "POST", path: "/api/comments", payload: body) else {
-            return ([], 0)
-        }
-        let rawTotal: Int
-        if let intTotal = json["total"] as? Int {
-            rawTotal = intTotal
-        } else if let dblTotal = json["total"] as? Double {
-            rawTotal = Int(dblTotal)
-        } else {
-            rawTotal = 0
-        }
-        let items = (json["items"] as? [[String: Any]]) ?? []
-        let parsed: [CommentItemModel] = items.compactMap { row in
-            guard let id = (row["id"] as? String) ?? (row["id"] as? Int).map(String.init),
-                  let content = row["content"] as? String else { return nil }
-            let user = row["user"] as? [String: Any]
-            let nick = (user?["nickname"] as? String) ?? "听友"
-            let rawAvatar = (user?["avatarUrl"] as? String) ?? (user?["avatar"] as? String)
-            let likes = (row["likedCount"] as? Int) ?? (row["likedCount"] as? Double).map(Int.init) ?? 0
-            var timeLabel = (row["timeStr"] as? String) ?? ""
-            if timeLabel.isEmpty, let timeMs = (row["time"] as? Int) ?? (row["time"] as? Double).map(Int.init), timeMs > 0 {
-                let date = Date(timeIntervalSince1970: TimeInterval(timeMs) / 1000.0)
-                let comps = Calendar.current.dateComponents([.year, .month, .day], from: date)
-                if let y = comps.year, let m = comps.month, let d = comps.day {
-                    timeLabel = "\(y)年\(m)月\(d)日"
+        if remoteBridgeOnline {
+            let body: [String: Any] = [
+                "song": [
+                    "id": song.id,
+                    "sourceId": song.sourceId,
+                    "title": song.title,
+                    "artists": song.artistText,
+                    "durationMs": song.durationMs,
+                ],
+                "sort": normalizedSort,
+                "limit": 25,
+                "offset": 0,
+            ]
+            if let json = await sendJson(method: "POST", path: "/api/comments", payload: body) {
+                let rawTotal = (json["total"] as? Int) ?? (json["total"] as? Double).map(Int.init) ?? 0
+                let items = (json["items"] as? [[String: Any]]) ?? []
+                let parsed: [CommentItemModel] = items.compactMap { row in
+                    guard let id = (row["id"] as? String) ?? (row["id"] as? Int).map(String.init),
+                          let content = row["content"] as? String else { return nil }
+                    let user = row["user"] as? [String: Any]
+                    let nick = (user?["nickname"] as? String) ?? "听友"
+                    let rawAvatar = (user?["avatarUrl"] as? String) ?? (user?["avatar"] as? String)
+                    let likes = (row["likedCount"] as? Int) ?? (row["likedCount"] as? Double).map(Int.init) ?? 0
+                    var timeLabel = (row["timeStr"] as? String) ?? ""
+                    if timeLabel.isEmpty, let timeMs = (row["time"] as? Int) ?? (row["time"] as? Double).map(Int.init), timeMs > 0 {
+                        timeLabel = DirectHttp.formatCnDate(ms: Int64(timeMs))
+                    }
+                    return CommentItemModel(
+                        id: id,
+                        nickname: nick,
+                        content: content,
+                        likedCount: likes,
+                        avatarUrl: Self.normalizeHttpsImageUrl(rawAvatar),
+                        timeLabel: timeLabel
+                    )
+                }
+                if !parsed.isEmpty || rawTotal > 0 {
+                    return (parsed, max(rawTotal, parsed.count))
                 }
             }
-            return CommentItemModel(
-                id: id,
-                nickname: nick,
-                content: content,
-                likedCount: likes,
-                avatarUrl: Self.normalizeHttpsImageUrl(rawAvatar),
-                timeLabel: timeLabel
-            )
         }
-        return (parsed, max(rawTotal, parsed.count))
+        return await pluginEngine.fetchCommentsWithTotal(song: song, sort: normalizedSort)
+    }
+
+    public func checkAppUpdate(currentVersion: String, platform: String = "ios") async -> AppUpdateInfoModel? {
+        if remoteBridgeOnline,
+           let json = await getJson(path: "/api/app/update?currentVersion=\(encodeQuery(currentVersion))&platform=\(encodeQuery(platform))") {
+            let latest = jsonStr(json, "latestVersion")
+            if !latest.isEmpty {
+                let hasUpdate = (json["hasUpdate"] as? Bool) ?? (PluginZipInstaller.compareSemver(latest, currentVersion) > 0)
+                let releaseUrl = jsonStr(json, "releaseUrl")
+                let assetUrl = jsonStr(json, "assetUrl")
+                let msg = jsonStr(json, "message")
+                return AppUpdateInfoModel(
+                    currentVersion: currentVersion,
+                    latestVersion: latest,
+                    hasUpdate: hasUpdate,
+                    releaseUrl: releaseUrl.isEmpty ? "https://github.com/Matrtex/Coda-Omni/releases" : releaseUrl,
+                    assetUrl: assetUrl.isEmpty ? releaseUrl : assetUrl,
+                    message: msg.isEmpty ? (hasUpdate ? "发现新版本 v\(latest)" : "当前已是最新版本 v\(currentVersion)") : msg
+                )
+            }
+        }
+        return await pluginEngine.checkGithubReleaseUpdate(currentVersion: currentVersion, platform: platform)
     }
 
     static func normalizeHttpsImageUrl(_ raw: String?) -> String? {
-        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-            return nil
-        }
-        if trimmed.lowercased().hasPrefix("http://") {
-            return "https://" + trimmed.dropFirst(7)
-        }
-        return trimmed
+        DirectHttp.normalizeHttps(raw)
     }
 
     public func pushSyncSnapshot(likedSongs: [SongModel]) async -> Bool {
+        guard remoteBridgeOnline else { return false }
         let songDicts = likedSongs.map { s -> [String: Any] in
             ["id": s.id, "sourceId": s.sourceId, "title": s.title, "artists": s.artistText, "durationMs": s.durationMs]
         }
@@ -265,7 +350,8 @@ public final class BridgeClient {
     }
 
     public func pullSyncLikedSongs() async -> [SongModel] {
-        guard let json = await getJson(path: "/api/sync"),
+        guard remoteBridgeOnline,
+              let json = await getJson(path: "/api/sync"),
               let snapshot = json["snapshot"] as? [String: Any],
               let liked = snapshot["likedSongs"] as? [[String: Any]] else {
             return []
@@ -274,7 +360,7 @@ public final class BridgeClient {
     }
 
     func getJson(path: String) async -> [String: Any]? {
-        guard let url = URL(string: "\(baseUrl)\(path)") else { return nil }
+        guard !baseUrl.isEmpty, let url = URL(string: "\(baseUrl)\(path)") else { return nil }
         do {
             let (data, resp) = try await session.data(from: url)
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
@@ -285,15 +371,17 @@ public final class BridgeClient {
     }
 
     func sendJson(method: String, path: String, payload: [String: Any]) async -> [String: Any]? {
-        guard let url = URL(string: "\(baseUrl)\(path)") else { return nil }
+        guard !baseUrl.isEmpty, let url = URL(string: "\(baseUrl)\(path)") else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        if method != "DELETE" || !payload.isEmpty {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        }
         do {
             let (data, resp) = try await session.data(for: req)
             guard let status = (resp as? HTTPURLResponse)?.statusCode, (200...299).contains(status) else { return nil }
-            return try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         } catch {
             return nil
         }
@@ -330,6 +418,11 @@ public final class BridgeClient {
         let cover = Self.normalizeHttpsImageUrl((row["coverUrl"] as? String) ?? (row["cover"] as? String))
         let audioUrl = (row["url"] as? String) ?? (row["audioUrl"] as? String)
         let quality = row["quality"] as? String
+        let artistId = jsonStr(row, "artistId")
+        let albumId = jsonStr(row, "albumId").isEmpty ? jsonStr(albumObj, "id") : jsonStr(row, "albumId")
+        let extraJson: String? = (row["extra"] as? [String: Any]).flatMap { ex in
+            (try? JSONSerialization.data(withJSONObject: ex)).flatMap { String(data: $0, encoding: .utf8) }
+        }
         return SongModel(
             id: id,
             sourceId: sourceId,
@@ -340,7 +433,10 @@ public final class BridgeClient {
             coverUrl: cover,
             audioUrl: audioUrl,
             localFileUrl: nil,
-            quality: quality
+            quality: quality,
+            artistId: artistId,
+            albumId: albumId,
+            extraJson: extraJson
         )
     }
 

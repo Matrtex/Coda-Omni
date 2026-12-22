@@ -17,9 +17,9 @@ export const PluginsPage: React.FC = () => {
     <div className="page-container">
       <div className="page-header">
         <div>
-          <h1 className="page-title">平台与账号</h1>
+          <h1 className="page-title">平台与插件中心</h1>
           <p className="page-subtitle">
-            选择你想听的音乐平台即可免登录听访客音源，登录账号可同步个人歌单与无损音质
+            程序本体零内置商业曲库；按需点击下载音乐平台插件到本地沙盒运行，即可完整使用推荐、搜索、无损播放与账号登录
           </p>
         </div>
 
@@ -30,8 +30,8 @@ export const PluginsPage: React.FC = () => {
         </div>
       </div>
 
-      <PlatformAccountsSection />
       <CloudCatalogSection />
+      <PlatformAccountsSection />
 
       <div className="section-block" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <GlassButton

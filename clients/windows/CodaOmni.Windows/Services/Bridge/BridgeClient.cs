@@ -11,6 +11,7 @@ public sealed class BridgeClient
     public BridgePluginClient Plugins { get; }
     public BridgeAuthClient Auth { get; }
     public BridgeUpdateClient Update { get; }
+    public BridgeNetworkClient Network { get; }
 
     public string BaseUrl
     {
@@ -25,11 +26,13 @@ public sealed class BridgeClient
         Plugins = new BridgePluginClient(Transport);
         Auth = new BridgeAuthClient(Transport);
         Update = new BridgeUpdateClient(Transport);
+        Network = new BridgeNetworkClient(Transport);
     }
 
     public Task<bool> CheckHealthAsync() => Transport.CheckHealthAsync();
     public Task<List<PluginSummary>> ListPluginsAsync() => Plugins.ListPluginsAsync();
     public Task<bool> InstallPluginZipAsync(string filePath) => Plugins.InstallPluginZipAsync(filePath);
+    public Task<bool> UninstallPluginAsync(string pluginId) => Plugins.UninstallPluginAsync(pluginId);
     public Task<bool> SetPluginModeAsync(string pluginId, string mode) => Plugins.SetPluginModeAsync(pluginId, mode);
     public Task<bool> InstallLxScriptAsync(string code, string filename = "custom-lx.js") => Plugins.InstallLxScriptAsync(code, filename);
     public Task<List<SongItem>> FetchRecommendAsync(string? pluginId = null) => Media.FetchRecommendAsync(pluginId);

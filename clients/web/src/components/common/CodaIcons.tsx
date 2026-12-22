@@ -1,12 +1,12 @@
-// Web 端统一 iOS 纯色实心 + 细微银盐颗粒噪点矢量图标与官方音乐平台 Logo 组件（消费 @coda-omni/core 单一图标规范）。
+// Web 端统一 iOS 纯色实心 + 细微银盐颗粒噪点矢量图标与动态平台插件图标组件（消费 @coda-omni/core 单一图标规范）。
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   CODA_ICON_GRAIN_SPEC,
   CODA_ICON_SPECS,
-  hasBuiltinPlatformLogo,
   type CodaIconName,
 } from '@coda-omni/core';
+import { buildProxiedImageUrl } from '../../services/bridge/http';
 
 /** 全局挂载一次的隐藏 SVG 银盐微颗粒滤镜定义，所有 UI 小图标通过 url(#coda-icon-grain) 零额外节点复用。 */
 export const CodaIconGrainDefs: React.FC = () => (
@@ -78,6 +78,8 @@ export const CodaIcon: React.FC<CodaIconProps> = ({
 interface PlatformLogoProps {
   sourceId: string;
   name?: string;
+  iconUrl?: string;
+  glyph?: string;
   size?: number;
   radius?: number;
   fallbackColor?: string;
@@ -86,17 +88,23 @@ interface PlatformLogoProps {
 export const PlatformLogo: React.FC<PlatformLogoProps> = ({
   sourceId,
   name,
+  iconUrl,
+  glyph,
   size = 20,
   radius = 5,
   fallbackColor = '#fa2d48',
 }) => {
-  if (hasBuiltinPlatformLogo(sourceId)) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const resolvedSrc = !imgFailed && iconUrl ? buildProxiedImageUrl(iconUrl) : undefined;
+
+  if (resolvedSrc) {
     return (
       <img
-        src={`/platforms/${sourceId.toLowerCase()}.png`}
+        src={resolvedSrc}
         alt={name || sourceId}
         width={size}
         height={size}
+        onError={() => setImgFailed(true)}
         style={{
           width: size,
           height: size,
@@ -127,7 +135,7 @@ export const PlatformLogo: React.FC<PlatformLogoProps> = ({
         flexShrink: 0,
       }}
     >
-      {(name || sourceId).slice(0, 1).toUpperCase()}
+      {(glyph || name || sourceId).slice(0, 1).toUpperCase()}
     </span>
   );
 };

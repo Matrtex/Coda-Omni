@@ -1,11 +1,21 @@
-// Android 正在播放页评论面板：展示总评论数角标、同心连续圆角热门/最新排序胶囊、真实听友头像与底部随笔输入栏。
+// Android 正在播放页评论面板：顶部独立收起按钮仅关闭评论不退出播放大屏、同心圆角热门/最新排序、听友头像与随笔输入栏。
 
 package dev.codaomni.android.ui.nowplaying
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,8 +25,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -26,6 +39,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -36,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,7 +59,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -51,85 +70,288 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.ArtworkCache
+import dev.codaomni.android.ui.components.FluidColors
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.shared.CommentItemModel
 import dev.codaomni.shared.MusicFormatters
+import kotlinx.coroutines.launch
 
+/** 全屏沉浸式歌曲评论浮层（严禁半屏）：顶部抓手条/下拉/按钮仅关闭评论并返回播放大屏，绝不退出播放页。 */
 @Composable
-internal fun ColumnScope.NowPlayingCommentsPanel(
+internal fun FullScreenCommentsOverlay(
+    visible: Boolean,
+    songTitle: String,
+    songArtist: String,
+    artwork: ImageBitmap?,
+    fluidColors: FluidColors,
     comments: List<CommentItemModel>,
     commentTotalCount: Long,
     commentSort: String,
     loading: Boolean,
     onSwitchSort: (String) -> Unit,
     onSubmitNote: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dragY = remember { Animatable(0f) }
+    val dismissPx = with(density) { 120.dp.toPx() }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInVertically(
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 340f),
+            initialOffsetY = { it / 3 },
+        ) + fadeIn(tween(200)),
+        exit = slideOutVertically(
+            animationSpec = tween(220),
+            targetOffsetY = { it / 3 },
+        ) + fadeOut(tween(170)),
+    ) {
+        val offsetPx = dragY.value
+        val scale = 1f - (offsetPx / 1800f).coerceIn(0f, 0.06f)
+        val corner = (offsetPx / 12f).coerceIn(0f, 30f).dp
+        val dragModifier = Modifier.pointerInput(dismissPx) {
+            detectVerticalDragGestures(
+                onVerticalDrag = { change, dy ->
+                    val next = (dragY.value + dy).coerceAtLeast(0f)
+                    if (next > 0f || dy > 0f) {
+                        change.consume()
+                        scope.launch { dragY.snapTo(next) }
+                    }
+                },
+                onDragEnd = {
+                    scope.launch {
+                        if (dragY.value >= dismissPx) {
+                            onClose()
+                            dragY.snapTo(0f)
+                        } else {
+                            dragY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
+                        }
+                    }
+                },
+                onDragCancel = {
+                    scope.launch { dragY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f)) }
+                },
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = offsetPx
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(IosSquircleShape(corner))
+                .background(Color(0xFF0E1017))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        ) {
+            NowPlayingBackdrop(artwork = artwork, fluidColors = fluidColors)
+            Box(modifier = Modifier.fillMaxSize().background(Color(0xA80B0C12)))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 6.dp, bottom = 14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(dragModifier)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClose,
+                        )
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(42.dp)
+                            .height(5.dp)
+                            .clip(IosSquircleShape(99.dp))
+                            .background(Color.White.copy(alpha = 0.42f)),
+                    )
+                }
+
+                NowPlayingCommentsPanel(
+                    songTitle = songTitle,
+                    songArtist = songArtist,
+                    artwork = artwork,
+                    comments = comments,
+                    commentTotalCount = commentTotalCount,
+                    commentSort = commentSort,
+                    loading = loading,
+                    onSwitchSort = onSwitchSort,
+                    onSubmitNote = onSubmitNote,
+                    onClose = onClose,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ColumnScope.NowPlayingCommentsPanel(
+    songTitle: String,
+    songArtist: String = "",
+    artwork: ImageBitmap? = null,
+    comments: List<CommentItemModel>,
+    commentTotalCount: Long,
+    commentSort: String,
+    loading: Boolean,
+    onSwitchSort: (String) -> Unit,
+    onSubmitNote: (String) -> Unit,
+    onClose: () -> Unit,
 ) {
     var draftNote by remember { mutableStateOf("") }
     val totalBadge = MusicFormatters.formatCommentCountCompact(commentTotalCount)
 
+    // 全屏评论头部：歌曲小封面 + 标题歌手 + 同心圆角排序胶囊 + 独立收起按钮（仅关闭评论，不关闭播放页）
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .pointerInput(Unit) {
+                var totalDy = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { totalDy = 0f },
+                    onVerticalDrag = { _, dy -> if (dy > 0) totalDy += dy },
+                    onDragEnd = { if (totalDy > 90f) onClose() },
+                )
+            }
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = "歌曲评论",
-                color = Color.White,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            if (totalBadge.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .clip(IosSquircleShape(99.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(IosSquircleShape(10.dp))
+                    .background(Color.White.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (artwork != null) {
+                    Image(
+                        bitmap = artwork,
+                        contentDescription = songTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.56f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = totalBadge,
-                        color = Color.White.copy(alpha = 0.88f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        text = "歌曲评论",
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (totalBadge.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(IosSquircleShape(99.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                        ) {
+                            Text(
+                                text = totalBadge,
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+                if (songTitle.isNotBlank()) {
+                    Text(
+                        text = if (songArtist.isNotBlank()) "$songTitle · $songArtist" else songTitle,
+                        color = Color.White.copy(alpha = 0.60f),
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
 
-        // 同心连续圆角排序分段胶囊：外层 16dp + 内边距 3dp + 内层激活丸 13dp
-        val outerShape = IosSquircleShape(16.dp)
         Row(
-            modifier = Modifier
-                .clip(outerShape)
-                .background(Color.White.copy(alpha = 0.10f))
-                .border(0.75.dp, Color.White.copy(alpha = 0.15f), outerShape)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            listOf("hot" to "热门", "latest" to "最新").forEach { (id, label) ->
-                val selected = commentSort == id
-                Box(
-                    modifier = Modifier
-                        .clip(IosSquircleShape(13.dp))
-                        .background(if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent)
-                        .clickable { onSwitchSort(id) }
-                        .padding(horizontal = 11.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = label,
-                        color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
-                        fontSize = 11.5.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    )
+            // 同心连续圆角排序分段胶囊：外层 16dp + 内边距 3dp + 内层激活丸 13dp
+            val outerShape = IosSquircleShape(16.dp)
+            Row(
+                modifier = Modifier
+                    .clip(outerShape)
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.15f), outerShape)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                listOf("hot" to "热门", "latest" to "最新").forEach { (id, label) ->
+                    val selected = commentSort == id
+                    Box(
+                        modifier = Modifier
+                            .clip(IosSquircleShape(13.dp))
+                            .background(if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                            .clickable { onSwitchSort(id) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
+                            fontSize = 11.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    }
                 }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "收起评论",
+                    tint = Color.White.copy(alpha = 0.90f),
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
+
+    HorizontalDivider(color = Color.White.copy(alpha = 0.12f), thickness = 0.7.dp)
 
     if (loading) {
         Box(
@@ -171,6 +393,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .imePadding()
             .padding(top = 8.dp)
             .clip(inputShape)
             .background(Color.White.copy(alpha = 0.10f))

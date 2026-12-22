@@ -1,0 +1,436 @@
+// Android 专辑详情页与歌手主页视图：支持查看专辑曲目/发行信息、查看歌手热歌与全部专辑并无缝互跳。
+
+package dev.codaomni.android.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.codaomni.android.ui.components.ArtworkCache
+import dev.codaomni.android.ui.components.IosSquircleShape
+import dev.codaomni.android.ui.components.LiquidGlassOrbButton
+import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
+import dev.codaomni.android.ui.components.TrackItemRow
+import dev.codaomni.android.ui.components.iosLiquidGlass
+import dev.codaomni.android.ui.components.rememberPageScrollPadding
+import dev.codaomni.android.ui.components.trailingEdgeFade
+import dev.codaomni.shared.AlbumDetailModel
+import dev.codaomni.shared.AlbumItemModel
+import dev.codaomni.shared.ArtistDetailModel
+import dev.codaomni.shared.SongModel
+
+@Composable
+fun AlbumDetailScreen(
+    title: String,
+    subtitle: String,
+    fallbackCoverUrl: String?,
+    detail: AlbumDetailModel?,
+    loading: Boolean,
+    activeSongKey: String?,
+    isPlaying: Boolean,
+    isLight: Boolean,
+    onBack: () -> Unit,
+    onOpenArtist: (sourceId: String, artistId: String, artistName: String) -> Unit,
+    onPlayTracks: (List<SongModel>, Int) -> Unit,
+    onAddAllToQueue: (List<SongModel>) -> Unit,
+    onEnqueueNext: (SongModel) -> Unit,
+) {
+    val spec = LiquidGlassSpec.of(isLight)
+    val coverUrl = detail?.coverUrl ?: fallbackCoverUrl
+    val tracks = detail?.tracks.orEmpty()
+    var coverBmp by remember(coverUrl) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(coverUrl) {
+        if (!coverUrl.isNullOrBlank()) {
+            coverBmp = ArtworkCache.loadBitmapAndPalette(coverUrl, detail?.id ?: title).first
+        }
+    }
+
+    val listState = rememberLazyListState()
+    SyncLiquidGlassScroll(listState)
+    val scrollPadding = rememberPageScrollPadding()
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = scrollPadding,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "album-back") {
+            DetailBackHeader(label = "返回", spec = spec, isLight = isLight, onBack = onBack)
+        }
+
+        item(key = "album-hero") {
+            val coverShape = IosSquircleShape(16.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .iosLiquidGlass(
+                        cornerRadius = 20.dp,
+                        tintAlpha = if (isLight) 0.80f else 0.42f,
+                        elevation = if (isLight) 10.dp else 8.dp,
+                        isLight = isLight,
+                    )
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(106.dp)
+                        .clip(coverShape)
+                        .background(spec.inputBg)
+                        .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, coverShape) else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (coverBmp != null) {
+                        Image(bitmap = coverBmp!!, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    } else {
+                        Icon(Icons.Rounded.Album, contentDescription = null, tint = spec.mutedInk, modifier = Modifier.size(34.dp))
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = detail?.name?.ifBlank { title } ?: title,
+                        color = spec.foregroundInk,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val artistName = detail?.artistName?.ifBlank { subtitle } ?: subtitle
+                    if (artistName.isNotBlank()) {
+                        Text(
+                            text = "$artistName ▸",
+                            color = spec.activeAccent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable {
+                                onOpenArtist(detail?.sourceId.orEmpty(), detail?.artistId.orEmpty(), artistName)
+                            },
+                        )
+                    }
+                    val meta = listOfNotNull(
+                        detail?.publishDate?.takeIf { it.isNotBlank() },
+                        detail?.company?.takeIf { it.isNotBlank() },
+                        tracks.size.takeIf { it > 0 }?.let { "$it 首曲目" },
+                    ).joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(meta, color = spec.secondaryInk, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DetailPlayAllChip(enabled = tracks.isNotEmpty(), spec = spec) { onPlayTracks(tracks, 0) }
+                        Box(
+                            modifier = Modifier
+                                .clip(IosSquircleShape(99.dp))
+                                .background(spec.secondaryCtaBg)
+                                .clickable(enabled = tracks.isNotEmpty()) { onAddAllToQueue(tracks) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text("加入队列", color = spec.secondaryCtaFg, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!detail?.description.isNullOrBlank()) {
+            item(key = "album-desc") {
+                Text(
+                    text = detail!!.description,
+                    color = spec.secondaryInk,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+        }
+
+        if (loading) {
+            item(key = "album-loading") { DetailLoadingRow(spec) }
+        } else if (tracks.isEmpty()) {
+            item(key = "album-empty") {
+                Text("暂未获取到该专辑曲目列表", color = spec.secondaryInk, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp, horizontal = 6.dp))
+            }
+        } else {
+            itemsIndexed(tracks, key = { idx, song -> "alb-${song.songKey}-$idx" }) { idx, song ->
+                TrackItemRow(
+                    song = song,
+                    isActive = activeSongKey == song.songKey,
+                    isPlaying = isPlaying,
+                    isLight = isLight,
+                    onPlay = { onPlayTracks(tracks, idx) },
+                    onEnqueueNext = { onEnqueueNext(song) },
+                    onOpenArtist = { onOpenArtist(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim()) },
+                    showDivider = idx + 1 < tracks.size,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ArtistDetailScreen(
+    artistName: String,
+    detail: ArtistDetailModel?,
+    loading: Boolean,
+    activeSongKey: String?,
+    isPlaying: Boolean,
+    isLight: Boolean,
+    onBack: () -> Unit,
+    onOpenAlbum: (AlbumItemModel) -> Unit,
+    onPlayTracks: (List<SongModel>, Int) -> Unit,
+    onEnqueueNext: (SongModel) -> Unit,
+) {
+    val spec = LiquidGlassSpec.of(isLight)
+    val hotSongs = detail?.hotSongs.orEmpty()
+    val albums = detail?.albums.orEmpty()
+    var avatarBmp by remember(detail?.avatarUrl) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(detail?.avatarUrl) {
+        val url = detail?.avatarUrl
+        if (!url.isNullOrBlank()) {
+            avatarBmp = ArtworkCache.loadBitmapAndPalette(url, "artist-${detail.id}").first
+        }
+    }
+
+    val listState = rememberLazyListState()
+    SyncLiquidGlassScroll(listState)
+    val scrollPadding = rememberPageScrollPadding()
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = scrollPadding,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "artist-back") {
+            DetailBackHeader(label = "返回", spec = spec, isLight = isLight, onBack = onBack)
+        }
+
+        item(key = "artist-hero") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .iosLiquidGlass(
+                        cornerRadius = 20.dp,
+                        tintAlpha = if (isLight) 0.80f else 0.42f,
+                        elevation = if (isLight) 10.dp else 8.dp,
+                        isLight = isLight,
+                    )
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(CircleShape)
+                        .background(spec.inputBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (avatarBmp != null) {
+                        Image(bitmap = avatarBmp!!, contentDescription = artistName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    } else {
+                        Icon(Icons.Rounded.Person, contentDescription = null, tint = spec.mutedInk, modifier = Modifier.size(34.dp))
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = detail?.name?.ifBlank { artistName } ?: artistName,
+                        color = spec.foregroundInk,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val stats = buildString {
+                        if ((detail?.musicSize ?: 0) > 0) append("${detail!!.musicSize} 首歌曲")
+                        if ((detail?.albumSize ?: 0) > 0) {
+                            if (isNotEmpty()) append(" · ")
+                            append("${detail!!.albumSize} 张专辑")
+                        }
+                    }
+                    if (stats.isNotEmpty()) {
+                        Text(stats, color = spec.secondaryInk, fontSize = 12.sp)
+                    }
+                    if (!detail?.briefDesc.isNullOrBlank()) {
+                        Text(
+                            text = detail!!.briefDesc,
+                            color = spec.secondaryInk,
+                            fontSize = 11.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    DetailPlayAllChip(enabled = hotSongs.isNotEmpty(), spec = spec) { onPlayTracks(hotSongs, 0) }
+                }
+            }
+        }
+
+        if (loading) {
+            item(key = "artist-loading") { DetailLoadingRow(spec) }
+        } else {
+            if (albums.isNotEmpty()) {
+                item(key = "artist-albums") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("热门专辑", color = spec.foregroundInk, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth().trailingEdgeFade(),
+                            contentPadding = PaddingValues(end = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            itemsIndexed(albums, key = { idx, a -> "ar-al-${a.albumKey}-$idx" }) { _, alb ->
+                                var thumb by remember(alb.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
+                                LaunchedEffect(alb.coverUrl) {
+                                    if (!alb.coverUrl.isNullOrBlank()) {
+                                        thumb = ArtworkCache.loadBitmapAndPalette(alb.coverUrl, alb.albumKey).first
+                                    }
+                                }
+                                val shape = IosSquircleShape(14.dp)
+                                Column(
+                                    modifier = Modifier
+                                        .width(128.dp)
+                                        .clickable { onOpenAlbum(alb) },
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(128.dp)
+                                            .clip(shape)
+                                            .background(spec.surfaceCardBg),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (thumb != null) {
+                                            Image(bitmap = thumb!!, contentDescription = alb.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        } else {
+                                            Icon(Icons.Rounded.Album, contentDescription = null, tint = spec.mutedInk, modifier = Modifier.size(28.dp))
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(alb.name, color = spec.foregroundInk, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (alb.publishDate.isNotBlank()) {
+                                        Text(alb.publishDate, color = spec.secondaryInk, fontSize = 11.sp, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (hotSongs.isNotEmpty()) {
+                item(key = "artist-songs-title") {
+                    Text("热门单曲 (${hotSongs.size})", color = spec.foregroundInk, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                }
+                itemsIndexed(hotSongs, key = { idx, song -> "ar-s-${song.songKey}-$idx" }) { idx, song ->
+                    TrackItemRow(
+                        song = song,
+                        isActive = activeSongKey == song.songKey,
+                        isPlaying = isPlaying,
+                        isLight = isLight,
+                        onPlay = { onPlayTracks(hotSongs, idx) },
+                        onEnqueueNext = { onEnqueueNext(song) },
+                        showDivider = idx + 1 < hotSongs.size,
+                    )
+                }
+            } else {
+                item(key = "artist-empty") {
+                    Text("暂未获取到该歌手的公开热门曲目", color = spec.secondaryInk, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailBackHeader(label: String, spec: LiquidGlassSpec, isLight: Boolean, onBack: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        LiquidGlassOrbButton(size = 38.dp, isLight = isLight, onClick = onBack) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                contentDescription = label,
+                tint = spec.foregroundInk,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Text(
+            text = label,
+            color = spec.secondaryInk,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.clickable(onClick = onBack),
+        )
+    }
+}
+
+@Composable
+private fun DetailPlayAllChip(enabled: Boolean, spec: LiquidGlassSpec, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(IosSquircleShape(99.dp))
+            .background(spec.primaryCtaBg)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = spec.primaryCtaFg, modifier = Modifier.size(16.dp))
+        Text("播放全部", color = spec.primaryCtaFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun DetailLoadingRow(spec: LiquidGlassSpec) {
+    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 42.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = spec.foregroundInk, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+    }
+}

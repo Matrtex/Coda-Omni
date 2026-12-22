@@ -1,8 +1,8 @@
-// Apple 全端平台账号登录、资料库同步与插件源批量接入协议模型及 BridgeClient 扩展。
+// Apple 全端平台账号模型、插件目录模型与 BridgeClient 账号鉴权扩展（零商业硬编码）。
 
 import Foundation
 
-public struct QrChannelOption: Identifiable, Hashable {
+public struct QrChannelOption: Identifiable, Hashable, Sendable {
     public let id: String
     public let label: String
 
@@ -12,18 +12,31 @@ public struct QrChannelOption: Identifiable, Hashable {
     }
 }
 
-public struct PlatformAccountSummary: Identifiable, Equatable {
+public struct PlatformAccountSummary: Identifiable, Equatable, Sendable {
     public var id: String { sourceId }
     public let sourceId: String
+    public let pluginId: String
     public let name: String
     public let shortName: String
+    public let description: String
+    public let brandColor: String
+    public let glyph: String
+    public let iconUrl: String?
+    public let order: Int
+    public let enabled: Bool
     public let supported: Bool
     public let loggedIn: Bool
     public let supportsQr: Bool
     public let supportsSms: Bool
+    public let supportsPassword: Bool
     public let supportsCookie: Bool
     public let supportsWebLogin: Bool
     public let webLoginUrl: String?
+    public let webLoginTitle: String?
+    public let webLoginHint: String?
+    public let webLoginExtractScript: String?
+    public let webLoginTokenLabel: String?
+    public let loginButtonLabel: String?
     public let hasLibrary: Bool
     public let nickname: String
     public let avatarUrl: String?
@@ -32,15 +45,28 @@ public struct PlatformAccountSummary: Identifiable, Equatable {
 
     public init(
         sourceId: String,
+        pluginId: String = "",
         name: String,
         shortName: String,
+        description: String = "",
+        brandColor: String = "#5E9EFF",
+        glyph: String = "♪",
+        iconUrl: String? = nil,
+        order: Int = 100,
+        enabled: Bool = true,
         supported: Bool = true,
         loggedIn: Bool = false,
         supportsQr: Bool = true,
         supportsSms: Bool = false,
+        supportsPassword: Bool = false,
         supportsCookie: Bool = true,
         supportsWebLogin: Bool = false,
         webLoginUrl: String? = nil,
+        webLoginTitle: String? = nil,
+        webLoginHint: String? = nil,
+        webLoginExtractScript: String? = nil,
+        webLoginTokenLabel: String? = nil,
+        loginButtonLabel: String? = nil,
         hasLibrary: Bool = true,
         nickname: String = "",
         avatarUrl: String? = nil,
@@ -48,15 +74,28 @@ public struct PlatformAccountSummary: Identifiable, Equatable {
         qrChannels: [QrChannelOption] = []
     ) {
         self.sourceId = sourceId
+        self.pluginId = pluginId.isEmpty ? sourceId : pluginId
         self.name = name
         self.shortName = shortName
+        self.description = description
+        self.brandColor = brandColor
+        self.glyph = glyph
+        self.iconUrl = iconUrl
+        self.order = order
+        self.enabled = enabled
         self.supported = supported
         self.loggedIn = loggedIn
         self.supportsQr = supportsQr
         self.supportsSms = supportsSms
+        self.supportsPassword = supportsPassword
         self.supportsCookie = supportsCookie
         self.supportsWebLogin = supportsWebLogin
         self.webLoginUrl = webLoginUrl
+        self.webLoginTitle = webLoginTitle
+        self.webLoginHint = webLoginHint
+        self.webLoginExtractScript = webLoginExtractScript
+        self.webLoginTokenLabel = webLoginTokenLabel
+        self.loginButtonLabel = loginButtonLabel
         self.hasLibrary = hasLibrary
         self.nickname = nickname
         self.avatarUrl = avatarUrl
@@ -65,346 +104,274 @@ public struct PlatformAccountSummary: Identifiable, Equatable {
     }
 }
 
-public struct QrSessionResult {
+public struct AuthActionResult: Sendable {
+    public let ok: Bool
+    public let nickname: String?
+    public let message: String
+
+    public init(ok: Bool, nickname: String? = nil, message: String = "") {
+        self.ok = ok
+        self.nickname = nickname
+        self.message = message
+    }
+}
+
+public struct QrSessionResult: Sendable {
     public let key: String
     public let url: String?
     public let imageBase64: String?
     public let prompt: String?
 }
 
-public struct QrPollResult {
+public struct QrPollResult: Sendable {
     public let status: String
     public let nickname: String?
     public let message: String?
 }
 
-public struct PluginRepoEntry: Identifiable {
+public struct PluginRepoEntry: Identifiable, Sendable {
     public let id: String
     public let name: String
+    public let shortName: String
     public let version: String
+    public let installedVersion: String
     public let description: String
+    public let brandColor: String
+    public let glyph: String
+    public let iconUrl: String?
+    public let authBadges: [String]
     public let url: String
     public let sha256: String?
     public let installed: Bool
+    public let updateAvailable: Bool
+    public let enabled: Bool
+
+    public init(
+        id: String,
+        name: String,
+        shortName: String = "",
+        version: String = "1.0.0",
+        installedVersion: String = "",
+        description: String = "",
+        brandColor: String = "#5E9EFF",
+        glyph: String = "♪",
+        iconUrl: String? = nil,
+        authBadges: [String] = [],
+        url: String,
+        sha256: String? = nil,
+        installed: Bool = false,
+        updateAvailable: Bool = false,
+        enabled: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.shortName = shortName.isEmpty ? name : shortName
+        self.version = version
+        self.installedVersion = installedVersion
+        self.description = description
+        self.brandColor = brandColor
+        self.glyph = glyph
+        self.iconUrl = iconUrl
+        self.authBadges = authBadges
+        self.url = url
+        self.sha256 = sha256
+        self.installed = installed
+        self.updateAvailable = updateAvailable
+        self.enabled = enabled
+    }
 }
 
-public struct BootstrapCatalogResult {
+public struct BootstrapCatalogResult: Sendable {
     public let configured: Bool
+    public let repoUrl: String
     public let catalogName: String
     public let items: [PluginRepoEntry]
+    public let discoveryMode: String
+    public let disclaimerAccepted: Bool
+
+    public init(
+        configured: Bool,
+        repoUrl: String = "",
+        catalogName: String = "",
+        items: [PluginRepoEntry] = [],
+        discoveryMode: String = "community",
+        disclaimerAccepted: Bool = false
+    ) {
+        self.configured = configured
+        self.repoUrl = repoUrl
+        self.catalogName = catalogName
+        self.items = items
+        self.discoveryMode = discoveryMode
+        self.disclaimerAccepted = disclaimerAccepted
+    }
 }
 
 extension BridgeClient {
     public func fetchAuthSummary() async -> [PlatformAccountSummary] {
-        guard let json = await getJson(path: "/api/auth/summary"),
-              let rows = json["platforms"] as? [[String: Any]] else {
-            return []
-        }
-        return rows.compactMap { row in
-            guard let src = row["source"] as? [String: Any],
-                  let auth = row["auth"] as? [String: Any],
-                  let srcId = src["id"] as? String else { return nil }
-            let channels = ((auth["qrChannels"] as? [[String: Any]]) ?? []).compactMap { ch -> QrChannelOption? in
-                guard let cid = ch["id"] as? String, !cid.isEmpty else { return nil }
-                let label = (ch["label"] as? String) ?? (ch["name"] as? String) ?? cid
-                return QrChannelOption(id: cid, label: label)
+        if remoteBridgeOnline,
+           let json = await getJson(path: "/api/auth/summary"),
+           let rows = json["platforms"] as? [[String: Any]] {
+            return rows.compactMap { row in
+                guard let src = row["source"] as? [String: Any],
+                      let auth = row["auth"] as? [String: Any],
+                      let srcId = src["id"] as? String else { return nil }
+                let channels = ((auth["qrChannels"] as? [[String: Any]]) ?? []).compactMap { ch -> QrChannelOption? in
+                    guard let cid = ch["id"] as? String, !cid.isEmpty else { return nil }
+                    let label = (ch["label"] as? String) ?? (ch["name"] as? String) ?? cid
+                    return QrChannelOption(id: cid, label: label)
+                }
+                let prof = auth["profile"] as? [String: Any]
+                let mem = auth["membership"] as? [String: Any]
+                let rawAvatar = (prof?["avatarUrl"] as? String) ?? (prof?["avatar"] as? String)
+                let rawIcon = (src["iconUrl"] as? String)
+                let fullIcon = rawIcon.map { $0.hasPrefix("/") ? "\(baseUrl)\($0)" : $0 }
+                return PlatformAccountSummary(
+                    sourceId: srcId,
+                    pluginId: jsonStr(src, "pluginId").isEmpty ? srcId : jsonStr(src, "pluginId"),
+                    name: (src["name"] as? String) ?? srcId,
+                    shortName: (src["shortName"] as? String) ?? (src["name"] as? String) ?? srcId,
+                    description: jsonStr(src, "description"),
+                    brandColor: jsonStr(src, "brandColor").isEmpty ? "#5E9EFF" : jsonStr(src, "brandColor"),
+                    glyph: jsonStr(src, "glyph").isEmpty ? "♪" : jsonStr(src, "glyph"),
+                    iconUrl: fullIcon,
+                    order: jsonInt(src, "order", fallback: 100),
+                    enabled: (src["enabled"] as? Bool) ?? true,
+                    supported: (auth["supported"] as? Bool) ?? false,
+                    loggedIn: (auth["loggedIn"] as? Bool) ?? false,
+                    supportsQr: (auth["qr"] as? Bool) ?? false,
+                    supportsSms: (auth["sms"] as? Bool) ?? false,
+                    supportsPassword: (auth["password"] as? Bool) ?? false,
+                    supportsCookie: (auth["cookie"] as? Bool) ?? false,
+                    supportsWebLogin: (auth["webLogin"] as? Bool) ?? false,
+                    webLoginUrl: auth["webLoginUrl"] as? String,
+                    webLoginTitle: auth["webLoginTitle"] as? String,
+                    webLoginHint: auth["webLoginHint"] as? String,
+                    webLoginExtractScript: auth["webLoginExtractScript"] as? String,
+                    webLoginTokenLabel: auth["webLoginTokenLabel"] as? String,
+                    loginButtonLabel: auth["loginButtonLabel"] as? String,
+                    hasLibrary: (auth["hasLibrary"] as? Bool) ?? false,
+                    nickname: (prof?["nickname"] as? String) ?? "",
+                    avatarUrl: Self.normalizeHttpsImageUrl(rawAvatar),
+                    membershipLabel: (mem?["label"] as? String) ?? "",
+                    qrChannels: channels
+                )
             }
-            let prof = auth["profile"] as? [String: Any]
-            let mem = auth["membership"] as? [String: Any]
-            let rawAvatar = (prof?["avatarUrl"] as? String) ?? (prof?["avatar"] as? String)
-            return PlatformAccountSummary(
-                sourceId: srcId,
-                name: (src["name"] as? String) ?? srcId,
-                shortName: (src["shortName"] as? String) ?? (src["name"] as? String) ?? srcId,
-                supported: (auth["supported"] as? Bool) ?? false,
-                loggedIn: (auth["loggedIn"] as? Bool) ?? false,
-                supportsQr: (auth["qr"] as? Bool) ?? false,
-                supportsSms: (auth["sms"] as? Bool) ?? false,
-                supportsCookie: (auth["cookie"] as? Bool) ?? false,
-                supportsWebLogin: (auth["webLogin"] as? Bool) ?? false,
-                webLoginUrl: auth["webLoginUrl"] as? String,
-                hasLibrary: (auth["hasLibrary"] as? Bool) ?? false,
-                nickname: (prof?["nickname"] as? String) ?? "",
-                avatarUrl: Self.normalizeHttpsImageUrl(rawAvatar),
-                membershipLabel: (mem?["label"] as? String) ?? "",
-                qrChannels: channels
-            )
         }
+        return await pluginEngine.listPlatformAccounts()
     }
 
     public func createQrLogin(sourceId: String, channel: String? = nil) async -> QrSessionResult? {
-        let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
-        var body: [String: Any] = [:]
-        if let channel, !channel.isEmpty { body["channel"] = channel }
-        guard let json = await sendJson(method: "POST", path: "/api/sources/\(encoded)/auth/qr/create", payload: body) else {
-            return nil
+        if remoteBridgeOnline {
+            let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
+            var body: [String: Any] = [:]
+            if let channel, !channel.isEmpty { body["channel"] = channel }
+            if let json = await sendJson(method: "POST", path: "/api/sources/\(encoded)/auth/qr/create", payload: body) {
+                return QrSessionResult(
+                    key: (json["key"] as? String) ?? "",
+                    url: json["url"] as? String,
+                    imageBase64: json["imageBase64"] as? String,
+                    prompt: json["prompt"] as? String
+                )
+            }
         }
-        return QrSessionResult(
-            key: (json["key"] as? String) ?? "",
-            url: json["url"] as? String,
-            imageBase64: json["imageBase64"] as? String,
-            prompt: json["prompt"] as? String
-        )
+        return await pluginEngine.createQrLogin(sourceId: sourceId, channel: channel)
     }
 
     public func pollQrLogin(sourceId: String, key: String) async -> QrPollResult? {
-        let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
-        guard let json = await sendJson(method: "POST", path: "/api/sources/\(encoded)/auth/qr/poll", payload: ["key": key]) else {
-            return nil
+        if remoteBridgeOnline {
+            let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
+            if let json = await sendJson(method: "POST", path: "/api/sources/\(encoded)/auth/qr/poll", payload: ["key": key]) {
+                let prof = json["profile"] as? [String: Any]
+                return QrPollResult(
+                    status: (json["status"] as? String) ?? "waiting",
+                    nickname: (prof?["nickname"] as? String) ?? (json["nickname"] as? String),
+                    message: json["message"] as? String
+                )
+            }
         }
-        let prof = json["profile"] as? [String: Any]
-        return QrPollResult(
-            status: (json["status"] as? String) ?? "waiting",
-            nickname: (prof?["nickname"] as? String) ?? (json["nickname"] as? String),
-            message: json["message"] as? String
-        )
+        return await pluginEngine.pollQrLogin(sourceId: sourceId, key: key)
     }
 
     public func cancelQrLogin(sourceId: String, key: String) async {
-        let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
-        _ = await sendJson(method: "POST", path: "/api/sources/\(encoded)/auth/qr/cancel", payload: ["key": key])
+        if remoteBridgeOnline {
+            let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
+            _ = await sendJson(method: "POST", path: "/api/sources/\(encoded)/auth/qr/cancel", payload: ["key": key])
+            return
+        }
+        await pluginEngine.cancelQrLogin(sourceId: sourceId, key: key)
+    }
+
+    public func sendSmsCodeDetailed(sourceId: String, phone: String, countryCode: String = "86") async -> AuthActionResult {
+        if remoteBridgeOnline {
+            let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
+            if await sendJson(
+                method: "POST",
+                path: "/api/sources/\(encoded)/auth/sms/send",
+                payload: ["phone": phone, "countryCode": countryCode]
+            ) != nil {
+                return AuthActionResult(ok: true, message: "验证码已发送，请注意查收")
+            }
+        }
+        return await pluginEngine.sendSmsCode(sourceId: sourceId, phone: phone, countryCode: countryCode)
     }
 
     public func sendSmsCode(sourceId: String, phone: String, countryCode: String = "86") async -> Bool {
-        let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
-        return await sendJson(
-            method: "POST",
-            path: "/api/sources/\(encoded)/auth/sms/send",
-            payload: ["phone": phone, "countryCode": countryCode]
-        ) != nil
+        await sendSmsCodeDetailed(sourceId: sourceId, phone: phone, countryCode: countryCode).ok
+    }
+
+    public func smsLoginDetailed(sourceId: String, phone: String, code: String, countryCode: String = "86") async -> AuthActionResult {
+        if remoteBridgeOnline {
+            let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
+            if let json = await sendJson(
+                method: "POST",
+                path: "/api/sources/\(encoded)/auth/sms/login",
+                payload: ["phone": phone, "code": code, "countryCode": countryCode]
+            ) {
+                let prof = json["profile"] as? [String: Any]
+                let nick = (prof?["nickname"] as? String) ?? "已认证听友"
+                return AuthActionResult(ok: true, nickname: nick, message: "登录成功")
+            }
+        }
+        return await pluginEngine.smsLogin(sourceId: sourceId, phone: phone, code: code, countryCode: countryCode)
     }
 
     public func smsLogin(sourceId: String, phone: String, code: String, countryCode: String = "86") async -> String? {
-        let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
-        guard let json = await sendJson(
-            method: "POST",
-            path: "/api/sources/\(encoded)/auth/sms/login",
-            payload: ["phone": phone, "code": code, "countryCode": countryCode]
-        ) else { return nil }
-        let prof = json["profile"] as? [String: Any]
-        return (prof?["nickname"] as? String) ?? "已登录用户"
+        let res = await smsLoginDetailed(sourceId: sourceId, phone: phone, code: code, countryCode: countryCode)
+        return res.ok ? res.nickname : nil
+    }
+
+    public func passwordLogin(sourceId: String, account: String, password: String, countryCode: String = "86") async -> AuthActionResult {
+        if remoteBridgeOnline {
+            let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
+            if let json = await sendJson(
+                method: "POST",
+                path: "/api/sources/\(encoded)/auth/password",
+                payload: ["account": account, "password": password, "countryCode": countryCode]
+            ) {
+                let prof = json["profile"] as? [String: Any]
+                let nick = (prof?["nickname"] as? String) ?? "已认证听友"
+                return AuthActionResult(ok: true, nickname: nick, message: "登录成功")
+            }
+        }
+        return await pluginEngine.passwordLogin(sourceId: sourceId, account: account, password: password, countryCode: countryCode)
     }
 
     public func cookieLogin(sourceId: String, cookie: String) async -> String? {
-        let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
-        guard let json = await sendJson(
-            method: "POST",
-            path: "/api/sources/\(encoded)/auth/cookie",
-            payload: ["cookie": cookie]
-        ) else { return nil }
-        let prof = json["profile"] as? [String: Any]
-        return (prof?["nickname"] as? String) ?? "已登录用户"
+        if remoteBridgeOnline {
+            let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
+            if let json = await sendJson(method: "POST", path: "/api/sources/\(encoded)/auth/cookie", payload: ["cookie": cookie]) {
+                let prof = json["profile"] as? [String: Any]
+                return (prof?["nickname"] as? String) ?? "已认证听友"
+            }
+        }
+        return await pluginEngine.cookieLogin(sourceId: sourceId, cookie: cookie)
     }
 
     public func logoutAuth(sourceId: String) async {
-        let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
-        _ = await sendJson(method: "POST", path: "/api/sources/\(encoded)/auth/logout", payload: [:])
-    }
-
-    public func fetchSourceLibraryLikedSongs(sourceId: String) async -> [SongModel] {
-        let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
-        guard let json = await getJson(path: "/api/sources/\(encoded)/library"),
-              let rows = json["likedSongs"] as? [[String: Any]] else {
-            return []
+        if remoteBridgeOnline {
+            let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
+            _ = await sendJson(method: "POST", path: "/api/sources/\(encoded)/auth/logout", payload: [:])
         }
-        return rows.compactMap { Self.parseSongRow($0, fallbackSource: sourceId) }
-    }
-
-    /// 拉取指定平台当前账号已同步的个人歌单列表（GET /api/sources/{sourceId}/library）。
-    public func fetchSourcePlaylists(sourceId: String) async -> [PlaylistSummaryModel] {
-        let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
-        guard let json = await getJson(path: "/api/sources/\(encoded)/library"),
-              let rows = json["playlists"] as? [[String: Any]] else {
-            return []
-        }
-        return rows.compactMap { Self.parsePlaylistRow($0, fallbackSource: sourceId) }
-    }
-
-    /// 拉取首页聚合推荐完整数据包（精选曲目、专属/推荐歌单、热门新碟唱片）。
-    public func fetchRecommendBundle(pluginId: String = "") async -> RecommendBundleModel {
-        let normalized = pluginId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let query = (normalized.isEmpty || normalized == "aggregate") ? "" : "?pluginId=\(encodeQuery(normalized))"
-        guard let json = await getJson(path: "/api/recommend\(query)") else {
-            return .empty
-        }
-        let fallbackSource = (normalized.isEmpty || normalized == "aggregate") ? "bridge" : normalized
-        let trackRows = (json["tracks"] as? [[String: Any]]) ?? []
-        let playlistRows = (json["playlists"] as? [[String: Any]]) ?? []
-        let albumRows = (json["albums"] as? [[String: Any]]) ?? []
-
-        let tracks = trackRows.compactMap { Self.parseSongRow($0, fallbackSource: fallbackSource) }
-        let playlists = playlistRows.compactMap { Self.parsePlaylistRow($0, fallbackSource: fallbackSource) }
-        let albums = albumRows.compactMap { Self.parseAlbumRow($0, fallbackSource: fallbackSource) }
-        return RecommendBundleModel(tracks: tracks, playlists: playlists, albums: albums)
-    }
-
-    /// 拉取歌单曲目详情列表（POST /api/detail，kind = "playlist"）。
-    public func fetchPlaylistDetail(sourceId: String, playlistId: String, name: String = "") async -> [SongModel] {
-        let body: [String: Any] = [
-            "sourceId": sourceId.isEmpty ? "netease" : sourceId,
-            "kind": "playlist",
-            "id": playlistId,
-            "name": name,
-        ]
-        guard let json = await sendJson(method: "POST", path: "/api/detail", payload: body),
-              let detail = json["detail"] as? [String: Any] else {
-            return []
-        }
-        let rows = (detail["tracks"] as? [[String: Any]]) ?? (detail["songs"] as? [[String: Any]]) ?? []
-        return rows.compactMap { Self.parseSongRow($0, fallbackSource: sourceId) }
-    }
-
-    /// 拉取专辑曲目详情列表（POST /api/detail，kind = "album"）。
-    public func fetchAlbumDetail(sourceId: String, albumId: String, name: String = "", artist: String = "") async -> [SongModel] {
-        let body: [String: Any] = [
-            "sourceId": sourceId.isEmpty ? "netease" : sourceId,
-            "kind": "album",
-            "id": albumId,
-            "name": name,
-            "artist": artist,
-        ]
-        guard let json = await sendJson(method: "POST", path: "/api/detail", payload: body),
-              let detail = json["detail"] as? [String: Any] else {
-            return []
-        }
-        let rows = (detail["songs"] as? [[String: Any]]) ?? (detail["tracks"] as? [[String: Any]]) ?? []
-        let fallbackCover = Self.normalizeHttpsImageUrl((detail["coverUrl"] as? String) ?? (detail["cover"] as? String))
-        let fallbackAlbum = (detail["name"] as? String) ?? name
-        return rows.compactMap { row in
-            guard let song = Self.parseSongRow(row, fallbackSource: sourceId) else { return nil }
-            let cover = song.coverUrl ?? fallbackCover
-            let alb = song.albumName.isEmpty ? fallbackAlbum : song.albumName
-            return SongModel(
-                id: song.id,
-                sourceId: song.sourceId,
-                title: song.title,
-                artistText: song.artistText,
-                albumName: alb,
-                durationMs: song.durationMs,
-                coverUrl: cover,
-                audioUrl: song.audioUrl,
-                localFileUrl: song.localFileUrl,
-                quality: song.quality
-            )
-        }
-    }
-
-    private static func parsePlaylistRow(_ row: [String: Any], fallbackSource: String) -> PlaylistSummaryModel? {
-        guard let id = (row["id"] as? String) ?? (row["id"] as? Int).map(String.init), !id.isEmpty else { return nil }
-        let name = (row["name"] as? String) ?? (row["title"] as? String) ?? ""
-        guard !name.isEmpty else { return nil }
-        let srcId = (row["sourceId"] as? String) ?? fallbackSource
-        let srcName = (row["sourceName"] as? String) ?? srcId
-        let rawCover = (row["coverUrl"] as? String) ?? (row["cover"] as? String)
-        let copywriter = (row["copywriter"] as? String) ?? (row["description"] as? String) ?? ""
-        let count = (row["trackCount"] as? Int) ?? (row["trackCount"] as? Double).map(Int.init) ?? 0
-        let personalized = (row["isPersonalized"] as? Bool) ?? false
-        return PlaylistSummaryModel(
-            id: id,
-            sourceId: srcId,
-            sourceName: srcName,
-            name: name,
-            coverUrl: Self.normalizeHttpsImageUrl(rawCover),
-            copywriter: copywriter,
-            trackCount: count,
-            isPersonalized: personalized
-        )
-    }
-
-    private static func parseAlbumRow(_ row: [String: Any], fallbackSource: String) -> AlbumSummaryModel? {
-        guard let id = (row["id"] as? String) ?? (row["id"] as? Int).map(String.init), !id.isEmpty else { return nil }
-        let name = (row["name"] as? String) ?? (row["title"] as? String) ?? ""
-        guard !name.isEmpty else { return nil }
-        let srcId = (row["sourceId"] as? String) ?? fallbackSource
-        let directArtist = (row["artistName"] as? String) ?? ""
-        let artistName = directArtist.isEmpty ? Self.extractArtistText(row["artists"] ?? row["artist"]) : directArtist
-        let rawCover = (row["coverUrl"] as? String) ?? (row["cover"] as? String)
-        let publishDate = (row["publishDate"] as? String) ?? ""
-        let count = (row["trackCount"] as? Int) ?? (row["trackCount"] as? Double).map(Int.init) ?? 0
-        return AlbumSummaryModel(
-            id: id,
-            sourceId: srcId,
-            name: name,
-            artistName: artistName,
-            coverUrl: Self.normalizeHttpsImageUrl(rawCover),
-            publishDate: publishDate,
-            trackCount: count
-        )
-    }
-
-    private static func extractArtistText(_ raw: Any?) -> String {
-        if let str = raw as? String, !str.isEmpty { return str }
-        if let arr = raw as? [[String: Any]] {
-            let names = arr.compactMap { $0["name"] as? String }.filter { !$0.isEmpty }
-            if !names.isEmpty { return names.joined(separator: " / ") }
-        }
-        if let arr = raw as? [String], !arr.isEmpty {
-            return arr.joined(separator: " / ")
-        }
-        return "未知歌手"
-    }
-
-    public func fetchBootstrap() async -> BootstrapCatalogResult {
-        guard let json = await getJson(path: "/api/bootstrap") else {
-            return BootstrapCatalogResult(configured: false, catalogName: "", items: [])
-        }
-        return parseBootstrapJson(json)
-    }
-
-    public func setBootstrapConfig(repoUrl: String) async -> BootstrapCatalogResult? {
-        guard let json = await sendJson(method: "POST", path: "/api/bootstrap/config", payload: ["repoUrl": repoUrl]) else {
-            return nil
-        }
-        return parseBootstrapJson(json)
-    }
-
-    public func connectBootstrapPlatforms(ids: [String]) async -> Int {
-        guard let json = await sendJson(method: "POST", path: "/api/bootstrap/connect", payload: ["ids": ids]),
-              let installed = json["installed"] as? [String] else {
-            return 0
-        }
-        return installed.count
-    }
-
-    private func parseBootstrapJson(_ json: [String: Any]) -> BootstrapCatalogResult {
-        let configured = (json["configured"] as? Bool) ?? false
-        let name = (json["catalogName"] as? String) ?? "云端音乐平台"
-        let rows = (json["availablePlatforms"] as? [[String: Any]]) ?? []
-        let items = rows.compactMap { row -> PluginRepoEntry? in
-            guard let dl = row["url"] as? String, !dl.isEmpty else { return nil }
-            return PluginRepoEntry(
-                id: (row["id"] as? String) ?? dl,
-                name: (row["name"] as? String) ?? "未命名平台",
-                version: (row["version"] as? String) ?? "1.0.0",
-                description: (row["description"] as? String) ?? "免登录即听访客音源",
-                url: dl,
-                sha256: row["sha256"] as? String,
-                installed: (row["installed"] as? Bool) ?? false
-            )
-        }
-        return BootstrapCatalogResult(configured: configured, catalogName: name, items: items)
-    }
-
-    public func fetchPluginRepo(url: String) async -> (name: String, items: [PluginRepoEntry])? {
-        _ = await sendJson(method: "POST", path: "/api/plugin-repos", payload: ["url": url])
-        guard let json = await getJson(path: "/api/plugin-repos/fetch?url=\(encodeQuery(url))"),
-              let feed = json["feed"] as? [String: Any] else {
-            return nil
-        }
-        let name = (feed["name"] as? String) ?? "插件源"
-        let rows = (feed["plugins"] as? [[String: Any]]) ?? []
-        let items = rows.compactMap { row -> PluginRepoEntry? in
-            guard let dl = row["url"] as? String, !dl.isEmpty else { return nil }
-            return PluginRepoEntry(
-                id: (row["id"] as? String) ?? dl,
-                name: (row["name"] as? String) ?? "未命名平台",
-                version: (row["version"] as? String) ?? "1.0.0",
-                description: (row["description"] as? String) ?? "",
-                url: dl,
-                sha256: row["sha256"] as? String,
-                installed: false
-            )
-        }
-        return (name, items)
+        await pluginEngine.logout(sourceId: sourceId)
     }
 }

@@ -1,16 +1,16 @@
-"""Linux GTK4 定制双色光学 SVG 图标、官方平台真实 Logo 加载器与 Cairo 径向水光波纹主题过渡层。"""
+"""Linux GTK4 定制双色光学 SVG 图标、动态插件平台图标加载器与 Cairo 径向水光波纹主题过渡层。"""
 
 from __future__ import annotations
 
 import math
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any
 
 ASSETS_ROOT = Path(__file__).resolve().parent.parent / 'assets'
 ICONS_DIR = ASSETS_ROOT / 'icons'
-PLATFORMS_DIR = ASSETS_ROOT / 'platforms'
-BUILTIN_PLATFORM_IDS = {'netease', 'qqmusic', 'kugou', 'kuwo', 'qishui', 'itunes', 'bilibili'}
+_DYNAMIC_ICON_CACHE: dict[str, bytes] = {}
 
 
 def create_coda_icon(
@@ -46,26 +46,54 @@ def get_coda_icon_path(name: str, active: bool = False) -> Path | None:
     return fallback if fallback.is_file() else None
 
 
-def create_platform_logo(gtk: Any, source_id: str, size: int = 28) -> Any | None:
-    """加载内置主流音乐平台官方真实 PNG Logo。"""
-    key = source_id.strip().lower()
-    if key not in BUILTIN_PLATFORM_IDS:
+def create_platform_logo(
+    gtk: Any,
+    icon_url: str | None,
+    size: int = 28,
+    base_url: str = 'http://127.0.0.1:4318',
+) -> Any | None:
+    """按插件声明的动态 iconUrl 加载平台图标（零内嵌商业 Logo 资源）。"""
+    if not icon_url or not isinstance(icon_url, str):
         return None
-    png_path = PLATFORMS_DIR / f'{key}.png'
-    if not png_path.is_file() or not hasattr(gtk.Image, 'new_from_file'):
+    resolved = icon_url.strip()
+    if resolved.startswith('/'):
+        resolved = f"{base_url.rstrip('/')}{resolved}"
+    if not resolved.startswith(('http://', 'https://')):
         return None
-    img = gtk.Image.new_from_file(str(png_path))
-    if hasattr(img, 'set_pixel_size'):
-        img.set_pixel_size(size)
-    if hasattr(img, 'set_valign') and hasattr(gtk, 'Align'):
-        img.set_valign(gtk.Align.CENTER)
-    if hasattr(img, 'add_css_class'):
-        img.add_css_class('coda-platform-logo')
-    return img
+    try:
+        raw = _DYNAMIC_ICON_CACHE.get(resolved)
+        if raw is None:
+            req = urllib.request.Request(resolved, headers={'User-Agent': 'Coda-Omni-Linux'})
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                raw = resp.read()
+            if len(raw) < 32:
+                return None
+            if len(_DYNAMIC_ICON_CACHE) > 64:
+                _DYNAMIC_ICON_CACHE.clear()
+            _DYNAMIC_ICON_CACHE[resolved] = raw
+        import gi
+
+        gi.require_version('Gdk', '4.0')
+        gi.require_version('GdkPixbuf', '2.0')
+        from gi.repository import Gdk, GdkPixbuf
+
+        loader = GdkPixbuf.PixbufLoader.new()
+        loader.write(raw)
+        loader.close()
+        pix = loader.get_pixbuf()
+        if pix is None:
+            return None
+        pic = gtk.Picture(width_request=size, height_request=size)
+        pic.set_paintable(Gdk.Texture.new_for_pixbuf(pix))
+        if hasattr(pic, 'add_css_class'):
+            pic.add_css_class('coda-platform-logo')
+        return pic
+    except Exception:
+        return None
 
 
 class ThemeWaveRippleOverlay:
-    """GTK4 原生 Cairo 径向水光波纹主题切换层（LeiBox / Byunie 风格，零 WebView）。"""
+    """GTK4 原生 Cairo 径向水光波纹主题切换层（零 WebView）。"""
 
     DURATION_SEC = 0.72
 

@@ -1,6 +1,12 @@
 // Apple 全端 iOS 纯色实心 + 细微银盐颗粒噪点矢量图标体系、官方平台真实 Logo 与径向水光波纹层。
 
+import ImageIO
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 enum CodaIconKind {
     case home
@@ -109,43 +115,107 @@ struct CodaIconView: View {
     }
 }
 
-/// 官方真实音乐平台图标视图（加载 Assets.xcassets 中的高清官方 Logo）。
+/// 动态音乐平台图标视图：优先加载插件下发的本地/远程图标，缺省使用插件品牌色与单字徽标。
 struct PlatformLogoView: View {
     let sourceId: String
     let name: String
+    var iconUrl: String? = nil
+    var brandColorHex: String? = nil
+    var glyph: String? = nil
     var size: CGFloat = 34
     var radius: CGFloat = 8
 
-    private static let builtinIds: Set<String> = ["netease", "qqmusic", "kugou", "kuwo", "qishui", "itunes", "bilibili"]
+    @State private var loadedImage: CGImage?
+
+    private var badgeColor: Color {
+        Self.parseHexColor(brandColorHex) ?? Color.accentColor.opacity(0.85)
+    }
+
+    private var badgeGlyph: String {
+        if let glyph, !glyph.isEmpty { return String(glyph.prefix(1)) }
+        let src = name.isEmpty ? sourceId : name
+        return String(src.prefix(1)).uppercased()
+    }
 
     var body: some View {
-        let key = sourceId.lowercased()
-        if Self.builtinIds.contains(key) {
-            Image("platform_\(key)")
-                .resizable()
-                .aspectRatio(contentMode: .fill)
+        Group {
+            if let cgImg = loadedImage {
+                Image(decorative: cgImg, scale: 1.0)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(badgeColor)
+                    Text(badgeGlyph)
+                        .font(.system(size: max(11, size * 0.44), weight: .bold))
+                        .foregroundColor(.white)
+                }
+                .codaIconFilmGrain(opacity: 0.14)
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Color.primary.opacity(0.10))
-                Text(String((name.isEmpty ? sourceId : name).prefix(1)).uppercased())
-                    .font(.system(size: max(11, size * 0.44), weight: .bold))
-                    .foregroundColor(.primary)
             }
-            .frame(width: size, height: size)
         }
+        .task(id: iconUrl ?? "") {
+            guard let iconUrl, !iconUrl.isEmpty else {
+                loadedImage = nil
+                return
+            }
+            if let data = await MediaArtworkFetcher.fetchData(from: iconUrl),
+               let src = CGImageSourceCreateWithData(data as CFData, nil),
+               let img = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+                loadedImage = img
+            }
+        }
+    }
+
+    private static func parseHexColor(_ raw: String?) -> Color? {
+        guard let raw else { return nil }
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        guard clean.count == 6, let value = UInt64(clean, radix: 16) else { return nil }
+        let r = Double((value >> 16) & 0xFF) / 255.0
+        let g = Double((value >> 8) & 0xFF) / 255.0
+        let b = Double(value & 0xFF) / 255.0
+        return Color(red: r, green: g, blue: b)
     }
 }
 
-/// Apple 原生高性能径向水光波纹主题切换层（LeiBox / Byunie 风格，零 WebView）。
+/// Apple 1:1 复刻 Windows PC 端双缓冲零闪屏液态玻璃主题折射波：锁旧帧 + 2/3 阶切比雪夫 5 瓣不规则波前渐进揭露新主题。
+enum ThemeWindowSnapshotter {
+    @MainActor
+    static func captureKeyWindow() -> CGImage? {
+        #if canImport(UIKit)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.first?.windows.first else {
+            return nil
+        }
+        let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+        let img = renderer.image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        return img.cgImage
+        #elseif canImport(AppKit)
+        guard let contentView = NSApp.keyWindow?.contentView,
+              let rep = contentView.bitmapImageRepForCachingDisplay(in: contentView.bounds) else {
+            return nil
+        }
+        contentView.cacheDisplay(in: contentView.bounds, to: rep)
+        return rep.cgImage
+        #else
+        return nil
+        #endif
+    }
+}
+
 struct ThemeWaveRippleOverlay: View {
     let triggerDate: Date?
     let origin: CGPoint
     let toLight: Bool
+    let oldSnapshot: CGImage?
+    let onFinished: () -> Void
 
-    private let duration: TimeInterval = 0.72
+    private let duration: TimeInterval = 0.78
 
     var body: some View {
         if let start = triggerDate {
@@ -153,8 +223,10 @@ struct ThemeWaveRippleOverlay: View {
                 let elapsed = timeline.date.timeIntervalSince(start)
                 if elapsed >= 0 && elapsed < duration {
                     let k = min(max(elapsed / duration, 0), 1)
-                    let ease = 1.0 - pow(1.0 - k, 2.4)
-                    let fade = pow(1.0 - k, 0.72) * min(1.0, k * 14.0 + 0.35)
+                    let ease = 1.0 - pow(1.0 - k, 2.45)
+                    let fade = pow(1.0 - k, 0.62) * min(1.0, k * 14.0 + 0.35)
+                    let a2 = elapsed * 2.8 + 0.55
+                    let a3 = elapsed * 3.6 + 1.65
 
                     Canvas { context, size in
                         let maxR = CGFloat(max(
@@ -162,64 +234,76 @@ struct ThemeWaveRippleOverlay: View {
                             hypot(Double(size.width - origin.x), Double(origin.y)),
                             hypot(Double(origin.x), Double(size.height - origin.y)),
                             hypot(Double(size.width - origin.x), Double(size.height - origin.y))
-                        )) + 84
+                        )) + 150
                         let r = max(2, maxR * CGFloat(ease))
-                        let outerR = r + 42
-                        let stops: [Gradient.Stop] = toLight ? [
-                            .init(color: .clear, location: max(0, (r - 96) / outerR)),
-                            .init(color: Color(red: 0.42, green: 0.78, blue: 1.0).opacity(0.16 * fade), location: max(0, (r - 36) / outerR)),
-                            .init(color: Color.white.opacity(0.76 * fade), location: min(0.99, r / outerR)),
-                            .init(color: Color(red: 0.52, green: 0.68, blue: 1.0).opacity(0.24 * fade), location: min(0.996, (r + 14) / outerR)),
-                            .init(color: .clear, location: 1.0),
-                        ] : [
-                            .init(color: .clear, location: max(0, (r - 96) / outerR)),
-                            .init(color: Color(red: 0.50, green: 0.38, blue: 0.94).opacity(0.20 * fade), location: max(0, (r - 36) / outerR)),
-                            .init(color: Color(red: 0.96, green: 0.42, blue: 0.68).opacity(0.54 * fade), location: max(0, (r - 8) / outerR)),
-                            .init(color: Color.white.opacity(0.72 * fade), location: min(0.99, r / outerR)),
-                            .init(color: Color(red: 0.42, green: 0.54, blue: 1.0).opacity(0.26 * fade), location: min(0.996, (r + 14) / outerR)),
-                            .init(color: .clear, location: 1.0),
-                        ]
+                        let swell: Double = 52.0
 
-                        let rect = CGRect(origin: .zero, size: size)
-                        context.fill(
-                            Path(rect),
-                            with: .radialGradient(Gradient(stops: stops), center: origin, startRadius: 0, endRadius: outerR)
-                        )
-
-                        func organicWavePath(radius: CGFloat, phase: Double) -> Path {
+                        func chebyshevWavePath(baseRadius: CGFloat) -> Path {
                             var p = Path()
                             let steps = 96
-                            let swell = min(30.0, Double(radius) * 0.08 + 10.0) * fade
                             for i in 0...steps {
-                                let a: Double = Double(i) / Double(steps) * .pi * 2.0
-                                let s1: Double = sin(2.0 * a + phase * 2.8)
-                                let s2: Double = sin(3.0 * a - phase * 3.5 + 1.6)
-                                let s3: Double = sin(5.0 * a + phase * 4.4 + 0.8)
-                                let harm: Double = 0.46 * s1 + 0.30 * s2 + 0.24 * s3
-                                let rr = max(CGFloat(2.0), radius + CGFloat(swell * harm))
-                                let cx: Double = cos(a)
-                                let sy: Double = sin(a)
-                                let pt = CGPoint(x: origin.x + CGFloat(cx) * rr, y: origin.y + CGFloat(sy) * rr)
+                                let theta = Double(i) / Double(steps) * .pi * 2.0
+                                let c = cos(theta)
+                                let s = sin(theta)
+                                let cc = c * c
+                                let ss = s * s
+                                let org = (cc - ss) * (0.56 * swell * cos(a2))
+                                    + (2.0 * c * s) * (0.56 * swell * sin(a2))
+                                    + (c * (4.0 * cc - 3.0)) * (0.44 * swell * cos(a3))
+                                    + (s * (3.0 - 4.0 * ss)) * (-0.44 * swell * sin(a3))
+                                let rr = max(CGFloat(2.0), baseRadius - CGFloat(org))
+                                let pt = CGPoint(x: origin.x + CGFloat(c) * rr, y: origin.y + CGFloat(s) * rr)
                                 if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
                             }
                             p.closeSubpath()
                             return p
                         }
 
-                        let ring = organicWavePath(radius: r, phase: elapsed)
-                        context.stroke(ring, with: .color(.white.opacity(0.84 * fade)), lineWidth: 2.2)
+                        let wavePath = chebyshevWavePath(baseRadius: r)
+                        let rect = CGRect(origin: .zero, size: size)
 
-                        if r > 22 {
-                            let echo = organicWavePath(radius: r - 16, phase: elapsed - 0.14)
-                            let echoColor = toLight
-                                ? Color(red: 0.56, green: 0.84, blue: 1.0).opacity(0.40 * fade)
-                                : Color(red: 0.96, green: 0.48, blue: 0.72).opacity(0.42 * fade)
-                            context.stroke(echo, with: .color(echoColor), lineWidth: 1.3)
+                        // 在波前之外精确锁住旧主题快照，波前扫过之处渐进揭露下方真实新主题（与 Windows 端 1:1 对齐）
+                        if let oldSnapshot {
+                            var outside = Path(rect)
+                            outside.addPath(wavePath)
+                            context.drawLayer { layerCtx in
+                                layerCtx.clip(to: outside, style: FillStyle(eoFill: true))
+                                layerCtx.draw(Image(decorative: oldSnapshot, scale: 1.0), in: rect)
+                            }
+                        }
+
+                        // 液态玻璃厚透镜弯月光晕、双层折射回响与虹彩色散边
+                        let outerR = r + 76
+                        let tint = toLight
+                            ? Color(red: 0.42, green: 0.80, blue: 1.00)
+                            : Color(red: 0.92, green: 0.42, blue: 0.78)
+                        let stops: [Gradient.Stop] = [
+                            .init(color: .clear, location: max(0, (r - 96) / outerR)),
+                            .init(color: tint.opacity(0.42 * fade), location: max(0, (r - 36) / outerR)),
+                            .init(color: Color.white.opacity(0.74 * fade), location: min(0.99, r / outerR)),
+                            .init(color: tint.opacity(0.24 * fade), location: min(0.996, (r + 18) / outerR)),
+                            .init(color: .clear, location: 1.0),
+                        ]
+                        context.fill(
+                            Path(rect),
+                            with: .radialGradient(Gradient(stops: stops), center: origin, startRadius: 0, endRadius: outerR)
+                        )
+                        context.stroke(wavePath, with: .color(.white.opacity(0.84 * fade)), lineWidth: 2.4)
+
+                        if r > 32 {
+                            let echoPath = chebyshevWavePath(baseRadius: r - 38)
+                            context.stroke(echoPath, with: .color(tint.opacity(0.48 * fade)), lineWidth: 1.6)
                         }
                     }
+                    .ignoresSafeArea()
                     .allowsHitTesting(false)
+                } else {
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .onAppear { onFinished() }
                 }
             }
+            .ignoresSafeArea()
             .allowsHitTesting(false)
         }
     }

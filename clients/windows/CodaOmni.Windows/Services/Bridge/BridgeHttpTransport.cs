@@ -79,6 +79,18 @@ public sealed class BridgeHttpTransport
         return text;
     }
 
+    public async Task<string> PutJsonStrictAsync(string relativePath, object payload)
+    {
+        var json = JsonSerializer.Serialize(payload);
+        using var resp = await Http.PutAsync(
+            BuildUrl(relativePath),
+            new StringContent(json, Encoding.UTF8, "application/json")
+        );
+        var text = await resp.Content.ReadAsStringAsync();
+        if (!resp.IsSuccessStatusCode) throw new InvalidOperationException(ExtractError(text));
+        return text;
+    }
+
     public static string ExtractError(string raw)
     {
         try
@@ -109,17 +121,7 @@ public sealed class BridgeHttpTransport
         var eyebrow = s.TryGetProperty("eyebrowLabel", out var ebEl) && ebEl.ValueKind == JsonValueKind.String
             && !string.IsNullOrWhiteSpace(ebEl.GetString())
             ? ebEl.GetString()!
-            : sourceId switch
-            {
-                "netease" => "网易云 · 热歌精选",
-                "qqmusic" => "QQ 音乐 · 流行榜单",
-                "kugou" => "酷狗 · 热门精选",
-                "kuwo" => "酷我 · 飙升热榜",
-                "qishui" => "汽水 · 热门发现",
-                "itunes" => "Apple Music · 官方榜单",
-                "bilibili" => "B 站 · 音乐排行",
-                _ => string.IsNullOrWhiteSpace(sourceName) ? "每日精选" : $"{sourceName} · 精选"
-            };
+            : (string.IsNullOrWhiteSpace(sourceName) ? "每日精选" : $"{sourceName} · 精选");
 
         return new SongItem
         {

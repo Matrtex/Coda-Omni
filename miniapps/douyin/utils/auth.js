@@ -2,26 +2,44 @@
 
 const http = require('./http');
 
-function getBootstrap() {
-  return http.requestJson({ url: http.buildUrl('/api/bootstrap') }).catch(() => ({
+function getBootstrap(refresh) {
+  const path = refresh ? '/api/bootstrap?refresh=1' : '/api/bootstrap';
+  return http.requestJson({ url: http.buildUrl(path) }).catch(() => ({
     configured: false,
+    discoveryMode: 'community',
+    disclaimerAccepted: false,
     availablePlatforms: []
   }));
 }
 
-function setBootstrapConfig(repoUrl) {
+function setBootstrapConfig(repoUrl, reset) {
   return http.requestJson({
     url: http.buildUrl('/api/bootstrap/config'),
     method: 'POST',
-    data: { repoUrl }
+    data: { repoUrl: repoUrl || '', reset: Boolean(reset) }
   });
 }
 
-function connectBootstrapPlatforms(ids) {
+function connectBootstrapPlatforms(ids, force, acceptDisclaimer) {
   return http.requestJson({
     url: http.buildUrl('/api/bootstrap/connect'),
     method: 'POST',
-    data: { ids }
+    data: { ids, force: Boolean(force), acceptDisclaimer: Boolean(acceptDisclaimer) }
+  });
+}
+
+function uninstallPlugin(pluginId) {
+  return http.requestJson({
+    url: http.buildUrl('/api/plugins/' + encodeURIComponent(pluginId)),
+    method: 'DELETE'
+  });
+}
+
+function togglePlatform(sourceId, enabled) {
+  return http.requestJson({
+    url: http.buildUrl('/api/platforms/' + encodeURIComponent(sourceId) + '/toggle'),
+    method: 'PATCH',
+    data: { enabled: Boolean(enabled) }
   });
 }
 
@@ -116,6 +134,8 @@ module.exports = {
   getBootstrap,
   setBootstrapConfig,
   connectBootstrapPlatforms,
+  uninstallPlugin,
+  togglePlatform,
   getAuthSummary,
   createQrLogin,
   pollQrLogin,

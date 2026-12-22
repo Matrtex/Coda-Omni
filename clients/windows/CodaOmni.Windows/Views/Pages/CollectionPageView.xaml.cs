@@ -36,6 +36,14 @@ public partial class CollectionPageView : UserControl
         }
     }
 
+    private void OnGroupFilterChipClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null && sender is FrameworkElement { DataContext: PlaylistGroupFilterChip chip })
+        {
+            Vm.SelectCollectionGroupFilter(chip.GroupKey);
+        }
+    }
+
     private async void OnPlaylistPlayBtnClick(object sender, RoutedEventArgs e)
     {
         if (Vm is not null && sender is FrameworkElement { DataContext: UserPlaylistItem playlist })

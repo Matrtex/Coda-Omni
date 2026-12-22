@@ -50,6 +50,22 @@ class BridgeClient:
         except Exception:
             return False
 
+    def uninstall_plugin(self, plugin_id: str) -> bool:
+        try:
+            encoded = urllib.parse.quote(plugin_id, safe='')
+            self._request_json('DELETE', f'/api/plugins/{encoded}')
+            return True
+        except Exception:
+            return False
+
+    def toggle_platform(self, source_id: str, enabled: bool) -> bool:
+        try:
+            encoded = urllib.parse.quote(source_id, safe='')
+            self._request_json('PATCH', f'/api/platforms/{encoded}/toggle', {'enabled': enabled})
+            return True
+        except Exception:
+            return False
+
     def install_plugin_zip(self, zip_path: str) -> bool:
         raw = Path(zip_path).read_bytes()
         req = urllib.request.Request(
@@ -302,17 +318,27 @@ class BridgeClient:
         except Exception:
             return []
 
-    def get_bootstrap(self) -> dict[str, Any]:
+    def get_bootstrap(self, refresh: bool = False) -> dict[str, Any]:
         try:
-            return self._request_json('GET', '/api/bootstrap')
+            path = '/api/bootstrap?refresh=1' if refresh else '/api/bootstrap'
+            return self._request_json('GET', path)
         except Exception:
-            return {'configured': False, 'availablePlatforms': []}
+            return {'configured': False, 'discoveryMode': 'community', 'availablePlatforms': []}
 
-    def set_bootstrap_config(self, repo_url: str) -> dict[str, Any]:
-        return self._request_json('POST', '/api/bootstrap/config', {'repoUrl': repo_url})
+    def set_bootstrap_config(self, repo_url: str, reset: bool = False) -> dict[str, Any]:
+        return self._request_json('POST', '/api/bootstrap/config', {'repoUrl': repo_url, 'reset': reset})
 
-    def connect_bootstrap_platforms(self, ids: list[str]) -> dict[str, Any]:
-        return self._request_json('POST', '/api/bootstrap/connect', {'ids': ids})
+    def connect_bootstrap_platforms(
+        self,
+        ids: list[str],
+        force: bool = False,
+        accept_disclaimer: bool = False,
+    ) -> dict[str, Any]:
+        return self._request_json(
+            'POST',
+            '/api/bootstrap/connect',
+            {'ids': ids, 'force': force, 'acceptDisclaimer': accept_disclaimer},
+        )
 
     def fetch_plugin_repo(self, repo_url: str) -> dict[str, Any]:
         self._request_json('POST', '/api/plugin-repos', {'url': repo_url})
@@ -347,3 +373,23 @@ class BridgeClient:
             return str(res.get('message') or '已完成配置与音源规则热刷新')
         except Exception:
             return '热刷新失败：本地桥接引擎未就绪。'
+
+    def get_network_proxy(self) -> dict[str, Any]:
+        try:
+            return self._request_json('GET', '/api/network/proxy')
+        except Exception:
+            return {'ok': False, 'config': {'mode': 'system', 'protocol': 'http', 'host': '127.0.0.1', 'port': 7890, 'scope': 'overseas'}}
+
+    def save_network_proxy(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request_json('PUT', '/api/network/proxy', payload)
+
+    def test_network_proxy(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._request_json('POST', '/api/network/proxy/test', payload or {})
+
+    def password_login(self, source_id: str, phone: str, password: str, country_code: str = '86') -> dict[str, Any]:
+        encoded = urllib.parse.quote(source_id, safe='')
+        return self._request_json(
+            'POST',
+            f'/api/sources/{encoded}/auth/password',
+            {'phone': phone.strip(), 'password': password, 'countryCode': country_code.strip() or '86'},
+        )

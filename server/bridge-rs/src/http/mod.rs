@@ -1,10 +1,11 @@
-// Axum HTTP 网关路由主入口：定义全局桥接状态（含内置多平台适配器）与全部 REST/代理路由装配。
+// Axum HTTP 网关路由主入口：纯插件沙盒桥接架构（零内置商业平台），统一装配插件下载/管理、鉴权、媒体聚合、代理与跨端同步路由。
 
 pub mod auth;
 pub mod bootstrap;
-mod builtin_auth;
-mod builtin_media;
+pub mod discovery;
 mod media;
+mod media_playback;
+pub mod network;
 mod plugins;
 pub mod proxy;
 mod sources;
@@ -13,9 +14,9 @@ pub mod update;
 
 use crate::domain::auth_store::AuthSessionStore;
 use crate::domain::models::BRIDGE_VERSION;
+use crate::http::network::NetworkProxyManager;
 use crate::http::proxy::ProxyTicketStore;
 use crate::http::update::UpdateManager;
-use crate::providers::BuiltInProviderRegistry;
 use crate::runtime::lx_manager::LxSourceManager;
 use crate::runtime::plugin_manager::PluginManager;
 use axum::extract::{DefaultBodyLimit, State};
@@ -33,49 +34,50 @@ pub struct BridgeState {
     pub data_dir: PathBuf,
     pub sync_path: PathBuf,
     pub auth_store: AuthSessionStore,
-    pub providers: BuiltInProviderRegistry,
-    pub builtin_enabled: bool,
     pub plugin_manager: PluginManager,
     pub lx_manager: LxSourceManager,
     pub proxy_tickets: ProxyTicketStore,
     pub update_manager: UpdateManager,
+    pub network: Arc<NetworkProxyManager>,
     pub http_client: reqwest::Client,
 }
 
 impl BridgeState {
+    pub fn http_for_overseas(&self) -> reqwest::Client {
+        self.network.overseas_client()
+    }
+
+    pub fn http_for_source(&self, source_id: &str) -> reqwest::Client {
+        self.network.client_for_source(source_id)
+    }
+
+    pub fn http_for_url(&self, raw_url: &str) -> reqwest::Client {
+        self.network.client_for_url(raw_url)
+    }
+
     pub fn new(data_dir: PathBuf) -> Result<Arc<Self>, String> {
-        let disable_env = std::env::var("CODA_DISABLE_BUILTIN_PROVIDERS")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false);
-        Self::new_with_builtins(data_dir, !disable_env)
-    }
-
-    pub fn new_without_builtins(data_dir: PathBuf) -> Result<Arc<Self>, String> {
-        Self::new_with_builtins(data_dir, false)
-    }
-
-    pub fn new_with_builtins(data_dir: PathBuf, builtin_enabled: bool) -> Result<Arc<Self>, String> {
         fs::create_dir_all(&data_dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
-        let http_client = reqwest::Client::builder()
-            .user_agent("Coda-Omni/0.1 (Noncommercial)")
-            .build()
-            .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))?;
+        let network = Arc::new(NetworkProxyManager::new(&data_dir)?);
+        let http_client = network.direct_client();
         let auth_store = AuthSessionStore::new(&data_dir);
-        let providers = BuiltInProviderRegistry::new(&data_dir);
-        let plugin_manager = PluginManager::new(&data_dir, http_client.clone())?;
-        let lx_manager = LxSourceManager::new(&data_dir, http_client.clone())?;
+        let plugin_manager = PluginManager::new(&data_dir, network.clone())?;
+        let lx_manager = LxSourceManager::new(&data_dir, network.clone())?;
         Ok(Arc::new(Self {
             sync_path: data_dir.join("sync-snapshot.json"),
             data_dir,
             auth_store,
-            providers,
-            builtin_enabled,
             plugin_manager,
             lx_manager,
             proxy_tickets: ProxyTicketStore::default(),
             update_manager: UpdateManager::default(),
+            network,
             http_client,
         }))
+    }
+
+    /// 兼容历史测试入口（纯插件模式下与 new 完全等价）。
+    pub fn new_without_builtins(data_dir: PathBuf) -> Result<Arc<Self>, String> {
+        Self::new(data_dir)
     }
 }
 
@@ -96,12 +98,14 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/health", get(health))
         .route("/api/bootstrap", get(bootstrap::get_bootstrap))
         .route("/api/bootstrap/config", post(bootstrap::set_bootstrap_config))
+        .route("/api/bootstrap/disclaimer", post(bootstrap::accept_disclaimer))
         .route("/api/bootstrap/connect", post(bootstrap::connect_bootstrap_platforms))
         .route("/api/platforms/{id}/toggle", patch(sources::toggle_platform))
         .route("/api/plugins", get(plugins::list_plugins))
         .route("/api/plugins/install-zip", post(plugins::install_plugin_zip))
         .route("/api/plugins/install-url", post(plugins::install_plugin_url))
         .route("/api/plugins/install-dir", post(plugins::install_plugin_dir))
+        .route("/api/plugins/{id}/icon", get(plugins::get_plugin_icon))
         .route("/api/plugins/{id}/mode", patch(plugins::set_plugin_mode))
         .route("/api/plugins/{id}", delete(plugins::uninstall_plugin))
         .route(
@@ -124,15 +128,23 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/sources/{id}/auth/qr/cancel", post(auth::cancel_qr_login))
         .route("/api/sources/{id}/auth/sms/send", post(auth::send_sms_code))
         .route("/api/sources/{id}/auth/sms/login", post(auth::sms_login))
+        .route("/api/sources/{id}/auth/password", post(auth::password_login))
+        .route("/api/sources/{id}/auth/local-accounts", get(auth::get_local_accounts))
+        .route("/api/sources/{id}/auth/local-quick", post(auth::local_quick_login))
         .route("/api/sources/{id}/auth/cookie", post(auth::cookie_login))
         .route("/api/sources/{id}/auth/logout", post(auth::logout_auth))
+        .route(
+            "/api/network/proxy",
+            get(network::get_proxy_config).put(network::update_proxy_config),
+        )
+        .route("/api/network/proxy/test", post(network::test_proxy_connectivity))
         .route("/api/recommend", get(media::aggregate_recommend))
         .route("/api/comments", post(media::resolve_comments))
         .route("/api/detail", post(media::resolve_detail))
-        .route("/api/search/hot", get(media::hot_search_keywords))
+        .route("/api/search/hot", get(media_playback::hot_search_keywords))
         .route("/api/aggregate/search", post(media::aggregate_search))
-        .route("/api/playback/resolve", post(media::resolve_playback))
-        .route("/api/lyrics/resolve", post(media::resolve_lyrics))
+        .route("/api/playback/resolve", post(media_playback::resolve_playback))
+        .route("/api/lyrics/resolve", post(media_playback::resolve_lyrics))
         .route("/api/proxy/audio", get(proxy::proxy_audio))
         .route("/api/proxy/image", get(proxy::proxy_image))
         .route("/api/sync", get(sync::pull_sync).put(sync::push_sync))
@@ -154,27 +166,25 @@ pub(crate) fn err_resp(status: StatusCode, msg: impl Into<String>) -> Response {
 }
 
 async fn health(State(st): State<Arc<BridgeState>>) -> Response {
-    let builtin_count = if st.builtin_enabled {
-        st.providers.list_active_sources().len()
-    } else {
-        0
-    };
+    let source_count = st.plugin_manager.list_sources().len();
     ok(json!({
         "ok": true,
         "name": "Coda-Omni Bridge (Rust)",
         "engine": "rust-quickjs",
         "version": BRIDGE_VERSION,
+        "pluginOnlyMode": true,
+        "pluginHubV1": true,
         "alwaysProxyAudio": true,
         "catalogDetail": true,
-        "amllTtmlLyrics": true,
-        "neteaseEapiQr": true,
         "recommendShelves": true,
         "commentTotals": true,
         "hotSearch": true,
-        "qqAuthV2": true,
-        "builtinPlatformCount": builtin_count,
+        "networkProxy": true,
+        "nativeAuthV2": true,
+        "playlistGrouping": true,
+        "builtinPlatformCount": 0,
         "pluginCount": st.plugin_manager.list_plugins().len(),
-        "sourceCount": st.plugin_manager.list_sources().len() + builtin_count,
+        "sourceCount": source_count,
         "lxSourceCount": st.lx_manager.list().len(),
     }))
 }

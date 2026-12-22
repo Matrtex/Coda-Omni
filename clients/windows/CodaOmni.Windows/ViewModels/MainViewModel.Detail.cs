@@ -17,6 +17,7 @@ public sealed partial class MainViewModel
     private string _activeCollectionTitle = string.Empty;
     private string _activeCollectionSubtitle = string.Empty;
     private string _activeCollectionKind = "tracks";
+    private string _selectedCollectionGroupKey = "all";
     private bool _isLoadingDetail;
 
     public ArtistItem? ActiveArtist
@@ -77,6 +78,8 @@ public sealed partial class MainViewModel
         private set => SetField(ref _activeCollectionSubtitle, value);
     }
 
+    public Visibility CollectionGroupedPlaylistsVisibility =>
+        _activeCollectionKind == "grouped-playlists" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility CollectionPlaylistsVisibility =>
         _activeCollectionKind == "playlists" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility CollectionArtistsVisibility =>
@@ -86,11 +89,13 @@ public sealed partial class MainViewModel
     public Visibility CollectionTracksVisibility =>
         _activeCollectionKind == "tracks" ? Visibility.Visible : Visibility.Collapsed;
 
-    /// 从主页或搜索发现点击任意带「>」的分区标题进入完整浏览视图。
+    /// 从主页、侧边栏或搜索发现点击任意带「>」的分区标题进入完整浏览视图。
     public void OpenHomeCollection(string sectionKey)
     {
         PushCurrentDetailHistory();
         CollectionPlaylists.Clear();
+        CollectionPlaylistGroups.Clear();
+        CollectionGroupFilters.Clear();
         CollectionArtists.Clear();
         CollectionAlbums.Clear();
         CollectionTracks.Clear();
@@ -101,10 +106,10 @@ public sealed partial class MainViewModel
         switch (sectionKey)
         {
             case "my-playlists":
-                _activeCollectionKind = "playlists";
+                _activeCollectionKind = "grouped-playlists";
+                _selectedCollectionGroupKey = "all";
                 ActiveCollectionTitle = "我的歌单";
-                foreach (var pl in UserPlaylists) CollectionPlaylists.Add(pl);
-                ActiveCollectionSubtitle = $"共 {CollectionPlaylists.Count} 个个人与收藏歌单";
+                RefreshCollectionPlaylistGroups();
                 break;
             case "recommend-playlists":
                 _activeCollectionKind = "playlists";
@@ -169,11 +174,60 @@ public sealed partial class MainViewModel
                 break;
         }
 
+        OnPropertyChanged(nameof(CollectionGroupedPlaylistsVisibility));
         OnPropertyChanged(nameof(CollectionPlaylistsVisibility));
         OnPropertyChanged(nameof(CollectionArtistsVisibility));
         OnPropertyChanged(nameof(CollectionAlbumsVisibility));
         OnPropertyChanged(nameof(CollectionTracksVisibility));
         ActivePage = "collection";
+    }
+
+    public void SelectCollectionGroupFilter(string groupKey)
+    {
+        _selectedCollectionGroupKey = string.IsNullOrWhiteSpace(groupKey) ? "all" : groupKey;
+        RefreshCollectionPlaylistGroups();
+    }
+
+    internal void RefreshCollectionPlaylistGroups()
+    {
+        CollectionGroupFilters.Clear();
+        CollectionPlaylistGroups.Clear();
+
+        CollectionGroupFilters.Add(new PlaylistGroupFilterChip
+        {
+            GroupKey = "all",
+            Label = "全部",
+            Count = UserPlaylists.Count,
+            IsSelected = string.Equals(_selectedCollectionGroupKey, "all", StringComparison.OrdinalIgnoreCase),
+        });
+
+        foreach (var g in GroupedUserPlaylists)
+        {
+            CollectionGroupFilters.Add(new PlaylistGroupFilterChip
+            {
+                GroupKey = g.GroupKey,
+                Label = g.DisplayTitle,
+                Count = g.Count,
+                IsSelected = string.Equals(_selectedCollectionGroupKey, g.GroupKey, StringComparison.OrdinalIgnoreCase),
+            });
+            if (string.Equals(_selectedCollectionGroupKey, "all", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(_selectedCollectionGroupKey, g.GroupKey, StringComparison.OrdinalIgnoreCase))
+            {
+                CollectionPlaylistGroups.Add(g);
+            }
+        }
+
+        if (CollectionPlaylistGroups.Count == 0 && GroupedUserPlaylists.Count > 0)
+        {
+            _selectedCollectionGroupKey = "all";
+            foreach (var g in GroupedUserPlaylists) CollectionPlaylistGroups.Add(g);
+            if (CollectionGroupFilters.Count > 0) CollectionGroupFilters[0].IsSelected = true;
+        }
+
+        var shownCount = CollectionPlaylistGroups.Sum(g => g.Count);
+        ActiveCollectionSubtitle = GroupedUserPlaylists.Count > 1
+            ? $"共 {shownCount} 个歌单 · 按平台与创建/收藏划分为 {GroupedUserPlaylists.Count} 个分组"
+            : $"共 {shownCount} 个个人与收藏歌单";
     }
 
     public bool IsActiveArtistFollowed =>
@@ -212,7 +266,7 @@ public sealed partial class MainViewModel
         var placeholder = new ArtistItem
         {
             Id = artistId ?? string.Empty,
-            SourceId = string.IsNullOrWhiteSpace(sourceId) ? "netease" : sourceId,
+            SourceId = sourceId ?? string.Empty,
             Name = artistName,
         };
         ActiveArtist = placeholder;
@@ -256,7 +310,7 @@ public sealed partial class MainViewModel
         var placeholder = new AlbumItem
         {
             Id = albumId ?? string.Empty,
-            SourceId = string.IsNullOrWhiteSpace(sourceId) ? "netease" : sourceId,
+            SourceId = sourceId ?? string.Empty,
             Name = albumName,
             ArtistName = string.IsNullOrWhiteSpace(artistName) ? "未知歌手" : artistName,
         };
