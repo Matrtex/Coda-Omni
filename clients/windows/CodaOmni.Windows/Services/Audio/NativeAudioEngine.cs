@@ -1,5 +1,6 @@
-// Windows 原生双轨 WPF MediaPlayer 播放与队列状态机（支持循环/随机与平滑音量过渡）。
+// Windows 原生双轨 WPF MediaPlayer 播放与队列状态机（支持高精亚帧时钟插值、循环/随机与平滑音量过渡）。
 
+using System.Diagnostics;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CodaOmni.Windows.Models;
@@ -13,6 +14,10 @@ public sealed class NativeAudioEngine
     private List<SongItem> _queue = new();
     private int _cursor = -1;
     private bool _mediaOpened;
+    private long _lastRawPosMs = -1;
+    private long _clockAnchorPosMs;
+    private long _clockAnchorTicks;
+    private long _lastRawAdvanceTicks;
 
     public event Action<long, long>? ProgressUpdated;
     public event Action? TrackEnded;
@@ -36,16 +41,19 @@ public sealed class NativeAudioEngine
         _player.MediaOpened += (_, _) =>
         {
             _mediaOpened = true;
+            var posMs = (long)_player.Position.TotalMilliseconds;
             var durMs = _player.NaturalDuration.HasTimeSpan
                 ? (long)_player.NaturalDuration.TimeSpan.TotalMilliseconds
                 : CurrentSong?.DurationMs ?? 0;
-            ProgressUpdated?.Invoke((long)_player.Position.TotalMilliseconds, durMs);
+            ResetClockAnchor(posMs);
+            ProgressUpdated?.Invoke(posMs, durMs);
             if (IsPlaying) _player.Play();
         };
         _player.MediaFailed += (_, e) =>
         {
             _mediaOpened = false;
             IsPlaying = false;
+            ResetClockAnchor(0);
             PlayStateChanged?.Invoke(false);
             var msg = e.ErrorException?.Message ?? "音频流解码失败";
             PlaybackFailed?.Invoke(msg);
@@ -55,21 +63,56 @@ public sealed class NativeAudioEngine
             if (!_mediaOpened) return;
             _mediaOpened = false;
             IsPlaying = false;
+            ResetClockAnchor(0);
             PlayStateChanged?.Invoke(false);
             TrackEnded?.Invoke();
         };
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
+        _timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
         _timer.Tick += (_, _) =>
         {
             if (!IsPlaying || !_mediaOpened) return;
-            var posMs = (long)_player.Position.TotalMilliseconds;
+            var rawPosMs = (long)_player.Position.TotalMilliseconds;
             var durMs = _player.NaturalDuration.HasTimeSpan
                 ? (long)_player.NaturalDuration.TimeSpan.TotalMilliseconds
                 : CurrentSong?.DurationMs ?? 0;
-            ProgressUpdated?.Invoke(posMs, durMs);
+            var smoothPosMs = SampleInterpolatedPositionMs(rawPosMs, durMs);
+            ProgressUpdated?.Invoke(smoothPosMs, durMs);
         };
         _timer.Start();
+    }
+
+    private void ResetClockAnchor(long posMs)
+    {
+        var now = Stopwatch.GetTimestamp();
+        _lastRawPosMs = posMs;
+        _clockAnchorPosMs = Math.Max(0, posMs);
+        _clockAnchorTicks = now;
+        _lastRawAdvanceTicks = now;
+    }
+
+    /// 补偿 WPF MediaPlayer.Position 在网络流下 100~250ms 才跳变一次的粗糙粒度，提供 60fps 亚帧级平滑播放时钟。
+    private long SampleInterpolatedPositionMs(long rawPosMs, long durMs)
+    {
+        var now = Stopwatch.GetTimestamp();
+        if (_lastRawPosMs < 0 || rawPosMs != _lastRawPosMs)
+        {
+            _lastRawPosMs = rawPosMs;
+            _clockAnchorPosMs = Math.Max(0, rawPosMs);
+            _clockAnchorTicks = now;
+            _lastRawAdvanceTicks = now;
+            return _clockAnchorPosMs;
+        }
+
+        // 若底层解码器停滞超 320ms（如网络缓冲），立即停止前向插值防止歌词抢跑
+        var sinceRawMoveMs = (now - _lastRawAdvanceTicks) * 1000.0 / Stopwatch.Frequency;
+        if (sinceRawMoveMs > 320.0)
+        {
+            return _clockAnchorPosMs;
+        }
+        var elapsedMs = (now - _clockAnchorTicks) * 1000.0 / Stopwatch.Frequency;
+        var estimated = _clockAnchorPosMs + (long)Math.Round(Math.Clamp(elapsedMs, 0.0, 320.0));
+        return durMs > 0 ? Math.Min(estimated, durMs) : estimated;
     }
 
     public void SetQueue(IEnumerable<SongItem> songs, int startIndex)
@@ -139,6 +182,8 @@ public sealed class NativeAudioEngine
     private void StopAndReset()
     {
         _mediaOpened = false;
+        _lastRawPosMs = -1;
+        ResetClockAnchor(0);
         try { _player.Stop(); _player.Close(); } catch { }
         IsPlaying = false;
         PlayStateChanged?.Invoke(false);
@@ -147,6 +192,8 @@ public sealed class NativeAudioEngine
     public void PlayUri(Uri sourceUri)
     {
         _mediaOpened = false;
+        _lastRawPosMs = -1;
+        ResetClockAnchor(0);
         try { _player.Stop(); _player.Close(); } catch { }
         _player.Open(sourceUri);
         _player.Play();
@@ -161,9 +208,11 @@ public sealed class NativeAudioEngine
         {
             _player.Pause();
             IsPlaying = false;
+            ResetClockAnchor((long)_player.Position.TotalMilliseconds);
         }
         else
         {
+            ResetClockAnchor((long)_player.Position.TotalMilliseconds);
             _player.Play();
             IsPlaying = true;
         }
@@ -173,7 +222,9 @@ public sealed class NativeAudioEngine
     public void SeekToMs(long ms)
     {
         if (CurrentSong is null) return;
-        _player.Position = TimeSpan.FromMilliseconds(Math.Max(0, ms));
+        var clamped = Math.Max(0, ms);
+        _player.Position = TimeSpan.FromMilliseconds(clamped);
+        ResetClockAnchor(clamped);
     }
 
     public SongItem? MoveNext(bool manual = true)

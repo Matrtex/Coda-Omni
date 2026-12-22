@@ -46,6 +46,12 @@ public sealed class WindowsAppSettings
 
     /// 代理分流范围：overseas（智能分流：仅 GitHub 更新与 Apple Music 走代理）/ global（全局代理）。
     public string ProxyScope { get; set; } = "overseas";
+
+    /// 桌面歌词用户上次拖动保存的水平中心坐标（DIP，空表示尚未拖动过、默认水平居中）。
+    public double? DesktopLyricsCenterX { get; set; }
+
+    /// 桌面歌词用户上次拖动保存的顶部坐标（DIP，空表示默认贴近屏幕底部）。
+    public double? DesktopLyricsTop { get; set; }
 }
 
 public sealed class LocalLibraryService
@@ -87,6 +93,14 @@ public sealed class LocalLibraryService
         if (string.IsNullOrWhiteSpace(loaded.SelectedPlatformId))
         {
             loaded.SelectedPlatformId = "aggregate";
+        }
+        if (loaded.DesktopLyricsCenterX.HasValue && !double.IsFinite(loaded.DesktopLyricsCenterX.Value))
+        {
+            loaded.DesktopLyricsCenterX = null;
+        }
+        if (loaded.DesktopLyricsTop.HasValue && !double.IsFinite(loaded.DesktopLyricsTop.Value))
+        {
+            loaded.DesktopLyricsTop = null;
         }
         return loaded;
     }

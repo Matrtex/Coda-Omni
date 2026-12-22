@@ -1,4 +1,4 @@
-// Apple Music 风格逐字/逐行进度同步歌词变色辅助器：支持多行自然折行、柔焦过渡羽化边缘与零 GC 冻结画刷。
+// Apple Music 风格逐字/逐行进度同步歌词变色辅助器：支持 YRC/TTML 毫秒级逐字同步、16 阶零 GC 平滑羽化与纯 LRC 智能演唱时长估算。
 
 using System.Globalization;
 using System.Windows;
@@ -11,15 +11,9 @@ namespace CodaOmni.Windows.Services;
 
 public static class KaraokeLyricHelper
 {
-    private static readonly SolidColorBrush DarkSungFull = Freeze(0xFF, 0xFF, 0xFF, 0xFF);
-    private static readonly SolidColorBrush DarkEdge1 = Freeze(0xDD, 0xFF, 0xFF, 0xFF);
-    private static readonly SolidColorBrush DarkEdge2 = Freeze(0xA4, 0xFF, 0xFF, 0xFF);
-    private static readonly SolidColorBrush DarkUnsung = Freeze(0x6B, 0xFF, 0xFF, 0xFF);
-
-    private static readonly SolidColorBrush LightSungFull = Freeze(0xF5, 0x14, 0x16, 0x20);
-    private static readonly SolidColorBrush LightEdge1 = Freeze(0xCC, 0x14, 0x16, 0x20);
-    private static readonly SolidColorBrush LightEdge2 = Freeze(0x92, 0x14, 0x16, 0x20);
-    private static readonly SolidColorBrush LightUnsung = Freeze(0x5E, 0x14, 0x16, 0x20);
+    private const int RampSteps = 16;
+    private static readonly SolidColorBrush[] DarkRamp = BuildRamp(0xFF, 0xFF, 0xFF, 0x68, 0xFF);
+    private static readonly SolidColorBrush[] LightRamp = BuildRamp(0x14, 0x16, 0x20, 0x5A, 0xF5);
 
     public static readonly DependencyProperty LineProperty = DependencyProperty.RegisterAttached(
         "Line", typeof(LyricLineItem), typeof(KaraokeLyricHelper),
@@ -73,13 +67,49 @@ public static class KaraokeLyricHelper
     private static void OnVisualPropChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is not TextBlock tb) return;
-        // 仅在激活行或属性切换导致激活态变更时更新，避免非当前行每次进度跳动都重建 Inlines
         var isActive = GetIsActive(tb);
-        if (!isActive && e.Property != LineProperty && e.Property != IsActiveProperty && e.Property != IsLightBackdropProperty)
+        if (!isActive
+            && e.Property != LineProperty
+            && e.Property != IsActiveProperty
+            && e.Property != IsLightBackdropProperty
+            && e.Property != IsManualBrowsingProperty)
         {
             return;
         }
         RenderKaraoke(tb);
+    }
+
+    /// 统一计算某行在当前时刻的真实归一化演唱进度（0..1），优先严格使用逐字时间轴，纯 LRC 时自动剔除长间奏失真。
+    public static double ComputeEffectiveLineProgress(
+        LyricLineItem line,
+        long positionMs,
+        long offsetMs,
+        long? nextLineStartMs = null,
+        long durationMs = 0)
+    {
+        var fullText = line.Text ?? string.Empty;
+        var totalElements = new StringInfo(fullText).LengthInTextElements;
+        if (totalElements <= 0) return 0.0;
+
+        var adjusted = positionMs + offsetMs;
+        if (adjusted <= line.StartMs) return 0.0;
+
+        if (line.Words is { Count: > 0 })
+        {
+            var cursor = ComputeSungCharPosition(line, 0.0, positionMs, offsetMs);
+            return Math.Clamp(cursor / totalElements, 0.0, 1.0);
+        }
+
+        // 纯逐行 LRC 无逐字时间轴：用字数估算合理演唱时长上限，防止 8~15s 间奏把本句推进拖慢成假滞后
+        var rawEnd = line.EndMs > line.StartMs
+            ? line.EndMs
+            : (nextLineStartMs.HasValue && nextLineStartMs.Value > line.StartMs
+                ? nextLineStartMs.Value
+                : Math.Max(line.StartMs + 4200, durationMs));
+        var rawSpan = Math.Max(300L, rawEnd - line.StartMs);
+        var estimatedVocalSpan = Math.Clamp(totalElements * 340L, 1200L, 6200L);
+        var effectiveSpan = Math.Min(rawSpan, estimatedVocalSpan);
+        return Math.Clamp((adjusted - line.StartMs) / (double)effectiveSpan, 0.0, 1.0);
     }
 
     /// 供测试与视图调用，计算当前演唱行已唱字符浮点游标（支持逐字 YRC/KRC/TTML 与常规逐行 LRC）。
@@ -133,6 +163,7 @@ public static class KaraokeLyricHelper
         var manual = GetIsManualBrowsing(tb);
         var light = GetIsLightBackdrop(tb);
 
+        // 非激活行、手动滚动浏览态或无逐字时间戳且尚无进度时，直接清晰整行显示避免误导性半灰裁切
         if (!isActive || manual || string.IsNullOrEmpty(text))
         {
             tb.Inlines.Clear();
@@ -148,14 +179,13 @@ public static class KaraokeLyricHelper
             return;
         }
 
-        var sungBrush = light ? LightSungFull : DarkSungFull;
-        var edge1Brush = light ? LightEdge1 : DarkEdge1;
-        var edge2Brush = light ? LightEdge2 : DarkEdge2;
-        var unsungBrush = light ? LightUnsung : DarkUnsung;
+        var ramp = light ? LightRamp : DarkRamp;
+        var sungBrush = ramp[^1];
+        var unsungBrush = ramp[0];
 
         var cursor = ComputeSungCharPosition(line, GetProgress(tb), GetPositionMs(tb), GetOffsetMs(tb));
         var solidCount = Math.Clamp((int)Math.Floor(cursor), 0, elements.Count);
-        var frac = cursor - solidCount;
+        var frac = Math.Clamp(cursor - solidCount, 0.0, 1.0);
 
         tb.Inlines.Clear();
         if (solidCount > 0)
@@ -164,15 +194,17 @@ public static class KaraokeLyricHelper
         }
 
         var nextIdx = solidCount;
-        // 在已唱与未唱交界处渲染 1-2 个柔焦羽化过渡字，复刻 Apple Music 如流光推进的丝滑变色质感
-        if (nextIdx < elements.Count && cursor > 0.01 && cursor < elements.Count)
+        // 在当前发声字与后续 1 个预告字上应用 16 阶平滑不透明度插值，呈丝滑流光推进感
+        if (nextIdx < elements.Count && cursor > 0.005 && cursor < elements.Count)
         {
-            var leadBrush = frac >= 0.52 ? edge1Brush : edge2Brush;
-            tb.Inlines.Add(new Run(elements[nextIdx]) { Foreground = leadBrush });
+            var leadIndex = Math.Clamp((int)Math.Round(frac * (RampSteps - 1)), 0, RampSteps - 1);
+            tb.Inlines.Add(new Run(elements[nextIdx]) { Foreground = ramp[leadIndex] });
             nextIdx++;
-            if (nextIdx < elements.Count && frac >= 0.65)
+            if (nextIdx < elements.Count && frac > 0.55)
             {
-                tb.Inlines.Add(new Run(elements[nextIdx]) { Foreground = edge2Brush });
+                var trailRatio = (frac - 0.55) / 0.45 * 0.45;
+                var trailIndex = Math.Clamp((int)Math.Round(trailRatio * (RampSteps - 1)), 0, RampSteps - 1);
+                tb.Inlines.Add(new Run(elements[nextIdx]) { Foreground = ramp[trailIndex] });
                 nextIdx++;
             }
         }
@@ -194,10 +226,17 @@ public static class KaraokeLyricHelper
         return list;
     }
 
-    private static SolidColorBrush Freeze(byte a, byte r, byte g, byte b)
+    private static SolidColorBrush[] BuildRamp(byte r, byte g, byte b, byte minAlpha, byte maxAlpha)
     {
-        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
-        brush.Freeze();
-        return brush;
+        var arr = new SolidColorBrush[RampSteps];
+        for (var i = 0; i < RampSteps; i++)
+        {
+            var t = i / (double)(RampSteps - 1);
+            var a = (byte)Math.Round(minAlpha + (maxAlpha - minAlpha) * t);
+            var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            brush.Freeze();
+            arr[i] = brush;
+        }
+        return arr;
     }
 }
