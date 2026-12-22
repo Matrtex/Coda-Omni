@@ -57,8 +57,8 @@ fun SettingsScreen(
     val batteryOk = OemMediaCompat.isIgnoringBatteryOptimizations(context)
 
     var checking by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("当前版本 v0.1.3 · 内置 7 大音乐平台端上直连引擎已就绪") }
-    var latestVersion by remember { mutableStateOf("v0.1.3") }
+    var statusText by remember { mutableStateOf("当前版本 v0.1.4 · 内置 7 大音乐平台端上直连引擎已就绪") }
+    var latestVersion by remember { mutableStateOf("v0.1.4") }
     var downloadUrl by remember { mutableStateOf("https://github.com/Matrtex/Coda-Omni/releases") }
     var hasUpdate by remember { mutableStateOf(false) }
 
@@ -119,7 +119,7 @@ fun SettingsScreen(
                         scope.launch {
                             checking = true
                             statusText = "正在连接官方发行通道检查最新版本…"
-                            val info = bridge.checkAppUpdate("0.1.3", "android")
+                            val info = bridge.checkAppUpdate("0.1.4", "android")
                             if (info != null) {
                                 latestVersion = "v${info.latestVersion}"
                                 hasUpdate = info.hasUpdate

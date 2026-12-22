@@ -10,8 +10,8 @@ struct SettingsView: View {
     let spec: CodaLiquidGlassSpec
     let onRefreshBridge: () async -> Void
 
-    @State private var updateStatus = "当前版本 v0.1.3 · 点击「检查更新」通过官方发行通道检测最新版本"
-    @State private var latestVersion = "v0.1.3"
+    @State private var updateStatus = "当前版本 v0.1.4 · 点击「检查更新」通过官方发行通道检测最新版本"
+    @State private var latestVersion = "v0.1.4"
     @State private var releaseUrl = "https://github.com/Matrtex/Coda-Omni/releases"
     @State private var hasUpdate = false
     @State private var checking = false
@@ -125,7 +125,7 @@ struct SettingsView: View {
         checking = true
         updateStatus = "正在连接官方发行通道检查最新版本…"
         defer { checking = false }
-        if let info = await bridge.checkAppUpdate(currentVersion: "0.1.3", platform: currentPlatformKey) {
+        if let info = await bridge.checkAppUpdate(currentVersion: "0.1.4", platform: currentPlatformKey) {
             latestVersion = "v\(info.latestVersion)"
             hasUpdate = info.hasUpdate
             releaseUrl = info.assetUrl.isEmpty ? info.releaseUrl : info.assetUrl

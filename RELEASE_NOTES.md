@@ -1,3 +1,25 @@
+## v0.1.4 (2026-12-23)
+
+### 简体中文
+- **Android 端「我的」页重构与大歌单性能修复（#14）**：
+  - **歌单优先与平台管理重构**：优化「我的」页信息层级，突出用户歌单入口并重构音乐平台管理体验。
+  - **修复网易云大歌单 QuickJS OOM 与 `null` 按钮文字**：消除大歌单解析时的 QuickJS 内存溢出问题，并修复异常 `null` 按钮文案显示。
+  - **端上并发与搜索流畅度优化**：提升端上请求并发调度与搜索交互响应流畅度。
+- **Windows 3D Cover Flow 光学统一与插件自动发现新鲜度升级（#15）**：
+  - **3D Cover Flow 方案 A 统一 90° 镜面玻璃台面光学**：统一底边地平面与轻俯视机位，实现零断缝 1:1 柔化倒影与接触暗影。
+  - **Rust / Node Bridge 不可变提交 SHA 插件发现**：自动发现锁定最新提交 SHA 以构造不可变 jsDelivr `@<sha>` 地址，目录缓存缩短至 10 分钟，并支持严格语义化防降级与 SHA-256 校验失败自动回退 GitHub Raw。
+
+### English
+- **Android Profile Playlist-First Refactor & Large Playlist Perf Fix (#14)**:
+  - **Playlist-First Profile & Platform Management**: Reorganized the Android Profile screen to prioritize user playlists and streamline music platform management.
+  - **QuickJS OOM & `null` Button Label Fix**: Fixed QuickJS out-of-memory crashes when loading large NetEase playlists and resolved `null` button text issues.
+  - **On-Device Concurrency & Search Smoothness**: Improved client-side concurrency handling and search responsiveness.
+- **Windows 3D Cover Flow Optics & Plugin Discovery Freshness (#15)**:
+  - **Unified 90° Glass Floor Optics (Option A)**: Unified the Cover Flow ground plane and subtle top-down camera angle with seamless 1:1 softened reflections and contact shadows.
+  - **Immutable Commit SHA Plugin Discovery (Rust / Node Bridge)**: Pinned plugin auto-discovery to the latest commit SHA for immutable jsDelivr `@<sha>` URLs, shortened catalog cache TTL to 10 minutes, enforced strict semver anti-downgrade, and added automatic fallback to GitHub Raw on SHA-256 mismatch.
+
+---
+
 ## v0.1.3 (2026-12-23)
 
 ### 简体中文
