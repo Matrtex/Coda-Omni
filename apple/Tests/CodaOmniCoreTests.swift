@@ -171,7 +171,7 @@ final class CodaOmniCoreTests: XCTestCase {
         XCTAssertTrue(lightContrast.isLightBackground)
 
         // 2. 打包真实 .codaplugin ZIP 并验证 SHA-256、JavaScriptCore 沙盒密码学原语、业务能力与卸载全链路
-        let manifestJson = #"{"id":"demo-hub","name":{"zh-Hans":"演示云音乐"},"shortName":"演示","version":"1.0.0","entry":"main.js","icon":"assets/icon.png","brandColor":"#FA2D48","glyph":"D","order":10,"sources":[{"id":"demo-hub","name":"演示云音乐","shortName":"演示"}]}"#
+        let manifestJson = ##"{"id":"demo-hub","name":{"zh-Hans":"演示云音乐"},"shortName":"演示","version":"1.0.0","entry":"main.js","icon":"assets/icon.png","brandColor":"#FA2D48","glyph":"D","order":10,"sources":[{"id":"demo-hub","name":"演示云音乐","shortName":"演示"}]}"##
         let mainJs = """
         exports.activate = function (coda) {
           var md5Val = coda.crypto.md5('hello', 'hex');
@@ -354,7 +354,7 @@ final class CodaOmniCoreTests: XCTestCase {
         CommunityPluginDiscovery.setDisclaimerAccepted(storage, accepted: true)
         XCTAssertTrue(CommunityPluginDiscovery.isDisclaimerAccepted(storage))
 
-        let manifestJson = #"{"coda":1,"id":"real-contract","name":{"zh-Hans":"标准契约平台"},"version":"1.2.0","main":"main.js","brandColor":"#E60026","order":10,"sources":[{"id":"real-contract","shortName":{"zh-Hans":"契约"},"mark":{"glyph":"R","image":"assets/icon.png","palette":["#E60026"]}}]}"#
+        let manifestJson = ##"{"coda":1,"id":"real-contract","name":{"zh-Hans":"标准契约平台"},"version":"1.2.0","main":"main.js","brandColor":"#E60026","order":10,"sources":[{"id":"real-contract","shortName":{"zh-Hans":"契约"},"mark":{"glyph":"R","image":"assets/icon.png","palette":["#E60026"]}}]}"##
         let mainJs = """
         module.exports = {
           activate: function (coda) {
