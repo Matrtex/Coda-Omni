@@ -92,7 +92,6 @@ public partial class NowPlayingPageView
         var desired = ComputeFocusOffsetForLine(index);
         if (!desired.HasValue) return;
         var clamped = ClampScrollOffset(desired.Value);
-        UpdateGuideOverlayVerticalPosition();
 
         if (instant)
         {
@@ -103,7 +102,6 @@ public partial class NowPlayingPageView
             _browseClearFactor = _isManualBrowsing ? 1.0 : 0.0;
             LyricsScrollViewer.ScrollToVerticalOffset(clamped);
             ApplyContinuousLyricsFocus();
-            UpdateGuideOverlayVisual();
             DetachScrollPhysics();
             return;
         }
@@ -231,7 +229,6 @@ public partial class NowPlayingPageView
         }
 
         ApplyContinuousLyricsFocus();
-        UpdateGuideOverlayVisual();
 
         if (_scrollMode == LyricsScrollMode.Idle && Math.Abs(_browseClearFactor - targetClear) < 0.004)
         {
@@ -365,7 +362,6 @@ public partial class NowPlayingPageView
     private void EnterManualBrowseMode()
     {
         _isManualBrowsing = true;
-        UpdateGuideOverlayVerticalPosition();
         EnsurePhysicsRunning();
     }
 
@@ -419,10 +415,6 @@ public partial class NowPlayingPageView
         {
             _lastManualFocusIdx = bestIdx;
             Vm.SetManualLyricFocusIndex(bestIdx);
-            if (bestIdx < Vm.LyricLines.Count)
-            {
-                LyricsGuideTimeText.Text = FormatHelpers.FormatDuration(Vm.LyricLines[bestIdx].StartMs);
-            }
         }
     }
 
@@ -466,21 +458,6 @@ public partial class NowPlayingPageView
         }
     }
 
-    private void UpdateGuideOverlayVerticalPosition()
-    {
-        var viewportH = LyricsScrollViewer.ViewportHeight;
-        if (viewportH <= 1.0 || LyricsFocusGuideOverlay is null) return;
-        var top = Math.Max(8.0, viewportH * FocalViewportRatio - LyricsFocusGuideOverlay.Height * 0.5);
-        LyricsFocusGuideOverlay.Margin = new Thickness(0, top, 6, 0);
-    }
-
-    private void UpdateGuideOverlayVisual()
-    {
-        if (LyricsFocusGuideOverlay is null) return;
-        LyricsFocusGuideOverlay.Opacity = Math.Clamp(_browseClearFactor * 0.96, 0.0, 1.0);
-        LyricsFocusGuideOverlay.IsHitTestVisible = _isManualBrowsing && _browseClearFactor > 0.25;
-    }
-
     private void OnManualBrowseResumeTick(object? sender, EventArgs e)
     {
         _manualResumeTimer.Stop();
@@ -522,19 +499,5 @@ public partial class NowPlayingPageView
                 if (Vm is { ActiveLyricIndex: >= 0 }) ScrollLyricIntoFocus(Vm.ActiveLyricIndex, instant: false);
             });
         }
-    }
-
-    private void OnLyricsGuidePlayClick(object sender, RoutedEventArgs e)
-    {
-        e.Handled = true;
-        if (Vm is null || _lastManualFocusIdx < 0 || _lastManualFocusIdx >= Vm.LyricLines.Count) return;
-        var target = Vm.LyricLines[_lastManualFocusIdx];
-        ClearManualLyricsBrowse(recenter: false);
-        Vm.SeekToMs(target.StartMs);
-        if (!Vm.IsPlaying) Vm.TogglePlayPause();
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            if (Vm is { ActiveLyricIndex: >= 0 }) ScrollLyricIntoFocus(Vm.ActiveLyricIndex, instant: false);
-        });
     }
 }

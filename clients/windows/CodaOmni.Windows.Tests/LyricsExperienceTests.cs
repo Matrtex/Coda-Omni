@@ -129,7 +129,7 @@ internal static class LyricsExperienceTests
         var nowPlayingXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "NowPlayingPageView.xaml"));
         var scrollCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "NowPlayingPageView.LyricsScroll.cs"));
         var desktopCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Dialogs", "DesktopLyricsWindow.xaml.cs"));
-        AssertTrue(nowPlayingXaml.Contains("PreviewMouseLeftButtonDown=\"OnLyricsDragMouseDown\"") && nowPlayingXaml.Contains("LyricsFocusGuideOverlay"), "全屏歌词支持左键拖拽手势与居中时间引导线");
+        AssertTrue(nowPlayingXaml.Contains("PreviewMouseLeftButtonDown=\"OnLyricsDragMouseDown\"") && !nowPlayingXaml.Contains("LyricsFocusGuideOverlay"), "全屏歌词支持左键拖拽手势且已移除遮挡歌词的丑陋横线");
         AssertTrue(scrollCs.Contains("LyricsScrollMode.Inertia") && scrollCs.Contains("ApplyContinuousLyricsFocus"), "全屏歌词已升级为临界阻尼弹簧、惯性滑行与连续景深聚焦");
         AssertTrue(desktopCs.Contains("SaveDesktopLyricsPosition") && desktopCs.Contains("UpdateCompactWindowBounds"), "桌面歌词已接入位置持久化与紧贴歌词自适应尺寸");
 
