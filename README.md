@@ -65,19 +65,21 @@
 
 ## Android 15 原生旗舰移动端（Jetpack Compose + OriginOS 7 物理液态玻璃）
 
-纯原生 Kotlin + Jetpack Compose + Media3 + 本地 QuickJS 隔离沙盒实现，搭载 Android 13+ **AGSL 深浅双模式实时物理液态玻璃着色器**（轻透空间模糊 + 紧凑外缘光学倒角折射 + 1dp 纤锐 45° 斜角边缘光 + 点触弥散光）、极简 **`3 + 1`（主页 · 新发现 · 我的 + 搜索球）** 悬浮底栏、水状黏性 Metaball 播放功能展开球以及去中心化社区插件按需一键下载。
+纯原生 Kotlin + Jetpack Compose + Media3 + 本地 QuickJS 隔离沙盒实现，搭载 Android 13+ **AGSL 深浅双模式实时物理液态玻璃着色器**（轻透空间模糊 + 紧凑外缘光学倒角折射 + 1dp 纤锐 45° 斜角边缘光 + 点触弥散光）、全端统一 Apple SF Symbols 符号体系、Apple Music 同款全幅沉浸歌手详情头图、极简 **`3 + 1`（主页 · 新发现 · 我的 + 搜索球）** 悬浮底栏、水状黏性 Metaball 播放功能展开球以及去中心化社区插件按需一键下载。
 
 <div align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/home-light.png"><img src="docs/images/screenshots/android/home-light.png" width="18.8%" alt="Coda-Omni Android 主页与 3+1 液态玻璃底栏"></picture>
-  &nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/discover-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/discover-light.png"><img src="docs/images/screenshots/android/discover-light.png" width="18.8%" alt="Coda-Omni Android 新发现与多源探索"></picture>
-  &nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/nowplaying-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/nowplaying-light.png"><img src="docs/images/screenshots/android/nowplaying-light.png" width="18.8%" alt="Coda-Omni Android 正在播放与多彩流光液态玻璃底栏"></picture>
-  &nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/lyrics-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/lyrics-light.png"><img src="docs/images/screenshots/android/lyrics-light.png" width="18.8%" alt="Coda-Omni Android 进度同步逐字歌词舞台"></picture>
-  &nbsp;
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/profile-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/profile-light.png"><img src="docs/images/screenshots/android/profile-light.png" width="18.8%" alt="Coda-Omni Android 我的个人资产与去中心化插件中心"></picture>
-  <p><sub>左起：Android 15 原生主页（7 平台插件 Logo + 3+1 实时折射底栏与播放胶囊） · 1:1 桌面级「新发现」 · 正在播放多彩流光与零白边水状黏性底栏 · 逐字进度歌词大屏 · 「我的」个人资产与开放社区插件中心（随 GitHub 深浅模式自动切换）</sub></p>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/home-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/home-light.png"><img src="docs/images/screenshots/android/home-light.png" width="28%" alt="Coda-Omni Android 主页与 3+1 液态玻璃底栏"></picture>
+  &nbsp;&nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/discover-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/discover-light.png"><img src="docs/images/screenshots/android/discover-light.png" width="28%" alt="Coda-Omni Android 新发现与多源探索"></picture>
+  &nbsp;&nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/artist-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/artist-light.png"><img src="docs/images/screenshots/android/artist-light.png" width="28%" alt="Coda-Omni Android 全幅沉浸歌手详情与物理液态玻璃按钮"></picture>
+  <br><br>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/nowplaying-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/nowplaying-light.png"><img src="docs/images/screenshots/android/nowplaying-light.png" width="28%" alt="Coda-Omni Android 正在播放无损流光舞台"></picture>
+  &nbsp;&nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/lyrics-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/lyrics-light.png"><img src="docs/images/screenshots/android/lyrics-light.png" width="28%" alt="Coda-Omni Android 进度同步逐字歌词舞台"></picture>
+  &nbsp;&nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/android/profile-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/images/screenshots/android/profile-light.png"><img src="docs/images/screenshots/android/profile-light.png" width="28%" alt="Coda-Omni Android 我的个人资产与去中心化插件中心"></picture>
+  <p><sub>上：Android 15 原生主页（7 平台插件 Logo + 3+1 实时折射底栏与播放胶囊） · 1:1 桌面级「新发现」 · Apple Music 同款全幅沉浸歌手页（零底缝渐隐 + 统一光学液态玻璃浮球） ｜ 下：无损流光正在播放 · 逐字进度景深歌词大屏 · 「我的」个人资产与开放社区插件中心（随 GitHub 深浅模式自动切换）</sub></p>
 </div>
 
 ## Web / PWA 原生客户端（浏览器实机效果）
