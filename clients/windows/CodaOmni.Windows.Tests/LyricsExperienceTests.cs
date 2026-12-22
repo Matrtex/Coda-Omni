@@ -262,6 +262,18 @@ internal static class LyricsExperienceTests
         hintVm.SelectedPlatformId = "demo-cloud";
         AssertEqual(hintVm.PlaylistSyncHintButtonLabel, "管理平台", "已登录但不支持云端歌单时提示新建本地歌单而非诱导登录");
 
+        // 15. 切歌音量强制重同步 + NDJSON 流式搜索并发与切换秒命中缓存回归
+        var audioEngineCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Services", "Audio", "NativeAudioEngine.cs"));
+        var searchVmCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "ViewModels", "MainViewModel.Search.cs"));
+        var searchViewCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "SearchPageView.xaml.cs"));
+        var mediaClientCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Services", "Bridge", "BridgeMediaClient.cs"));
+        AssertTrue(audioEngineCs.Contains("_targetVolume") && audioEngineCs.Contains("ApplyVolumeToPlayer(forceResync: true)"), "切歌与 MediaOpened 时强制重同步目标音量防止 WPF MediaPlayer 回退默认音量");
+        AssertTrue(mediaClientCs.Contains("/api/aggregate/search/stream") && searchVmCs.Contains("StreamAggregateSearchBundleAsync") && searchVmCs.Contains("CacheSearchSlice"), "搜索升级为 NDJSON 流式增量并发协议与客户端切片缓存");
+        AssertTrue(!searchViewCs.Contains("Task.WhenAll(hotTask, Vm.SearchAsync())"), "搜索结果态切换平台不再并发拉热搜抢占插件队列");
+
+        var volEngine = new NativeAudioEngine { Volume = 0.27 };
+        AssertTrue(Math.Abs(volEngine.Volume - 0.27) < 0.001, "音频引擎独立维护目标音量不受底层会话未打开影响");
+
         return count;
     }
 }

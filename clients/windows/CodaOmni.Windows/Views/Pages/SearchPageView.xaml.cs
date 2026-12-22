@@ -150,14 +150,14 @@ public partial class SearchPageView : UserControl
         if (Vm is null || sender is not Button { Tag: string sourceId }) return;
         Vm.SearchPlatformId = sourceId;
         UpdateFilterHighlights();
-        var hotTask = Vm.RefreshHotSearchKeywordsAsync(sourceId);
         if (Vm.IsShowingSearchResults)
         {
-            await Task.WhenAll(hotTask, Vm.SearchAsync());
+            // 搜索结果态不显示热搜词带，严禁并发拉热搜抢占插件沙盒队列
+            await Vm.SearchAsync();
         }
         else
         {
-            await hotTask;
+            await Vm.RefreshHotSearchKeywordsAsync(sourceId);
             await Vm.LoadRandomSearchDiscoveryAsync(forceRefresh: true);
         }
     }

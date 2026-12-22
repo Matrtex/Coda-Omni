@@ -8,6 +8,8 @@ namespace CodaOmni.Windows.ViewModels;
 public sealed partial class MainViewModel
 {
     private readonly Dictionary<string, (DateTimeOffset ExpiresAt, List<string> Keywords)> _hotKeywordsCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (DateTimeOffset ExpiresAt, List<SongItem> Songs, List<ArtistItem> Artists, List<AlbumItem> Albums)> _searchResultCache = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource? _searchCts;
 
     private bool _expandAllSearchSongs;
     private string _searchKeyword = string.Empty;
@@ -68,15 +70,22 @@ public sealed partial class MainViewModel
     {
         get
         {
+            var scopeLabel = string.Equals(SearchPlatformId, "aggregate", StringComparison.OrdinalIgnoreCase)
+                ? "跨平台聚合"
+                : (PlatformAccounts.FirstOrDefault(p => string.Equals(p.SourceId, SearchPlatformId, StringComparison.OrdinalIgnoreCase))?.Name ?? SearchPlatformId);
             if (_isSearching)
             {
-                return IsShowingSearchResults
-                    ? $"正在跨全平台检索「{_activeSearchQuery}」…"
-                    : "正在拉取各平台随机热门音乐…";
+                if (IsShowingSearchResults)
+                {
+                    return SearchResults.Count > 0
+                        ? $"{scopeLabel} · 已加载 {SearchResults.Count} 首单曲，持续补全中…"
+                        : $"正在检索「{_activeSearchQuery}」({scopeLabel})…";
+                }
+                return "正在拉取各平台随机热门音乐…";
             }
             if (IsShowingSearchResults)
             {
-                return $"跨平台聚合 · {SearchResults.Count} 首单曲 · {SearchArtists.Count} 位歌手 · {SearchAlbums.Count} 张专辑";
+                return $"{scopeLabel} · {SearchResults.Count} 首单曲 · {SearchArtists.Count} 位歌手 · {SearchAlbums.Count} 张专辑";
             }
             return string.IsNullOrWhiteSpace(_searchDiscoveryTopic)
                 ? "跨全平台随机探索单曲、歌手与专辑"
@@ -275,49 +284,165 @@ public sealed partial class MainViewModel
         await ExecuteSearchQueryAsync(kw, includeLocalMatches: true, shuffleResults: false);
     }
 
+    private static string BuildSearchCacheKey(string platformId, string kw) =>
+        $"{(string.IsNullOrWhiteSpace(platformId) ? "aggregate" : platformId.Trim().ToLowerInvariant())}::{kw.Trim().ToLowerInvariant()}";
+
+    private void CacheSearchSlice(string platformId, string kw, List<SongItem> songs, List<ArtistItem> artists, List<AlbumItem> albums)
+    {
+        if (songs.Count == 0 && artists.Count == 0 && albums.Count == 0) return;
+        if (_searchResultCache.Count >= 64)
+        {
+            var now = DateTimeOffset.UtcNow;
+            foreach (var expired in _searchResultCache.Where(kv => kv.Value.ExpiresAt <= now).Select(kv => kv.Key).ToList())
+            {
+                _searchResultCache.Remove(expired);
+            }
+            if (_searchResultCache.Count >= 64) _searchResultCache.Clear();
+        }
+        _searchResultCache[BuildSearchCacheKey(platformId, kw)] = (
+            DateTimeOffset.UtcNow.AddSeconds(120),
+            songs.ToList(),
+            artists.ToList(),
+            albums.ToList()
+        );
+    }
+
     private async Task ExecuteSearchQueryAsync(string kw, bool includeLocalMatches, bool shuffleResults)
     {
         var gen = ++_searchRequestGen;
-        _isSearching = true;
-        NotifyDiscoverHeaderChanged();
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = new CancellationTokenSource();
+        var ct = _searchCts.Token;
+
+        var platformKey = string.IsNullOrWhiteSpace(SearchPlatformId) ? "aggregate" : SearchPlatformId.Trim();
+        var isAggregate = string.Equals(platformKey, "aggregate", StringComparison.OrdinalIgnoreCase);
+
         _expandAllSearchSongs = false;
+        var localHits = includeLocalMatches
+            ? LocalTracks.Where(s =>
+                s.Title.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
+                s.ArtistText.Contains(kw, StringComparison.OrdinalIgnoreCase)).ToList()
+            : new List<SongItem>();
+
+        // 命中本地 120s 内存缓存（含「综合」自动回填到各单平台的切片）时 0ms 秒切，彻底消除「一直在搜索中」
+        if (!shuffleResults
+            && _searchResultCache.TryGetValue(BuildSearchCacheKey(platformKey, kw), out var cached)
+            && cached.ExpiresAt > DateTimeOffset.UtcNow)
+        {
+            _isSearching = false;
+            ApplySearchResultLists(localHits.Concat(cached.Songs), cached.Artists, cached.Albums);
+            StatusMessage = $"搜索“{kw}”找到 {SearchResults.Count} 首单曲、{SearchArtists.Count} 位歌手、{SearchAlbums.Count} 张专辑";
+            NotifyDiscoverHeaderChanged();
+            return;
+        }
+
+        _isSearching = true;
         SearchResults.Clear();
         SearchArtists.Clear();
         SearchAlbums.Clear();
+        foreach (var local in localHits) SearchResults.Add(local);
+        NotifySearchResultsChanged();
+        NotifyDiscoverHeaderChanged();
 
         try
         {
-            if (includeLocalMatches)
-            {
-                foreach (var local in LocalTracks.Where(s =>
-                             s.Title.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
-                             s.ArtistText.Contains(kw, StringComparison.OrdinalIgnoreCase)))
-                {
-                    SearchResults.Add(local);
-                }
-            }
-
             if (BridgeOnline)
             {
-                var srcFilter = SearchPlatformId == "aggregate" ? null : SearchPlatformId;
-                var songsTask = _bridge.AggregateSearchSongsAsync(kw, srcFilter);
-                var artistsTask = _bridge.AggregateSearchArtistsAsync(kw, srcFilter);
-                var albumsTask = _bridge.AggregateSearchAlbumsAsync(kw, srcFilter);
-                await Task.WhenAll(songsTask, artistsTask, albumsTask);
-                if (_searchRequestGen != gen) return;
+                var srcFilter = isAggregate ? null : platformKey;
+                var allSongs = new List<SongItem>();
+                var allArtists = new List<ArtistItem>();
+                var allAlbums = new List<AlbumItem>();
+                var seenArtists = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var seenAlbums = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                var songs = songsTask.Result.ToList();
-                var artists = artistsTask.Result.Take(28).ToList();
-                var albums = albumsTask.Result.Take(30).ToList();
-                if (shuffleResults)
+                // 优先采用 NDJSON 流式增量并发协议：谁先回来谁立刻上屏（首屏 ~150ms），并自动按单源切片写缓存供秒切
+                var streamed = false;
+                try
                 {
-                    ShuffleList(songs);
-                    ShuffleList(artists);
-                    ShuffleList(albums);
+                    streamed = await _bridge.StreamAggregateSearchBundleAsync(
+                        kw,
+                        srcFilter,
+                        (bucketSrcId, bucketSongs, bucketArtists, bucketAlbums) =>
+                        {
+                            if (_searchRequestGen != gen || ct.IsCancellationRequested) return;
+                            CacheSearchSlice(bucketSrcId, kw, bucketSongs, bucketArtists, bucketAlbums);
+
+                            if (shuffleResults)
+                            {
+                                ShuffleList(bucketSongs);
+                                ShuffleList(bucketArtists);
+                                ShuffleList(bucketAlbums);
+                            }
+
+                            var changed = false;
+                            foreach (var s in bucketSongs)
+                            {
+                                allSongs.Add(s);
+                                SearchResults.Add(s);
+                                changed = true;
+                            }
+                            foreach (var a in bucketArtists)
+                            {
+                                if (allArtists.Count < 28 && seenArtists.Add($"{a.SourceId}:{a.Id}:{a.Name}"))
+                                {
+                                    allArtists.Add(a);
+                                    SearchArtists.Add(a);
+                                    changed = true;
+                                }
+                            }
+                            foreach (var al in bucketAlbums)
+                            {
+                                if (allAlbums.Count < 30 && seenAlbums.Add($"{al.SourceId}:{al.Id}"))
+                                {
+                                    allAlbums.Add(al);
+                                    SearchAlbums.Add(al);
+                                    changed = true;
+                                }
+                            }
+                            if (changed)
+                            {
+                                NotifySearchResultsChanged();
+                                NotifyDiscoverHeaderChanged();
+                            }
+                        },
+                        ct);
                 }
-                foreach (var r in songs) SearchResults.Add(r);
-                foreach (var a in artists) SearchArtists.Add(a);
-                foreach (var al in albums) SearchAlbums.Add(al);
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch
+                {
+                    streamed = false;
+                }
+
+                if (_searchRequestGen != gen || ct.IsCancellationRequested) return;
+
+                if (!streamed)
+                {
+                    var songsTask = _bridge.AggregateSearchSongsAsync(kw, srcFilter);
+                    var artistsTask = _bridge.AggregateSearchArtistsAsync(kw, srcFilter);
+                    var albumsTask = _bridge.AggregateSearchAlbumsAsync(kw, srcFilter);
+                    await Task.WhenAll(songsTask, artistsTask, albumsTask);
+                    if (_searchRequestGen != gen || ct.IsCancellationRequested) return;
+
+                    allSongs = songsTask.Result.ToList();
+                    allArtists = artistsTask.Result.Take(28).ToList();
+                    allAlbums = albumsTask.Result.Take(30).ToList();
+                    if (shuffleResults)
+                    {
+                        ShuffleList(allSongs);
+                        ShuffleList(allArtists);
+                        ShuffleList(allAlbums);
+                    }
+                    ApplySearchResultLists(localHits.Concat(allSongs), allArtists, allAlbums);
+                }
+
+                if (!shuffleResults)
+                {
+                    CacheSearchSlice(platformKey, kw, allSongs, allArtists, allAlbums);
+                }
             }
             if (_searchRequestGen == gen)
             {
@@ -333,6 +458,17 @@ public sealed partial class MainViewModel
                 NotifyDiscoverHeaderChanged();
             }
         }
+    }
+
+    private void ApplySearchResultLists(IEnumerable<SongItem> songs, IEnumerable<ArtistItem> artists, IEnumerable<AlbumItem> albums)
+    {
+        SearchResults.Clear();
+        SearchArtists.Clear();
+        SearchAlbums.Clear();
+        foreach (var s in songs) SearchResults.Add(s);
+        foreach (var a in artists) SearchArtists.Add(a);
+        foreach (var al in albums) SearchAlbums.Add(al);
+        NotifySearchResultsChanged();
     }
 
     private static void ShuffleList<T>(IList<T> list)

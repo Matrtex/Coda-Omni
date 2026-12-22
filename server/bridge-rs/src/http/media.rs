@@ -13,10 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const RECOMMEND_SOURCE_TIMEOUT_MS: u64 = 6_000;
-const SEARCH_SOURCE_TIMEOUT_MS: u64 = 5_500;
 const DETAIL_SOURCE_TIMEOUT_MS: u64 = 5_000;
 const DETAIL_CACHE_TTL_SECS: u64 = 300;
-const SEARCH_CACHE_TTL_SECS: u64 = 90;
 
 static SHUFFLE_NONCE: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
 
@@ -306,12 +304,24 @@ pub(crate) async fn resolve_comments(
             }
             if let Ok(page) = st
                 .plugin_manager
-                .invoke_capability(&cand.id, "search@1", "searchSongs", &[Value::String(kw.clone()), Value::from(3), Value::from(0)])
+                .invoke_capability(&cand.id, "search@1", "searchSongs", &[Value::String(kw.clone()), Value::from(5), Value::from(0)])
                 .await
             {
-                if let Some(first) = page.get("items").and_then(|v| v.as_array()).and_then(|a| a.first()) {
+                let best_hit = page
+                    .get("items")
+                    .and_then(|v| v.as_array())
+                    .and_then(|arr| {
+                        arr.iter()
+                            .filter_map(|h| {
+                                super::media_playback::score_cross_match_candidate(&body.song, &cand.id, h, false)
+                                    .map(|sc| (sc, h))
+                            })
+                            .max_by_key(|(sc, _)| *sc)
+                            .map(|(_, h)| h)
+                    });
+                if let Some(matched) = best_hit {
                     if let Some((items, total, has_more)) =
-                        invoke_comments_on_source(&st, &cand.id, first, &sort, limit, offset).await
+                        invoke_comments_on_source(&st, &cand.id, matched, &sort, limit, offset).await
                     {
                         if !items.is_empty() {
                             return ok(json!({ "items": items, "total": total, "hasMore": has_more }));
@@ -445,111 +455,4 @@ pub(crate) async fn resolve_detail(
         }
     }
     ok(json!({ "detail": null }))
-}
-
-#[derive(Deserialize)]
-pub(crate) struct SearchBody {
-    keyword: String,
-    #[serde(rename = "type")]
-    search_type: Option<String>,
-    #[serde(rename = "sourceIds")]
-    source_ids: Option<Vec<String>>,
-    limit: Option<u64>,
-    offset: Option<u64>,
-}
-
-pub(crate) async fn aggregate_search(
-    State(st): State<Arc<BridgeState>>,
-    Json(body): Json<SearchBody>,
-) -> Response {
-    let stype = body.search_type.as_deref().unwrap_or("songs");
-    let method = match stype {
-        "albums" => "searchAlbums",
-        "artists" => "searchArtists",
-        "playlists" => "searchPlaylists",
-        _ => "searchSongs",
-    };
-    let limit = body.limit.unwrap_or(20);
-    let offset = body.offset.unwrap_or(0);
-    let filter_ids = body.source_ids.unwrap_or_default();
-    let mut filter_sorted = filter_ids.clone();
-    filter_sorted.sort();
-    let cache_key = format!(
-        "search:{}:{}:{}:{}:{}",
-        stype,
-        filter_sorted.join(","),
-        limit,
-        offset,
-        body.keyword.trim().to_ascii_lowercase()
-    );
-    if let Some(cached) = st.media_cache.get(&cache_key) {
-        return ok(cached);
-    }
-
-    let targets: Vec<_> = st
-        .plugin_manager
-        .list_sources()
-        .into_iter()
-        .filter(|s| s.mode == PluginEnableMode::Enabled && s.capabilities.iter().any(|c| c == "search@1"))
-        .filter(|s| filter_ids.is_empty() || filter_ids.contains(&s.id))
-        .collect();
-
-    let mut handles = Vec::new();
-    for src in targets {
-        let st_cl = st.clone();
-        let kw = body.keyword.clone();
-        handles.push(tokio::spawn(async move {
-            let call_res = tokio::time::timeout(
-                Duration::from_millis(SEARCH_SOURCE_TIMEOUT_MS),
-                st_cl.plugin_manager.invoke_capability(
-                    &src.id,
-                    "search@1",
-                    method,
-                    &[Value::String(kw), Value::from(limit), Value::from(offset)],
-                ),
-            )
-            .await;
-            match call_res {
-                Ok(Ok(page)) => {
-                    let items: Vec<Value> = page
-                        .get("items")
-                        .and_then(|v| v.as_array())
-                        .cloned()
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|mut item| {
-                            if let Some(obj) = item.as_object_mut() {
-                                obj.insert("sourceId".to_string(), Value::String(src.id.clone()));
-                                obj.entry("sourceName").or_insert_with(|| Value::String(src.name.clone()));
-                            }
-                            rewrite_item_cover_proxy(&mut item);
-                            item
-                        })
-                        .collect();
-                    json!({
-                        "sourceId": src.id,
-                        "sourceName": src.name,
-                        "items": items,
-                        "total": page.get("total").cloned().unwrap_or(Value::Null),
-                        "hasMore": page.get("hasMore").cloned().unwrap_or(Value::Bool(false)),
-                    })
-                }
-                Ok(Err(err)) => json!({ "sourceId": src.id, "sourceName": src.name, "items": [], "error": err }),
-                Err(_) => json!({ "sourceId": src.id, "sourceName": src.name, "items": [], "error": "搜索超时" }),
-            }
-        }));
-    }
-
-    let mut results = Vec::new();
-    for h in handles {
-        if let Ok(bucket) = h.await {
-            results.push(bucket);
-        }
-    }
-    let payload = json!({ "results": results });
-    if results.iter().any(|b| b.get("items").and_then(|v| v.as_array()).map(|a| !a.is_empty()).unwrap_or(false)) {
-        st.media_cache
-            .insert(cache_key, payload.clone(), Duration::from_secs(SEARCH_CACHE_TTL_SECS));
-    }
-    ok(payload)
 }
