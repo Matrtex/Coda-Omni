@@ -39,7 +39,13 @@ pub fn extract_zip_entries(zip_bytes: &[u8]) -> Result<Vec<ZipEntry>, String> {
             .by_index(i)
             .map_err(|e| format!("读取压缩包条目失败: {e}"))?;
 
-        let raw_name = file.name().replace('\\', "/");
+        let entry_name = file
+            .name()
+            .map_err(|e| format!("压缩包条目文件名无效: {e}"))?;
+        if file.is_symlink() {
+            return Err(format!("插件包禁止包含符号链接条目: {entry_name}"));
+        }
+        let raw_name = entry_name.replace('\\', "/");
         if raw_name.ends_with('/') {
             continue;
         }
@@ -118,4 +124,49 @@ pub fn write_entries_to_dir(
         fs::write(&dest, &entry.data).map_err(|e| format!("写入文件 {rel} 失败: {e}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    #[test]
+    fn test_extract_deflate_zip_and_reject_symlink_and_traversal() {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut zw = ZipWriter::new(&mut cursor);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zw.start_file("plugin.json", opts).unwrap();
+            zw.write_all(br#"{"id":"demo"}"#).unwrap();
+            zw.finish().unwrap();
+        }
+        let entries = extract_zip_entries(&cursor.into_inner()).expect("合法 ZIP 应成功解压");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "plugin.json");
+
+        let mut sym_cursor = Cursor::new(Vec::new());
+        {
+            let mut zw = ZipWriter::new(&mut sym_cursor);
+            zw.add_symlink("evil-link", "/etc/passwd", SimpleFileOptions::default())
+                .unwrap();
+            zw.finish().unwrap();
+        }
+        let sym_err = extract_zip_entries(&sym_cursor.into_inner())
+            .err()
+            .expect("应拦截符号链接条目");
+        assert!(sym_err.contains("符号链接"));
+
+        let mut trav_cursor = Cursor::new(Vec::new());
+        {
+            let mut zw = ZipWriter::new(&mut trav_cursor);
+            zw.start_file("../escape.js", SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(b"boom").unwrap();
+            zw.finish().unwrap();
+        }
+        assert!(extract_zip_entries(&trav_cursor.into_inner()).is_err());
+    }
 }

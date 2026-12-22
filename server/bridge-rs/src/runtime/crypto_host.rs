@@ -9,12 +9,12 @@ use des::{Des, TdesEde3};
 use flate2::read::{DeflateDecoder, GzDecoder, ZlibDecoder};
 use flate2::write::{DeflateEncoder, GzEncoder, ZlibEncoder};
 use flate2::Compression;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
 use md5::Md5;
 use num_bigint::BigUint;
 use rand::RngCore;
 use rsa::pkcs8::DecodePublicKey;
-use rsa::{Oaep, Pkcs1v15Encrypt, RsaPublicKey};
+use rsa::PublicKey as RsaPublicKey;
 use serde_json::{json, Value};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
@@ -94,22 +94,22 @@ pub fn hash_bytes(alg: &str, data: &[u8]) -> Result<Vec<u8>, String> {
 pub fn hmac_bytes(alg: &str, key: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
     match alg.to_ascii_lowercase().replace('-', "").as_str() {
         "md5" | "hmacmd5" => {
-            let mut m = <HmacMd5 as Mac>::new_from_slice(key).map_err(|e| e.to_string())?;
+            let mut m = <HmacMd5 as HmacKeyInit>::new_from_slice(key).map_err(|e| e.to_string())?;
             m.update(data);
             Ok(m.finalize().into_bytes().to_vec())
         }
         "sha1" | "hmacsha1" => {
-            let mut m = <HmacSha1 as Mac>::new_from_slice(key).map_err(|e| e.to_string())?;
+            let mut m = <HmacSha1 as HmacKeyInit>::new_from_slice(key).map_err(|e| e.to_string())?;
             m.update(data);
             Ok(m.finalize().into_bytes().to_vec())
         }
         "sha256" | "hmacsha256" => {
-            let mut m = <HmacSha256 as Mac>::new_from_slice(key).map_err(|e| e.to_string())?;
+            let mut m = <HmacSha256 as HmacKeyInit>::new_from_slice(key).map_err(|e| e.to_string())?;
             m.update(data);
             Ok(m.finalize().into_bytes().to_vec())
         }
         "sha512" | "hmacsha512" => {
-            let mut m = <HmacSha512 as Mac>::new_from_slice(key).map_err(|e| e.to_string())?;
+            let mut m = <HmacSha512 as HmacKeyInit>::new_from_slice(key).map_err(|e| e.to_string())?;
             m.update(data);
             Ok(m.finalize().into_bytes().to_vec())
         }
@@ -355,16 +355,15 @@ pub fn rsa_encrypt(data: &[u8], public_key: &str, padding: &str) -> Result<Vec<u
 
     let key = RsaPublicKey::from_public_key_pem(public_key)
         .map_err(|e| format!("解析 RSA 公钥 PEM 失败: {e}"))?;
-    let mut rng = rand::thread_rng();
     match padding {
         "oaep" => key
-            .encrypt(&mut rng, Oaep::new::<Sha1>(), data)
+            .oaep_encrypt::<Sha1>(data)
             .map_err(|e| format!("RSA-OAEP-SHA1 加密失败: {e}")),
         "oaep-sha256" => key
-            .encrypt(&mut rng, Oaep::new::<Sha256>(), data)
+            .oaep_encrypt::<Sha256>(data)
             .map_err(|e| format!("RSA-OAEP-SHA256 加密失败: {e}")),
         _ => key
-            .encrypt(&mut rng, Pkcs1v15Encrypt, data)
+            .pkcs1v15_encrypt(data)
             .map_err(|e| format!("RSA-PKCS1 加密失败: {e}")),
     }
 }
@@ -456,6 +455,53 @@ pub fn compress_bytes(data: &[u8], format: &str) -> Result<Vec<u8>, String> {
             let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
             enc.write_all(data).map_err(|e| e.to_string())?;
             enc.finish().map_err(|e| e.to_string())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEST_RSA_PUB_PEM: &str = "-----BEGIN PUBLIC KEY-----\n\
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtsQsUV8QpqrygsY+2+JC\n\
+Q6Fw8/omM71IM2N/R8pPbzbgOl0p78MZGsgPOQ2HSznjD0FPzsH8oO2B5Uftws04\n\
+LHb2HJAYlz25+lN5cqfHAfa3fgmC38FfwBkn7l582UtPWZ/wcBOnyCgb3yLcvJrX\n\
+yrt8QxHJgvWO23ITrUVYszImbXQ67YGS0YhMrbixRzmo2tpm3JcIBtnHrEUMsT0N\n\
+fFdfsZhTT8YbxBvA8FdODgEwx7u/vf3J9qbi4+Kv8cvqyJuleIRSjVXPsIMnoejI\n\
+n04APPKIjpMyQdnWlby7rNyQtE4+CV+jcFjqJbE/Xilcvqxt6DirjFCvYeKYl1uH\n\
+LwIDAQAB\n\
+-----END PUBLIC KEY-----";
+
+    #[test]
+    fn test_hash_and_hmac_algorithms() {
+        // FIPS 180-4 标准向量 SHA-256("abc")
+        assert_eq!(
+            hex::encode(hash_bytes("sha256", b"abc").unwrap()),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(hash_bytes("md5", b"abc").unwrap().len(), 16);
+        assert_eq!(hash_bytes("sha1", b"abc").unwrap().len(), 20);
+        assert_eq!(hash_bytes("sha512", b"abc").unwrap().len(), 64);
+
+        // RFC 4231 Test Case 2 (HMAC-SHA256)
+        let mac = hmac_bytes("sha256", b"Jefe", b"what do ya want for nothing?").unwrap();
+        assert_eq!(
+            hex::encode(mac),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        assert_eq!(hmac_bytes("md5", b"key", b"msg").unwrap().len(), 16);
+        assert_eq!(hmac_bytes("sha1", b"key", b"msg").unwrap().len(), 20);
+        assert_eq!(hmac_bytes("sha512", b"key", b"msg").unwrap().len(), 64);
+    }
+
+    #[test]
+    fn test_rsa_encrypt_padding_schemes() {
+        let msg = b"coda-omni-rsa-check";
+        for pad in ["oaep", "oaep-sha256", "pkcs1"] {
+            let cipher = rsa_encrypt(msg, TEST_RSA_PUB_PEM, pad).expect("RSA 加密应成功");
+            assert_eq!(cipher.len(), 256);
+            assert_ne!(cipher.as_slice(), msg);
         }
     }
 }
