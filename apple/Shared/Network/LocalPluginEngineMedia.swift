@@ -71,6 +71,23 @@ extension LocalPluginEngine {
         return out.shuffled()
     }
 
+    private func invokeSearchSongs(
+        host: JscPluginHost,
+        sourceId: String,
+        keyword: String,
+        limit: Int
+    ) async -> [String: Any]? {
+        if let res = (try? await host.invoke(
+            sourceId: sourceId, capability: "search@1", method: "searchSongs", args: [keyword, limit, 0]
+        )) as? [String: Any] {
+            return res
+        }
+        return (try? await host.invoke(
+            sourceId: sourceId, capability: "search@1", method: "search",
+            args: [["keyword": keyword, "type": "songs", "limit": limit, "offset": 0]]
+        )) as? [String: Any]
+    }
+
     public func searchSongs(keyword: String, sourceId: String = "aggregate", limit: Int = 25) async -> [SongModel] {
         let kw = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !kw.isEmpty else { return [] }
@@ -81,19 +98,10 @@ extension LocalPluginEngine {
         }
         var buckets: [[SongModel]] = []
         for (rec, host) in active {
-            guard host.hasCapability(sourceId: rec.sourceId, cap: "search@1") else { continue }
-            let res = ((try? await host.invoke(
-                sourceId: rec.sourceId,
-                capability: "search@1",
-                method: "searchSongs",
-                args: [kw, limit, 0]
-            )) as? [String: Any]) ?? ((try? await host.invoke(
-                sourceId: rec.sourceId,
-                capability: "search@1",
-                method: "search",
-                args: [["keyword": kw, "type": "songs", "limit": limit, "offset": 0]]
-            )) as? [String: Any])
-            guard let res else { continue }
+            guard host.hasCapability(sourceId: rec.sourceId, cap: "search@1"),
+                  let res = await invokeSearchSongs(host: host, sourceId: rec.sourceId, keyword: kw, limit: limit) else {
+                continue
+            }
             let rows = (res["items"] as? [[String: Any]]) ?? (res["songs"] as? [[String: Any]]) ?? []
             let songs = rows.compactMap { parsePluginSong($0, rec: rec) }
             if !songs.isEmpty { buckets.append(songs) }
@@ -170,19 +178,10 @@ extension LocalPluginEngine {
 
         for (rec, host) in others {
             guard host.hasCapability(sourceId: rec.sourceId, cap: "search@1"),
-                  host.hasCapability(sourceId: rec.sourceId, cap: "playback.audio@1") else { continue }
-            let sRes = ((try? await host.invoke(
-                sourceId: rec.sourceId,
-                capability: "search@1",
-                method: "searchSongs",
-                args: [query, 6, 0]
-            )) as? [String: Any]) ?? ((try? await host.invoke(
-                sourceId: rec.sourceId,
-                capability: "search@1",
-                method: "search",
-                args: [["keyword": query, "type": "songs", "limit": 6, "offset": 0]]
-            )) as? [String: Any])
-            guard let sRes else { continue }
+                  host.hasCapability(sourceId: rec.sourceId, cap: "playback.audio@1"),
+                  let sRes = await invokeSearchSongs(host: host, sourceId: rec.sourceId, keyword: query, limit: 6) else {
+                continue
+            }
             let rows = (sRes["items"] as? [[String: Any]]) ?? (sRes["songs"] as? [[String: Any]]) ?? []
             let candidates = rows.compactMap { parsePluginSong($0, rec: rec) }
             guard let best = candidates.first(where: { Self.normalizeMatchKey($0.title) == targetTitle }) ?? candidates.first else { continue }
@@ -277,12 +276,14 @@ extension LocalPluginEngine {
         sort: String
     ) async -> (items: [CommentItemModel], total: Int)? {
         let dict = songToPluginDict(song)
-        let res: [String: Any]?
+        var res: [String: Any]?
         if host.hasCapability(sourceId: sourceId, cap: "coda.comments@1") {
             res = (try? await host.invoke(sourceId: sourceId, capability: "coda.comments@1", method: "getComments", args: [dict, sort, 0, 25])) as? [String: Any]
         } else if host.hasCapability(sourceId: sourceId, cap: "comments@1") {
-            res = ((try? await host.invoke(sourceId: sourceId, capability: "comments@1", method: "getSongComments", args: [dict, 25, 0])) as? [String: Any])
-                ?? ((try? await host.invoke(sourceId: sourceId, capability: "comments@1", method: "getComments", args: [dict, ["sort": sort, "limit": 25, "offset": 0]])) as? [String: Any])
+            res = (try? await host.invoke(sourceId: sourceId, capability: "comments@1", method: "getSongComments", args: [dict, 25, 0])) as? [String: Any]
+            if res == nil {
+                res = (try? await host.invoke(sourceId: sourceId, capability: "comments@1", method: "getComments", args: [dict, ["sort": sort, "limit": 25, "offset": 0]])) as? [String: Any]
+            }
         } else {
             return nil
         }

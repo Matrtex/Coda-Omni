@@ -12,7 +12,7 @@ struct RegisteredSourceMeta: Sendable {
 }
 
 #if canImport(JavaScriptCore)
-final class JscPluginHost {
+final class JscPluginHost: @unchecked Sendable {
     let plugin: InstalledLocalPlugin
     private let storage: PluginLocalStorage
     private let jscQueue: DispatchQueue
@@ -527,7 +527,7 @@ final class JscPluginHost {
     }
 }
 #else
-final class JscPluginHost {
+final class JscPluginHost: @unchecked Sendable {
     let plugin: InstalledLocalPlugin
 
     init(plugin: InstalledLocalPlugin, storage: PluginLocalStorage) {

@@ -306,10 +306,14 @@ public final class LocalPluginEngine {
             if !cred.isEmpty {
                 _ = try? await host.invoke(sourceId: rec.sourceId, capability: "auth@1", method: "restoreSession", args: [credsArg])
             }
-            let prof = (res["profile"] as? [String: Any])
-                ?? ((try? await host.invoke(sourceId: rec.sourceId, capability: "auth@1", method: "getProfile", args: [credsArg])) as? [String: Any])
-            let mem = (res["membership"] as? [String: Any])
-                ?? ((try? await host.invoke(sourceId: rec.sourceId, capability: "auth@1", method: "getMembership", args: [credsArg])) as? [String: Any])
+            var prof = res["profile"] as? [String: Any]
+            if prof == nil {
+                prof = (try? await host.invoke(sourceId: rec.sourceId, capability: "auth@1", method: "getProfile", args: [credsArg])) as? [String: Any]
+            }
+            var mem = res["membership"] as? [String: Any]
+            if mem == nil {
+                mem = (try? await host.invoke(sourceId: rec.sourceId, capability: "auth@1", method: "getMembership", args: [credsArg])) as? [String: Any]
+            }
             saveAuthSession(sourceId: rec.sourceId, credential: cred.isEmpty ? "logged_in" : cred, profile: prof, membership: mem)
             let fallbackNick = jsonStr(res, "nickname")
             let nick = !jsonStr(prof, "nickname").isEmpty ? jsonStr(prof, "nickname") : (fallbackNick.isEmpty ? "已认证听友" : fallbackNick)
@@ -421,10 +425,14 @@ public final class LocalPluginEngine {
         }
         let credsArg: [String: Any] = ["cookie": cred]
         _ = try? await host.invoke(sourceId: sourceId, capability: "auth@1", method: "restoreSession", args: [credsArg])
-        let prof = (res?["profile"] as? [String: Any])
-            ?? ((try? await host.invoke(sourceId: sourceId, capability: "auth@1", method: "getProfile", args: [credsArg])) as? [String: Any])
-        let mem = (res?["membership"] as? [String: Any])
-            ?? ((try? await host.invoke(sourceId: sourceId, capability: "auth@1", method: "getMembership", args: [credsArg])) as? [String: Any])
+        var prof = res?["profile"] as? [String: Any]
+        if prof == nil {
+            prof = (try? await host.invoke(sourceId: sourceId, capability: "auth@1", method: "getProfile", args: [credsArg])) as? [String: Any]
+        }
+        var mem = res?["membership"] as? [String: Any]
+        if mem == nil {
+            mem = (try? await host.invoke(sourceId: sourceId, capability: "auth@1", method: "getMembership", args: [credsArg])) as? [String: Any]
+        }
         saveAuthSession(sourceId: sourceId, credential: cred, profile: prof, membership: mem)
         let fallbackNick = jsonStr(res, "nickname")
         let nick = !jsonStr(prof, "nickname").isEmpty ? jsonStr(prof, "nickname") : (fallbackNick.isEmpty ? "已认证听友" : fallbackNick)
