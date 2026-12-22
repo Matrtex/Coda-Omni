@@ -1,3 +1,30 @@
+## Coda-Omni 0.1.2
+
+### 简体中文
+- **纯插件零内置架构与去中心化社区扩展自动发现**：
+  - **主仓库彻底清零商业平台内置代码、接口域名与静态图标**：开箱即作为纯净本地无损音乐播放器运行；所有音乐平台插件均由用户通过去中心化开放社区协议（`topic:coda-omni-plugin`）按需下载或手动导入 `.codaplugin` / `.qplug` / 洛雪 `globalThis.lx` 脚本，经首次确认与 SHA-256 校验后在本机隔离沙盒运行，支持一键启停与卸载。
+  - **安全依赖升级**：升级 Rust `zip` 至 `9.10`（拦截符号链接与路径穿越）与 `rsa` 至 `0.10`，解决上游安全告警并补充完整密码学/ZIP 回归单测。
+- **全端 OriginOS 7 / iOS 26 物理液态玻璃统一与 Apple SF Symbols 圆润实心图标体系**：
+  - **Windows / Android / Apple 全端光学基准统一**：深浅双模式统一运行物理折射与微色散着色器（轻透空间模糊 + 紧凑外缘倒角折射 + 1px/1dp 45° 斜角边缘光 + 点触/悬停弥散光），彻底消除浅色模式黑边、深色模式 360° 白边与顶边宽糊带；全站侧栏水滴、抽屉操作胶囊、热搜/筛选标签、设置按钮、封面流控制与右键菜单全部对齐底部悬浮播放胶囊参数。
+  - **移动端（Android + Apple）全面重构**：底部导航极简重构为 **`3 + 1`（主页 · 新发现 · 我的 + 独立搜索球）**，新增 1:1 桌面级「新发现」、通顶沉浸式歌手详情头图（零底缝渐隐 + 统一液态玻璃浮球）、全应用 Apple SF Symbols 圆润实心矢量图标，以及横/纵向滚动位置持久化、叠加层保活导航与详情页 LRU 缓存（返回零重刷、封面首帧零闪屏）；修复 Android QuickJS 异步 `coda.net.fetch` 等待与插件解压 `fd.sync()` 落盘。
+- **Windows 旗舰桌面端 Apple Music 级交互精修与全链路性能优化**：
+  - **悬浮播放胶囊与进度/音量重塑**：升级 5 键 Apple 播控、封面悬停 4.5% 微放大渐显对角展开箭头、底部净空纯净磨砂进度聚焦、点击展开式内嵌磨砂音量药丸与边缘严丝合缝零露尾滑块。
+  - **全屏歌词与桌面歌词体验升级**：修复 YRC / TTML / LRC 逐字进度实时同步解析、升级 60fps 物理惯性/左键拖拽滚动（保留连续光学景深虚化）、桌面歌词支持位置缓存持久化与紧凑自适应宽度；Cover Flow 翻转歌单、播放列表抽屉与正在播放队列全面新增 60fps「正在播放」三柱声波动效。
+  - **3D Cover Flow 零卡顿 & 全链路提速降耗**：3D 封面流改用稳定槽位复用 + 冻结成对倒影材质缓存 + 后台邻居预热并移除 3× `VisualBrush` 重绘；Rust Bridge 新增多源软超时、`MediaResponseCache` TTL 缓存与 `JoinSet` 并行详情回退；窗口最大化后全幅响应展开并平衡歌手页 Hero 构图比例；同步刷新全套 Windows 与 Android 15 深浅双色实机展示图。
+
+### English
+- **Pure-Plugin Zero-Builtin Architecture & Decentralized Community Auto-Discovery**:
+  - **Zero Built-In Commercial Adapters or Assets**: The host app runs out of the box as a clean local lossless player; users optionally discover community `.codaplugin` / `.qplug` / LX `globalThis.lx` packages via open `topic:coda-omni-plugin` feeds or manual import, verified with first-run consent and SHA-256 inside isolated local sandboxes with one-click toggle/uninstall.
+  - **Security Dependency Upgrades**: Upgraded Rust `zip` to `9.10` (with symlink & path-traversal rejection) and `rsa` to `0.10`, resolving Dependabot alerts with full unit test coverage.
+- **Unified OriginOS 7 / iOS 26 Physical Liquid Glass & Apple SF Symbols Solid Iconography Across Platforms**:
+  - **Single Cross-Platform Optical Standard**: Both light and dark themes run unified physical bevel refraction, subtle RGB dispersion, and 1px/1dp 45° directional rim lighting across Windows, Android (AGSL), and Apple (SwiftUI), eliminating light-mode dark outlines and dark-mode 360° white rings across all pills, drawers, chips, dialogs, and context menus.
+  - **Android & Apple Mobile Overhaul**: Streamlined bottom navigation to **`3 + 1` (Home · Discover · Profile + Search Orb)**, added desktop-parity Discover and full-bleed Artist Hero views, unified solid rounded SF Symbols icons, and introduced horizontal/vertical scroll persistence, overlay route keep-alive, and LRU detail/artwork caching (zero reload on back navigation), alongside Android QuickJS async fetch & ZIP `fd.sync()` fixes.
+- **Windows Flagship UX Polish & End-to-End Performance Optimization**:
+  - **Apple Music-Style Floating Player Bar & Lyrics**: Upgraded 5-button Apple transport controls, 4.5% cover hover zoom with expand glyph, frosted bottom-clearance progress scrubbing, click-to-expand inline volume pill, accurate YRC/TTML/LRC word-sync timing, 60fps inertial drag-scrolling lyrics preserving depth-of-field blur, persistent compact desktop lyrics, and 3-bar now-playing wave indicators in Cover Flow tracklists and Play Queues.
+  - **Zero-Hitch 3D Cover Flow, Widescreen Responsive Grids & Bridge Caching**: Rewrote 3D Cover Flow with stable slot recycling and frozen paired reflection caches, added responsive widescreen column scaling and balanced Artist Hero framing, and introduced soft per-source timeouts, TTL response caching, and parallel `JoinSet` detail fallback in Rust Bridge.
+
+---
+
 ## Coda-Omni 0.1.1
 
 ### 简体中文
