@@ -1,7 +1,8 @@
-// Windows 原生异步高清专辑封面加载与内存缓存辅助器：支持远程 HTTPS 与本地 Bridge 防盗链图片代理，避免 UI 线程阻塞。
+// Windows 原生异步高清专辑封面加载与 LRU 内存缓存辅助器：连接复用、按最久未使用温和淘汰与防盗链代理支持，避免 UI 线程阻塞。
 
 using System.Collections.Concurrent;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
@@ -11,10 +12,17 @@ namespace CodaOmni.Windows.Services;
 
 public static class ArtworkImageHelper
 {
-    private const int MaxCacheEntries = 180;
+    private sealed class CacheEntry
+    {
+        public required BitmapImage Bitmap { get; init; }
+        public long LastAccessTick;
+    }
+
+    private const int MaxCacheEntries = 280;
     private static readonly HttpClient Http = CreateClient();
-    private static readonly ConcurrentDictionary<string, BitmapImage> Cache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, CacheEntry> Cache = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, Task<BitmapImage?>> InFlight = new(StringComparer.Ordinal);
+    private static long _accessClock;
 
     public static string BridgeBaseUrl { get; set; } = "http://127.0.0.1:4318";
 
@@ -38,7 +46,14 @@ public static class ArtworkImageHelper
 
     private static HttpClient CreateClient()
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+        var handler = new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+            MaxConnectionsPerServer = 16,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+        };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
         client.DefaultRequestHeaders.TryAddWithoutValidation(
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
@@ -69,6 +84,40 @@ public static class ArtworkImageHelper
         return null;
     }
 
+    private static bool TryGetCached(string key, out BitmapImage bitmap)
+    {
+        if (Cache.TryGetValue(key, out var entry))
+        {
+            entry.LastAccessTick = Interlocked.Increment(ref _accessClock);
+            bitmap = entry.Bitmap;
+            return true;
+        }
+        bitmap = null!;
+        return false;
+    }
+
+    private static void PutCached(string key, BitmapImage bitmap)
+    {
+        if (Cache.Count >= MaxCacheEntries)
+        {
+            var evictCount = MaxCacheEntries / 3;
+            var oldestKeys = Cache
+                .OrderBy(kv => kv.Value.LastAccessTick)
+                .Take(evictCount)
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (var oldKey in oldestKeys)
+            {
+                Cache.TryRemove(oldKey, out _);
+            }
+        }
+        Cache[key] = new CacheEntry
+        {
+            Bitmap = bitmap,
+            LastAccessTick = Interlocked.Increment(ref _accessClock),
+        };
+    }
+
     private static async void OnCoverUrlChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is not Image img) return;
@@ -80,9 +129,9 @@ public static class ArtworkImageHelper
             return;
         }
 
-        var decodeWidth = Math.Clamp(GetDecodeWidth(img), 64, 800);
+        var decodeWidth = Math.Clamp(GetDecodeWidth(img), 64, 720);
         var cacheKey = $"{decodeWidth}|{resolved}";
-        if (Cache.TryGetValue(cacheKey, out var cached))
+        if (TryGetCached(cacheKey, out var cached))
         {
             img.Source = cached;
             return;
@@ -101,9 +150,9 @@ public static class ArtworkImageHelper
     {
         var resolved = ResolveImageUrl(rawUrl);
         if (string.IsNullOrEmpty(resolved)) return Task.FromResult<BitmapImage?>(null);
-        var width = Math.Clamp(decodeWidth, 64, 800);
+        var width = Math.Clamp(decodeWidth, 64, 720);
         var cacheKey = $"{width}|{resolved}";
-        if (Cache.TryGetValue(cacheKey, out var cached)) return Task.FromResult<BitmapImage?>(cached);
+        if (TryGetCached(cacheKey, out var cached)) return Task.FromResult<BitmapImage?>(cached);
         return FetchBitmapAsync(resolved, width, cacheKey);
     }
 
@@ -139,11 +188,7 @@ public static class ArtworkImageHelper
             bmp.EndInit();
             bmp.Freeze();
 
-            if (Cache.Count >= MaxCacheEntries)
-            {
-                Cache.Clear();
-            }
-            Cache[cacheKey] = bmp;
+            PutCached(cacheKey, bmp);
             return bmp;
         }
         catch
@@ -162,7 +207,7 @@ public static class ArtworkImageHelper
         var resolved = ResolveImageUrl(rawUrl);
         if (string.IsNullOrEmpty(resolved)) return 0.16;
         var cacheKey = $"64|{resolved}";
-        var bmp = Cache.TryGetValue(cacheKey, out var cached)
+        var bmp = TryGetCached(cacheKey, out var cached)
             ? cached
             : await FetchBitmapAsync(resolved, 64, cacheKey).ConfigureAwait(false);
         return AdaptiveContrast.EstimateBitmapLuminance(bmp, fallback: 0.16);

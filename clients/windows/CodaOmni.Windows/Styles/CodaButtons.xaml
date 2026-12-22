@@ -265,7 +265,8 @@
                                 <TranslateTransform Y="0" />
                             </TransformGroup>
                         </Grid.RenderTransform>
-                        <shell:LiquidGlassSurface x:Name="GlassBg" CornerRadius="17" Variant="Pill" />
+                        <shell:LiquidGlassSurface x:Name="GlassBg" CornerRadius="17" Variant="Pill"
+                                                  IsLightTheme="{DynamicResource IsLightThemeFlag}" />
                         <shell:IosSquircleBorder x:Name="HoverOverlay" Background="Transparent" CornerRadius="17" ClipContent="False" IsHitTestVisible="False" />
                         <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Grid>
@@ -284,6 +285,9 @@
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="-1.0" Duration="0:0:0.24">
                                             <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.34" /></DoubleAnimation.EasingFunction>
                                         </DoubleAnimation>
+                                        <DoubleAnimation Storyboard.TargetName="GlassBg" Storyboard.TargetProperty="PressGlow" To="0.68" Duration="0:0:0.22">
+                                            <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
                                     </Storyboard>
                                 </BeginStoryboard>
                             </Trigger.EnterActions>
@@ -299,6 +303,7 @@
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="0" Duration="0:0:0.20">
                                             <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
                                         </DoubleAnimation>
+                                        <DoubleAnimation Storyboard.TargetName="GlassBg" Storyboard.TargetProperty="PressGlow" To="0.0" Duration="0:0:0.20" />
                                     </Storyboard>
                                 </BeginStoryboard>
                             </Trigger.ExitActions>
@@ -309,6 +314,7 @@
                                     <Storyboard>
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="0.93" Duration="0:0:0.09" />
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="0.93" Duration="0:0:0.09" />
+                                        <DoubleAnimation Storyboard.TargetName="GlassBg" Storyboard.TargetProperty="PressGlow" To="0.95" Duration="0:0:0.09" />
                                     </Storyboard>
                                 </BeginStoryboard>
                             </Trigger.EnterActions>

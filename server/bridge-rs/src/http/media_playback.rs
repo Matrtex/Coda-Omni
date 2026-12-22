@@ -277,13 +277,26 @@ pub(crate) struct HotSearchQuery {
     source_id: Option<String>,
 }
 
-/// 并发调用已安装插件的 explore@1.getHotKeywords 聚合实时热搜词并随机洗牌返回。
+/// 并发调用已安装插件的 explore@1.getHotKeywords 聚合实时热搜词（带 180s TTL 缓存与 3.5s 单源软超时），每次返回均重新洗牌。
 pub(crate) async fn hot_search_keywords(
     State(st): State<Arc<BridgeState>>,
     Query(q): Query<HotSearchQuery>,
 ) -> Response {
     let source_id = q.source_id.unwrap_or_else(|| "aggregate".to_string());
     let norm = source_id.trim().to_ascii_lowercase();
+    let cache_key = format!("hot:{}", if norm.is_empty() { "aggregate" } else { &norm });
+
+    if let Some(cached) = st.media_cache.get(&cache_key) {
+        if let Some(arr) = cached.as_array() {
+            let mut list: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+            if !list.is_empty() {
+                shuffle_slice(&mut list);
+                list.truncate(24);
+                return ok(json!({ "sourceId": source_id, "keywords": list }));
+            }
+        }
+    }
+
     let targets: Vec<_> = st
         .plugin_manager
         .list_sources()
@@ -296,13 +309,17 @@ pub(crate) async fn hot_search_keywords(
     for src in targets {
         let st_cl = st.clone();
         handles.push(tokio::spawn(async move {
-            st_cl
-                .plugin_manager
-                .invoke_capability(&src.id, "explore@1", "getHotKeywords", &[])
-                .await
-                .ok()
-                .and_then(|v| v.as_array().cloned())
-                .unwrap_or_default()
+            tokio::time::timeout(
+                Duration::from_millis(3_500),
+                st_cl
+                    .plugin_manager
+                    .invoke_capability(&src.id, "explore@1", "getHotKeywords", &[]),
+            )
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
         }));
     }
 
@@ -322,6 +339,10 @@ pub(crate) async fn hot_search_keywords(
                 }
             }
         }
+    }
+    if !merged.is_empty() {
+        let cache_val = Value::Array(merged.iter().cloned().map(Value::String).collect());
+        st.media_cache.insert(cache_key, cache_val, Duration::from_secs(180));
     }
     shuffle_slice(&mut merged);
     merged.truncate(24);

@@ -194,6 +194,39 @@ internal static class LyricsExperienceTests
         AssertTrue(floatingCs.Contains("1.045") && floatingCs.Contains("UpdateScrubFocusVisual") && floatingCs.Contains("SetVolumeExpanded"), "悬停封面微放大 4.5%、悬停进度条纯净磨砂虚化且点击音量图标弹性展开");
         AssertTrue(artistXaml.Contains("ArtistHeroBanner") && artistXaml.Contains("ArtistHeroBackdrop") && artistXaml.Contains("PlayCircle") && artistXaml.Contains("最新发行") && artistXaml.Contains("歌曲排行") && mainXaml.Contains("ArtistDetailScroll"), "歌手详情页升级为自适应保人脸通顶电影级 Hero、100% 正圆播放钮与最新发行/歌曲排行双栏布局");
 
+        // 12. 宽屏最大化自适应展开与 3D 封面流零卡顿缓存回归
+        AssertEqual(ResponsiveGridHelper.ComputeColumns(1000.0, 202.0, 4, 8), 5, "默认窗口宽度下专辑墙保持 5 列");
+        AssertEqual(ResponsiveGridHelper.ComputeColumns(1620.0, 202.0, 4, 8), 8, "最大化宽屏下专辑墙自适应扩展至 8 列");
+        AssertEqual(ResponsiveGridHelper.ComputeColumns(1000.0, 340.0, 2, 4), 2, "窄屏单曲矩阵收敛至 2 列");
+        AssertEqual(ResponsiveGridHelper.ComputeColumns(1600.0, 340.0, 2, 4), 4, "最大化宽屏单曲矩阵自适应扩展至 4 列");
+        AssertTrue(!mainXaml.Contains("MaxWidth=\"1180\"") && !artistXaml.Contains("MaxWidth=\"1180\""), "主内容区与歌手详情页移除 1180px 硬上限，最大化后全幅自适应展开");
+        AssertTrue(artistXaml.Contains("Height=\"{Binding ActualWidth, ElementName=AlbumCardRoot}\""), "歌手专辑墙封面严格保持 1:1 正方形比例随列宽自适应");
+        var coverFlowXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "CoverFlowPageView.xaml"));
+        AssertTrue(!coverFlowXaml.Contains("VisualBrush Visual=\"{Binding ElementName=CoverViewport}\""), "Cover Flow 移除重复 3x VisualBrush 重绘开销");
+        var fbA = CoverFlowTextureBuilder.GetFallbackMaterialPair(2);
+        var fbB = CoverFlowTextureBuilder.GetFallbackMaterialPair(2);
+        AssertTrue(ReferenceEquals(fbA.CoverMaterial, fbB.CoverMaterial) && ReferenceEquals(fbA.ReflectionMaterial, fbB.ReflectionMaterial), "Cover Flow 占位 3D 材质静态复用冻结实例零重绘");
+
+        // 13. 全应用液态玻璃零黑边统一参数与 Cover Flow / 播放列表「正在播放」三柱声波动效回归
+        var lightRim = (System.Windows.Media.LinearGradientBrush)LiquidGlassMaterial.LightSpec.StandaloneRimEdgeBrush;
+        AssertTrue(
+            lightRim.GradientStops.All(st => st.Color.A == 0 || (st.Color.R >= 240 && st.Color.G >= 240 && st.Color.B >= 240)),
+            "浅色独立液态玻璃边缘光 100% 纯白零暗灰/黑边");
+        var lightPlate = (System.Windows.Media.SolidColorBrush)LiquidGlassMaterial.CreateShadowPlateBrush(light: true, LiquidGlassVariant.Pill);
+        AssertTrue(lightPlate.Color.R == 255 && lightPlate.Color.G == 255 && lightPlate.Color.B == 255, "浅色投影背板使用纯白像素杜绝黑底透色");
+        AssertTrue(ReferenceEquals(LiquidGlassMaterial.LightSliderLensSpec.OuterRimBrush, System.Windows.Media.Brushes.Transparent), "浅色滑块透镜彻底移除暗色外环");
+        AssertTrue(!buttonsXaml.Contains("Variant=\"Chip\""), "全站玻璃胶囊、筛选标签与侧栏水滴 100% 统一使用播放胶囊同源 Pill 液态玻璃参数");
+
+        var queueDrawerXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "PlayQueueDrawer.xaml"));
+        AssertTrue(queueDrawerXaml.Contains("NowPlayingWaveIndicator"), "右侧播放列表抽屉当前播放曲目具备三柱声波动效");
+        AssertTrue(coverFlowXaml.Contains("NowPlayingWaveIndicator") && coverFlowXaml.Contains("FlipCardGlass"), "Cover Flow 翻转歌单卡升级为统一液态玻璃且当前曲目具备三柱声波动效");
+        AssertTrue(nowPlayingXaml.Contains("NowPlayingWaveIndicator"), "正在播放舞台队列当前播放曲目具备三柱声波动效");
+        var trackProbe = new SongItem { Id = "eq-1", SourceId = "local", Title = "测试曲目" };
+        var trackNotified = false;
+        trackProbe.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(SongItem.CurrentTrackVisibility)) trackNotified = true; };
+        trackProbe.IsCurrentTrack = true;
+        AssertTrue(trackNotified && trackProbe.CurrentTrackVisibility == Visibility.Visible, "曲目当前播放态支持实时可见性通知驱动三柱声波显示");
+
         return count;
     }
 }

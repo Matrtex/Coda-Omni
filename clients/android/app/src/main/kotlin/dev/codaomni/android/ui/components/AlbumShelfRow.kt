@@ -22,15 +22,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,9 +40,12 @@ fun HorizontalAlbumRow(
     isLight: Boolean,
     onOpenAlbum: (AlbumItemModel) -> Unit,
     onPlayAlbum: (AlbumItemModel) -> Unit,
+    persistKey: String? = null,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
+    val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
+        state = rowState,
         modifier = Modifier
             .fillMaxWidth()
             .trailingEdgeFade(),
@@ -56,17 +53,12 @@ fun HorizontalAlbumRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(albums, key = { idx, al -> "${al.albumKey}-$idx" }) { _, album ->
-            var thumb by remember(album.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-            LaunchedEffect(album.coverUrl) {
-                if (!album.coverUrl.isNullOrBlank()) {
-                    thumb = ArtworkCache.loadBitmapAndPalette(album.coverUrl, album.albumKey).first
-                }
-            }
+            val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey)
             val shape = IosSquircleShape(14.dp)
             Column(
                 modifier = Modifier
                     .width(142.dp)
-                    .clickable { onOpenAlbum(album) },
+                    .iosTactileClickable(pressedScale = 0.96f) { onOpenAlbum(album) },
             ) {
                 Box(
                     modifier = Modifier

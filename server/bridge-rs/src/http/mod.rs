@@ -25,10 +25,61 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tower_http::cors::{Any, CorsLayer};
+
+/// 轻量并发安全内存 TTL 缓存，加速热搜词、详情与重复聚合检索，避免高频重复穿透慢速上游。
+pub struct MediaResponseCache {
+    entries: Mutex<HashMap<String, (Instant, Value)>>,
+    max_entries: usize,
+}
+
+impl MediaResponseCache {
+    pub fn new(max_entries: usize) -> Self {
+        Self {
+            entries: Mutex::new(HashMap::new()),
+            max_entries: max_entries.max(32),
+        }
+    }
+
+    pub fn get(&self, key: &str) -> Option<Value> {
+        let now = Instant::now();
+        let mut map = self.entries.lock().ok()?;
+        if let Some((expires_at, val)) = map.get(key) {
+            if *expires_at > now {
+                return Some(val.clone());
+            }
+            map.remove(key);
+        }
+        None
+    }
+
+    pub fn insert(&self, key: String, value: Value, ttl: Duration) {
+        let Ok(mut map) = self.entries.lock() else { return };
+        let now = Instant::now();
+        if map.len() >= self.max_entries {
+            map.retain(|_, (exp, _)| *exp > now);
+            if map.len() >= self.max_entries {
+                let drop_n = (self.max_entries / 3).max(1);
+                let keys: Vec<String> = map.keys().take(drop_n).cloned().collect();
+                for k in keys {
+                    map.remove(&k);
+                }
+            }
+        }
+        map.insert(key, (now + ttl, value));
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut map) = self.entries.lock() {
+            map.clear();
+        }
+    }
+}
 
 pub struct BridgeState {
     pub data_dir: PathBuf,
@@ -40,6 +91,7 @@ pub struct BridgeState {
     pub update_manager: UpdateManager,
     pub network: Arc<NetworkProxyManager>,
     pub http_client: reqwest::Client,
+    pub media_cache: MediaResponseCache,
 }
 
 impl BridgeState {
@@ -72,6 +124,7 @@ impl BridgeState {
             update_manager: UpdateManager::default(),
             network,
             http_client,
+            media_cache: MediaResponseCache::new(256),
         }))
     }
 

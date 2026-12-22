@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -52,6 +53,29 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+
+/** Apple Music 风格无矩形灰框的弹性按压点击修饰符：去除默认方框水波纹，按压平滑微缩弹回。 */
+fun Modifier.iosTactileClickable(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.95f,
+    onClick: () -> Unit,
+): Modifier = composed {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = 500f),
+        label = "iosTactileScale",
+    )
+    this
+        .graphicsLayer(scaleX = scale, scaleY = scale)
+        .clickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            onClick = onClick,
+        )
+}
 
 /** 歌单与精选卡片右下角液态玻璃播放钮：播放中展示三柱律动声波，非播放态展示播放三角，前景墨色随深浅玻璃参数自动切换。 */
 @Composable

@@ -4,6 +4,7 @@ package dev.codaomni.android.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +37,7 @@ import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
+import dev.codaomni.android.ui.components.rememberPersistentLazyListState
 import dev.codaomni.shared.AlbumDetailModel
 import dev.codaomni.shared.AlbumItemModel
 import dev.codaomni.shared.ArtistDetailModel
@@ -82,7 +83,7 @@ fun HomeScreen(
     var detailTracks by remember { mutableStateOf<List<SongModel>>(emptyList()) }
     var detailLoading by remember { mutableStateOf(false) }
 
-    val railState = rememberLazyListState()
+    val railState = rememberPersistentLazyListState("home:rail")
     val scope = rememberCoroutineScope()
     SyncLiquidGlassScroll(homeListState)
     val scrollPadding = rememberPageScrollPadding()
@@ -100,10 +101,15 @@ fun HomeScreen(
         openedAlbum = null
         openedArtistReq = null
         openedPlaylist = playlist
-        detailTracks = emptyList()
+        val cached = feedState.getCachedPlaylistDetail(playlist.sourceId, playlist.id)
+        detailTracks = cached.orEmpty()
+        if (cached != null) {
+            detailLoading = false
+            return
+        }
         detailLoading = true
         scope.launch {
-            val loaded = bridge.fetchPlaylistDetail(playlist.sourceId, playlist.id, playlist.name)
+            val loaded = feedState.fetchPlaylistDetailCached(bridge, playlist.sourceId, playlist.id, playlist.name)
             if (openedPlaylist?.playlistKey == playlist.playlistKey) {
                 detailTracks = loaded
                 detailLoading = false
@@ -115,10 +121,15 @@ fun HomeScreen(
         openedPlaylist = null
         openedArtistReq = null
         openedAlbum = album
-        albumDetail = null
+        val cached = feedState.getCachedAlbumDetail(album.sourceId, album.id, album.name)
+        albumDetail = cached
+        if (cached != null) {
+            detailLoading = false
+            return
+        }
         detailLoading = true
         scope.launch {
-            val loaded = bridge.fetchAlbumDetail(album.sourceId, album.id, album.name, album.artistName)
+            val loaded = feedState.fetchAlbumDetailCached(bridge, album.sourceId, album.id, album.name, album.artistName)
             if (openedAlbum?.albumKey == album.albumKey) {
                 albumDetail = loaded
                 detailLoading = false
@@ -131,10 +142,15 @@ fun HomeScreen(
         openedPlaylist = null
         openedAlbum = null
         openedArtistReq = Triple(sourceId, artistId, artistName)
-        artistDetail = null
+        val cached = feedState.getCachedArtistDetail(sourceId, artistId, artistName)
+        artistDetail = cached
+        if (cached != null) {
+            detailLoading = false
+            return
+        }
         detailLoading = true
         scope.launch {
-            val loaded = bridge.fetchArtistDetail(sourceId, artistId, artistName)
+            val loaded = feedState.fetchArtistDetailCached(bridge, sourceId, artistId, artistName)
             if (openedArtistReq?.third == artistName) {
                 artistDetail = loaded
                 detailLoading = false
@@ -146,7 +162,7 @@ fun HomeScreen(
         if (activePlaylistKey == playlist.playlistKey) { onTogglePlayPause(); return }
         onShowToast("正在加载歌单「${playlist.name}」…")
         scope.launch {
-            val loaded = bridge.fetchPlaylistDetail(playlist.sourceId, playlist.id, playlist.name)
+            val loaded = feedState.fetchPlaylistDetailCached(bridge, playlist.sourceId, playlist.id, playlist.name)
             if (loaded.isEmpty()) onShowToast("暂未获取到「${playlist.name}」的曲目") else onPlayTracks(loaded, 0, playlist.playlistKey)
         }
     }
@@ -155,67 +171,9 @@ fun HomeScreen(
         if (activePlaylistKey == album.albumKey) { onTogglePlayPause(); return }
         onShowToast("正在加载专辑「${album.name}」…")
         scope.launch {
-            val tracks = bridge.fetchAlbumDetail(album.sourceId, album.id, album.name, album.artistName)?.tracks.orEmpty()
+            val tracks = feedState.fetchAlbumDetailCached(bridge, album.sourceId, album.id, album.name, album.artistName)?.tracks.orEmpty()
             if (tracks.isEmpty()) onShowToast("暂未获取到「${album.name}」的专辑曲目") else onPlayTracks(tracks, 0, album.albumKey)
         }
-    }
-
-    openedArtistReq?.let { (_, _, artistName) ->
-        ArtistDetailScreen(
-            artistName = artistName,
-            detail = artistDetail,
-            loading = detailLoading,
-            activeSongKey = activeSongKey,
-            isPlaying = isPlaying,
-            isLight = isLight,
-            onBack = { openedArtistReq = null },
-            onOpenAlbum = { openAlbumDetail(it) },
-            onPlayTracks = { list, idx -> onPlayTracks(list, idx, null) },
-            onEnqueueNext = onEnqueueNext,
-        )
-        return
-    }
-
-    openedAlbum?.let { activeAlbum ->
-        AlbumDetailScreen(
-            title = activeAlbum.name,
-            subtitle = activeAlbum.artistName,
-            fallbackCoverUrl = activeAlbum.coverUrl,
-            detail = albumDetail,
-            loading = detailLoading,
-            activeSongKey = activeSongKey,
-            isPlaying = isPlaying,
-            isLight = isLight,
-            onBack = { openedAlbum = null },
-            onOpenArtist = { src, aid, aname -> openArtistDetail(src, aid, aname) },
-            onPlayTracks = { list, idx -> onPlayTracks(list, idx, activeAlbum.albumKey) },
-            onAddAllToQueue = { list ->
-                list.forEach { onAddToQueue(it) }
-                onShowToast("已将 ${list.size} 首专辑曲目加入播放列表")
-            },
-            onEnqueueNext = onEnqueueNext,
-        )
-        return
-    }
-
-    openedPlaylist?.let { activePl ->
-        HomePlaylistDetail(
-            playlist = activePl,
-            tracks = detailTracks,
-            loading = detailLoading,
-            activeSongKey = activeSongKey,
-            isPlaying = isPlaying,
-            isLight = isLight,
-            onBack = { openedPlaylist = null },
-            onPlayAll = { onPlayTracks(detailTracks, 0, activePl.playlistKey) },
-            onAddAllToQueue = {
-                detailTracks.forEach { onAddToQueue(it) }
-                onShowToast("已将 ${detailTracks.size} 首歌曲加入播放列表")
-            },
-            onPlayTrackIndex = { idx -> onPlayTracks(detailTracks, idx, activePl.playlistKey) },
-            onEnqueueNext = onEnqueueNext,
-        )
-        return
     }
 
     val allMerged = localTracks + bundle.tracks
@@ -230,37 +188,6 @@ fun HomeScreen(
     val hasPersonalized = recommendedPlaylists.any { it.isPersonalized } ||
         authPlatforms.any { it.loggedIn && (selectedSourceId == "aggregate" || it.sourceId.equals(selectedSourceId, true)) }
     val recommendPlaylistTitle = if (hasPersonalized) "为你专属推荐歌单" else "推荐歌单"
-
-    openedSection?.let { activeSection ->
-        val sectionTitle = when (activeSection) {
-            HomeCollectionSection.MY_PLAYLISTS -> "我的歌单"
-            HomeCollectionSection.RECOMMEND_PLAYLISTS -> recommendPlaylistTitle
-            HomeCollectionSection.FEATURED -> "为你精选"
-            HomeCollectionSection.DISCOVERY -> "热门唱片与发现"
-            HomeCollectionSection.PICKS -> "为你挑选"
-        }
-        val sectionTracks = if (activeSection == HomeCollectionSection.DISCOVERY && allMerged.size > 4) {
-            allMerged.drop(4)
-        } else {
-            allMerged
-        }
-        HomeCollectionScreen(
-            section = activeSection,
-            title = sectionTitle,
-            playlists = if (activeSection == HomeCollectionSection.MY_PLAYLISTS) userPlaylists else recommendedPlaylists,
-            tracks = sectionTracks,
-            activeSongKey = activeSongKey,
-            activePlaylistKey = activePlaylistKey,
-            isPlaying = isPlaying,
-            isLight = isLight,
-            onBack = { openedSection = null },
-            onOpenPlaylist = { openPlaylistDetail(it) },
-            onPlayPlaylist = { playPlaylistDirectly(it) },
-            onPlayTrackIndex = { idx -> onPlayTracks(sectionTracks, idx, null) },
-            onEnqueueNext = onEnqueueNext,
-        )
-        return
-    }
 
     val visibleTracks = if (selectedSourceId == "aggregate") {
         allMerged
@@ -279,7 +206,9 @@ fun HomeScreen(
         }
     }
 
-    LazyColumn(
+    // 详情与分组全屏均采用叠加层：主页纵向及全部横向货架状态 100% 保活，返回零重刷
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
         state = homeListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = scrollPadding,
@@ -351,6 +280,7 @@ fun HomeScreen(
                                 isLight = isLight,
                                 onOpenPlaylist = { openPlaylistDetail(it) },
                                 onPlayPlaylist = { playPlaylistDirectly(it) },
+                                persistKey = "home:rec-playlists",
                             )
                         }
                     }
@@ -368,6 +298,7 @@ fun HomeScreen(
                                 isPlaying = isPlaying,
                                 isLight = isLight,
                                 onPlay = { idx -> onPlayTracks(visibleTracks, idx, null) },
+                                persistKey = "home:featured",
                             )
                         }
                     }
@@ -386,6 +317,7 @@ fun HomeScreen(
                                 isLight = isLight,
                                 onOpenAlbum = { openAlbumDetail(it) },
                                 onPlayAlbum = { playAlbumDirectly(it) },
+                                persistKey = "home:albums",
                             )
                         }
                     }
@@ -405,6 +337,7 @@ fun HomeScreen(
                                     val targetIdx = if (visibleTracks.size > 4) idx + 4 else idx
                                     onPlayTracks(visibleTracks, targetIdx, null)
                                 },
+                                persistKey = "home:discovery",
                             )
                         }
                     }
@@ -444,6 +377,92 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+        }
+
+        openedSection?.let { activeSection ->
+            val sectionTitle = when (activeSection) {
+                HomeCollectionSection.MY_PLAYLISTS -> "我的歌单"
+                HomeCollectionSection.RECOMMEND_PLAYLISTS -> recommendPlaylistTitle
+                HomeCollectionSection.FEATURED -> "为你精选"
+                HomeCollectionSection.DISCOVERY -> "热门唱片与发现"
+                HomeCollectionSection.PICKS -> "为你挑选"
+            }
+            val sectionTracks = if (activeSection == HomeCollectionSection.DISCOVERY && allMerged.size > 4) {
+                allMerged.drop(4)
+            } else {
+                allMerged
+            }
+            HomeCollectionScreen(
+                section = activeSection,
+                title = sectionTitle,
+                playlists = if (activeSection == HomeCollectionSection.MY_PLAYLISTS) userPlaylists else recommendedPlaylists,
+                tracks = sectionTracks,
+                activeSongKey = activeSongKey,
+                activePlaylistKey = activePlaylistKey,
+                isPlaying = isPlaying,
+                isLight = isLight,
+                onBack = { openedSection = null },
+                onOpenPlaylist = { openPlaylistDetail(it) },
+                onPlayPlaylist = { playPlaylistDirectly(it) },
+                onPlayTrackIndex = { idx -> onPlayTracks(sectionTracks, idx, null) },
+                onEnqueueNext = onEnqueueNext,
+            )
+        }
+
+        openedPlaylist?.let { activePl ->
+            HomePlaylistDetail(
+                playlist = activePl,
+                tracks = detailTracks,
+                loading = detailLoading,
+                activeSongKey = activeSongKey,
+                isPlaying = isPlaying,
+                isLight = isLight,
+                onBack = { openedPlaylist = null },
+                onPlayAll = { onPlayTracks(detailTracks, 0, activePl.playlistKey) },
+                onAddAllToQueue = {
+                    detailTracks.forEach { onAddToQueue(it) }
+                    onShowToast("已将 ${detailTracks.size} 首歌曲加入播放列表")
+                },
+                onPlayTrackIndex = { idx -> onPlayTracks(detailTracks, idx, activePl.playlistKey) },
+                onEnqueueNext = onEnqueueNext,
+            )
+        }
+
+        openedAlbum?.let { activeAlbum ->
+            AlbumDetailScreen(
+                title = activeAlbum.name,
+                subtitle = activeAlbum.artistName,
+                fallbackCoverUrl = activeAlbum.coverUrl,
+                detail = albumDetail,
+                loading = detailLoading,
+                activeSongKey = activeSongKey,
+                isPlaying = isPlaying,
+                isLight = isLight,
+                onBack = { openedAlbum = null },
+                onOpenArtist = { src, aid, aname -> openArtistDetail(src, aid, aname) },
+                onPlayTracks = { list, idx -> onPlayTracks(list, idx, activeAlbum.albumKey) },
+                onAddAllToQueue = { list ->
+                    list.forEach { onAddToQueue(it) }
+                    onShowToast("已将 ${list.size} 首专辑曲目加入播放列表")
+                },
+                onEnqueueNext = onEnqueueNext,
+            )
+        }
+
+        openedArtistReq?.let { (_, _, artistName) ->
+            ArtistDetailScreen(
+                artistName = artistName,
+                detail = artistDetail,
+                loading = detailLoading,
+                activeSongKey = activeSongKey,
+                isPlaying = isPlaying,
+                isLight = isLight,
+                onBack = { openedArtistReq = null },
+                onOpenAlbum = { openAlbumDetail(it) },
+                onPlayTracks = { list, idx -> onPlayTracks(list, idx, null) },
+                onEnqueueNext = onEnqueueNext,
+            )
         }
     }
 }

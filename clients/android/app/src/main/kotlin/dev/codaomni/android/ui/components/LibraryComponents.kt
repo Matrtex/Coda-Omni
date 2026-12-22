@@ -26,11 +26,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +34,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -91,10 +85,13 @@ fun HorizontalPlaylistRow(
     isLight: Boolean,
     onOpenPlaylist: (PlaylistItemModel) -> Unit,
     onPlayPlaylist: (PlaylistItemModel) -> Unit,
+    persistKey: String? = null,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val palettes = if (isLight) EDITORIAL_PALETTES_LIGHT else EDITORIAL_PALETTES_DARK
+    val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
+        state = rowState,
         modifier = Modifier
             .fillMaxWidth()
             .trailingEdgeFade(),
@@ -102,17 +99,12 @@ fun HorizontalPlaylistRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(playlists, key = { idx, pl -> "${pl.playlistKey}-$idx" }) { idx, pl ->
-            var thumb by remember(pl.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-            LaunchedEffect(pl.coverUrl) {
-                if (!pl.coverUrl.isNullOrBlank()) {
-                    thumb = ArtworkCache.loadBitmapAndPalette(pl.coverUrl, pl.playlistKey).first
-                }
-            }
+            val thumb = rememberCachedArtwork(pl.coverUrl, pl.playlistKey)
             val shape = IosSquircleShape(14.dp)
             Column(
                 modifier = Modifier
                     .width(148.dp)
-                    .clickable { onOpenPlaylist(pl) },
+                    .iosTactileClickable(pressedScale = 0.96f) { onOpenPlaylist(pl) },
             ) {
                 Box(
                     modifier = Modifier
@@ -201,10 +193,13 @@ fun AppleMusicEditorialRow(
     isPlaying: Boolean,
     isLight: Boolean,
     onPlay: (Int) -> Unit,
+    persistKey: String? = null,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val palettes = if (isLight) EDITORIAL_PALETTES_LIGHT else EDITORIAL_PALETTES_DARK
+    val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
+        state = rowState,
         modifier = Modifier
             .fillMaxWidth()
             .trailingEdgeFade(),
@@ -212,17 +207,12 @@ fun AppleMusicEditorialRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(songs.take(16)) { idx, song ->
-            var thumb by remember(song.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-            LaunchedEffect(song.coverUrl) {
-                if (!song.coverUrl.isNullOrBlank()) {
-                    thumb = ArtworkCache.loadBitmapAndPalette(song.coverUrl, song.songKey).first
-                }
-            }
+            val thumb = rememberCachedArtwork(song.coverUrl, song.songKey)
             val shape = IosSquircleShape(16.dp)
             Column(
                 modifier = Modifier
                     .width(172.dp)
-                    .clickable { onPlay(idx) },
+                    .iosTactileClickable(pressedScale = 0.96f) { onPlay(idx) },
             ) {
                 Text(
                     text = EDITORIAL_EYEBROWS[idx % EDITORIAL_EYEBROWS.size],
@@ -306,10 +296,13 @@ fun AppleMusicSquareDiscoveryRow(
     isPlaying: Boolean,
     isLight: Boolean,
     onPlay: (Int) -> Unit,
+    persistKey: String? = null,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val palettes = if (isLight) EDITORIAL_PALETTES_LIGHT else EDITORIAL_PALETTES_DARK
+    val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
+        state = rowState,
         modifier = Modifier
             .fillMaxWidth()
             .trailingEdgeFade(),
@@ -317,17 +310,12 @@ fun AppleMusicSquareDiscoveryRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(songs.take(16)) { idx, song ->
-            var thumb by remember(song.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-            LaunchedEffect(song.coverUrl) {
-                if (!song.coverUrl.isNullOrBlank()) {
-                    thumb = ArtworkCache.loadBitmapAndPalette(song.coverUrl, song.songKey).first
-                }
-            }
+            val thumb = rememberCachedArtwork(song.coverUrl, song.songKey)
             val shape = IosSquircleShape(14.dp)
             Column(
                 modifier = Modifier
                     .width(138.dp)
-                    .clickable { onPlay(idx) },
+                    .iosTactileClickable(pressedScale = 0.96f) { onPlay(idx) },
             ) {
                 Box(
                     modifier = Modifier
@@ -432,12 +420,7 @@ fun TrackItemRow(
     showDivider: Boolean = false,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
-    var thumb by remember(song.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(song.coverUrl) {
-        if (!song.coverUrl.isNullOrBlank()) {
-            thumb = ArtworkCache.loadBitmapAndPalette(song.coverUrl, song.songKey).first
-        }
-    }
+    val thumb = rememberCachedArtwork(song.coverUrl, song.songKey)
     val thumbShape = IosSquircleShape(10.dp)
     Column {
         Row(

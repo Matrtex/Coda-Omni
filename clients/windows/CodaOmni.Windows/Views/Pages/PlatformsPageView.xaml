@@ -4,7 +4,7 @@
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
     <!-- Apple Music / macOS 系统设置风格极简音乐平台页：零彩虹标签、零多层套娃卡片、已安装与可获取清晰分流 -->
-    <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
+    <StackPanel MaxWidth="1280" HorizontalAlignment="Stretch">
         <!-- 顶部极简杂志页头 -->
         <DockPanel Margin="0,2,0,22">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">

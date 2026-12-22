@@ -7,6 +7,8 @@ namespace CodaOmni.Windows.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    private readonly Dictionary<string, (DateTimeOffset ExpiresAt, List<string> Keywords)> _hotKeywordsCache = new(StringComparer.OrdinalIgnoreCase);
+
     private bool _expandAllSearchSongs;
     private string _searchKeyword = string.Empty;
     private string _activeSearchQuery = string.Empty;
@@ -14,13 +16,35 @@ public sealed partial class MainViewModel
     private string _searchDiscoveryTopic = string.Empty;
     private bool _isLoadingSearchDiscovery;
     private bool _isSearching;
+    private int _searchRequestGen;
+    private int _searchSongCols = 3;
+    private int _searchArtistCols = 7;
+    private int _searchAlbumCols = 5;
 
     public IEnumerable<SongItem> SearchDisplayedSongs =>
-        _expandAllSearchSongs ? SearchResults : SearchResults.Take(12);
+        _expandAllSearchSongs ? SearchResults : SearchResults.Take(Math.Clamp(_searchSongCols, 2, 4) * 4);
 
-    public IEnumerable<ArtistItem> SearchDisplayedArtists => SearchArtists.Take(7);
+    public IEnumerable<ArtistItem> SearchDisplayedArtists => SearchArtists.Take(Math.Clamp(_searchArtistCols, 5, 10));
 
-    public IEnumerable<AlbumItem> SearchDisplayedAlbums => SearchAlbums.Take(10);
+    public IEnumerable<AlbumItem> SearchDisplayedAlbums => SearchAlbums.Take(Math.Clamp(_searchAlbumCols, 4, 8) * 2);
+
+    public void UpdateSearchResponsiveColumns(int songCols, int artistCols, int albumCols)
+    {
+        var sc = Math.Clamp(songCols, 2, 4);
+        var arc = Math.Clamp(artistCols, 5, 10);
+        var alc = Math.Clamp(albumCols, 4, 8);
+        var changed = false;
+        if (_searchSongCols != sc) { _searchSongCols = sc; changed = true; }
+        if (_searchArtistCols != arc) { _searchArtistCols = arc; changed = true; }
+        if (_searchAlbumCols != alc) { _searchAlbumCols = alc; changed = true; }
+        if (changed)
+        {
+            OnPropertyChanged(nameof(SearchDisplayedSongs));
+            OnPropertyChanged(nameof(SearchDisplayedArtists));
+            OnPropertyChanged(nameof(SearchDisplayedAlbums));
+            OnPropertyChanged(nameof(SearchSongsToggleLabel));
+        }
+    }
 
     public string ActiveSearchQuery
     {
@@ -92,7 +116,7 @@ public sealed partial class MainViewModel
             : Visibility.Collapsed;
 
     public string SearchSongsToggleLabel =>
-        SearchResults.Count <= 12
+        SearchResults.Count <= Math.Clamp(_searchSongCols, 2, 4) * 4
             ? string.Empty
             : (_expandAllSearchSongs ? "收起" : $"全部 {SearchResults.Count} 首");
 
@@ -135,13 +159,30 @@ public sealed partial class MainViewModel
     public Visibility SearchClearBtnVisibility =>
         string.IsNullOrEmpty(SearchKeyword) ? Visibility.Collapsed : Visibility.Visible;
 
-    /// 拉取指定平台实时热搜词（服务端随机打乱）；离线时退回本地/推荐曲目提取的随机候选词，绝不写死固定艺人名单。
-    public async Task RefreshHotSearchKeywordsAsync(string? sourceId = null)
+    /// 拉取指定平台实时热搜词（带 3 分钟内存缓存避免页面切换/换一批反复等待）；离线时退回本地/推荐曲目提取的随机候选词。
+    public async Task RefreshHotSearchKeywordsAsync(string? sourceId = null, bool forceNetwork = false)
     {
         var sid = string.IsNullOrWhiteSpace(sourceId) ? SearchPlatformId : sourceId;
-        var fetched = BridgeOnline
-            ? await _bridge.FetchHotSearchKeywordsAsync(sid)
-            : new List<string>();
+        var cacheKey = string.IsNullOrWhiteSpace(sid) ? "aggregate" : sid.Trim();
+        List<string> fetched;
+        if (!forceNetwork &&
+            _hotKeywordsCache.TryGetValue(cacheKey, out var cached) &&
+            cached.ExpiresAt > DateTimeOffset.UtcNow &&
+            cached.Keywords.Count > 0)
+        {
+            fetched = cached.Keywords.ToList();
+            ShuffleList(fetched);
+        }
+        else
+        {
+            fetched = BridgeOnline
+                ? await _bridge.FetchHotSearchKeywordsAsync(cacheKey)
+                : new List<string>();
+            if (fetched.Count > 0)
+            {
+                _hotKeywordsCache[cacheKey] = (DateTimeOffset.UtcNow.AddMinutes(3), fetched.ToList());
+            }
+        }
         if (fetched.Count == 0)
         {
             var pool = RecommendTracks.Concat(LocalTracks)
@@ -200,7 +241,7 @@ public sealed partial class MainViewModel
         _isLoadingSearchDiscovery = true;
         try
         {
-            if (HotSearchKeywords.Count == 0 || forceRefresh)
+            if (HotSearchKeywords.Count == 0)
             {
                 await RefreshHotSearchKeywordsAsync(SearchPlatformId);
             }
@@ -236,6 +277,7 @@ public sealed partial class MainViewModel
 
     private async Task ExecuteSearchQueryAsync(string kw, bool includeLocalMatches, bool shuffleResults)
     {
+        var gen = ++_searchRequestGen;
         _isSearching = true;
         NotifyDiscoverHeaderChanged();
         _expandAllSearchSongs = false;
@@ -262,6 +304,7 @@ public sealed partial class MainViewModel
                 var artistsTask = _bridge.AggregateSearchArtistsAsync(kw, srcFilter);
                 var albumsTask = _bridge.AggregateSearchAlbumsAsync(kw, srcFilter);
                 await Task.WhenAll(songsTask, artistsTask, albumsTask);
+                if (_searchRequestGen != gen) return;
 
                 var songs = songsTask.Result.ToList();
                 var artists = artistsTask.Result.Take(28).ToList();
@@ -276,13 +319,19 @@ public sealed partial class MainViewModel
                 foreach (var a in artists) SearchArtists.Add(a);
                 foreach (var al in albums) SearchAlbums.Add(al);
             }
-            StatusMessage = $"搜索“{kw}”找到 {SearchResults.Count} 首单曲、{SearchArtists.Count} 位歌手、{SearchAlbums.Count} 张专辑";
+            if (_searchRequestGen == gen)
+            {
+                StatusMessage = $"搜索“{kw}”找到 {SearchResults.Count} 首单曲、{SearchArtists.Count} 位歌手、{SearchAlbums.Count} 张专辑";
+            }
         }
         finally
         {
-            _isSearching = false;
-            NotifySearchResultsChanged();
-            NotifyDiscoverHeaderChanged();
+            if (_searchRequestGen == gen)
+            {
+                _isSearching = false;
+                NotifySearchResultsChanged();
+                NotifyDiscoverHeaderChanged();
+            }
         }
     }
 

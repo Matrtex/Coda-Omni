@@ -56,6 +56,9 @@ val LocalLiquidGlassBackdrop = staticCompositionLocalOf<LiquidGlassBackdropHost?
 /** 向页面内部滚动列表提供的轻通知句柄（仅触发悬浮玻璃重采样，不暴露取景绘制能力）。 */
 val LocalBackdropScrollNotifier = staticCompositionLocalOf<(() -> Unit)?> { null }
 
+/** 控制主壳进入全幅通顶无边距沉浸模式（用于歌手详情页通顶大屏，自动隐藏顶部页面标题栏并放开左右边距）。 */
+val LocalImmersiveHeroSetter = staticCompositionLocalOf<((Boolean) -> Unit)?> { null }
+
 /** 将 LazyColumn 滚动与布局变化实时同步至悬浮液态玻璃取景器（零重组、仅在滚动帧触发）。 */
 @Composable
 fun SyncLiquidGlassScroll(listState: LazyListState) {

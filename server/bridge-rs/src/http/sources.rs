@@ -35,6 +35,7 @@ pub(crate) async fn toggle_platform(
     };
     match st.plugin_manager.set_plugin_mode(&plugin_id, mode).await {
         Ok(_) => {
+            st.media_cache.clear();
             if body.enabled {
                 auth::restore_saved_sessions(&st).await;
             }

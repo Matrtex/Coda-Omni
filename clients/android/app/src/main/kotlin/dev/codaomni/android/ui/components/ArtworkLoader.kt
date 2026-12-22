@@ -5,6 +5,12 @@ package dev.codaomni.android.ui.components
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -50,10 +56,13 @@ data class FluidColors(
 object ArtworkCache {
     private const val BROWSER_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
-    private val memoryCache = LruCache<String, Bitmap>(64)
+    private val memoryCache = LruCache<String, Bitmap>(160)
 
     fun getCachedBitmap(urlString: String?): Bitmap? =
         if (urlString.isNullOrBlank()) null else memoryCache.get(urlString)
+
+    fun getCachedImageBitmap(urlString: String?): ImageBitmap? =
+        getCachedBitmap(urlString)?.asImageBitmap()
 
     suspend fun loadBitmapAndPalette(
         urlString: String?,
@@ -206,4 +215,16 @@ object ArtworkCache {
             hue2rgb(p, q, h - 1.0 / 3.0) * 255.0,
         )
     }
+}
+
+/** 同步首帧命中内存缓存的封面加载器：返回详情页或切 Tab 时零灰块闪烁。 */
+@Composable
+fun rememberCachedArtwork(urlString: String?, seedKey: String): ImageBitmap? {
+    var bmp by remember(urlString) { mutableStateOf(ArtworkCache.getCachedImageBitmap(urlString)) }
+    LaunchedEffect(urlString) {
+        if (bmp == null && !urlString.isNullOrBlank()) {
+            bmp = ArtworkCache.loadBitmapAndPalette(urlString, seedKey).first
+        }
+    }
+    return bmp
 }

@@ -5,16 +5,13 @@
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
     <!-- 个人资料库与云端/本地歌单统一详情页：高清零黑边封面头图 + 液态铂银播放胶囊 + 双列紧凑曲目矩阵 -->
     <StackPanel>
-        <!-- 打开歌单详情时的顶部圆润返回/收起按钮（与歌手/专辑详情页一致） -->
+        <!-- 打开歌单详情时的顶部圆润液态玻璃返回/收起按钮（与歌手/专辑详情页一致） -->
         <Button Click="OnBackPlaylistClick"
                 Visibility="{Binding HasPlaylistBackVisibility}"
-                Style="{StaticResource IconCircleButtonStyle}"
-                Width="34" Height="34" HorizontalAlignment="Left" Margin="0,0,0,16"
-                Background="{DynamicResource InputBgBrush}" ToolTip="返回 / 收起歌单">
-            <Path Data="M 14,6 L 8,12 L 14,18"
-                  Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="1.9"
-                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                  Width="13" Height="13" Stretch="Uniform" />
+                Style="{StaticResource GlassPillButtonStyle}"
+                Width="34" Height="34" Padding="0" HorizontalAlignment="Left" Margin="0,0,0,16"
+                ToolTip="返回 / 收起歌单 (Esc)">
+            <shell:CodaGlyphIcon Icon="chevronLeft" Tint="{DynamicResource TextPrimaryBrush}" Width="14" Height="14" />
         </Button>
 
         <Grid Margin="0,4,0,28">
@@ -60,8 +57,8 @@
                 <StackPanel Orientation="Horizontal">
                     <Button Style="{StaticResource PrimaryPillButtonStyle}" Click="OnPlayAllLikedClick" Padding="24,9">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Path Data="M 4,2 L 18,10 L 4,18 Z" Fill="{DynamicResource PrimaryCtaFgBrush}" Width="11" Height="11"
-                                  Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <shell:CodaGlyphIcon Icon="play" Tint="{DynamicResource PrimaryCtaFgBrush}" Width="12" Height="12"
+                                                 Margin="0,0,7,0" VerticalAlignment="Center" />
                             <TextBlock Text="播放全部" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
@@ -86,7 +83,10 @@
         <ItemsControl ItemsSource="{Binding CurrentLibraryTracks}" Margin="0,0,-28,0">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
-                    <UniformGrid Columns="2" />
+                    <UniformGrid Columns="2"
+                                 services:ResponsiveGridHelper.TargetItemWidth="440"
+                                 services:ResponsiveGridHelper.MinColumns="2"
+                                 services:ResponsiveGridHelper.MaxColumns="3" />
                 </ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>

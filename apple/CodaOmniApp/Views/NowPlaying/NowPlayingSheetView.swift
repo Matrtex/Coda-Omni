@@ -518,7 +518,7 @@ struct NowPlayingSheetView: View {
         return ZStack {
             // 左侧歌词按钮（与右侧功能球严格几何对称）
             HStack {
-                NowPlayingDockIconButton(icon: "quote.bubble", active: isLyricsMode && mobileOverlay == nil, badge: "") {
+                NowPlayingDockIconButton(icon: "quote.bubble.fill", active: isLyricsMode && mobileOverlay == nil, badge: "") {
                     showQualityPicker = false
                     withAnimation(.spring(response: 0.46, dampingFraction: 0.84)) {
                         actionDockExpanded = false
@@ -578,13 +578,13 @@ struct NowPlayingSheetView: View {
             .foregroundColor(stageInk.secondaryInk)
             Spacer()
             HStack(spacing: 10) {
-                NowPlayingDockIconButton(icon: "bubble.left", active: desktopPanel == .comments, badge: commentBadge) {
+                NowPlayingDockIconButton(icon: "ellipsis.bubble.fill", active: desktopPanel == .comments, badge: commentBadge) {
                     withAnimation(.easeInOut(duration: 0.2)) { desktopPanel = desktopPanel == .comments ? .lyrics : .comments }
                 }
                 NowPlayingDockIconButton(icon: "list.bullet", active: desktopPanel == .queue, badge: "") {
                     withAnimation(.easeInOut(duration: 0.2)) { desktopPanel = desktopPanel == .queue ? .lyrics : .queue }
                 }
-                NowPlayingDockIconButton(icon: "quote.bubble", active: desktopPanel == .lyrics, badge: "") {
+                NowPlayingDockIconButton(icon: "quote.bubble.fill", active: desktopPanel == .lyrics, badge: "") {
                     withAnimation(.easeInOut(duration: 0.2)) { desktopPanel = .lyrics }
                 }
             }

@@ -25,11 +25,16 @@ public partial class SearchPageView : UserControl
     {
         InitializeComponent();
         DataContextChanged += (_, _) => RebindVm();
+        SizeChanged += (_, e) => UpdateResponsiveLayout(e.NewSize.Width);
         IsVisibleChanged += async (_, _) =>
         {
             if (IsVisible && Vm is not null)
             {
-                await Vm.RefreshHotSearchKeywordsAsync(Vm.SearchPlatformId);
+                UpdateResponsiveLayout(ActualWidth);
+                if (Vm.HotSearchKeywords.Count == 0)
+                {
+                    await Vm.RefreshHotSearchKeywordsAsync(Vm.SearchPlatformId);
+                }
                 UpdateHotSearchEdgeFade();
                 if (!Vm.IsShowingSearchResults && string.IsNullOrWhiteSpace(Vm.SearchKeyword))
                 {
@@ -40,6 +45,7 @@ public partial class SearchPageView : UserControl
         Loaded += (_, _) =>
         {
             RebindVm();
+            UpdateResponsiveLayout(ActualWidth);
             UpdateFilterHighlights();
             UpdateHotSearchEdgeFade();
         };
@@ -51,6 +57,15 @@ public partial class SearchPageView : UserControl
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, UpdateFilterHighlights);
             }
         };
+    }
+
+    private void UpdateResponsiveLayout(double width)
+    {
+        if (width <= 1.0 || Vm is null) return;
+        var songCols = Services.ResponsiveGridHelper.ComputeColumns(width + 18.0, 340.0, 2, 4);
+        var artistCols = Services.ResponsiveGridHelper.ComputeColumns(width + 14.0, 148.0, 5, 10);
+        var albumCols = Services.ResponsiveGridHelper.ComputeColumns(width + 18.0, 202.0, 4, 8);
+        Vm.UpdateSearchResponsiveColumns(songCols, artistCols, albumCols);
     }
 
     private void RebindVm()
@@ -179,7 +194,6 @@ public partial class SearchPageView : UserControl
         if (max <= 2.0)
         {
             HotSearchScroll.OpacityMask = null;
-            HotSearchRightBlur.Opacity = 0.0;
             return;
         }
         var canLeft = HotSearchScroll.HorizontalOffset > 3.0;
@@ -191,7 +205,6 @@ public partial class SearchPageView : UserControl
             (true, false) => LeftFadeMask,
             _ => null
         };
-        HotSearchRightBlur.Opacity = canRight ? 0.90 : 0.0;
     }
 
     private static LinearGradientBrush CreateFadeMask(bool leftFade, bool rightFade)

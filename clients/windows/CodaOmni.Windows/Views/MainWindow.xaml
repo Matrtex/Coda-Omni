@@ -76,7 +76,7 @@
                                           VerticalScrollBarVisibility="Hidden"
                                           HorizontalScrollBarVisibility="Disabled"
                                           ScrollChanged="OnWorkspaceVisualChanged">
-                                <StackPanel MaxWidth="1180" Margin="34,40,34,104">
+                                <StackPanel Margin="36,40,36,104">
                                     <pages:HomePageView Visibility="{Binding HomeVisibility}"
                                                         ImportAudioRequested="OnImportAudioRequested"
                                                         RefreshBridgeRequested="OnRefreshBridgeRequested" />

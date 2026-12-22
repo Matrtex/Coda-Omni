@@ -86,15 +86,48 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
+                                            <Border Grid.ColumnSpan="3" CornerRadius="9" Margin="-5,2,-5,2" IsHitTestVisible="False">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="Transparent" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsCurrentTrack}" Value="True">
+                                                                <Setter Property="Background" Value="{DynamicResource HoverBgBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                            </Border>
                                             <shell:IosSquircleBorder Width="40" Height="40" CornerRadius="8" HorizontalAlignment="Left"
                                                                      Background="{DynamicResource InputBgBrush}" ClipContent="True">
-                                                <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
-                                                       services:ArtworkImageHelper.DecodeWidth="96"
-                                                       Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                <Grid>
+                                                    <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                                           services:ArtworkImageHelper.DecodeWidth="96"
+                                                           Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                    <Grid Background="#6A000000" Visibility="{Binding CurrentTrackVisibility}"
+                                                          IsHitTestVisible="False">
+                                                        <shell:NowPlayingWaveIndicator IsActive="{Binding IsNowPlaying}"
+                                                                                       Tint="#FFFFFFFF"
+                                                                                       HorizontalAlignment="Center"
+                                                                                       VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </Grid>
                                             </shell:IosSquircleBorder>
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="2,0,8,0">
                                                 <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                           TextTrimming="CharacterEllipsis">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsCurrentTrack}" Value="True">
+                                                                    <Setter Property="Foreground" Value="#FA2D48" />
+                                                                    <Setter Property="FontWeight" Value="Bold" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                                 <TextBlock Text="{Binding SubtitleLine}" FontSize="11"
                                                            Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"
                                                            TextTrimming="CharacterEllipsis" />

@@ -24,16 +24,16 @@
             </Ellipse.Fill>
         </Ellipse>
 
-        <!-- 通顶通边 3D 舞台容器：左右羽化消融遮罩 + 左右实景柔焦渐变模糊带 -->
+        <!-- 通顶通边 3D 舞台容器：单通道纯 GPU OpacityMask 左右平滑羽化（零重复 VisualBrush 3D 重绘，满帧 120fps 丝滑切换） -->
         <Grid Grid.Row="0" Margin="0,0,0,-8">
             <Grid x:Name="ViewportFadeHost" ClipToBounds="True">
                 <Grid.OpacityMask>
                     <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
                         <GradientStop Color="#00000000" Offset="0.00" />
-                        <GradientStop Color="#CC000000" Offset="0.065" />
-                        <GradientStop Color="#FF000000" Offset="0.14" />
-                        <GradientStop Color="#FF000000" Offset="0.86" />
-                        <GradientStop Color="#CC000000" Offset="0.935" />
+                        <GradientStop Color="#88000000" Offset="0.045" />
+                        <GradientStop Color="#FF000000" Offset="0.12" />
+                        <GradientStop Color="#FF000000" Offset="0.88" />
+                        <GradientStop Color="#88000000" Offset="0.955" />
                         <GradientStop Color="#00000000" Offset="1.00" />
                     </LinearGradientBrush>
                 </Grid.OpacityMask>
@@ -41,7 +41,7 @@
                 <Viewport3D x:Name="CoverViewport"
                             ClipToBounds="True"
                             RenderOptions.EdgeMode="Unspecified"
-                            RenderOptions.BitmapScalingMode="Fant"
+                            RenderOptions.BitmapScalingMode="HighQuality"
                             MouseLeftButtonUp="OnViewportMouseUp"
                             Cursor="Hand">
                     <Viewport3D.Camera>
@@ -59,63 +59,27 @@
                 </Viewport3D>
             </Grid>
 
-            <!-- 左侧边缘自然柔焦渐变模糊 -->
-            <Rectangle Width="108" HorizontalAlignment="Left" VerticalAlignment="Stretch" IsHitTestVisible="False">
-                <Rectangle.Fill>
-                    <VisualBrush Visual="{Binding ElementName=CoverViewport}" AlignmentX="Left" Stretch="None" />
-                </Rectangle.Fill>
-                <Rectangle.Effect>
-                    <BlurEffect Radius="18" RenderingBias="Performance" />
-                </Rectangle.Effect>
-                <Rectangle.OpacityMask>
-                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                        <GradientStop Color="#00000000" Offset="0.00" />
-                        <GradientStop Color="#C8000000" Offset="0.34" />
-                        <GradientStop Color="#00000000" Offset="1.00" />
-                    </LinearGradientBrush>
-                </Rectangle.OpacityMask>
-            </Rectangle>
-
-            <!-- 右侧边缘自然柔焦渐变模糊 -->
-            <Rectangle Width="108" HorizontalAlignment="Right" VerticalAlignment="Stretch" IsHitTestVisible="False">
-                <Rectangle.Fill>
-                    <VisualBrush Visual="{Binding ElementName=CoverViewport}" AlignmentX="Right" Stretch="None" />
-                </Rectangle.Fill>
-                <Rectangle.Effect>
-                    <BlurEffect Radius="18" RenderingBias="Performance" />
-                </Rectangle.Effect>
-                <Rectangle.OpacityMask>
-                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                        <GradientStop Color="#00000000" Offset="0.00" />
-                        <GradientStop Color="#C8000000" Offset="0.66" />
-                        <GradientStop Color="#00000000" Offset="1.00" />
-                    </LinearGradientBrush>
-                </Rectangle.OpacityMask>
-            </Rectangle>
-
             <!-- 顶部自然渐变消融雾幕（与窗口右上角控制图标无缝融合） -->
             <Border Height="64" VerticalAlignment="Top" IsHitTestVisible="False"
                     Background="{DynamicResource TopScrollFadeBrush}" Opacity="0.88" />
         </Grid>
 
-        <!-- 居中封面翻转后的曲目列表玻璃卡 -->
-        <shell:IosSquircleBorder x:Name="FlipTracklistCard"
-                                 Grid.Row="0"
-                                 Width="360" Height="360"
-                                 CornerRadius="22"
-                                 Background="{DynamicResource AppBgBrush}"
-                                 BorderBrush="{DynamicResource LiquidGlassEdgeBrush}"
-                                 BorderThickness="1"
-                                 HorizontalAlignment="Center" VerticalAlignment="Center"
-                                 Margin="0,12,0,0"
-                                 Visibility="Collapsed"
-                                 Opacity="0"
-                                 ClipContent="True"
-                                 RenderTransformOrigin="0.5,0.5">
-            <shell:IosSquircleBorder.RenderTransform>
+        <!-- 居中封面翻转后的统一液态玻璃曲目卡（100% 复用唯一 LiquidGlassSurface，零黑边） -->
+        <Grid x:Name="FlipTracklistCard"
+              Grid.Row="0"
+              Width="360" Height="360"
+              HorizontalAlignment="Center" VerticalAlignment="Center"
+              Margin="0,12,0,0"
+              Visibility="Collapsed"
+              Opacity="0"
+              RenderTransformOrigin="0.5,0.5">
+            <Grid.RenderTransform>
                 <ScaleTransform x:Name="FlipCardScale" ScaleX="0.86" ScaleY="0.94" />
-            </shell:IosSquircleBorder.RenderTransform>
-            <Border Background="{DynamicResource WaterCardBgBrush}" Padding="16,14">
+            </Grid.RenderTransform>
+            <shell:LiquidGlassSurface x:Name="FlipCardGlass" CornerRadius="22" Variant="Panel"
+                                      IsGlassActive="True"
+                                      IsLightTheme="{DynamicResource IsLightThemeFlag}" />
+            <shell:IosSquircleBorder CornerRadius="22" Background="Transparent" Padding="16,14" ClipContent="True">
                 <DockPanel LastChildFill="True">
                     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
                         <Button DockPanel.Dock="Right" Content="返回封面" Click="OnToggleFlipClick"
@@ -135,21 +99,51 @@
                                     <DataTemplate>
                                         <ContentControl Style="{StaticResource LiquidTrackRowStyle}"
                                                         Cursor="Hand" MouseLeftButtonUp="OnFlipTrackClick">
-                                            <Grid Height="40" Margin="4,0">
+                                            <Grid Height="42" Margin="4,0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
+                                                <Border Grid.ColumnSpan="2" CornerRadius="8" Margin="-5,2,-5,2" IsHitTestVisible="False">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background" Value="Transparent" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsCurrentTrack}" Value="True">
+                                                                    <Setter Property="Background" Value="{DynamicResource HoverBgBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                </Border>
                                                 <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                                                     <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource TextPrimaryBrush}"
-                                                               TextTrimming="CharacterEllipsis" />
+                                                               TextTrimming="CharacterEllipsis">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsCurrentTrack}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#FA2D48" />
+                                                                        <Setter Property="FontWeight" Value="Bold" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
                                                     <TextBlock Text="{Binding ArtistText}" FontSize="10.5"
                                                                Foreground="{DynamicResource TextSecondaryBrush}"
                                                                TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
-                                                <TextBlock Grid.Column="1" Text="{Binding DurationLabel}" FontSize="11"
-                                                           Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <shell:NowPlayingWaveIndicator IsActive="{Binding IsNowPlaying}"
+                                                                                   Visibility="{Binding CurrentTrackVisibility}"
+                                                                                   Tint="#FA2D48"
+                                                                                   Margin="0,0,8,0"
+                                                                                   VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding DurationLabel}" FontSize="11"
+                                                               Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
+                                                </StackPanel>
                                             </Grid>
                                         </ContentControl>
                                     </DataTemplate>
@@ -158,8 +152,8 @@
                         </ScrollViewer>
                     </Grid>
                 </DockPanel>
-            </Border>
-        </shell:IosSquircleBorder>
+            </shell:IosSquircleBorder>
+        </Grid>
 
         <!-- 底部曲目信息与翻阅控制栏（为底部悬浮液态胶囊留出舒适呼吸间距） -->
         <StackPanel Grid.Row="1" HorizontalAlignment="Center" Margin="20,0,20,104">

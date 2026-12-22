@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import dev.codaomni.android.ui.components.CardPlayOrbButton
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
+import dev.codaomni.android.ui.components.iosTactileClickable
 import dev.codaomni.android.ui.components.LiquidGlassOrbButton
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlaylistGroupFilterBar
@@ -98,7 +100,10 @@ fun HomeCollectionScreen(
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(spec.pageCanvas)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
         contentPadding = scrollPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -252,7 +257,7 @@ private fun CollectionPlaylistGridCard(
     }
 
     Column(
-        modifier = modifier.clickable(onClick = onOpen),
+        modifier = modifier.iosTactileClickable(pressedScale = 0.96f, onClick = onOpen),
     ) {
         Box(
             modifier = Modifier

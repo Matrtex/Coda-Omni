@@ -60,7 +60,9 @@ import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
 import dev.codaomni.android.ui.components.LiquidGlassFloatingDock
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.LocalBackdropScrollNotifier
+import dev.codaomni.android.ui.components.LocalImmersiveHeroSetter
 import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
+import dev.codaomni.android.ui.components.LocalScrollPositionRegistry
 import dev.codaomni.android.ui.components.MainHeaderBar
 import dev.codaomni.android.ui.components.ThemeWaveTransitionOverlay
 import dev.codaomni.android.ui.components.rememberThemeWaveController
@@ -155,16 +157,20 @@ private fun CodaOmniAndroidApp(
 
     val isLight = !isDarkTheme
     val spec = LiquidGlassSpec.of(isLight)
+    var immersiveHeroActive by remember { mutableStateOf(false) }
     val loggedInAccount = remember(authPlatforms) { authPlatforms.firstOrNull { it.loggedIn } }
 
-    // 同步状态栏与导航栏明暗图标（正在播放页全屏暗场时自动切换亮色状态栏图标）
+    LaunchedEffect(activeTab) {
+        immersiveHeroActive = false
+    }
+
+    // 同步状态栏与导航栏明暗图标（正在播放页与通顶歌手大屏时状态栏自动切换亮色图标）
     SideEffect {
         val act = context as? Activity ?: return@SideEffect
-        val useLightBars = isLight && !nowPlayingOpen
         runCatching {
             val ctrl = WindowCompat.getInsetsController(act.window, view)
-            ctrl.isAppearanceLightStatusBars = useLightBars
-            ctrl.isAppearanceLightNavigationBars = useLightBars
+            ctrl.isAppearanceLightStatusBars = isLight && !nowPlayingOpen && !immersiveHeroActive
+            ctrl.isAppearanceLightNavigationBars = isLight && !nowPlayingOpen
         }
     }
 
@@ -266,7 +272,7 @@ private fun CodaOmniAndroidApp(
         }
     }
 
-    LaunchedEffect(activeTab, isLight, refreshNonce, authPlatforms.size, feedState.homeBundle.tracks.size) {
+    LaunchedEffect(activeTab, isLight, immersiveHeroActive, refreshNonce, authPlatforms.size, feedState.homeBundle.tracks.size) {
         backdropHost.notifyChanged()
     }
 
@@ -293,8 +299,16 @@ private fun CodaOmniAndroidApp(
                         drawLayer(pageBackdropLayer)
                     },
             ) {
-                CompositionLocalProvider(LocalBackdropScrollNotifier provides { backdropHost.notifyChanged() }) {
-                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+                CompositionLocalProvider(
+                    LocalBackdropScrollNotifier provides { backdropHost.notifyChanged() },
+                    LocalImmersiveHeroSetter provides { immersiveHeroActive = it },
+                    LocalScrollPositionRegistry provides feedState.scrollRegistry,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = if (immersiveHeroActive) 0.dp else 18.dp),
+                    ) {
             when (activeTab) {
                 "discover" -> DiscoverScreen(
                     bridge = bridge,
@@ -315,6 +329,7 @@ private fun CodaOmniAndroidApp(
 
                 "search" -> SearchScreen(
                     bridge = bridge,
+                    feedState = feedState,
                     authPlatforms = authPlatforms,
                     keyword = searchKeyword,
                     onKeywordChange = { searchKeyword = it },
@@ -331,6 +346,8 @@ private fun CodaOmniAndroidApp(
                     onSearch = { targetSource ->
                         scope.launch {
                             val kw = searchKeyword.trim()
+                            feedState.scrollRegistry.clearPrefix("search:shelf:")
+                            feedState.scrollRegistry.clearPrefix("search:main")
                             searchResults.clear()
                             searchArtistResults.clear()
                             searchAlbumResults.clear()
@@ -463,26 +480,28 @@ private fun CodaOmniAndroidApp(
             }
 
             CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdropHost) {
-                MainHeaderBar(
-                    activeTab = activeTab,
-                    isDarkTheme = isDarkTheme,
-                    isLight = isLight,
-                    onThemeButtonPositioned = { themeBtnCenter = it },
-                    onToggleTheme = {
-                        val nextDark = !isDarkTheme
-                        scope.launch {
-                            themeWaveController.toggleWithWave(
-                                captureLayer = rootCaptureLayer,
-                                origin = themeBtnCenter,
-                                toLight = !nextDark,
-                            ) {
-                                isDarkTheme = nextDark
-                                localStore.saveDarkTheme(nextDark)
+                if (!immersiveHeroActive) {
+                    MainHeaderBar(
+                        activeTab = activeTab,
+                        isDarkTheme = isDarkTheme,
+                        isLight = isLight,
+                        onThemeButtonPositioned = { themeBtnCenter = it },
+                        onToggleTheme = {
+                            val nextDark = !isDarkTheme
+                            scope.launch {
+                                themeWaveController.toggleWithWave(
+                                    captureLayer = rootCaptureLayer,
+                                    origin = themeBtnCenter,
+                                    toLight = !nextDark,
+                                ) {
+                                    isDarkTheme = nextDark
+                                    localStore.saveDarkTheme(nextDark)
+                                }
                             }
-                        }
-                    },
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
+                        },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
 
                 Column(
                     modifier = Modifier

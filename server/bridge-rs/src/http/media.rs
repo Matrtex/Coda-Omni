@@ -10,7 +10,13 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const RECOMMEND_SOURCE_TIMEOUT_MS: u64 = 6_000;
+const SEARCH_SOURCE_TIMEOUT_MS: u64 = 5_500;
+const DETAIL_SOURCE_TIMEOUT_MS: u64 = 5_000;
+const DETAIL_CACHE_TTL_SECS: u64 = 300;
+const SEARCH_CACHE_TTL_SECS: u64 = 90;
 
 static SHUFFLE_NONCE: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
 
@@ -130,11 +136,14 @@ pub(crate) async fn aggregate_recommend(
             };
 
             if src.capabilities.iter().any(|c| c == "recommendations@1") {
-                if let Ok(payload) = st_cl
-                    .plugin_manager
-                    .invoke_capability(&src.id, "recommendations@1", "getRecommendations", &[])
-                    .await
-                {
+                let rec_res = tokio::time::timeout(
+                    Duration::from_millis(RECOMMEND_SOURCE_TIMEOUT_MS),
+                    st_cl
+                        .plugin_manager
+                        .invoke_capability(&src.id, "recommendations@1", "getRecommendations", &[]),
+                )
+                .await;
+                if let Ok(Ok(payload)) = rec_res {
                     if let Some(arr) = payload.get("songs").or_else(|| payload.get("tracks")).and_then(|v| v.as_array()) {
                         s_tracks.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
                     }
@@ -145,15 +154,30 @@ pub(crate) async fn aggregate_recommend(
                         s_albs.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
                     }
                 } else {
-                    if let Ok(Value::Array(arr)) = st_cl.plugin_manager.invoke_capability(&src.id, "recommendations@1", "getRecommendedSongs", &[]).await {
+                    if let Ok(Ok(Value::Array(arr))) = tokio::time::timeout(
+                        Duration::from_millis(RECOMMEND_SOURCE_TIMEOUT_MS),
+                        st_cl.plugin_manager.invoke_capability(&src.id, "recommendations@1", "getRecommendedSongs", &[]),
+                    )
+                    .await
+                    {
                         s_tracks.extend(arr.into_iter().map(|x| tag(x, &src.id, &src.name)));
                     }
-                    if let Ok(Value::Array(arr)) = st_cl.plugin_manager.invoke_capability(&src.id, "recommendations@1", "getRecommendedPlaylists", &[]).await {
+                    if let Ok(Ok(Value::Array(arr))) = tokio::time::timeout(
+                        Duration::from_millis(RECOMMEND_SOURCE_TIMEOUT_MS),
+                        st_cl.plugin_manager.invoke_capability(&src.id, "recommendations@1", "getRecommendedPlaylists", &[]),
+                    )
+                    .await
+                    {
                         s_pls.extend(arr.into_iter().map(|x| tag(x, &src.id, &src.name)));
                     }
                 }
             } else if src.capabilities.iter().any(|c| c == "recommend@1") {
-                if let Ok(payload) = st_cl.plugin_manager.invoke_capability(&src.id, "recommend@1", "getHome", &[]).await {
+                if let Ok(Ok(payload)) = tokio::time::timeout(
+                    Duration::from_millis(RECOMMEND_SOURCE_TIMEOUT_MS),
+                    st_cl.plugin_manager.invoke_capability(&src.id, "recommend@1", "getHome", &[]),
+                )
+                .await
+                {
                     if let Some(arr) = payload.get("songs").or_else(|| payload.get("tracks")).and_then(|v| v.as_array()) {
                         s_tracks.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
                     }
@@ -333,15 +357,21 @@ async fn invoke_detail_on_source(
             "name": name.unwrap_or(""),
             "artist": artist.unwrap_or(""),
         });
-        st.plugin_manager
-            .invoke_capability(source_id, "catalog@1", method, &[entity])
-            .await
-            .ok()?
+        tokio::time::timeout(
+            Duration::from_millis(DETAIL_SOURCE_TIMEOUT_MS),
+            st.plugin_manager.invoke_capability(source_id, "catalog@1", method, &[entity]),
+        )
+        .await
+        .ok()?
+        .ok()?
     } else if rt.capabilities.iter().any(|c| c == legacy_cap) {
-        st.plugin_manager
-            .invoke_capability(source_id, legacy_cap, method, &[Value::String(id.to_string())])
-            .await
-            .ok()?
+        tokio::time::timeout(
+            Duration::from_millis(DETAIL_SOURCE_TIMEOUT_MS),
+            st.plugin_manager.invoke_capability(source_id, legacy_cap, method, &[Value::String(id.to_string())]),
+        )
+        .await
+        .ok()?
+        .ok()?
     } else {
         return None;
     };
@@ -352,7 +382,7 @@ async fn invoke_detail_on_source(
     Some(detail)
 }
 
-/// 歌单/专辑/歌手详情路由：优先原插件，若原插件无歌手/专辑详情则自动跨已安装支持 catalog@1 的插件按名称补全。
+/// 歌单/专辑/歌手详情路由：内存 TTL 缓存 + 优先原插件 + 跨平台并发抢答（首个有效详情立即返回，取消慢速候选）。
 pub(crate) async fn resolve_detail(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<DetailBody>,
@@ -360,6 +390,18 @@ pub(crate) async fn resolve_detail(
     if !matches!(body.kind.as_str(), "playlist" | "album" | "artist") {
         return err_resp(StatusCode::BAD_REQUEST, "未知详情类型 kind");
     }
+    let cache_key = format!(
+        "detail:{}:{}:{}:{}:{}",
+        body.kind,
+        body.source_id.trim().to_ascii_lowercase(),
+        body.id.trim(),
+        body.name.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
+        body.artist.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
+    );
+    if let Some(cached) = st.media_cache.get(&cache_key) {
+        return ok(json!({ "detail": cached }));
+    }
+
     if let Some(detail) = invoke_detail_on_source(
         &st,
         &body.source_id,
@@ -370,10 +412,13 @@ pub(crate) async fn resolve_detail(
     )
     .await
     {
+        st.media_cache
+            .insert(cache_key, detail.clone(), Duration::from_secs(DETAIL_CACHE_TTL_SECS));
         return ok(json!({ "detail": detail }));
     }
 
     if matches!(body.kind.as_str(), "artist" | "album") {
+        let mut join_set = tokio::task::JoinSet::new();
         for cand in st.plugin_manager.list_sources() {
             if cand.id == body.source_id || cand.mode != PluginEnableMode::Enabled {
                 continue;
@@ -381,16 +426,20 @@ pub(crate) async fn resolve_detail(
             if !cand.capabilities.iter().any(|c| c == "catalog@1") {
                 continue;
             }
-            if let Some(detail) = invoke_detail_on_source(
-                &st,
-                &cand.id,
-                &body.kind,
-                "",
-                body.name.as_deref(),
-                body.artist.as_deref(),
-            )
-            .await
-            {
+            let st_cl = st.clone();
+            let cid = cand.id;
+            let kind = body.kind.clone();
+            let name = body.name.clone();
+            let artist = body.artist.clone();
+            join_set.spawn(async move {
+                invoke_detail_on_source(&st_cl, &cid, &kind, "", name.as_deref(), artist.as_deref()).await
+            });
+        }
+        while let Some(res) = join_set.join_next().await {
+            if let Ok(Some(detail)) = res {
+                join_set.abort_all();
+                st.media_cache
+                    .insert(cache_key, detail.clone(), Duration::from_secs(DETAIL_CACHE_TTL_SECS));
                 return ok(json!({ "detail": detail }));
             }
         }
@@ -423,6 +472,19 @@ pub(crate) async fn aggregate_search(
     let limit = body.limit.unwrap_or(20);
     let offset = body.offset.unwrap_or(0);
     let filter_ids = body.source_ids.unwrap_or_default();
+    let mut filter_sorted = filter_ids.clone();
+    filter_sorted.sort();
+    let cache_key = format!(
+        "search:{}:{}:{}:{}:{}",
+        stype,
+        filter_sorted.join(","),
+        limit,
+        offset,
+        body.keyword.trim().to_ascii_lowercase()
+    );
+    if let Some(cached) = st.media_cache.get(&cache_key) {
+        return ok(cached);
+    }
 
     let targets: Vec<_> = st
         .plugin_manager
@@ -437,12 +499,18 @@ pub(crate) async fn aggregate_search(
         let st_cl = st.clone();
         let kw = body.keyword.clone();
         handles.push(tokio::spawn(async move {
-            match st_cl
-                .plugin_manager
-                .invoke_capability(&src.id, "search@1", method, &[Value::String(kw), Value::from(limit), Value::from(offset)])
-                .await
-            {
-                Ok(page) => {
+            let call_res = tokio::time::timeout(
+                Duration::from_millis(SEARCH_SOURCE_TIMEOUT_MS),
+                st_cl.plugin_manager.invoke_capability(
+                    &src.id,
+                    "search@1",
+                    method,
+                    &[Value::String(kw), Value::from(limit), Value::from(offset)],
+                ),
+            )
+            .await;
+            match call_res {
+                Ok(Ok(page)) => {
                     let items: Vec<Value> = page
                         .get("items")
                         .and_then(|v| v.as_array())
@@ -466,7 +534,8 @@ pub(crate) async fn aggregate_search(
                         "hasMore": page.get("hasMore").cloned().unwrap_or(Value::Bool(false)),
                     })
                 }
-                Err(err) => json!({ "sourceId": src.id, "sourceName": src.name, "items": [], "error": err }),
+                Ok(Err(err)) => json!({ "sourceId": src.id, "sourceName": src.name, "items": [], "error": err }),
+                Err(_) => json!({ "sourceId": src.id, "sourceName": src.name, "items": [], "error": "搜索超时" }),
             }
         }));
     }
@@ -477,5 +546,10 @@ pub(crate) async fn aggregate_search(
             results.push(bucket);
         }
     }
-    ok(json!({ "results": results }))
+    let payload = json!({ "results": results });
+    if results.iter().any(|b| b.get("items").and_then(|v| v.as_array()).map(|a| !a.is_empty()).unwrap_or(false)) {
+        st.media_cache
+            .insert(cache_key, payload.clone(), Duration::from_secs(SEARCH_CACHE_TTL_SECS));
+    }
+    ok(payload)
 }

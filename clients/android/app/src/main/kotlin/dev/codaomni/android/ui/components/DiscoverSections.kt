@@ -23,15 +23,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -101,9 +96,12 @@ fun HotKeywordStrip(
     spec: LiquidGlassSpec,
     onSelectKeyword: (String) -> Unit,
     modifier: Modifier = Modifier,
+    persistKey: String? = null,
 ) {
     if (keywords.isEmpty()) return
+    val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
+        state = rowState,
         modifier = modifier
             .fillMaxWidth()
             .trailingEdgeFade(0.10f),
@@ -139,10 +137,13 @@ fun PlatformFilterChipRow(
     spec: LiquidGlassSpec,
     onSelectSource: (String) -> Unit,
     modifier: Modifier = Modifier,
+    persistKey: String? = null,
 ) {
     val enabledPlatforms = remember(authPlatforms) { authPlatforms.filter { it.enabled } }
     if (enabledPlatforms.isEmpty()) return
+    val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
+        state = rowState,
         modifier = modifier
             .fillMaxWidth()
             .trailingEdgeFade(0.08f),
@@ -206,10 +207,13 @@ fun HorizontalArtistShelf(
     isLight: Boolean,
     onOpenArtist: (ArtistItemModel) -> Unit,
     modifier: Modifier = Modifier,
+    persistKey: String? = null,
 ) {
     if (artists.isEmpty()) return
     val spec = LiquidGlassSpec.of(isLight)
+    val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
+        state = rowState,
         modifier = modifier
             .fillMaxWidth()
             .trailingEdgeFade(0.09f),
@@ -217,16 +221,11 @@ fun HorizontalArtistShelf(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         itemsIndexed(artists, key = { idx, ar -> "${ar.artistKey}-$idx" }) { _, artist ->
-            var avatarBmp by remember(artist.avatarUrl) { mutableStateOf<ImageBitmap?>(null) }
-            LaunchedEffect(artist.avatarUrl) {
-                if (!artist.avatarUrl.isNullOrBlank()) {
-                    avatarBmp = ArtworkCache.loadBitmapAndPalette(artist.avatarUrl, "artist-card-${artist.artistKey}").first
-                }
-            }
+            val avatarBmp = rememberCachedArtwork(artist.avatarUrl, "artist-card-${artist.artistKey}")
             Column(
                 modifier = Modifier
                     .width(84.dp)
-                    .clickable { onOpenArtist(artist) },
+                    .iosTactileClickable(pressedScale = 0.93f) { onOpenArtist(artist) },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(

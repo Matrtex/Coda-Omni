@@ -50,11 +50,14 @@ fun PlaylistGroupFilterBar(
     spec: LiquidGlassSpec,
     onSelectGroup: (String) -> Unit,
     modifier: Modifier = Modifier,
+    persistKey: String? = null,
 ) {
     if (groups.isEmpty()) return
     val multiPlatform = remember(groups) { groups.map { it.sourceId }.distinct().size > 1 }
+    val rowState = rememberPersistentLazyListState(persistKey)
 
     LazyRow(
+        state = rowState,
         modifier = modifier
             .fillMaxWidth()
             .trailingEdgeFade(0.08f),
@@ -197,6 +200,7 @@ fun HomeUserPlaylistsSection(
                 selectedGroupKey = selectedGroupKey,
                 spec = spec,
                 onSelectGroup = { selectedGroupKey = it },
+                persistKey = "home:my-playlists-groups",
             )
         }
 
@@ -207,6 +211,7 @@ fun HomeUserPlaylistsSection(
             isLight = isLight,
             onOpenPlaylist = onOpenPlaylist,
             onPlayPlaylist = onPlayPlaylist,
+            persistKey = "home:my-playlists:$selectedGroupKey",
         )
     }
 }

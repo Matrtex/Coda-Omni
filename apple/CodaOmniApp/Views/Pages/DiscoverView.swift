@@ -28,53 +28,69 @@ struct DiscoverView: View {
     }
 
     var body: some View {
-        if let ar = openedArtist {
-            ArtistDetailView(
-                sourceId: ar.sourceId,
-                artistId: ar.id,
-                artistName: ar.name,
-                pagePadding: pagePadding,
-                isWide: isWide,
-                spec: spec,
-                onBack: { openedArtist = nil },
-                onOpenAlbum: { alb in
-                    openedArtist = nil
-                    openedAlbum = alb
-                }
-            )
-        } else if let alb = openedAlbum {
-            HomePlaylistDetailView(
-                title: alb.name,
-                subtitle: alb.subtitleText,
-                coverUrl: alb.coverUrl,
-                badgeText: "专辑唱片",
-                tracks: albumTracks,
-                isLoading: loadingAlbum,
-                pagePadding: pagePadding,
-                isWide: isWide,
-                spec: spec,
-                onBack: {
-                    openedAlbum = nil
-                    albumTracks = []
-                },
-                onOpenArtist: { song in
-                    openedAlbum = nil
-                    let artistName = song.artistText.split(separator: "/").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? song.artistText
-                    openedArtist = ArtistSummaryModel(id: song.artistId, sourceId: song.sourceId, name: artistName)
-                }
-            )
-            .task(id: alb.albumKey) {
-                loadingAlbum = true
-                albumTracks = await audio.bridge.fetchAlbumDetail(
-                    sourceId: alb.sourceId,
-                    albumId: alb.id,
-                    name: alb.name,
-                    artist: alb.artistName
-                )
-                loadingAlbum = false
-            }
-        } else {
+        let hasOverlay = openedArtist != nil || openedAlbum != nil
+        // ZStack 叠加层导航：底层「新发现」所有纵/横向 ScrollView 位置与数据完整保活，返回零重刷
+        ZStack {
             discoverScrollBody
+                .allowsHitTesting(!hasOverlay)
+
+            if let alb = openedAlbum {
+                HomePlaylistDetailView(
+                    title: alb.name,
+                    subtitle: alb.subtitleText,
+                    coverUrl: alb.coverUrl,
+                    badgeText: "专辑唱片",
+                    tracks: albumTracks,
+                    isLoading: loadingAlbum,
+                    pagePadding: pagePadding,
+                    isWide: isWide,
+                    spec: spec,
+                    onBack: {
+                        openedAlbum = nil
+                        albumTracks = []
+                    },
+                    onOpenArtist: { song in
+                        openedAlbum = nil
+                        let artistName = song.artistText.split(separator: "/").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? song.artistText
+                        openedArtist = ArtistSummaryModel(id: song.artistId, sourceId: song.sourceId, name: artistName)
+                    }
+                )
+                .background(spec.pageBg.ignoresSafeArea())
+                .task(id: alb.albumKey) {
+                    if let cached = DetailPageMemoryCache.shared.album(for: alb.albumKey) {
+                        albumTracks = cached
+                        loadingAlbum = false
+                        return
+                    }
+                    loadingAlbum = true
+                    let fetched = await audio.bridge.fetchAlbumDetail(
+                        sourceId: alb.sourceId,
+                        albumId: alb.id,
+                        name: alb.name,
+                        artist: alb.artistName
+                    )
+                    DetailPageMemoryCache.shared.storeAlbum(fetched, for: alb.albumKey)
+                    albumTracks = fetched
+                    loadingAlbum = false
+                }
+            }
+
+            if let ar = openedArtist {
+                ArtistDetailView(
+                    sourceId: ar.sourceId,
+                    artistId: ar.id,
+                    artistName: ar.name,
+                    pagePadding: pagePadding,
+                    isWide: isWide,
+                    spec: spec,
+                    onBack: { openedArtist = nil },
+                    onOpenAlbum: { alb in
+                        openedArtist = nil
+                        openedAlbum = alb
+                    }
+                )
+                .background(spec.pageBg.ignoresSafeArea())
+            }
         }
     }
 

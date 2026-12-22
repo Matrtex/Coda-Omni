@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -42,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.AppFeedState
 import dev.codaomni.android.ui.components.CodaIcon
 import dev.codaomni.android.ui.components.CodaIconKind
 import dev.codaomni.android.ui.components.CodaSfGlyph
@@ -57,6 +57,7 @@ import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.rememberPageBottomInset
 import dev.codaomni.android.ui.components.rememberPageTopInset
+import dev.codaomni.android.ui.components.rememberPersistentLazyListState
 import dev.codaomni.shared.AlbumDetailModel
 import dev.codaomni.shared.AlbumItemModel
 import dev.codaomni.shared.ArtistDetailModel
@@ -69,6 +70,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SearchScreen(
     bridge: BridgeApiClient,
+    feedState: AppFeedState,
     authPlatforms: List<PlatformAccountModel> = emptyList(),
     keyword: String,
     onKeywordChange: (String) -> Unit,
@@ -92,12 +94,14 @@ fun SearchScreen(
     val spec = LiquidGlassSpec.of(isLight)
     val inputShape = IosSquircleShape(16.dp)
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    val listState = rememberPersistentLazyListState("search:main")
     SyncLiquidGlassScroll(listState)
     val topInset = rememberPageTopInset()
     val bottomInset = rememberPageBottomInset()
 
-    var hotKeywords by remember { mutableStateOf<List<String>>(emptyList()) }
+    var hotKeywords by remember(selectedSourceId) {
+        mutableStateOf(feedState.getCachedHotKeywords(selectedSourceId).orEmpty())
+    }
     var openedAlbum by remember { mutableStateOf<AlbumItemModel?>(null) }
     var albumDetail by remember { mutableStateOf<AlbumDetailModel?>(null) }
     var openedArtistReq by remember { mutableStateOf<Triple<String, String, String>?>(null) }
@@ -112,16 +116,23 @@ fun SearchScreen(
     }
 
     LaunchedEffect(selectedSourceId, authPlatforms.size) {
-        hotKeywords = bridge.fetchHotSearchKeywords(selectedSourceId)
+        if (hotKeywords.isEmpty()) {
+            hotKeywords = feedState.fetchSearchHotKeywordsCached(bridge, selectedSourceId)
+        }
     }
 
     fun openAlbumDetail(album: AlbumItemModel) {
         openedArtistReq = null
         openedAlbum = album
-        albumDetail = null
+        val cached = feedState.getCachedAlbumDetail(album.sourceId, album.id, album.name)
+        albumDetail = cached
+        if (cached != null) {
+            detailLoading = false
+            return
+        }
         detailLoading = true
         scope.launch {
-            val loaded = bridge.fetchAlbumDetail(album.sourceId, album.id, album.name, album.artistName)
+            val loaded = feedState.fetchAlbumDetailCached(bridge, album.sourceId, album.id, album.name, album.artistName)
             if (openedAlbum?.albumKey == album.albumKey) {
                 albumDetail = loaded
                 detailLoading = false
@@ -133,10 +144,15 @@ fun SearchScreen(
         if (artistName.isBlank()) return
         openedAlbum = null
         openedArtistReq = Triple(sourceId, artistId, artistName)
-        artistDetail = null
+        val cached = feedState.getCachedArtistDetail(sourceId, artistId, artistName)
+        artistDetail = cached
+        if (cached != null) {
+            detailLoading = false
+            return
+        }
         detailLoading = true
         scope.launch {
-            val loaded = bridge.fetchArtistDetail(sourceId, artistId, artistName)
+            val loaded = feedState.fetchArtistDetailCached(bridge, sourceId, artistId, artistName)
             if (openedArtistReq?.third == artistName) {
                 artistDetail = loaded
                 detailLoading = false
@@ -144,45 +160,9 @@ fun SearchScreen(
         }
     }
 
-    openedArtistReq?.let { (_, _, artistName) ->
-        ArtistDetailScreen(
-            artistName = artistName,
-            detail = artistDetail,
-            loading = detailLoading,
-            activeSongKey = activeSongKey,
-            isPlaying = isPlaying,
-            isLight = isLight,
-            onBack = { openedArtistReq = null },
-            onOpenAlbum = { openAlbumDetail(it) },
-            onPlayTracks = { list, idx -> onPlayList(list, idx, null) },
-            onEnqueueNext = onEnqueueNext,
-        )
-        return
-    }
-
-    openedAlbum?.let { activeAlbum ->
-        AlbumDetailScreen(
-            title = activeAlbum.name,
-            subtitle = activeAlbum.artistName,
-            fallbackCoverUrl = activeAlbum.coverUrl,
-            detail = albumDetail,
-            loading = detailLoading,
-            activeSongKey = activeSongKey,
-            isPlaying = isPlaying,
-            isLight = isLight,
-            onBack = { openedAlbum = null },
-            onOpenArtist = { src, aid, aname -> openArtistDetail(src, aid, aname) },
-            onPlayTracks = { list, idx -> onPlayList(list, idx, activeAlbum.albumKey) },
-            onAddAllToQueue = { list ->
-                list.forEach { onAddToQueue(it) }
-                onShowToast("已将 ${list.size} 首专辑曲目加入播放列表")
-            },
-            onEnqueueNext = onEnqueueNext,
-        )
-        return
-    }
-
-    Column(modifier = Modifier.fillMaxSize().padding(top = topInset)) {
+    // 详情页采用叠加层覆盖：底层搜索结果与所有横/纵向 LazyRow 完整保活，返回零重刷零回顶
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = topInset)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -249,6 +229,7 @@ fun SearchScreen(
                     onKeywordChange(kw)
                     onSearch(selectedSourceId)
                 },
+                persistKey = "search:keywords",
             )
         }
 
@@ -262,6 +243,7 @@ fun SearchScreen(
                 onSelectSourceId(sid)
                 if (keyword.isNotBlank()) onSearch(sid)
             },
+            persistKey = "search:platforms",
         )
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -295,6 +277,7 @@ fun SearchScreen(
                                 artists = artistResults,
                                 isLight = isLight,
                                 onOpenArtist = { ar -> openArtistDetail(ar.sourceId, ar.id, ar.name) },
+                                persistKey = "search:shelf:artists",
                             )
                         }
                     }
@@ -317,11 +300,12 @@ fun SearchScreen(
                                     } else {
                                         onShowToast("正在加载专辑「${alb.name}」…")
                                         scope.launch {
-                                            val tracks = bridge.fetchAlbumDetail(alb.sourceId, alb.id, alb.name, alb.artistName)?.tracks.orEmpty()
+                                            val tracks = feedState.fetchAlbumDetailCached(bridge, alb.sourceId, alb.id, alb.name, alb.artistName)?.tracks.orEmpty()
                                             if (tracks.isEmpty()) onShowToast("暂未获取到专辑曲目") else onPlayList(tracks, 0, alb.albumKey)
                                         }
                                     }
                                 },
+                                persistKey = "search:shelf:albums",
                             )
                         }
                     }
@@ -346,6 +330,43 @@ fun SearchScreen(
                     }
                 }
             }
+        }
+        }
+
+        openedAlbum?.let { activeAlbum ->
+            AlbumDetailScreen(
+                title = activeAlbum.name,
+                subtitle = activeAlbum.artistName,
+                fallbackCoverUrl = activeAlbum.coverUrl,
+                detail = albumDetail,
+                loading = detailLoading,
+                activeSongKey = activeSongKey,
+                isPlaying = isPlaying,
+                isLight = isLight,
+                onBack = { openedAlbum = null },
+                onOpenArtist = { src, aid, aname -> openArtistDetail(src, aid, aname) },
+                onPlayTracks = { list, idx -> onPlayList(list, idx, activeAlbum.albumKey) },
+                onAddAllToQueue = { list ->
+                    list.forEach { onAddToQueue(it) }
+                    onShowToast("已将 ${list.size} 首专辑曲目加入播放列表")
+                },
+                onEnqueueNext = onEnqueueNext,
+            )
+        }
+
+        openedArtistReq?.let { (_, _, artistName) ->
+            ArtistDetailScreen(
+                artistName = artistName,
+                detail = artistDetail,
+                loading = detailLoading,
+                activeSongKey = activeSongKey,
+                isPlaying = isPlaying,
+                isLight = isLight,
+                onBack = { openedArtistReq = null },
+                onOpenAlbum = { openAlbumDetail(it) },
+                onPlayTracks = { list, idx -> onPlayList(list, idx, null) },
+                onEnqueueNext = onEnqueueNext,
+            )
         }
     }
 }

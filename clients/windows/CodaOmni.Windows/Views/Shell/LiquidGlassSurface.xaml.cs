@@ -44,6 +44,7 @@ public partial class LiquidGlassSurface : UserControl
     private LiquidGlassVariant? _lastShadowVariant;
     private bool? _lastLensLight;
     private bool _lastLensHasBackdrop;
+    private Rect _lastViewbox = Rect.Empty;
 
     public double CornerRadius
     {
@@ -159,12 +160,24 @@ public partial class LiquidGlassSurface : UserControl
         try
         {
             var origin = TranslatePoint(new Point(0, 0), backdropSource);
-            LiquidBackdropBrush.Visual = backdropSource;
-            LiquidBackdropBrush.Viewbox = new Rect(
+            var nextBox = new Rect(
                 origin.X - bleed,
                 origin.Y - bleed,
                 w + bleed * 2.0,
                 h + bleed * 2.0);
+            if (!ReferenceEquals(LiquidBackdropBrush.Visual, backdropSource))
+            {
+                LiquidBackdropBrush.Visual = backdropSource;
+            }
+            if (_lastViewbox.IsEmpty ||
+                Math.Abs(_lastViewbox.X - nextBox.X) > 0.25 ||
+                Math.Abs(_lastViewbox.Y - nextBox.Y) > 0.25 ||
+                Math.Abs(_lastViewbox.Width - nextBox.Width) > 0.25 ||
+                Math.Abs(_lastViewbox.Height - nextBox.Height) > 0.25)
+            {
+                _lastViewbox = nextBox;
+                LiquidBackdropBrush.Viewbox = nextBox;
+            }
         }
         catch
         {
@@ -269,6 +282,7 @@ public partial class LiquidGlassSurface : UserControl
             _lastShadowVariant != Variant ||
             Math.Abs(_lastShadowMinDim - minDim) > 1.0)
         {
+            ShadowPlate.Visibility = Visibility.Visible;
             _lastShadowLight = IsLightTheme;
             _lastShadowVariant = Variant;
             _lastShadowMinDim = minDim;

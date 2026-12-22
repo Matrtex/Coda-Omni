@@ -1,0 +1,29 @@
+<UserControl x:Class="CodaOmni.Windows.Views.Shell.NowPlayingWaveIndicator"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             IsHitTestVisible="False"
+             Focusable="False"
+             Width="14"
+             Height="13">
+    <!-- 正在播放三柱律动声波指示器：播放时 60fps 错相弹性跃动，暂停自动落回静态波形零 CPU 占用 -->
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Border x:Name="Bar1Rect" Width="2.5" Height="13" CornerRadius="1.25" Margin="0,0,2.2,0"
+                Background="#FA2D48" RenderTransformOrigin="0.5,1">
+            <Border.RenderTransform>
+                <ScaleTransform x:Name="Bar1Scale" ScaleY="0.34" />
+            </Border.RenderTransform>
+        </Border>
+        <Border x:Name="Bar2Rect" Width="2.5" Height="13" CornerRadius="1.25" Margin="0,0,2.2,0"
+                Background="#FA2D48" RenderTransformOrigin="0.5,1">
+            <Border.RenderTransform>
+                <ScaleTransform x:Name="Bar2Scale" ScaleY="0.58" />
+            </Border.RenderTransform>
+        </Border>
+        <Border x:Name="Bar3Rect" Width="2.5" Height="13" CornerRadius="1.25"
+                Background="#FA2D48" RenderTransformOrigin="0.5,1">
+            <Border.RenderTransform>
+                <ScaleTransform x:Name="Bar3Scale" ScaleY="0.40" />
+            </Border.RenderTransform>
+        </Border>
+    </StackPanel>
+</UserControl>

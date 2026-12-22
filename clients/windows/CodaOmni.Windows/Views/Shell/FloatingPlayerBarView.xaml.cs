@@ -91,18 +91,14 @@ public partial class FloatingPlayerBarView : UserControl
         BarGlass.IsLightTheme = isLight;
         var spec = LiquidGlassMaterial.GetSpec(isLight);
         VolumeHudPill.Background = spec.StandaloneFaceBrush;
-        VolumeHudPill.BorderBrush = isLight
-            ? CreateFrozenBrush(0x20, 0x14, 0x18, 0x24)
-            : CreateFrozenBrush(0x28, 0xFF, 0xFF, 0xFF);
+        VolumeHudPill.BorderBrush = spec.StandaloneRimEdgeBrush;
         VolumeHudText.Foreground = spec.ForegroundInkBrush;
 
-        // 展开态内嵌音量药丸（与 Apple Music 同款暗/亮内凹通透玻璃质感）
+        // 展开态内嵌音量药丸（与唯一液态玻璃材质 1:1 统一，浅色模式彻底零黑边）
         VolumeExpandedPill.Background = isLight
-            ? CreateFrozenBrush(0xD8, 0xEA, 0xEE, 0xF5)
+            ? CreateFrozenBrush(0xF2, 0xF5, 0xF8, 0xFC)
             : CreateFrozenBrush(0xCC, 0x14, 0x16, 0x1F);
-        VolumeExpandedPill.BorderBrush = isLight
-            ? CreateFrozenBrush(0x22, 0x14, 0x18, 0x24)
-            : CreateFrozenBrush(0x22, 0xFF, 0xFF, 0xFF);
+        VolumeExpandedPill.BorderBrush = spec.StandaloneRimEdgeBrush;
 
         // 纯净柔和磨砂玻璃面罩（零粗雪花噪点）
         ScrubFrostTintRect.Fill = isLight

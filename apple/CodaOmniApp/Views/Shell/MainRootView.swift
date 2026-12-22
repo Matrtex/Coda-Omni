@@ -25,6 +25,7 @@ struct MainRootView: View {
     @AppStorage("coda_theme_mode") private var storedThemeMode: String = "system"
     @State private var showNowPlaying = false
     @State private var selectedTab = 0
+    @State private var immersiveArtistHero = false
     @State private var waveTriggerDate: Date? = nil
     @State private var waveOrigin: CGPoint = .zero
     @State private var waveToLight = true
@@ -121,25 +122,27 @@ struct MainRootView: View {
                             activePageContent(pagePadding: pagePad, isWide: true, currentSpec: currentSpec)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                            TopScrollDissolveMist(spec: currentSpec)
+                            if !immersiveArtistHero {
+                                TopScrollDissolveMist(spec: currentSpec)
 
-                            Button(action: {
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-                                    selectedTab = selectedTab == 5 ? 0 : 5
+                                Button(action: {
+                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                                        selectedTab = selectedTab == 5 ? 0 : 5
+                                    }
+                                }) {
+                                    CodaIconView(
+                                        kind: .settings,
+                                        color: selectedTab == 5 ? currentSpec.accentColor : currentSpec.primaryInk,
+                                        size: 16,
+                                        isActive: selectedTab == 5
+                                    )
+                                    .frame(width: 34, height: 34)
+                                    .codaLiquidGlass(in: Circle(), interactive: true)
                                 }
-                            }) {
-                                CodaIconView(
-                                    kind: .settings,
-                                    color: selectedTab == 5 ? currentSpec.accentColor : currentSpec.primaryInk,
-                                    size: 16,
-                                    isActive: selectedTab == 5
-                                )
-                                .frame(width: 34, height: 34)
-                                .codaLiquidGlass(in: Circle(), interactive: true)
+                                .buttonStyle(LiquidGlassButtonStyle())
+                                .padding(.top, 14)
+                                .padding(.trailing, pagePad)
                             }
-                            .buttonStyle(LiquidGlassButtonStyle())
-                            .padding(.top, 14)
-                            .padding(.trailing, pagePad)
                         }
                     }
                 } else {
@@ -147,27 +150,29 @@ struct MainRootView: View {
                         activePageContent(pagePadding: pagePad, isWide: false, currentSpec: currentSpec)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        TopScrollDissolveMist(spec: currentSpec)
+                        if !immersiveArtistHero {
+                            TopScrollDissolveMist(spec: currentSpec)
 
-                        // 移动端右上角仅保留深浅主题切换圆钮，设置与本机导入统一收拢至「平台」页
-                        GeometryReader { proxy in
-                            Button(action: {
-                                let f = proxy.frame(in: .named("codaRootSpace"))
-                                toggleThemeWithWave(from: CGPoint(x: f.midX, y: f.midY))
-                            }) {
-                                CodaIconView(
-                                    kind: effectiveDark ? .themeLight : .themeDark,
-                                    color: currentSpec.primaryInk,
-                                    size: 16
-                                )
-                                .frame(width: 34, height: 34)
-                                .codaLiquidGlass(in: Circle(), interactive: true)
+                            // 移动端右上角仅保留深浅主题切换圆钮，设置与本机导入统一收拢至「平台」页
+                            GeometryReader { proxy in
+                                Button(action: {
+                                    let f = proxy.frame(in: .named("codaRootSpace"))
+                                    toggleThemeWithWave(from: CGPoint(x: f.midX, y: f.midY))
+                                }) {
+                                    CodaIconView(
+                                        kind: effectiveDark ? .themeLight : .themeDark,
+                                        color: currentSpec.primaryInk,
+                                        size: 16
+                                    )
+                                    .frame(width: 34, height: 34)
+                                    .codaLiquidGlass(in: Circle(), interactive: true)
+                                }
+                                .buttonStyle(LiquidGlassButtonStyle())
                             }
-                            .buttonStyle(LiquidGlassButtonStyle())
+                            .frame(width: 34, height: 34)
+                            .padding(.top, 12)
+                            .padding(.trailing, pagePad)
                         }
-                        .frame(width: 34, height: 34)
-                        .padding(.top, 12)
-                        .padding(.trailing, pagePad)
                     }
                 }
 
@@ -252,6 +257,7 @@ struct MainRootView: View {
                 .zIndex(100)
             }
             .coordinateSpace(name: "codaRootSpace")
+            .onPreferenceChange(ImmersiveArtistHeroPreferenceKey.self) { immersiveArtistHero = $0 }
         }
         .codaDisableSystemFocusRing()
         .preferredColorScheme(themeOverride)

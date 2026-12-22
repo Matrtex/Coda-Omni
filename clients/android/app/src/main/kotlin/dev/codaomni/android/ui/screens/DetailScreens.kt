@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,11 +22,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,23 +33,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassOrbButton
 import dev.codaomni.android.ui.components.LiquidGlassSpec
+import dev.codaomni.android.ui.components.LocalImmersiveHeroSetter
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.iosLiquidGlass
+import dev.codaomni.android.ui.components.iosTactileClickable
+import dev.codaomni.android.ui.components.rememberCachedArtwork
+import dev.codaomni.android.ui.components.rememberPageBottomInset
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
+import dev.codaomni.android.ui.components.rememberPersistentLazyListState
 import dev.codaomni.android.ui.components.trailingEdgeFade
 import dev.codaomni.shared.AlbumDetailModel
 import dev.codaomni.shared.AlbumItemModel
@@ -75,20 +78,18 @@ fun AlbumDetailScreen(
     val spec = LiquidGlassSpec.of(isLight)
     val coverUrl = detail?.coverUrl ?: fallbackCoverUrl
     val tracks = detail?.tracks.orEmpty()
-    var coverBmp by remember(coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(coverUrl) {
-        if (!coverUrl.isNullOrBlank()) {
-            coverBmp = ArtworkCache.loadBitmapAndPalette(coverUrl, detail?.id ?: title).first
-        }
-    }
+    val coverBmp = rememberCachedArtwork(coverUrl, detail?.id ?: title)
 
-    val listState = rememberLazyListState()
+    val listState = rememberPersistentLazyListState("album:${detail?.id ?: title}:main")
     SyncLiquidGlassScroll(listState)
     val scrollPadding = rememberPageScrollPadding()
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(spec.pageCanvas)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
         contentPadding = scrollPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -231,56 +232,59 @@ fun ArtistDetailScreen(
 ) {
     val context = LocalContext.current
     val spec = LiquidGlassSpec.of(isLight)
+    val setImmersiveHero = LocalImmersiveHeroSetter.current
+    DisposableEffect(setImmersiveHero) {
+        setImmersiveHero?.invoke(true)
+        onDispose { setImmersiveHero?.invoke(false) }
+    }
+
     val displayName = detail?.name?.ifBlank { artistName } ?: artistName
     val followKey = detail?.let { "${it.sourceId}:${it.id.ifBlank { displayName }}" } ?: displayName
     val hotSongs = detail?.hotSongs.orEmpty()
     val albums = detail?.albums.orEmpty()
     val latestAlbum = albums.firstOrNull()
 
-    var avatarBmp by remember(detail?.avatarUrl) { mutableStateOf<ImageBitmap?>(null) }
+    val avatarBmp = rememberCachedArtwork(detail?.avatarUrl, "artist-${detail?.id ?: displayName}")
     var infoExpanded by remember(followKey) { mutableStateOf(false) }
     var followed by remember(followKey) { mutableStateOf(isArtistFollowed(context, followKey)) }
     var showAllSongs by remember(followKey) { mutableStateOf(false) }
 
-    LaunchedEffect(detail?.avatarUrl) {
-        val url = detail?.avatarUrl
-        if (!url.isNullOrBlank()) {
-            avatarBmp = ArtworkCache.loadBitmapAndPalette(url, "artist-${detail.id}").first
-        }
-    }
-
-    val listState = rememberLazyListState()
+    val listState = rememberPersistentLazyListState("artist:$followKey:main")
     SyncLiquidGlassScroll(listState)
-    val scrollPadding = rememberPageScrollPadding()
+    val bottomInset = rememberPageBottomInset()
     val visibleSongs = if (showAllSongs || hotSongs.size <= 8) hotSongs else hotSongs.take(8)
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = scrollPadding,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(spec.pageCanvas)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}),
+        contentPadding = PaddingValues(top = 0.dp, bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "artist-cinematic-hero") {
-            ArtistDetailHeroCard(
-                artistName = displayName,
-                avatarBmp = avatarBmp,
-                canPlay = hotSongs.isNotEmpty(),
-                infoExpanded = infoExpanded,
-                followed = followed,
-                onBack = onBack,
-                onToggleInfo = { infoExpanded = !infoExpanded },
-                onPlayAll = { onPlayTracks(hotSongs, 0) },
-                onToggleFollow = { followed = toggleArtistFollowed(context, followKey) },
-            )
-        }
-
-        item(key = "artist-bio-collapsible") {
-            ArtistBioCollapsibleCard(
-                visible = infoExpanded,
-                detail = detail,
-                isLight = isLight,
-                spec = spec,
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                ArtistDetailHeroCard(
+                    artistName = displayName,
+                    avatarBmp = avatarBmp,
+                    canPlay = hotSongs.isNotEmpty(),
+                    infoExpanded = infoExpanded,
+                    followed = followed,
+                    isLight = isLight,
+                    onBack = onBack,
+                    onToggleInfo = { infoExpanded = !infoExpanded },
+                    onPlayAll = { onPlayTracks(hotSongs, 0) },
+                    onToggleFollow = { followed = toggleArtistFollowed(context, followKey) },
+                )
+                ArtistBioCollapsibleCard(
+                    visible = infoExpanded,
+                    detail = detail,
+                    isLight = isLight,
+                    spec = spec,
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                )
+            }
         }
 
         if (loading) {
@@ -293,6 +297,7 @@ fun ArtistDetailScreen(
                         isLight = isLight,
                         spec = spec,
                         onOpenAlbum = onOpenAlbum,
+                        modifier = Modifier.padding(horizontal = 18.dp),
                     )
                 }
             }
@@ -302,6 +307,7 @@ fun ArtistDetailScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
                             .clip(IosSquircleShape(10.dp))
                             .clickable(enabled = hotSongs.size > 8) { showAllSongs = !showAllSongs }
                             .padding(vertical = 2.dp),
@@ -326,19 +332,26 @@ fun ArtistDetailScreen(
                     }
                 }
                 itemsIndexed(visibleSongs, key = { idx, song -> "ar-s-${song.songKey}-$idx" }) { idx, song ->
-                    TrackItemRow(
-                        song = song,
-                        isActive = activeSongKey == song.songKey,
-                        isPlaying = isPlaying,
-                        isLight = isLight,
-                        onPlay = { onPlayTracks(hotSongs, idx) },
-                        onEnqueueNext = { onEnqueueNext(song) },
-                        showDivider = idx + 1 < visibleSongs.size,
-                    )
+                    Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                        TrackItemRow(
+                            song = song,
+                            isActive = activeSongKey == song.songKey,
+                            isPlaying = isPlaying,
+                            isLight = isLight,
+                            onPlay = { onPlayTracks(hotSongs, idx) },
+                            onEnqueueNext = { onEnqueueNext(song) },
+                            showDivider = idx + 1 < visibleSongs.size,
+                        )
+                    }
                 }
             } else {
                 item(key = "artist-empty") {
-                    Text("暂未获取到该歌手的公开热门曲目", color = spec.secondaryInk, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp))
+                    Text(
+                        text = "暂未获取到该歌手的公开热门曲目",
+                        color = spec.secondaryInk,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 24.dp),
+                    )
                 }
             }
 
@@ -346,29 +359,27 @@ fun ArtistDetailScreen(
                 item(key = "artist-albums") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
+                            modifier = Modifier.padding(horizontal = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text("专辑", color = spec.foregroundInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             CodaSfIcon(glyph = CodaSfGlyph.ChevronRight, tint = spec.mutedInk, size = 14.dp)
                         }
+                        val albumRowState = rememberPersistentLazyListState("artist:$followKey:albums")
                         LazyRow(
+                            state = albumRowState,
                             modifier = Modifier.fillMaxWidth().trailingEdgeFade(),
-                            contentPadding = PaddingValues(end = 20.dp),
+                            contentPadding = PaddingValues(horizontal = 18.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             itemsIndexed(albums, key = { idx, a -> "ar-al-${a.albumKey}-$idx" }) { _, alb ->
-                                var thumb by remember(alb.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-                                LaunchedEffect(alb.coverUrl) {
-                                    if (!alb.coverUrl.isNullOrBlank()) {
-                                        thumb = ArtworkCache.loadBitmapAndPalette(alb.coverUrl, alb.albumKey).first
-                                    }
-                                }
+                                val thumb = rememberCachedArtwork(alb.coverUrl, alb.albumKey)
                                 val shape = IosSquircleShape(14.dp)
                                 Column(
                                     modifier = Modifier
                                         .width(132.dp)
-                                        .clickable { onOpenAlbum(alb) },
+                                        .iosTactileClickable(pressedScale = 0.96f) { onOpenAlbum(alb) },
                                 ) {
                                     Box(
                                         modifier = Modifier

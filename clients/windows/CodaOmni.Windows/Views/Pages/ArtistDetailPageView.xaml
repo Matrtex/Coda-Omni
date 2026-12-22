@@ -22,37 +22,50 @@
                            Visibility="{Binding ActiveArtist.FallbackVisibility}" />
             </Border>
 
-            <!-- 1A. 同源全幅氛围虚化延展背景（确保 1:1 方形歌手写真在宽屏下两侧色彩与光影无缝自然延展，杜绝生硬黑边与强行放大裁切脸部） -->
+            <!-- 1A. 同源克制柔焦两翼延展（低分辨率缓存渲染 + 适度放大柔化，平衡画面呼吸感且杜绝鬼影重脸） -->
             <Image x:Name="ArtistHeroBackdrop"
                    services:ArtworkImageHelper.CoverUrl="{Binding ActiveArtist.AvatarUrl}"
-                   services:ArtworkImageHelper.DecodeWidth="512"
+                   services:ArtworkImageHelper.DecodeWidth="128"
                    Stretch="UniformToFill"
                    HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   Margin="-48"
-                   Opacity="0.88"
+                   VerticalAlignment="Top"
+                   RenderTransformOrigin="0.5,0.28"
+                   Margin="-44"
+                   Opacity="0.56"
                    IsHitTestVisible="False"
                    RenderOptions.BitmapScalingMode="LowQuality">
+                <Image.CacheMode>
+                    <BitmapCache EnableClearType="False" RenderAtScale="0.5" />
+                </Image.CacheMode>
+                <Image.RenderTransform>
+                    <ScaleTransform ScaleX="1.26" ScaleY="1.26" />
+                </Image.RenderTransform>
                 <Image.Effect>
-                    <BlurEffect Radius="44" RenderingBias="Performance" />
+                    <BlurEffect Radius="18" RenderingBias="Performance" />
                 </Image.Effect>
             </Image>
 
-            <!-- 1B. 居中清晰肖像主体（方/竖图自动完整呈现全脸与肩部并柔羽化左右边界融入氛围底；横幅大片自动全幅铺满） -->
-            <Image x:Name="ArtistHeroPortrait"
-                   services:ArtworkImageHelper.CoverUrl="{Binding ActiveArtist.AvatarUrl}"
-                   services:ArtworkImageHelper.DecodeWidth="1280"
-                   Stretch="Uniform"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Top"
-                   RenderOptions.BitmapScalingMode="HighQuality" />
+            <!-- 1B. 4:3 宽画幅居中清晰肖像主体（完整保留顶部人像全脸与肩部，仅外缘 12.5% 细腻羽化融入两翼；横图自动全幅铺满） -->
+            <Grid x:Name="ArtistPortraitFrame"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Stretch"
+                  ClipToBounds="True"
+                  IsHitTestVisible="False">
+                <Image x:Name="ArtistHeroPortrait"
+                       services:ArtworkImageHelper.CoverUrl="{Binding ActiveArtist.AvatarUrl}"
+                       services:ArtworkImageHelper.DecodeWidth="720"
+                       Stretch="UniformToFill"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Top"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
+            </Grid>
 
-            <!-- 电影级左右轻暗角，聚焦中央人物面容 -->
+            <!-- 克制电影级两侧轻暗角（聚焦人物面容、平衡两侧明暗层次） -->
             <Rectangle IsHitTestVisible="False">
                 <Rectangle.Fill>
-                    <RadialGradientBrush Center="0.5,0.34" GradientOrigin="0.5,0.34" RadiusX="0.78" RadiusY="0.74">
-                        <GradientStop Color="#00000000" Offset="0.50" />
-                        <GradientStop Color="#52080A0F" Offset="1.00" />
+                    <RadialGradientBrush Center="0.5,0.36" GradientOrigin="0.5,0.36" RadiusX="0.82" RadiusY="0.78">
+                        <GradientStop Color="#00000000" Offset="0.56" />
+                        <GradientStop Color="#44080A0F" Offset="1.00" />
                     </RadialGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
@@ -89,8 +102,8 @@
                             <ControlTemplate TargetType="Button">
                                 <Grid x:Name="CircleRoot" RenderTransformOrigin="0.5,0.5">
                                     <Grid.RenderTransform><ScaleTransform ScaleX="1" ScaleY="1" /></Grid.RenderTransform>
-                                    <Ellipse x:Name="CircleFill" Fill="#36FFFFFF" Stroke="#42FFFFFF" StrokeThickness="0.85" />
-                                    <shell:CodaGlyphIcon Icon="info" Tint="#F6FFFFFF" Width="15.5" Height="15.5"
+                                    <Ellipse x:Name="CircleFill" Fill="#5210121A" Stroke="#48FFFFFF" StrokeThickness="0.85" />
+                                    <shell:CodaGlyphIcon Icon="info" Tint="#FAFFFFFF" Width="15.5" Height="15.5"
                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Grid>
                                 <ControlTemplate.Triggers>
@@ -175,8 +188,8 @@
                             <ControlTemplate TargetType="Button">
                                 <Grid x:Name="CircleRoot" RenderTransformOrigin="0.5,0.5">
                                     <Grid.RenderTransform><ScaleTransform ScaleX="1" ScaleY="1" /></Grid.RenderTransform>
-                                    <Ellipse x:Name="CircleFill" Fill="#36FFFFFF" Stroke="#42FFFFFF" StrokeThickness="0.85" />
-                                    <shell:CodaGlyphIcon Icon="{Binding FollowArtistIconKey}" Tint="#F6FFFFFF" Width="15.5" Height="15.5"
+                                    <Ellipse x:Name="CircleFill" Fill="#5210121A" Stroke="#48FFFFFF" StrokeThickness="0.85" />
+                                    <shell:CodaGlyphIcon Icon="{Binding FollowArtistIconKey}" Tint="#FAFFFFFF" Width="15.5" Height="15.5"
                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Grid>
                                 <ControlTemplate.Triggers>
@@ -211,8 +224,8 @@
             </StackPanel>
         </Grid>
 
-        <!-- 2. 主体内容区（无缝承接通顶大图，左右正常页边距） -->
-        <StackPanel MaxWidth="1180" Margin="34,6,34,112">
+        <!-- 2. 主体内容区（无缝承接通顶大图，最大化与超宽屏下全幅自适应展开，零固定居中黑边） -->
+        <StackPanel x:Name="ArtistBodyRoot" Margin="36,10,36,112">
             <!-- 点击「i」圆钮优雅展开的歌手简介与曲库统计玻璃卡 -->
             <shell:IosSquircleBorder x:Name="ArtistBioPanel" Visibility="Collapsed"
                                      CornerRadius="16" Background="{DynamicResource WaterCardBgBrush}"
@@ -299,7 +312,10 @@
                     <ItemsControl ItemsSource="{Binding ArtistTopSongsPreview}" Margin="0,0,-16,0">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
-                                <UniformGrid Columns="3" />
+                                <UniformGrid Columns="3"
+                                             services:ResponsiveGridHelper.TargetItemWidth="300"
+                                             services:ResponsiveGridHelper.MinColumns="2"
+                                             services:ResponsiveGridHelper.MaxColumns="4" />
                             </ItemsPanelTemplate>
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
@@ -359,15 +375,18 @@
                 <ItemsControl ItemsSource="{Binding ArtistAlbums}" Margin="0,0,-18,0">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <UniformGrid Columns="5" />
+                            <UniformGrid Columns="5"
+                                         services:ResponsiveGridHelper.TargetItemWidth="202"
+                                         services:ResponsiveGridHelper.MinColumns="4"
+                                         services:ResponsiveGridHelper.MaxColumns="8" />
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <ContentControl Style="{StaticResource LiquidAlbumCardStyle}" Margin="0,0,18,18"
                                             Cursor="Hand" MouseLeftButtonUp="OnArtistAlbumClick">
-                                <StackPanel>
-                                    <shell:IosSquircleBorder Height="164" CornerRadius="14"
+                                <StackPanel x:Name="AlbumCardRoot">
+                                    <shell:IosSquircleBorder Height="{Binding ActualWidth, ElementName=AlbumCardRoot}" CornerRadius="14"
                                                              Background="{DynamicResource InputBgBrush}" ClipContent="True">
                                         <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
                                                services:ArtworkImageHelper.DecodeWidth="320"

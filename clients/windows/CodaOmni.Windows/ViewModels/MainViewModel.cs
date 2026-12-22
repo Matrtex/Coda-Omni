@@ -59,8 +59,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     public IEnumerable<SongItem> FeaturedTracks => RecommendTracks.Take(12);
 
     public IEnumerable<SongItem> PickTracks => RecommendTracks.Count > 6
-        ? RecommendTracks.Skip(4).Take(10)
-        : RecommendTracks.Take(8);
+        ? RecommendTracks.Skip(4).Take(12)
+        : RecommendTracks.Take(12);
 
     public IEnumerable<SongItem> RecentAlbumTracks
     {
@@ -210,10 +210,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             BridgeOnline = await _bridge.CheckHealthAsync();
             if (BridgeOnline)
             {
-                await LoadProxyConfigAsync();
-                await RefreshPlatformAccountsAsync();
-                await RefreshPluginsAsync();
-                await RefreshRecommendAsync();
+                await Task.WhenAll(
+                    LoadProxyConfigAsync(),
+                    RefreshPlatformAccountsAsync(),
+                    RefreshPluginsAsync(),
+                    RefreshRecommendAsync());
                 _ = RefreshHotSearchKeywordsAsync(SearchPlatformId);
                 StatusMessage = string.Empty;
             }

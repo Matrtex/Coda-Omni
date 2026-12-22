@@ -1,4 +1,4 @@
-// Android 全局持久化页面数据宿主：原子并发拉取主页与新发现数据，彻底消除启动跳动与切页重建刷新。
+// Android 全局持久化页面数据、详情 LRU 缓存与横/纵向滚动位置宿主：彻底消除切页重建、返回重刷与重复请求。
 
 package dev.codaomni.android
 
@@ -6,7 +6,10 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.codaomni.android.ui.components.ScrollPositionRegistry
+import dev.codaomni.shared.AlbumDetailModel
 import dev.codaomni.shared.AlbumItemModel
+import dev.codaomni.shared.ArtistDetailModel
 import dev.codaomni.shared.ArtistItemModel
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
@@ -23,6 +26,9 @@ import kotlinx.coroutines.sync.withLock
 
 @Stable
 class AppFeedState {
+    // 全应用横/纵向滚动位置持久化注册表
+    val scrollRegistry = ScrollPositionRegistry()
+
     // 主页持久化状态（跨 Tab 切换保持滚动与数据，原子提交杜绝布局跳动）
     var homeSourceId by mutableStateOf("aggregate")
     var homeBundle by mutableStateOf(RecommendBundleModel())
@@ -40,8 +46,95 @@ class AppFeedState {
     var discoverLoading by mutableStateOf(false)
     var discoverInitialized by mutableStateOf(false)
 
+    // 详情页与热搜词会话级内存 LRU 缓存（返回或二次进入同一歌手/专辑/歌单零重刷秒开）
+    private val artistDetailCache = object : LinkedHashMap<String, ArtistDetailModel>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtistDetailModel>?): Boolean = size > 40
+    }
+    private val albumDetailCache = object : LinkedHashMap<String, AlbumDetailModel>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AlbumDetailModel>?): Boolean = size > 40
+    }
+    private val playlistDetailCache = object : LinkedHashMap<String, List<SongModel>>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<SongModel>>?): Boolean = size > 40
+    }
+    private val hotKeywordsCache = HashMap<String, List<String>>()
+
     private val homeMutex = Mutex()
     private val discoverMutex = Mutex()
+
+    fun artistCacheKey(sourceId: String, artistId: String, artistName: String): String =
+        "${sourceId.lowercase()}:${artistId.ifBlank { artistName.trim().lowercase() }}"
+
+    fun albumCacheKey(sourceId: String, albumId: String, albumName: String): String =
+        "${sourceId.lowercase()}:${albumId.ifBlank { albumName.trim().lowercase() }}"
+
+    fun playlistCacheKey(sourceId: String, playlistId: String): String =
+        "${sourceId.lowercase()}:$playlistId"
+
+    fun getCachedArtistDetail(sourceId: String, artistId: String, artistName: String): ArtistDetailModel? =
+        artistDetailCache[artistCacheKey(sourceId, artistId, artistName)]
+
+    fun getCachedAlbumDetail(sourceId: String, albumId: String, albumName: String): AlbumDetailModel? =
+        albumDetailCache[albumCacheKey(sourceId, albumId, albumName)]
+
+    fun getCachedPlaylistDetail(sourceId: String, playlistId: String): List<SongModel>? =
+        playlistDetailCache[playlistCacheKey(sourceId, playlistId)]
+
+    fun getCachedHotKeywords(sourceId: String): List<String>? = hotKeywordsCache[sourceId]
+
+    suspend fun fetchArtistDetailCached(
+        bridge: BridgeApiClient,
+        sourceId: String,
+        artistId: String,
+        artistName: String,
+    ): ArtistDetailModel? {
+        val key = artistCacheKey(sourceId, artistId, artistName)
+        artistDetailCache[key]?.let { return it }
+        val loaded = runCatching { bridge.fetchArtistDetail(sourceId, artistId, artistName) }.getOrNull()
+        if (loaded != null && (loaded.hotSongs.isNotEmpty() || loaded.albums.isNotEmpty() || !loaded.avatarUrl.isNullOrBlank())) {
+            artistDetailCache[key] = loaded
+        }
+        return loaded
+    }
+
+    suspend fun fetchAlbumDetailCached(
+        bridge: BridgeApiClient,
+        sourceId: String,
+        albumId: String,
+        albumName: String,
+        artistName: String,
+    ): AlbumDetailModel? {
+        val key = albumCacheKey(sourceId, albumId, albumName)
+        albumDetailCache[key]?.let { return it }
+        val loaded = runCatching { bridge.fetchAlbumDetail(sourceId, albumId, albumName, artistName) }.getOrNull()
+        if (loaded != null && loaded.tracks.isNotEmpty()) {
+            albumDetailCache[key] = loaded
+        }
+        return loaded
+    }
+
+    suspend fun fetchPlaylistDetailCached(
+        bridge: BridgeApiClient,
+        sourceId: String,
+        playlistId: String,
+        name: String,
+    ): List<SongModel> {
+        val key = playlistCacheKey(sourceId, playlistId)
+        playlistDetailCache[key]?.let { return it }
+        val loaded = runCatching { bridge.fetchPlaylistDetail(sourceId, playlistId, name) }.getOrDefault(emptyList())
+        if (loaded.isNotEmpty()) {
+            playlistDetailCache[key] = loaded
+        }
+        return loaded
+    }
+
+    suspend fun fetchSearchHotKeywordsCached(bridge: BridgeApiClient, sourceId: String): List<String> {
+        hotKeywordsCache[sourceId]?.takeIf { it.isNotEmpty() }?.let { return it }
+        val loaded = runCatching { bridge.fetchHotSearchKeywords(sourceId) }.getOrDefault(emptyList())
+        if (loaded.isNotEmpty()) {
+            hotKeywordsCache[sourceId] = loaded
+        }
+        return loaded
+    }
 
     /** 原子并发拉取主页推荐与已登录平台云端歌单，单帧同步提交杜绝「我的歌单」后插导致页面跳动。 */
     suspend fun loadHomeAtomically(
@@ -104,6 +197,9 @@ class AppFeedState {
             return@withLock
         }
 
+        if (forceShuffle || sourceChanged || !topicOverride.isNullOrBlank()) {
+            scrollRegistry.clearPrefix("discover:shelf:")
+        }
         discoverLoading = true
         val keywords = if (sourceChanged || discoverHotKeywords.isEmpty() || forceShuffle) {
             val fetched = runCatching { bridge.fetchHotSearchKeywords(validSource) }.getOrDefault(emptyList())

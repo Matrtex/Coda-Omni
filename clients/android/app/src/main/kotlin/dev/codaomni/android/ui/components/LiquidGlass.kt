@@ -229,11 +229,6 @@ fun Modifier.iosLiquidGlass(
                         ),
                         cornerRadius = CornerRadius(radiusPx, radiusPx),
                     )
-                    drawRoundRect(
-                        color = Color(0x09000000),
-                        cornerRadius = CornerRadius(radiusPx, radiusPx),
-                        style = Stroke(width = 0.65.dp.toPx()),
-                    )
                 } else {
                     val alphaScale = (0.72f + tintAlpha * 0.24f).coerceIn(0.68f, 0.94f)
                     drawRoundRect(

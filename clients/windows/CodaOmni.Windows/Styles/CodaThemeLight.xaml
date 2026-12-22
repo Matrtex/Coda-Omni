@@ -78,7 +78,7 @@
     <SolidColorBrush x:Key="SearchBarBgBrush" Color="#FCFFFFFF" />
     <SolidColorBrush x:Key="SearchMainBgBrush" Color="#EFF0F4" />
     <SolidColorBrush x:Key="SearchBarEdgeBrush" Color="#00FFFFFF" />
-    <SolidColorBrush x:Key="SearchBarFocusEdgeBrush" Color="#18141518" />
+    <SolidColorBrush x:Key="SearchBarFocusEdgeBrush" Color="#00FFFFFF" />
     <LinearGradientBrush x:Key="ChipGlassBgBrush" StartPoint="0,0" EndPoint="0,1">
         <GradientStop Color="#FEFFFFFF" Offset="0.0" />
         <GradientStop Color="#F6F7FA" Offset="1.0" />
