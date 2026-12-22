@@ -58,7 +58,7 @@
                             <Border HorizontalAlignment="Left" VerticalAlignment="Center"
                                     CornerRadius="12" Background="#14FFFFFF" BorderBrush="#1EFFFFFF"
                                     BorderThickness="0.8" Padding="11,4">
-                                <TextBlock x:Name="TopVersionPill" Text="v0.1.3 · Windows x64 原生"
+                                <TextBlock x:Name="TopVersionPill" Text="v0.1.4 · Windows x64 原生"
                                            FontSize="11" FontWeight="Medium" Foreground="#BCFFFFFF" />
                             </Border>
                             <Button x:Name="BtnClose" HorizontalAlignment="Right" VerticalAlignment="Center"
