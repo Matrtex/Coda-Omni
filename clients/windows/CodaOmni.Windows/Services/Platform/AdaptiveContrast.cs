@@ -186,24 +186,24 @@ public static class AdaptiveContrast
                 Caret: Freeze(0xFF, 0xFF, 0xFF, 0xFF));
         }
 
-        // 背景越白，深墨色对比度微调越利落，确保高光专辑封面与浅色卡片上字迹始终清晰锐利
+        // 背景越白，Apple 灰对比度微调越自然，确保浅色封面与浅色卡片字迹清晰高级且不显死黑
         var t = Math.Clamp((lum - BrightBackdropThreshold) / (1.0 - BrightBackdropThreshold), 0.0, 1.0);
-        var primaryAlpha = (byte)Math.Round(0xDC + t * (0xF5 - 0xDC));
-        var secondaryAlpha = (byte)Math.Round(0xA4 + t * (0xBD - 0xA4));
-        var mutedAlpha = (byte)Math.Round(0x74 + t * (0x8B - 0x74));
+        var primaryAlpha = (byte)Math.Round(0xCC + t * (0xE2 - 0xCC));
+        var secondaryAlpha = (byte)Math.Round(0x9E + t * (0xB6 - 0x9E));
+        var mutedAlpha = (byte)Math.Round(0x74 + t * (0x8A - 0x74));
         return new AdaptiveContrastPalette(
             IsBrightBackdrop: true,
             Luminance: lum,
-            InkPrimary: Freeze(primaryAlpha, 0x14, 0x16, 0x20),
-            InkSecondary: Freeze(secondaryAlpha, 0x18, 0x1B, 0x28),
-            InkMuted: Freeze(mutedAlpha, 0x18, 0x1B, 0x28),
-            Divider: Freeze(0x1A, 0x14, 0x16, 0x20),
-            Surface: Freeze(0x12, 0x14, 0x16, 0x20),
-            SurfaceStrong: Freeze(0x1E, 0x14, 0x16, 0x20),
+            InkPrimary: Freeze(primaryAlpha, 0x3A, 0x3A, 0x3C),
+            InkSecondary: Freeze(secondaryAlpha, 0x58, 0x58, 0x5E),
+            InkMuted: Freeze(mutedAlpha, 0x76, 0x76, 0x7D),
+            Divider: Freeze(0x18, 0x3A, 0x3A, 0x3C),
+            Surface: Freeze(0x12, 0x3A, 0x3A, 0x3C),
+            SurfaceStrong: Freeze(0x1E, 0x3A, 0x3A, 0x3C),
             Border: Freeze(0x00, 0xFF, 0xFF, 0xFF),
-            ButtonBg: Freeze(0xFF, 0x14, 0x15, 0x18),
+            ButtonBg: Freeze(0xFF, 0x3A, 0x3A, 0x3C),
             ButtonFg: Freeze(0xFF, 0xFF, 0xFF, 0xFF),
-            Caret: Freeze(0xFF, 0x14, 0x16, 0x20));
+            Caret: Freeze(0xFF, 0x3A, 0x3A, 0x3C));
     }
 
     private static SolidColorBrush Freeze(byte a, byte r, byte g, byte b)

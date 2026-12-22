@@ -80,17 +80,25 @@ public sealed partial class MainViewModel
     }
 
     public string PlaylistSyncHintTitle => SelectedPlatformAccount is { } acc
-        ? $"同步 {acc.Name} 歌单"
+        ? (acc.LoggedIn
+            ? (acc.HasLibrary ? $"暂无已同步的 {acc.Name} 歌单" : $"{acc.Name} 暂未支持云端歌单")
+            : $"同步 {acc.Name} 歌单")
         : "同步你的云端歌单";
 
     public string PlaylistSyncHintDesc => SelectedPlatformAccount is { } acc
-        ? (acc.Supported
-            ? $"登录 {acc.Name} 账号，你的个人歌单与收藏将自动同步并呈现在这里"
-            : $"{acc.Name} 暂不支持云端歌单同步，你仍可随时新建本地歌单或切回「全部」查看已同步歌单")
+        ? (acc.LoggedIn
+            ? (acc.HasLibrary
+                ? $"你已登录 {acc.Name}，点击下方按钮立即拉取云端歌单；若凭据已过期可在「音乐平台」重新登录刷新"
+                : $"你已登录 {acc.Name}，当前扩展未提供云端歌单同步，可点击上方 + 新建本地歌单或切回「全部」查看其他平台歌单")
+            : (acc.Supported
+                ? $"登录 {acc.Name} 账号，你的个人歌单与收藏将自动同步并呈现在这里"
+                : $"{acc.Name} 暂不支持云端歌单同步，你仍可随时新建本地歌单或切回「全部」查看已同步歌单"))
         : "登录已下载的音乐平台账号，个人歌单与收藏将自动呈现在这里";
 
-    public string PlaylistSyncHintButtonLabel => SelectedPlatformAccount is { Supported: true } acc
-        ? $"连接 {acc.ShortName}"
+    public string PlaylistSyncHintButtonLabel => SelectedPlatformAccount is { } acc
+        ? (acc.LoggedIn
+            ? (acc.HasLibrary ? "重新同步歌单" : "管理平台")
+            : (acc.Supported ? $"连接 {acc.ShortName}" : "管理账号"))
         : "管理账号";
 
     public string LibraryHeaderTitle => ActivePlaylist is null ? "我喜欢的音乐" : ActivePlaylist.Name;

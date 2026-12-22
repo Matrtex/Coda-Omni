@@ -27,6 +27,8 @@
     <SolidColorBrush x:Key="InputBgBrush" Color="#09000000" />
     <SolidColorBrush x:Key="TrackBgBrush" Color="#1E000000" />
     <SolidColorBrush x:Key="TrackFillBrush" Color="#E6141518" />
+    <SolidColorBrush x:Key="OverlayScrollThumbBrush" Color="#483A3A3C" />
+    <SolidColorBrush x:Key="OverlayScrollThumbHoverBrush" Color="#7E3A3A3C" />
     <SolidColorBrush x:Key="PillIconBrush" Color="#E6141518" />
     <SolidColorBrush x:Key="BadgeBgBrush" Color="#0B000000" />
     <SolidColorBrush x:Key="PrimaryCtaBgBrush" Color="#141518" />

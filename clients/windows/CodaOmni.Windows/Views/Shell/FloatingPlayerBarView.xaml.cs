@@ -142,9 +142,9 @@ public partial class FloatingPlayerBarView : UserControl
 
             var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.22 };
             var fade = new CubicEase { EasingMode = EasingMode.EaseOut };
-            VolumeExpandedPill.BeginAnimation(WidthProperty, new DoubleAnimation(VolumeExpandedWidth, TimeSpan.FromMilliseconds(260)) { EasingFunction = spring });
-            VolumeExpandedPill.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = fade });
-            RightIdleTools.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = fade });
+            VolumeExpandedPill.BeginAnimation(WidthProperty, new DoubleAnimation(VolumeExpandedWidth, TimeSpan.FromMilliseconds(240)) { EasingFunction = spring });
+            VolumeExpandedPill.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150)) { BeginTime = TimeSpan.FromMilliseconds(35), EasingFunction = fade });
+            RightIdleTools.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(95)) { EasingFunction = fade });
         }
         else
         {
@@ -164,7 +164,7 @@ public partial class FloatingPlayerBarView : UserControl
             }
 
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var collapseAnim = new DoubleAnimation(VolumeCollapsedWidth, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease };
+            var collapseAnim = new DoubleAnimation(VolumeCollapsedWidth, TimeSpan.FromMilliseconds(185)) { EasingFunction = ease };
             collapseAnim.Completed += (_, _) =>
             {
                 if (_volumeAnimGen == gen && !_isVolumeExpanded)
@@ -172,9 +172,10 @@ public partial class FloatingPlayerBarView : UserControl
                     VolumeExpandedPill.Visibility = Visibility.Collapsed;
                 }
             };
+            // 错峰淡出音量条再淡入右侧图标，彻底消除收起瞬间的重影叠加
             VolumeExpandedPill.BeginAnimation(WidthProperty, collapseAnim);
-            VolumeExpandedPill.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
-            RightIdleTools.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(190)) { EasingFunction = ease });
+            VolumeExpandedPill.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(110)) { EasingFunction = ease });
+            RightIdleTools.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(155)) { BeginTime = TimeSpan.FromMilliseconds(75), EasingFunction = ease });
         }
     }
 

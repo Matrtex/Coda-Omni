@@ -17,9 +17,9 @@ namespace CodaOmni.Windows.Views.Pages;
 public partial class NowPlayingPageView : UserControl
 {
     private static readonly Brush ActiveModeBgDark = CreateFrozenBrush(0x28, 0xFF, 0xFF, 0xFF);
-    private static readonly Brush ActiveModeBgLight = CreateFrozenBrush(0x18, 0x14, 0x16, 0x20);
+    private static readonly Brush ActiveModeBgLight = CreateFrozenBrush(0x18, 0x3A, 0x3A, 0x3C);
     private static readonly Brush ActiveSortBgDark = CreateFrozenBrush(0x2C, 0xFF, 0xFF, 0xFF);
-    private static readonly Brush ActiveSortBgLight = CreateFrozenBrush(0x1C, 0x14, 0x16, 0x20);
+    private static readonly Brush ActiveSortBgLight = CreateFrozenBrush(0x1C, 0x3A, 0x3A, 0x3C);
 
     private MainViewModel? _boundVm;
     private string _activeRightMode = "lyrics";
@@ -221,7 +221,7 @@ public partial class NowPlayingPageView : UserControl
                 },
                 new Point(0, 0),
                 new Point(1, 1));
-            ApplyChromeBrushes(palette.InkPrimary, palette.InkSecondary, palette.InkMuted, palette.Surface, CreateFrozenBrush(0x38, 0x14, 0x16, 0x20));
+            ApplyChromeBrushes(palette.InkPrimary, palette.InkSecondary, palette.InkMuted, palette.Surface, CreateFrozenBrush(0x38, 0x3A, 0x3A, 0x3C));
         }
         else
         {
@@ -247,8 +247,8 @@ public partial class NowPlayingPageView : UserControl
         if (Vm is null) return;
         var light = Vm.IsStageBrightBackdrop;
         var activeBg = light ? ActiveModeBgLight : ActiveModeBgDark;
-        var activeStroke = light ? CreateFrozenBrush(0xF2, 0x14, 0x16, 0x20) : CreateFrozenBrush(0xFF, 0xFF, 0xFF, 0xFF);
-        var idleStroke = light ? CreateFrozenBrush(0x88, 0x18, 0x1B, 0x28) : CreateFrozenBrush(0x96, 0xFF, 0xFF, 0xFF);
+        var activeStroke = light ? CreateFrozenBrush(0xDC, 0x3A, 0x3A, 0x3C) : CreateFrozenBrush(0xFF, 0xFF, 0xFF, 0xFF);
+        var idleStroke = light ? CreateFrozenBrush(0x8E, 0x58, 0x58, 0x5E) : CreateFrozenBrush(0x96, 0xFF, 0xFF, 0xFF);
 
         BtnStageShuffle.Background = Vm.IsShuffleActive ? activeBg : Brushes.Transparent;
         StageShuffleIcon.Tint = Vm.IsShuffleActive ? activeStroke : idleStroke;
@@ -296,8 +296,8 @@ public partial class NowPlayingPageView : UserControl
         var isHot = !string.Equals(Vm?.CommentSort, "latest", StringComparison.OrdinalIgnoreCase);
         var light = Vm?.IsStageBrightBackdrop == true;
         var activeBg = light ? ActiveSortBgLight : ActiveSortBgDark;
-        var activeFg = light ? CreateFrozenBrush(0xF2, 0x14, 0x16, 0x20) : CreateFrozenBrush(0xFF, 0xFF, 0xFF, 0xFF);
-        var idleFg = light ? CreateFrozenBrush(0x96, 0x18, 0x1B, 0x28) : CreateFrozenBrush(0xA6, 0xFF, 0xFF, 0xFF);
+        var activeFg = light ? CreateFrozenBrush(0xDC, 0x3A, 0x3A, 0x3C) : CreateFrozenBrush(0xFF, 0xFF, 0xFF, 0xFF);
+        var idleFg = light ? CreateFrozenBrush(0x9A, 0x58, 0x58, 0x5E) : CreateFrozenBrush(0xA6, 0xFF, 0xFF, 0xFF);
 
         BtnSortHot.Background = isHot ? activeBg : Brushes.Transparent;
         BtnSortHot.Foreground = isHot ? activeFg : idleFg;

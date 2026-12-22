@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell"
         xmlns:pages="clr-namespace:CodaOmni.Windows.Views.Pages"
+        xmlns:services="clr-namespace:CodaOmni.Windows.Services"
         Title="Coda-Omni"
         Icon="pack://application:,,,/Assets/app.ico"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
@@ -73,8 +74,8 @@
                                          Fill="{DynamicResource AmbientGlow3Brush}" />
                             </Grid>
                             <ScrollViewer x:Name="MainContentScroll" Padding="0"
-                                          VerticalScrollBarVisibility="Hidden"
-                                          HorizontalScrollBarVisibility="Disabled"
+                                          Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
+                                          services:OverlayScrollBarHelper.TrackMargin="0,50,3,86"
                                           ScrollChanged="OnWorkspaceVisualChanged">
                                 <StackPanel Margin="36,40,36,104">
                                     <pages:HomePageView Visibility="{Binding HomeVisibility}"
@@ -101,8 +102,8 @@
                             <ScrollViewer x:Name="ArtistDetailScroll"
                                           Visibility="{Binding ArtistDetailVisibility}"
                                           Padding="0"
-                                          VerticalScrollBarVisibility="Hidden"
-                                          HorizontalScrollBarVisibility="Disabled"
+                                          Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
+                                          services:OverlayScrollBarHelper.TrackMargin="0,50,3,86"
                                           ScrollChanged="OnWorkspaceVisualChanged">
                                 <pages:ArtistDetailPageView />
                             </ScrollViewer>

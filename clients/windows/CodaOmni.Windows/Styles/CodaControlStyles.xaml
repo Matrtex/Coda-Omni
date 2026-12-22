@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:services="clr-namespace:CodaOmni.Windows.Services"
                     xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
     <!-- 全局纯净交互控件样式：透明文字链接钮（零 Win32 蓝框）、透明评论输入与深浅液态玻璃右键菜单 -->
 
@@ -112,6 +113,92 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Separator">
                     <Border Height="0.7" Background="{DynamicResource DividerBrush}" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Apple Music / macOS 风格自动隐藏悬浮细胶囊滚动条（滚动浮现、停下自动淡出、悬停平滑微粗、零挤压布局） -->
+    <Style x:Key="OverlayAutoHideScrollBarStyle" TargetType="ScrollBar">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Width" Value="12" />
+        <Setter Property="MinWidth" Value="12" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Opacity" Value="0" />
+        <Setter Property="Cursor" Value="Arrow" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Grid x:Name="BarRoot" Background="Transparent" SnapsToDevicePixels="True">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False" Opacity="0" />
+                            </Track.DecreaseRepeatButton>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False" Opacity="0" />
+                            </Track.IncreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb MinHeight="34" Focusable="False">
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Grid Background="Transparent">
+                                                <Border x:Name="ThumbPill"
+                                                        Width="4.5"
+                                                        HorizontalAlignment="Right"
+                                                        Margin="0,2,2,2"
+                                                        CornerRadius="2.25"
+                                                        Background="{DynamicResource OverlayScrollThumbBrush}" />
+                                            </Grid>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="ThumbPill" Property="Width" Value="7.5" />
+                                                    <Setter TargetName="ThumbPill" Property="CornerRadius" Value="3.75" />
+                                                    <Setter TargetName="ThumbPill" Property="Background" Value="{DynamicResource OverlayScrollThumbHoverBrush}" />
+                                                </Trigger>
+                                                <Trigger Property="IsDragging" Value="True">
+                                                    <Setter TargetName="ThumbPill" Property="Width" Value="7.5" />
+                                                    <Setter TargetName="ThumbPill" Property="CornerRadius" Value="3.75" />
+                                                    <Setter TargetName="ThumbPill" Property="Background" Value="{DynamicResource OverlayScrollThumbHoverBrush}" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="OverlayAutoHideScrollViewerStyle" TargetType="ScrollViewer">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+        <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+        <Setter Property="services:OverlayScrollBarHelper.AutoHide" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollViewer">
+                    <Grid Background="{TemplateBinding Background}">
+                        <ScrollContentPresenter x:Name="PART_ScrollContentPresenter"
+                                                CanContentScroll="{TemplateBinding CanContentScroll}"
+                                                Content="{TemplateBinding Content}"
+                                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                Margin="{TemplateBinding Padding}" />
+                        <ScrollBar x:Name="PART_VerticalScrollBar"
+                                   Style="{StaticResource OverlayAutoHideScrollBarStyle}"
+                                   Orientation="Vertical"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Stretch"
+                                   Margin="{Binding Path=(services:OverlayScrollBarHelper.TrackMargin), RelativeSource={RelativeSource TemplatedParent}}"
+                                   Maximum="{TemplateBinding ScrollableHeight}"
+                                   ViewportSize="{TemplateBinding ViewportHeight}"
+                                   Value="{Binding VerticalOffset, Mode=OneWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                   Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"
+                                   Panel.ZIndex="45" />
+                    </Grid>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

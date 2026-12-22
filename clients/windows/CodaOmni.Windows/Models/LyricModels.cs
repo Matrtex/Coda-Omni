@@ -18,8 +18,9 @@ public sealed class LyricLineItem : INotifyPropertyChanged
 {
     private static readonly SolidColorBrush ActiveLightInk = CreateFrozenBrush(0xFF, 0xFF, 0xFF, 0xFF);
     private static readonly SolidColorBrush InactiveLightInk = CreateFrozenBrush(0xE8, 0xFF, 0xFF, 0xFF);
-    private static readonly SolidColorBrush ActiveDarkInk = CreateFrozenBrush(0xF5, 0x14, 0x16, 0x20);
-    private static readonly SolidColorBrush InactiveDarkInk = CreateFrozenBrush(0xD8, 0x1A, 0x1E, 0x2C);
+    // 浅色背景采用精致 Apple 灰（#3A3A3C / #525257），柔和通透不死黑
+    private static readonly SolidColorBrush ActiveDarkInk = CreateFrozenBrush(0xDC, 0x3A, 0x3A, 0x3C);
+    private static readonly SolidColorBrush InactiveDarkInk = CreateFrozenBrush(0xB4, 0x52, 0x52, 0x57);
 
     private bool _isActive;
     private double _lineOpacity = 0.36;

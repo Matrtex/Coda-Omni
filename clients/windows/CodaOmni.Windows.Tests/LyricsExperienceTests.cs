@@ -227,6 +227,41 @@ internal static class LyricsExperienceTests
         trackProbe.IsCurrentTrack = true;
         AssertTrue(trackNotified && trackProbe.CurrentTrackVisibility == Visibility.Visible, "曲目当前播放态支持实时可见性通知驱动三柱声波显示");
 
+        // 14. 歌词逐字稳态 Run 复用零闪烁 + Apple 灰浅色字色 + 自动隐藏悬浮滚动条 + 音量收起防穿透 + 已登录无歌单提示回归
+        var karaokeCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Services", "Platform", "KaraokeLyricHelper.cs"));
+        var lyricModelCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Models", "LyricModels.cs"));
+        var stylesXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Styles", "CodaControlStyles.xaml"));
+        var overlayHelperCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Services", "Platform", "OverlayScrollBarHelper.cs"));
+        AssertTrue(karaokeCs.Contains("KaraokeRunCache") && karaokeCs.Contains("EnsureRunCache") && karaokeCs.Contains("BuildRamp(0x3A, 0x3A, 0x3C"), "歌词逐字渲染采用稳态 Run 数组原地换色杜绝闪烁并切换至 Apple 灰");
+        AssertTrue(lyricModelCs.Contains("0x3A, 0x3A, 0x3C") && nowPlayingXaml.Contains("TextOptions.TextHintingMode=\"Animated\""), "浅色背景歌词与动效微调采用 Apple 灰与 Animated Hinting 防抖动");
+        AssertTrue(stylesXaml.Contains("OverlayAutoHideScrollViewerStyle") && overlayHelperCs.Contains("RevealAndScheduleHide"), "主工作区与侧栏/抽屉接入滚动浮现、停下自动隐藏的细胶囊悬浮滚动条");
+        AssertTrue(floatingXaml.Contains("PillHitTestShield") && floatingCs.Contains("BeginTime = TimeSpan.FromMilliseconds(75)"), "悬浮播放胶囊具备圆角命中护盾与音量收起错峰淡出杜绝穿透与重影");
+
+        var hintVm = new CodaOmni.Windows.ViewModels.MainViewModel { SuppressSettingsSave = true };
+        hintVm.PlatformAccounts.Add(new PlatformAccountItem
+        {
+            SourceId = "demo-cloud",
+            Name = "演示云音乐",
+            ShortName = "演示",
+            Supported = true,
+            LoggedIn = true,
+            HasLibrary = true,
+        });
+        hintVm.SelectedPlatformId = "demo-cloud";
+        AssertEqual(hintVm.PlaylistSyncHintButtonLabel, "重新同步歌单", "已登录支持云端歌单但暂无歌单时展示重新同步而非诱导重复登录");
+        hintVm.PlatformAccounts[0] = new PlatformAccountItem
+        {
+            SourceId = "demo-cloud",
+            Name = "演示云音乐",
+            ShortName = "演示",
+            Supported = true,
+            LoggedIn = true,
+            HasLibrary = false,
+        };
+        hintVm.SelectedPlatformId = "aggregate";
+        hintVm.SelectedPlatformId = "demo-cloud";
+        AssertEqual(hintVm.PlaylistSyncHintButtonLabel, "管理平台", "已登录但不支持云端歌单时提示新建本地歌单而非诱导登录");
+
         return count;
     }
 }

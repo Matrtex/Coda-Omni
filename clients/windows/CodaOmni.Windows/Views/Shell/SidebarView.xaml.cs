@@ -405,9 +405,14 @@ public partial class SidebarView : UserControl
     private void OnToggleDesktopLyrics(object sender, RoutedEventArgs e) =>
         ToggleDesktopLyricsRequested?.Invoke(this, EventArgs.Empty);
 
-    private void OnSyncHintConnectClick(object sender, RoutedEventArgs e)
+    private async void OnSyncHintConnectClick(object sender, RoutedEventArgs e)
     {
         if (Vm is null) return;
+        if (Vm.SelectedPlatformAccount is { LoggedIn: true, HasLibrary: true } loggedPlatform)
+        {
+            await Vm.SyncPlatformLibraryAsync(loggedPlatform);
+            return;
+        }
         if (Vm.SelectedPlatformAccount is { Supported: true, LoggedIn: false } platform)
         {
             PlatformLoginRequested?.Invoke(this, platform);
