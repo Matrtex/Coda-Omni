@@ -63,6 +63,15 @@ public sealed partial class MainViewModel
         ArtistHotSongs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasArtistAlbumsVisibility =>
         ArtistAlbums.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public AlbumItem? ArtistLatestAlbum => ArtistAlbums.FirstOrDefault();
+    public Visibility HasArtistLatestAlbumVisibility =>
+        ArtistLatestAlbum is not null ? Visibility.Visible : Visibility.Collapsed;
+    public IEnumerable<SongItem> ArtistTopSongsPreview => ArtistHotSongs.Take(9);
+    public string FollowArtistIconKey => IsActiveArtistFollowed ? "starFill" : "starOutline";
+    public string ArtistBioText =>
+        !string.IsNullOrWhiteSpace(ActiveArtist?.BriefDesc)
+            ? ActiveArtist.BriefDesc.Trim()
+            : (ActiveArtist is null ? string.Empty : $"{ActiveArtist.Name} · {ActiveArtist.StatsLine}");
     public Visibility HasAlbumDescVisibility =>
         !string.IsNullOrWhiteSpace(ActiveAlbum?.Description) ? Visibility.Visible : Visibility.Collapsed;
 
@@ -250,6 +259,7 @@ public sealed partial class MainViewModel
         }
         OnPropertyChanged(nameof(IsActiveArtistFollowed));
         OnPropertyChanged(nameof(FollowArtistGlyph));
+        OnPropertyChanged(nameof(FollowArtistIconKey));
     }
 
     public async Task OpenArtistDetailAsync(
@@ -416,8 +426,13 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasArtistAliasVisibility));
         OnPropertyChanged(nameof(HasArtistSongsVisibility));
         OnPropertyChanged(nameof(HasArtistAlbumsVisibility));
+        OnPropertyChanged(nameof(ArtistLatestAlbum));
+        OnPropertyChanged(nameof(HasArtistLatestAlbumVisibility));
+        OnPropertyChanged(nameof(ArtistTopSongsPreview));
+        OnPropertyChanged(nameof(ArtistBioText));
         OnPropertyChanged(nameof(IsActiveArtistFollowed));
         OnPropertyChanged(nameof(FollowArtistGlyph));
+        OnPropertyChanged(nameof(FollowArtistIconKey));
     }
 
     private void NotifyAlbumDetailChanged()

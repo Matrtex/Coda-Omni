@@ -1,4 +1,4 @@
-// Windows Direct3D (ps_2_0) 全应用统一浅色液态玻璃透镜 ShaderEffect 封装：严格从 LiquidGlassMaterial.LightSpec 读取唯一光学折射参数。
+// Windows Direct3D (ps_2_0) 全应用统一 OriginOS 7 / iOS 26 物理液态玻璃 ShaderEffect 封装：兼容硬件与软件截图管线，深浅双模式统一运行物理折射与 45° 边缘光。
 
 using System.Windows;
 using System.Windows.Media;
@@ -36,21 +36,28 @@ public sealed class LightLiquidGlassEffect : ShaderEffect
             nameof(Params2),
             typeof(Point4D),
             typeof(LightLiquidGlassEffect),
-            new UIPropertyMetadata(new Point4D(1.6, 0.0, 1.12, 0.45), PixelShaderConstantCallback(2)));
+            new UIPropertyMetadata(new Point4D(6.5, 0.75, 0.32, 0.72), PixelShaderConstantCallback(2)));
 
     public static readonly DependencyProperty Params3Property =
         DependencyProperty.Register(
             nameof(Params3),
             typeof(Point4D),
             typeof(LightLiquidGlassEffect),
-            new UIPropertyMetadata(new Point4D(0.13, 0.036, 0.0, 0.0), PixelShaderConstantCallback(3)));
+            new UIPropertyMetadata(new Point4D(-0.68, 0.18, 0.05, 0.0), PixelShaderConstantCallback(3)));
 
     public static readonly DependencyProperty Params4Property =
         DependencyProperty.Register(
             nameof(Params4),
             typeof(Point4D),
             typeof(LightLiquidGlassEffect),
-            new UIPropertyMetadata(new Point4D(26.0, 1.0 / 5.0, 0.0, 0.0), PixelShaderConstantCallback(4)));
+            new UIPropertyMetadata(new Point4D(0.968, 0.974, 0.986, 0.36), PixelShaderConstantCallback(4)));
+
+    public static readonly DependencyProperty Params5Property =
+        DependencyProperty.Register(
+            nameof(Params5),
+            typeof(Point4D),
+            typeof(LightLiquidGlassEffect),
+            new UIPropertyMetadata(new Point4D(26.0, 1.0 / 7.5, 0.0, 0.0), PixelShaderConstantCallback(5)));
 
     public LightLiquidGlassEffect()
     {
@@ -61,6 +68,7 @@ public sealed class LightLiquidGlassEffect : ShaderEffect
         UpdateShaderValue(Params2Property);
         UpdateShaderValue(Params3Property);
         UpdateShaderValue(Params4Property);
+        UpdateShaderValue(Params5Property);
     }
 
     public Brush Input
@@ -99,10 +107,16 @@ public sealed class LightLiquidGlassEffect : ShaderEffect
         set => SetValue(Params4Property, value);
     }
 
-    /// 绑定任意圆角矩形、胶囊或正圆的几何尺寸，所有光学物理常量统一取自 LiquidGlassMaterial.LightSpec。
-    public void UpdateBounds(double width, double height, double cornerRadius = -1.0)
+    public Point4D Params5
     {
-        var spec = LiquidGlassMaterial.LightSpec;
+        get => (Point4D)GetValue(Params5Property);
+        set => SetValue(Params5Property, value);
+    }
+
+    /// 绑定任意圆角矩形、胶囊或正圆的几何尺寸，深浅光学参数全部由 CPU 预计算后传入 ps_2_0 着色器，兼容硬件与软件截图管线。
+    public void UpdateBounds(double width, double height, double cornerRadius = -1.0, bool isLight = true, double pressGlow = 0.0)
+    {
+        var spec = LiquidGlassMaterial.GetSpec(isLight);
         var w = Math.Max(1.0, width);
         var h = Math.Max(1.0, height);
         var halfW = w * 0.5;
@@ -114,16 +128,29 @@ public sealed class LightLiquidGlassEffect : ShaderEffect
         var innerHalfX = Math.Max(0.0, halfW - r);
         var innerHalfY = Math.Max(0.0, halfH - r);
 
-        // 小尺寸球/胶囊按几何直径与基准高度(62px)等比缩放曲面厚度与位移像素，确保折射弧度与底部播放胶囊完全一致
-        var geomScale = Math.Clamp(minDim / spec.ReferenceMinDimPx, 0.38, 1.0);
-        var bevel = Math.Max(3.2, spec.BevelPx * geomScale);
+        var geomScale = Math.Clamp(minDim / spec.ReferenceMinDimPx, 0.45, 1.12);
+        var bevel = Math.Max(4.5, spec.BevelPx * geomScale);
         var refract = spec.RefractPx * geomScale;
-        var ca = spec.ChromaticAberrationPx * geomScale;
+        var dispersion = spec.ChromaticAberrationPx * geomScale;
+        var satDelta = spec.CenterSaturation - 1.0;
+
+        // 单调二次曲线自适应护字系数（L∈[0,1]）：
+        // 浅色：0.72 - 0.68*L + 0.18*L^2（纯黑封面托亮至 0.72 护深墨字，白底保持 0.22 晶透）
+        // 深色：0.18 + 0.14*L + 0.14*L^2（暗底 0.18 黑曜透亮，白底平滑压暗至 0.46 护白字）
+        var veilA = isLight ? 0.72 : 0.18;
+        var veilB = isLight ? -0.68 : 0.14;
+        var veilC = isLight ? 0.18 : 0.14;
+        var liftBias = isLight ? 0.0 : 0.020;
+        var tintR = isLight ? 0.968 : 0.050;
+        var tintG = isLight ? 0.974 : 0.055;
+        var tintB = isLight ? 0.986 : 0.070;
+        var pressGlowEffective = Math.Clamp(pressGlow, 0.0, 1.0) * (isLight ? 0.18 : 0.14);
 
         Params0 = new Point4D(w, h, halfW, halfH);
         Params1 = new Point4D(1.0 / w, 1.0 / h, innerHalfX, innerHalfY);
-        Params2 = new Point4D(refract, ca, spec.CenterSaturation, spec.VeilAlpha);
-        Params3 = new Point4D(spec.ShadowLift, spec.EdgeDarken, spec.TopGloss, spec.LensMagnification);
-        Params4 = new Point4D(r, 1.0 / bevel, 0.0, 0.0);
+        Params2 = new Point4D(refract, dispersion, satDelta, veilA);
+        Params3 = new Point4D(veilB, veilC, spec.EdgeDarken, liftBias);
+        Params4 = new Point4D(tintR, tintG, tintB, spec.TopGloss);
+        Params5 = new Point4D(r, 1.0 / bevel, pressGlowEffective, 0.0);
     }
 }

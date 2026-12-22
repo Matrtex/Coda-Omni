@@ -1,4 +1,4 @@
-// Android 原生统一 iOS 风格纯色实心 + 细微银盐颗粒噪点矢量图标（24×24 网格）与官方平台真实 Logo。
+// Android 原生统一 Apple SF Symbols 24×24 精细贝塞尔核心图标（1:1 对齐 core/src/design/icons.ts 与 Windows）及动态平台 Logo。
 
 package dev.codaomni.android.ui.components
 
@@ -18,27 +18,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
-import kotlin.math.sin
 
 enum class CodaIconKind {
     Home,
@@ -58,201 +49,95 @@ enum class CodaIconKind {
     ThemeDark,
 }
 
-private fun DrawScope.drawSolidWithFilmGrain(
-    silhouette: Path,
-    tint: Color,
-    active: Boolean,
-) {
-    drawPath(silhouette, color = tint)
-    val relLum = 0.299f * tint.red + 0.587f * tint.green + 0.114f * tint.blue
-    val strength = if (active) 0.21f else 0.17f
-    clipPath(silhouette) {
-        val cols = 12
-        val rows = 12
-        val cw = size.width / cols
-        val ch = size.height / rows
-        var state = if (relLum >= 0.52f) 0x3C9A61B7u else 0x62E41F8Du
-        for (r in 0 until rows) {
-            for (c in 0 until cols) {
-                state = state xor (state shl 13)
-                state = state xor (state shr 17)
-                state = state xor (state shl 5)
-                val a = (state and 0xFFu).toInt()
-                val b = ((state shr 8) and 0xFFu).toInt()
-                val centered = (((a + b) shr 1) - 128) / 128f
-                val alpha = abs(centered) * strength
-                if (alpha < 0.025f) continue
-                val speck = if (centered >= 0f) Color.White.copy(alpha = alpha * 0.85f) else Color.Black.copy(alpha = alpha * 0.90f)
-                drawRect(speck, topLeft = Offset(c * cw, r * ch), size = Size(cw, ch))
-            }
-        }
-    }
+private val CORE_ICON_PATH_CACHE = ConcurrentHashMap<CodaIconKind, Path>()
+
+private fun coreIconPaths(kind: CodaIconKind): List<String> = when (kind) {
+    CodaIconKind.Home -> listOf(
+        "M 11.3,3.8 L 3.8,10.3 C 3.2,10.8 3.6,11.8 4.4,11.8 H 5.6 V 18.6 C 5.6,19.6 6.4,20.4 7.4,20.4 H 9.8 V 15.2 C 9.8,14.4 10.4,13.8 11.2,13.8 H 12.8 C 13.6,13.8 14.2,14.4 14.2,15.2 V 20.4 H 16.6 C 17.6,20.4 18.4,19.6 18.4,18.6 V 11.8 H 19.6 C 20.4,11.8 20.8,10.8 20.2,10.3 L 12.7,3.8 C 12.3,3.4 11.7,3.4 11.3,3.8 Z",
+    )
+    CodaIconKind.Search -> listOf(
+        "M 10.4,3.5 A 6.9,6.9 0 1 0 10.4,17.3 A 6.9,6.9 0 1 0 10.4,3.5 Z M 10.4,6.1 A 4.3,4.3 0 1 1 10.4,14.7 A 4.3,4.3 0 1 1 10.4,6.1 Z",
+        "M 16.05,14.15 L 20.45,18.55 A 1.35,1.35 0 0 1 18.55,20.45 L 14.15,16.05 A 1.35,1.35 0 0 1 16.05,14.15 Z",
+    )
+    CodaIconKind.Explore -> listOf(
+        "M 12,3.5 A 8.5,8.5 0 1 0 12,20.5 A 8.5,8.5 0 1 0 12,3.5 Z M 15.6,8.4 L 13.7,13.7 L 8.4,15.6 L 10.3,10.3 Z",
+    )
+    CodaIconKind.NowPlaying -> listOf(
+        "M 6.8,9.6 A 1.5,1.5 0 0 1 8.3,11.1 V 17.9 A 1.5,1.5 0 0 1 5.3,17.9 V 11.1 A 1.5,1.5 0 0 1 6.8,9.6 Z",
+        "M 12.0,5.2 A 1.5,1.5 0 0 1 13.5,6.7 V 17.9 A 1.5,1.5 0 0 1 10.5,17.9 V 6.7 A 1.5,1.5 0 0 1 12.0,5.2 Z",
+        "M 17.2,8.0 A 1.5,1.5 0 0 1 18.7,9.5 V 17.9 A 1.5,1.5 0 0 1 15.7,17.9 V 9.5 A 1.5,1.5 0 0 1 17.2,8.0 Z",
+    )
+    CodaIconKind.Liked -> listOf(
+        "M 12,20.3 C 12,20.3 3.8,15.1 3.8,9.3 C 3.8,6.2 6.2,4.0 9.0,4.0 C 10.7,4.0 12,5.1 12,5.1 C 12,5.1 13.3,4.0 15.0,4.0 C 17.8,4.0 20.2,6.2 20.2,9.3 C 20.2,15.1 12,20.3 12,20.3 Z",
+    )
+    CodaIconKind.Report -> listOf(
+        "M 12,3.5 A 8.5,8.5 0 1 0 12,20.5 A 8.5,8.5 0 1 0 12,3.5 Z M 11.0,7.4 C 11.0,6.8 11.4,6.4 12.0,6.4 C 12.6,6.4 13.0,6.8 13.0,7.4 V 11.5 L 15.7,13.1 C 16.2,13.4 16.3,14.0 16.0,14.5 C 15.7,15.0 15.1,15.1 14.6,14.8 L 11.5,12.9 C 11.2,12.7 11.0,12.4 11.0,12.0 Z",
+    )
+    CodaIconKind.AllPlatforms -> listOf(
+        "M 5.6,3.8 H 9.0 A 1.8,1.8 0 0 1 10.8,5.6 V 9.0 A 1.8,1.8 0 0 1 9.0,10.8 H 5.6 A 1.8,1.8 0 0 1 3.8,9.0 V 5.6 A 1.8,1.8 0 0 1 5.6,3.8 Z",
+        "M 15.0,3.8 H 18.4 A 1.8,1.8 0 0 1 20.2,5.6 V 9.0 A 1.8,1.8 0 0 1 18.4,10.8 H 15.0 A 1.8,1.8 0 0 1 13.2,9.0 V 5.6 A 1.8,1.8 0 0 1 15.0,3.8 Z",
+        "M 5.6,13.2 H 9.0 A 1.8,1.8 0 0 1 10.8,15.0 V 18.4 A 1.8,1.8 0 0 1 9.0,20.2 H 5.6 A 1.8,1.8 0 0 1 3.8,18.4 V 15.0 A 1.8,1.8 0 0 1 5.6,13.2 Z",
+        "M 15.0,13.2 H 18.4 A 1.8,1.8 0 0 1 20.2,15.0 V 18.4 A 1.8,1.8 0 0 1 18.4,20.2 H 15.0 A 1.8,1.8 0 0 1 13.2,18.4 V 15.0 A 1.8,1.8 0 0 1 15.0,13.2 Z",
+    )
+    CodaIconKind.Library -> listOf(
+        "M 6.6,3.8 H 17.4 A 2.8,2.8 0 0 1 20.2,6.6 V 17.4 A 2.8,2.8 0 0 1 17.4,20.2 H 6.6 A 2.8,2.8 0 0 1 3.8,17.4 V 6.6 A 2.8,2.8 0 0 1 6.6,3.8 Z M 15.2,7.5 L 10.3,8.6 V 14.0 A 1.9,1.9 0 1 0 11.8,15.8 V 10.5 L 14.4,9.9 V 13.1 A 1.9,1.9 0 1 0 15.9,14.9 V 8.3 C 15.9,7.8 15.6,7.4 15.2,7.5 Z",
+    )
+    CodaIconKind.CoverFlow -> listOf(
+        "M 9.2,4.8 H 14.8 A 2.0,2.0 0 0 1 16.8,6.8 V 17.2 A 2.0,2.0 0 0 1 14.8,19.2 H 9.2 A 2.0,2.0 0 0 1 7.2,17.2 V 6.8 A 2.0,2.0 0 0 1 9.2,4.8 Z",
+        "M 4.3,6.8 A 1.3,1.3 0 0 1 5.6,8.1 V 15.9 A 1.3,1.3 0 0 1 3.0,15.9 V 8.1 A 1.3,1.3 0 0 1 4.3,6.8 Z",
+        "M 19.7,6.8 A 1.3,1.3 0 0 1 21.0,8.1 V 15.9 A 1.3,1.3 0 0 1 18.4,15.9 V 8.1 A 1.3,1.3 0 0 1 19.7,6.8 Z",
+    )
+    CodaIconKind.Platforms -> listOf(
+        "M 12,4.0 A 3.8,3.8 0 1 0 12,11.6 A 3.8,3.8 0 1 0 12,4.0 Z",
+        "M 4.8,19.4 C 5.3,15.5 8.3,13.5 12,13.5 C 15.7,13.5 18.7,15.5 19.2,19.4 C 19.3,20.0 18.8,20.4 18.2,20.4 H 5.8 C 5.2,20.4 4.7,20.0 4.8,19.4 Z",
+    )
+    CodaIconKind.LocalMusic -> listOf(
+        "M 12,3.5 A 8.5,8.5 0 1 0 12,20.5 A 8.5,8.5 0 1 0 12,3.5 Z M 11.0,7.5 C 11.0,6.9 11.4,6.5 12.0,6.5 C 12.6,6.5 13.0,6.9 13.0,7.5 V 12.9 L 14.8,11.1 C 15.2,10.7 15.8,10.7 16.2,11.1 C 16.6,11.5 16.6,12.1 16.2,12.5 L 12.7,16.0 C 12.3,16.4 11.7,16.4 11.3,16.0 L 7.8,12.5 C 7.4,12.1 7.4,11.5 7.8,11.1 C 8.2,10.7 8.8,10.7 9.2,11.1 L 11.0,12.9 Z",
+    )
+    CodaIconKind.DesktopLyrics -> listOf(
+        "M 6.0,4.6 H 18.0 A 2.8,2.8 0 0 1 20.8,7.4 V 14.8 A 2.8,2.8 0 0 1 18.0,17.6 H 10.8 L 6.4,20.6 C 5.9,20.9 5.3,20.6 5.3,20.0 V 17.6 C 4.0,17.3 3.2,16.2 3.2,14.8 V 7.4 A 2.8,2.8 0 0 1 6.0,4.6 Z M 8.1,8.9 H 15.9 A 0.9,0.9 0 0 1 15.9,10.7 H 8.1 A 0.9,0.9 0 0 1 8.1,8.9 Z M 8.1,12.1 H 12.9 A 0.9,0.9 0 0 1 12.9,13.9 H 8.1 A 0.9,0.9 0 0 1 8.1,12.1 Z",
+    )
+    CodaIconKind.Settings -> listOf(
+        "M 19.4,15.0 A 1.65,1.65 0 0 0 19.7,16.8 L 19.8,16.9 A 2.0,2.0 0 0 1 16.9,19.8 L 16.8,19.7 A 1.65,1.65 0 0 0 15.0,19.4 A 1.65,1.65 0 0 0 14.0,20.9 V 21.1 A 2.0,2.0 0 0 1 10.0,21.1 V 21.0 A 1.65,1.65 0 0 0 8.9,19.5 A 1.65,1.65 0 0 0 7.1,19.8 L 7.0,19.9 A 2.0,2.0 0 0 1 4.1,17.0 L 4.2,16.9 A 1.65,1.65 0 0 0 4.5,15.1 A 1.65,1.65 0 0 0 3.0,14.1 H 2.9 A 2.0,2.0 0 0 1 2.9,10.1 H 3.0 A 1.65,1.65 0 0 0 4.5,9.0 A 1.65,1.65 0 0 0 4.2,7.2 L 4.1,7.1 A 2.0,2.0 0 0 1 7.0,4.2 L 7.1,4.3 A 1.65,1.65 0 0 0 8.9,4.6 H 9.0 A 1.65,1.65 0 0 0 10.0,3.1 V 2.9 A 2.0,2.0 0 0 1 14.0,2.9 V 3.0 A 1.65,1.65 0 0 0 15.0,4.5 A 1.65,1.65 0 0 0 16.8,4.2 L 16.9,4.1 A 2.0,2.0 0 0 1 19.8,7.0 L 19.7,7.1 A 1.65,1.65 0 0 0 19.4,8.9 V 9.0 A 1.65,1.65 0 0 0 20.9,10.0 H 21.1 A 2.0,2.0 0 0 1 21.1,14.0 H 21.0 A 1.65,1.65 0 0 0 19.4,15.0 Z M 12,8.7 A 3.3,3.3 0 1 1 12,15.3 A 3.3,3.3 0 1 1 12,8.7 Z",
+    )
+    CodaIconKind.ThemeLight -> listOf(
+        "M 12,7.8 A 4.2,4.2 0 1 0 12,16.2 A 4.2,4.2 0 1 0 12,7.8 Z",
+        "M 12,2.8 A 1.0,1.0 0 0 1 13.0,3.8 V 5.2 A 1.0,1.0 0 0 1 11.0,5.2 V 3.8 A 1.0,1.0 0 0 1 12,2.8 Z",
+        "M 12,17.8 A 1.0,1.0 0 0 1 13.0,18.8 V 20.2 A 1.0,1.0 0 0 1 11.0,20.2 V 18.8 A 1.0,1.0 0 0 1 12,17.8 Z",
+        "M 2.8,12 A 1.0,1.0 0 0 1 3.8,11.0 H 5.2 A 1.0,1.0 0 0 1 5.2,13.0 H 3.8 A 1.0,1.0 0 0 1 2.8,12 Z",
+        "M 17.8,12 A 1.0,1.0 0 0 1 18.8,11.0 H 20.2 A 1.0,1.0 0 0 1 20.2,13.0 H 18.8 A 1.0,1.0 0 0 1 17.8,12 Z",
+        "M 6.21,4.79 L 7.61,6.19 A 1.0,1.0 0 0 1 6.19,7.61 L 4.79,6.21 A 1.0,1.0 0 0 1 6.21,4.79 Z",
+        "M 17.81,16.39 L 19.21,17.79 A 1.0,1.0 0 0 1 17.79,19.21 L 16.39,17.81 A 1.0,1.0 0 0 1 17.81,16.39 Z",
+        "M 16.39,6.19 L 17.79,4.79 A 1.0,1.0 0 0 1 19.21,6.21 L 17.81,7.61 A 1.0,1.0 0 0 1 16.39,6.19 Z",
+        "M 4.79,17.79 L 6.19,16.39 A 1.0,1.0 0 0 1 7.61,17.81 L 6.21,19.21 A 1.0,1.0 0 0 1 4.79,17.79 Z",
+    )
+    CodaIconKind.ThemeDark -> listOf(
+        "M 19.4,14.6 A 7.6,7.6 0 1 1 9.4,4.6 A 6.1,6.1 0 0 0 19.4,14.6 Z",
+    )
 }
 
-/** 纯原生 Jetpack Compose Canvas iOS 纯色实心 + 银盐颗粒噪点矢量图标（与 core/src/design/icons.ts 全端 1:1 对齐）。 */
+/** 纯原生 Jetpack Compose Canvas Apple SF Symbols 纯实心核心导航图标（1:1 对齐 core/src/design/icons.ts）。 */
 @Composable
 fun CodaIcon(
     kind: CodaIconKind,
     tint: Color,
     size: Dp = 20.dp,
-    active: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") active: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val cachedPath = remember(kind) {
+        CORE_ICON_PATH_CACHE.getOrPut(kind) { parseCombinedSfPath(coreIconPaths(kind)) }
+    }
     Canvas(modifier = modifier.size(size)) {
         val s = min(this.size.width, this.size.height) / 24f
         val ox = (this.size.width - 24f * s) * 0.5f
         val oy = (this.size.height - 24f * s) * 0.5f
-
-        fun x(v: Float) = ox + v * s
-        fun y(v: Float) = oy + v * s
-        fun rr(l: Float, t: Float, r: Float, b: Float, rad: Float) =
-            RoundRect(x(l), y(t), x(r), y(b), CornerRadius(rad * s))
-        fun oval(cx: Float, cy: Float, rad: Float) =
-            Rect(x(cx - rad), y(cy - rad), x(cx + rad), y(cy + rad))
-
-        val path = Path().apply {
-            fillType = PathFillType.EvenOdd
-            when (kind) {
-                CodaIconKind.Home -> {
-                    moveTo(x(12f), y(3.6f))
-                    lineTo(x(3.8f), y(11.3f))
-                    lineTo(x(5.6f), y(11.3f))
-                    lineTo(x(5.6f), y(19.8f))
-                    lineTo(x(9.8f), y(19.8f))
-                    lineTo(x(9.8f), y(14.0f))
-                    lineTo(x(14.2f), y(14.0f))
-                    lineTo(x(14.2f), y(19.8f))
-                    lineTo(x(18.4f), y(19.8f))
-                    lineTo(x(18.4f), y(11.3f))
-                    lineTo(x(20.2f), y(11.3f))
-                    close()
-                }
-
-                CodaIconKind.Search -> {
-                    addOval(oval(10.4f, 10.4f, 6.9f))
-                    addOval(oval(10.4f, 10.4f, 4.3f))
-                    moveTo(x(16.0f), y(14.1f))
-                    lineTo(x(20.4f), y(18.5f))
-                    lineTo(x(18.5f), y(20.4f))
-                    lineTo(x(14.1f), y(16.0f))
-                    close()
-                }
-
-                CodaIconKind.Explore -> {
-                    addOval(oval(12f, 12f, 8.5f))
-                    moveTo(x(15.6f), y(8.4f))
-                    lineTo(x(13.7f), y(13.7f))
-                    lineTo(x(8.4f), y(15.6f))
-                    lineTo(x(10.3f), y(10.3f))
-                    close()
-                }
-
-                CodaIconKind.NowPlaying -> {
-                    addRoundRect(rr(5.3f, 9.6f, 8.3f, 19.4f, 1.5f))
-                    addRoundRect(rr(10.5f, 5.2f, 13.5f, 19.4f, 1.5f))
-                    addRoundRect(rr(15.7f, 8.0f, 18.7f, 19.4f, 1.5f))
-                }
-
-                CodaIconKind.Liked -> {
-                    moveTo(x(12f), y(20.3f))
-                    cubicTo(x(12f), y(20.3f), x(3.8f), y(15.1f), x(3.8f), y(9.3f))
-                    cubicTo(x(3.8f), y(6.2f), x(6.2f), y(4.0f), x(9.0f), y(4.0f))
-                    cubicTo(x(10.7f), y(4.0f), x(12f), y(5.1f), x(12f), y(5.1f))
-                    cubicTo(x(12f), y(5.1f), x(13.3f), y(4.0f), x(15.0f), y(4.0f))
-                    cubicTo(x(17.8f), y(4.0f), x(20.2f), y(6.2f), x(20.2f), y(9.3f))
-                    cubicTo(x(20.2f), y(15.1f), x(12f), y(20.3f), x(12f), y(20.3f))
-                    close()
-                }
-
-                CodaIconKind.Report -> {
-                    addOval(oval(12f, 12f, 8.5f))
-                    addRoundRect(rr(11.0f, 6.6f, 13.0f, 13.0f, 1.0f))
-                    moveTo(x(11.6f), y(11.2f))
-                    lineTo(x(16.1f), y(13.6f))
-                    lineTo(x(15.1f), y(15.2f))
-                    lineTo(x(11.0f), y(12.8f))
-                    close()
-                }
-
-                CodaIconKind.AllPlatforms -> {
-                    addRoundRect(rr(3.8f, 3.8f, 10.8f, 10.8f, 1.8f))
-                    addRoundRect(rr(13.2f, 3.8f, 20.2f, 10.8f, 1.8f))
-                    addRoundRect(rr(3.8f, 13.2f, 10.8f, 20.2f, 1.8f))
-                    addRoundRect(rr(13.2f, 13.2f, 20.2f, 20.2f, 1.8f))
-                }
-
-                CodaIconKind.Library -> {
-                    addRoundRect(rr(3.8f, 3.8f, 20.2f, 20.2f, 2.8f))
-                    addRoundRect(rr(7.8f, 8.6f, 16.2f, 10.6f, 1.0f))
-                    addRoundRect(rr(7.8f, 12.8f, 13.8f, 14.8f, 1.0f))
-                }
-
-                CodaIconKind.CoverFlow -> {
-                    addRoundRect(rr(7.2f, 4.8f, 16.8f, 19.2f, 2.0f))
-                    addRoundRect(rr(3.0f, 6.8f, 5.6f, 17.2f, 1.3f))
-                    addRoundRect(rr(18.4f, 6.8f, 21.0f, 17.2f, 1.3f))
-                }
-
-                CodaIconKind.Platforms -> {
-                    addOval(oval(12f, 7.8f, 3.8f))
-                    moveTo(x(4.8f), y(19.6f))
-                    cubicTo(x(5.3f), y(15.5f), x(8.3f), y(13.5f), x(12f), y(13.5f))
-                    cubicTo(x(15.7f), y(13.5f), x(18.7f), y(15.5f), x(19.2f), y(19.6f))
-                    lineTo(x(18.2f), y(20.4f))
-                    lineTo(x(5.8f), y(20.4f))
-                    close()
-                }
-
-                CodaIconKind.LocalMusic -> {
-                    addOval(oval(12f, 12f, 8.5f))
-                    addRoundRect(rr(11.0f, 6.6f, 13.0f, 14.8f, 1.0f))
-                    moveTo(x(7.8f), y(11.6f))
-                    lineTo(x(9.2f), y(10.4f))
-                    lineTo(x(12.0f), y(13.3f))
-                    lineTo(x(14.8f), y(10.4f))
-                    lineTo(x(16.2f), y(11.6f))
-                    lineTo(x(12.0f), y(16.2f))
-                    close()
-                }
-
-                CodaIconKind.DesktopLyrics -> {
-                    addRoundRect(rr(3.2f, 4.6f, 20.8f, 17.6f, 2.8f))
-                    moveTo(x(5.3f), y(16.8f))
-                    lineTo(x(10.8f), y(16.8f))
-                    lineTo(x(5.6f), y(20.6f))
-                    close()
-                    addRoundRect(rr(8.0f, 8.9f, 16.0f, 10.7f, 0.9f))
-                    addRoundRect(rr(8.0f, 12.1f, 13.0f, 13.9f, 0.9f))
-                }
-
-                CodaIconKind.Settings -> {
-                    addOval(oval(12f, 12f, 6.8f))
-                    for (i in 0 until 8) {
-                        val a = i * (PI / 4.0)
-                        val cx = 12f + (cos(a) * 7.5).toFloat()
-                        val cy = 12f + (sin(a) * 7.5).toFloat()
-                        addOval(oval(cx, cy, 2.15f))
-                    }
-                    addOval(oval(12f, 12f, 3.2f))
-                }
-
-                CodaIconKind.ThemeLight -> {
-                    addOval(oval(12f, 12f, 4.2f))
-                    for (i in 0 until 8) {
-                        val a = i * (PI / 4.0)
-                        val cx = 12f + (cos(a) * 7.8).toFloat()
-                        val cy = 12f + (sin(a) * 7.8).toFloat()
-                        addOval(oval(cx, cy, 1.35f))
-                    }
-                }
-
-                CodaIconKind.ThemeDark -> {
-                    addOval(oval(12f, 12f, 7.6f))
-                    addOval(oval(15.6f, 8.4f, 6.2f))
-                }
-            }
+        withTransform({
+            translate(ox, oy)
+            scale(s, s, Offset.Zero)
+        }) {
+            drawPath(path = cachedPath, color = tint)
         }
-        drawSolidWithFilmGrain(path, tint, active)
     }
 }
 

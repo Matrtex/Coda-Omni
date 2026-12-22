@@ -21,12 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +39,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.ArtworkCache
+import dev.codaomni.android.ui.components.CodaSfGlyph
+import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassOrbButton
 import dev.codaomni.android.ui.components.LiquidGlassSpec
@@ -97,11 +94,11 @@ fun HomePlaylistDetail(
                     isLight = isLight,
                     onClick = onBack,
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = "返回主页",
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.ChevronLeft,
                         tint = spec.foregroundInk,
-                        modifier = Modifier.size(22.dp),
+                        size = 16.dp,
+                        contentDescription = "返回主页",
                     )
                 }
                 Text(
@@ -147,11 +144,10 @@ fun HomePlaylistDetail(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
+                        CodaSfIcon(
+                            glyph = CodaSfGlyph.MusicNote,
                             tint = spec.mutedInk,
-                            modifier = Modifier.size(32.dp),
+                            size = 32.dp,
                         )
                     }
                 }
@@ -192,11 +188,10 @@ fun HomePlaylistDetail(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
+                            CodaSfIcon(
+                                glyph = CodaSfGlyph.Play,
                                 tint = spec.primaryCtaFg,
-                                modifier = Modifier.size(16.dp),
+                                size = 13.dp,
                             )
                             Text(
                                 text = "播放全部",

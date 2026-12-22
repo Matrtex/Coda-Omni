@@ -115,14 +115,15 @@ internal static class LyricsExperienceTests
         var smartProg = KaraokeLyricHelper.ComputeEffectiveLineProgress(lrcLongGap, 87_000, 0, nextLineStartMs: 98_140);
         AssertTrue(smartProg >= 0.95, "无逐字纯 LRC 遇到长间奏时自动按有效演唱时长限幅不再拖慢滞后");
 
-        // 6. 连续景深聚焦曲线（播放态柔焦层次 + 手动浏览态清晰解除强模糊）
+        // 6. 连续景深聚焦曲线（播放态与手动滚动浏览态均保留聚焦带外的景深虚化，杜绝滚动时全部骤亮显现）
         var focusLine = new LyricLineItem { Text = "测试聚焦行" };
+        focusLine.ApplyContinuousFocus(0.0, lightBackdrop: false, browseClearFactor: 1.0, isPlaybackActiveLine: false);
+        AssertEqual(focusLine.BlurRadius, 0.0, "滚动浏览态视野聚焦带中心行保持清晰无模糊");
         focusLine.ApplyContinuousFocus(2.0, lightBackdrop: false, browseClearFactor: 0.0, isPlaybackActiveLine: false);
         var playBlurFar = focusLine.BlurRadius;
-        var playOpacityFar = focusLine.LineOpacity;
         focusLine.ApplyContinuousFocus(2.0, lightBackdrop: false, browseClearFactor: 1.0, isPlaybackActiveLine: false);
-        AssertTrue(playBlurFar > 3.0 && focusLine.BlurRadius < 0.4, "手动拖拽或滚动浏览时平滑解除远景重度模糊保持清晰可读");
-        AssertTrue(focusLine.LineOpacity > playOpacityFar + 0.2, "手动浏览态抬高邻行可读透明度");
+        AssertTrue(playBlurFar > 3.0 && focusLine.BlurRadius >= 2.2 && focusLine.BlurRadius < playBlurFar, "手动拖拽或滚动浏览时仍持续保留远行景深虚化而非全部显现");
+        AssertTrue(focusLine.LineOpacity < 0.40, "手动浏览态远行保留柔和透明衰减层次");
         AssertEqual(focusLine.LineFontSize, 26.5, "歌词基础字号保持稳态改用 GPU ScaleTransform 消除回流跳动");
 
         // 7. 源码契约回归：全屏物理惯性滚动、左键长按拖拽与聚焦时间引导线
@@ -173,6 +174,25 @@ internal static class LyricsExperienceTests
         var disclaimerXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Dialogs", "CommunityDisclaimerDialog.xaml"));
         AssertTrue(!catalogCs.Contains("MessageBox.Show") && catalogCs.Contains("new CommunityDisclaimerDialog()"), "社区扩展确认使用统一液态玻璃弹窗而非系统原生 MessageBox");
         AssertTrue(disclaimerXaml.Contains("IosSquircleBorder") && disclaimerXaml.Contains("PrimaryPillButtonStyle"), "社区扩展确认弹窗复用统一连续曲率圆角与胶囊按钮样式");
+
+        // 10. 全应用胶囊/筛选按钮统一 LiquidGlassSurface、热搜悬停零截断、Cover Flow 零 Z-fighting 与侧栏极简分组标题回归
+        var buttonsXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Styles", "CodaButtons.xaml"));
+        var searchXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "SearchPageView.xaml"));
+        var coverFlowCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "CoverFlowPageView.xaml.cs"));
+        var sidebarXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "SidebarView.xaml"));
+        AssertTrue(buttonsXaml.Contains("IsLightTheme=\"{DynamicResource IsLightThemeFlag}\"") && buttonsXaml.Contains("Storyboard.TargetProperty=\"PressGlow\""), "所有快速筛选与玻璃胶囊按钮均直接复用唯一 LiquidGlassSurface 并同步深浅主题与悬停弥散光");
+        AssertTrue(searchXaml.Contains("Padding=\"6,7,52,10\""), "热搜词横向滚动视口预留上下悬停呼吸空间杜绝缩放截断");
+        AssertTrue(coverFlowCs.Contains("z: -0.015") && coverFlowCs.Contains("-1.065"), "Cover Flow 3D 倒影与封面彻底分离 Z 平面且采用 1:1 比例防共面 Z-fighting 与文字压扁");
+        AssertTrue(sidebarXaml.Contains("Angle=\"{Binding ChevronAngle}\"") && !sidebarXaml.Contains("HasPlatformLogoVisibility"), "侧边栏歌单分组标题移除多余红标与粗糙三角改用极简矢量展开箭头");
+
+        // 11. Apple Music 风格悬停进度条噪点磨砂虚化、悬停音乐封面 4.5% 放大渐显展开箭头、电影级通顶歌手详情页回归
+        var floatingXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "FloatingPlayerBarView.xaml"));
+        var floatingCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "FloatingPlayerBarView.xaml.cs"));
+        var artistXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "ArtistDetailPageView.xaml"));
+        var mainXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "MainWindow.xaml"));
+        AssertTrue(floatingXaml.Contains("ScrubFrostNoiseOverlay") && floatingXaml.Contains("CoverExpandOverlay") && floatingXaml.Contains("expandDiagonal") && floatingXaml.Contains("VolumeExpandedPill"), "底部播放胶囊具备纯净磨砂进度聚焦、封面 4.5% 放大展开箭头与点击展开式音量药丸");
+        AssertTrue(floatingCs.Contains("1.045") && floatingCs.Contains("UpdateScrubFocusVisual") && floatingCs.Contains("SetVolumeExpanded"), "悬停封面微放大 4.5%、悬停进度条纯净磨砂虚化且点击音量图标弹性展开");
+        AssertTrue(artistXaml.Contains("ArtistHeroBanner") && artistXaml.Contains("ArtistHeroBackdrop") && artistXaml.Contains("PlayCircle") && artistXaml.Contains("最新发行") && artistXaml.Contains("歌曲排行") && mainXaml.Contains("ArtistDetailScroll"), "歌手详情页升级为自适应保人脸通顶电影级 Hero、100% 正圆播放钮与最新发行/歌曲排行双栏布局");
 
         return count;
     }

@@ -15,26 +15,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -42,7 +28,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
-import dev.codaomni.android.ui.components.IosSquircleShape
+import dev.codaomni.android.ui.components.CodaSfGlyph
+import dev.codaomni.android.ui.components.CodaSfIcon
+import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.LoopMode
 import dev.codaomni.shared.MusicFormatters
 
@@ -126,43 +114,42 @@ internal fun NowPlayingBottomDeck(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onCycleLoopMode) {
-                val icon = when (loopMode) {
-                    LoopMode.SHUFFLE -> Icons.Rounded.Shuffle
-                    LoopMode.REPEAT_ONE -> Icons.Rounded.RepeatOne
-                    LoopMode.SEQUENCE -> Icons.AutoMirrored.Rounded.FormatListBulleted
-                    LoopMode.REPEAT_ALL -> Icons.Rounded.Repeat
+                val glyph = when (loopMode) {
+                    LoopMode.SHUFFLE -> CodaSfGlyph.Shuffle
+                    LoopMode.REPEAT_ONE -> CodaSfGlyph.RepeatOne
+                    LoopMode.SEQUENCE -> CodaSfGlyph.Sequence
+                    LoopMode.REPEAT_ALL -> CodaSfGlyph.RepeatAll
                 }
-                Icon(
-                    imageVector = icon,
+                CodaSfIcon(
+                    glyph = glyph,
                     contentDescription = "切换播放模式",
-                    tint = Color.White.copy(alpha = if (loopMode == LoopMode.SEQUENCE) 0.66f else 0.92f),
-                    modifier = Modifier.size(21.dp),
+                    tint = Color.White.copy(alpha = if (loopMode == LoopMode.SEQUENCE) 0.68f else 0.92f),
+                    size = 20.dp,
                 )
             }
             IconButton(onClick = onPrev) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipPrevious,
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.Backward,
                     contentDescription = "上一首",
                     tint = Color.White,
-                    modifier = Modifier.size(36.dp),
+                    size = 30.dp,
                 )
             }
-            IconButton(onClick = onTogglePlay, modifier = Modifier.size(60.dp)) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            IconButton(onClick = onTogglePlay, modifier = Modifier.size(62.dp)) {
+                CodaSfIcon(
+                    glyph = if (isPlaying) CodaSfGlyph.Pause else CodaSfGlyph.Play,
                     contentDescription = "播放暂停",
                     tint = Color.White,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .offset(x = if (isPlaying) 0.dp else 2.dp),
+                    size = 38.dp,
+                    modifier = Modifier.offset(x = if (isPlaying) 0.dp else 2.dp),
                 )
             }
             IconButton(onClick = onNext) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipNext,
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.Forward,
                     contentDescription = "下一首",
                     tint = Color.White,
-                    modifier = Modifier.size(36.dp),
+                    size = 30.dp,
                 )
             }
             IconButton(onClick = onCycleSleepTimer) {
@@ -174,11 +161,11 @@ internal fun NowPlayingBottomDeck(
                         fontWeight = FontWeight.SemiBold,
                     )
                 } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Timer,
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.Timer,
                         contentDescription = "睡眠定时",
-                        tint = Color.White.copy(alpha = 0.78f),
-                        modifier = Modifier.size(21.dp),
+                        tint = Color.White.copy(alpha = 0.80f),
+                        size = 20.dp,
                     )
                 }
             }
@@ -194,7 +181,7 @@ internal fun NowPlayingBottomDeck(
         ) {
             Box(modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp)) {
                 PanelIconButton(
-                    icon = Icons.Rounded.Lyrics,
+                    glyph = CodaSfGlyph.Lyrics,
                     active = lyricsActive,
                     onClick = onToggleLyrics,
                 )
@@ -210,17 +197,20 @@ internal fun NowPlayingBottomDeck(
                             scaleX = s
                             scaleY = s
                         }
-                        .clip(IosSquircleShape(99.dp))
-                        .background(Color.White.copy(alpha = 0.11f))
-                        .padding(horizontal = 13.dp, vertical = 6.dp),
+                        .iosLiquidGlass(
+                            cornerRadius = 99.dp,
+                            tintAlpha = 0.22f,
+                            elevation = 5.dp,
+                            isLight = false,
+                        )
+                        .padding(horizontal = 13.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Headphones,
-                        contentDescription = null,
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.Headphones,
                         tint = Color.White.copy(alpha = 0.86f),
-                        modifier = Modifier.size(14.dp),
+                        size = 13.5.dp,
                     )
                     Text(
                         text = audioOutputLabel,

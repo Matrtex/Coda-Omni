@@ -21,13 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.CardPlayOrbButton
+import dev.codaomni.android.ui.components.CodaSfGlyph
+import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassOrbButton
 import dev.codaomni.android.ui.components.LiquidGlassSpec
@@ -112,11 +109,11 @@ fun HomeCollectionScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 LiquidGlassOrbButton(size = 38.dp, isLight = isLight, onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = "返回主页",
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.ChevronLeft,
                         tint = spec.foregroundInk,
-                        modifier = Modifier.size(22.dp),
+                        size = 16.dp,
+                        contentDescription = "返回主页",
                     )
                 }
                 Text(
@@ -138,7 +135,8 @@ fun HomeCollectionScreen(
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        CodaSfIcon(glyph = CodaSfGlyph.Play, tint = spec.primaryCtaFg, size = 13.dp)
+                        Spacer(modifier = Modifier.size(4.dp))
                         Text("播放全部", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
@@ -275,11 +273,10 @@ private fun CollectionPlaylistGridCard(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.MusicNote,
                     tint = spec.mutedInk,
-                    modifier = Modifier.size(30.dp),
+                    size = 30.dp,
                 )
             }
             CardPlayOrbButton(

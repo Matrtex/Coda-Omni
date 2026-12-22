@@ -22,11 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -136,11 +132,10 @@ fun HorizontalPlaylistRow(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
+                        CodaSfIcon(
+                            glyph = CodaSfGlyph.MusicNote,
                             tint = spec.mutedInk,
-                            modifier = Modifier.size(32.dp),
+                            size = 32.dp,
                         )
                     }
                     if (pl.isPersonalized) {
@@ -352,11 +347,10 @@ fun AppleMusicSquareDiscoveryRow(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
+                        CodaSfIcon(
+                            glyph = CodaSfGlyph.MusicNote,
                             tint = spec.mutedInk,
-                            modifier = Modifier.size(30.dp),
+                            size = 30.dp,
                         )
                     }
                     CardPlayOrbButton(
@@ -474,11 +468,10 @@ fun TrackItemRow(
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = null,
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.MusicNote,
                         tint = spec.mutedInk,
-                        modifier = Modifier.size(20.dp),
+                        size = 20.dp,
                     )
                 }
                 if (isActive && isPlaying) {
@@ -524,11 +517,11 @@ fun TrackItemRow(
             }
             if (onEnqueueNext != null) {
                 IconButton(onClick = onEnqueueNext, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        contentDescription = "下一首播放",
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.PlaylistAdd,
                         tint = spec.secondaryInk,
-                        modifier = Modifier.size(19.dp),
+                        size = 18.dp,
+                        contentDescription = "下一首播放",
                     )
                 }
             }

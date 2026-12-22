@@ -333,6 +333,37 @@ public struct AlbumSummaryModel: Identifiable, Codable, Equatable, Hashable, Sen
     }
 }
 
+/// 跨平台新发现与搜索歌手摘要模型。
+public struct ArtistSummaryModel: Identifiable, Codable, Equatable, Hashable, Sendable {
+    public let id: String
+    public let sourceId: String
+    public let sourceName: String
+    public let name: String
+    public let avatarUrl: String?
+    public let musicSize: Int
+    public let albumSize: Int
+
+    public var artistKey: String { "\(sourceId):\(id):\(name)" }
+
+    public init(
+        id: String,
+        sourceId: String,
+        sourceName: String = "",
+        name: String,
+        avatarUrl: String? = nil,
+        musicSize: Int = 0,
+        albumSize: Int = 0
+    ) {
+        self.id = id
+        self.sourceId = sourceId
+        self.sourceName = sourceName.isEmpty ? sourceId : sourceName
+        self.name = name
+        self.avatarUrl = avatarUrl
+        self.musicSize = musicSize
+        self.albumSize = albumSize
+    }
+}
+
 public struct ArtistDetailModel: Equatable, Sendable {
     public let id: String
     public let sourceId: String

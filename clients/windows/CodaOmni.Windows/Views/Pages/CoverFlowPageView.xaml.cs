@@ -40,9 +40,10 @@ public partial class CoverFlowPageView : UserControl
     }
 
     private const int VisibleRadius = 5;
-    // 为 3D 面片四周预留透明抗锯齿缓冲带（18/512），让可见专辑边缘完全位于双线性滤波纹理内部，彻底消除斜边锯齿与白/黑边
-    private static readonly MeshGeometry3D CoverQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(-1.14, -1.14, 1.14, 1.14, flipV: false);
-    private static readonly MeshGeometry3D ReflectionQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(-1.14, -2.06, 1.14, -0.94, flipV: true);
+    // 为 3D 面片四周预留透明抗锯齿缓冲带（18/512），可见封面落在 y∈[-1.06,+1.06]；
+    // 倒影严格位于 y∈[-2.065,-1.065] 且 z=-0.015（彻底杜绝与封面共面 Z-fighting 锯齿花屏），并按 1:1 比例裁取下半幅杜绝倒影文字压扁变形
+    private static readonly MeshGeometry3D CoverQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(-1.14, -1.14, 1.14, 1.14, flipV: false, z: 0.0);
+    private static readonly MeshGeometry3D ReflectionQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(-1.14, -2.065, 1.14, -1.065, flipV: true, z: -0.015, vMin: 0.534, vMax: 0.97266);
 
     private readonly List<CoverCardItem> _items = new();
     private readonly List<CoverSlot3D> _slots = new();

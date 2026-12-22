@@ -58,9 +58,9 @@ fun MainHeaderBar(
         ) {
             Text(
                 text = when (activeTab) {
+                    "discover" -> "新发现"
                     "search" -> "搜索"
-                    "library" -> "音乐库"
-                    "plugins" -> "平台"
+                    "plugins" -> "我的"
                     else -> "主页"
                 },
                 color = spec.foregroundInk,

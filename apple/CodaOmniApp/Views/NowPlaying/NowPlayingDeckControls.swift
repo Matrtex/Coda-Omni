@@ -91,8 +91,7 @@ struct NowPlayingQualityButton: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 3.5)
-            .background(Color.white.opacity(showQualityPicker ? 0.22 : 0.12), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.65))
+            .codaLiquidGlass(in: Capsule(), interactive: true, isOverlay: true)
         }
         .buttonStyle(.plain)
         .overlay(alignment: .bottom) {
@@ -155,12 +154,19 @@ struct NowPlayingDockIconButton: View {
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(active ? Color(red: 0.08, green: 0.085, blue: 0.11) : .white.opacity(0.86))
-                    .frame(width: 42, height: 42)
-                    .background(active ? Color.white.opacity(0.88) : Color.white.opacity(0.12), in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(active ? 0.36 : 0.18), lineWidth: 0.7))
+                if active {
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(Color(red: 0.08, green: 0.085, blue: 0.11))
+                        .frame(width: 42, height: 42)
+                        .background(Color.white.opacity(0.90), in: Circle())
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(.white.opacity(0.88))
+                        .frame(width: 42, height: 42)
+                        .codaLiquidGlass(in: Circle(), interactive: true, isOverlay: true)
+                }
 
                 if !badge.isEmpty {
                     Text(badge)
@@ -168,8 +174,7 @@ struct NowPlayingDockIconButton: View {
                         .foregroundColor(.white)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
-                        .background(Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.92), in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.32), lineWidth: 0.5))
+                        .background(Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.90), in: Capsule())
                         .offset(x: 8, y: -4)
                 }
             }
@@ -204,11 +209,15 @@ struct LiquidViscousActionDock: View {
             } symbols: {
                 Circle().frame(width: 42, height: 42).tag(0)
                 Circle()
-                    .frame(width: expanded ? 42 : 30, height: expanded ? 42 : 30)
+                    .frame(width: 42, height: 42)
+                    .scaleEffect(expanded ? 1.0 : 0.01)
+                    .opacity(expanded ? 1.0 : 0.0)
                     .offset(x: expanded ? -step : 0)
                     .tag(1)
                 Circle()
-                    .frame(width: expanded ? 42 : 28, height: expanded ? 42 : 28)
+                    .frame(width: 42, height: 42)
+                    .scaleEffect(expanded ? 1.0 : 0.01)
+                    .opacity(expanded ? 1.0 : 0.0)
                     .offset(x: expanded ? -step * 2 : 0)
                     .tag(2)
             }
@@ -220,12 +229,11 @@ struct LiquidViscousActionDock: View {
             if expanded {
                 Button(action: onOpenComments) {
                     ZStack(alignment: .topTrailing) {
-                        Image(systemName: "bubble.left")
+                        Image(systemName: "ellipsis.bubble.fill")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundColor(commentsActive ? Color(red: 0.08, green: 0.085, blue: 0.11) : .white.opacity(0.90))
                             .frame(width: 42, height: 42)
-                            .background(commentsActive ? Color.white.opacity(0.88) : Color.clear, in: Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
+                            .background(commentsActive ? Color.white.opacity(0.90) : Color.clear, in: Circle())
 
                         if !commentBadge.isEmpty {
                             Text(commentBadge)
@@ -233,8 +241,7 @@ struct LiquidViscousActionDock: View {
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
-                                .background(Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.92), in: Capsule())
-                                .overlay(Capsule().stroke(Color.white.opacity(0.32), lineWidth: 0.5))
+                                .background(Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.90), in: Capsule())
                                 .offset(x: 6, y: -4)
                         }
                     }
@@ -249,15 +256,14 @@ struct LiquidViscousActionDock: View {
                         .font(.system(size: 15, weight: .medium))
                         .foregroundColor(queueActive ? Color(red: 0.08, green: 0.085, blue: 0.11) : .white.opacity(0.90))
                         .frame(width: 42, height: 42)
-                        .background(queueActive ? Color.white.opacity(0.88) : Color.clear, in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
+                        .background(queueActive ? Color.white.opacity(0.90) : Color.clear, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .offset(x: -step - 4)
                 .transition(.scale(scale: 0.45).combined(with: .opacity))
             }
 
-            // 锚点主球（右）：静息三点，展开旋转形变为关闭叉号
+            // 锚点主球（右）：静息三点严格 42pt 零白边，展开旋转形变为关闭叉号
             Button(action: {
                 withAnimation(.spring(response: 0.44, dampingFraction: 0.66)) {
                     expanded.toggle()
@@ -268,7 +274,6 @@ struct LiquidViscousActionDock: View {
                     .foregroundColor(.white.opacity(0.90))
                     .rotationEffect(.degrees(expanded ? 90 : 0))
                     .frame(width: 42, height: 42)
-                    .overlay(Circle().stroke(Color.white.opacity(0.20), lineWidth: 0.7))
             }
             .buttonStyle(.plain)
             .padding(.trailing, 4)

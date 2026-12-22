@@ -32,12 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -180,11 +175,11 @@ fun PlayQueueSheet(
                                     .clickable(onClick = onDismiss),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "关闭播放列表",
+                                CodaSfIcon(
+                                    glyph = CodaSfGlyph.Close,
                                     tint = spec.secondaryInk,
-                                    modifier = Modifier.size(16.dp),
+                                    size = 13.dp,
+                                    contentDescription = "关闭播放列表",
                                 )
                             }
                         }
@@ -207,11 +202,10 @@ fun PlayQueueSheet(
                                     .background(spec.inputBg),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MusicNote,
-                                    contentDescription = null,
+                                CodaSfIcon(
+                                    glyph = CodaSfGlyph.MusicNote,
                                     tint = spec.mutedInk,
-                                    modifier = Modifier.size(24.dp),
+                                    size = 24.dp,
                                 )
                             }
                             Spacer(modifier = Modifier.height(14.dp))
@@ -394,11 +388,10 @@ private fun QueueSheetRow(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.MusicNote,
                     tint = spec.mutedInk,
-                    modifier = Modifier.size(18.dp),
+                    size = 18.dp,
                 )
             }
             if (isPlaying) {
@@ -443,19 +436,19 @@ private fun QueueSheetRow(
                 .clip(CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Rounded.DragHandle,
-                contentDescription = "拖动排序",
+            CodaSfIcon(
+                glyph = CodaSfGlyph.DragHandle,
                 tint = spec.mutedInk,
-                modifier = Modifier.size(17.dp),
+                size = 15.dp,
+                contentDescription = "拖动排序",
             )
         }
         IconButton(onClick = onRemove, modifier = Modifier.size(28.dp)) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = "从队列移除",
+            CodaSfIcon(
+                glyph = CodaSfGlyph.Close,
                 tint = spec.mutedInk,
-                modifier = Modifier.size(15.dp),
+                size = 13.dp,
+                contentDescription = "从队列移除",
             )
         }
     }

@@ -16,13 +16,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,11 +72,10 @@ fun FloatingMiniPlayer(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.MusicNote,
                     tint = spec.mutedInk,
-                    modifier = Modifier.size(18.dp),
+                    size = 18.dp,
                 )
             }
         }
@@ -106,29 +98,28 @@ fun FloatingMiniPlayer(
             )
         }
         IconButton(onClick = onTogglePlay, modifier = Modifier.size(38.dp)) {
-            Icon(
-                imageVector = if (isPlaying && song != null) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            CodaSfIcon(
+                glyph = if (isPlaying && song != null) CodaSfGlyph.Pause else CodaSfGlyph.Play,
                 contentDescription = "播放暂停",
                 tint = if (song != null) spec.foregroundInk else spec.mutedInk,
-                modifier = Modifier
-                    .size(25.dp)
-                    .offset(x = if (isPlaying && song != null) 0.dp else 1.dp),
+                size = 20.dp,
+                modifier = Modifier.offset(x = if (isPlaying && song != null) 0.dp else 1.dp),
             )
         }
         IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
-            Icon(
-                imageVector = Icons.Rounded.SkipNext,
+            CodaSfIcon(
+                glyph = CodaSfGlyph.Forward,
                 contentDescription = "下一首",
                 tint = if (song != null) spec.foregroundInk else spec.mutedInk,
-                modifier = Modifier.size(22.dp),
+                size = 20.dp,
             )
         }
         IconButton(onClick = onOpenQueue, modifier = Modifier.size(36.dp)) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+            CodaSfIcon(
+                glyph = CodaSfGlyph.Queue,
                 contentDescription = "播放列表",
                 tint = spec.secondaryInk,
-                modifier = Modifier.size(21.dp),
+                size = 18.dp,
             )
         }
     }

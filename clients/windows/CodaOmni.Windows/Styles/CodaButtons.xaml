@@ -82,13 +82,14 @@
         </Setter>
     </Style>
 
-    <!-- 轻盈玻璃胶囊按钮 -->
+    <!-- 轻盈液态玻璃胶囊按钮（直接复用唯一 LiquidGlassSurface，深浅双色与底部悬浮播放胶囊 100% 同源光学材质与 45° 边缘光） -->
     <Style x:Key="GlassPillButtonStyle" TargetType="Button">
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Focusable" Value="False" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-        <Setter Property="Background" Value="{DynamicResource InputBgBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource LiquidGlassEdgeBrush}" />
-        <Setter Property="BorderThickness" Value="0.8" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0.85" />
         <Setter Property="FontSize" Value="12.5" />
         <Setter Property="FontWeight" Value="Medium" />
         <Setter Property="Padding" Value="13,6.5" />
@@ -96,34 +97,38 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <shell:IosSquircleBorder x:Name="Bd" Background="{TemplateBinding Background}"
-                                             BorderBrush="{TemplateBinding BorderBrush}"
-                                             BorderThickness="0.75"
-                                             CornerRadius="16" Padding="{TemplateBinding Padding}"
-                                             ClipContent="False" RenderTransformOrigin="0.5,0.5">
-                        <shell:IosSquircleBorder.RenderTransform>
+                    <Grid x:Name="Bd" Background="Transparent" RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
                             <TransformGroup>
                                 <ScaleTransform ScaleX="1" ScaleY="1" />
                                 <TranslateTransform Y="0" />
                             </TransformGroup>
-                        </shell:IosSquircleBorder.RenderTransform>
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </shell:IosSquircleBorder>
+                        </Grid.RenderTransform>
+                        <shell:LiquidGlassSurface x:Name="GlassBg" CornerRadius="16" Variant="Pill"
+                                                  IsGlassActive="True"
+                                                  IsLightTheme="{DynamicResource IsLightThemeFlag}" />
+                        <shell:IosSquircleBorder x:Name="ActiveOverlay" Background="{TemplateBinding Background}"
+                                                 BorderBrush="{TemplateBinding BorderBrush}"
+                                                 BorderThickness="{TemplateBinding BorderThickness}"
+                                                 CornerRadius="16" ClipContent="False" IsHitTestVisible="False" />
+                        <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBgBrush}" />
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource FloatingGlassEdgeBrush}" />
                             <Trigger.EnterActions>
                                 <BeginStoryboard>
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.03" Duration="0:0:0.25">
+                                        <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.032" Duration="0:0:0.25">
                                             <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.34" /></DoubleAnimation.EasingFunction>
                                         </DoubleAnimation>
-                                        <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.03" Duration="0:0:0.25">
+                                        <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.032" Duration="0:0:0.25">
                                             <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.34" /></DoubleAnimation.EasingFunction>
                                         </DoubleAnimation>
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="-1.2" Duration="0:0:0.25">
                                             <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.30" /></DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        <DoubleAnimation Storyboard.TargetName="GlassBg" Storyboard.TargetProperty="PressGlow" To="0.68" Duration="0:0:0.22">
+                                            <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
                                         </DoubleAnimation>
                                     </Storyboard>
                                 </BeginStoryboard>
@@ -134,17 +139,19 @@
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.0" Duration="0:0:0.20" />
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.0" Duration="0:0:0.20" />
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="0" Duration="0:0:0.20" />
+                                        <DoubleAnimation Storyboard.TargetName="GlassBg" Storyboard.TargetProperty="PressGlow" To="0.0" Duration="0:0:0.20" />
                                     </Storyboard>
                                 </BeginStoryboard>
                             </Trigger.ExitActions>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Bd" Property="Opacity" Value="0.86" />
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.88" />
                             <Trigger.EnterActions>
                                 <BeginStoryboard>
                                     <Storyboard>
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="0.965" Duration="0:0:0.10" />
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="0.965" Duration="0:0:0.10" />
+                                        <DoubleAnimation Storyboard.TargetName="GlassBg" Storyboard.TargetProperty="PressGlow" To="0.95" Duration="0:0:0.10" />
                                     </Storyboard>
                                 </BeginStoryboard>
                             </Trigger.EnterActions>
@@ -155,14 +162,14 @@
         </Setter>
     </Style>
 
-    <!-- 搜索热词与平台筛选液态水晶水滴胶囊（背景层独立投影保证 ClearType 文字锐利 + 顶亮底透玻璃质感） -->
+    <!-- 搜索热词与平台筛选统一液态玻璃胶囊（直接复用唯一 LiquidGlassSurface，深浅模式与底部核心播放胶囊 1:1 同步材质与悬停弥散光） -->
     <Style x:Key="PlatformChipButtonStyle" TargetType="Button">
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Focusable" Value="False" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-        <Setter Property="Background" Value="{DynamicResource ChipGlassBgBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource ChipGlassEdgeBrush}" />
-        <Setter Property="BorderThickness" Value="0.75" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0.85" />
         <Setter Property="FontSize" Value="12.5" />
         <Setter Property="FontWeight" Value="Medium" />
         <Setter Property="Padding" Value="13,6" />
@@ -178,33 +185,31 @@
                                 <TranslateTransform Y="0" />
                             </TransformGroup>
                         </Grid.RenderTransform>
-                        <shell:IosSquircleBorder x:Name="GlassBg" Background="{TemplateBinding Background}"
+                        <shell:LiquidGlassSurface x:Name="GlassBg" CornerRadius="16" Variant="Pill"
+                                                  IsGlassActive="True"
+                                                  IsLightTheme="{DynamicResource IsLightThemeFlag}" />
+                        <shell:IosSquircleBorder x:Name="ActiveOverlay" Background="{TemplateBinding Background}"
                                                  BorderBrush="{TemplateBinding BorderBrush}"
-                                                 BorderThickness="0.75"
-                                                 CornerRadius="16" ClipContent="False" IsHitTestVisible="False">
-                            <shell:IosSquircleBorder.Effect>
-                                <DropShadowEffect BlurRadius="14" ShadowDepth="2.2" Direction="270" Opacity="0.055" Color="#000000" RenderingBias="Performance" />
-                            </shell:IosSquircleBorder.Effect>
-                        </shell:IosSquircleBorder>
-                        <shell:IosSquircleBorder x:Name="GlassHoverGlint" Background="#16FFFFFF" Opacity="0"
+                                                 BorderThickness="{TemplateBinding BorderThickness}"
                                                  CornerRadius="16" ClipContent="False" IsHitTestVisible="False" />
                         <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="GlassHoverGlint" Property="Opacity" Value="1" />
-                            <Setter TargetName="GlassBg" Property="Opacity" Value="0.95" />
                             <Trigger.EnterActions>
                                 <BeginStoryboard>
                                     <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.042" Duration="0:0:0.25">
-                                            <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.38" /></DoubleAnimation.EasingFunction>
+                                        <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.038" Duration="0:0:0.25">
+                                            <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.36" /></DoubleAnimation.EasingFunction>
                                         </DoubleAnimation>
-                                        <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.042" Duration="0:0:0.25">
-                                            <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.38" /></DoubleAnimation.EasingFunction>
+                                        <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.038" Duration="0:0:0.25">
+                                            <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.36" /></DoubleAnimation.EasingFunction>
                                         </DoubleAnimation>
-                                        <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="-1.5" Duration="0:0:0.25">
-                                            <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.34" /></DoubleAnimation.EasingFunction>
+                                        <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="-1.4" Duration="0:0:0.25">
+                                            <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.32" /></DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        <DoubleAnimation Storyboard.TargetName="GlassBg" Storyboard.TargetProperty="PressGlow" To="0.72" Duration="0:0:0.22">
+                                            <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
                                         </DoubleAnimation>
                                     </Storyboard>
                                 </BeginStoryboard>
@@ -215,6 +220,7 @@
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1.0" Duration="0:0:0.20" />
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1.0" Duration="0:0:0.20" />
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.Y)" To="0" Duration="0:0:0.20" />
+                                        <DoubleAnimation Storyboard.TargetName="GlassBg" Storyboard.TargetProperty="PressGlow" To="0.0" Duration="0:0:0.20" />
                                     </Storyboard>
                                 </BeginStoryboard>
                             </Trigger.ExitActions>
@@ -225,6 +231,7 @@
                                     <Storyboard>
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="0.96" Duration="0:0:0.10" />
                                         <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="0.96" Duration="0:0:0.10" />
+                                        <DoubleAnimation Storyboard.TargetName="GlassBg" Storyboard.TargetProperty="PressGlow" To="0.95" Duration="0:0:0.10" />
                                     </Storyboard>
                                 </BeginStoryboard>
                             </Trigger.EnterActions>

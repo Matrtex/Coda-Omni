@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.net.URI
 import java.util.zip.ZipInputStream
 
@@ -28,7 +29,7 @@ data class InstalledLocalPlugin(
     val localesJson: String,
 ) {
     val enabled: Boolean get() = mode != "disabled"
-    val iconUrl: String? get() = iconPath?.takeIf { File(it).isFile }?.let { "file://$it" }
+    val iconUrl: String? get() = iconPath?.takeIf { File(it).let { f -> f.isFile && f.length() > 0L } }?.let { "file://$it" }
 }
 
 internal object PluginZipInstaller {
@@ -63,7 +64,12 @@ internal object PluginZipInstaller {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     val dir = o.optString("dirPath")
+                    val entry = o.optString("entry", "main.js")
                     if (dir.isBlank() || !File(dir).isDirectory) continue
+                    val entryFile = File(dir, entry)
+                    if (!entryFile.isFile || entryFile.length() <= 0L) continue
+                    val rawIcon = o.optString("iconPath").ifBlank { null }
+                    val validIcon = rawIcon?.takeIf { File(it).let { f -> f.isFile && f.length() > 0L } }
                     add(
                         InstalledLocalPlugin(
                             id = o.optString("id"),
@@ -71,11 +77,11 @@ internal object PluginZipInstaller {
                             shortName = o.optString("shortName", o.optString("name")),
                             version = o.optString("version", "1.0.0"),
                             description = o.optString("description", ""),
-                            entry = o.optString("entry", "main.js"),
+                            entry = entry,
                             sourceId = o.optString("sourceId", o.optString("id")),
                             brandColor = o.optString("brandColor", "#5E9EFF"),
                             glyph = o.optString("glyph", "♪"),
-                            iconPath = o.optString("iconPath").ifBlank { null },
+                            iconPath = validIcon,
                             overseas = o.optBoolean("overseas", false),
                             order = o.optInt("order", 100),
                             sha256 = o.optString("sha256", ""),
@@ -186,7 +192,10 @@ internal object PluginZipInstaller {
             val target = File(pluginDir, relPath).canonicalFile
             if (!target.path.startsWith(canonicalRoot.path)) continue
             target.parentFile?.mkdirs()
-            target.writeBytes(data)
+            FileOutputStream(target).use { fos ->
+                fos.write(data)
+                fos.fd.sync()
+            }
         }
 
         fun localizedText(raw: Any?, fallback: String = ""): String = when (raw) {

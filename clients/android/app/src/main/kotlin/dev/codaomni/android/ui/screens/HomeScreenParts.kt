@@ -6,7 +6,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,11 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -41,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.CodaIcon
 import dev.codaomni.android.ui.components.CodaIconKind
+import dev.codaomni.android.ui.components.CodaSfGlyph
+import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlatformLogoIcon
@@ -92,9 +90,6 @@ internal fun HomePlatformRail(
                     .height(36.dp)
                     .clip(chipShape)
                     .background(if (active) spec.activePillBg else spec.surfaceCardBg)
-                    .then(
-                        if (active && !spec.isLight) Modifier.border(0.75.dp, spec.activePillBorder, chipShape) else Modifier,
-                    )
                     .clickable { onSelect(idx, railItem.id) }
                     .animateContentSize(
                         animationSpec = spring(
@@ -156,7 +151,7 @@ internal fun HomeEmptyStateCard(
             .padding(horizontal = 24.dp, vertical = 34.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = spec.mutedInk, modifier = Modifier.size(34.dp))
+        CodaSfIcon(glyph = CodaSfGlyph.MusicNote, tint = spec.mutedInk, size = 34.dp)
         Spacer(modifier = Modifier.height(10.dp))
         if (!hasInstalledPlatforms) {
             Text("欢迎使用 Coda-Omni 纯净播放器", color = spec.foregroundInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)

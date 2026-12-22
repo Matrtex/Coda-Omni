@@ -31,10 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -98,13 +94,12 @@ fun CardPlayOrbButton(
         if (isPlayingActive) {
             AnimatedEqualizerWave(color = spec.foregroundInk)
         } else {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
+            CodaSfIcon(
+                glyph = CodaSfGlyph.Play,
                 contentDescription = "播放",
                 tint = spec.foregroundInk,
-                modifier = Modifier
-                    .size(size * 0.56f)
-                    .offset(x = 1.dp),
+                size = size * 0.44f,
+                modifier = Modifier.offset(x = 1.dp),
             )
         }
     }
@@ -217,11 +212,10 @@ fun CenterLiquidToast(
                     .background(if (isLight) Color(0x10141518) else Color(0x1AFFFFFF)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.MusicNote,
                     tint = spec.foregroundInk,
-                    modifier = Modifier.size(14.dp),
+                    size = 13.5.dp,
                 )
             }
             Text(

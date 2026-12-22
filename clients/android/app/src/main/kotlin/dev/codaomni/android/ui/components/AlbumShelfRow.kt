@@ -20,10 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -88,11 +84,10 @@ fun HorizontalAlbumRow(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Album,
-                            contentDescription = null,
+                        CodaSfIcon(
+                            glyph = CodaSfGlyph.MusicNote,
                             tint = spec.mutedInk,
-                            modifier = Modifier.size(30.dp),
+                            size = 30.dp,
                         )
                     }
                     CardPlayOrbButton(
@@ -144,11 +139,11 @@ fun HomeSectionHeader(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(text = title, color = spec.foregroundInk, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = "查看全部",
+        CodaSfIcon(
+            glyph = CodaSfGlyph.ChevronRight,
             tint = spec.mutedInk,
-            modifier = Modifier.size(20.dp),
+            size = 15.dp,
+            contentDescription = "查看全部",
         )
         if (!countBadge.isNullOrBlank()) {
             Text(text = countBadge, color = spec.mutedInk, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
@@ -176,11 +171,11 @@ fun HomeMoreSectionFooter(
         horizontalArrangement = Arrangement.Center,
     ) {
         Text(text = label, color = spec.secondaryInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = label,
+        CodaSfIcon(
+            glyph = CodaSfGlyph.ChevronRight,
             tint = spec.mutedInk,
-            modifier = Modifier.size(18.dp),
+            size = 14.dp,
+            contentDescription = label,
         )
     }
 }

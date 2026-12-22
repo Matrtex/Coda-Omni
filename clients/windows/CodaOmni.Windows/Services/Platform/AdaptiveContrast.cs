@@ -144,6 +144,7 @@ public static class AdaptiveContrast
         res[ButtonBgKey] = p.ButtonBg;
         res[ButtonFgKey] = p.ButtonFg;
         res[CaretKey] = p.Caret;
+        res["IsLightThemeFlag"] = p.IsBrightBackdrop;
     }
 
     public static void ApplyToHost(FrameworkElement host, bool isBrightBackdrop) =>

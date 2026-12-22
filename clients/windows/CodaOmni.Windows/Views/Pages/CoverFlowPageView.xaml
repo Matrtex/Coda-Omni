@@ -172,29 +172,25 @@
                        HorizontalAlignment="Center" TextAlignment="Center" Margin="0,4,0,14" />
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Button Click="OnPrevClick" Style="{StaticResource IconCircleButtonStyle}"
-                        Width="34" Height="34" Background="{DynamicResource InputBgBrush}"
+                <Button Click="OnPrevClick" Style="{StaticResource GlassPillButtonStyle}"
+                        Width="34" Height="34" Padding="0"
                         Margin="0,0,10,0" ToolTip="上一张唱片 (←)">
-                    <Path Data="M 14,6 L 8,12 L 14,18" Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="1.9"
-                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                          Width="12" Height="12" Stretch="Uniform" />
+                    <shell:CodaGlyphIcon Icon="chevronLeft" Tint="{DynamicResource TextPrimaryBrush}" Width="14" Height="14" />
                 </Button>
                 <Button Click="OnPlayActiveClick" Style="{StaticResource PrimaryPillButtonStyle}"
                         Padding="22,8.5" Margin="0,0,10,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Path Data="M 4,2 L 18,10 L 4,18 Z" Fill="{DynamicResource PrimaryCtaFgBrush}"
-                              Width="10" Height="10" Stretch="Uniform" Margin="0,0,7,0" VerticalAlignment="Center" />
+                        <shell:CodaGlyphIcon Icon="play" Tint="{DynamicResource PrimaryCtaFgBrush}" Width="12" Height="12"
+                                             Margin="0,0,7,0" VerticalAlignment="Center" />
                         <TextBlock Text="播放全部" FontSize="13" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="BtnToggleFlip" Click="OnToggleFlipClick" Style="{StaticResource GlassPillButtonStyle}"
                         Content="↻ 翻转曲目" Padding="16,8" Margin="0,0,10,0" />
-                <Button Click="OnNextClick" Style="{StaticResource IconCircleButtonStyle}"
-                        Width="34" Height="34" Background="{DynamicResource InputBgBrush}"
+                <Button Click="OnNextClick" Style="{StaticResource GlassPillButtonStyle}"
+                        Width="34" Height="34" Padding="0"
                         ToolTip="下一张唱片 (→)">
-                    <Path Data="M 10,6 L 16,12 L 10,18" Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="1.9"
-                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                          Width="12" Height="12" Stretch="Uniform" />
+                    <shell:CodaGlyphIcon Icon="chevronRight" Tint="{DynamicResource TextPrimaryBrush}" Width="14" Height="14" />
                 </Button>
             </StackPanel>
         </StackPanel>

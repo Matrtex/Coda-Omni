@@ -169,6 +169,10 @@ public sealed class AlbumItem
         }
     }
 
+    public string TrackCountLabel => TrackCount > 0
+        ? $"{TrackCount} 首歌曲"
+        : (!string.IsNullOrWhiteSpace(Company) ? Company : SourceName);
+
     public string SubtitleLine => string.IsNullOrWhiteSpace(PublishDate)
         ? ArtistName
         : $"{ArtistName} · {PublishDate[..Math.Min(4, PublishDate.Length)]}";

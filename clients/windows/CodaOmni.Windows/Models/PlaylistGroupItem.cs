@@ -35,11 +35,13 @@ public sealed class PlaylistGroupItem : INotifyPropertyChanged
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsExpanded)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ItemsVisibility)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ChevronGlyph)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ChevronAngle)));
         }
     }
 
     public Visibility ItemsVisibility => _isExpanded ? Visibility.Visible : Visibility.Collapsed;
     public string ChevronGlyph => _isExpanded ? "▾" : "▸";
+    public double ChevronAngle => _isExpanded ? 90.0 : 0.0;
 
     public Visibility HasPlatformLogoVisibility =>
         !string.IsNullOrWhiteSpace(IconUrl) ? Visibility.Visible : Visibility.Collapsed;

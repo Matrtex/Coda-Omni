@@ -106,10 +106,10 @@ fragment float4 lensFragment(VertexOut in [[stage_in]], constant Uniforms &u [[b
         float topSheen = clamp(-n.y, 0.0, 1.0) * bevel * bevel * mix(0.24, 0.18, dark) * (0.45 + 0.55 * lift);
         float bottomShade = clamp(n.y, 0.0, 1.0) * bevelPow * mix(0.06, 0.11, dark) * lift;
 
-        // 135° 克制菲涅尔高光环 + 极轻微色散
-        float rimBand = smoothstep(-1.8, -0.2, dist);
+        // 克制柔光微环（消除深色模式胶囊选中态白边感）
+        float rimBand = smoothstep(-1.4, -0.2, dist);
         float directional = pow(abs(dot(n, normalize(float2(-0.58, -0.81)))), 1.8);
-        float rimAlpha = rimBand * mix(0.32, 0.26, dark) * (0.38 + 0.62 * directional) * (0.65 + 0.35 * lift);
+        float rimAlpha = rimBand * mix(0.16, 0.10, dark) * (0.35 + 0.65 * directional) * (0.55 + 0.45 * lift);
         float3 prismTint = float3(
             1.0 + 0.07 * (0.35 + 0.65 * lift) * n.x,
             1.0,
@@ -140,7 +140,7 @@ private final class CleanRoomLensRenderer: NSObject, MTKViewDelegate {
     private var lastFrameTime: CFTimeInterval = 0
     private var releaseLiftAt: CFTimeInterval?
 
-    var itemCount: Int = 4
+    var itemCount: Int = 3
     var isDark: Bool = false
     var isInteractiveDrag: Bool = false
     var barWidth: CGFloat = 240
@@ -338,10 +338,9 @@ struct LiquidGlassFloatingTabBar: View {
     @State private var dragFraction: Double?
 
     private let mainTabs: [LiquidGlassTabDescriptor] = [
-        .init(id: 0, title: "推荐", icon: .home),
-        .init(id: 2, title: "封面流", icon: .coverFlow),
-        .init(id: 3, title: "音乐库", icon: .library),
-        .init(id: 4, title: "平台", icon: .platforms),
+        .init(id: 0, title: "主页", icon: .home),
+        .init(id: 6, title: "新发现", icon: .explore),
+        .init(id: 4, title: "我的", icon: .platforms),
     ]
 
     private var activeIndex: Int {

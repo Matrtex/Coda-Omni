@@ -32,16 +32,16 @@
             </Grid>
         </Border>
 
-        <!-- 2. 按平台实时随机热搜词单行水平滑动胶囊带（过多自动右侧柔焦渐变模糊引导，支持滚轮横滑与拖拽） -->
-        <Grid x:Name="HotSearchViewport" Visibility="{Binding HasHotSearchKeywordsVisibility}" Margin="0,2,-28,12">
+        <!-- 2. 按平台实时随机热搜词单行水平滑动胶囊带（预留充裕上下悬停呼吸空间杜绝缩放截断 + 右侧柔焦渐变引导） -->
+        <Grid x:Name="HotSearchViewport" Visibility="{Binding HasHotSearchKeywordsVisibility}" Margin="-4,-5,-28,5">
             <ScrollViewer x:Name="HotSearchScroll"
-                          Padding="2,0,48,2"
+                          Padding="6,7,52,10"
                           HorizontalScrollBarVisibility="Hidden"
                           VerticalScrollBarVisibility="Disabled"
                           PanningMode="HorizontalOnly"
                           PreviewMouseWheel="OnHotSearchPreviewMouseWheel"
                           ScrollChanged="OnHotSearchScrollChanged">
-                <ItemsControl ItemsSource="{Binding HotSearchKeywords}" Margin="0,0,48,0">
+                <ItemsControl ItemsSource="{Binding HotSearchKeywords}" Margin="0,1,48,2">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Orientation="Horizontal" />

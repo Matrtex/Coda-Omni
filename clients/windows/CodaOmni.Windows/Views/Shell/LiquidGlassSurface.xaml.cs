@@ -30,6 +30,10 @@ public partial class LiquidGlassSurface : UserControl
         DependencyProperty.Register(nameof(BackdropSource), typeof(FrameworkElement), typeof(LiquidGlassSurface),
             new PropertyMetadata(null, OnBackdropSourceChanged));
 
+    public static readonly DependencyProperty PressGlowProperty =
+        DependencyProperty.Register(nameof(PressGlow), typeof(double), typeof(LiquidGlassSurface),
+            new PropertyMetadata(0.0, OnPressGlowChanged));
+
     private LightLiquidGlassEffect? _lightLensEffect;
     private FrameworkElement? _manualBackdropSource;
     private double _lastClipW = -1;
@@ -72,6 +76,13 @@ public partial class LiquidGlassSurface : UserControl
         set => SetValue(BackdropSourceProperty, value);
     }
 
+    /// 悬停或点触时的径向弥散光强度（0.0 ~ 1.0，实时传入 ps_3_0 物理着色器）。
+    public double PressGlow
+    {
+        get => (double)GetValue(PressGlowProperty);
+        set => SetValue(PressGlowProperty, value);
+    }
+
     private FrameworkElement? ActiveBackdropSource => BackdropSource ?? _manualBackdropSource;
 
     public LiquidGlassSurface()
@@ -106,6 +117,17 @@ public partial class LiquidGlassSurface : UserControl
             surface.RefreshVisual();
             surface.ScheduleBackdropSync();
         }
+    }
+
+    private static void OnPressGlowChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not LiquidGlassSurface surface) return;
+        var glow = Math.Clamp((double)e.NewValue, 0.0, 1.0);
+        if (surface._lightLensEffect is not null && surface._lastLensHasBackdrop && surface.ActualWidth > 1 && surface.ActualHeight > 1)
+        {
+            surface._lightLensEffect.UpdateBounds(surface.ActualWidth, surface.ActualHeight, surface.CornerRadius, surface.IsLightTheme, glow);
+        }
+        surface.StandalonePressGlowRect.Opacity = surface._lastLensHasBackdrop ? 0.0 : glow;
     }
 
     private void ScheduleBackdropSync()
@@ -173,11 +195,13 @@ public partial class LiquidGlassSurface : UserControl
 
         GlassFaceRect.Fill = LiquidGlassMaterial.CreateFaceBrush(light, variant, hasLiveBackdrop);
         SheenRect.Fill = LiquidGlassMaterial.CreateSheenBrush(light, variant, hasLiveBackdrop);
+        StandalonePressGlowRect.Fill = LiquidGlassMaterial.CreatePressGlowBrush(light);
+        StandalonePressGlowRect.Opacity = hasLiveBackdrop ? 0.0 : Math.Clamp(PressGlow, 0.0, 1.0);
         GrainRect.Opacity = variant == LiquidGlassVariant.FeatheredNav && !light
             ? spec.GrainOpacity * 0.64
             : spec.GrainOpacity;
-        GlassEdge.BorderBrush = LiquidGlassMaterial.CreateEdgeBrush(light, variant);
-        GlassEdge.BorderThickness = spec.EdgeThickness;
+        GlassEdge.BorderBrush = LiquidGlassMaterial.CreateEdgeBrush(light, variant, hasLiveBackdrop);
+        GlassEdge.BorderThickness = LiquidGlassMaterial.ResolveEdgeThickness(light, variant, hasLiveBackdrop);
 
         if (hasLiveBackdrop && ActiveBackdropSource is { } src)
         {
@@ -214,7 +238,7 @@ public partial class LiquidGlassSurface : UserControl
                 _lightLensEffect ??= new LightLiquidGlassEffect();
                 if (ActualWidth > 1 && ActualHeight > 1)
                 {
-                    _lightLensEffect.UpdateBounds(ActualWidth, ActualHeight, CornerRadius);
+                    _lightLensEffect.UpdateBounds(ActualWidth, ActualHeight, CornerRadius, spec.IsLight, PressGlow);
                 }
                 LiveLensHost.Effect = _lightLensEffect;
             }
@@ -261,7 +285,7 @@ public partial class LiquidGlassSurface : UserControl
             GlassClipHost.Clip = IosSquircleGeometry.Create(w, h, clampedR);
             if (_lightLensEffect is not null && LiveLensHost.Effect is not null)
             {
-                _lightLensEffect.UpdateBounds(w, h, clampedR);
+                _lightLensEffect.UpdateBounds(w, h, clampedR, IsLightTheme, PressGlow);
             }
         }
     }

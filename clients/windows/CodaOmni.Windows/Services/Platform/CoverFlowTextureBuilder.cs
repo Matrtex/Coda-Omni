@@ -22,20 +22,28 @@ public static class CoverFlowTextureBuilder
         Color.FromRgb(0xB8, 0x6B, 0x35),
     ];
 
-    public static MeshGeometry3D CreateQuadMesh(double left, double bottom, double right, double top, bool flipV)
+    public static MeshGeometry3D CreateQuadMesh(
+        double left,
+        double bottom,
+        double right,
+        double top,
+        bool flipV,
+        double z = 0.0,
+        double vMin = 0.0,
+        double vMax = 1.0)
     {
         var mesh = new MeshGeometry3D
         {
             Positions = new Point3DCollection
             {
-                new(left, bottom, 0),
-                new(right, bottom, 0),
-                new(right, top, 0),
-                new(left, top, 0),
+                new(left, bottom, z),
+                new(right, bottom, z),
+                new(right, top, z),
+                new(left, top, z),
             },
             TextureCoordinates = flipV
-                ? new PointCollection { new(0, 0), new(1, 0), new(1, 1), new(0, 1) }
-                : new PointCollection { new(0, 1), new(1, 1), new(1, 0), new(0, 0) },
+                ? new PointCollection { new(0, vMin), new(1, vMin), new(1, vMax), new(0, vMax) }
+                : new PointCollection { new(0, vMax), new(1, vMax), new(1, vMin), new(0, vMin) },
             TriangleIndices = new Int32Collection { 0, 1, 2, 0, 2, 3 },
         };
         mesh.Freeze();
@@ -65,13 +73,16 @@ public static class CoverFlowTextureBuilder
     {
         var dv = new DrawingVisual();
         RenderOptions.SetBitmapScalingMode(dv, BitmapScalingMode.Fant);
+        // 配合倒影网格 v∈[0.534, 0.973] 精确 1:1 采样封面下半幅，在底缘平滑消融为零避免硬截断或文字压扁
         var fadeMask = new LinearGradientBrush(
             new GradientStopCollection
             {
                 new(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 0.00),
-                new(Color.FromArgb(0x0E, 0x00, 0x00, 0x00), 0.42),
-                new(Color.FromArgb(0x52, 0x00, 0x00, 0x00), 0.96),
-                new(Color.FromArgb(0x58, 0x00, 0x00, 0x00), 1.00),
+                new(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 0.55),
+                new(Color.FromArgb(0x0E, 0x00, 0x00, 0x00), 0.74),
+                new(Color.FromArgb(0x2D, 0x00, 0x00, 0x00), 0.91),
+                new(Color.FromArgb(0x42, 0x00, 0x00, 0x00), 0.965),
+                new(Color.FromArgb(0x42, 0x00, 0x00, 0x00), 1.00),
             },
             new Point(0.5, 0),
             new Point(0.5, 1));
