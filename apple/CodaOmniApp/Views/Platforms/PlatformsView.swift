@@ -122,7 +122,7 @@ struct PlatformsView: View {
                                 bridgeInput: $bridgeInput,
                                 spec: currentSpec,
                                 onRefresh: onRefresh,
-                                onReloadPlatforms: reloadPlatforms
+                                onReloadPlatforms: { await reloadPlatforms() }
                             )
                             .padding(.top, 10)
                         }
