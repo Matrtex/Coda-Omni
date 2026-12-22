@@ -309,3 +309,116 @@ module.exports.activate = function (coda) {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn test_cross_match_rejects_cover_and_wrong_artist() {
+    let (base, dir) = start_bridge("cross-match-accuracy", false).await;
+    let client = reqwest::Client::new();
+
+    // 原来源无可用流；高优先级平台仅返回翻唱（原唱标注 + 不同歌手），次优先级平台返回真正原唱
+    let m_src = json!({
+        "coda": 1, "id": "vip-src", "name": "会员源", "version": "1.0.0", "order": 5, "main": "index.js",
+        "sources": [{ "id": "vip-src", "name": "会员源", "shortName": "会员" }]
+    }).to_string();
+    let s_src = r#"
+module.exports.activate = function (coda) {
+  coda.sources.register({
+    id: 'vip-src',
+    capabilities: { 'playback.audio@1': { async getAudioSource() { return null; } } }
+  });
+};
+"#;
+    let m_cover = json!({
+        "coda": 1, "id": "cover-src", "name": "翻唱平台", "version": "1.0.0", "order": 10, "main": "index.js",
+        "sources": [{ "id": "cover-src", "name": "翻唱平台", "shortName": "翻唱" }]
+    }).to_string();
+    let s_cover = r#"
+module.exports.activate = function (coda) {
+  coda.sources.register({
+    id: 'cover-src',
+    capabilities: {
+      'search@1': {
+        async searchSongs() {
+          return { items: [
+            { id: 'c1', title: '晴天 (原唱 周杰伦)', artists: ['RyaVocal'], durationMs: 270000 },
+            { id: 'c2', title: '晴天 (Live)', artists: ['周杰伦'], durationMs: 268000 }
+          ] };
+        }
+      },
+      'playback.audio@1': {
+        async getAudioSource(song) { return { url: 'https://cdn.example.com/wrong-' + song.id + '.flac', quality: 'lossless', isTrial: false }; }
+      }
+    }
+  });
+};
+"#;
+    let m_real = json!({
+        "coda": 1, "id": "real-src", "name": "原唱平台", "version": "1.0.0", "order": 20, "main": "index.js",
+        "sources": [{ "id": "real-src", "name": "原唱平台", "shortName": "原唱" }]
+    }).to_string();
+    let s_real = r#"
+module.exports.activate = function (coda) {
+  coda.sources.register({
+    id: 'real-src',
+    capabilities: {
+      'search@1': {
+        async searchSongs() {
+          return { items: [{ id: 'r1', title: '晴天', artists: ['周杰伦'], durationMs: 269000 }] };
+        }
+      },
+      'playback.audio@1': {
+        async getAudioSource() { return { url: 'https://cdn.example.com/real-qingtian.flac', quality: 'lossless', isTrial: false }; }
+      }
+    }
+  });
+};
+"#;
+    for (m, s) in [(&m_src, s_src), (&m_cover, s_cover), (&m_real, s_real)] {
+        let resp: Value = client.post(format!("{base}/api/plugins/install-zip")).body(build_zip(&[("plugin.json", m), ("index.js", s)])).send().await.unwrap().json().await.unwrap();
+        assert_eq!(resp["plugin"]["active"], Value::Bool(true));
+    }
+
+    let play: Value = client
+        .post(format!("{base}/api/playback/resolve"))
+        .json(&json!({ "song": { "id": "v1", "sourceId": "vip-src", "title": "晴天", "artists": ["周杰伦"], "durationMs": 269000 }, "quality": "lossless" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(play["audio"]["url"], "https://cdn.example.com/real-qingtian.flac");
+    assert_eq!(play["audio"]["matchedSourceId"], "real-src");
+
+    // 额外验证 NDJSON 流式聚合搜索与单源共享缓存（综合流式返回后，单源查询 0ms 复用缓存）
+    let stream_text = client
+        .post(format!("{base}/api/aggregate/search/stream"))
+        .json(&json!({ "keyword": "晴天", "songLimit": 10, "artistLimit": 5, "albumLimit": 5 }))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let lines: Vec<Value> = stream_text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(lines.len() >= 2, "NDJSON 流应并发返回各音源搜索切片");
+    assert!(lines.iter().any(|l| l["sourceId"] == "real-src" && l["songs"][0]["title"] == "晴天"));
+
+    let cached_single = client
+        .post(format!("{base}/api/aggregate/search/stream"))
+        .json(&json!({ "keyword": "晴天", "sourceIds": ["real-src"], "songLimit": 10, "artistLimit": 5, "albumLimit": 5 }))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let cached_line: Value = serde_json::from_str(cached_single.lines().next().unwrap()).unwrap();
+    assert_eq!(cached_line["cached"], Value::Bool(true));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

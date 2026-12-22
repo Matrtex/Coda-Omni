@@ -41,6 +41,11 @@ public sealed class BridgeClient
     public Task<List<SongItem>> AggregateSearchSongsAsync(string keyword, string? sourceId = null) => Media.AggregateSearchSongsAsync(keyword, sourceId);
     public Task<List<ArtistItem>> AggregateSearchArtistsAsync(string keyword, string? sourceId = null) => Media.AggregateSearchArtistsAsync(keyword, sourceId);
     public Task<List<AlbumItem>> AggregateSearchAlbumsAsync(string keyword, string? sourceId = null) => Media.AggregateSearchAlbumsAsync(keyword, sourceId);
+    public Task<bool> StreamAggregateSearchBundleAsync(
+        string keyword,
+        string? sourceId,
+        Action<string, List<SongItem>, List<ArtistItem>, List<AlbumItem>> onSourceBucket,
+        CancellationToken ct = default) => Media.StreamAggregateSearchBundleAsync(keyword, sourceId, onSourceBucket, ct);
     public Task<(ArtistItem Artist, List<SongItem> HotSongs, List<AlbumItem> Albums)?> FetchArtistDetailAsync(string sourceId, string artistId, string? fallbackName = null) => Media.FetchArtistDetailAsync(sourceId, artistId, fallbackName);
     public Task<(AlbumItem Album, List<SongItem> Tracks)?> FetchAlbumDetailAsync(string sourceId, string albumId, string? fallbackName = null, string? fallbackArtist = null) => Media.FetchAlbumDetailAsync(sourceId, albumId, fallbackName, fallbackArtist);
     public Task<(string Url, string QualityLabel)?> ResolveAudioAsync(SongItem song, string quality = "lossless") => Media.ResolveAudioAsync(song, quality);

@@ -76,6 +76,145 @@ async fn resolve_from_single_plugin(
     None
 }
 
+const COVER_MARKERS: &[&str] = &[
+    "原唱", "翻唱", "cover", "伴奏", "纯音乐", "钢琴版", "吉他版", "dj", "remix",
+    "加速", "降调", "教学", "弹唱", "铃声", "片段", "合集", "串烧", "翻弹", "翻奏",
+    "reaction", "卡拉ok", "karaoke", "demo", "bgm",
+];
+const LIVE_MARKERS: &[&str] = &["live", "现场", "演唱会", "音乐会", "巡演", "unplugged"];
+
+fn normalize_match_text(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn strip_title_suffix(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    for sep in ['(', '（', '[', '【', '|', '｜'] {
+        if let Some(idx) = trimmed.find(sep) {
+            let head = trimmed[..idx].trim();
+            if !head.is_empty() {
+                return head;
+            }
+        }
+    }
+    trimmed
+}
+
+fn parse_artist_tokens(song: &Value) -> Vec<String> {
+    extract_artist_text(song)
+        .split(['/', '、', ',', '&'])
+        .map(normalize_match_text)
+        .filter(|s| !s.is_empty() && s != "未知歌手")
+        .collect()
+}
+
+/// 严格校验跨平台候选曲目与原曲的匹配度，过滤翻唱/原唱标注/伴奏/Live/串烧与不同歌手错配，返回可信度分值。
+pub(crate) fn score_cross_match_candidate(
+    target_song: &Value,
+    cand_source_id: &str,
+    hit: &Value,
+    allow_ugc: bool,
+) -> Option<i32> {
+    let t_title_raw = target_song.get("title").and_then(Value::as_str).unwrap_or("").trim();
+    let h_title_raw = hit.get("title").and_then(Value::as_str).unwrap_or("").trim();
+    if t_title_raw.is_empty() || h_title_raw.is_empty() {
+        return None;
+    }
+
+    let t_lower = t_title_raw.to_lowercase();
+    let h_lower = h_title_raw.to_lowercase();
+    for &marker in COVER_MARKERS {
+        if h_lower.contains(marker) && !t_lower.contains(marker) {
+            return None;
+        }
+    }
+    for &marker in LIVE_MARKERS {
+        if h_lower.contains(marker) && !t_lower.contains(marker) {
+            return None;
+        }
+    }
+    if h_lower.contains('+') && !t_lower.contains('+') {
+        return None;
+    }
+
+    let t_dur = target_song.get("durationMs").and_then(Value::as_i64).unwrap_or(0);
+    let h_dur = hit.get("durationMs").and_then(Value::as_i64).unwrap_or(0);
+    if h_dur > 0 && (h_dur < 60_000 || h_dur > 600_000) {
+        return None;
+    }
+    if t_dur > 30_000 && h_dur > 0 && (h_dur - t_dur).abs() > 25_000 {
+        return None;
+    }
+
+    let t_base = normalize_match_text(strip_title_suffix(t_title_raw));
+    let h_base = normalize_match_text(strip_title_suffix(h_title_raw));
+    let h_full = normalize_match_text(h_title_raw);
+    if t_base.is_empty() || h_full.is_empty() {
+        return None;
+    }
+    let t_artists = parse_artist_tokens(target_song);
+    let h_artists = parse_artist_tokens(hit);
+    let is_ugc = cand_source_id.eq_ignore_ascii_case("bilibili");
+
+    let mut score = if is_ugc {
+        if !allow_ugc {
+            return None;
+        }
+        if !h_full.contains(&t_base) {
+            return None;
+        }
+        if let Some(primary) = t_artists.first() {
+            if !h_full.contains(primary) {
+                return None;
+            }
+        }
+        if t_dur > 30_000 && h_dur > 0 && (h_dur - t_dur).abs() > 18_000 {
+            return None;
+        }
+        let mut s = 80;
+        if h_lower.contains("无损") || h_lower.contains("hi-res") || h_lower.contains("flac") {
+            s += 20;
+        }
+        if h_lower.contains("mv") {
+            s -= 25;
+        }
+        s
+    } else {
+        let title_exact = !h_base.is_empty() && t_base == h_base;
+        let title_near = !h_base.is_empty()
+            && t_base.chars().count() >= 2
+            && (h_base.contains(&t_base) || t_base.contains(&h_base))
+            && h_base.chars().count() <= t_base.chars().count() * 2 + 8;
+        if !title_exact && !title_near {
+            return None;
+        }
+        if !t_artists.is_empty() {
+            let artist_matched = t_artists.iter().any(|ta| {
+                h_artists
+                    .iter()
+                    .any(|ha| ha == ta || (ta.chars().count() >= 2 && (ha.contains(ta) || ta.contains(ha))))
+            });
+            if !artist_matched {
+                return None;
+            }
+        }
+        200 + if title_exact { 40 } else { 0 }
+    };
+
+    if t_dur > 30_000 && h_dur > 0 {
+        let diff = (h_dur - t_dur).abs();
+        if diff <= 6_000 {
+            score += 30;
+        } else if diff <= 14_000 {
+            score += 15;
+        }
+    }
+    Some(score)
+}
+
 async fn cross_match_plugins_audio(
     st: &BridgeState,
     exclude_source_id: &str,
@@ -95,7 +234,8 @@ async fn cross_match_plugins_audio(
         format!("{title} {primary_artist}")
     };
 
-    let mut trial_fallback: Option<Value> = None;
+    // 先聚合所有已安装音源的合规匹配候选并按原唱可信度降序排序（正版音乐平台原唱 > UGC 无损原声，彻底剔除翻唱/错误歌手）
+    let mut ranked: Vec<(i32, String, String, Value)> = Vec::new();
     for cand in st.plugin_manager.list_sources() {
         if cand.id == exclude_source_id || cand.mode != PluginEnableMode::Enabled {
             continue;
@@ -105,28 +245,37 @@ async fn cross_match_plugins_audio(
         }
         let Ok(page) = st
             .plugin_manager
-            .invoke_capability(&cand.id, "search@1", "searchSongs", &[Value::String(keyword.clone()), Value::from(5), Value::from(0)])
+            .invoke_capability(&cand.id, "search@1", "searchSongs", &[Value::String(keyword.clone()), Value::from(6), Value::from(0)])
             .await
         else {
             continue;
         };
         let Some(hits) = page.get("items").and_then(|v| v.as_array()) else { continue };
-        for hit in hits.iter().take(4) {
-            let dur = hit.get("durationMs").and_then(|v| v.as_i64()).unwrap_or(0);
-            if dur > 0 && (dur < 75_000 || dur > 540_000) {
-                continue;
+        for hit in hits.iter().take(6) {
+            if let Some(score) = score_cross_match_candidate(song, &cand.id, hit, true) {
+                ranked.push((score, cand.id.clone(), cand.name.clone(), hit.clone()));
             }
-            if let Some(mut audio) = resolve_from_single_plugin(st, &cand.id, hit, requested).await {
-                if !is_trial_audio(&audio) {
-                    if let Some(obj) = audio.as_object_mut() {
-                        let base = obj.get("resolvedBy").and_then(|v| v.as_str()).unwrap_or(&cand.name).to_string();
-                        obj.insert("resolvedBy".to_string(), Value::String(format!("{base} · 完整版")));
+        }
+    }
+    ranked.sort_by(|a, b| b.0.cmp(&a.0));
+
+    let mut trial_fallback: Option<Value> = None;
+    for (_, cand_id, cand_name, hit) in ranked {
+        if let Some(mut audio) = resolve_from_single_plugin(st, &cand_id, &hit, requested).await {
+            if !is_trial_audio(&audio) {
+                if let Some(obj) = audio.as_object_mut() {
+                    let base = obj.get("resolvedBy").and_then(|v| v.as_str()).unwrap_or(&cand_name).to_string();
+                    obj.insert("resolvedBy".to_string(), Value::String(format!("{base} · 完整版")));
+                    obj.insert("matchedSourceId".to_string(), Value::String(cand_id));
+                    if let Some(mt) = hit.get("title").and_then(Value::as_str) {
+                        obj.insert("matchedTitle".to_string(), Value::String(mt.to_string()));
                     }
-                    return Some(audio);
+                    obj.insert("matchedArtist".to_string(), Value::String(extract_artist_text(&hit)));
                 }
-                if !require_full_only && trial_fallback.is_none() {
-                    trial_fallback = Some(audio);
-                }
+                return Some(audio);
+            }
+            if !require_full_only && trial_fallback.is_none() {
+                trial_fallback = Some(audio);
             }
         }
     }

@@ -1,6 +1,9 @@
 // Bridge 媒体能力客户端：聚合推荐、搜索、音频流解析、歌词、评论与跨端快照同步。
 
+using System.IO;
+using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using CodaOmni.Windows.Models;
 
@@ -122,6 +125,71 @@ public sealed class BridgeMediaClient
         }
 
         return (tracks, playlists, albums);
+    }
+
+    /// NDJSON 流式并发搜索：各平台在 Rust 桥接内并行检索并谁先回来立刻回调渲染，彻底消除切平台长等待与阻塞卡顿。
+    public async Task<bool> StreamAggregateSearchBundleAsync(
+        string keyword,
+        string? sourceId,
+        Action<string, List<SongItem>, List<ArtistItem>, List<AlbumItem>> onSourceBucket,
+        CancellationToken ct = default)
+    {
+        object payload = string.IsNullOrWhiteSpace(sourceId) || string.Equals(sourceId, "aggregate", StringComparison.OrdinalIgnoreCase)
+            ? new { keyword, songLimit = 25, artistLimit = 14, albumLimit = 15, offset = 0 }
+            : new { keyword, sourceIds = new[] { sourceId }, songLimit = 25, artistLimit = 14, albumLimit = 15, offset = 0 };
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, _transport.BuildUrl("/api/aggregate/search/stream"))
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
+        };
+        using var res = await _transport.Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!res.IsSuccessStatusCode) return false;
+
+        await using var stream = await res.Content.ReadAsStreamAsync(ct);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        while (!ct.IsCancellationRequested)
+        {
+            var line = await reader.ReadLineAsync(ct);
+            if (line is null) break;
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                var srcId = root.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? "plugin" : "plugin";
+                var srcName = root.TryGetProperty("sourceName", out var snEl) ? snEl.GetString() ?? string.Empty : string.Empty;
+
+                var songs = new List<SongItem>();
+                if (root.TryGetProperty("songs", out var sArr) && sArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var s in sArr.EnumerateArray()) songs.Add(BridgeHttpTransport.ParseSongElement(s, srcId));
+                }
+                var artists = new List<ArtistItem>();
+                if (root.TryGetProperty("artists", out var arArr) && arArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var a in arArr.EnumerateArray())
+                    {
+                        var item = ParseArtistElement(a, srcId, srcName);
+                        if (!string.IsNullOrWhiteSpace(item.Name)) artists.Add(item);
+                    }
+                }
+                var albums = new List<AlbumItem>();
+                if (root.TryGetProperty("albums", out var alArr) && alArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var al in alArr.EnumerateArray())
+                    {
+                        var item = ParseAlbumElement(al, srcId, srcName);
+                        if (!string.IsNullOrWhiteSpace(item.Name)) albums.Add(item);
+                    }
+                }
+                onSourceBucket(srcId, songs, artists, albums);
+            }
+            catch
+            {
+                // 跳过单行格式异常，保证其余平台流式结果不中断
+            }
+        }
+        return true;
     }
 
     public async Task<List<SongItem>> AggregateSearchSongsAsync(string keyword, string? sourceId = null)

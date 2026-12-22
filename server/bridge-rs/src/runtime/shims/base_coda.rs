@@ -415,9 +415,27 @@ pub const CODA_SHIM_JS: &str = r#"
     if (!src) throw new Error('音源不存在: ' + sourceId);
     var cap = src.capabilities[capability];
     if (!cap) throw new Error('音源不支持能力: ' + capability);
+    var args = JSON.parse(argsJson || '[]');
+    // 内置单沙盒真并发聚合搜索（一次 Promise.all 并发拉取单曲/歌手/专辑，彻底消除 Actor 串行排队瓶颈）
+    if (capability === 'search@1' && method === '__bundle') {
+      var kw = String(args[0] || '');
+      var songLim = Number(args[1] || 25) || 25;
+      var artistLim = Number(args[2] || 14) || 14;
+      var albumLim = Number(args[3] || 15) || 15;
+      var offset = Number(args[4] || 0) || 0;
+      var safeRun = function (fn, lim) {
+        if (typeof fn !== 'function') return Promise.resolve({ items: [] });
+        return Promise.resolve().then(function () { return fn.call(cap, kw, lim, offset); }).catch(function () { return { items: [] }; });
+      };
+      var trio = await Promise.all([
+        safeRun(cap.searchSongs, songLim),
+        safeRun(cap.searchArtists, artistLim),
+        safeRun(cap.searchAlbums, albumLim)
+      ]);
+      return JSON.stringify({ ok: { songs: trio[0] || { items: [] }, artists: trio[1] || { items: [] }, albums: trio[2] || { items: [] } } });
+    }
     var fn = cap[method];
     if (typeof fn !== 'function') throw new Error('能力未实现方法: ' + capability + '.' + method);
-    var args = JSON.parse(argsJson || '[]');
     var result = await Promise.resolve(fn.apply(cap, args));
     return JSON.stringify({ ok: result === undefined ? null : result });
   };

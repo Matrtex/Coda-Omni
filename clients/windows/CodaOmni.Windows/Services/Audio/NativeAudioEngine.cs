@@ -13,6 +13,7 @@ public sealed class NativeAudioEngine
     private readonly DispatcherTimer _timer;
     private List<SongItem> _queue = new();
     private int _cursor = -1;
+    private double _targetVolume = 0.85;
     private bool _mediaOpened;
     private long _lastRawPosMs = -1;
     private long _clockAnchorPosMs;
@@ -31,16 +32,22 @@ public sealed class NativeAudioEngine
 
     public double Volume
     {
-        get => _player.Volume;
-        set => _player.Volume = Math.Clamp(value, 0.0, 1.0);
+        get => _targetVolume;
+        set
+        {
+            _targetVolume = Math.Clamp(value, 0.0, 1.0);
+            ApplyVolumeToPlayer(forceResync: false);
+        }
     }
 
     public NativeAudioEngine()
     {
-        _player.Volume = 0.85;
+        ApplyVolumeToPlayer(forceResync: false);
         _player.MediaOpened += (_, _) =>
         {
             _mediaOpened = true;
+            // WPF MediaPlayer 在 Close/Open 新流后底层会话会重置为默认音量，必须在 MediaOpened 强制重同步目标音量
+            ApplyVolumeToPlayer(forceResync: true);
             var posMs = (long)_player.Position.TotalMilliseconds;
             var durMs = _player.NaturalDuration.HasTimeSpan
                 ? (long)_player.NaturalDuration.TimeSpan.TotalMilliseconds
@@ -189,6 +196,19 @@ public sealed class NativeAudioEngine
         PlayStateChanged?.Invoke(false);
     }
 
+    private void ApplyVolumeToPlayer(bool forceResync)
+    {
+        var vol = Math.Clamp(_targetVolume, 0.0, 1.0);
+        if (forceResync)
+        {
+            // 绕过 WPF MediaPlayer 托管层相同值短路，强制将目标音量下发至新打开的原生音频会话
+            var nudge = vol >= 0.02 ? vol - 0.005 : vol + 0.005;
+            _player.Volume = nudge;
+        }
+        _player.IsMuted = vol <= 0.0005;
+        _player.Volume = vol;
+    }
+
     public void PlayUri(Uri sourceUri)
     {
         _mediaOpened = false;
@@ -196,6 +216,7 @@ public sealed class NativeAudioEngine
         ResetClockAnchor(0);
         try { _player.Stop(); _player.Close(); } catch { }
         _player.Open(sourceUri);
+        ApplyVolumeToPlayer(forceResync: true);
         _player.Play();
         IsPlaying = true;
         PlayStateChanged?.Invoke(true);
@@ -212,6 +233,7 @@ public sealed class NativeAudioEngine
         }
         else
         {
+            ApplyVolumeToPlayer(forceResync: false);
             ResetClockAnchor((long)_player.Position.TotalMilliseconds);
             _player.Play();
             IsPlaying = true;

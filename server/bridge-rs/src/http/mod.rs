@@ -5,6 +5,7 @@ pub mod bootstrap;
 pub mod discovery;
 mod media;
 mod media_playback;
+mod media_search;
 pub mod network;
 mod plugins;
 pub mod proxy;
@@ -195,7 +196,8 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/comments", post(media::resolve_comments))
         .route("/api/detail", post(media::resolve_detail))
         .route("/api/search/hot", get(media_playback::hot_search_keywords))
-        .route("/api/aggregate/search", post(media::aggregate_search))
+        .route("/api/aggregate/search", post(media_search::aggregate_search))
+        .route("/api/aggregate/search/stream", post(media_search::aggregate_search_stream))
         .route("/api/playback/resolve", post(media_playback::resolve_playback))
         .route("/api/lyrics/resolve", post(media_playback::resolve_lyrics))
         .route("/api/proxy/audio", get(proxy::proxy_audio))
