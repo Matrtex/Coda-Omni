@@ -3,8 +3,11 @@
 package dev.codaomni.android.storage
 
 import android.content.Context
+import dev.codaomni.shared.AlbumItemModel
 import dev.codaomni.shared.DirectStorage
 import dev.codaomni.shared.ListeningRecordModel
+import dev.codaomni.shared.PlaylistItemModel
+import dev.codaomni.shared.RecommendBundleModel
 import dev.codaomni.shared.SongModel
 import org.json.JSONArray
 import org.json.JSONObject
@@ -93,6 +96,106 @@ class AndroidLocalStore(context: Context) : DirectStorage {
             )
         }
         prefs.edit().putString("history_records_v1", arr.toString()).apply()
+    }
+
+    /** 持久化主页推荐首屏快照，冷启动 0ms 瞬开秒显，再由后台无感静默刷新。 */
+    fun saveHomeSnapshot(bundle: RecommendBundleModel) {
+        if (bundle.tracks.isEmpty() && bundle.playlists.isEmpty() && bundle.albums.isEmpty()) return
+        val tArr = JSONArray().apply { bundle.tracks.take(24).forEach { put(serializeSong(it)) } }
+        val pArr = JSONArray().apply {
+            bundle.playlists.take(16).forEach { p ->
+                put(
+                    JSONObject()
+                        .put("id", p.id)
+                        .put("sourceId", p.sourceId)
+                        .put("sourceName", p.sourceName)
+                        .put("shortName", p.shortName)
+                        .put("name", p.name)
+                        .put("coverUrl", p.coverUrl ?: "")
+                        .put("copywriter", p.copywriter)
+                        .put("trackCount", p.trackCount)
+                        .put("isPersonalized", p.isPersonalized),
+                )
+            }
+        }
+        val aArr = JSONArray().apply {
+            bundle.albums.take(16).forEach { a ->
+                put(
+                    JSONObject()
+                        .put("id", a.id)
+                        .put("sourceId", a.sourceId)
+                        .put("name", a.name)
+                        .put("artistName", a.artistName)
+                        .put("coverUrl", a.coverUrl ?: "")
+                        .put("publishDate", a.publishDate)
+                        .put("trackCount", a.trackCount)
+                        .put("artistId", a.artistId),
+                )
+            }
+        }
+        val root = JSONObject().put("tracks", tArr).put("playlists", pArr).put("albums", aArr)
+        prefs.edit().putString("home_bundle_snapshot_v1", root.toString()).apply()
+    }
+
+    fun loadHomeSnapshot(): RecommendBundleModel? {
+        val raw = prefs.getString("home_bundle_snapshot_v1", null)?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        return runCatching {
+            val root = JSONObject(raw)
+            val tracks = buildList {
+                val arr = root.optJSONArray("tracks")
+                if (arr != null) for (i in 0 until arr.length()) parseSong(arr.optJSONObject(i))?.let { add(it) }
+            }
+            val playlists = buildList {
+                val arr = root.optJSONArray("playlists")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val id = o.optString("id").trim()
+                        val name = o.optString("name").trim()
+                        if (id.isEmpty() || name.isEmpty()) continue
+                        add(
+                            PlaylistItemModel(
+                                id = id,
+                                sourceId = o.optString("sourceId"),
+                                sourceName = o.optString("sourceName"),
+                                shortName = o.optString("shortName"),
+                                name = name,
+                                coverUrl = o.optString("coverUrl").ifBlank { null },
+                                copywriter = o.optString("copywriter"),
+                                trackCount = o.optInt("trackCount", 0),
+                                isPersonalized = o.optBoolean("isPersonalized", false),
+                            ),
+                        )
+                    }
+                }
+            }
+            val albums = buildList {
+                val arr = root.optJSONArray("albums")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val id = o.optString("id").trim()
+                        val name = o.optString("name").trim()
+                        if (id.isEmpty() || name.isEmpty()) continue
+                        add(
+                            AlbumItemModel(
+                                id = id,
+                                sourceId = o.optString("sourceId"),
+                                name = name,
+                                artistName = o.optString("artistName", "未知歌手"),
+                                coverUrl = o.optString("coverUrl").ifBlank { null },
+                                publishDate = o.optString("publishDate"),
+                                trackCount = o.optInt("trackCount", 0),
+                                artistId = o.optString("artistId"),
+                            ),
+                        )
+                    }
+                }
+            }
+            if (tracks.isEmpty() && playlists.isEmpty() && albums.isEmpty()) null
+            else RecommendBundleModel(tracks = tracks, playlists = playlists, albums = albums)
+        }.getOrNull()
     }
 
     private fun serializeSong(s: SongModel): JSONObject = JSONObject()

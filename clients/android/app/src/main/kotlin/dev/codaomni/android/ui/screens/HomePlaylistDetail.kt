@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +46,7 @@ import dev.codaomni.android.ui.components.LiquidGlassOrbButton
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
+import dev.codaomni.android.ui.components.TrackListSkeleton
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
 import dev.codaomni.shared.PlaylistItemModel
@@ -60,6 +60,7 @@ fun HomePlaylistDetail(
     activeSongKey: String?,
     isPlaying: Boolean,
     isLight: Boolean,
+    backLabel: String = "返回主页",
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
     onAddAllToQueue: () -> Unit,
@@ -102,11 +103,11 @@ fun HomePlaylistDetail(
                         glyph = CodaSfGlyph.ChevronLeft,
                         tint = spec.foregroundInk,
                         size = 16.dp,
-                        contentDescription = "返回主页",
+                        contentDescription = backLabel,
                     )
                 }
                 Text(
-                    text = "返回主页",
+                    text = backLabel,
                     color = spec.secondaryInk,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Medium,
@@ -117,7 +118,7 @@ fun HomePlaylistDetail(
 
         item(key = "playlist-hero") {
             val coverShape = IosSquircleShape(16.dp)
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .iosLiquidGlass(
@@ -127,97 +128,112 @@ fun HomePlaylistDetail(
                         isLight = isLight,
                     )
                     .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(104.dp)
-                        .clip(coverShape)
-                        .background(spec.inputBg)
-                        .then(
-                            if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, coverShape) else Modifier,
-                        ),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    if (coverBmp != null) {
-                        Image(
-                            bitmap = coverBmp!!,
-                            contentDescription = playlist.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        CodaSfIcon(
-                            glyph = CodaSfGlyph.MusicNote,
-                            tint = spec.mutedInk,
-                            size = 32.dp,
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = playlist.name,
-                        color = spec.foregroundInk,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val metaText = buildString {
-                        if (playlist.sourceName.isNotBlank()) append(playlist.sourceName)
-                        val count = if (tracks.isNotEmpty()) tracks.size else playlist.trackCount
-                        if (count > 0) {
-                            if (isNotEmpty()) append(" · ")
-                            append("$count 首曲目")
+                    Box(
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(coverShape)
+                            .background(spec.inputBg)
+                            .then(
+                                if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, coverShape) else Modifier,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (coverBmp != null) {
+                            Image(
+                                bitmap = coverBmp!!,
+                                contentDescription = playlist.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            CodaSfIcon(
+                                glyph = CodaSfGlyph.MusicNote,
+                                tint = spec.mutedInk,
+                                size = 30.dp,
+                            )
                         }
-                    }.ifBlank { playlist.copywriter }
-                    if (metaText.isNotBlank()) {
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(
-                            text = metaText,
-                            color = spec.secondaryInk,
-                            fontSize = 12.sp,
+                            text = playlist.name,
+                            color = spec.foregroundInk,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val metaText = buildString {
+                            if (playlist.sourceName.isNotBlank()) append(playlist.sourceName)
+                            val count = if (tracks.isNotEmpty()) tracks.size else playlist.trackCount
+                            if (count > 0) {
+                                if (isNotEmpty()) append(" · ")
+                                append("$count 首曲目")
+                            }
+                        }.ifBlank { playlist.copywriter }
+                        if (metaText.isNotBlank()) {
+                            Text(
+                                text = metaText,
+                                color = spec.secondaryInk,
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .clip(IosSquircleShape(99.dp))
-                                .background(spec.primaryCtaBg)
-                                .clickable(enabled = tracks.isNotEmpty(), onClick = onPlayAll)
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            CodaSfIcon(
-                                glyph = CodaSfGlyph.Play,
-                                tint = spec.primaryCtaFg,
-                                size = 13.dp,
-                            )
-                            Text(
-                                text = "播放全部",
-                                color = spec.primaryCtaFg,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(IosSquircleShape(99.dp))
-                                .background(spec.secondaryCtaBg)
-                                .clickable(enabled = tracks.isNotEmpty(), onClick = onAddAllToQueue)
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                        ) {
-                            Text(
-                                text = "加入队列",
-                                color = spec.secondaryCtaFg,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(IosSquircleShape(99.dp))
+                            .background(spec.primaryCtaBg)
+                            .clickable(enabled = tracks.isNotEmpty(), onClick = onPlayAll)
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        CodaSfIcon(
+                            glyph = CodaSfGlyph.Play,
+                            tint = spec.primaryCtaFg,
+                            size = 13.dp,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "播放全部",
+                            color = spec.primaryCtaFg,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(IosSquircleShape(99.dp))
+                            .background(spec.secondaryCtaBg)
+                            .clickable(enabled = tracks.isNotEmpty(), onClick = onAddAllToQueue)
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "加入队列",
+                            color = spec.secondaryCtaFg,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
@@ -225,18 +241,7 @@ fun HomePlaylistDetail(
 
         if (loading) {
             item(key = "playlist-loading") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 42.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        color = spec.foregroundInk,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
+                TrackListSkeleton(count = 7, isLight = isLight, modifier = Modifier.padding(top = 6.dp))
             }
         } else if (tracks.isEmpty()) {
             item(key = "playlist-empty") {

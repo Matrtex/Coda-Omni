@@ -1,4 +1,4 @@
-// Android「我的」个人与音乐平台中心视图：整合听歌概览、我喜欢的音乐/最近播放/本地无损入口、社区插件按需下载、账号同步与设置子页。
+// Android「我的」个人中心视图：主屏聚焦个人歌单与本地音频，将音乐平台管理与设置收敛至顶部二级深入页面，不打扰日常听歌。
 
 package dev.codaomni.android.ui.screens
 
@@ -10,17 +10,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -32,65 +29,67 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.AppFeedState
 import dev.codaomni.android.playback.OemMediaCompat
-import dev.codaomni.android.ui.components.CodaSfGlyph
-import dev.codaomni.android.ui.components.CodaSfIcon
+import dev.codaomni.android.ui.components.HomeSectionHeader
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
-import dev.codaomni.android.ui.components.PlatformAccountCard
 import dev.codaomni.android.ui.components.PlatformAuthDialog
-import dev.codaomni.android.ui.components.PlatformsAdvancedSection
-import dev.codaomni.android.ui.components.PluginHubCatalogCard
+import dev.codaomni.android.ui.components.PlaylistGroupFilterBar
 import dev.codaomni.android.ui.components.ProfileHeaderHubCard
-import dev.codaomni.android.ui.components.ProfilePersonalAssetCard
+import dev.codaomni.android.ui.components.ProfilePlaylistListRow
 import dev.codaomni.android.ui.components.ProfileSubpage
-import dev.codaomni.android.ui.components.ProfileTrackCollectionSubpage
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
+import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
 import dev.codaomni.android.ui.components.rememberPageTopInset
-import dev.codaomni.shared.BootstrapCatalogModel
+import dev.codaomni.android.ui.components.rememberPersistentLazyListState
 import dev.codaomni.shared.BridgeApiClient
-import dev.codaomni.shared.ListeningRecordModel
-import dev.codaomni.shared.ListeningReportModel
 import dev.codaomni.shared.PlatformAccountModel
+import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.PluginSummaryModel
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.connectBootstrapPlatforms
 import dev.codaomni.shared.fetchAuthSummary
 import dev.codaomni.shared.fetchBootstrap
 import dev.codaomni.shared.fetchSourceLibraryLikedSongs
+import dev.codaomni.shared.groupUserPlaylistsByPlatform
 import dev.codaomni.shared.logoutAuth
 import dev.codaomni.shared.setBootstrapConfig
 import dev.codaomni.shared.uninstallPlugin
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @Composable
 fun PlatformsScreen(
     bridge: BridgeApiClient,
+    feedState: AppFeedState,
+    initialPlatforms: List<PlatformAccountModel>,
     bridgeUrlInput: String,
     onBridgeUrlChange: (String) -> Unit,
     onConnectBridge: () -> Unit,
     plugins: List<PluginSummaryModel>,
-    records: List<ListeningRecordModel>,
     localTracks: List<SongModel>,
     likedTracks: List<SongModel>,
     activeSongKey: String?,
+    activePlaylistKey: String?,
     isPlaying: Boolean,
     syncStatus: String,
     loggedInAccount: PlatformAccountModel?,
     headerAvatarBmp: ImageBitmap?,
     isLight: Boolean,
     onPlayTracks: (List<SongModel>, Int, String?) -> Unit,
+    onTogglePlayPause: () -> Unit,
     onEnqueueNext: (SongModel) -> Unit,
+    onAddToQueue: (SongModel) -> Unit,
     onStatusMessage: (String) -> Unit,
     onAuthChanged: () -> Unit,
     onImportLikedSongs: (List<SongModel>) -> Unit,
@@ -102,35 +101,45 @@ fun PlatformsScreen(
     onInstallLxScript: (String) -> Unit,
     onTogglePluginMode: (PluginSummaryModel) -> Unit,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val spec = LiquidGlassSpec.of(isLight)
     var activeSubpage by remember { mutableStateOf(ProfileSubpage.NONE) }
     var hubUrlInput by remember { mutableStateOf(bridge.pluginEngine.getHubUrl()) }
-    var hubCatalog by remember { mutableStateOf(BootstrapCatalogModel(false)) }
     var busyPluginId by remember { mutableStateOf<String?>(null) }
     var pluginUrlInput by remember { mutableStateOf("") }
     var lxScriptInput by remember { mutableStateOf("") }
-    var platforms by remember { mutableStateOf<List<PlatformAccountModel>>(emptyList()) }
+    var platforms by remember { mutableStateOf(initialPlatforms) }
     var loginTarget by remember { mutableStateOf<PlatformAccountModel?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
+    var selectedGroupKey by remember { mutableStateOf("all") }
+    var openedPlaylist by remember { mutableStateOf<PlaylistItemModel?>(null) }
+    var detailTracks by remember { mutableStateOf<List<SongModel>>(emptyList()) }
+    var detailLoading by remember { mutableStateOf(false) }
+    var pendingPlayJob by remember { mutableStateOf<Job?>(null) }
+
     val oemProfile = remember { OemMediaCompat.detectOemProfile() }
-    val notifGranted = OemMediaCompat.hasNotificationPermission(context)
-    val batteryOk = OemMediaCompat.isIgnoringBatteryOptimizations(context)
-    val report = remember(records) { ListeningReportModel.build(records) }
-    val recentSongs = remember(records) {
-        val seen = HashSet<String>()
-        buildList {
-            for (r in records.asReversed()) {
-                val song = r.song
-                if (song.id.isNotBlank() && seen.add(song.songKey)) add(song)
-                if (size >= 40) break
-            }
+    val hubCatalog = feedState.hubCatalog
+    val userPlaylists = feedState.homeUserPlaylists
+    val playlistGroups = remember(userPlaylists) { groupUserPlaylistsByPlatform(userPlaylists) }
+
+    LaunchedEffect(initialPlatforms) {
+        if (initialPlatforms.isNotEmpty() || platforms.isEmpty()) {
+            platforms = initialPlatforms
         }
     }
 
-    BackHandler(enabled = activeSubpage != ProfileSubpage.NONE) {
-        activeSubpage = ProfileSubpage.NONE
+    LaunchedEffect(playlistGroups) {
+        if (selectedGroupKey != "all" && playlistGroups.none { it.key == selectedGroupKey }) {
+            selectedGroupKey = "all"
+        }
+    }
+
+    BackHandler(enabled = openedPlaylist != null || activeSubpage != ProfileSubpage.NONE) {
+        if (openedPlaylist != null) {
+            openedPlaylist = null
+        } else {
+            activeSubpage = ProfileSubpage.NONE
+        }
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -154,291 +163,89 @@ fun PlatformsScreen(
     )
 
     LaunchedEffect(plugins.size, bridgeUrlInput) {
-        platforms = bridge.fetchAuthSummary()
-        hubCatalog = bridge.fetchBootstrap()
-        if (hubCatalog.repoUrl.isNotBlank() && hubUrlInput.isBlank()) {
-            hubUrlInput = hubCatalog.repoUrl
+        coroutineScope {
+            val accDef = async { bridge.fetchAuthSummary() }
+            val catDef = async { bridge.fetchBootstrap() }
+            platforms = accDef.await()
+            val cat = catDef.await()
+            if (cat.items.isNotEmpty() || !feedState.hubCatalogInitialized) {
+                feedState.hubCatalog = cat
+                feedState.hubCatalogInitialized = true
+            }
+            if (cat.repoUrl.isNotBlank() && hubUrlInput.isBlank()) {
+                hubUrlInput = cat.repoUrl
+            }
         }
     }
 
-    AnimatedContent(
-        targetState = activeSubpage,
-        transitionSpec = {
-            if (targetState != ProfileSubpage.NONE) {
-                (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200))) togetherWith
-                    (slideOutHorizontally(tween(200)) { -it / 5 } + fadeOut(tween(150)))
-            } else {
-                (slideInHorizontally(tween(220)) { -it / 4 } + fadeIn(tween(180))) togetherWith
-                    (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(160)))
-            }
-        },
-        label = "profileSubpageNav",
-    ) { subpage ->
-        when (subpage) {
-            ProfileSubpage.SETTINGS -> {
-                val topInset = rememberPageTopInset()
-                Column(modifier = Modifier.fillMaxSize().padding(top = topInset), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.clip(IosSquircleShape(99.dp)).background(spec.surfaceCardBg).clickable { activeSubpage = ProfileSubpage.NONE }.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        CodaSfIcon(glyph = CodaSfGlyph.ChevronLeft, tint = spec.foregroundInk, size = 14.dp, contentDescription = "返回我的")
-                        Text("设置与关于", color = spec.foregroundInk, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    SettingsScreen(bridge = bridge, isLight = isLight, onRefreshBridge = onRefreshAll)
-                }
-                return@AnimatedContent
-            }
-            ProfileSubpage.LIKED -> {
-                ProfileTrackCollectionSubpage(
-                    title = "我喜欢的音乐", emptyTitle = "还没有收藏的曲目", emptyHint = "在正在播放页点击红心，或在下方登录平台账号后同步喜爱歌单。",
-                    tracks = likedTracks, activeSongKey = activeSongKey, isPlaying = isPlaying, isLight = isLight,
-                    onBack = { activeSubpage = ProfileSubpage.NONE }, onPlayTracks = onPlayTracks, onEnqueueNext = onEnqueueNext,
-                )
-                return@AnimatedContent
-            }
-            ProfileSubpage.RECENT -> {
-                ProfileTrackCollectionSubpage(
-                    title = "最近播放", emptyTitle = "暂无播放历史", emptyHint = "播放任意曲目后，听歌历史与统计将自动汇聚于此。",
-                    tracks = recentSongs, activeSongKey = activeSongKey, isPlaying = isPlaying, isLight = isLight,
-                    onBack = { activeSubpage = ProfileSubpage.NONE }, onPlayTracks = onPlayTracks, onEnqueueNext = onEnqueueNext,
-                )
-                return@AnimatedContent
-            }
-            ProfileSubpage.LOCAL -> {
-                ProfileTrackCollectionSubpage(
-                    title = "本地无损", emptyTitle = "暂未导入本地音频", emptyHint = "支持 FLAC / WAV / ALAC / MP3 / M4A 等本机无损离线音频。",
-                    tracks = localTracks, activeSongKey = activeSongKey, isPlaying = isPlaying, isLight = isLight, showImportAction = true,
-                    onBack = { activeSubpage = ProfileSubpage.NONE }, onImportLocalAudio = onImportLocalAudio, onPlayTracks = onPlayTracks, onEnqueueNext = onEnqueueNext,
-                )
-                return@AnimatedContent
-            }
-            ProfileSubpage.NONE -> Unit
+    fun openPlaylistDetail(playlist: PlaylistItemModel) {
+        openedPlaylist = playlist
+        val cached = feedState.getCachedPlaylistDetail(playlist.sourceId, playlist.id)
+        detailTracks = cached.orEmpty()
+        if (cached != null) {
+            detailLoading = false
+            return
         }
-
-        val loggedInCount = platforms.count { it.loggedIn }
-        val listState = rememberLazyListState()
-        SyncLiquidGlassScroll(listState)
-        val scrollPadding = rememberPageScrollPadding()
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = scrollPadding,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "mobile-hub-card") {
-                ProfileHeaderHubCard(
-                    loggedInAccount = loggedInAccount,
-                    headerAvatarBmp = headerAvatarBmp,
-                    loggedInCount = loggedInCount,
-                    installedPlatformCount = platforms.size,
-                    likedCount = likedTracks.size,
-                    romName = oemProfile.romName,
-                    notifGranted = notifGranted,
-                    batteryOk = batteryOk,
-                    isLight = isLight,
-                    spec = spec,
-                    primaryBtnColors = primaryBtnColors,
-                    secondaryBtnColors = secondaryBtnColors,
-                    onImportLocalAudio = onImportLocalAudio,
-                    onRefreshAll = {
-                        onRefreshAll()
-                        onStatusMessage("已刷新全平台推荐与歌单数据")
-                    },
-                    onOpenSettings = { activeSubpage = ProfileSubpage.SETTINGS },
-                    onOpenNotificationSettings = { OemMediaCompat.openNotificationSettings(context) },
-                    onOpenBatterySettings = { OemMediaCompat.openBatteryOptimizationSettings(context) },
-                )
+        detailLoading = true
+        scope.launch {
+            val loaded = feedState.fetchPlaylistDetailCached(bridge, playlist.sourceId, playlist.id, playlist.name)
+            if (openedPlaylist?.playlistKey == playlist.playlistKey) {
+                detailTracks = loaded
+                detailLoading = false
             }
+        }
+    }
 
-            item(key = "personal-assets") {
-                ProfilePersonalAssetCard(
-                    report = report,
-                    likedCount = likedTracks.size,
-                    recentCount = recentSongs.size,
-                    localCount = localTracks.size,
-                    isLight = isLight,
-                    spec = spec,
-                    onOpenSubpage = { activeSubpage = it },
-                )
+    fun playPlaylistDirectly(playlist: PlaylistItemModel) {
+        if (activePlaylistKey == playlist.playlistKey) {
+            onTogglePlayPause()
+            return
+        }
+        pendingPlayJob?.cancel()
+        onStatusMessage("正在加载歌单「${playlist.name}」…")
+        pendingPlayJob = scope.launch {
+            val loaded = feedState.fetchPlaylistDetailCached(bridge, playlist.sourceId, playlist.id, playlist.name)
+            if (loaded.isEmpty()) {
+                onStatusMessage("暂未获取到「${playlist.name}」的曲目")
+            } else {
+                onPlayTracks(loaded, 0, playlist.playlistKey)
             }
+        }
+    }
 
-            item(key = "plugin-hub-catalog") {
-                PluginHubCatalogCard(
-                    hubUrlInput = hubUrlInput,
-                    onHubUrlChange = { hubUrlInput = it },
-                    catalog = hubCatalog,
-                    busyPluginId = busyPluginId,
-                    isLight = isLight,
-                    spec = spec,
-                    fieldColors = fieldColors,
-                    primaryBtnColors = primaryBtnColors,
-                    secondaryBtnColors = secondaryBtnColors,
-                    onRefreshDiscovery = {
-                        scope.launch {
-                            busyPluginId = "__refresh__"
-                            hubCatalog = bridge.fetchBootstrap(refresh = true)
-                            onStatusMessage("已刷新「${hubCatalog.catalogName}」，发现 ${hubCatalog.items.size} 个扩展")
-                            busyPluginId = null
-                        }
-                    },
-                    onConnectHub = {
-                        scope.launch {
-                            busyPluginId = "__hub__"
-                            runCatching { bridge.setBootstrapConfig(hubUrlInput.trim()) }
-                                .onSuccess { res ->
-                                    hubCatalog = res
-                                    if (res.repoUrl.isNotBlank()) hubUrlInput = res.repoUrl
-                                    onStatusMessage("已切换「${res.catalogName}」，发现 ${res.items.size} 个扩展")
-                                }
-                                .onFailure { onStatusMessage("连接自定义源失败：${it.message ?: "请检查网络与地址"}") }
-                            busyPluginId = null
-                        }
-                    },
-                    onResetDiscovery = {
-                        scope.launch {
-                            busyPluginId = "__hub__"
-                            runCatching { bridge.setBootstrapConfig("", reset = true) }
-                                .onSuccess { res ->
-                                    hubCatalog = res
-                                    hubUrlInput = ""
-                                    onStatusMessage("已恢复社区自动发现，发现 ${res.items.size} 个扩展")
-                                }
-                                .onFailure { onStatusMessage("恢复自动发现失败：${it.message}") }
-                            busyPluginId = null
-                        }
-                    },
-                    onDownloadAll = {
-                        val pending = hubCatalog.items.filter { !it.installed || it.updateAvailable }
-                        if (pending.isEmpty()) return@PluginHubCatalogCard
-                        scope.launch {
-                            busyPluginId = "__all__"
-                            runCatching {
-                                bridge.connectBootstrapPlatforms(
-                                    pending.map { it.id },
-                                    force = pending.any { it.updateAvailable },
-                                    acceptDisclaimer = true,
-                                )
-                            }.onSuccess { cnt ->
-                                platforms = bridge.fetchAuthSummary()
-                                hubCatalog = bridge.fetchBootstrap()
-                                onAuthChanged()
-                                onRefreshAll()
-                                onStatusMessage("已完成 $cnt 个平台插件的本地沙盒安装")
-                            }.onFailure { onStatusMessage("批量下载失败：${it.message}") }
-                            busyPluginId = null
-                        }
-                    },
-                    onDownloadOne = { entry ->
-                        scope.launch {
-                            busyPluginId = entry.id
-                            runCatching {
-                                bridge.connectBootstrapPlatforms(listOf(entry.id), force = entry.updateAvailable, acceptDisclaimer = true)
-                            }.onSuccess {
-                                platforms = bridge.fetchAuthSummary()
-                                hubCatalog = bridge.fetchBootstrap()
-                                onAuthChanged()
-                                onRefreshAll()
-                                onStatusMessage("「${entry.name}」已下载并在本机沙盒激活")
-                            }.onFailure { onStatusMessage("下载「${entry.name}」失败：${it.message}") }
-                            busyPluginId = null
-                        }
-                    },
-                    onUninstallOne = { entry ->
-                        scope.launch {
-                            busyPluginId = entry.id
-                            if (bridge.uninstallPlugin(entry.id)) {
-                                platforms = bridge.fetchAuthSummary()
-                                hubCatalog = bridge.fetchBootstrap()
-                                onAuthChanged()
-                                onRefreshAll()
-                                onStatusMessage("已卸载「${entry.name}」")
-                            }
-                            busyPluginId = null
-                        }
-                    },
-                )
-            }
-
-            if (platforms.isNotEmpty()) {
-                item(key = "platforms") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .iosLiquidGlass(
-                                cornerRadius = 18.dp,
-                                tintAlpha = if (isLight) 0.80f else 0.36f,
-                                elevation = if (isLight) 8.dp else 6.dp,
-                                isLight = isLight,
-                            )
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = "已下载的音乐平台与账号 (${platforms.size})",
-                            color = spec.foregroundInk,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.5.sp,
-                        )
-                        Text(
-                            text = "免登录即可浏览与播放公开音源，登录后同步个人歌单与权限内音质，可随时卸载。",
-                            color = spec.secondaryInk,
-                            fontSize = 11.5.sp,
-                        )
-                        platforms.forEach { pf ->
-                            PlatformAccountCard(
-                                pf = pf,
-                                spec = spec,
-                                primaryBtnColors = primaryBtnColors,
-                                secondaryBtnColors = secondaryBtnColors,
-                                onLoginClick = { loginTarget = pf },
-                                onSyncLikedClick = {
-                                    scope.launch {
-                                        val liked = bridge.fetchSourceLibraryLikedSongs(pf.sourceId)
-                                        onImportLikedSongs(liked)
-                                        onStatusMessage("已同步「${pf.name}」喜欢曲目 ${liked.size} 首")
-                                    }
-                                },
-                                onLogoutClick = {
-                                    scope.launch {
-                                        bridge.logoutAuth(pf.sourceId)
-                                        platforms = bridge.fetchAuthSummary()
-                                        onAuthChanged()
-                                        onStatusMessage("已退出「${pf.name}」账号")
-                                    }
-                                },
-                                onUninstallClick = {
-                                    scope.launch {
-                                        if (bridge.uninstallPlugin(pf.pluginId)) {
-                                            platforms = bridge.fetchAuthSummary()
-                                            hubCatalog = bridge.fetchBootstrap()
-                                            onAuthChanged()
-                                            onRefreshAll()
-                                            onStatusMessage("已卸载「${pf.name}」")
-                                        }
-                                    }
-                                },
-                            )
-                        }
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = activeSubpage,
+            transitionSpec = {
+                if (targetState != ProfileSubpage.NONE) {
+                    (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(200)) { -it / 5 } + fadeOut(tween(150)))
+                } else {
+                    (slideInHorizontally(tween(220)) { -it / 4 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(160)))
+                }
+            },
+            label = "profileSubpageNav",
+        ) { subpage ->
+            when (subpage) {
+                ProfileSubpage.SETTINGS -> {
+                    val topInset = rememberPageTopInset()
+                    Column(modifier = Modifier.fillMaxSize().padding(top = topInset), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ProfileSubpageBackPill(title = "设置与关于", spec = spec) { activeSubpage = ProfileSubpage.NONE }
+                        SettingsScreen(bridge = bridge, isLight = isLight, onRefreshBridge = onRefreshAll)
                     }
+                    return@AnimatedContent
                 }
-            }
 
-            item(key = "advanced-toggle") {
-                Button(
-                    onClick = { showAdvanced = !showAdvanced },
-                    shape = IosSquircleShape(99.dp),
-                    colors = secondaryBtnColors,
-                ) {
-                    Text(if (showAdvanced) "收起高级扩展与跨端同步 ▴" else "高级扩展与跨端同步（可选） ▾", fontSize = 12.sp)
-                }
-            }
-
-            if (showAdvanced) {
-                item(key = "advanced-bridge") {
-                    PlatformsAdvancedSection(
+                ProfileSubpage.PLATFORM_MANAGER -> {
+                    PlatformManagerSubpage(
+                        hubUrlInput = hubUrlInput,
+                        onHubUrlChange = { hubUrlInput = it },
+                        hubCatalog = hubCatalog,
+                        platforms = platforms,
+                        busyPluginId = busyPluginId,
+                        showAdvanced = showAdvanced,
+                        onToggleAdvanced = { showAdvanced = !showAdvanced },
                         bridgeUrlInput = bridgeUrlInput,
                         onBridgeUrlChange = onBridgeUrlChange,
                         onConnectBridge = onConnectBridge,
@@ -454,14 +261,267 @@ fun PlatformsScreen(
                         fieldColors = fieldColors,
                         primaryBtnColors = primaryBtnColors,
                         secondaryBtnColors = secondaryBtnColors,
+                        onBack = { activeSubpage = ProfileSubpage.NONE },
+                        onRefreshDiscovery = {
+                            scope.launch {
+                                busyPluginId = "__refresh__"
+                                val res = bridge.fetchBootstrap(refresh = true)
+                                feedState.hubCatalog = res
+                                feedState.hubCatalogInitialized = true
+                                platforms = bridge.fetchAuthSummary()
+                                onStatusMessage("已刷新「${res.catalogName}」，发现 ${res.items.size} 个扩展")
+                                busyPluginId = null
+                            }
+                        },
+                        onConnectHub = {
+                            scope.launch {
+                                busyPluginId = "__hub__"
+                                runCatching { bridge.setBootstrapConfig(hubUrlInput.trim()) }
+                                    .onSuccess { res ->
+                                        feedState.hubCatalog = res
+                                        feedState.hubCatalogInitialized = true
+                                        if (res.repoUrl.isNotBlank()) hubUrlInput = res.repoUrl
+                                        onStatusMessage("已切换「${res.catalogName}」，发现 ${res.items.size} 个扩展")
+                                    }
+                                    .onFailure { onStatusMessage("连接自定义源失败：${it.message ?: "请检查网络与地址"}") }
+                                busyPluginId = null
+                            }
+                        },
+                        onResetDiscovery = {
+                            scope.launch {
+                                busyPluginId = "__hub__"
+                                runCatching { bridge.setBootstrapConfig("", reset = true) }
+                                    .onSuccess { res ->
+                                        feedState.hubCatalog = res
+                                        feedState.hubCatalogInitialized = true
+                                        hubUrlInput = ""
+                                        onStatusMessage("已恢复社区自动发现，发现 ${res.items.size} 个扩展")
+                                    }
+                                    .onFailure { onStatusMessage("恢复自动发现失败：${it.message}") }
+                                busyPluginId = null
+                            }
+                        },
+                        onDownloadAll = {
+                            val pending = hubCatalog.items.filter { !it.installed || it.updateAvailable }
+                            if (pending.isEmpty()) return@PlatformManagerSubpage
+                            scope.launch {
+                                busyPluginId = "__all__"
+                                runCatching {
+                                    bridge.connectBootstrapPlatforms(
+                                        pending.map { it.id },
+                                        force = pending.any { it.updateAvailable },
+                                        acceptDisclaimer = true,
+                                    )
+                                }.onSuccess { cnt ->
+                                    platforms = bridge.fetchAuthSummary()
+                                    feedState.hubCatalog = bridge.fetchBootstrap()
+                                    onAuthChanged()
+                                    onRefreshAll()
+                                    onStatusMessage("已完成 $cnt 个平台插件的本地沙盒安装")
+                                }.onFailure { onStatusMessage("批量下载失败：${it.message}") }
+                                busyPluginId = null
+                            }
+                        },
+                        onDownloadOne = { entry ->
+                            scope.launch {
+                                busyPluginId = entry.id
+                                runCatching {
+                                    bridge.connectBootstrapPlatforms(listOf(entry.id), force = entry.updateAvailable, acceptDisclaimer = true)
+                                }.onSuccess {
+                                    platforms = bridge.fetchAuthSummary()
+                                    feedState.hubCatalog = bridge.fetchBootstrap()
+                                    onAuthChanged()
+                                    onRefreshAll()
+                                    onStatusMessage("「${entry.name}」已下载并在本机沙盒激活")
+                                }.onFailure { onStatusMessage("下载「${entry.name}」失败：${it.message}") }
+                                busyPluginId = null
+                            }
+                        },
+                        onLoginAccount = { pf -> loginTarget = pf },
+                        onSyncLikedAccount = { pf ->
+                            scope.launch {
+                                val liked = bridge.fetchSourceLibraryLikedSongs(pf.sourceId)
+                                onImportLikedSongs(liked)
+                                onStatusMessage("已同步「${pf.name}」喜欢曲目 ${liked.size} 首")
+                            }
+                        },
+                        onLogoutAccount = { pf ->
+                            scope.launch {
+                                busyPluginId = pf.pluginId
+                                bridge.logoutAuth(pf.sourceId)
+                                platforms = bridge.fetchAuthSummary()
+                                onAuthChanged()
+                                onStatusMessage("已退出「${pf.name}」账号")
+                                busyPluginId = null
+                            }
+                        },
+                        onUninstallById = { pluginId, name ->
+                            scope.launch {
+                                busyPluginId = pluginId
+                                if (bridge.uninstallPlugin(pluginId)) {
+                                    platforms = bridge.fetchAuthSummary()
+                                    feedState.hubCatalog = bridge.fetchBootstrap()
+                                    onAuthChanged()
+                                    onRefreshAll()
+                                    onStatusMessage("已卸载「$name」")
+                                }
+                                busyPluginId = null
+                            }
+                        },
                         onPushSync = onPushSync,
                         onPullSync = onPullSync,
                         onInstallPluginUrl = onInstallPluginUrl,
                         onInstallLxScript = onInstallLxScript,
                         onTogglePluginMode = onTogglePluginMode,
                     )
+                    return@AnimatedContent
+                }
+
+                ProfileSubpage.NONE -> Unit
+            }
+
+            val loggedInCount = platforms.count { it.loggedIn }
+            val visiblePlaylists = remember(userPlaylists, playlistGroups, selectedGroupKey) {
+                if (selectedGroupKey == "all") userPlaylists
+                else playlistGroups.firstOrNull { it.key == selectedGroupKey }?.playlists ?: userPlaylists
+            }
+            val listState = rememberPersistentLazyListState("profile:main")
+            SyncLiquidGlassScroll(listState)
+            val scrollPadding = rememberPageScrollPadding()
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = scrollPadding,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item(key = "mobile-hub-card") {
+                    ProfileHeaderHubCard(
+                        loggedInAccount = loggedInAccount,
+                        headerAvatarBmp = headerAvatarBmp,
+                        loggedInCount = loggedInCount,
+                        installedPlatformCount = platforms.size,
+                        romName = oemProfile.romName,
+                        isLight = isLight,
+                        spec = spec,
+                        onImportLocalAudio = onImportLocalAudio,
+                        onRefreshAll = {
+                            onRefreshAll()
+                            onStatusMessage("已刷新全平台推荐与歌单数据")
+                        },
+                        onOpenPlatformManager = { activeSubpage = ProfileSubpage.PLATFORM_MANAGER },
+                        onOpenSettings = { activeSubpage = ProfileSubpage.SETTINGS },
+                    )
+                }
+
+                if (localTracks.isNotEmpty()) {
+                    item(key = "profile-local-header") {
+                        HomeSectionHeader("本地音频", localTracks.size.toString(), spec, onClick = null)
+                    }
+                    itemsIndexed(localTracks, key = { idx, song -> "prof-loc-${song.songKey}-$idx" }) { idx, song ->
+                        TrackItemRow(
+                            song = song,
+                            isActive = activeSongKey == song.songKey,
+                            isPlaying = isPlaying,
+                            isLight = isLight,
+                            onPlay = { onPlayTracks(localTracks, idx, null) },
+                            onEnqueueNext = { onEnqueueNext(song) },
+                            showDivider = idx + 1 < localTracks.size,
+                        )
+                    }
+                }
+
+                item(key = "profile-playlists-header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HomeSectionHeader(
+                            title = "我的歌单",
+                            countBadge = if (userPlaylists.isNotEmpty()) userPlaylists.size.toString() else null,
+                            spec = spec,
+                            onClick = null,
+                        )
+                        if (playlistGroups.isNotEmpty()) {
+                            PlaylistGroupFilterBar(
+                                groups = playlistGroups,
+                                totalCount = userPlaylists.size,
+                                selectedGroupKey = selectedGroupKey,
+                                spec = spec,
+                                onSelectGroup = { selectedGroupKey = it },
+                                persistKey = "profile:playlists:groups",
+                            )
+                        }
+                    }
+                }
+
+                if (visiblePlaylists.isEmpty()) {
+                    item(key = "profile-playlists-empty") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .iosLiquidGlass(
+                                    cornerRadius = 18.dp,
+                                    tintAlpha = if (isLight) 0.80f else 0.36f,
+                                    elevation = if (isLight) 8.dp else 6.dp,
+                                    isLight = isLight,
+                                )
+                                .padding(horizontal = 16.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "登录后自动同步你的个人歌单",
+                                color = spec.foregroundInk,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "在「音乐平台与账号管理」中登录任意音乐平台，你创建与收藏的歌单就会直接展示在这里，方便日常快速收听。",
+                                color = spec.secondaryInk,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                            )
+                            Button(
+                                onClick = { activeSubpage = ProfileSubpage.PLATFORM_MANAGER },
+                                shape = IosSquircleShape(99.dp),
+                                colors = primaryBtnColors,
+                            ) {
+                                Text("管理平台与登录", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                } else {
+                    itemsIndexed(visiblePlaylists, key = { idx, pl -> "prof-pl-${pl.playlistKey}-$idx" }) { idx, pl ->
+                        ProfilePlaylistListRow(
+                            playlist = pl,
+                            isActive = activePlaylistKey == pl.playlistKey,
+                            isPlaying = isPlaying,
+                            isLight = isLight,
+                            spec = spec,
+                            onOpen = { openPlaylistDetail(pl) },
+                            onPlay = { playPlaylistDirectly(pl) },
+                            showDivider = idx + 1 < visiblePlaylists.size,
+                        )
+                    }
                 }
             }
+        }
+
+        openedPlaylist?.let { activePl ->
+            HomePlaylistDetail(
+                playlist = activePl,
+                tracks = detailTracks,
+                loading = detailLoading,
+                activeSongKey = activeSongKey,
+                isPlaying = isPlaying,
+                isLight = isLight,
+                backLabel = "返回我的",
+                onBack = { openedPlaylist = null },
+                onPlayAll = { onPlayTracks(detailTracks, 0, activePl.playlistKey) },
+                onAddAllToQueue = {
+                    detailTracks.forEach { onAddToQueue(it) }
+                    onStatusMessage("已将 ${detailTracks.size} 首歌曲加入播放列表")
+                },
+                onPlayTrackIndex = { idx -> onPlayTracks(detailTracks, idx, activePl.playlistKey) },
+                onEnqueueNext = onEnqueueNext,
+            )
         }
     }
 

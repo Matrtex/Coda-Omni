@@ -50,6 +50,7 @@ class PlaybackCoordinator(
     private val queue = QueueController()
     private var sleepJob: Job? = null
     private var loadJob: Job? = null
+    private var lyricsJob: Job? = null
     private var qualityJob: Job? = null
     private var commentJob: Job? = null
     private var artworkJob: Job? = null
@@ -58,6 +59,8 @@ class PlaybackCoordinator(
     var mediaController by mutableStateOf<MediaController?>(null)
         internal set
     var currentSong by mutableStateOf<SongModel?>(null)
+        private set
+    var isResolvingTrack by mutableStateOf(false)
         private set
     var currentQueueIndex by mutableIntStateOf(-1)
         private set
@@ -174,40 +177,61 @@ class PlaybackCoordinator(
 
         qualityJob?.cancel()
         commentJob?.cancel()
+        lyricsJob?.cancel()
         loadJob?.cancel()
+        isResolvingTrack = true
+
+        // 歌词解析与音频解析真并发启动，打开歌词页零等待
+        lyricsJob = scope.launch {
+            val (lrc, trans, roman) = runCatching { bridge.resolveLyrics(song) }.getOrDefault(Triple(null, null, null))
+            if (currentSong?.songKey == song.songKey) {
+                lyrics = if (!lrc.isNullOrBlank()) LyricParser.parseLrc(lrc, trans, roman) else emptyList()
+            }
+        }
+
         loadJob = scope.launch {
-            val playUri = if (!song.localUri.isNullOrBlank()) {
-                OemPlaybackBridge.currentAudioHeaders = emptyMap()
-                qualityLabel = "无损 · 本地"
-                Uri.parse(song.localUri)
-            } else {
-                val resolved = bridge.resolveAudioFull(song, preferredQuality)
-                if (resolved == null) {
-                    if (currentSong?.songKey == song.songKey) {
-                        showToast("未能解析该曲目音源，请检查网络或平台登录状态")
+            try {
+                val playUri = if (!song.localUri.isNullOrBlank()) {
+                    OemPlaybackBridge.currentAudioHeaders = emptyMap()
+                    qualityLabel = "无损 · 本地"
+                    Uri.parse(song.localUri)
+                } else {
+                    val resolved = bridge.resolveAudioFull(song, preferredQuality)
+                    if (resolved == null) {
+                        if (currentSong?.songKey == song.songKey) {
+                            showToast("未能解析该曲目音源，请检查网络或平台登录状态")
+                        }
+                        return@launch
                     }
-                    return@launch
+                    if (currentSong?.songKey != song.songKey) return@launch
+                    OemPlaybackBridge.currentAudioHeaders = resolved.headers
+                    qualityLabel = resolved.qualityLabel
+                    Uri.parse(resolved.url)
                 }
                 if (currentSong?.songKey != song.songKey) return@launch
-                OemPlaybackBridge.currentAudioHeaders = resolved.headers
-                qualityLabel = resolved.qualityLabel
-                Uri.parse(resolved.url)
-            }
-            if (currentSong?.songKey != song.songKey) return@launch
-            val item = buildMediaItem(song, playUri)
-            OemPlaybackBridge.lastPlayedItem = item
-            mediaController?.apply {
-                setMediaItem(item)
-                prepare()
-                play()
-            }
-            val (lrc, trans, roman) = bridge.resolveLyrics(song)
-            if (currentSong?.songKey != song.songKey) return@launch
-            lyrics = if (!lrc.isNullOrBlank()) LyricParser.parseLrc(lrc, trans, roman) else emptyList()
-            val (fetchedComments, total) = bridge.fetchCommentsWithTotal(song, commentSort)
-            if (currentSong?.songKey == song.songKey) {
-                comments = fetchedComments
-                commentTotalCount = total
+                val item = buildMediaItem(song, playUri)
+                OemPlaybackBridge.lastPlayedItem = item
+                mediaController?.apply {
+                    setMediaItem(item)
+                    prepare()
+                    play()
+                }
+                // 评论在开播后低优先级异步拉取，绝不阻塞切歌与音轨起播
+                commentJob = scope.launch {
+                    delay(450L)
+                    if (currentSong?.songKey != song.songKey) return@launch
+                    val (fetchedComments, total) = runCatching {
+                        bridge.fetchCommentsWithTotal(song, commentSort)
+                    }.getOrDefault(emptyList<CommentItemModel>() to 0L)
+                    if (currentSong?.songKey == song.songKey) {
+                        comments = fetchedComments
+                        commentTotalCount = total
+                    }
+                }
+            } finally {
+                if (currentSong?.songKey == song.songKey) {
+                    isResolvingTrack = false
+                }
             }
         }
     }

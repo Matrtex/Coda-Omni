@@ -114,18 +114,18 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                     }
                     val prof = auth.optJSONObject("profile")
                     val mem = auth.optJSONObject("membership")
-                    val rawAvatar = prof?.optString("avatarUrl")?.ifBlank { prof.optString("avatar") }?.ifBlank { null }
-                    val rawIcon = src.optString("iconUrl").ifBlank { auth.optString("iconUrl") }.ifBlank { null }
+                    val rawAvatar = prof?.optCleanStringOrNull("avatarUrl") ?: prof?.optCleanStringOrNull("avatar")
+                    val rawIcon = src.optCleanStringOrNull("iconUrl") ?: auth.optCleanStringOrNull("iconUrl")
                     val fullIcon = rawIcon?.let { if (it.startsWith("/")) "$baseUrl$it" else it }
                     add(
                         PlatformAccountModel(
                             sourceId = srcId,
-                            pluginId = src.optString("pluginId", srcId).ifBlank { srcId },
-                            name = src.optString("name", srcId),
-                            shortName = src.optString("shortName", src.optString("name", srcId)),
-                            description = auth.optString("description", ""),
-                            brandColor = auth.optString("brandColor", "#5E9EFF").ifBlank { "#5E9EFF" },
-                            glyph = src.optString("glyph", "♪").ifBlank { "♪" },
+                            pluginId = src.optCleanString("pluginId", srcId),
+                            name = src.optCleanString("name", srcId),
+                            shortName = src.optCleanString("shortName", src.optCleanString("name", srcId)),
+                            description = auth.optCleanString("description"),
+                            brandColor = auth.optCleanString("brandColor", "#5E9EFF"),
+                            glyph = src.optCleanString("glyph", "♪"),
                             iconUrl = fullIcon,
                             order = src.optInt("order", 100),
                             enabled = auth.optBoolean("enabled", true),
@@ -136,16 +136,16 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                             supportsPassword = auth.optBoolean("password", false),
                             supportsCookie = auth.optBoolean("cookie", false),
                             supportsWebLogin = auth.optBoolean("webLogin", false),
-                            webLoginUrl = auth.optString("webLoginUrl").ifBlank { null },
-                            webLoginTitle = auth.optString("webLoginTitle").ifBlank { null },
-                            webLoginHint = auth.optString("webLoginHint").ifBlank { null },
-                            webLoginExtractScript = auth.optString("webLoginExtractScript").ifBlank { null },
-                            webLoginTokenLabel = auth.optString("webLoginTokenLabel").ifBlank { null },
-                            loginButtonLabel = auth.optString("loginButtonLabel").ifBlank { null },
+                            webLoginUrl = auth.optCleanStringOrNull("webLoginUrl"),
+                            webLoginTitle = auth.optCleanStringOrNull("webLoginTitle"),
+                            webLoginHint = auth.optCleanStringOrNull("webLoginHint"),
+                            webLoginExtractScript = auth.optCleanStringOrNull("webLoginExtractScript"),
+                            webLoginTokenLabel = auth.optCleanStringOrNull("webLoginTokenLabel"),
+                            loginButtonLabel = auth.optCleanStringOrNull("loginButtonLabel"),
                             hasLibrary = auth.optBoolean("hasLibrary", false),
-                            nickname = prof?.optString("nickname").orEmpty(),
+                            nickname = prof?.optCleanString("nickname").orEmpty(),
                             avatarUrl = DirectHttp.normalizeHttpsUrl(rawAvatar),
-                            membershipLabel = mem?.optString("label").orEmpty(),
+                            membershipLabel = mem?.optCleanString("label").orEmpty(),
                             qrChannels = channels,
                         ),
                     )

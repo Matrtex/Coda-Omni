@@ -1,15 +1,22 @@
-// Android 社区扩展按需下载卡片组件：基于开放标签自动发现，隐藏地址输入栏，支持首次免责确认与折叠自定义源兜底。
+// Android 统一音乐平台与社区扩展卡片：将社区按需下载与已安装平台账号登录/同步/卸载合二为一，彻底消除双版块冗余。
 
 package dev.codaomni.android.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
@@ -18,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,18 +34,37 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.BootstrapCatalogModel
+import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginRepoEntryModel
+
+private data class UnifiedPlatformEntry(
+    val id: String,
+    val name: String,
+    val version: String,
+    val description: String,
+    val iconUrl: String?,
+    val brandColor: String,
+    val glyph: String,
+    val repoEntry: PluginRepoEntryModel?,
+    val account: PlatformAccountModel?,
+) {
+    val installed: Boolean get() = account != null || (repoEntry?.installed == true)
+    val updateAvailable: Boolean get() = repoEntry?.updateAvailable == true
+}
 
 @Composable
 fun PluginHubCatalogCard(
     hubUrlInput: String,
     onHubUrlChange: (String) -> Unit,
     catalog: BootstrapCatalogModel,
+    installedAccounts: List<PlatformAccountModel>,
     busyPluginId: String?,
     isLight: Boolean,
     spec: LiquidGlassSpec,
@@ -49,28 +76,71 @@ fun PluginHubCatalogCard(
     onResetDiscovery: () -> Unit,
     onDownloadAll: () -> Unit,
     onDownloadOne: (PluginRepoEntryModel) -> Unit,
-    onUninstallOne: (PluginRepoEntryModel) -> Unit,
+    onLoginAccount: (PlatformAccountModel) -> Unit,
+    onSyncLikedAccount: (PlatformAccountModel) -> Unit,
+    onLogoutAccount: (PlatformAccountModel) -> Unit,
+    onUninstallById: (pluginId: String, name: String) -> Unit,
 ) {
     var showCustomSource by remember { mutableStateOf(false) }
     var pendingDownloadAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val hasDownloadable = catalog.items.any { !it.installed || it.updateAvailable }
     val isCustom = catalog.discoveryMode == "custom"
 
-    fun runWithDisclaimer(action: () -> Unit) {
-        if (catalog.disclaimerAccepted) {
-            action()
-        } else {
-            pendingDownloadAction = action
+    // 合并社区扩展目录与本机已安装平台账号，避免同一平台在页面中重复出现两遍
+    val unifiedItems = remember(catalog.items, installedAccounts) {
+        val accByPlugin = installedAccounts.associateBy { it.pluginId.lowercase() }
+        val accBySource = installedAccounts.associateBy { it.sourceId.lowercase() }
+        val consumedAccKeys = HashSet<String>()
+        val merged = mutableListOf<UnifiedPlatformEntry>()
+
+        for (entry in catalog.items) {
+            val key = entry.id.lowercase()
+            val acc = accByPlugin[key] ?: accBySource[key]
+            if (acc != null) consumedAccKeys.add(acc.sourceId.lowercase())
+            merged.add(
+                UnifiedPlatformEntry(
+                    id = entry.id,
+                    name = acc?.name?.ifBlank { entry.name } ?: entry.name,
+                    version = entry.version,
+                    description = entry.description,
+                    iconUrl = acc?.iconUrl?.ifBlank { entry.iconUrl } ?: entry.iconUrl,
+                    brandColor = acc?.brandColor?.ifBlank { entry.brandColor } ?: entry.brandColor,
+                    glyph = acc?.glyph?.ifBlank { entry.glyph } ?: entry.glyph,
+                    repoEntry = entry,
+                    account = acc,
+                ),
+            )
         }
+        for (acc in installedAccounts) {
+            if (acc.sourceId.lowercase() in consumedAccKeys) continue
+            merged.add(
+                UnifiedPlatformEntry(
+                    id = acc.pluginId,
+                    name = acc.name,
+                    version = "",
+                    description = acc.description,
+                    iconUrl = acc.iconUrl,
+                    brandColor = acc.brandColor,
+                    glyph = acc.glyph,
+                    repoEntry = null,
+                    account = acc,
+                ),
+            )
+        }
+        merged
+    }
+
+    fun runWithDisclaimer(action: () -> Unit) {
+        if (catalog.disclaimerAccepted) action() else pendingDownloadAction = action
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .iosLiquidGlass(
-                cornerRadius = 18.dp,
-                tintAlpha = if (isLight) 0.80f else 0.36f,
-                elevation = if (isLight) 8.dp else 6.dp,
+                cornerRadius = 20.dp,
+                tintAlpha = if (isLight) 0.82f else 0.38f,
+                elevation = if (isLight) 10.dp else 8.dp,
                 isLight = isLight,
             )
             .padding(14.dp),
@@ -81,18 +151,18 @@ fun PluginHubCatalogCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = catalog.catalogName.ifBlank { "可下载的音乐平台（社区扩展）" },
+                    text = "音乐平台与扩展 (${unifiedItems.size})",
                     color = spec.foregroundInk,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.5.sp,
+                    fontSize = 15.sp,
                 )
                 Text(
                     text = if (isCustom) {
-                        "当前使用自定义扩展源；点击下方「点击下载」即可装入本机 QuickJS 沙盒运行。"
+                        "自定义扩展源 · 下载后即可免登录播控或绑定账号同步歌单"
                     } else {
-                        "自动发现开放社区扩展；按需点击下载至本机 QuickJS 沙盒运行，零配置即装即用。"
+                        "按需下载社区平台扩展，已装平台可直接登录账号或卸载"
                     },
                     color = spec.secondaryInk,
                     fontSize = 11.5.sp,
@@ -104,8 +174,10 @@ fun PluginHubCatalogCard(
                     enabled = busyPluginId == null,
                     shape = IosSquircleShape(99.dp),
                     colors = secondaryBtnColors,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp),
                 ) {
-                    Text(if (busyPluginId == "__refresh__") "刷新中" else "刷新", fontSize = 11.sp)
+                    Text(if (busyPluginId == "__refresh__") "刷新中" else "刷新", fontSize = 11.5.sp)
                 }
                 if (hasDownloadable) {
                     Button(
@@ -113,6 +185,8 @@ fun PluginHubCatalogCard(
                         enabled = busyPluginId == null,
                         shape = IosSquircleShape(99.dp),
                         colors = primaryBtnColors,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp),
                     ) {
                         Text(
                             text = if (busyPluginId == "__all__") "下载中…" else "全部下载",
@@ -124,92 +198,32 @@ fun PluginHubCatalogCard(
             }
         }
 
-        if (catalog.items.isEmpty()) {
+        if (unifiedItems.isEmpty()) {
             Text(
-                text = "正在通过开放社区协议自动发现扩展目录；若暂未加载，请检查网络或代理后点击「刷新」，或展开下方自定义扩展源。",
+                text = "正在自动发现社区扩展目录；若暂未加载，请检查网络后点击「刷新」，或展开下方自定义扩展源。",
                 color = spec.mutedInk,
                 fontSize = 11.5.sp,
             )
         } else {
-            catalog.items.forEach { entry ->
-                val itemShape = IosSquircleShape(14.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(itemShape)
-                        .background(spec.surfaceCardBg)
-                        .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, itemShape) else Modifier)
-                        .padding(11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    PlatformLogoIcon(
-                        sourceId = entry.id,
-                        name = entry.name,
-                        size = 36.dp,
-                        radius = 9.dp,
-                        iconUrl = entry.iconUrl,
-                        brandColorHex = entry.brandColor,
-                        glyph = entry.glyph,
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "${entry.name}  v${entry.version}",
-                            color = spec.foregroundInk,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = entry.description.ifBlank { "按需下载至本机沙盒运行" },
-                            color = spec.secondaryInk,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (!entry.installed || entry.updateAvailable) {
-                        Button(
-                            onClick = { runWithDisclaimer { onDownloadOne(entry) } },
-                            enabled = busyPluginId == null,
-                            shape = IosSquircleShape(99.dp),
-                            colors = primaryBtnColors,
-                        ) {
-                            Text(
-                                text = when {
-                                    busyPluginId == entry.id -> "下载中…"
-                                    entry.updateAvailable -> "更新"
-                                    else -> "点击下载"
-                                },
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = "已下载",
-                            color = if (isLight) Color(0xFF15803D) else Color(0xFF4ADE80),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    if (entry.installed) {
-                        Button(
-                            onClick = { onUninstallOne(entry) },
-                            enabled = busyPluginId == null,
-                            shape = IosSquircleShape(99.dp),
-                            colors = secondaryBtnColors,
-                        ) {
-                            Text("卸载", fontSize = 11.sp)
-                        }
-                    }
-                }
+            unifiedItems.forEach { item ->
+                UnifiedPlatformItemCard(
+                    item = item,
+                    busyPluginId = busyPluginId,
+                    isLight = isLight,
+                    spec = spec,
+                    primaryBtnColors = primaryBtnColors,
+                    secondaryBtnColors = secondaryBtnColors,
+                    onDownload = { entry -> runWithDisclaimer { onDownloadOne(entry) } },
+                    onLogin = onLoginAccount,
+                    onSyncLiked = onSyncLikedAccount,
+                    onLogout = onLogoutAccount,
+                    onUninstall = { onUninstallById(item.account?.pluginId ?: item.id, item.name) },
+                )
             }
         }
 
         Text(
-            text = if (showCustomSource) "收起自定义扩展源 / 深链 ▴" else "高级：自定义扩展源 / 深链 ▾",
+            text = if (showCustomSource) "收起自定义扩展源 / 深链 ▴" else "自定义扩展源 / 深链 ▾",
             color = spec.mutedInk,
             fontSize = 11.5.sp,
             modifier = Modifier
@@ -262,17 +276,223 @@ fun PluginHubCatalogCard(
                 )
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDownloadAction = null
-                        action()
-                    },
-                ) { Text("同意并下载") }
+                TextButton(onClick = { pendingDownloadAction = null; action() }) { Text("同意并下载") }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDownloadAction = null }) { Text("取消") }
             },
         )
+    }
+}
+
+@Composable
+private fun UnifiedPlatformItemCard(
+    item: UnifiedPlatformEntry,
+    busyPluginId: String?,
+    isLight: Boolean,
+    spec: LiquidGlassSpec,
+    primaryBtnColors: ButtonColors,
+    secondaryBtnColors: ButtonColors,
+    onDownload: (PluginRepoEntryModel) -> Unit,
+    onLogin: (PlatformAccountModel) -> Unit,
+    onSyncLiked: (PlatformAccountModel) -> Unit,
+    onLogout: (PlatformAccountModel) -> Unit,
+    onUninstall: () -> Unit,
+) {
+    val acc = item.account
+    var userAvatarBmp by remember(acc?.avatarUrl, acc?.loggedIn) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(acc?.avatarUrl, acc?.loggedIn) {
+        if (acc != null && acc.loggedIn && !acc.avatarUrl.isNullOrBlank()) {
+            userAvatarBmp = ArtworkCache.loadBitmapAndPalette(acc.avatarUrl, "pf-${acc.sourceId}").first
+        } else {
+            userAvatarBmp = null
+        }
+    }
+
+    val itemShape = IosSquircleShape(14.dp)
+    val isBusy = busyPluginId == item.id
+    val accentGreen = if (isLight) Color(0xFF15803D) else Color(0xFF4ADE80)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(itemShape)
+            .background(spec.surfaceCardBg)
+            .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, itemShape) else Modifier)
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            PlatformLogoIcon(
+                sourceId = acc?.sourceId ?: item.id,
+                name = item.name,
+                size = 38.dp,
+                radius = 10.dp,
+                iconUrl = item.iconUrl,
+                brandColorHex = item.brandColor,
+                glyph = item.glyph,
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = item.name,
+                        color = spec.foregroundInk,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (item.installed) {
+                        Text(
+                            text = if (acc?.loggedIn == true) "已登录" else "已安装",
+                            color = accentGreen,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    } else if (item.version.isNotBlank()) {
+                        Text(
+                            text = "v${item.version}",
+                            color = spec.mutedInk,
+                            fontSize = 10.5.sp,
+                        )
+                    }
+                }
+                val subtitle = when {
+                    acc != null && acc.loggedIn -> {
+                        val badge = if (acc.membershipLabel.isNotBlank()) " · ${acc.membershipLabel}" else ""
+                        "${acc.nickname.ifBlank { "已认证听友" }}$badge"
+                    }
+                    item.installed -> "访客音源已就绪 · 无需登录即可浏览与播放"
+                    else -> item.description.ifBlank { "按需下载至本机 QuickJS 沙盒运行" }
+                }
+                Text(
+                    text = subtitle,
+                    color = if (acc?.loggedIn == true) accentGreen else spec.secondaryInk,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (acc != null && acc.loggedIn) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(spec.activePillBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (userAvatarBmp != null) {
+                        Image(
+                            bitmap = userAvatarBmp!!,
+                            contentDescription = acc.nickname,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(
+                            text = acc.nickname.take(1).uppercase().ifEmpty { "友" },
+                            color = spec.foregroundInk,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            } else if (!item.installed && item.repoEntry != null) {
+                Button(
+                    onClick = { onDownload(item.repoEntry) },
+                    enabled = busyPluginId == null,
+                    shape = IosSquircleShape(99.dp),
+                    colors = primaryBtnColors,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Text(
+                        text = if (isBusy) "下载中…" else "下载",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        if (item.installed) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (acc != null && acc.supported && !acc.loggedIn) {
+                    Button(
+                        onClick = { onLogin(acc) },
+                        enabled = busyPluginId == null,
+                        shape = IosSquircleShape(99.dp),
+                        colors = primaryBtnColors,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        Text(
+                            text = resolvePlatformLoginLabel(acc),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (acc != null && acc.loggedIn && acc.hasLibrary) {
+                    Button(
+                        onClick = { onSyncLiked(acc) },
+                        enabled = busyPluginId == null,
+                        shape = IosSquircleShape(99.dp),
+                        colors = secondaryBtnColors,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        Text("同步喜欢", fontSize = 11.5.sp, maxLines = 1)
+                    }
+                }
+                if (acc != null && acc.loggedIn) {
+                    Button(
+                        onClick = { onLogout(acc) },
+                        enabled = busyPluginId == null,
+                        shape = IosSquircleShape(99.dp),
+                        colors = secondaryBtnColors,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        Text("退出", fontSize = 11.5.sp, maxLines = 1)
+                    }
+                }
+                if (item.updateAvailable && item.repoEntry != null) {
+                    Button(
+                        onClick = { onDownload(item.repoEntry) },
+                        enabled = busyPluginId == null,
+                        shape = IosSquircleShape(99.dp),
+                        colors = primaryBtnColors,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        Text(if (isBusy) "更新中…" else "更新", fontSize = 11.5.sp, maxLines = 1)
+                    }
+                }
+                Button(
+                    onClick = onUninstall,
+                    enabled = busyPluginId == null,
+                    shape = IosSquircleShape(99.dp),
+                    colors = secondaryBtnColors,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Text(if (isBusy) "处理中…" else "卸载", fontSize = 11.5.sp, maxLines = 1)
+                }
+            }
+        }
     }
 }
 

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +37,7 @@ fun FloatingMiniPlayer(
     song: SongModel?,
     artwork: ImageBitmap?,
     isPlaying: Boolean,
+    isLoading: Boolean = false,
     onOpenNowPlaying: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
@@ -98,13 +100,21 @@ fun FloatingMiniPlayer(
             )
         }
         IconButton(onClick = onTogglePlay, modifier = Modifier.size(38.dp)) {
-            CodaSfIcon(
-                glyph = if (isPlaying && song != null) CodaSfGlyph.Pause else CodaSfGlyph.Play,
-                contentDescription = "播放暂停",
-                tint = if (song != null) spec.foregroundInk else spec.mutedInk,
-                size = 20.dp,
-                modifier = Modifier.offset(x = if (isPlaying && song != null) 0.dp else 1.dp),
-            )
+            if (isLoading && song != null) {
+                CircularProgressIndicator(
+                    color = spec.foregroundInk,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp),
+                )
+            } else {
+                CodaSfIcon(
+                    glyph = if (isPlaying && song != null) CodaSfGlyph.Pause else CodaSfGlyph.Play,
+                    contentDescription = "播放暂停",
+                    tint = if (song != null) spec.foregroundInk else spec.mutedInk,
+                    size = 20.dp,
+                    modifier = Modifier.offset(x = if (isPlaying && song != null) 0.dp else 1.dp),
+                )
+            }
         }
         IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
             CodaSfIcon(

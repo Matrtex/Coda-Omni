@@ -33,6 +33,9 @@ internal class QuickJsPluginHost(
     private val cookies = mutableListOf<JSONObject>()
     private val kvMap = linkedMapOf<String, Any?>()
     private val secretsMap = linkedMapOf<String, String>()
+    private val recentBodies = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean = size > 12
+    }
     private val deviceId: String = loadOrCreateDeviceId()
 
     init {
@@ -52,8 +55,8 @@ internal class QuickJsPluginHost(
         val code = entryFile.readText(Charsets.UTF_8)
 
         val runtime = QuickJs.create(Dispatchers.IO)
-        runtime.memoryLimit = 64L * 1024L * 1024L
-        runtime.maxStackSize = 2L * 1024L * 1024L
+        runtime.memoryLimit = 128L * 1024L * 1024L
+        runtime.maxStackSize = 4L * 1024L * 1024L
 
         runtime.function("__host_sync") { args ->
             val op = args.getOrNull(0)?.toString().orEmpty()
@@ -210,6 +213,11 @@ internal class QuickJsPluginHost(
                     }
                     true
                 }
+                "fetch_body_b64" -> {
+                    val bid = p.optString("id")
+                    val bytes = synchronized(recentBodies) { recentBodies[bid] }
+                    if (bytes != null) Base64.getEncoder().encodeToString(bytes) else ""
+                }
                 else -> PluginCryptoOps.handleSyncOp(op, p)
                     ?: throw IllegalArgumentException("未知宿主同步操作: $op")
             }
@@ -311,7 +319,7 @@ internal class QuickJsPluginHost(
 
         val followRedirects = !p.optString("redirect", "follow").equals("manual", ignoreCase = true)
         val insecureLocalTls = p.optBoolean("insecureLocalTls", false)
-        val timeout = p.optInt("timeout", 20_000).coerceIn(2_000, 30_000)
+        val timeout = p.optInt("timeout", 12_000).coerceIn(2_000, 15_000)
 
         val resp = DirectHttp.send(
             method = method,
@@ -319,7 +327,7 @@ internal class QuickJsPluginHost(
             contentType = contentType,
             bodyBytes = bodyBytes,
             headers = headers,
-            connectTimeoutMs = minOf(timeout, 10_000),
+            connectTimeoutMs = minOf(timeout, 6_000),
             readTimeoutMs = timeout,
             followRedirects = followRedirects,
             insecureLocalTls = insecureLocalTls,
@@ -333,6 +341,8 @@ internal class QuickJsPluginHost(
         resp.headers.forEach { (k, v) -> respHeadersJson.put(k, v) }
         val setCookiesArr = JSONArray()
         resp.setCookieLines.forEach { setCookiesArr.put(it) }
+        val bodyId = UUID.randomUUID().toString()
+        synchronized(recentBodies) { recentBodies[bodyId] = resp.bytes }
         return JSONObject()
             .put("status", resp.code)
             .put("statusText", resp.statusText)
@@ -340,7 +350,7 @@ internal class QuickJsPluginHost(
             .put("redirected", resp.finalUrl != rawUrl)
             .put("headers", respHeadersJson)
             .put("setCookies", setCookiesArr)
-            .put("bodyBase64", Base64.getEncoder().encodeToString(resp.bytes))
+            .put("bodyId", bodyId)
             .put("text", resp.text)
     }
 

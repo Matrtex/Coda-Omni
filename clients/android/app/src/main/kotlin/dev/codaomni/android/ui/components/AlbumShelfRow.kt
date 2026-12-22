@@ -114,29 +114,31 @@ fun HorizontalAlbumRow(
     }
 }
 
-/** 主页分区可点击标题头：标题 + 箭头 + 可选数量角标。 */
+/** 主页分区标题头：标题 + 可选箭头（传入 onClick 时显示）+ 可选数量角标。 */
 @Composable
 fun HomeSectionHeader(
     title: String,
     countBadge: String?,
     spec: LiquidGlassSpec,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
             .clip(IosSquircleShape(10.dp))
-            .clickable(onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(text = title, color = spec.foregroundInk, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-        CodaSfIcon(
-            glyph = CodaSfGlyph.ChevronRight,
-            tint = spec.mutedInk,
-            size = 15.dp,
-            contentDescription = "查看全部",
-        )
+        if (onClick != null) {
+            CodaSfIcon(
+                glyph = CodaSfGlyph.ChevronRight,
+                tint = spec.mutedInk,
+                size = 15.dp,
+                contentDescription = "查看全部",
+            )
+        }
         if (!countBadge.isNullOrBlank()) {
             Text(text = countBadge, color = spec.mutedInk, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
         }

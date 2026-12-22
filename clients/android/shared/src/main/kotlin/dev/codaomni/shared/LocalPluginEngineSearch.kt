@@ -3,88 +3,197 @@
 package dev.codaomni.shared
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+
+data class SearchBundleResult(
+    val songs: List<SongModel> = emptyList(),
+    val artists: List<ArtistItemModel> = emptyList(),
+    val albums: List<AlbumItemModel> = emptyList(),
+)
+
+private data class CachedSourceSearch(
+    val expiresAtMs: Long,
+    val bundle: SearchBundleResult,
+)
+
+private val sourceSearchCache = ConcurrentHashMap<String, CachedSourceSearch>()
+private const val SEARCH_CACHE_TTL_MS = 120_000L
+private const val SEARCH_SOURCE_TIMEOUT_MS = 6_000L
+
+/** 单沙盒三路并发 + 多平台流式回调聚合搜索：最快平台约 300ms 即可出首屏，无需苦等慢源。 */
+suspend fun LocalPluginEngine.searchBundleStreaming(
+    keyword: String,
+    sourceId: String = "aggregate",
+    onPartial: suspend (SearchBundleResult) -> Unit,
+): SearchBundleResult = coroutineScope {
+    val kw = keyword.trim()
+    if (kw.isEmpty()) return@coroutineScope SearchBundleResult()
+    val hosts = enabledHosts()
+    val targets = if (sourceId.isBlank() || sourceId.equals("aggregate", true)) {
+        hosts
+    } else {
+        hosts.filter { it.first.sourceId.equals(sourceId, true) }
+    }.filter { it.second.hasCapability(it.first.sourceId, "search@1") }
+
+    if (targets.isEmpty()) return@coroutineScope SearchBundleResult()
+
+    val mergeLock = Mutex()
+    val songBuckets = LinkedHashMap<String, List<SongModel>>()
+    val artistBuckets = LinkedHashMap<String, List<ArtistItemModel>>()
+    val albumBuckets = LinkedHashMap<String, List<AlbumItemModel>>()
+
+    fun buildSnapshot(): SearchBundleResult {
+        val songs = interleaveSearchBuckets(songBuckets.values.toList())
+        val seenAr = HashSet<String>()
+        val artists = interleaveSearchBuckets(artistBuckets.values.toList())
+            .filter { seenAr.add("${it.sourceId}:${it.id}:${it.name.lowercase()}") }
+            .take(28)
+        val seenAl = HashSet<String>()
+        val albums = interleaveSearchBuckets(albumBuckets.values.toList())
+            .filter { seenAl.add("${it.sourceId}:${it.id}") }
+            .take(30)
+        return SearchBundleResult(songs = songs, artists = artists, albums = albums)
+    }
+
+    val jobs = targets.map { (rec, host) ->
+        async(Dispatchers.IO) {
+            val cacheKey = "${rec.sourceId.lowercase()}:${kw.lowercase()}"
+            val now = System.currentTimeMillis()
+            val cached = sourceSearchCache[cacheKey]?.takeIf { it.expiresAtMs > now }?.bundle
+            val bundle = cached ?: withTimeoutOrNull(SEARCH_SOURCE_TIMEOUT_MS) {
+                val res = runCatching {
+                    host.invoke(
+                        rec.sourceId,
+                        "search@1",
+                        "__bundle",
+                        JSONArray().put(kw).put(20).put(14).put(16).put(0),
+                    ) as? JSONObject
+                }.getOrNull() ?: return@withTimeoutOrNull null
+                val sArr = res.optJSONObject("songs")?.let { it.optJSONArray("items") ?: it.optJSONArray("songs") }
+                val arArr = res.optJSONObject("artists")?.let { it.optJSONArray("items") ?: it.optJSONArray("artists") }
+                val alArr = res.optJSONObject("albums")?.let { it.optJSONArray("items") ?: it.optJSONArray("albums") }
+                val songs = buildList {
+                    if (sArr != null) for (i in 0 until sArr.length()) sArr.optJSONObject(i)?.let { add(parsePluginSong(it, rec.sourceId)) }
+                }
+                val artists = buildList {
+                    if (arArr != null) for (i in 0 until arArr.length()) parseArtistSummaryJson(arArr.optJSONObject(i), rec.sourceId, rec.name)?.let { add(it) }
+                }
+                val albums = buildList {
+                    if (alArr != null) for (i in 0 until alArr.length()) parseAlbumSummaryJson(alArr.optJSONObject(i), rec.sourceId)?.let { add(it) }
+                }
+                SearchBundleResult(songs, artists, albums).also { b ->
+                    if (b.songs.isNotEmpty() || b.artists.isNotEmpty() || b.albums.isNotEmpty()) {
+                        sourceSearchCache[cacheKey] = CachedSourceSearch(now + SEARCH_CACHE_TTL_MS, b)
+                    }
+                }
+            } ?: return@async
+
+            if (bundle.songs.isEmpty() && bundle.artists.isEmpty() && bundle.albums.isEmpty()) return@async
+            val snap = mergeLock.withLock {
+                if (bundle.songs.isNotEmpty()) songBuckets[rec.sourceId] = bundle.songs
+                if (bundle.artists.isNotEmpty()) artistBuckets[rec.sourceId] = bundle.artists
+                if (bundle.albums.isNotEmpty()) albumBuckets[rec.sourceId] = bundle.albums
+                buildSnapshot()
+            }
+            onPartial(snap)
+        }
+    }
+    jobs.awaitAll()
+    mergeLock.withLock { buildSnapshot() }
+}
+
+suspend fun BridgeApiClient.aggregateSearchBundleStreaming(
+    keyword: String,
+    sourceId: String = "aggregate",
+    onPartial: suspend (SearchBundleResult) -> Unit,
+): SearchBundleResult = withContext(Dispatchers.IO) {
+    if (remoteBridgeOnline) {
+        val (songs, artists, albums) = coroutineScope {
+            val s = async { aggregateSearchSongs(keyword, sourceId) }
+            val ar = async { aggregateSearchArtists(keyword, sourceId) }
+            val al = async { aggregateSearchAlbums(keyword, sourceId) }
+            Triple(s.await(), ar.await(), al.await())
+        }
+        return@withContext SearchBundleResult(songs, artists, albums).also { onPartial(it) }
+    }
+    pluginEngine.searchBundleStreaming(keyword, sourceId, onPartial)
+}
 
 suspend fun LocalPluginEngine.searchArtists(
     keyword: String,
     sourceId: String = "aggregate",
     limit: Int = 14,
-): List<ArtistItemModel> {
+): List<ArtistItemModel> = coroutineScope {
     val kw = keyword.trim()
-    if (kw.isEmpty()) return emptyList()
+    if (kw.isEmpty()) return@coroutineScope emptyList()
     val hosts = enabledHosts()
     val targets = if (sourceId.isBlank() || sourceId.equals("aggregate", true)) {
         hosts
     } else {
         hosts.filter { it.first.sourceId.equals(sourceId, true) }
     }
-    val seen = HashSet<String>()
-    val buckets = mutableListOf<List<ArtistItemModel>>()
-    for ((rec, host) in targets) {
-        if (!host.hasCapability(rec.sourceId, "search@1")) continue
-        val res = runCatching {
-            host.invoke(
-                rec.sourceId,
-                "search@1",
-                "searchArtists",
-                JSONArray().put(kw).put(limit).put(0),
-            ) as? JSONObject
-        }.getOrNull() ?: runCatching {
-            val query = JSONObject().put("keyword", kw).put("type", "artists").put("limit", limit).put("offset", 0)
-            host.invoke(rec.sourceId, "search@1", "search", JSONArray().put(query)) as? JSONObject
-        }.getOrNull() ?: continue
-        val arr = res.optJSONArray("items") ?: res.optJSONArray("artists") ?: continue
-        val list = buildList {
-            for (i in 0 until arr.length()) {
-                val parsed = parseArtistSummaryJson(arr.optJSONObject(i), rec.sourceId, rec.name) ?: continue
-                if (seen.add("${parsed.sourceId}:${parsed.id}:${parsed.name.lowercase()}")) add(parsed)
-            }
+    val buckets = targets.map { (rec, host) ->
+        async(Dispatchers.IO) {
+            if (!host.hasCapability(rec.sourceId, "search@1")) return@async emptyList()
+            withTimeoutOrNull(SEARCH_SOURCE_TIMEOUT_MS) {
+                val res = runCatching {
+                    host.invoke(rec.sourceId, "search@1", "searchArtists", JSONArray().put(kw).put(limit).put(0)) as? JSONObject
+                }.getOrNull() ?: runCatching {
+                    val query = JSONObject().put("keyword", kw).put("type", "artists").put("limit", limit).put("offset", 0)
+                    host.invoke(rec.sourceId, "search@1", "search", JSONArray().put(query)) as? JSONObject
+                }.getOrNull() ?: return@withTimeoutOrNull emptyList()
+                val arr = res.optJSONArray("items") ?: res.optJSONArray("artists") ?: return@withTimeoutOrNull emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) parseArtistSummaryJson(arr.optJSONObject(i), rec.sourceId, rec.name)?.let { add(it) }
+                }
+            }.orEmpty()
         }
-        if (list.isNotEmpty()) buckets.add(list)
-    }
-    return interleaveSearchBuckets(buckets).take(28)
+    }.awaitAll().filter { it.isNotEmpty() }
+    val seen = HashSet<String>()
+    interleaveSearchBuckets(buckets).filter { seen.add("${it.sourceId}:${it.id}:${it.name.lowercase()}") }.take(28)
 }
 
 suspend fun LocalPluginEngine.searchAlbums(
     keyword: String,
     sourceId: String = "aggregate",
     limit: Int = 16,
-): List<AlbumItemModel> {
+): List<AlbumItemModel> = coroutineScope {
     val kw = keyword.trim()
-    if (kw.isEmpty()) return emptyList()
+    if (kw.isEmpty()) return@coroutineScope emptyList()
     val hosts = enabledHosts()
     val targets = if (sourceId.isBlank() || sourceId.equals("aggregate", true)) {
         hosts
     } else {
         hosts.filter { it.first.sourceId.equals(sourceId, true) }
     }
-    val seen = HashSet<String>()
-    val buckets = mutableListOf<List<AlbumItemModel>>()
-    for ((rec, host) in targets) {
-        if (!host.hasCapability(rec.sourceId, "search@1")) continue
-        val res = runCatching {
-            host.invoke(
-                rec.sourceId,
-                "search@1",
-                "searchAlbums",
-                JSONArray().put(kw).put(limit).put(0),
-            ) as? JSONObject
-        }.getOrNull() ?: runCatching {
-            val query = JSONObject().put("keyword", kw).put("type", "albums").put("limit", limit).put("offset", 0)
-            host.invoke(rec.sourceId, "search@1", "search", JSONArray().put(query)) as? JSONObject
-        }.getOrNull() ?: continue
-        val arr = res.optJSONArray("items") ?: res.optJSONArray("albums") ?: continue
-        val list = buildList {
-            for (i in 0 until arr.length()) {
-                val parsed = parseAlbumSummaryJson(arr.optJSONObject(i), rec.sourceId) ?: continue
-                if (seen.add("${parsed.sourceId}:${parsed.id}")) add(parsed)
-            }
+    val buckets = targets.map { (rec, host) ->
+        async(Dispatchers.IO) {
+            if (!host.hasCapability(rec.sourceId, "search@1")) return@async emptyList()
+            withTimeoutOrNull(SEARCH_SOURCE_TIMEOUT_MS) {
+                val res = runCatching {
+                    host.invoke(rec.sourceId, "search@1", "searchAlbums", JSONArray().put(kw).put(limit).put(0)) as? JSONObject
+                }.getOrNull() ?: runCatching {
+                    val query = JSONObject().put("keyword", kw).put("type", "albums").put("limit", limit).put("offset", 0)
+                    host.invoke(rec.sourceId, "search@1", "search", JSONArray().put(query)) as? JSONObject
+                }.getOrNull() ?: return@withTimeoutOrNull emptyList()
+                val arr = res.optJSONArray("items") ?: res.optJSONArray("albums") ?: return@withTimeoutOrNull emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) parseAlbumSummaryJson(arr.optJSONObject(i), rec.sourceId)?.let { add(it) }
+                }
+            }.orEmpty()
         }
-        if (list.isNotEmpty()) buckets.add(list)
-    }
-    return interleaveSearchBuckets(buckets).take(30)
+    }.awaitAll().filter { it.isNotEmpty() }
+    val seen = HashSet<String>()
+    interleaveSearchBuckets(buckets).filter { seen.add("${it.sourceId}:${it.id}") }.take(30)
 }
 
 suspend fun BridgeApiClient.aggregateSearchArtists(

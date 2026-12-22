@@ -8,31 +8,31 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.codaomni.android.AppFeedState
 import dev.codaomni.android.ui.components.AppleMusicEditorialRow
 import dev.codaomni.android.ui.components.AppleMusicSquareDiscoveryRow
+import dev.codaomni.android.ui.components.HomeFeedSkeleton
 import dev.codaomni.android.ui.components.HomeMoreSectionFooter
 import dev.codaomni.android.ui.components.HomeSectionHeader
 import dev.codaomni.android.ui.components.HomeUserPlaylistsSection
 import dev.codaomni.android.ui.components.HorizontalAlbumRow
 import dev.codaomni.android.ui.components.HorizontalPlaylistRow
+import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
@@ -45,6 +45,7 @@ import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.SongModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
@@ -82,6 +83,7 @@ fun HomeScreen(
     var openedSection by remember { mutableStateOf<HomeCollectionSection?>(null) }
     var detailTracks by remember { mutableStateOf<List<SongModel>>(emptyList()) }
     var detailLoading by remember { mutableStateOf(false) }
+    var pendingPlayJob by remember { mutableStateOf<Job?>(null) }
 
     val railState = rememberPersistentLazyListState("home:rail")
     val scope = rememberCoroutineScope()
@@ -160,8 +162,9 @@ fun HomeScreen(
 
     fun playPlaylistDirectly(playlist: PlaylistItemModel) {
         if (activePlaylistKey == playlist.playlistKey) { onTogglePlayPause(); return }
+        pendingPlayJob?.cancel()
         onShowToast("正在加载歌单「${playlist.name}」…")
-        scope.launch {
+        pendingPlayJob = scope.launch {
             val loaded = feedState.fetchPlaylistDetailCached(bridge, playlist.sourceId, playlist.id, playlist.name)
             if (loaded.isEmpty()) onShowToast("暂未获取到「${playlist.name}」的曲目") else onPlayTracks(loaded, 0, playlist.playlistKey)
         }
@@ -169,8 +172,9 @@ fun HomeScreen(
 
     fun playAlbumDirectly(album: AlbumItemModel) {
         if (activePlaylistKey == album.albumKey) { onTogglePlayPause(); return }
+        pendingPlayJob?.cancel()
         onShowToast("正在加载专辑「${album.name}」…")
-        scope.launch {
+        pendingPlayJob = scope.launch {
             val tracks = feedState.fetchAlbumDetailCached(bridge, album.sourceId, album.id, album.name, album.artistName)?.tracks.orEmpty()
             if (tracks.isEmpty()) onShowToast("暂未获取到「${album.name}」的专辑曲目") else onPlayTracks(tracks, 0, album.albumKey)
         }
@@ -216,28 +220,30 @@ fun HomeScreen(
     ) {
         if (loadingFeed && !hasAnyContent) {
             item(key = "home-loading") {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 72.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    CircularProgressIndicator(color = spec.foregroundInk, strokeWidth = 2.2.dp, modifier = Modifier.size(28.dp))
-                    Text("正在拉取各平台实时音乐推荐…", color = spec.secondaryInk, fontSize = 13.sp)
-                }
+                HomeFeedSkeleton(isLight = isLight)
             }
         } else {
             if (railSpecs.size > 1) {
                 item(key = "platform-rail") {
-                    HomePlatformRail(
-                        railState = railState,
-                        railSpecs = railSpecs,
-                        selectedSourceId = selectedSourceId,
-                        spec = spec,
-                        onSelect = { idx, id ->
-                            onSelectSource(id)
-                            scope.launch { railState.animateScrollToItem(idx) }
-                        },
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HomePlatformRail(
+                            railState = railState,
+                            railSpecs = railSpecs,
+                            selectedSourceId = selectedSourceId,
+                            spec = spec,
+                            onSelect = { idx, id ->
+                                onSelectSource(id)
+                                scope.launch { railState.animateScrollToItem(idx) }
+                            },
+                        )
+                        if (feedState.homeRefreshing) {
+                            LinearProgressIndicator(
+                                color = spec.foregroundInk.copy(alpha = 0.72f),
+                                trackColor = spec.surfaceCardBg,
+                                modifier = Modifier.fillMaxWidth().height(2.dp).clip(IosSquircleShape(99.dp)),
+                            )
+                        }
+                    }
                 }
             }
 

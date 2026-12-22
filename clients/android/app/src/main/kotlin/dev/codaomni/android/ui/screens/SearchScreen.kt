@@ -22,8 +22,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,6 +55,7 @@ import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlatformFilterChipRow
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
+import dev.codaomni.android.ui.components.TrackListSkeleton
 import dev.codaomni.android.ui.components.rememberPageBottomInset
 import dev.codaomni.android.ui.components.rememberPageTopInset
 import dev.codaomni.android.ui.components.rememberPersistentLazyListState
@@ -80,6 +81,7 @@ fun SearchScreen(
     artistResults: List<ArtistItemModel>,
     albumResults: List<AlbumItemModel>,
     searching: Boolean,
+    streamingMore: Boolean = false,
     activeSongKey: String?,
     activePlaylistKey: String?,
     isPlaying: Boolean,
@@ -249,10 +251,15 @@ fun SearchScreen(
         Spacer(modifier = Modifier.height(12.dp))
 
         val hasResults = results.isNotEmpty() || artistResults.isNotEmpty() || albumResults.isNotEmpty()
+        if (streamingMore && hasResults) {
+            LinearProgressIndicator(
+                color = spec.foregroundInk.copy(alpha = 0.72f),
+                trackColor = spec.surfaceCardBg,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).height(2.dp).clip(IosSquircleShape(99.dp)),
+            )
+        }
         if (searching) {
-            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 38.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = spec.foregroundInk, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
-            }
+            TrackListSkeleton(count = 6, isLight = isLight, modifier = Modifier.padding(top = 6.dp))
         } else if (!hasResults) {
             Text(
                 text = if (keyword.isBlank()) "轻点上方热门搜索词，或输入关键词检索单曲、歌手与专辑" else "暂无匹配结果，请尝试更换关键词",
