@@ -168,6 +168,12 @@ internal static class LyricsExperienceTests
         volVm.Volume = 0.35;
         AssertEqual(volVm.VolumeIconKey, "volumeLow", "中低音量自动切换单波低音量图标");
 
+        // 9. 第三方社区扩展确认采用统一液态玻璃弹窗，彻底消除系统原生 MessageBox
+        var catalogCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "ViewModels", "MainViewModel.Catalog.cs"));
+        var disclaimerXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Dialogs", "CommunityDisclaimerDialog.xaml"));
+        AssertTrue(!catalogCs.Contains("MessageBox.Show") && catalogCs.Contains("new CommunityDisclaimerDialog()"), "社区扩展确认使用统一液态玻璃弹窗而非系统原生 MessageBox");
+        AssertTrue(disclaimerXaml.Contains("IosSquircleBorder") && disclaimerXaml.Contains("PrimaryPillButtonStyle"), "社区扩展确认弹窗复用统一连续曲率圆角与胶囊按钮样式");
+
         return count;
     }
 }
