@@ -113,6 +113,66 @@ public static class LiquidGlassMaterial
 
     public static LiquidGlassOpticalSpec GetSpec(bool light) => light ? LightSpec : DarkSpec;
 
+    /// iOS 26 液态玻璃滑动透镜珠统一光学材质：中段高通透折射露出底下轨道分界，环绕菲涅尔高光边与弧面焦散，彻底告别浑浊灰块。
+    public sealed class SliderLensSpec
+    {
+        public required Brush BodyBrush { get; init; }
+        public required Brush FresnelEdgeBrush { get; init; }
+        public required Brush OuterRimBrush { get; init; }
+        public required Brush TopSheenBrush { get; init; }
+        public required Brush BottomCausticBrush { get; init; }
+        public required Brush RailTrackBrush { get; init; }
+        public required Brush FillTrackBrush { get; init; }
+        public required double ShadowBlurRadius { get; init; }
+        public required double ShadowDepth { get; init; }
+        public required double ShadowOpacity { get; init; }
+        public required byte ShadowPlateAlpha { get; init; }
+    }
+
+    public static SliderLensSpec LightSliderLensSpec { get; } = new()
+    {
+        BodyBrush = CreateThreeStopGradient(
+            Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF), 0.00,
+            Color.FromArgb(0x64, 0xFF, 0xFF, 0xFF), 0.48,
+            Color.FromArgb(0xD8, 0xF2, 0xF6, 0xFF), 1.00),
+        FresnelEdgeBrush = CreateThreeStopGradient(
+            Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF), 0.00,
+            Color.FromArgb(0xA4, 0xFF, 0xFF, 0xFF), 0.48,
+            Color.FromArgb(0xCC, 0xDC, 0xE6, 0xF8), 1.00),
+        OuterRimBrush = CreateFrozenSolid(0x28, 0x14, 0x1A, 0x28),
+        TopSheenBrush = CreateVerticalGradient(Color.FromArgb(0xE8, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)),
+        BottomCausticBrush = CreateVerticalGradient(Color.FromArgb(0x00, 0xD4, 0xE8, 0xFF), Color.FromArgb(0x9A, 0xE4, 0xF0, 0xFF)),
+        RailTrackBrush = CreateFrozenSolid(0x22, 0x14, 0x16, 0x20),
+        FillTrackBrush = LightSpec.ForegroundInkBrush,
+        ShadowBlurRadius = 8.5,
+        ShadowDepth = 1.6,
+        ShadowOpacity = 0.22,
+        ShadowPlateAlpha = 0x22
+    };
+
+    public static SliderLensSpec DarkSliderLensSpec { get; } = new()
+    {
+        BodyBrush = CreateThreeStopGradient(
+            Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF), 0.00,
+            Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF), 0.48,
+            Color.FromArgb(0x94, 0xE6, 0xF2, 0xFF), 1.00),
+        FresnelEdgeBrush = CreateThreeStopGradient(
+            Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF), 0.00,
+            Color.FromArgb(0x60, 0xFF, 0xFF, 0xFF), 0.50,
+            Color.FromArgb(0xAE, 0xFF, 0xFF, 0xFF), 1.00),
+        OuterRimBrush = CreateFrozenSolid(0x2C, 0x00, 0x00, 0x00),
+        TopSheenBrush = CreateVerticalGradient(Color.FromArgb(0xCE, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)),
+        BottomCausticBrush = CreateVerticalGradient(Color.FromArgb(0x00, 0x8C, 0xDC, 0xFF), Color.FromArgb(0x78, 0xD6, 0xEE, 0xFF)),
+        RailTrackBrush = CreateFrozenSolid(0x36, 0xFF, 0xFF, 0xFF),
+        FillTrackBrush = DarkSpec.ForegroundInkBrush,
+        ShadowBlurRadius = 10.0,
+        ShadowDepth = 2.0,
+        ShadowOpacity = 0.46,
+        ShadowPlateAlpha = 0x2A
+    };
+
+    public static SliderLensSpec GetSliderLensSpec(bool light) => light ? LightSliderLensSpec : DarkSliderLensSpec;
+
     public static Brush CreateFaceBrush(bool light, LiquidGlassVariant variant, bool hasLiveBackdrop = false)
     {
         if (variant == LiquidGlassVariant.FeatheredNav)

@@ -1,8 +1,12 @@
-// Windows 悬浮播放胶囊后台逻辑：按工作区黄金比例 φ⁻¹(0.618) 动态约束胶囊宽幅，并委托唯一 LiquidGlassSurface 渲染深浅液态玻璃。
+// Windows 悬浮播放胶囊后台逻辑：按工作区黄金比例 φ⁻¹(0.618) 动态约束胶囊宽幅、复用唯一液态玻璃材质与动态音量微胶囊交互。
 
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using CodaOmni.Windows.Services;
 using CodaOmni.Windows.ViewModels;
 
 namespace CodaOmni.Windows.Views.Shell;
@@ -16,16 +20,26 @@ public partial class FloatingPlayerBarView : UserControl
     public event EventHandler? VisualLayoutChanged;
     public event EventHandler? QueueDrawerToggleRequested;
 
+    private readonly DispatcherTimer _volumeHudHideTimer = new();
+    private bool _isVolumeDragging;
+
     private MainViewModel? Vm => DataContext as MainViewModel;
 
     public FloatingPlayerBarView()
     {
         InitializeComponent();
+        _volumeHudHideTimer.Interval = TimeSpan.FromMilliseconds(950);
+        _volumeHudHideTimer.Tick += (_, _) =>
+        {
+            _volumeHudHideTimer.Stop();
+            if (!_isVolumeDragging) SetVolumeHudVisible(false);
+        };
         Loaded += (_, _) =>
         {
             ApplyGoldenProportion(ActualWidth);
             ApplyThemeGlassTuning(Vm?.IsLightTheme ?? false);
         };
+        Unloaded += (_, _) => _volumeHudHideTimer.Stop();
     }
 
     /// 根据当前右侧工作区宽度计算 Apple Music 风格黄金比例（0.618）胶囊宽度，兼顾小窗留白与大屏优雅悬浮感。
@@ -47,13 +61,37 @@ public partial class FloatingPlayerBarView : UserControl
         }
     }
 
-    /// 统一切换唯一液态玻璃组件的深浅光学参数（零独立着色器或阴影定义）。
-    public void ApplyThemeGlassTuning(bool isLight) => BarGlass.IsLightTheme = isLight;
+    /// 统一切换唯一液态玻璃组件的深浅光学参数（同步适配音量微气泡极性）。
+    public void ApplyThemeGlassTuning(bool isLight)
+    {
+        BarGlass.IsLightTheme = isLight;
+        var spec = LiquidGlassMaterial.GetSpec(isLight);
+        VolumeHudPill.Background = spec.StandaloneFaceBrush;
+        VolumeHudPill.BorderBrush = isLight
+            ? CreateFrozenBrush(0x20, 0x14, 0x18, 0x24)
+            : CreateFrozenBrush(0x28, 0xFF, 0xFF, 0xFF);
+        VolumeHudText.Foreground = spec.ForegroundInkBrush;
+    }
 
     public void SyncBackdrop(FrameworkElement backdropSource) => BarGlass.SyncBackdrop(backdropSource);
 
     public void SetPreviewScrubVisual(bool active, double previewRatio = 0.38) =>
         FloatingProgressBar.SetPreviewScrubVisual(active, previewRatio);
+
+    private void ShowVolumeHudTransient()
+    {
+        SetVolumeHudVisible(true);
+        _volumeHudHideTimer.Stop();
+        if (!_isVolumeDragging) _volumeHudHideTimer.Start();
+    }
+
+    private void SetVolumeHudVisible(bool visible)
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(visible ? 140 : 200);
+        VolumeHudPill.BeginAnimation(OpacityProperty, new DoubleAnimation(visible ? 0.96 : 0.0, dur) { EasingFunction = ease });
+        VolumeHudTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(visible ? 0.0 : 4.0, dur) { EasingFunction = ease });
+    }
 
     private void OnHostSizeChanged(object sender, SizeChangedEventArgs e) =>
         ApplyGoldenProportion(e.NewSize.Width);
@@ -74,10 +112,41 @@ public partial class FloatingPlayerBarView : UserControl
     private void OnFloatingScrubCommitted(double seconds) => Vm?.EndScrubMs((long)(seconds * 1000.0));
     private void OnFloatingEmptyTrackClicked() => Vm?.NotifyEmptyTrackInteraction();
 
+    private void OnToggleMuteClick(object sender, RoutedEventArgs e)
+    {
+        Vm?.ToggleMute();
+        ShowVolumeHudTransient();
+    }
+
+    private void OnVolumeScrubStarted()
+    {
+        _isVolumeDragging = true;
+        ShowVolumeHudTransient();
+    }
+
+    private void OnVolumeScrubPreview(double vol)
+    {
+        if (VolumeHudPill.Opacity < 0.5) SetVolumeHudVisible(true);
+    }
+
+    private void OnVolumeScrubCommitted(double vol)
+    {
+        _isVolumeDragging = false;
+        ShowVolumeHudTransient();
+    }
+
     private void OnVolumeMouseWheel(object sender, MouseWheelEventArgs e)
     {
         if (Vm is null || e.Delta == 0) return;
         Vm.AdjustVolumeByDelta(e.Delta > 0 ? 0.05 : -0.05);
+        ShowVolumeHudTransient();
         e.Handled = true;
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        brush.Freeze();
+        return brush;
     }
 }

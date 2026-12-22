@@ -239,7 +239,9 @@
                                                  Minimum="0" Maximum="1"
                                                  Value="{Binding Volume, Mode=TwoWay}"
                                                  IsLiveCommit="True"
+                                                 AlwaysShowThumb="True"
                                                  IsLightBackdrop="{Binding IsStageBrightBackdrop}"
+                                                 Height="22"
                                                  VerticalAlignment="Center" />
                         <shell:CodaGlyphIcon x:Name="StageVolHighIcon" Grid.Column="2" Icon="volumeHigh" Tint="#88FFFFFF"
                                              Width="15" Height="15" VerticalAlignment="Center" Margin="9,0,0,0" />

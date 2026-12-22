@@ -124,7 +124,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{Binding PositionLabel}" FontSize="9.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,7,0" />
                             <shell:LiquidProgressBar x:Name="FloatingProgressBar" Grid.Column="1"
-                                                     Height="16" Minimum="0" Maximum="{Binding DurationSeconds}"
+                                                     Height="18" Minimum="0" Maximum="{Binding DurationSeconds}"
                                                      Value="{Binding ProgressSeconds, Mode=OneWay}"
                                                      IsLightBackdrop="{Binding IsLightTheme}"
                                                      ScrubStarted="OnFloatingScrubStarted"
@@ -137,21 +137,48 @@
                 </Grid>
             </Border>
 
-            <!-- 右侧：悬停滚轮微调音量 + 播放列表 + 歌词入口（全部纯实心微颗粒 iOS 图标） -->
+            <!-- 右侧：动态三态静音键 + 晶透液态玻璃音量条（悬停/滚轮浮现液态数值微胶囊）+ 播放列表 + 歌词入口 -->
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Background="Transparent" Padding="3,6" Margin="-3,-6,2,-6"
-                        ToolTip="滚动滚轮微调音量"
-                        PreviewMouseWheel="OnVolumeMouseWheel">
+                <Grid Margin="0,0,4,0" Background="Transparent" ClipToBounds="False"
+                      PreviewMouseWheel="OnVolumeMouseWheel">
+                    <!-- 调节音量时优雅浮现于上方的极简液态微胶囊数值提示，替代丑陋系统原生 ToolTip 方框 -->
+                    <Border x:Name="VolumeHudPill"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Top"
+                            Margin="14,-27,0,0"
+                            Padding="7,2"
+                            CornerRadius="8"
+                            BorderThickness="0.7"
+                            Opacity="0"
+                            IsHitTestVisible="False"
+                            RenderTransformOrigin="0.5,1">
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="VolumeHudTranslate" Y="4" />
+                        </Border.RenderTransform>
+                        <TextBlock x:Name="VolumeHudText"
+                                   Text="{Binding VolumePercentLabel}"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" />
+                    </Border>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <shell:CodaGlyphIcon Icon="volumeHigh" Tint="{DynamicResource TextSecondaryBrush}"
-                                             Width="14" Height="14" VerticalAlignment="Center" Margin="0,0,5,0" />
-                        <shell:LiquidProgressBar Minimum="0" Maximum="1"
+                        <Button Style="{StaticResource IconCircleButtonStyle}" Width="24" Height="24"
+                                Click="OnToggleMuteClick" ToolTip="静音 / 恢复音量" Margin="0,0,3,0">
+                            <shell:CodaGlyphIcon Icon="{Binding VolumeIconKey}" Tint="{DynamicResource TextSecondaryBrush}"
+                                                 Width="14" Height="14" VerticalAlignment="Center" />
+                        </Button>
+                        <shell:LiquidProgressBar x:Name="FloatingVolumeBar"
+                                                 Minimum="0" Maximum="1"
                                                  Value="{Binding Volume, Mode=TwoWay}"
                                                  IsLiveCommit="True"
+                                                 AlwaysShowThumb="True"
                                                  IsLightBackdrop="{Binding IsLightTheme}"
-                                                 Width="58" Height="16" VerticalAlignment="Center" />
+                                                 ScrubStarted="OnVolumeScrubStarted"
+                                                 ScrubPreview="OnVolumeScrubPreview"
+                                                 ScrubCommitted="OnVolumeScrubCommitted"
+                                                 Width="74" Height="22" VerticalAlignment="Center" />
                     </StackPanel>
-                </Border>
+                </Grid>
                 <Button Style="{StaticResource IconCircleButtonStyle}" Width="28" Height="28" Click="OnToggleQueueClick" ToolTip="播放列表" Margin="1,0,1,0">
                     <shell:CodaGlyphIcon Icon="queue" Tint="{DynamicResource PillIconBrush}" Width="14" Height="14" />
                 </Button>

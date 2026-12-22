@@ -18,6 +18,7 @@ public sealed partial class MainViewModel
     private long _lyricOffsetMs;
     private int _sleepMinutesLeft;
     private double _volume = 0.85;
+    private double _volumeBeforeMute = 0.85;
     private long _sessionStartedAt;
     private bool _isScrubbing;
     private bool _isStageBrightBackdrop;
@@ -218,9 +219,12 @@ public sealed partial class MainViewModel
         get => _volume;
         set
         {
-            if (SetField(ref _volume, Math.Clamp(value, 0, 1)))
+            var clamped = Math.Clamp(value, 0, 1);
+            if (SetField(ref _volume, clamped))
             {
+                if (clamped > 0.01) _volumeBeforeMute = clamped;
                 _audio.Volume = _volume;
+                NotifyVolumeVisualsChanged();
                 SavePersistedSettings();
             }
         }

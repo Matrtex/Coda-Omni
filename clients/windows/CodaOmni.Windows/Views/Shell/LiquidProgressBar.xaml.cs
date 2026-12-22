@@ -1,4 +1,4 @@
-// iOS 26 液态玻璃自适应进度/音量条后台逻辑：144Hz 拖拽锁定、无黑边晶透液态胶囊与空歌提示联动。
+// iOS 26 晶透液态玻璃自适应进度/音量条后台逻辑：精确边缘齐平几何（100% 满轨零露尾）、弹性液珠折射胶囊与 144Hz 拖拽锁定。
 
 using System.Windows;
 using System.Windows.Controls;
@@ -11,6 +11,13 @@ namespace CodaOmni.Windows.Views.Shell;
 
 public partial class LiquidProgressBar : UserControl
 {
+    public const double RestBeadWidth = 11.0;
+    public const double RestBeadHeight = 11.0;
+    public const double HoverBeadWidth = 14.0;
+    public const double HoverBeadHeight = 12.0;
+    public const double DragCapsuleWidth = 22.0;
+    public const double DragCapsuleHeight = 14.0;
+
     public static readonly DependencyProperty MinimumProperty =
         DependencyProperty.Register(nameof(Minimum), typeof(double), typeof(LiquidProgressBar),
             new PropertyMetadata(0.0, OnRangeChanged));
@@ -31,6 +38,10 @@ public partial class LiquidProgressBar : UserControl
         DependencyProperty.Register(nameof(IsLiveCommit), typeof(bool), typeof(LiquidProgressBar),
             new PropertyMetadata(false));
 
+    public static readonly DependencyProperty AlwaysShowThumbProperty =
+        DependencyProperty.Register(nameof(AlwaysShowThumb), typeof(bool), typeof(LiquidProgressBar),
+            new PropertyMetadata(false, OnAlwaysShowThumbChanged));
+
     public event Action? ScrubStarted;
     public event Action<double>? ScrubPreview;
     public event Action<double>? ScrubCommitted;
@@ -39,12 +50,15 @@ public partial class LiquidProgressBar : UserControl
     private bool _isDragging;
     private double _dragValue;
     private double _lastMouseX;
+    private double _targetThumbW = RestBeadWidth;
+    private double _targetThumbH = RestBeadHeight;
 
     public double Minimum { get => (double)GetValue(MinimumProperty); set => SetValue(MinimumProperty, value); }
     public double Maximum { get => (double)GetValue(MaximumProperty); set => SetValue(MaximumProperty, value); }
     public double Value { get => (double)GetValue(ValueProperty); set => SetValue(ValueProperty, value); }
     public bool IsLightBackdrop { get => (bool)GetValue(IsLightBackdropProperty); set => SetValue(IsLightBackdropProperty, value); }
     public bool IsLiveCommit { get => (bool)GetValue(IsLiveCommitProperty); set => SetValue(IsLiveCommitProperty, value); }
+    public bool AlwaysShowThumb { get => (bool)GetValue(AlwaysShowThumbProperty); set => SetValue(AlwaysShowThumbProperty, value); }
 
     public LiquidProgressBar()
     {
@@ -53,6 +67,11 @@ public partial class LiquidProgressBar : UserControl
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) UpdateVisualLayout();
+        };
+        Loaded += (_, _) =>
+        {
+            ApplyThumbVisualState(instant: true);
+            UpdateVisualLayout();
         };
     }
 
@@ -71,57 +90,96 @@ public partial class LiquidProgressBar : UserControl
         if (d is LiquidProgressBar bar) bar.ApplyBackdropPolarity((bool)e.NewValue);
     }
 
-    /// 严格复用 LiquidGlassMaterial 深浅两套唯一光学参数驱动进度轨道与可拖拽液态玻璃胶囊（零独立材质常量）。
-    public void ApplyBackdropPolarity(bool lightBackdrop)
+    private static void OnAlwaysShowThumbChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        var spec = LiquidGlassMaterial.GetSpec(lightBackdrop);
-        RailBg.Background = lightBackdrop
-            ? CreateFrozenBrush(0x24, 0x14, 0x15, 0x1C)
-            : CreateFrozenBrush(0x3A, 0xFF, 0xFF, 0xFF);
-        FillBar.Background = spec.ForegroundInkBrush;
-
-        DropletGlassPill.Background = spec.StandaloneFaceBrush;
-        DropletGlassPill.BorderBrush = spec.EdgeBrush;
-        DropletGlassPill.BorderThickness = new Thickness(spec.EdgeThickness);
-        DropletShadow.Background = CreateFrozenBrush(spec.ShadowPlateAlpha, 0x00, 0x00, 0x00);
-        DropletDropShadow.BlurRadius = Math.Round(spec.ShadowBlurRadius * 0.42, 1);
-        DropletDropShadow.ShadowDepth = Math.Round(spec.ShadowDepth * 0.35, 1);
-        DropletDropShadow.Opacity = spec.ShadowOpacity;
-        DropletTopSheen.Opacity = lightBackdrop ? 0.92 : 0.32;
+        if (d is LiquidProgressBar bar)
+        {
+            bar.ApplyThumbVisualState(instant: true);
+            bar.UpdateVisualLayout();
+        }
     }
 
-    /// 供自动化视觉验收强制展示按住拖拽态的 iOS 26 液态玻璃胶囊。
+    /// 供测试与视图调用，精准计算任意比例下的滑珠左缘与填充轨宽度：0% 左缘齐平 0，100% 右缘严丝合缝齐平 trackWidth，绝不露黑尾。
+    public static (double ThumbLeft, double FillWidth) ComputeThumbGeometry(
+        double trackWidth,
+        double ratio,
+        double thumbVisualWidth,
+        bool thumbVisible)
+    {
+        if (trackWidth <= 0.5) return (0.0, 0.0);
+        var r = Math.Clamp(ratio, 0.0, 1.0);
+        var clampedThumb = Math.Clamp(thumbVisualWidth, 0.0, trackWidth);
+        var travel = Math.Max(0.0, trackWidth - clampedThumb);
+        var thumbLeft = travel * r;
+
+        double fillWidth;
+        if (!thumbVisible)
+        {
+            fillWidth = trackWidth * r;
+        }
+        else if (r <= 0.0001)
+        {
+            fillWidth = 0.0;
+        }
+        else if (r >= 0.9999)
+        {
+            fillWidth = trackWidth;
+        }
+        else
+        {
+            // 填充轨精准终止在晶透玻璃滑珠正中，透过胶囊直接看到明暗两段轨道在透镜内折射过渡
+            fillWidth = Math.Clamp(thumbLeft + clampedThumb * 0.5, 0.0, trackWidth);
+        }
+        return (Math.Round(thumbLeft, 2), Math.Round(fillWidth, 2));
+    }
+
+    /// 严格复用 LiquidGlassMaterial 深浅两套统一滑块透镜光学基准驱动轨道与晶透折射胶囊。
+    public void ApplyBackdropPolarity(bool lightBackdrop)
+    {
+        var lens = LiquidGlassMaterial.GetSliderLensSpec(lightBackdrop);
+        RailBg.Background = lens.RailTrackBrush;
+        FillBar.Background = lens.FillTrackBrush;
+
+        DropletGlassPill.Background = lens.BodyBrush;
+        DropletGlassPill.BorderBrush = lens.FresnelEdgeBrush;
+        DropletOuterRim.BorderBrush = lens.OuterRimBrush;
+        DropletTopSheen.Background = lens.TopSheenBrush;
+        DropletBottomCaustic.Background = lens.BottomCausticBrush;
+        DropletShadow.Background = CreateFrozenBrush(lens.ShadowPlateAlpha, 0x00, 0x00, 0x00);
+        DropletDropShadow.BlurRadius = lens.ShadowBlurRadius;
+        DropletDropShadow.ShadowDepth = lens.ShadowDepth;
+        DropletDropShadow.Opacity = lens.ShadowOpacity;
+    }
+
+    /// 供自动化视觉验收强制展示按住拖拽态的 iOS 26 晶透液态玻璃胶囊。
     public void SetPreviewScrubVisual(bool active, double previewRatio = 0.36)
     {
         if (active)
         {
-            var width = Math.Max(1.0, RootTrackGrid.ActualWidth);
-            var fillW = width * Math.Clamp(previewRatio, 0.0, 1.0);
-            FillBar.Width = fillW;
-            Canvas.SetLeft(WaterDroplet, Math.Clamp(fillW - WaterDroplet.Width * 0.5, -2, width - WaterDroplet.Width + 2));
+            _targetThumbW = DragCapsuleWidth;
+            _targetThumbH = DragCapsuleHeight;
+            ApplyThumbDimensionsInstant(DragCapsuleWidth, DragCapsuleHeight, opacity: 1.0);
             RailScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
             FillScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            WaterDroplet.BeginAnimation(OpacityProperty, null);
-            DropletScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            DropletScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
             RailScale.ScaleY = 1.48;
             FillScale.ScaleY = 1.48;
-            WaterDroplet.Opacity = 1.0;
-            DropletScale.ScaleX = 1.0;
-            DropletScale.ScaleY = 1.0;
+            var width = Math.Max(1.0, RootTrackGrid.ActualWidth);
+            var (left, fillW) = ComputeThumbGeometry(width, previewRatio, DragCapsuleWidth, thumbVisible: true);
+            FillBar.Width = fillW;
+            DropletTranslate.X = left;
         }
         else
         {
             RailScale.ScaleY = 1.0;
             FillScale.ScaleY = 1.0;
-            WaterDroplet.Opacity = 0.0;
-            DropletScale.ScaleX = 0.4;
-            DropletScale.ScaleY = 0.4;
+            ApplyThumbVisualState(instant: true);
             UpdateVisualLayout();
         }
     }
 
     private void OnTrackSizeChanged(object sender, SizeChangedEventArgs e) => UpdateVisualLayout();
+
+    private bool IsThumbVisuallyShown => AlwaysShowThumb || _isDragging || IsMouseOver;
 
     private void UpdateVisualLayout()
     {
@@ -131,35 +189,137 @@ public partial class LiquidProgressBar : UserControl
         if (span <= 0.0001)
         {
             FillBar.Width = 0;
-            Canvas.SetLeft(WaterDroplet, -WaterDroplet.Width * 0.5);
+            DropletTranslate.X = 0;
             return;
         }
         var current = _isDragging ? _dragValue : Value;
         var ratio = Math.Clamp((current - Minimum) / span, 0.0, 1.0);
-        var fillW = width * ratio;
+        var (thumbLeft, fillW) = ComputeThumbGeometry(width, ratio, _targetThumbW, IsThumbVisuallyShown);
         FillBar.Width = fillW;
-        Canvas.SetLeft(WaterDroplet, Math.Clamp(fillW - WaterDroplet.Width * 0.5, -2, width - WaterDroplet.Width + 2));
+        DropletTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+        DropletTranslate.X = thumbLeft;
     }
 
     private double ValueFromMouseX(double x)
     {
         var width = Math.Max(1.0, RootTrackGrid.ActualWidth);
-        var ratio = Math.Clamp(x / width, 0.0, 1.0);
-        return Minimum + ratio * Math.Max(0.0, Maximum - Minimum);
+        var span = Math.Max(0.0, Maximum - Minimum);
+        if (span <= 0.0001) return Minimum;
+
+        // 当滑珠常显或拖拽中，以滑珠有效可移动中心区间映射 0..1，点左端轻松归零、点右端精准拉满 100%
+        var half = Math.Min(_targetThumbW * 0.5, width * 0.45);
+        var usable = Math.Max(1.0, width - half * 2.0);
+        var ratio = Math.Clamp((x - half) / usable, 0.0, 1.0);
+        return Minimum + ratio * span;
+    }
+
+    private void ApplyThumbVisualState(bool instant)
+    {
+        double targetW;
+        double targetH;
+        double targetOpacity;
+        double targetTrackScaleY;
+
+        if (_isDragging)
+        {
+            targetW = DragCapsuleWidth;
+            targetH = DragCapsuleHeight;
+            targetOpacity = 1.0;
+            targetTrackScaleY = 1.48;
+        }
+        else if (IsMouseOver && Maximum - Minimum > 0.0001)
+        {
+            targetW = HoverBeadWidth;
+            targetH = HoverBeadHeight;
+            targetOpacity = 1.0;
+            targetTrackScaleY = 1.32;
+        }
+        else if (AlwaysShowThumb)
+        {
+            targetW = RestBeadWidth;
+            targetH = RestBeadHeight;
+            targetOpacity = 0.96;
+            targetTrackScaleY = 1.0;
+        }
+        else
+        {
+            targetW = RestBeadWidth;
+            targetH = RestBeadHeight;
+            targetOpacity = 0.0;
+            targetTrackScaleY = 1.0;
+        }
+
+        _targetThumbW = targetW;
+        _targetThumbH = targetH;
+
+        if (instant)
+        {
+            ApplyThumbDimensionsInstant(targetW, targetH, targetOpacity);
+            RailScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            FillScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            RailScale.ScaleY = targetTrackScaleY;
+            FillScale.ScaleY = targetTrackScaleY;
+            UpdateVisualLayout();
+            return;
+        }
+
+        AnimateTrackThickness(targetTrackScaleY);
+        AnimateThumbDimensions(targetW, targetH, targetOpacity, spring: _isDragging || IsMouseOver);
+        SyncThumbPositionAnimated(spring: _isDragging || IsMouseOver);
+    }
+
+    private void SyncThumbPositionAnimated(bool spring)
+    {
+        var width = RootTrackGrid.ActualWidth;
+        var span = Maximum - Minimum;
+        if (width <= 1 || span <= 0.0001) return;
+        var current = _isDragging ? _dragValue : Value;
+        var ratio = Math.Clamp((current - Minimum) / span, 0.0, 1.0);
+        var (thumbLeft, fillW) = ComputeThumbGeometry(width, ratio, _targetThumbW, IsThumbVisuallyShown);
+        FillBar.Width = fillW;
+
+        var dur = TimeSpan.FromMilliseconds(spring ? 220 : 180);
+        IEasingFunction ease = spring
+            ? new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.24 }
+            : new CubicEase { EasingMode = EasingMode.EaseOut };
+        DropletTranslate.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(thumbLeft, dur) { EasingFunction = ease });
+    }
+
+    private void ApplyThumbDimensionsInstant(double w, double h, double opacity)
+    {
+        WaterDroplet.BeginAnimation(WidthProperty, null);
+        WaterDroplet.BeginAnimation(HeightProperty, null);
+        WaterDroplet.BeginAnimation(OpacityProperty, null);
+        DropletScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        DropletScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        WaterDroplet.Width = w;
+        WaterDroplet.Height = h;
+        WaterDroplet.Opacity = opacity;
+        DropletScale.ScaleX = 1.0;
+        DropletScale.ScaleY = 1.0;
+        UpdateThumbCornerRadii(h);
+    }
+
+    private void UpdateThumbCornerRadii(double h)
+    {
+        var r = Math.Max(4.0, h * 0.5);
+        DropletOuterRim.CornerRadius = new CornerRadius(r);
+        DropletGlassPill.CornerRadius = new CornerRadius(Math.Max(3.5, r - 0.5));
+        DropletShadow.CornerRadius = new CornerRadius(Math.Max(3.5, r - 0.5));
+        DropletTopSheen.Height = Math.Clamp(h * 0.30, 2.8, 4.2);
+        DropletTopSheen.CornerRadius = new CornerRadius(DropletTopSheen.Height * 0.5);
     }
 
     private void OnTrackMouseEnter(object sender, MouseEventArgs e)
     {
         if (_isDragging || Maximum - Minimum <= 0.0001) return;
-        AnimateTrackThickness(1.36);
-        AnimateDroplet(opacity: 0.92, scaleX: 0.58, scaleY: 0.72, durationMs: 220, spring: true);
+        ApplyThumbVisualState(instant: false);
     }
 
     private void OnTrackMouseLeave(object sender, MouseEventArgs e)
     {
         if (_isDragging) return;
-        AnimateTrackThickness(1.0);
-        AnimateDroplet(opacity: 0.0, scaleX: 0.4, scaleY: 0.4, durationMs: 180, spring: false);
+        ApplyThumbVisualState(instant: false);
     }
 
     private void OnTrackMouseDown(object sender, MouseButtonEventArgs e)
@@ -174,17 +334,15 @@ public partial class LiquidProgressBar : UserControl
         var pos = e.GetPosition(RootTrackGrid);
         _lastMouseX = pos.X;
         _isDragging = true;
+        _targetThumbW = DragCapsuleWidth;
+        _targetThumbH = DragCapsuleHeight;
         _dragValue = ValueFromMouseX(pos.X);
         RootTrackGrid.CaptureMouse();
         ScrubStarted?.Invoke();
         // 使用 SetCurrentValue 更新显示值，严禁直接赋值 Value 破坏 OneWay 进度绑定导致播放时进度条静止
         if (IsLiveCommit) SetCurrentValue(ValueProperty, _dragValue);
         ScrubPreview?.Invoke(_dragValue);
-        UpdateVisualLayout();
-
-        // 点击瞬间以 iOS 26 弹簧舒展为完整晶透液态玻璃胶囊
-        AnimateTrackThickness(1.50);
-        AnimateDroplet(opacity: 1.0, scaleX: 1.02, scaleY: 1.02, durationMs: 220, spring: true);
+        ApplyThumbVisualState(instant: false);
         e.Handled = true;
     }
 
@@ -200,8 +358,8 @@ public partial class LiquidProgressBar : UserControl
         UpdateVisualLayout();
 
         // 随拖动速度产生克制的液态拉伸弹性形变
-        var stretchX = 1.0 + Math.Clamp(velocity * 0.012, 0.0, 0.16);
-        var squashY = 1.0 - Math.Clamp(velocity * 0.006, 0.0, 0.09);
+        var stretchX = 1.0 + Math.Clamp(velocity * 0.011, 0.0, 0.14);
+        var squashY = 1.0 - Math.Clamp(velocity * 0.005, 0.0, 0.08);
         DropletScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         DropletScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         DropletScale.ScaleX = stretchX;
@@ -226,41 +384,32 @@ public partial class LiquidProgressBar : UserControl
         if (RootTrackGrid.IsMouseCaptured) RootTrackGrid.ReleaseMouseCapture();
         if (commit)
         {
-            // SetCurrentValue 在更新本地预览值的同时完整保留 OneWay/TwoWay 数据绑定，松手后进度条持续随播放前进
             SetCurrentValue(ValueProperty, _dragValue);
             ScrubCommitted?.Invoke(_dragValue);
         }
-        UpdateVisualLayout();
-
-        if (IsMouseOver)
-        {
-            AnimateTrackThickness(1.36);
-            AnimateDroplet(opacity: 0.92, scaleX: 0.58, scaleY: 0.72, durationMs: 200, spring: true);
-        }
-        else
-        {
-            AnimateTrackThickness(1.0);
-            AnimateDroplet(opacity: 0.0, scaleX: 0.4, scaleY: 0.4, durationMs: 180, spring: false);
-        }
+        ApplyThumbVisualState(instant: false);
     }
 
     private void AnimateTrackThickness(double targetScaleY)
     {
-        var dur = TimeSpan.FromMilliseconds(220);
-        var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.24 };
+        var dur = TimeSpan.FromMilliseconds(210);
+        var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.22 };
         RailScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(targetScaleY, dur) { EasingFunction = ease });
         FillScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(targetScaleY, dur) { EasingFunction = ease });
     }
 
-    private void AnimateDroplet(double opacity, double scaleX, double scaleY, double durationMs, bool spring)
+    private void AnimateThumbDimensions(double targetW, double targetH, double opacity, bool spring)
     {
-        var dur = TimeSpan.FromMilliseconds(durationMs);
+        UpdateThumbCornerRadii(targetH);
+        var dur = TimeSpan.FromMilliseconds(spring ? 220 : 180);
         IEasingFunction ease = spring
-            ? new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.38 }
+            ? new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.34 }
             : new CubicEase { EasingMode = EasingMode.EaseOut };
         WaterDroplet.BeginAnimation(OpacityProperty, new DoubleAnimation(opacity, TimeSpan.FromMilliseconds(150)));
-        DropletScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(scaleX, dur) { EasingFunction = ease });
-        DropletScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(scaleY, dur) { EasingFunction = ease });
+        WaterDroplet.BeginAnimation(WidthProperty, new DoubleAnimation(targetW, dur) { EasingFunction = ease });
+        WaterDroplet.BeginAnimation(HeightProperty, new DoubleAnimation(targetH, dur) { EasingFunction = ease });
+        DropletScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
+        DropletScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
     }
 
     private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)

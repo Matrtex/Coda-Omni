@@ -2,11 +2,12 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Focusable="False"
-             Height="24"
+             Height="22"
              Cursor="Hand"
+             ClipToBounds="False"
              Background="Transparent">
-    <!-- iOS 26 液态玻璃自适应进度/音量条：静息纯简细轨，悬停浮现纯白轻珠，按住/拖动舒展为晶透无黑边液态玻璃胶囊 -->
-    <Grid x:Name="RootTrackGrid" Background="Transparent" VerticalAlignment="Center" Height="24"
+    <!-- iOS 26 晶透折射液态玻璃进度/音量条：自动垂直居中、边缘严丝合缝对齐零露尾、高透光学透镜胶囊透出下方轨道分界 -->
+    <Grid x:Name="RootTrackGrid" Background="Transparent" VerticalAlignment="Stretch" ClipToBounds="False"
           MouseEnter="OnTrackMouseEnter"
           MouseLeave="OnTrackMouseLeave"
           MouseLeftButtonDown="OnTrackMouseDown"
@@ -22,7 +23,7 @@
             </Border.RenderTransform>
         </Border>
 
-        <!-- 已播放进度实心高对比条 -->
+        <!-- 已填进度实心高对比条 -->
         <Border x:Name="FillBar" Height="4" CornerRadius="2" HorizontalAlignment="Left" VerticalAlignment="Center"
                 Width="0" Background="#F6FFFFFF" IsHitTestVisible="False" RenderTransformOrigin="0,0.5">
             <Border.RenderTransform>
@@ -30,52 +31,44 @@
             </Border.RenderTransform>
         </Border>
 
-        <!-- iOS 26 晶透液态玻璃滑动胶囊（零暗边、零老式反光圆点，透出下方轨道并带柔和空气悬浮影） -->
-        <Canvas x:Name="DropletCanvas" Height="24" IsHitTestVisible="False" ClipToBounds="False">
-            <Grid x:Name="WaterDroplet" Width="22" Height="13" Canvas.Left="-11" Canvas.Top="5.5"
-                  Opacity="0" RenderTransformOrigin="0.5,0.5">
-                <Grid.RenderTransform>
-                    <ScaleTransform x:Name="DropletScale" ScaleX="0.4" ScaleY="0.4" />
-                </Grid.RenderTransform>
+        <!-- 垂直自动居中的晶透折射液态玻璃滑珠/胶囊：彻底兼容 16px/22px/24px 任意高度且零偏移裁切 -->
+        <Grid x:Name="WaterDroplet"
+              Width="12"
+              Height="12"
+              HorizontalAlignment="Left"
+              VerticalAlignment="Center"
+              Opacity="0"
+              IsHitTestVisible="False"
+              RenderTransformOrigin="0.5,0.5">
+            <Grid.RenderTransform>
+                <TransformGroup>
+                    <ScaleTransform x:Name="DropletScale" ScaleX="1" ScaleY="1" />
+                    <TranslateTransform x:Name="DropletTranslate" X="0" Y="0" />
+                </TransformGroup>
+            </Grid.RenderTransform>
 
-                <!-- 独立空气感弥散阴影层（内缩 0.8px 防止暗色阴影边缘溢成黑框） -->
-                <Border x:Name="DropletShadow" Margin="0.8" CornerRadius="6" Background="#32000000">
-                    <Border.Effect>
-                        <DropShadowEffect x:Name="DropletDropShadow" BlurRadius="12" ShadowDepth="2"
-                                          Direction="270" Opacity="0.16" Color="#000000"
-                                          RenderingBias="Performance" />
-                    </Border.Effect>
-                </Border>
+            <!-- 1. 空气悬空弥散影 -->
+            <Border x:Name="DropletShadow" Margin="0.6" CornerRadius="7" Background="#24000000">
+                <Border.Effect>
+                    <DropShadowEffect x:Name="DropletDropShadow" BlurRadius="8.5" ShadowDepth="1.6"
+                                      Direction="270" Opacity="0.22" Color="#000000"
+                                      RenderingBias="Performance" />
+                </Border.Effect>
+            </Border>
 
-                <!-- 晶透折射玻璃胶囊本体（半透中心让底部进度条自然折射穿透 + 极细顶部纯白晶光边） -->
-                <Border x:Name="DropletGlassPill" CornerRadius="6.5" BorderThickness="0.8">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#E8FFFFFF" Offset="0.0" />
-                            <GradientStop Color="#88FFFFFF" Offset="0.48" />
-                            <GradientStop Color="#D8FFFFFF" Offset="1.0" />
-                        </LinearGradientBrush>
-                    </Border.Background>
-                    <Border.BorderBrush>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#FFFFFFFF" Offset="0.0" />
-                            <GradientStop Color="#44FFFFFF" Offset="0.52" />
-                            <GradientStop Color="#B0FFFFFF" Offset="1.0" />
-                        </LinearGradientBrush>
-                    </Border.BorderBrush>
-                </Border>
+            <!-- 2. 外定界微环（确保浅色霜雾玻璃底上也有清澈立体轮廓，绝不发灰隐身） -->
+            <Border x:Name="DropletOuterRim" CornerRadius="7.5" BorderThickness="0.65" BorderBrush="#28141A28" Background="Transparent" />
 
-                <!-- 顶部柔和纤细玻璃镜面高光条（替代老式泡泡反光点，贴合 iOS 26 液态玻璃光学语言） -->
-                <Border x:Name="DropletTopSheen" Height="3.5" Margin="3,1.2,3,0" CornerRadius="1.75"
-                        VerticalAlignment="Top" IsHitTestVisible="False">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#B8FFFFFF" Offset="0.0" />
-                            <GradientStop Color="#00FFFFFF" Offset="1.0" />
-                        </LinearGradientBrush>
-                    </Border.Background>
-                </Border>
-            </Grid>
-        </Canvas>
+            <!-- 3. iOS 26 晶透折射玻璃透镜主体（中段通透折射露出下方黑白轨道分界 + 环绕菲涅尔晶光边） -->
+            <Border x:Name="DropletGlassPill" Margin="0.5" CornerRadius="7" BorderThickness="0.95" />
+
+            <!-- 4. 顶部弧面镜面折射高光弧 -->
+            <Border x:Name="DropletTopSheen" Height="3.6" Margin="2.4,1.2,2.4,0" CornerRadius="1.8"
+                    VerticalAlignment="Top" IsHitTestVisible="False" />
+
+            <!-- 5. 底部内壁微弱焦散反光带 -->
+            <Border x:Name="DropletBottomCaustic" Height="2.6" Margin="3.0,0,3.0,1.0" CornerRadius="1.3"
+                    VerticalAlignment="Bottom" IsHitTestVisible="False" />
+        </Grid>
     </Grid>
 </UserControl>

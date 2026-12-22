@@ -36,6 +36,7 @@ public sealed partial class MainViewModel
         _preferredQuality = saved.PreferredQuality;
         _closeBehavior = saved.CloseBehavior;
         _volume = saved.Volume;
+        _volumeBeforeMute = _volume > 0.05 ? _volume : 0.85;
         _selectedPlatformId = saved.SelectedPlatformId;
         _desktopLyricsCenterX = saved.DesktopLyricsCenterX;
         _desktopLyricsTop = saved.DesktopLyricsTop;
