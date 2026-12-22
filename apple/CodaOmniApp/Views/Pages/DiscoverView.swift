@@ -247,7 +247,11 @@ struct DiscoverView: View {
                                         let loaded = await audio.bridge.fetchAlbumDetail(
                                             sourceId: alb.sourceId, albumId: alb.id, name: alb.name, artist: alb.artistName
                                         )
-                                        if !loaded.isEmpty { audio.playTracks(loaded, startIndex: 0) }
+                                        if !loaded.isEmpty {
+                                            await MainActor.run {
+                                                audio.playTracks(loaded, startIndex: 0)
+                                            }
+                                        }
                                     }
                                 }
                             )

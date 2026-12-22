@@ -576,7 +576,7 @@ extension LocalPluginEngine {
         s.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
-    private static func interleave<T>(_ buckets: [[T]], limit: Int) -> [T] {
+    static func interleave<T>(_ buckets: [[T]], limit: Int) -> [T] {
         var out: [T] = []
         let maxLen = buckets.map(\.count).max() ?? 0
         for i in 0..<maxLen {

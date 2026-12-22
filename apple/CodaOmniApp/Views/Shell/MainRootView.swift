@@ -431,10 +431,7 @@ struct MainRootView: View {
         let targetPf = selectedSourceId == "aggregate"
             ? nil
             : authPlatforms.first(where: { $0.sourceId == selectedSourceId && $0.loggedIn && $0.hasLibrary })
-        async let plTask: [PlaylistSummaryModel]? = {
-            guard let pf = targetPf else { return nil }
-            return await audio.bridge.fetchSourcePlaylists(sourceId: pf.sourceId)
-        }()
+        async let plTask = fetchSourcePlaylistsIfNeeded(targetPf)
         let (bundle, fetchedPl) = await (bundleTask, plTask)
         recommendTracks = bundle.tracks
         recommendPlaylists = bundle.playlists.sorted { lhs, rhs in
@@ -447,6 +444,11 @@ struct MainRootView: View {
             merged.insert(contentsOf: fetched, at: 0)
             userPlaylists = merged
         }
+    }
+
+    private func fetchSourcePlaylistsIfNeeded(_ pf: PlatformAccountSummary?) async -> [PlaylistSummaryModel]? {
+        guard let pf else { return nil }
+        return await audio.bridge.fetchSourcePlaylists(sourceId: pf.sourceId)
     }
 
     private func fetchAllUserPlaylists(from platforms: [PlatformAccountSummary]) async -> [PlaylistSummaryModel] {
