@@ -2,26 +2,26 @@
 
 using System.Windows;
 using CodaOmni.Windows.Models;
+using CodaOmni.Windows.Views;
 
 namespace CodaOmni.Windows.ViewModels;
 
 public sealed partial class MainViewModel
 {
-    private const string CommunityDisclaimerText =
-        "以下音乐平台扩展由第三方开源社区提供，下载后仅在您本机隔离沙盒中运行。\n\n"
-        + "Coda-Omni 本体不内置商业曲库，也不代理或留存任何账号凭据。请严格遵守各平台用户协议与版权规范。\n\n"
-        + "是否同意并继续下载？";
-
     private bool ConfirmCommunityDisclaimerIfNeeded()
     {
         if (DisclaimerAccepted) return true;
-        var res = MessageBox.Show(
-            CommunityDisclaimerText,
-            "第三方社区扩展确认",
-            MessageBoxButton.OKCancel,
-            MessageBoxImage.Information
-        );
-        if (res != MessageBoxResult.OK) return false;
+        var dlg = new CommunityDisclaimerDialog();
+        var owner = Application.Current?.MainWindow;
+        if (owner is { IsLoaded: true, IsVisible: true })
+        {
+            dlg.Owner = owner;
+        }
+        else
+        {
+            dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        }
+        if (dlg.ShowDialog() != true) return false;
         DisclaimerAccepted = true;
         return true;
     }
