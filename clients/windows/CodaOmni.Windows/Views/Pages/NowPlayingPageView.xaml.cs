@@ -265,10 +265,10 @@ public partial class NowPlayingPageView : UserControl
         var idleStroke = light ? CreateFrozenBrush(0x88, 0x18, 0x1B, 0x28) : CreateFrozenBrush(0x96, 0xFF, 0xFF, 0xFF);
 
         BtnStageShuffle.Background = Vm.IsShuffleActive ? activeBg : Brushes.Transparent;
-        StageShuffleIcon.Stroke = Vm.IsShuffleActive ? activeStroke : idleStroke;
+        StageShuffleIcon.Tint = Vm.IsShuffleActive ? activeStroke : idleStroke;
 
         BtnStageRepeat.Background = Vm.IsRepeatActive ? activeBg : Brushes.Transparent;
-        StageRepeatIcon.Stroke = Vm.IsRepeatActive ? activeStroke : idleStroke;
+        StageRepeatIcon.Tint = Vm.IsRepeatActive ? activeStroke : idleStroke;
     }
 
     private void ApplyChromeBrushes(Brush ink, Brush sub, Brush muted, Brush badgeBg, Brush grabberBg)
@@ -281,23 +281,23 @@ public partial class NowPlayingPageView : UserControl
         StageOffsetText.Foreground = muted;
         StageQualityBadge.Background = badgeBg;
         StageQualityText.Foreground = ink;
-        StageQualityChevron.Stroke = sub;
+        StageQualityChevron.Tint = sub;
         CommentsBadgeBorder.Background = badgeBg;
         CommentsBadgeText.Foreground = ink;
         CommentsHeaderCount.Foreground = muted;
         StageGrabberPill.Background = grabberBg;
-        StageCloseChevron.Stroke = sub;
-        StageSleepIcon.Stroke = sub;
-        StageShuffleIcon.Stroke = sub;
-        StageRepeatIcon.Stroke = sub;
-        StagePrevIcon.Fill = ink;
-        StagePlayPauseIcon.Fill = ink;
-        StageNextIcon.Fill = ink;
-        StageVolLowIcon.Fill = muted;
-        StageVolHighIcon.Stroke = muted;
-        StageCommentsIcon.Stroke = sub;
-        StageQueueIcon.Stroke = sub;
-        StageLyricsIcon.Stroke = ink;
+        StageCloseChevron.Tint = sub;
+        StageSleepIcon.Tint = sub;
+        StageShuffleIcon.Tint = sub;
+        StageRepeatIcon.Tint = sub;
+        StagePrevIcon.Tint = ink;
+        StagePlayPauseIcon.Tint = ink;
+        StageNextIcon.Tint = ink;
+        StageVolLowIcon.Tint = muted;
+        StageVolHighIcon.Tint = muted;
+        StageCommentsIcon.Tint = sub;
+        StageQueueIcon.Tint = sub;
+        StageLyricsIcon.Tint = ink;
         EmptyLyricsText.Foreground = sub;
         CommentsHeaderTitle.Foreground = ink;
         CommentsSortLabel.Foreground = muted;

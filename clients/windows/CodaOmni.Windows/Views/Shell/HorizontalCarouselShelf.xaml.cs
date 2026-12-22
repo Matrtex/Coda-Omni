@@ -93,7 +93,7 @@ public partial class HorizontalCarouselShelf : UserControl
 
     private void OnHeaderMouseEnter(object sender, MouseEventArgs e)
     {
-        HeaderChevron.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "TextPrimaryBrush");
+        HeaderChevron.SetResourceReference(CodaGlyphIcon.TintProperty, "TextPrimaryBrush");
         HeaderChevronShift.BeginAnimation(
             TranslateTransform.XProperty,
             new DoubleAnimation(3.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
@@ -101,7 +101,7 @@ public partial class HorizontalCarouselShelf : UserControl
 
     private void OnHeaderMouseLeave(object sender, MouseEventArgs e)
     {
-        HeaderChevron.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "TextTertiaryBrush");
+        HeaderChevron.SetResourceReference(CodaGlyphIcon.TintProperty, "TextTertiaryBrush");
         HeaderChevronShift.BeginAnimation(
             TranslateTransform.XProperty,
             new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });

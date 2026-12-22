@@ -107,13 +107,14 @@ test('歌词解析支持 LRC、YRC、TTML、翻译对齐及制作人员过滤', 
   assert.equal(lrcxParsed.lines[0]!.words?.length, 2);
 });
 
-test('极简矢量图标规范全端一致且无冗余双层底纹', () => {
+test('极简矢量图标规范全端一致且为纯 iOS 实心填充剪影', () => {
   const keys = Object.keys(CODA_ICON_SPECS) as Array<keyof typeof CODA_ICON_SPECS>;
   assert.ok(keys.length >= 15);
   for (const key of keys) {
     const spec = CODA_ICON_SPECS[key];
     assert.equal(spec.duotonePaths.length, 0);
-    assert.ok((spec.filledPaths?.length ?? 0) + spec.strokePaths.length > 0);
+    assert.equal(spec.strokePaths.length, 0);
+    assert.ok(spec.filledPaths.length > 0);
   }
 });
 

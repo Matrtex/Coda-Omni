@@ -18,11 +18,14 @@ import { SettingsPage } from './pages/SettingsPage';
 import { DetailPage } from './pages/DetailPage';
 import { bridgeApi } from './services/bridgeApi';
 import { GlassStyles } from './components/common/LiquidGlassUI';
+import { CodaIconGrainDefs } from './components/common/CodaIcons';
 
 const AppShell: React.FC = () => {
   const {
     activeTab,
+    setActiveTab,
     detailRoute,
+    closeDetail,
     toasts,
     importLocalAudioFiles,
     refreshBridgeState,
@@ -31,9 +34,16 @@ const AppShell: React.FC = () => {
 
   const [draggingFile, setDraggingFile] = useState(false);
 
-  // 禁止在非文本输入区域按 Ctrl/Cmd+A 全选界面控件与导航杂框
+  // 支持 Ctrl/Cmd+K 快速聚焦搜索，并禁止在非文本输入区域按 Ctrl/Cmd+A 全选界面控件与导航杂框
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (detailRoute) closeDetail();
+        setActiveTab('search');
+        window.dispatchEvent(new CustomEvent('coda:focus-search'));
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
         const el = document.activeElement as HTMLElement | null;
         const isEditable =
@@ -47,7 +57,7 @@ const AppShell: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [closeDetail, detailRoute, setActiveTab]);
 
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
@@ -175,6 +185,7 @@ const AppShell: React.FC = () => {
 
 export const App: React.FC = () => (
   <AppProvider>
+    <CodaIconGrainDefs />
     <GlassStyles />
     <AppShell />
   </AppProvider>

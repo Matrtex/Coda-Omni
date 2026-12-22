@@ -94,8 +94,8 @@ public sealed partial class MainViewModel
         CollectionArtists.Clear();
         CollectionAlbums.Clear();
         CollectionTracks.Clear();
-        var topicLabel = !string.IsNullOrWhiteSpace(SearchKeyword)
-            ? SearchKeyword.Trim()
+        var topicLabel = !string.IsNullOrWhiteSpace(ActiveSearchQuery)
+            ? ActiveSearchQuery.Trim()
             : SearchDiscoveryTopic;
 
         switch (sectionKey)

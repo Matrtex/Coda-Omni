@@ -10,6 +10,7 @@ import AppKit
 struct PlatformAuthSheetView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     let bridge: BridgeClient
     let platform: PlatformAccountSummary
     let onLoggedIn: (String) -> Void
@@ -35,7 +36,7 @@ struct PlatformAuthSheetView: View {
         self.bridge = bridge
         self.platform = platform
         self.onLoggedIn = onLoggedIn
-        let initMode = platform.supportsQr ? "qr" : (platform.supportsSms ? "sms" : "cookie")
+        let initMode = platform.supportsWebLogin ? "web" : (platform.supportsQr ? "qr" : (platform.supportsSms ? "sms" : "cookie"))
         _mode = State(initialValue: initMode)
         _selectedChannel = State(initialValue: platform.qrChannels.first?.id ?? "")
     }
@@ -50,9 +51,12 @@ struct PlatformAuthSheetView: View {
                         .multilineTextAlignment(.center)
 
                     Picker("登录方式", selection: $mode) {
+                        if platform.supportsWebLogin {
+                            Text(platform.sourceId == "itunes" ? "Apple 官方登录" : "官方页面登录").tag("web")
+                        }
                         if platform.supportsQr { Text("扫码登录").tag("qr") }
                         if platform.supportsSms { Text("短信验证码").tag("sms") }
-                        if platform.supportsCookie || (!platform.supportsQr && !platform.supportsSms) {
+                        if !platform.supportsWebLogin && (platform.supportsCookie || (!platform.supportsQr && !platform.supportsSms)) {
                             Text("Cookie 凭据").tag("cookie")
                         }
                     }
@@ -62,7 +66,9 @@ struct PlatformAuthSheetView: View {
                         if next == "qr" { startQrFlow() } else { stopPolling() }
                     }
 
-                    if mode == "qr" {
+                    if mode == "web" {
+                        webLoginSection
+                    } else if mode == "qr" {
                         qrSection
                     } else if mode == "sms" {
                         smsSection
@@ -98,6 +104,50 @@ struct PlatformAuthSheetView: View {
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 500)
         #endif
+    }
+
+    private var webLoginSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("1. 通过系统浏览器打开 Apple Music 官方页面登录您的 Apple ID，完成后粘贴 media-user-token 以同步 iCloud 资料库。")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Button(action: {
+                let raw = platform.webLoginUrl ?? "https://music.apple.com/cn/login"
+                if let url = URL(string: raw) { openURL(url) }
+            }) {
+                Text("打开 Apple Music 官方登录页")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(spec.accentForegroundInk)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(spec.accentColor, in: Capsule())
+            }
+            .buttonStyle(LiquidGlassButtonStyle())
+            Text("2. 粘贴 media-user-token 或完整 Cookie 凭据：")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            TextEditor(text: $cookieText)
+                .frame(height: 96)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.25), lineWidth: 1))
+            Button(action: {
+                Task {
+                    if let nick = await bridge.cookieLogin(sourceId: platform.sourceId, cookie: cookieText) {
+                        onLoggedIn(nick)
+                        dismiss()
+                    } else {
+                        errorMsg = "Apple Music 令牌无效或已过期，请重新登录获取 media-user-token"
+                    }
+                }
+            }) {
+                Text("验证并同步 Apple 资料库")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(spec.accentForegroundInk)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(spec.accentColor, in: Capsule())
+            }
+            .buttonStyle(LiquidGlassButtonStyle())
+        }
     }
 
     private var qrSection: some View {

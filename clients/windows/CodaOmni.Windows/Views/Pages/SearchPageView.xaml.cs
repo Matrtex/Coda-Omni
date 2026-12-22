@@ -1,4 +1,4 @@
-// Windows 综合聚合搜索页后台逻辑：三段式单曲/歌手/专辑并行搜索、液态玻璃平台筛选胶囊与直达歌手/专辑详情页。
+// Windows 新发现与全局搜索结果页后台逻辑：单源搜索解耦、热搜横滑渐隐、液态玻璃平台筛选与直达歌手/专辑详情页。
 
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -31,7 +31,7 @@ public partial class SearchPageView : UserControl
             {
                 await Vm.RefreshHotSearchKeywordsAsync(Vm.SearchPlatformId);
                 UpdateHotSearchEdgeFade();
-                if (string.IsNullOrWhiteSpace(Vm.SearchKeyword))
+                if (!Vm.IsShowingSearchResults && string.IsNullOrWhiteSpace(Vm.SearchKeyword))
                 {
                     await Vm.LoadRandomSearchDiscoveryAsync();
                 }
@@ -119,13 +119,6 @@ public partial class SearchPageView : UserControl
         }
     }
 
-    private async void OnSearchKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Enter || Vm is null) return;
-        await Vm.SearchAsync();
-        Vm.ActivePage = "search";
-    }
-
     private void OnClearSearchClick(object sender, RoutedEventArgs e) => Vm?.ClearSearch();
 
     private void OnToggleExpandSongsClick(object sender, RoutedEventArgs e) => Vm?.ToggleExpandSearchSongs();
@@ -143,7 +136,7 @@ public partial class SearchPageView : UserControl
         Vm.SearchPlatformId = sourceId;
         UpdateFilterHighlights();
         var hotTask = Vm.RefreshHotSearchKeywordsAsync(sourceId);
-        if (!string.IsNullOrWhiteSpace(Vm.SearchKeyword))
+        if (Vm.IsShowingSearchResults)
         {
             await Task.WhenAll(hotTask, Vm.SearchAsync());
         }

@@ -46,7 +46,7 @@ def main() -> int:
     parser.add_argument('--bootstrap-repo', default='', help='可选：发布期注入的默认云端音乐平台目录 URL')
     args = parser.parse_args()
 
-    version = str(json.loads((ROOT / 'package.json').read_text(encoding='utf-8')).get('version', '0.1.0'))
+    version = str(json.loads((ROOT / 'package.json').read_text(encoding='utf-8')).get('version', '0.1.1'))
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -56,7 +56,7 @@ def main() -> int:
         env['CODA_BOOTSTRAP_REPO_URL'] = bootstrap_url
         print(f'[INFO] 已注入发布期云端默认平台目录: {bootstrap_url}')
     else:
-        print('[INFO] 构建 Coda-Omni 全平台原生安装包（内置 5 大合规音乐平台与热更新支持）')
+        print('[INFO] 构建 Coda-Omni 全平台原生安装包（内置 7 大合规音乐平台与热更新支持）')
 
     # 1. 构建单文件 Rust 轻量音源引擎
     run_cmd(['cargo', 'build', '--release', '--manifest-path', 'server/bridge-rs/Cargo.toml'], env=env)

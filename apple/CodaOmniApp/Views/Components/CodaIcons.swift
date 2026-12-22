@@ -1,4 +1,4 @@
-// Apple 全端极简纯净单色几何矢量图标（24×24 网格，媲美 SF Symbols 质感）、官方平台真实 Logo 与径向水光波纹层。
+// Apple 全端 iOS 纯色实心 + 细微银盐颗粒噪点矢量图标体系、官方平台真实 Logo 与径向水光波纹层。
 
 import SwiftUI
 
@@ -20,7 +20,50 @@ enum CodaIconKind {
     case themeDark
 }
 
-/// 纯原生 SwiftUI 极简几何矢量图标（全端统一 1:1 对齐，零冗余双层填充与花哨圆点）。
+/// 确定性极微电影银盐颗粒噪点纹理（与正在播放舞台胶片噪点同源，严格裁切至图标纯实心轮廓内部）。
+struct CodaIconFilmGrainOverlay: View {
+    var opacity: Double = 0.20
+
+    var body: some View {
+        Canvas(opaque: false, colorMode: .linear, rendersAsynchronously: false) { context, size in
+            let cols = max(6, min(20, Int(size.width * 0.72)))
+            let rows = max(6, min(20, Int(size.height * 0.72)))
+            let cellW = size.width / CGFloat(cols)
+            let cellH = size.height / CGFloat(rows)
+            var state: UInt32 = 0x5A17_C93D
+            for r in 0..<rows {
+                for c in 0..<cols {
+                    state ^= state << 13
+                    state ^= state >> 17
+                    state ^= state << 5
+                    let a = Int(state & 0xFF)
+                    let b = Int((state >> 8) & 0xFF)
+                    let centered = Double(((a + b) >> 1) - 128) / 128.0
+                    let strength = abs(centered) * opacity
+                    if strength < 0.025 { continue }
+                    let tone: Color = centered >= 0
+                        ? Color.white.opacity(strength * 0.85)
+                        : Color.black.opacity(strength * 0.92)
+                    let rect = CGRect(x: CGFloat(c) * cellW, y: CGFloat(r) * cellH, width: cellW, height: cellH)
+                    context.fill(Path(rect), with: .color(tone))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    /// 为任意纯色 SF Symbol / 矢量小图标叠加严格裁切在图形轮廓内的细微银盐颗粒噪点质感。
+    func codaIconFilmGrain(opacity: Double = 0.20) -> some View {
+        self.overlay(
+            CodaIconFilmGrainOverlay(opacity: opacity)
+                .mask(self)
+        )
+    }
+}
+
+/// 纯原生 SwiftUI iOS 纯色实心 + 银盐微颗粒矢量图标（全端统一 1:1 对齐，零空心细线）。
 struct CodaIconView: View {
     let kind: CodaIconKind
     let color: Color
@@ -36,21 +79,31 @@ struct CodaIconView: View {
         case .liked: return "heart.fill"
         case .report: return "clock.fill"
         case .allPlatforms: return "square.grid.2x2.fill"
-        case .library: return "music.note.list"
+        case .library: return "square.stack.fill"
         case .coverFlow: return "rectangle.stack.fill"
         case .platforms: return "person.fill"
         case .localMusic: return "arrow.down.circle.fill"
-        case .desktopLyrics: return "quote.bubble"
-        case .settings: return "gearshape"
+        case .desktopLyrics: return "quote.bubble.fill"
+        case .settings: return "gearshape.fill"
         case .themeLight: return "sun.max.fill"
         case .themeDark: return "moon.fill"
         }
     }
 
+    private var symbolWeight: Font.Weight {
+        switch kind {
+        case .search, .nowPlaying:
+            return .bold
+        default:
+            return isActive ? .semibold : .medium
+        }
+    }
+
     var body: some View {
         Image(systemName: sfSymbolName)
-            .font(.system(size: size * 0.88, weight: isActive ? .semibold : .medium))
+            .font(.system(size: size * 0.88, weight: symbolWeight))
             .foregroundColor(color)
+            .codaIconFilmGrain(opacity: isActive ? 0.22 : 0.18)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
@@ -63,7 +116,7 @@ struct PlatformLogoView: View {
     var size: CGFloat = 34
     var radius: CGFloat = 8
 
-    private static let builtinIds: Set<String> = ["netease", "qqmusic", "bilibili", "kugou", "itunes"]
+    private static let builtinIds: Set<String> = ["netease", "qqmusic", "kugou", "kuwo", "qishui", "itunes", "bilibili"]
 
     var body: some View {
         let key = sourceId.lowercased()

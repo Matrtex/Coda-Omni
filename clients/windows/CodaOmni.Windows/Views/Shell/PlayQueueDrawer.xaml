@@ -38,9 +38,7 @@
                                         FontSize="11" Padding="10,4" Margin="0,0,4,0" ToolTip="清空播放列表" />
                                 <Button Style="{StaticResource IconCircleButtonStyle}" Width="28" Height="28"
                                         Click="OnCloseClick" ToolTip="收起播放列表">
-                                    <Path Data="M 6,6 L 14,14 M 14,6 L 6,14"
-                                          Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.7"
-                                          StrokeStartLineCap="Round" Width="10" Height="10" Stretch="Uniform" />
+                                    <shell:CodaGlyphIcon Icon="close" Tint="{DynamicResource TextSecondaryBrush}" Width="11" Height="11" />
                                 </Button>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -59,9 +57,8 @@
                         <shell:IosSquircleBorder Width="54" Height="54" CornerRadius="16"
                                                  Background="{DynamicResource InputBgBrush}"
                                                  HorizontalAlignment="Center" Margin="0,0,0,14" ClipContent="False">
-                            <Path Data="M 10,4.5 V 13.8 A 2.5,2.5 0 1 1 8,11.4 V 6.6 L 15.6,5.2 V 12.2 A 2.5,2.5 0 1 1 13.6,9.8 V 3.6 Z"
-                                  Fill="{DynamicResource TextTertiaryBrush}" Width="24" Height="24" Stretch="Uniform"
-                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <shell:CodaGlyphIcon Icon="musicNote" Tint="{DynamicResource TextTertiaryBrush}"
+                                                 Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </shell:IosSquircleBorder>
                         <TextBlock Text="播放列表还是空的" FontSize="15" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Center" />
@@ -108,9 +105,7 @@
                                                            VerticalAlignment="Center" Margin="0,0,4,0" />
                                                 <Button Style="{StaticResource IconCircleButtonStyle}" Width="24" Height="24"
                                                         Click="OnRemoveQueueItemClick" ToolTip="从播放列表移除">
-                                                    <Path Data="M 6,6 L 14,14 M 14,6 L 6,14"
-                                                          Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.5"
-                                                          StrokeStartLineCap="Round" Width="8.5" Height="8.5" Stretch="Uniform" />
+                                                    <shell:CodaGlyphIcon Icon="close" Tint="{DynamicResource TextTertiaryBrush}" Width="9.5" Height="9.5" />
                                                 </Button>
                                             </StackPanel>
                                         </Grid>

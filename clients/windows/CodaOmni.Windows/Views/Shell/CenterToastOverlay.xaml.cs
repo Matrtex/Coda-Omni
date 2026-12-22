@@ -30,7 +30,7 @@ public partial class CenterToastOverlay : UserControl
         ToastIconChip.Background = isLight
             ? CreateFrozenBrush(0x0D, 0x14, 0x15, 0x1A)
             : CreateFrozenBrush(0x1A, 0xFF, 0xFF, 0xFF);
-        ToastIconGlyph.Fill = spec.ForegroundInkBrush;
+        ToastIconGlyph.Tint = spec.ForegroundInkBrush;
         ToastMessageText.Foreground = spec.ForegroundInkBrush;
     }
 

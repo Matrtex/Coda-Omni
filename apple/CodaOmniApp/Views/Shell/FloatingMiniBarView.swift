@@ -14,18 +14,19 @@ struct FloatingMiniBarView: View {
     var body: some View {
         HStack(spacing: compact ? 9 : 12) {
             if let song {
-                ArtworkThumbnailView(urlString: song.coverUrl, cornerRadius: 10)
-                    .frame(width: compact ? 36 : 42, height: compact ? 36 : 42)
-                    .clipShape(IosSquircleShape(radius: 10))
-                    .shadow(color: Color.black.opacity(0.2), radius: 6, y: 2)
+                ArtworkThumbnailView(urlString: song.coverUrl, cornerRadius: 8.5)
+                    .frame(width: compact ? 34 : 36, height: compact ? 34 : 36)
+                    .clipShape(IosSquircleShape(radius: 8.5))
+                    .shadow(color: Color.black.opacity(0.18), radius: 5, y: 2)
             } else {
                 ZStack {
-                    IosSquircleShape(radius: 10)
+                    IosSquircleShape(radius: 8.5)
                         .fill(spec.inputBg)
-                        .frame(width: compact ? 36 : 42, height: compact ? 36 : 42)
+                        .frame(width: compact ? 34 : 36, height: compact ? 34 : 36)
                     Image(systemName: "music.note")
-                        .font(.system(size: compact ? 15 : 17, weight: .medium))
+                        .font(.system(size: compact ? 14 : 15.5, weight: .bold))
                         .foregroundColor(spec.secondaryInk)
+                        .codaIconFilmGrain(opacity: 0.18)
                 }
             }
 
@@ -65,17 +66,19 @@ struct FloatingMiniBarView: View {
                         Image(systemName: "backward.fill")
                             .font(.system(size: 14.5))
                             .foregroundColor(spec.primaryInk.opacity(song != nil ? 1.0 : 0.45))
-                            .frame(width: 30, height: 30)
+                            .codaIconFilmGrain(opacity: 0.19)
+                            .frame(width: 28, height: 28)
                     }
                     .buttonStyle(.plain)
                 }
 
                 Button(action: { audio.togglePlayPause() }) {
                     Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 17.5))
+                        .font(.system(size: 17))
                         .foregroundColor(spec.primaryInk.opacity(song != nil ? 1.0 : 0.55))
+                        .codaIconFilmGrain(opacity: 0.21)
                         .offset(x: audio.isPlaying ? 0 : 1.5)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 32, height: 32)
                 }
                 .buttonStyle(.plain)
 
@@ -83,16 +86,18 @@ struct FloatingMiniBarView: View {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 14.5))
                         .foregroundColor(spec.primaryInk.opacity(song != nil ? 1.0 : 0.45))
-                        .frame(width: 30, height: 30)
+                        .codaIconFilmGrain(opacity: 0.19)
+                        .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
 
                 Button(action: onOpenQueue) {
                     ZStack(alignment: .topTrailing) {
                         Image(systemName: "list.bullet")
-                            .font(.system(size: 14.5, weight: .medium))
+                            .font(.system(size: 14.5, weight: .bold))
                             .foregroundColor(spec.primaryInk.opacity(0.84))
-                            .frame(width: 30, height: 30)
+                            .codaIconFilmGrain(opacity: 0.19)
+                            .frame(width: 28, height: 28)
                         if !audio.queue.isEmpty {
                             Text("\(min(audio.queue.count, 99))")
                                 .font(.system(size: 8, weight: .bold).monospacedDigit())
@@ -109,9 +114,9 @@ struct FloatingMiniBarView: View {
             }
         }
         .padding(.leading, 10)
-        .padding(.trailing, 14)
-        .frame(maxWidth: isWide ? 820 : .infinity)
-        .frame(height: compact ? 54 : 60)
+        .padding(.trailing, 13)
+        .frame(maxWidth: isWide ? 660 : .infinity)
+        .frame(height: compact ? 50 : 52)
         .codaLiquidGlass(in: Capsule(), interactive: true)
         .contentShape(Capsule())
         .onTapGesture(perform: onTapOpen)

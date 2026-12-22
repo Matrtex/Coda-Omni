@@ -61,9 +61,11 @@ private val SEARCH_PLATFORMS = listOf(
     "aggregate" to "综合",
     "netease" to "网易云",
     "qqmusic" to "QQ音乐",
-    "bilibili" to "B站音乐",
     "kugou" to "酷狗",
+    "kuwo" to "酷我",
+    "qishui" to "汽水",
     "itunes" to "Apple",
+    "bilibili" to "B站音乐",
 )
 
 @Composable

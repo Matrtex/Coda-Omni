@@ -1,6 +1,7 @@
 <UserControl x:Class="CodaOmni.Windows.Views.Shell.HorizontalCarouselShelf"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
     <!-- Apple Music / Coda 风格极简无按钮单行水平轮播货架：鼠标滚轮直接横向惯性滑动 + 右侧柔焦渐隐视觉引导 -->
     <StackPanel>
         <!-- 顶部可点击标题行（点击标题或 > 图标直接进入对应完整分类列表视图，悬停微动引导） -->
@@ -12,13 +13,12 @@
                     MouseLeftButtonUp="OnHeaderMouseLeftButtonUp">
             <TextBlock x:Name="TitleText" FontSize="20" FontWeight="Bold"
                        Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-            <Path x:Name="HeaderChevron" Data="M 9,6 L 15,12 L 9,18" Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="2"
-                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                  Width="11.5" Height="11.5" Stretch="Uniform" Margin="5,1.5,0,0" VerticalAlignment="Center">
-                <Path.RenderTransform>
+            <shell:CodaGlyphIcon x:Name="HeaderChevron" Icon="chevronRight" Tint="{DynamicResource TextTertiaryBrush}"
+                                 Width="12" Height="12" Margin="4,1.5,0,0" VerticalAlignment="Center">
+                <shell:CodaGlyphIcon.RenderTransform>
                     <TranslateTransform x:Name="HeaderChevronShift" X="0" />
-                </Path.RenderTransform>
-            </Path>
+                </shell:CodaGlyphIcon.RenderTransform>
+            </shell:CodaGlyphIcon>
             <TextBlock x:Name="CountBadgeText" FontSize="12.5" FontWeight="Medium"
                        Foreground="{DynamicResource TextTertiaryBrush}" Margin="6,2,0,0" VerticalAlignment="Center" />
         </StackPanel>

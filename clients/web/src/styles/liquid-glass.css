@@ -85,17 +85,26 @@
   display: none;
 }
 
-/* 浅色模式 iOS 26 晶透无黑边悬浮液态玻璃胶囊 */
+/* 浅色模式 Apple Music Web 纯净均匀霜雾磨砂悬浮胶囊（高半径柔焦漫射 + 零顶面白边/零黑边） */
 [data-theme="light"] .ios-liquid-glass:not(.ios-liquid-overlay) {
-  background: rgba(255, 255, 255, 0.26);
-  backdrop-filter: blur(10px) saturate(140%);
-  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  background: rgba(241, 242, 246, 0.58);
+  backdrop-filter: blur(28px) saturate(116%);
+  -webkit-backdrop-filter: blur(28px) saturate(116%);
   border: none;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.085), 0 1px 4px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.11), 0 1px 4px rgba(0, 0, 0, 0.045);
 }
 
 [data-theme="light"] .ios-liquid-glass:not(.ios-liquid-overlay)::before {
   display: none;
+}
+
+/* 全站小图标统一附加克制银盐颗粒滤镜，与大屏胶片噪点保持同源触感 */
+.btn-icon svg,
+.player-bar-play-plain svg,
+.np-transport-btn svg,
+.np-panel-icon svg,
+.card-play-btn svg {
+  filter: url(#coda-icon-grain);
 }
 
 .ios-liquid-orb {

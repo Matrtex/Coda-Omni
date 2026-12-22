@@ -215,9 +215,11 @@ def build_sidebar(gtk: Any, app: Any) -> Any:
         ('aggregate', '全部'),
         ('netease', '网易云'),
         ('qqmusic', 'QQ'),
-        ('bilibili', 'B站'),
         ('kugou', '酷狗'),
+        ('kuwo', '酷我'),
+        ('qishui', '汽水'),
         ('itunes', 'Apple'),
+        ('bilibili', 'B站'),
     ):
         btn = gtk.Button(label=label)
         btn.add_css_class('coda-rail-pill')

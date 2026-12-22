@@ -31,6 +31,8 @@ export interface SourceAuthState {
   qr: boolean;
   sms: boolean;
   cookie: boolean;
+  webLogin?: boolean;
+  webLoginUrl?: string | null;
   qrChannels: QrChannelInfo[];
   hasLibrary: boolean;
   hasLogout: boolean;

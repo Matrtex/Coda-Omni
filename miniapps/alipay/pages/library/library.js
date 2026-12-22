@@ -49,7 +49,7 @@ Page({
   },
 
   loadPlatforms() {
-    const builtinLogos = { netease: true, qqmusic: true, bilibili: true, kugou: true, itunes: true };
+    const builtinLogos = { netease: true, qqmusic: true, kugou: true, kuwo: true, qishui: true, itunes: true, bilibili: true };
     api.getAuthSummary().then((list) => {
       const enriched = (list || []).map((item) => {
         const sid = (item && item.source && item.source.id ? String(item.source.id) : '').toLowerCase();

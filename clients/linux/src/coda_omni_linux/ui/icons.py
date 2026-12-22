@@ -10,7 +10,7 @@ from typing import Any
 ASSETS_ROOT = Path(__file__).resolve().parent.parent / 'assets'
 ICONS_DIR = ASSETS_ROOT / 'icons'
 PLATFORMS_DIR = ASSETS_ROOT / 'platforms'
-BUILTIN_PLATFORM_IDS = {'netease', 'qqmusic', 'bilibili', 'kugou', 'itunes'}
+BUILTIN_PLATFORM_IDS = {'netease', 'qqmusic', 'kugou', 'kuwo', 'qishui', 'itunes', 'bilibili'}
 
 
 def create_coda_icon(

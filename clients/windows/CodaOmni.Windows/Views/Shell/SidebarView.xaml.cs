@@ -67,8 +67,9 @@ public partial class SidebarView : UserControl
             icon.Source = CodaIconFactory.Get(iconKey, selected ? activeTone : neutralTone);
         }
 
+        var discoverSelected = activePage == "search" && !(Vm?.IsShowingSearchResults ?? false);
         ApplyNav(BtnHome, IconHome, "home", activePage == "home");
-        ApplyNav(BtnSearch, IconSearch, "search", activePage == "search");
+        ApplyNav(BtnSearch, IconSearch, "explore", discoverSelected);
         ApplyNav(BtnCoverFlow, IconCoverFlow, "coverFlow", activePage == "coverflow");
         ApplyNav(BtnLyrics, IconLyrics, "nowPlaying", activePage == "lyrics");
         ApplyNav(BtnLiked, IconLiked, "liked", activePage == "liked");
@@ -245,6 +246,12 @@ public partial class SidebarView : UserControl
             UpdateActiveHighlight(Vm.ActivePage, Vm.SelectedPlatformId, Vm.IsLightTheme);
             return;
         }
+        if (page == "search")
+        {
+            Vm.OpenDiscoverView();
+            UpdateActiveHighlight(Vm.ActivePage, Vm.SelectedPlatformId, Vm.IsLightTheme);
+            return;
+        }
         if (page == "liked")
         {
             Vm.OpenLikedView();
@@ -253,11 +260,32 @@ public partial class SidebarView : UserControl
         Vm.ActivePage = page;
     }
 
+    public void FocusSearchBox()
+    {
+        SidebarSearchBox.Focus();
+        SidebarSearchBox.SelectAll();
+    }
+
     private async void OnSidebarSearchKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || Vm is null) return;
-        Vm.ActivePage = "search";
-        await Vm.SearchAsync();
+        if (Vm is null) return;
+        if (e.Key == Key.Enter)
+        {
+            Vm.ActivePage = "search";
+            await Vm.SearchAsync();
+            return;
+        }
+        if (e.Key == Key.Escape && (!string.IsNullOrEmpty(Vm.SearchKeyword) || Vm.IsShowingSearchResults))
+        {
+            Vm.ClearSearch();
+            e.Handled = true;
+        }
+    }
+
+    private void OnClearSidebarSearchClick(object sender, RoutedEventArgs e)
+    {
+        Vm?.ClearSearch();
+        SidebarSearchBox.Focus();
     }
 
     private async void OnSelectPlatformClick(object sender, RoutedEventArgs e)

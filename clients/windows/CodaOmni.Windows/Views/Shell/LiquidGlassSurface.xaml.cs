@@ -35,6 +35,11 @@ public partial class LiquidGlassSurface : UserControl
     private double _lastClipW = -1;
     private double _lastClipH = -1;
     private double _lastClipR = -1;
+    private double _lastShadowMinDim = -1;
+    private bool? _lastShadowLight;
+    private LiquidGlassVariant? _lastShadowVariant;
+    private bool? _lastLensLight;
+    private bool _lastLensHasBackdrop;
 
     public double CornerRadius
     {
@@ -153,6 +158,7 @@ public partial class LiquidGlassSurface : UserControl
             LiveLensHost.Visibility = Visibility.Collapsed;
             LiveLensHost.Effect = null;
             LiquidBackdropBrush.Visual = null;
+            _lastLensHasBackdrop = false;
             return;
         }
         GlassRoot.Visibility = Visibility.Visible;
@@ -183,28 +189,42 @@ public partial class LiquidGlassSurface : UserControl
     {
         if (!hasLiveBackdrop)
         {
-            LiveLensHost.Visibility = Visibility.Collapsed;
-            LiveLensHost.Effect = null;
-            LiquidBackdropBrush.Visual = null;
+            if (_lastLensHasBackdrop || LiveLensHost.Visibility != Visibility.Collapsed)
+            {
+                LiveLensHost.Visibility = Visibility.Collapsed;
+                LiveLensHost.Effect = null;
+                LiquidBackdropBrush.Visual = null;
+                _lastLensHasBackdrop = false;
+            }
             return;
         }
 
-        LiveLensHost.Visibility = Visibility.Visible;
-        FrostedBackdropRect.Margin = new Thickness(-spec.BlurBleedPx);
-        FrostedBackdropBlur.Radius = spec.BackdropBlurRadius;
-
-        if (spec.UsesLightLensShader)
+        if (!_lastLensHasBackdrop || _lastLensLight != spec.IsLight)
         {
-            _lightLensEffect ??= new LightLiquidGlassEffect();
-            if (ActualWidth > 1 && ActualHeight > 1)
+            LiveLensHost.Visibility = Visibility.Visible;
+            var targetMargin = new Thickness(-spec.BlurBleedPx);
+            if (FrostedBackdropRect.Margin != targetMargin) FrostedBackdropRect.Margin = targetMargin;
+            if (Math.Abs(FrostedBackdropBlur.Radius - spec.BackdropBlurRadius) > 0.01)
             {
-                _lightLensEffect.UpdateBounds(ActualWidth, ActualHeight, CornerRadius);
+                FrostedBackdropBlur.Radius = spec.BackdropBlurRadius;
             }
-            LiveLensHost.Effect = _lightLensEffect;
-        }
-        else
-        {
-            LiveLensHost.Effect = null;
+
+            if (spec.UsesLightLensShader)
+            {
+                _lightLensEffect ??= new LightLiquidGlassEffect();
+                if (ActualWidth > 1 && ActualHeight > 1)
+                {
+                    _lightLensEffect.UpdateBounds(ActualWidth, ActualHeight, CornerRadius);
+                }
+                LiveLensHost.Effect = _lightLensEffect;
+            }
+            else
+            {
+                LiveLensHost.Effect = null;
+            }
+
+            _lastLensHasBackdrop = true;
+            _lastLensLight = spec.IsLight;
         }
     }
 
@@ -217,10 +237,20 @@ public partial class LiquidGlassSurface : UserControl
         var minDim = (w > 1 && h > 1) ? Math.Min(w, h) : Math.Max(34.0, r * 2.0);
         var clampedR = (w > 1 && h > 1) ? Math.Min(r, minDim * 0.5) : r;
 
-        ShadowPlate.CornerRadius = Math.Max(0.0, clampedR - 0.5);
-        GlassEdge.CornerRadius = clampedR;
-        ShadowPlate.Background = LiquidGlassMaterial.CreateShadowPlateBrush(IsLightTheme, Variant);
-        ShadowPlate.Effect = LiquidGlassMaterial.CreateElevationShadow(IsLightTheme, Variant, minDim);
+        var plateR = Math.Max(0.0, clampedR - 0.5);
+        if (Math.Abs(ShadowPlate.CornerRadius - plateR) > 0.05) ShadowPlate.CornerRadius = plateR;
+        if (Math.Abs(GlassEdge.CornerRadius - clampedR) > 0.05) GlassEdge.CornerRadius = clampedR;
+
+        if (_lastShadowLight != IsLightTheme ||
+            _lastShadowVariant != Variant ||
+            Math.Abs(_lastShadowMinDim - minDim) > 1.0)
+        {
+            _lastShadowLight = IsLightTheme;
+            _lastShadowVariant = Variant;
+            _lastShadowMinDim = minDim;
+            ShadowPlate.Background = LiquidGlassMaterial.CreateShadowPlateBrush(IsLightTheme, Variant);
+            ShadowPlate.Effect = LiquidGlassMaterial.CreateElevationShadow(IsLightTheme, Variant, minDim);
+        }
 
         if (w > 1 && h > 1 &&
             (Math.Abs(w - _lastClipW) > 0.25 || Math.Abs(h - _lastClipH) > 0.25 || Math.Abs(clampedR - _lastClipR) > 0.25))
@@ -229,11 +259,10 @@ public partial class LiquidGlassSurface : UserControl
             _lastClipH = h;
             _lastClipR = clampedR;
             GlassClipHost.Clip = IosSquircleGeometry.Create(w, h, clampedR);
-        }
-
-        if (_lightLensEffect is not null && LiveLensHost.Effect is not null && w > 1 && h > 1)
-        {
-            _lightLensEffect.UpdateBounds(w, h, clampedR);
+            if (_lightLensEffect is not null && LiveLensHost.Effect is not null)
+            {
+                _lightLensEffect.UpdateBounds(w, h, clampedR);
+            }
         }
     }
 }

@@ -60,6 +60,8 @@ pub(crate) async fn build_builtin_auth_state(st: &BridgeState, source_id: &str) 
         "qr": inspect.get("qr").and_then(|v| v.as_bool()).unwrap_or(false),
         "sms": false,
         "cookie": inspect.get("cookie").and_then(|v| v.as_bool()).unwrap_or(false),
+        "webLogin": inspect.get("webLogin").and_then(|v| v.as_bool()).unwrap_or(false),
+        "webLoginUrl": inspect.get("webLoginUrl").cloned().unwrap_or(Value::Null),
         "qrChannels": inspect.get("qrChannels").cloned().unwrap_or_else(|| json!([])),
         "hasLibrary": inspect.get("hasLibrary").and_then(|v| v.as_bool()).unwrap_or(false),
         "hasLogout": inspect.get("hasLogout").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -132,7 +134,8 @@ pub(crate) async fn poll_builtin_qr(st: &BridgeState, source_id: &str, key: &str
             .await;
         if profile.is_none() {
             if let Some(ref nick) = nickname {
-                profile = Some(json!({ "nickname": nick }));
+                let av = raw.get("avatarUrl").and_then(|v| v.as_str()).unwrap_or("");
+                profile = Some(json!({ "nickname": nick, "avatarUrl": av }));
             }
         }
         st.auth_store
@@ -166,7 +169,30 @@ pub(crate) async fn cookie_builtin_login(
 ) -> Response {
     let trimmed = cookie.trim().to_string();
     if trimmed.is_empty() {
-        return err_resp(StatusCode::BAD_REQUEST, "请填写有效的 Cookie 凭据");
+        return err_resp(StatusCode::BAD_REQUEST, "请填写有效的 Cookie 或登录令牌");
+    }
+    if source_id == "itunes" {
+        let Some(mut_token) = crate::providers::apple_music::extract_media_user_token(&trimmed) else {
+            return err_resp(
+                StatusCode::BAD_REQUEST,
+                "未检测到有效的 Apple Music media-user-token，请先在 Apple 官方页面登录并复制令牌",
+            );
+        };
+        return match crate::providers::apple_music::verify_and_get_profile(&st.http_client, &mut_token).await {
+            Ok((profile, membership)) => {
+                let mut creds = HashMap::new();
+                creds.insert("cookie".to_string(), format!("media-user-token={mut_token}"));
+                st.auth_store
+                    .save(source_id, creds, Some(profile.clone()), membership.clone());
+                ok(json!({
+                    "ok": true,
+                    "loggedIn": true,
+                    "profile": profile,
+                    "membership": membership,
+                }))
+            }
+            Err(msg) => err_resp(StatusCode::UNAUTHORIZED, msg),
+        };
     }
     let (mut profile, membership) = st
         .providers

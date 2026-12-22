@@ -111,7 +111,7 @@ struct PlatformsView: View {
             HStack(spacing: 8) {
                 if pf.supported && !pf.loggedIn {
                     Button(action: { loginPlatform = pf }) {
-                        Text(pf.supportsQr ? "扫码 / 账号登录" : "登录账号")
+                        Text(pf.supportsWebLogin ? (pf.sourceId == "itunes" ? "Apple 官方登录" : "官方页面登录") : (pf.supportsQr ? "扫码 / 账号登录" : "登录账号"))
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)

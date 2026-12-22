@@ -93,9 +93,11 @@ public sealed class SongItem : INotifyPropertyChanged
     {
         "netease" => "网易云",
         "qqmusic" => "QQ音乐",
-        "bilibili" => "B站",
         "kugou" => "酷狗",
+        "kuwo" => "酷我",
+        "qishui" => "汽水",
         "itunes" => "Apple",
+        "bilibili" => "B站",
         "local" => "本地",
         _ => string.IsNullOrWhiteSpace(SourceName) ? SourceId : SourceName
     };
@@ -145,9 +147,11 @@ public sealed class ArtistItem
     {
         "netease" => "网易云",
         "qqmusic" => "QQ音乐",
-        "bilibili" => "B站",
         "kugou" => "酷狗",
+        "kuwo" => "酷我",
+        "qishui" => "汽水",
         "itunes" => "Apple",
+        "bilibili" => "B站",
         "local" => "本地",
         _ => string.IsNullOrWhiteSpace(SourceName) ? SourceId : SourceName
     };

@@ -112,6 +112,15 @@ public sealed class IosSquircleBorder : Decorator
         return new Size(Child.DesiredSize.Width + insetW, Child.DesiredSize.Height + insetH);
     }
 
+    private double _lastClipW = -1;
+    private double _lastClipH = -1;
+    private double _lastClipR = -1;
+    private double _lastClipB = -1;
+    private double _lastClipL = -1;
+    private double _lastClipT = -1;
+    private bool _lastClipActive;
+    private UIElement? _lastClipChild;
+
     protected override Size ArrangeOverride(Size arrangeSize)
     {
         var pad = Padding;
@@ -123,30 +132,52 @@ public sealed class IosSquircleBorder : Decorator
 
         if (Child is not null)
         {
-            Child.Arrange(new Rect(left, top, innerW, innerH));
-            if (ClipContent && arrangeSize.Width > 0.5 && arrangeSize.Height > 0.5 && CornerRadius > 0.05)
+            var shouldClip = ClipContent && arrangeSize.Width > 0.5 && arrangeSize.Height > 0.5 && CornerRadius > 0.05;
+            // 必须在 Child.Arrange 之前同步裁剪几何并按尺寸缓存，避免 Arrange 后覆写 Clip 导致子元素被反复标脏引发 WPF 布局回路中断
+            if (shouldClip)
             {
-                // 仅裁剪子元素而不对自身描边二次裁剪，避免 a*a 双重抗锯齿发灰或裁切描边外缘
-                var childClip = Services.IosSquircleGeometry.Create(arrangeSize.Width, arrangeSize.Height, CornerRadius, inset: b);
-                if (left > 0.01 || top > 0.01)
+                if (!ReferenceEquals(_lastClipChild, Child)
+                    || !_lastClipActive
+                    || Math.Abs(arrangeSize.Width - _lastClipW) > 0.25
+                    || Math.Abs(arrangeSize.Height - _lastClipH) > 0.25
+                    || Math.Abs(CornerRadius - _lastClipR) > 0.05
+                    || Math.Abs(b - _lastClipB) > 0.05
+                    || Math.Abs(left - _lastClipL) > 0.05
+                    || Math.Abs(top - _lastClipT) > 0.05)
                 {
-                    var shifted = childClip.Clone();
-                    shifted.Transform = new TranslateTransform(-left, -top);
-                    shifted.Freeze();
-                    Child.Clip = shifted;
-                }
-                else
-                {
-                    Child.Clip = childClip;
+                    var childClip = Services.IosSquircleGeometry.Create(arrangeSize.Width, arrangeSize.Height, CornerRadius, inset: b);
+                    if (left > 0.01 || top > 0.01)
+                    {
+                        var shifted = childClip.Clone();
+                        shifted.Transform = new TranslateTransform(-left, -top);
+                        shifted.Freeze();
+                        Child.Clip = shifted;
+                    }
+                    else
+                    {
+                        Child.Clip = childClip;
+                    }
+                    _lastClipChild = Child;
+                    _lastClipActive = true;
+                    _lastClipW = arrangeSize.Width;
+                    _lastClipH = arrangeSize.Height;
+                    _lastClipR = CornerRadius;
+                    _lastClipB = b;
+                    _lastClipL = left;
+                    _lastClipT = top;
                 }
             }
-            else
+            else if (_lastClipActive || Child.Clip is not null)
             {
                 Child.Clip = null;
+                _lastClipChild = Child;
+                _lastClipActive = false;
             }
+
+            Child.Arrange(new Rect(left, top, innerW, innerH));
         }
 
-        Clip = null;
+        if (Clip is not null) Clip = null;
         return arrangeSize;
     }
 

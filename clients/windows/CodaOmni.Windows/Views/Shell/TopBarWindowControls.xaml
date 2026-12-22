@@ -1,0 +1,101 @@
+<UserControl x:Class="CodaOmni.Windows.Views.Shell.TopBarWindowControls"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
+    <!-- 右上角视觉对齐的悬停展开液态玻璃控制簇：静息态仅留极克制三微点零干扰，悬停 120fps 弹性展开全套纯色微颗粒图标 -->
+    <Border x:Name="HoverHitZone"
+            Background="Transparent"
+            Padding="16,0,0,8"
+            MouseEnter="OnControlsMouseEnter"
+            MouseLeave="OnControlsMouseLeave">
+        <Grid Height="32" HorizontalAlignment="Right" VerticalAlignment="Top">
+            <!-- 1. 静息态极简三微点提示（不悬停时不展示完整图标，与窗口右上角 24px 圆角同心对齐） -->
+            <StackPanel x:Name="IdleDotsPanel"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Margin="0,0,14,0"
+                        IsHitTestVisible="False"
+                        RenderTransformOrigin="0.5,0.5">
+                <StackPanel.RenderTransform>
+                    <ScaleTransform x:Name="IdleDotsScale" ScaleX="1" ScaleY="1" />
+                </StackPanel.RenderTransform>
+                <Ellipse x:Name="IdleDot1" Width="5" Height="5" Margin="0,0,7,0" Opacity="0.34" />
+                <Ellipse x:Name="IdleDot2" Width="5" Height="5" Margin="0,0,7,0" Opacity="0.34" />
+                <Ellipse x:Name="IdleDot3" Width="5" Height="5" Opacity="0.34" />
+            </StackPanel>
+
+            <!-- 2. 悬停展开态：复用全应用唯一 LiquidGlassSurface 胶囊 + 像素级居中对齐的纯色微颗粒图标簇 -->
+            <Grid x:Name="ExpandedBarHost"
+                  Height="32"
+                  Opacity="0"
+                  IsHitTestVisible="False"
+                  RenderTransformOrigin="1,0.5">
+                <Grid.RenderTransform>
+                    <ScaleTransform x:Name="ExpandedPillScale" ScaleX="0.44" ScaleY="0.92" />
+                </Grid.RenderTransform>
+
+                <shell:LiquidGlassSurface x:Name="ControlsGlass"
+                                          CornerRadius="16"
+                                          Variant="Pill"
+                                          IsGlassActive="True" />
+
+                <StackPanel x:Name="ExpandedIconsRow"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="6,0,6,0"
+                            RenderTransformOrigin="1,0.5">
+                    <StackPanel.RenderTransform>
+                        <TransformGroup>
+                            <ScaleTransform x:Name="IconsRowScale" ScaleX="0.88" ScaleY="0.88" />
+                            <TranslateTransform x:Name="IconsRowTranslate" X="10" />
+                        </TransformGroup>
+                    </StackPanel.RenderTransform>
+
+                    <!-- 浏览态专属工具（设置与深浅外观切换，进入全屏正在播放舞台时自动收起） -->
+                    <StackPanel x:Name="UtilityGroup" Orientation="Horizontal" VerticalAlignment="Center"
+                                Visibility="{Binding NotLyricsVisibility}">
+                        <Button x:Name="BtnSettings" Style="{StaticResource WindowCaptionButtonStyle}"
+                                Width="28" Height="24" Margin="0,0,2,0"
+                                Click="OnSettingsClick" ToolTip="设置与关于（检查更新 / 热更新）">
+                            <Image x:Name="SettingsToggleIcon" Width="14.5" Height="14.5"
+                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Button>
+                        <Button x:Name="BtnThemeToggle" Style="{StaticResource WindowCaptionButtonStyle}"
+                                Width="28" Height="24" Margin="0,0,2,0"
+                                Click="OnThemeToggleClick" ToolTip="切换到浅色外观">
+                            <Image x:Name="ThemeToggleIcon" Width="14.5" Height="14.5"
+                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Button>
+                        <Border x:Name="UtilityDivider" Width="1" Height="12"
+                                Background="{DynamicResource DividerBrush}"
+                                VerticalAlignment="Center" Margin="3,0,5,0" IsHitTestVisible="False" />
+                    </StackPanel>
+
+                    <!-- 窗口控制三键（统一 28×24 视觉槽位，全部升级为纯色圆润微颗粒小图标） -->
+                    <Button x:Name="BtnMinimize" Style="{StaticResource WindowCaptionButtonStyle}"
+                            Width="28" Height="24" Margin="0,0,2,0"
+                            Click="OnMinimizeClick" ToolTip="最小化">
+                        <shell:CodaGlyphIcon Icon="minimize"
+                                             Tint="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                             Width="12" Height="12" />
+                    </Button>
+                    <Button x:Name="BtnMaximize" Style="{StaticResource WindowCaptionButtonStyle}"
+                            Width="28" Height="24" Margin="0,0,2,0"
+                            Click="OnMaximizeRestoreClick" ToolTip="最大化 / 还原">
+                        <shell:CodaGlyphIcon x:Name="MaximizeGlyph" Icon="maximize"
+                                             Tint="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                             Width="12" Height="12" />
+                    </Button>
+                    <Button x:Name="BtnClose" Style="{StaticResource WindowCloseButtonStyle}"
+                            Width="28" Height="24"
+                            Click="OnCloseClick" ToolTip="关闭">
+                        <shell:CodaGlyphIcon Icon="close"
+                                             Tint="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                             Width="11.5" Height="11.5" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</UserControl>

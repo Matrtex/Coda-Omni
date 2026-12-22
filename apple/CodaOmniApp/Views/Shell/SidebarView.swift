@@ -5,10 +5,13 @@ import SwiftUI
 struct SidebarView: View {
     @Binding var selectedTab: Int
     @Binding var selectedSourceId: String
+    @Binding var searchKeyword: String
     let bridgeOnline: Bool
     let spec: CodaLiquidGlassSpec
     let authPlatforms: [PlatformAccountSummary]
     let userPlaylists: [PlaylistSummaryModel]
+    let onSearchSubmit: () -> Void
+    let onOpenDiscover: () -> Void
     let onSelectSource: (String) -> Void
     let onOpenPlaylist: (PlaylistSummaryModel) -> Void
     let onImportLocal: () -> Void
@@ -18,9 +21,11 @@ struct SidebarView: View {
         ("aggregate", "全部"),
         ("netease", "网易云"),
         ("qqmusic", "QQ"),
-        ("bilibili", "B站"),
         ("kugou", "酷狗"),
+        ("kuwo", "酷我"),
+        ("qishui", "汽水"),
         ("itunes", "Apple"),
+        ("bilibili", "B站"),
     ]
 
     private var activeAccount: PlatformAccountSummary? {
@@ -65,19 +70,29 @@ struct SidebarView: View {
             .padding(.horizontal, 8)
             .padding(.bottom, 8)
 
-            Button(action: { selectedTab = 1 }) {
-                HStack(spacing: 8) {
-                    CodaIconView(kind: .search, color: spec.secondaryInk, size: 15)
-                    Text("搜索")
-                        .font(.system(size: 13))
-                        .foregroundColor(spec.secondaryInk)
-                    Spacer()
+            // Apple Music 风格宽屏唯一全局搜索框（任意页面直接输入回车检索，支持一键清空回归「新发现」）
+            HStack(spacing: 8) {
+                CodaIconView(kind: .search, color: spec.secondaryInk, size: 15)
+                TextField("搜索歌曲、歌手...", text: $searchKeyword)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundColor(spec.primaryInk)
+                    .onSubmit {
+                        selectedTab = 1
+                        onSearchSubmit()
+                    }
+                if !searchKeyword.isEmpty {
+                    Button(action: { onOpenDiscover() }) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundColor(spec.secondaryInk)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .codaLiquidGlass(in: Capsule(), interactive: true)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .codaLiquidGlass(in: Capsule(), interactive: true)
             .padding(.bottom, 8)
 
             // 横向左右羽化渐隐官方平台声源切换轨道（真实官方 PlatformLogoView + 居中弹簧）
@@ -166,6 +181,13 @@ struct SidebarView: View {
             .padding(.bottom, 6)
 
             navItem(title: "主页", kind: .home, tag: 0)
+            navItem(
+                title: "新发现",
+                kind: .explore,
+                tag: 1,
+                isSelectedOverride: selectedTab == 1 && searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                customAction: onOpenDiscover
+            )
             navItem(title: "3D 封面流", kind: .coverFlow, tag: 2)
 
             sidebarGroupHeader("资料库")
@@ -326,9 +348,21 @@ struct SidebarView: View {
             .padding(.bottom, 2)
     }
 
-    private func navItem(title: String, kind: CodaIconKind, tag: Int) -> some View {
-        let selected = selectedTab == tag
-        return Button(action: { selectedTab = tag }) {
+    private func navItem(
+        title: String,
+        kind: CodaIconKind,
+        tag: Int,
+        isSelectedOverride: Bool? = nil,
+        customAction: (() -> Void)? = nil
+    ) -> some View {
+        let selected = isSelectedOverride ?? (selectedTab == tag)
+        return Button(action: {
+            if let customAction {
+                customAction()
+            } else {
+                selectedTab = tag
+            }
+        }) {
             HStack(spacing: 10) {
                 CodaIconView(kind: kind, color: selected ? spec.primaryInk : spec.secondaryInk, size: 17, isActive: selected)
                     .frame(width: 20)

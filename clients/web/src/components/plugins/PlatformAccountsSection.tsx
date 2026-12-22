@@ -186,7 +186,13 @@ export const PlatformAccountsSection: React.FC = () => {
                       iconPosition="start"
                       onClick={() => setLoginTarget(item)}
                     >
-                      {auth.qr ? '扫码 / 账号登录' : '登录账号'}
+                      {auth.webLogin
+                        ? source.id === 'itunes'
+                          ? 'Apple 官方登录'
+                          : '官方页面登录'
+                        : auth.qr
+                          ? '扫码 / 账号登录'
+                          : '登录账号'}
                     </GlassButton>
                   )}
 

@@ -3,32 +3,34 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
-    <!-- 综合聚合搜索页（对标旗舰级三段式布局）：圆润搜索栏 + 热门词 + 平台分段栏 + 3 列单曲矩阵 + 圆形歌手行 + 5 列专辑墙 -->
+    <!-- 新发现与全局搜索结果页（Apple Music 风格单源搜索：左栏唯一搜索框 + 右侧极简大标题页头 + 热门词 + 平台筛选 + 三段式内容） -->
     <StackPanel>
-        <!-- 1. 顶部纯净玻璃搜索框（内嵌搜索镜、一键清空 × 按钮与回车检索） -->
-        <Grid Margin="0,2,0,14" Height="42">
-            <TextBox x:Name="SearchInputBox"
-                     Text="{Binding SearchKeyword, UpdateSourceTrigger=PropertyChanged}"
-                     Tag="搜索歌曲、歌手或专辑，按回车跨全部平台实时检索..."
-                     Style="{StaticResource GlassTextBoxStyle}"
-                     Background="{DynamicResource SearchMainBgBrush}"
-                     Height="42" Padding="38,8,40,8" FontSize="14"
-                     KeyDown="OnSearchKeyDown" />
-            <Path Data="M 10.8,4.5 A 6.3,6.3 0 1 0 10.8,17.1 A 6.3,6.3 0 1 0 10.8,4.5 Z M 15.5,15.5 L 19.8,19.8"
-                  Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="1.9"
-                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                  Width="16" Height="16" Stretch="Uniform"
-                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="15,0,0,0" IsHitTestVisible="False" />
-            <Button Click="OnClearSearchClick"
-                    Visibility="{Binding SearchClearBtnVisibility}"
-                    Style="{StaticResource IconCircleButtonStyle}" Width="26" Height="26"
-                    HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
-                    ToolTip="清空搜索">
-                <Path Data="M 6,6 L 14,14 M 14,6 L 6,14"
-                      Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.7"
-                      StrokeStartLineCap="Round" Width="10" Height="10" Stretch="Uniform" />
-            </Button>
-        </Grid>
+        <!-- 1. Apple Music 风格极简页头（浏览态「新发现」/ 搜索态「搜索「关键词」」，彻底消除重复搜索框） -->
+        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,0.8" Padding="0,0,0,14" Margin="0,0,0,18">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding DiscoverPageTitle}" FontSize="34" FontWeight="Bold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding DiscoverPageSubtitle}" FontSize="12"
+                               Foreground="{DynamicResource TextTertiaryBrush}" Margin="1,4,0,0"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                    <Button Content="↻ 换一批" Click="OnShuffleDiscoveryClick"
+                            Visibility="{Binding DiscoverRefreshActionVisibility}"
+                            Style="{StaticResource GlassPillButtonStyle}"
+                            FontSize="12" Padding="13,6" />
+                    <Button Content="返回新发现" Click="OnClearSearchClick"
+                            Visibility="{Binding SearchResultHeaderActionVisibility}"
+                            Style="{StaticResource GlassPillButtonStyle}"
+                            FontSize="12" Padding="13,6" />
+                </StackPanel>
+            </Grid>
+        </Border>
 
         <!-- 2. 按平台实时随机热搜词单行水平滑动胶囊带（过多自动右侧柔焦渐变模糊引导，支持滚轮横滑与拖拽） -->
         <Grid x:Name="HotSearchViewport" Visibility="{Binding HasHotSearchKeywordsVisibility}" Margin="0,2,-28,12">
@@ -112,15 +114,6 @@
             </ItemsControl>
         </WrapPanel>
 
-        <!-- 3.5 随机发现提示条（未输入关键词时自动按当前平台实时随机探索，支持一键换一批） -->
-        <DockPanel Visibility="{Binding HasSearchDiscoveryBannerVisibility}" Margin="2,0,2,14">
-            <Button DockPanel.Dock="Right" Content="↻ 换一批" Click="OnShuffleDiscoveryClick"
-                    Style="{StaticResource TextLinkButtonStyle}"
-                    FontSize="12" Padding="8,3" VerticalAlignment="Center" />
-            <TextBlock Text="{Binding SearchDiscoveryLabel}" FontSize="12.5" FontWeight="Medium"
-                       Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-        </DockPanel>
-
         <!-- 4. 「单曲 >」3 列高密度紧凑曲目矩阵（默认 4×3 首让单曲/歌手/专辑一屏同框，可一键展开全部） -->
         <StackPanel Visibility="{Binding HasSearchSongsVisibility}" Margin="0,0,0,22">
             <DockPanel Margin="0,0,0,10">
@@ -131,9 +124,8 @@
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center"
                             Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OnSearchSongsHeaderClick">
                     <TextBlock Text="单曲" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-                    <Path Data="M 9,6 L 15,12 L 9,18" Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="2"
-                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                          Width="11" Height="11" Stretch="Uniform" Margin="5,1,0,0" VerticalAlignment="Center" />
+                    <shell:CodaGlyphIcon Icon="chevronRight" Tint="{DynamicResource TextTertiaryBrush}"
+                                         Width="11.5" Height="11.5" Margin="4,1,0,0" VerticalAlignment="Center" />
                 </StackPanel>
             </DockPanel>
             <ItemsControl ItemsSource="{Binding SearchDisplayedSongs}" Margin="0,0,-18,0">
@@ -192,9 +184,8 @@
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,14" VerticalAlignment="Center"
                         Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OnSearchArtistsHeaderClick">
                 <TextBlock Text="歌手" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-                <Path Data="M 9,6 L 15,12 L 9,18" Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="2"
-                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                      Width="11" Height="11" Stretch="Uniform" Margin="5,1,0,0" VerticalAlignment="Center" />
+                <shell:CodaGlyphIcon Icon="chevronRight" Tint="{DynamicResource TextTertiaryBrush}"
+                                     Width="11.5" Height="11.5" Margin="4,1,0,0" VerticalAlignment="Center" />
             </StackPanel>
             <ItemsControl ItemsSource="{Binding SearchDisplayedArtists}" Margin="0,0,-14,0">
                 <ItemsControl.ItemsPanel>
@@ -237,9 +228,8 @@
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,14" VerticalAlignment="Center"
                         Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OnSearchAlbumsHeaderClick">
                 <TextBlock Text="专辑" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-                <Path Data="M 9,6 L 15,12 L 9,18" Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="2"
-                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                      Width="11" Height="11" Stretch="Uniform" Margin="5,1,0,0" VerticalAlignment="Center" />
+                <shell:CodaGlyphIcon Icon="chevronRight" Tint="{DynamicResource TextTertiaryBrush}"
+                                     Width="11.5" Height="11.5" Margin="4,1,0,0" VerticalAlignment="Center" />
             </StackPanel>
             <ItemsControl ItemsSource="{Binding SearchDisplayedAlbums}" Margin="0,0,-18,0">
                 <ItemsControl.ItemsPanel>

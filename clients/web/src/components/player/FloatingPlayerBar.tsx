@@ -64,8 +64,8 @@ export const FloatingPlayerBar: React.FC = () => {
     <LiquidGlassCapsule
       key={`player-bar-${activeTab}-${detailRoute?.kind ?? 'root'}-${isDarkTheme ? 'd' : 'l'}`}
       live
-      tint={isDarkTheme ? 0.22 : 0.14}
-      blur={isDarkTheme ? 10 : 5}
+      tint={isDarkTheme ? 0.22 : 0.36}
+      blur={isDarkTheme ? 10 : 14}
       className="floating-player-bar !fixed !p-0 rounded-full"
       role="region"
       aria-label="迷你播放器"
@@ -174,7 +174,7 @@ export const FloatingPlayerBar: React.FC = () => {
                     toggleLikeSong(currentSong);
                   }}
                 >
-                  <Heart size={14} fill={liked ? 'currentColor' : 'none'} />
+                  <Heart size={14} fill="currentColor" style={{ opacity: liked ? 1 : 0.45 }} />
                 </button>
               )}
             </div>

@@ -2,10 +2,11 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
-             xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
-    <!-- 悬浮播放胶囊：直接复用全应用唯一 LiquidGlassSurface 渲染引擎，与卡片按钮/轻提示/抽屉 100% 共享深浅双套参数 -->
-    <Grid x:Name="FloatingGlassPill" VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
-          MaxWidth="860" Margin="24,0,24,14" Height="62"
+             xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell"
+             SizeChanged="OnHostSizeChanged">
+    <!-- 黄金占比悬浮液态玻璃播放胶囊：工作区宽度 φ⁻¹(61.8%) 灵动比例 + Apple Music 浅色霜雾珍珠玻璃 + 全套 iOS 纯色微颗粒小图标 -->
+    <Grid x:Name="FloatingGlassPill" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+          Width="644" Margin="24,0,24,16" Height="52"
           RenderTransformOrigin="0.5,0.5"
           SizeChanged="OnPillSizeChanged">
         <Grid.RenderTransform>
@@ -47,45 +48,44 @@
             </EventTrigger>
         </Grid.Triggers>
 
-        <!-- 唯一复用液态玻璃本体（零独立参数定义） -->
-        <shell:LiquidGlassSurface x:Name="BarGlass" CornerRadius="31" Variant="Pill" IsGlassActive="True" />
+        <!-- 唯一复用液态玻璃本体（浅色对标 Apple Music 丝滑霜雾珍珠玻璃，深色黑曜石全透磨砂） -->
+        <shell:LiquidGlassSurface x:Name="BarGlass" CornerRadius="26" Variant="Pill" IsGlassActive="True" />
 
-        <Grid Margin="14,0,16,0">
+        <Grid Margin="13,0,14,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
+            <!-- 左侧：黄金紧凑播控簇（全部采用 iOS 纯色实心 + 银盐微颗粒小图标） -->
             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Style="{StaticResource IconCircleButtonStyle}" Width="30" Height="30" Click="OnCycleLoopClick" ToolTip="{Binding LoopModeLabel}">
-                    <Path Style="{StaticResource LoopModePathStyle}" Width="14" Height="14" />
+                <Button Style="{StaticResource IconCircleButtonStyle}" Width="28" Height="28" Click="OnCycleLoopClick" ToolTip="{Binding LoopModeLabel}">
+                    <shell:CodaGlyphIcon Style="{StaticResource LoopModeGlyphStyle}" Width="14" Height="14" />
                 </Button>
-                <Button Style="{StaticResource IconCircleButtonStyle}" Width="32" Height="32" Click="OnPrevClick" ToolTip="上一首">
-                    <Path Data="M 5,4 H 7.5 V 16 H 5 Z M 18,4 L 8.5,10 L 18,16 Z" Fill="{DynamicResource PillIconBrush}"
-                          Width="14.5" Height="13.5" Stretch="Uniform" />
+                <Button Style="{StaticResource IconCircleButtonStyle}" Width="28" Height="28" Click="OnPrevClick" ToolTip="上一首">
+                    <shell:CodaGlyphIcon Icon="prev" Tint="{DynamicResource PillIconBrush}" Width="14.5" Height="14.5" />
                 </Button>
-                <Button Style="{StaticResource IconCircleButtonStyle}" Width="36" Height="36" Click="OnTogglePlayClick" ToolTip="播放 / 暂停">
-                    <Path Style="{StaticResource PlayPausePathStyle}" Width="17" Height="17" />
+                <Button Style="{StaticResource IconCircleButtonStyle}" Width="32" Height="32" Click="OnTogglePlayClick" ToolTip="播放 / 暂停">
+                    <shell:CodaGlyphIcon Style="{StaticResource PlayPauseGlyphStyle}" Width="17.5" Height="17.5" />
                 </Button>
-                <Button Style="{StaticResource IconCircleButtonStyle}" Width="32" Height="32" Click="OnNextClick" ToolTip="下一首">
-                    <Path Data="M 16.5,4 H 19 V 16 H 16.5 Z M 6,4 L 15.5,10 L 6,16 Z" Fill="{DynamicResource PillIconBrush}"
-                          Width="14.5" Height="13.5" Stretch="Uniform" />
+                <Button Style="{StaticResource IconCircleButtonStyle}" Width="28" Height="28" Click="OnNextClick" ToolTip="下一首">
+                    <shell:CodaGlyphIcon Icon="next" Tint="{DynamicResource PillIconBrush}" Width="14.5" Height="14.5" />
                 </Button>
             </StackPanel>
 
-            <Border Grid.Column="1" Margin="14,6" Padding="2,4,8,4" Background="Transparent" BorderThickness="0">
+            <!-- 中央：高清方封面 + 曲名艺人 + 红心 + 晶透液态进度轨 -->
+            <Border Grid.Column="1" Margin="10,4" Padding="2,2,6,2" Background="Transparent" BorderThickness="0">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <shell:IosSquircleBorder Width="42" Height="42" CornerRadius="10" Margin="0,0,12,0" Cursor="Hand"
+                    <shell:IosSquircleBorder Width="36" Height="36" CornerRadius="8.5" Margin="0,0,10,0" Cursor="Hand"
                                              Background="{DynamicResource InputBgBrush}" ClipContent="True">
                         <Grid Background="Transparent" MouseLeftButtonUp="OnOpenLyricsStage">
-                            <Path Data="M 12,4 V 13.8 A 2.6,2.6 0 1 1 10,11.3 V 6.4 L 16,5.2 V 12.2 A 2.6,2.6 0 1 1 14,9.7 V 3.4 Z"
-                                  Fill="{DynamicResource TextTertiaryBrush}" Width="15" Height="15" Stretch="Uniform"
-                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <shell:CodaGlyphIcon Icon="musicNote" Tint="{DynamicResource TextTertiaryBrush}"
+                                                 Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <Image services:ArtworkImageHelper.CoverUrl="{Binding CurrentSong.CoverUrl}"
                                    services:ArtworkImageHelper.DecodeWidth="128"
                                    Stretch="UniformToFill"
@@ -95,79 +95,68 @@
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                         <DockPanel Cursor="Hand" MouseLeftButtonUp="OnOpenLyricsStage">
                             <Button DockPanel.Dock="Right" Style="{StaticResource IconCircleButtonStyle}"
-                                    Width="24" Height="24" Click="OnLikeClick" ToolTip="我喜欢">
-                                <Path Data="M 12,20.2 C 12,20.2 4.2,15.2 4.2,9.5 C 4.2,6.5 6.5,4.3 9.2,4.3 C 10.8,4.3 12,5.4 12,5.4 C 12,5.4 13.2,4.3 14.8,4.3 C 17.5,4.3 19.8,6.5 19.8,9.5 C 19.8,15.2 12,20.2 12,20.2 Z"
-                                      Width="13.5" Height="13.5" Stretch="Uniform"
-                                      StrokeThickness="1.75" StrokeLineJoin="Round">
-                                    <Path.Style>
-                                        <Style TargetType="Path">
-                                            <Setter Property="Fill" Value="Transparent" />
-                                            <Setter Property="Stroke" Value="{DynamicResource TextSecondaryBrush}" />
+                                    Width="22" Height="22" Click="OnLikeClick" ToolTip="我喜欢">
+                                <shell:CodaGlyphIcon Icon="liked" Width="13.5" Height="13.5">
+                                    <shell:CodaGlyphIcon.Style>
+                                        <Style TargetType="shell:CodaGlyphIcon">
+                                            <Setter Property="Tint" Value="{DynamicResource TextTertiaryBrush}" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsCurrentSongLiked}" Value="True">
-                                                    <Setter Property="Fill" Value="#FA2D48" />
-                                                    <Setter Property="Stroke" Value="#FA2D48" />
+                                                    <Setter Property="Tint" Value="#FA2D48" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
-                                    </Path.Style>
-                                </Path>
+                                    </shell:CodaGlyphIcon.Style>
+                                </shell:CodaGlyphIcon>
                             </Button>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding CurrentSong.Title, FallbackValue=选一首音乐开始聆听}" FontSize="13"
-                                           FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="220" />
-                                <TextBlock Text="{Binding CurrentSong.ArtistText, FallbackValue=全平台通用音乐}" FontSize="11.5"
-                                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="8,1,0,0" TextTrimming="CharacterEllipsis" MaxWidth="140" />
+                                <TextBlock Text="{Binding CurrentSong.Title, FallbackValue=选一首音乐开始聆听}" FontSize="12.5"
+                                           FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="168" />
+                                <TextBlock Text="{Binding CurrentSong.ArtistText, FallbackValue=全平台通用音乐}" FontSize="11"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="7,1,0,0" TextTrimming="CharacterEllipsis" MaxWidth="96" />
                             </StackPanel>
                         </DockPanel>
-                        <Grid Margin="0,-1,0,0">
+                        <Grid Margin="0,-2,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{Binding PositionLabel}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBlock Text="{Binding PositionLabel}" FontSize="9.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,7,0" />
                             <shell:LiquidProgressBar x:Name="FloatingProgressBar" Grid.Column="1"
-                                                     Height="18" Minimum="0" Maximum="{Binding DurationSeconds}"
+                                                     Height="16" Minimum="0" Maximum="{Binding DurationSeconds}"
                                                      Value="{Binding ProgressSeconds, Mode=OneWay}"
                                                      IsLightBackdrop="{Binding IsLightTheme}"
                                                      ScrubStarted="OnFloatingScrubStarted"
                                                      ScrubPreview="OnFloatingScrubPreview"
                                                      ScrubCommitted="OnFloatingScrubCommitted"
                                                      EmptyTrackClicked="OnFloatingEmptyTrackClicked" />
-                            <TextBlock Grid.Column="2" Text="{Binding DurationLabel}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                            <TextBlock Grid.Column="2" Text="{Binding DurationLabel}" FontSize="9.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="7,0,0,0" />
                         </Grid>
                     </StackPanel>
                 </Grid>
             </Border>
 
+            <!-- 右侧：悬停滚轮微调音量 + 播放列表 + 歌词入口（全部纯实心微颗粒 iOS 图标） -->
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Background="Transparent" Padding="4,6" Margin="-4,-6,2,-6"
+                <Border Background="Transparent" Padding="3,6" Margin="-3,-6,2,-6"
                         ToolTip="滚动滚轮微调音量"
                         PreviewMouseWheel="OnVolumeMouseWheel">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Grid Width="18" Height="18" VerticalAlignment="Center" Margin="0,0,6,0">
-                            <Path Data="M 3,9 H 7 L 12,5 V 19 L 7,15 H 3 Z M 16,8 A 5,5 0 0 1 16,16"
-                                  Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                  Width="13.5" Height="13.5" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Grid>
+                        <shell:CodaGlyphIcon Icon="volumeHigh" Tint="{DynamicResource TextSecondaryBrush}"
+                                             Width="14" Height="14" VerticalAlignment="Center" Margin="0,0,5,0" />
                         <shell:LiquidProgressBar Minimum="0" Maximum="1"
                                                  Value="{Binding Volume, Mode=TwoWay}"
                                                  IsLiveCommit="True"
                                                  IsLightBackdrop="{Binding IsLightTheme}"
-                                                 Width="72" Height="18" VerticalAlignment="Center" />
+                                                 Width="58" Height="16" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
-                <Button Style="{StaticResource IconCircleButtonStyle}" Width="32" Height="32" Click="OnToggleQueueClick" ToolTip="播放列表" Margin="0,0,2,0">
-                    <Path Data="M 4,6.5 H 20 M 4,12 H 20 M 4,17.5 H 14"
-                          Stroke="{DynamicResource PillIconBrush}" StrokeThickness="1.75"
-                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                          Width="14.5" Height="14.5" Stretch="Uniform" />
+                <Button Style="{StaticResource IconCircleButtonStyle}" Width="28" Height="28" Click="OnToggleQueueClick" ToolTip="播放列表" Margin="1,0,1,0">
+                    <shell:CodaGlyphIcon Icon="queue" Tint="{DynamicResource PillIconBrush}" Width="14" Height="14" />
                 </Button>
-                <Button Style="{StaticResource IconCircleButtonStyle}" Width="32" Height="32" Click="OnOpenLyricsStage" ToolTip="展开沉浸歌词">
-                    <Path Data="M 5,4 H 19 A 2.5,2.5 0 0 1 21,6 V 14 A 2.5,2.5 0 0 1 19,16 H 10 L 5,20 V 16 A 2.5,2.5 0 0 1 3,14 V 6 A 2.5,2.5 0 0 1 5,4 Z"
-                          Stroke="{DynamicResource PillIconBrush}" StrokeThickness="1.7" StrokeLineJoin="Round"
-                          Width="14.5" Height="14.5" Stretch="Uniform" />
+                <Button Style="{StaticResource IconCircleButtonStyle}" Width="28" Height="28" Click="OnOpenLyricsStage" ToolTip="展开沉浸歌词">
+                    <shell:CodaGlyphIcon Icon="lyrics" Tint="{DynamicResource PillIconBrush}" Width="14.5" Height="14.5" />
                 </Button>
             </StackPanel>
         </Grid>

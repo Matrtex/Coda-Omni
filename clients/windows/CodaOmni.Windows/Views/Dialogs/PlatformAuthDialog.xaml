@@ -40,10 +40,12 @@
                                       Width="9.5" Height="9.5" Stretch="Uniform" />
                             </Button>
                         </Grid>
-                        <TextBlock Text="凭据仅存储在本地 Bridge 沙盒中，支持扫码、验证码与 Cookie 登录"
+                        <TextBlock x:Name="SubtitleText" Text="凭据仅存储在本地 Bridge 沙盒中，支持扫码、官方登录页与 Cookie 凭据"
                                    FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
                                    TextWrapping="Wrap" Margin="0,0,0,12" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <Button x:Name="BtnTabWebLogin" Content="官方页面登录" Click="OnSwitchTab" Tag="web"
+                                    Style="{StaticResource PrimaryPillButtonStyle}" Padding="14,6" Margin="0,0,8,0" Visibility="Collapsed" />
                             <Button x:Name="BtnTabQr" Content="扫码登录" Click="OnSwitchTab" Tag="qr"
                                     Style="{StaticResource PrimaryPillButtonStyle}" Padding="14,6" Margin="0,0,8,0" />
                             <Button x:Name="BtnTabSms" Content="短信验证码" Click="OnSwitchTab" Tag="sms"
@@ -57,6 +59,35 @@
                                FontSize="12" TextWrapping="Wrap" TextAlignment="Center" Margin="0,10,0,0" />
 
                     <Grid>
+                        <!-- 0. Apple / 官方登录页认证面板（调用系统浏览器直达 apple.com 官方登录，零套壳零截获） -->
+                        <StackPanel x:Name="PanelWebLogin" Visibility="Collapsed" VerticalAlignment="Center">
+                            <shell:IosSquircleBorder CornerRadius="16" Background="{DynamicResource InputBgBrush}"
+                                                     BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75"
+                                                     Padding="14,12" Margin="0,0,0,14" ClipContent="False">
+                                <StackPanel>
+                                    <TextBlock x:Name="WebLoginStep1Text" Text="1. 在系统浏览器中打开 Apple 官方页面登录您的 Apple ID"
+                                               FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                                    <TextBlock Text="支持通行密钥与双重认证，登录态仅存于本地 Bridge 沙盒。"
+                                               FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,4,0,10" />
+                                    <Button x:Name="BtnOpenOfficialLogin" Content="打开 Apple Music 官方登录页" Click="OnOpenOfficialLoginClick"
+                                            Style="{StaticResource PrimaryPillButtonStyle}" Height="38" />
+                                </StackPanel>
+                            </shell:IosSquircleBorder>
+
+                            <DockPanel Margin="0,0,0,6">
+                                <Button x:Name="BtnCopyAppleSnippet" DockPanel.Dock="Right" Content="复制提取命令"
+                                        Click="OnCopyAppleSnippetClick"
+                                        Style="{StaticResource GlassPillButtonStyle}" FontSize="11.5" Padding="10,4" />
+                                <TextBlock Text="2. 登录后在控制台运行提取命令，将令牌粘贴下方" FontSize="12"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" />
+                            </DockPanel>
+                            <TextBox x:Name="TxtWebToken" Tag="粘贴 media-user-token 或完整 Cookie 凭据..."
+                                     Style="{StaticResource GlassTextBoxStyle}" Height="94"
+                                     AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" Padding="12,10" Margin="0,0,0,14" />
+                            <Button x:Name="BtnVerifyWebLogin" Content="验证并同步 Apple Music 资料库" Click="OnVerifyWebLoginClick"
+                                    Style="{StaticResource PrimaryPillButtonStyle}" Height="42" />
+                        </StackPanel>
+
                         <!-- 1. 扫码登录面板 -->
                         <StackPanel x:Name="PanelQr" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <StackPanel x:Name="ChannelPanel" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,12" Visibility="Collapsed">

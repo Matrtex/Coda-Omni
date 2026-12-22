@@ -25,7 +25,7 @@ public static class InstallerEngine
         get
         {
             var v = Assembly.GetExecutingAssembly().GetName().Version;
-            return v is not null ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "0.1.0";
+            return v is not null ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}" : "0.1.1";
         }
     }
 

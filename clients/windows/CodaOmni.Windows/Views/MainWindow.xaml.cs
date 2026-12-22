@@ -19,8 +19,6 @@ namespace CodaOmni.Windows.Views;
 public partial class MainWindow : Window
 {
     private const double OuterCornerRadius = 24.0;
-    private static readonly Geometry MaximizeIconGeometry = Geometry.Parse("M 1.5,1.5 H 9.5 V 9.5 H 1.5 Z");
-    private static readonly Geometry RestoreIconGeometry = Geometry.Parse("M 3,1 H 9.5 V 7.5 M 1,3.5 H 7.5 V 10 H 1 Z");
 
     private readonly MainViewModel _vm = new();
     private readonly BridgeProcessHost _bridgeHost = new();
@@ -55,7 +53,8 @@ public partial class MainWindow : Window
                 or nameof(MainViewModel.SelectedPlatformId)
                 or nameof(MainViewModel.ActivePlaylist)
                 or nameof(MainViewModel.EnabledPlatforms)
-                or nameof(MainViewModel.IsStageBrightBackdrop))
+                or nameof(MainViewModel.IsStageBrightBackdrop)
+                or nameof(MainViewModel.IsShowingSearchResults))
             {
                 SidebarControl.UpdateActiveHighlight(_vm.ActivePage, _vm.SelectedPlatformId, _vm.IsLightTheme);
                 UpdateCaptionButtonsForStage();
@@ -99,7 +98,8 @@ public partial class MainWindow : Window
         WindowOuterBorder.ClipContent = !maximized;
         WindowOuterStroke.CornerRadius = radius;
         WindowOuterStroke.BorderThickness = maximized ? 0.0 : 0.75;
-        MaximizeGlyph.Data = maximized ? RestoreIconGeometry : MaximizeIconGeometry;
+        TopBarControls.Margin = maximized ? new Thickness(0, 6, 10, 0) : new Thickness(0, 9, 10, 0);
+        TopBarControls.UpdateWindowStateIcon(maximized);
     }
 
     private void OnViewportSizeChanged(object sender, SizeChangedEventArgs e) => UpdateWindowChromeGeometry();
@@ -113,9 +113,9 @@ public partial class MainWindow : Window
     private void ToggleMaximizeRestore() =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
 
-    private void OnMinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
-    private void OnMaximizeRestoreClick(object sender, RoutedEventArgs e) => ToggleMaximizeRestore();
-    private void OnCloseClick(object sender, RoutedEventArgs e) => HandleUserCloseRequest();
+    private void OnMinimizeClick(object? sender, EventArgs e) => WindowState = WindowState.Minimized;
+    private void OnMaximizeRestoreClick(object? sender, EventArgs e) => ToggleMaximizeRestore();
+    private void OnCloseClick(object? sender, EventArgs e) => HandleUserCloseRequest();
 
     private void OnWindowClosing(object? sender, CancelEventArgs e)
     {
@@ -251,8 +251,6 @@ public partial class MainWindow : Window
         {
             merged.Remove(_lightThemeDict);
         }
-        ThemeToggleIcon.Source = Application.Current.TryFindResource(light ? "CodaIconThemeDark" : "CodaIconThemeLight") as ImageSource;
-        BtnThemeToggle.ToolTip = light ? "切换到深色外观" : "切换到浅色外观";
         WindowOuterDropShadow.Opacity = light ? 0.22 : 0.38;
         DwmGlassHelper.ApplyNativeBackdrop(this, darkMode: !light);
         FloatingPlayerBar.ApplyThemeGlassTuning(light);
@@ -264,35 +262,16 @@ public partial class MainWindow : Window
         SyncLiquidGlassBackdrop();
     }
 
-    private void UpdateTopBarToolIcons()
-    {
-        var neutralTone = _vm.IsLightTheme ? CodaIconTone.InactiveLight : CodaIconTone.InactiveDark;
-        var activeTone = _vm.IsLightTheme ? CodaIconTone.ActiveLight : CodaIconTone.Active;
-        SettingsToggleIcon.Source = CodaIconFactory.Get(
-            "settings",
-            _vm.ActivePage == "settings" ? activeTone : neutralTone
-        );
-    }
+    private void UpdateTopBarToolIcons() => SyncTopBarControlsAppearance();
 
-    private void UpdateCaptionButtonsForStage()
-    {
-        if (_vm.ActivePage == "lyrics")
-        {
-            var ink = _vm.IsStageBrightBackdrop
-                ? new SolidColorBrush(Color.FromArgb(0xCC, 0x14, 0x16, 0x20))
-                : new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
-            ink.Freeze();
-            BtnMinimize.Foreground = ink;
-            BtnMaximize.Foreground = ink;
-            BtnClose.Foreground = ink;
-        }
-        else
-        {
-            BtnMinimize.ClearValue(ForegroundProperty);
-            BtnMaximize.ClearValue(ForegroundProperty);
-            BtnClose.ClearValue(ForegroundProperty);
-        }
-    }
+    private void UpdateCaptionButtonsForStage() => SyncTopBarControlsAppearance();
+
+    private void SyncTopBarControlsAppearance() =>
+        TopBarControls.ApplyAppearance(
+            isLightTheme: _vm.IsLightTheme,
+            isLyricsStage: _vm.ActivePage == "lyrics",
+            isStageBrightBackdrop: _vm.IsStageBrightBackdrop,
+            isSettingsActive: _vm.ActivePage == "settings");
 
     private RenderTargetBitmap CaptureOuterBorderSnapshot()
     {
@@ -305,17 +284,8 @@ public partial class MainWindow : Window
         return rtb;
     }
 
-    private Point GetThemeButtonOriginInBorder()
-    {
-        if (BtnThemeToggle is null || WindowOuterBorder.ActualWidth <= 1)
-        {
-            return new Point(Math.Max(1, WindowOuterBorder.ActualWidth - 110), 18);
-        }
-        return BtnThemeToggle.TranslatePoint(
-            new Point(BtnThemeToggle.ActualWidth / 2.0, BtnThemeToggle.ActualHeight / 2.0),
-            WindowOuterBorder
-        );
-    }
+    private Point GetThemeButtonOriginInBorder() =>
+        TopBarControls.GetThemeOriginIn(WindowOuterBorder);
 
     private async Task ToggleThemeWithWaveAsync()
     {
@@ -379,6 +349,7 @@ public partial class MainWindow : Window
         {
             PlayQueueDrawerHost.SyncBackdrop(overlaySource);
         }
+        TopBarControls?.SyncBackdrop(overlaySource);
     }
 
     private void OnWorkspaceVisualChanged(object sender, RoutedEventArgs e)
@@ -399,8 +370,8 @@ public partial class MainWindow : Window
         PlayQueueDrawerHost.Toggle(_vm.IsLightTheme);
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, SyncLiquidGlassBackdrop);
     }
-    private void OnTitleBarSettingsClick(object sender, RoutedEventArgs e) => _vm.ActivePage = _vm.ActivePage == "settings" ? "home" : "settings";
-    private async void OnTitleBarThemeToggleClick(object sender, RoutedEventArgs e) => await ToggleThemeWithWaveAsync();
+    private void OnTitleBarSettingsClick(object? sender, EventArgs e) => _vm.ActivePage = _vm.ActivePage == "settings" ? "home" : "settings";
+    private async void OnTitleBarThemeToggleClick(object? sender, EventArgs e) => await ToggleThemeWithWaveAsync();
     private async void OnSettingsThemeToggleRequested(object? sender, EventArgs e) => await ToggleThemeWithWaveAsync();
 
     private void OnToggleDesktopLyricsRequested(object? sender, EventArgs e)
@@ -479,6 +450,14 @@ public partial class MainWindow : Window
 
     private async void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // Ctrl+K 全局快速聚焦唯一侧栏搜索框（对标 Apple Music / 桌面端效率习惯）
+        if (e.Key == Key.K && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            if (_vm.ActivePage == "lyrics") _vm.CloseNowPlaying();
+            SidebarControl.FocusSearchBox();
+            e.Handled = true;
+            return;
+        }
         // 非文本输入框内拦截 Ctrl+A，彻底杜绝 ScrollViewer/面板触发全选或显示系统虚线焦点框
         if (e.Key == Key.A && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {

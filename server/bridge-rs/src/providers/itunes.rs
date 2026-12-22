@@ -1,5 +1,6 @@
-// Apple 音乐发现（官方 iTunes Search & RSS）合规内置适配器：提供 600px 官方高清封面、实时热榜与官方试听流。
+// Apple Music（官方 AMP API + iTunes Search）合规内置适配器：提供 600px 官方高清封面、实时热榜与官方试听流。
 
+use super::apple_music;
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -49,7 +50,7 @@ fn parse_itunes_item(item: &Value) -> Option<Value> {
     Some(json!({
         "id": id,
         "sourceId": "itunes",
-        "sourceName": "Apple 音乐发现",
+        "sourceName": "Apple Music",
         "title": title,
         "artistId": artist_id,
         "artists": [artist],
@@ -62,7 +63,11 @@ fn parse_itunes_item(item: &Value) -> Option<Value> {
     }))
 }
 
-pub async fn recommend(client: &reqwest::Client) -> Vec<Value> {
+pub async fn recommend(client: &reqwest::Client, cookie: Option<&str>) -> Vec<Value> {
+    let amp_songs = apple_music::recommend_charts_songs(client, cookie).await;
+    if !amp_songs.is_empty() {
+        return amp_songs;
+    }
     let mut out = Vec::new();
     // 优先使用 Apple iTunes 官方热门华语与流行精选，确保带官方 M4A 试听流与 600px 高清封面
     let url = "https://itunes.apple.com/search?term=%E5%91%A8%E6%9D%B0%E4%BC%A6+%E6%9E%97%E4%BF%8A%E6%9D%B0+%E9%82%93%E7%B4%AB%E6%A3%8B&country=HK&lang=zh_cn&media=music&entity=song&limit=16";
@@ -113,7 +118,7 @@ pub async fn recommend(client: &reqwest::Client) -> Vec<Value> {
                     out.push(json!({
                         "id": id,
                         "sourceId": "itunes",
-                        "sourceName": "Apple 音乐发现",
+                        "sourceName": "Apple Music",
                         "title": title,
                         "artists": [artist],
                         "album": { "name": "Apple Music 热榜" },
@@ -167,7 +172,7 @@ pub async fn resolve_audio(client: &reqwest::Client, song: &Value) -> Option<Val
             "quality": "higher",
             "bitrate": 256000.0,
             "isTrial": true,
-            "resolvedBy": "Apple 音乐发现",
+            "resolvedBy": "Apple Music",
         }));
     }
 
@@ -191,7 +196,7 @@ pub async fn resolve_audio(client: &reqwest::Client, song: &Value) -> Option<Val
         "quality": "higher",
         "bitrate": 256000.0,
         "isTrial": true,
-        "resolvedBy": "Apple 音乐发现",
+        "resolvedBy": "Apple Music",
     }))
 }
 
@@ -225,7 +230,7 @@ pub async fn search_albums(client: &reqwest::Client, keyword: &str, limit: u64) 
             out.push(json!({
                 "id": id,
                 "sourceId": "itunes",
-                "sourceName": "Apple 音乐发现",
+                "sourceName": "Apple Music",
                 "title": title,
                 "name": title,
                 "artistId": artist_id,
@@ -268,7 +273,7 @@ pub async fn get_album_detail(client: &reqwest::Client, album_id: &str) -> Optio
     Some(json!({
         "id": album_id,
         "sourceId": "itunes",
-        "sourceName": "Apple 音乐发现",
+        "sourceName": "Apple Music",
         "title": title,
         "name": title,
         "coverUrl": cover,

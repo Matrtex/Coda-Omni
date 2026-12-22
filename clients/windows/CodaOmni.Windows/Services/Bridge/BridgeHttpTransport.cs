@@ -113,9 +113,11 @@ public sealed class BridgeHttpTransport
             {
                 "netease" => "网易云 · 热歌精选",
                 "qqmusic" => "QQ 音乐 · 流行榜单",
-                "bilibili" => "B 站 · 音乐排行",
                 "kugou" => "酷狗 · 热门精选",
-                "itunes" => "Apple · 热门发现",
+                "kuwo" => "酷我 · 飙升热榜",
+                "qishui" => "汽水 · 热门发现",
+                "itunes" => "Apple Music · 官方榜单",
+                "bilibili" => "B 站 · 音乐排行",
                 _ => string.IsNullOrWhiteSpace(sourceName) ? "每日精选" : $"{sourceName} · 精选"
             };
 

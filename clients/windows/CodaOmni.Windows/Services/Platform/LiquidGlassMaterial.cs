@@ -1,4 +1,4 @@
-// 全应用唯一液态玻璃光学参数基准：深色与浅色各仅维护一套统一参数（悬浮播放胶囊、卡片播放钮、轻提示、抽屉、音质浮层、托盘菜单与进度水珠全部复用）。
+// 全应用唯一液态玻璃光学参数基准：深色与浅色各仅维护一套统一参数（悬浮播放胶囊、卡片播放钮、轻提示、抽屉、音质浮层、托盘菜单与控制簇全部复用）。
 
 using System.Windows;
 using System.Windows.Media;
@@ -25,12 +25,11 @@ public sealed class LiquidGlassOpticalSpec
     public double RefractPx { get; init; }
     public double ChromaticAberrationPx { get; init; }
     public double CenterSaturation { get; init; }
-    public double EdgeSaturationBoost { get; init; }
-    public double CenterVeil { get; init; }
-    public double EdgeVeilDrop { get; init; }
-    public double RimGloss { get; init; }
+    public double VeilAlpha { get; init; }
+    public double ShadowLift { get; init; }
+    public double EdgeDarken { get; init; }
+    public double TopGloss { get; init; }
     public double LensMagnification { get; init; }
-    public double DarkLiftGain { get; init; }
     public double GrainOpacity { get; init; }
     public double EdgeThickness { get; init; }
     public double ShadowBlurRadius { get; init; }
@@ -48,57 +47,55 @@ public sealed class LiquidGlassOpticalSpec
 
 public static class LiquidGlassMaterial
 {
-    /// 浅色模式唯一液态玻璃光学参数（1:1 同步底部 iPadOS 26 / Coda 晶透双区折射播放胶囊）。
+    /// 浅色模式唯一液态玻璃光学参数（1:1 对齐 Apple Music Web 纯净均匀霜雾磨砂：高半径柔焦 + 中性银白雾面 + 零顶面白边/零描边）。
     public static LiquidGlassOpticalSpec LightSpec { get; } = new()
     {
         IsLight = true,
-        BackdropBlurRadius = 4.8,
-        BlurBleedPx = 42.0,
+        BackdropBlurRadius = 28.0,
+        BlurBleedPx = 48.0,
         UsesLightLensShader = true,
-        ReferenceMinDimPx = 62.0,
-        BevelPx = 12.5,
-        RefractPx = 26.0,
-        ChromaticAberrationPx = 2.8,
-        CenterSaturation = 1.28,
-        EdgeSaturationBoost = 0.44,
-        CenterVeil = 0.58,
-        EdgeVeilDrop = 0.36,
-        RimGloss = 0.34,
-        LensMagnification = 0.022,
-        DarkLiftGain = 0.22,
-        GrainOpacity = 0.003,
+        ReferenceMinDimPx = 52.0,
+        BevelPx = 5.0,
+        RefractPx = 1.6,
+        ChromaticAberrationPx = 0.0,
+        CenterSaturation = 1.12,
+        VeilAlpha = 0.45,
+        ShadowLift = 0.13,
+        EdgeDarken = 0.036,
+        TopGloss = 0.0,
+        LensMagnification = 0.0,
+        GrainOpacity = 0.008,
         EdgeThickness = 0.0,
-        ShadowBlurRadius = 28.0,
-        ShadowDepth = 6.0,
-        ShadowOpacity = 0.145,
-        ShadowPlateAlpha = 0x14,
+        ShadowBlurRadius = 20.0,
+        ShadowDepth = 4.5,
+        ShadowOpacity = 0.13,
+        ShadowPlateAlpha = 0x16,
         LiveFaceBrush = Brushes.Transparent,
-        StandaloneFaceBrush = CreateVerticalGradient(Color.FromArgb(0xFB, 0xFF, 0xFF, 0xFF), Color.FromArgb(0xF5, 0xF6, 0xF8, 0xFC)),
+        StandaloneFaceBrush = CreateVerticalGradient(Color.FromArgb(0xF5, 0xF5, 0xF6, 0xF9), Color.FromArgb(0xF0, 0xEC, 0xED, 0xF2)),
         LiveSheenBrush = Brushes.Transparent,
-        StandaloneSheenBrush = CreateVerticalGradient(Color.FromArgb(0x64, 0xFF, 0xFF, 0xFF), Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.48),
+        StandaloneSheenBrush = Brushes.Transparent,
         EdgeBrush = Brushes.Transparent,
         ForegroundInkBrush = CreateFrozenSolid(0xE8, 0x14, 0x15, 0x18),
-        SecondaryInkBrush = CreateFrozenSolid(0x9E, 0x1A, 0x1B, 0x1F)
+        SecondaryInkBrush = CreateFrozenSolid(0xA4, 0x1A, 0x1B, 0x1F)
     };
 
-    /// 深色模式唯一液态玻璃光学参数（1:1 同步底部 T3 Code 烟熏黑曜石全透磨砂播放胶囊）。
+    /// 深色模式唯一液态玻璃光学参数（1:1 同步底部烟熏黑曜石全透磨砂播放胶囊）。
     public static LiquidGlassOpticalSpec DarkSpec { get; } = new()
     {
         IsLight = false,
         BackdropBlurRadius = 34.0,
         BlurBleedPx = 42.0,
         UsesLightLensShader = false,
-        ReferenceMinDimPx = 62.0,
-        BevelPx = 12.5,
+        ReferenceMinDimPx = 52.0,
+        BevelPx = 8.0,
         RefractPx = 0.0,
         ChromaticAberrationPx = 0.0,
         CenterSaturation = 1.0,
-        EdgeSaturationBoost = 0.0,
-        CenterVeil = 0.0,
-        EdgeVeilDrop = 0.0,
-        RimGloss = 0.0,
+        VeilAlpha = 0.0,
+        ShadowLift = 0.0,
+        EdgeDarken = 0.0,
+        TopGloss = 0.0,
         LensMagnification = 0.0,
-        DarkLiftGain = 0.0,
         GrainOpacity = 0.022,
         EdgeThickness = 0.6,
         ShadowBlurRadius = 36.0,
@@ -168,9 +165,9 @@ public static class LiquidGlassMaterial
     public static Brush CreateEdgeBrush(bool light, LiquidGlassVariant variant)
     {
         var spec = GetSpec(light);
-        if (light) return spec.EdgeBrush;
         if (variant == LiquidGlassVariant.FeatheredNav)
         {
+            if (light) return Brushes.Transparent;
             var brush = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
             brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x15, 0xFF, 0xFF, 0xFF), 0.00));
             brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF), 0.46));
@@ -181,11 +178,10 @@ public static class LiquidGlassMaterial
         return spec.EdgeBrush;
     }
 
-    public static DropShadowEffect CreateElevationShadow(bool light, LiquidGlassVariant variant, double minDimensionPx = 62.0)
+    public static DropShadowEffect CreateElevationShadow(bool light, LiquidGlassVariant variant, double minDimensionPx = 52.0)
     {
         var spec = GetSpec(light);
-        // 严格保持统一光学阴影透明度与风格；紧凑小组件（如 34px 按钮、侧栏导航）仅按物理几何尺寸等比缩放模糊半径，防止阴影溢裁
-        var dimScale = minDimensionPx > 1.0 ? Math.Clamp(minDimensionPx / spec.ReferenceMinDimPx, 0.42, 1.0) : 1.0;
+        var dimScale = minDimensionPx > 1.0 ? Math.Clamp(minDimensionPx / spec.ReferenceMinDimPx, 0.44, 1.0) : 1.0;
         var navScale = variant == LiquidGlassVariant.FeatheredNav ? 0.52 : dimScale;
         var shadow = new DropShadowEffect
         {
@@ -194,7 +190,7 @@ public static class LiquidGlassMaterial
             ShadowDepth = Math.Round(spec.ShadowDepth * navScale, 1),
             Direction = 270,
             Opacity = variant == LiquidGlassVariant.FeatheredNav
-                ? spec.ShadowOpacity * 0.45
+                ? spec.ShadowOpacity * 0.42
                 : spec.ShadowOpacity,
             RenderingBias = RenderingBias.Performance
         };

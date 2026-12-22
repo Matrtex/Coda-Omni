@@ -28,6 +28,8 @@ public sealed class PlatformAccountItem
     public bool SupportsQr { get; init; }
     public bool SupportsSms { get; init; }
     public bool SupportsCookie { get; init; }
+    public bool SupportsWebLogin { get; init; }
+    public string? WebLoginUrl { get; init; }
     public bool HasLibrary { get; init; }
     public string Nickname { get; init; } = string.Empty;
     public string? AvatarUrl { get; init; }
@@ -39,7 +41,7 @@ public sealed class PlatformAccountItem
 
     private static readonly HashSet<string> BundledLogoIds = new(StringComparer.OrdinalIgnoreCase)
     {
-        "netease", "qqmusic", "bilibili", "kugou", "itunes"
+        "netease", "qqmusic", "kugou", "kuwo", "qishui", "itunes", "bilibili"
     };
 
     private static readonly Dictionary<string, ImageSource> LogoCache = new(StringComparer.OrdinalIgnoreCase);
@@ -52,7 +54,7 @@ public sealed class PlatformAccountItem
             if (LogoCache.TryGetValue(SourceId, out var cached)) return cached;
             try
             {
-                var uri = new Uri($"pack://application:,,,/Assets/Platforms/{SourceId.ToLowerInvariant()}.png", UriKind.Absolute);
+                var uri = new Uri($"pack://application:,,,/CodaOmni;component/Assets/Platforms/{SourceId.ToLowerInvariant()}.png", UriKind.Absolute);
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
@@ -121,7 +123,9 @@ public sealed class PlatformAccountItem
             ? "免登录即可浏览与播放该平台公开内容，也可登录账号同步歌单"
             : Description);
 
-    public string LoginButtonLabel => SupportsQr ? "扫码 / 账号登录" : "登录账号";
+    public string LoginButtonLabel => SupportsWebLogin
+        ? (string.Equals(SourceId, "itunes", StringComparison.OrdinalIgnoreCase) ? "Apple 官方登录" : "官方页面登录")
+        : (SupportsQr ? "扫码 / 账号登录" : "登录账号");
     public string ToggleButtonLabel => Enabled ? "已开启" : "已停用";
     public Visibility ToggleBtnVisibility => BuiltIn ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LoginBtnVisibility => Enabled && Supported && !LoggedIn ? Visibility.Visible : Visibility.Collapsed;

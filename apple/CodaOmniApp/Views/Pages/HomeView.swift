@@ -29,9 +29,11 @@ struct HomeView: View {
         ("aggregate", "全部", "主页"),
         ("netease", "网易云", "网易云音乐"),
         ("qqmusic", "QQ", "QQ 音乐"),
-        ("bilibili", "B站", "哔哩哔哩音乐"),
         ("kugou", "酷狗", "酷狗音乐"),
-        ("itunes", "Apple", "Apple 音乐发现"),
+        ("kuwo", "酷我", "酷我音乐"),
+        ("qishui", "汽水", "汽水音乐"),
+        ("itunes", "Apple", "Apple Music"),
+        ("bilibili", "B站", "哔哩哔哩音乐"),
     ]
 
     private var headerTitle: String {

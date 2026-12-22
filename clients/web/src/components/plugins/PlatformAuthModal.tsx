@@ -1,7 +1,7 @@
 // 平台账号登录液态玻璃弹窗：支持扫码登录（多渠道自动轮询）、手机验证码与 Cookie 凭据导入。
 
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, KeyRound, Loader2, QrCode, RefreshCw, Smartphone, X } from 'lucide-react';
+import { CheckCircle2, Copy, ExternalLink, KeyRound, Loader2, QrCode, RefreshCw, Smartphone, X } from 'lucide-react';
 import {
   bridgeApi,
   type ActiveSourceSummary,
@@ -10,7 +10,7 @@ import {
 } from '../../services/bridgeApi';
 import { GlassButton, GlassCard, LiquidSegmentTabs } from '../common/LiquidGlassUI';
 
-type LoginMode = 'qr' | 'sms' | 'cookie';
+type LoginMode = 'web' | 'qr' | 'sms' | 'cookie';
 
 interface PlatformAuthModalProps {
   source: ActiveSourceSummary;
@@ -26,12 +26,18 @@ export const PlatformAuthModal: React.FC<PlatformAuthModalProps> = ({
   onSuccess,
 }) => {
   const availableModes: Array<{ value: LoginMode; label: string }> = [
+    ...(auth.webLogin
+      ? [{ value: 'web' as const, label: source.id === 'itunes' ? 'Apple 官方登录' : '官方页面登录' }]
+      : []),
     ...(auth.qr ? [{ value: 'qr' as const, label: '扫码登录' }] : []),
     ...(auth.sms ? [{ value: 'sms' as const, label: '短信验证码' }] : []),
-    ...(auth.cookie || (!auth.qr && !auth.sms) ? [{ value: 'cookie' as const, label: 'Cookie 凭据' }] : []),
+    ...(!auth.webLogin && (auth.cookie || (!auth.qr && !auth.sms))
+      ? [{ value: 'cookie' as const, label: 'Cookie 凭据' }]
+      : []),
   ];
 
   const [mode, setMode] = useState<LoginMode>(availableModes[0]?.value ?? 'cookie');
+  const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [channel, setChannel] = useState<string>(auth.qrChannels[0]?.id ?? '');
   const [qrData, setQrData] = useState<QrCreateResult | null>(null);
   const [qrStatus, setQrStatus] = useState<string>('正在生成二维码…');
@@ -198,6 +204,83 @@ export const PlatformAuthModal: React.FC<PlatformAuthModalProps> = ({
               options={availableModes}
               ariaLabel="选择登录方式"
             />
+          </div>
+        )}
+
+        {mode === 'web' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div
+              style={{
+                borderRadius: 16,
+                padding: '12px 14px',
+                background: 'rgba(127, 134, 152, 0.08)',
+                border: '1px solid var(--border-subtle)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 600 }}>
+                1. 在官方页面登录您的 {source.name} 账号
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                点击下方按钮直达 Apple 官方登录页，支持通行密钥与双重认证，登录后可同步您的 iCloud 资料库歌单与推荐。
+              </div>
+              <GlassButton
+                material="tinted"
+                className="bg-[#3f82f8] text-white w-full justify-center"
+                icon={<ExternalLink size={14} />}
+                iconPosition="start"
+                onClick={() =>
+                  window.open(auth.webLoginUrl || 'https://music.apple.com/cn/login', '_blank', 'noopener,noreferrer')
+                }
+              >
+                打开 Apple Music 官方登录页
+              </GlassButton>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                2. 登录后在页面控制台执行提取命令并粘贴令牌
+              </span>
+              <GlassButton
+                size="sm"
+                icon={<Copy size={12} />}
+                iconPosition="start"
+                onClick={() => {
+                  const cmd = "copy(document.cookie.match(/media-user-token=([^;]+)/)?.[1] || '')";
+                  void navigator.clipboard?.writeText(cmd).then(() => setCopiedSnippet(true));
+                }}
+              >
+                {copiedSnippet ? '已复制命令' : '复制命令'}
+              </GlassButton>
+            </div>
+            <textarea
+              value={cookieInput}
+              onChange={(e) => setCookieInput(e.target.value)}
+              rows={3}
+              placeholder="在此粘贴 media-user-token 或完整 Cookie 凭据..."
+              style={{
+                width: '100%',
+                borderRadius: 14,
+                padding: '10px 12px',
+                border: '1px solid var(--border-subtle)',
+                background: 'rgba(127, 134, 152, 0.08)',
+                color: 'var(--text-primary)',
+                fontSize: 12.5,
+                resize: 'vertical',
+                outline: 'none',
+              }}
+            />
+            <GlassButton
+              material="tinted"
+              className="bg-[#3f82f8] text-white w-full justify-center"
+              icon={<CheckCircle2 size={15} />}
+              iconPosition="start"
+              disabled={busy || !cookieInput.trim()}
+              onClick={() => void handleCookieLogin()}
+            >
+              验证并同步 Apple Music 资料库
+            </GlassButton>
           </div>
         )}
 

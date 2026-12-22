@@ -115,7 +115,7 @@ public partial class CardPlayButton : UserControl
     {
         ButtonGlass.IsLightTheme = isLight;
         var ink = LiquidGlassMaterial.GetSpec(isLight).ForegroundInkBrush;
-        PlayTriangle.Fill = ink;
+        PlayTriangle.Tint = ink;
         EqBar1Rect.Background = ink;
         EqBar2Rect.Background = ink;
         EqBar3Rect.Background = ink;

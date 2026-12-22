@@ -41,10 +41,7 @@
                         </StackPanel>
                     </Button>
                     <Button Style="{StaticResource IconCircleButtonStyle}" Click="OnRefreshBridgeClick" ToolTip="刷新推荐">
-                        <Path Data="M 19,8 A 7,7 0 1 0 20,14 M 19,3 V 8 H 14"
-                              Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.7"
-                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                              Width="14.5" Height="14.5" Stretch="Uniform" />
+                        <shell:CodaGlyphIcon Icon="refresh" Tint="{DynamicResource TextSecondaryBrush}" Width="14.5" Height="14.5" />
                     </Button>
                 </StackPanel>
             </Grid>
@@ -77,11 +74,10 @@
                                     <shell:IosSquircleBorder Width="46" Height="46" HorizontalAlignment="Left" CornerRadius="9"
                                                              Background="{DynamicResource InputBgBrush}" ClipContent="True">
                                         <Grid>
-                                            <Path Data="M 10,5 V 15 A 2.5,2.5 0 1 1 8,12.6 V 7.5 L 15,6.2 V 13.5 A 2.5,2.5 0 1 1 13,11.1 V 4.5 Z"
-                                                  Fill="{DynamicResource TextSecondaryBrush}"
-                                                  Width="18" Height="18" Stretch="Uniform"
-                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                  Visibility="{Binding FallbackVisibility}" />
+                                            <shell:CodaGlyphIcon Icon="musicNote" Tint="{DynamicResource TextSecondaryBrush}"
+                                                                 Width="18" Height="18"
+                                                                 HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                 Visibility="{Binding FallbackVisibility}" />
                                             <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
                                                    services:ArtworkImageHelper.DecodeWidth="128"
                                                    Visibility="{Binding CoverVisibility}"
@@ -295,8 +291,8 @@
                                 VerticalAlignment="Center" Background="Transparent" Cursor="Hand"
                                 MouseLeftButtonUp="OnPicksHeaderClick">
                         <TextBlock Text="为你挑选" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-                        <Path Data="M 9,6 L 15,12 L 9,18" Stroke="{DynamicResource TextTertiaryBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                              Width="12" Height="12" Stretch="Uniform" Margin="6,1,0,0" VerticalAlignment="Center" />
+                        <shell:CodaGlyphIcon Icon="chevronRight" Tint="{DynamicResource TextTertiaryBrush}"
+                                             Width="12.5" Height="12.5" Margin="5,1,0,0" VerticalAlignment="Center" />
                     </StackPanel>
                     <ItemsControl ItemsSource="{Binding PickTracks}" Margin="0,0,-28,0">
                         <ItemsControl.ItemsPanel>

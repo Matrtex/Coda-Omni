@@ -1,5 +1,6 @@
 // Windows 原生平台账号登录弹窗后台逻辑：零 WebView2，纯 WPF 原生渲染二维码 PNG 并自动轮询确认登录。
 
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -31,9 +32,17 @@ public partial class PlatformAuthDialog : Window
         TitleText.Text = $"登录 {platform.Name}";
         Title = $"登录 {platform.Name} · Coda-Omni";
 
+        var isApple = string.Equals(platform.SourceId, "itunes", StringComparison.OrdinalIgnoreCase);
+        if (isApple)
+        {
+            SubtitleText.Text = "通过 Apple 官方页面登录您的 Apple ID，同步 iCloud 资料库歌单、专属推荐与官方同步歌词。";
+            BtnTabWebLogin.Content = "Apple 官方登录";
+        }
+
+        BtnTabWebLogin.Visibility = platform.SupportsWebLogin ? Visibility.Visible : Visibility.Collapsed;
         BtnTabQr.Visibility = platform.SupportsQr ? Visibility.Visible : Visibility.Collapsed;
         BtnTabSms.Visibility = platform.SupportsSms ? Visibility.Visible : Visibility.Collapsed;
-        BtnTabCookie.Visibility = (platform.SupportsCookie || (!platform.SupportsQr && !platform.SupportsSms))
+        BtnTabCookie.Visibility = (!platform.SupportsWebLogin && (platform.SupportsCookie || (!platform.SupportsQr && !platform.SupportsSms)))
             ? Visibility.Visible : Visibility.Collapsed;
 
         if (platform.QrChannels.Count > 1)
@@ -54,7 +63,9 @@ public partial class PlatformAuthDialog : Window
             }
         };
 
-        var initialTab = platform.SupportsQr ? "qr" : (platform.SupportsSms ? "sms" : "cookie");
+        var initialTab = platform.SupportsWebLogin
+            ? "web"
+            : (platform.SupportsQr ? "qr" : (platform.SupportsSms ? "sms" : "cookie"));
         SwitchTab(initialTab);
     }
 
@@ -81,12 +92,14 @@ public partial class PlatformAuthDialog : Window
     private void SwitchTab(string tab)
     {
         ErrorText.Text = string.Empty;
+        PanelWebLogin.Visibility = tab == "web" ? Visibility.Visible : Visibility.Collapsed;
         PanelQr.Visibility = tab == "qr" ? Visibility.Visible : Visibility.Collapsed;
         PanelSms.Visibility = tab == "sms" ? Visibility.Visible : Visibility.Collapsed;
         PanelCookie.Visibility = tab == "cookie" ? Visibility.Visible : Visibility.Collapsed;
 
         var primary = (Style)FindResource("PrimaryPillButtonStyle");
         var glass = (Style)FindResource("GlassPillButtonStyle");
+        BtnTabWebLogin.Style = tab == "web" ? primary : glass;
         BtnTabQr.Style = tab == "qr" ? primary : glass;
         BtnTabSms.Style = tab == "sms" ? primary : glass;
         BtnTabCookie.Style = tab == "cookie" ? primary : glass;
@@ -259,6 +272,75 @@ public partial class PlatformAuthDialog : Window
         {
             ErrorText.Text = ex.Message;
         }
+    }
+
+    private void OnOpenOfficialLoginClick(object sender, RoutedEventArgs e)
+    {
+        ErrorText.Text = string.Empty;
+        var target = string.IsNullOrWhiteSpace(_platform.WebLoginUrl)
+            ? "https://music.apple.com/cn/login"
+            : _platform.WebLoginUrl;
+        try
+        {
+            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ErrorText.Text = $"打开浏览器失败：{ex.Message}";
+        }
+    }
+
+    private void OnCopyAppleSnippetClick(object sender, RoutedEventArgs e)
+    {
+        const string snippet = "copy(document.cookie.match(/media-user-token=([^;]+)/)?.[1] || '')";
+        try
+        {
+            Clipboard.SetText(snippet);
+            BtnCopyAppleSnippet.Content = "已复制命令";
+        }
+        catch (Exception ex)
+        {
+            ErrorText.Text = $"复制失败：{ex.Message}";
+        }
+    }
+
+    private async void OnVerifyWebLoginClick(object sender, RoutedEventArgs e)
+    {
+        ErrorText.Text = string.Empty;
+        var token = TxtWebToken.Text.Trim();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            ErrorText.Text = "请先在 Apple 官方页面完成登录并粘贴 media-user-token 令牌";
+            return;
+        }
+        try
+        {
+            BtnVerifyWebLogin.IsEnabled = false;
+            BtnVerifyWebLogin.Content = "正在验证 Apple Music 账号…";
+            LoggedInNickname = await _client.CookieLoginAsync(_platform.SourceId, token);
+            DialogResult = true;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            ErrorText.Text = ex.Message;
+            BtnVerifyWebLogin.IsEnabled = true;
+            BtnVerifyWebLogin.Content = "验证并同步 Apple Music 资料库";
+        }
+    }
+
+    public async Task CapturePreviewAsync(string outputPath, int settleMs = 900)
+    {
+        await Task.Delay(settleMs);
+        UpdateLayout();
+        var w = Math.Max(1, (int)Math.Round(ActualWidth > 0 ? ActualWidth : Width));
+        var h = Math.Max(1, (int)Math.Round(ActualHeight > 0 ? ActualHeight : Height));
+        var rtb = new RenderTargetBitmap(w, h, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        rtb.Render(this);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(rtb));
+        await using var fs = File.Create(outputPath);
+        enc.Save(fs);
     }
 
     private async void OnCookieLoginClick(object sender, RoutedEventArgs e)

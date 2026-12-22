@@ -282,7 +282,18 @@ if (!string.IsNullOrEmpty(bridgeExe) && File.Exists(bridgeExe))
         }
         AssertTrue(ready, "实机 Rust Bridge 启动健康检查");
         var livePlatforms = await liveClient.Auth.GetAuthSummaryAsync();
-        AssertEqual(livePlatforms.Count, 5, "实机内置 5 大音乐平台开箱即用");
+        AssertEqual(livePlatforms.Count, 7, "实机内置 7 大音乐平台开箱即用");
+        AssertEqual(string.Join(",", livePlatforms.Select(p => p.SourceId)), "netease,qqmusic,kugou,kuwo,qishui,itunes,bilibili", "7 大内置平台顺序精确且 B 站位于末位");
+        var liveKugou = livePlatforms.First(p => p.SourceId == "kugou");
+        var liveApple = livePlatforms.First(p => p.SourceId == "itunes");
+        AssertTrue(liveKugou.SupportsQr, "实机酷狗平台已开启官方扫码登录");
+        AssertTrue(liveApple.SupportsWebLogin && liveApple.HasLibrary, "实机 Apple Music 支持官方登录页与 iCloud 资料库同步");
+        var kgQr = await liveClient.Auth.CreateQrAsync("kugou");
+        AssertTrue(!string.IsNullOrWhiteSpace(kgQr.Key) && !string.IsNullOrWhiteSpace(kgQr.ImageBase64), "实机酷狗扫码成功生成有效二维码 PNG");
+        var kuwoSongs = await liveClient.AggregateSearchSongsAsync("晴天", "kuwo");
+        var qishuiSongs = await liveClient.AggregateSearchSongsAsync("晴天", "qishui");
+        AssertTrue(kuwoSongs.Count > 0, "实机酷我音乐搜索返回真实曲目");
+        AssertTrue(qishuiSongs.Count > 0, "实机汽水音乐搜索返回真实曲目");
 
         var liveSongs = await liveClient.AggregateSearchSongsAsync("王菲");
         var liveArtists = await liveClient.AggregateSearchArtistsAsync("王菲");
@@ -460,6 +471,72 @@ if (repoRoot is not null)
     AssertTrue(!darkPalette.IsBrightBackdrop && darkPalette.InkPrimary.Color.R == 0xFF, "暗/常规音乐光幕默认保持纯净白色前景");
     AssertTrue(brightPalette.IsBrightBackdrop && brightPalette.InkPrimary.Color.R < 0x30, "高亮度偏白背景自动微调为高对比深墨色前景");
     AssertTrue(nowPlayingXaml.Contains("services:AdaptiveContrast.BackdropLuminance") && nowPlayingXaml.Contains("AdaptiveInkPrimaryBrush"), "正在播放页评论/队列/输入框全量接入统一 AdaptiveContrast 组件");
+
+    // 17. Apple Music 风格单源搜索 + 「新发现」解耦回归（零重复搜索框、Ctrl+K 全局聚焦、状态切换）
+    var searchXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "SearchPageView.xaml"));
+    var mainCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "MainWindow.xaml.cs"));
+    AssertTrue(sidebarXaml.Contains("Text=\"新发现\"") && !sidebarXaml.Contains("Text=\"搜索发现\""), "侧栏导航统一更名为「新发现」与搜索框解耦");
+    AssertTrue(sidebarXaml.Contains("OnClearSidebarSearchClick") && sidebarCs.Contains("ApplyNav(BtnSearch, IconSearch, \"explore\""), "侧栏唯一搜索框具备一键清空且新发现采用指南针图标");
+    AssertTrue(!searchXaml.Contains("SearchInputBox") && searchXaml.Contains("DiscoverPageTitle") && searchXaml.Contains("返回新发现"), "右侧页面彻底移除重复搜索框并启用双态 Apple Music 大标题页头");
+    AssertTrue(mainCs.Contains("e.Key == Key.K") && mainCs.Contains("SidebarControl.FocusSearchBox()"), "全局 Ctrl+K 快捷键直达聚焦侧栏唯一搜索框");
+
+    var exploreIcon = CodaIconFactory.Get("explore", CodaIconTone.Active);
+    AssertTrue(exploreIcon is not null && exploreIcon.IsFrozen, "explore 指南针矢量图标已正确注册并冻结");
+
+    // 18. 浅色 Apple Music 霜雾珍珠玻璃基准、黄金比例悬浮播放条与右上角悬停展开控制簇回归
+    var topBarXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "TopBarWindowControls.xaml"));
+    AssertTrue(Math.Abs(LiquidGlassMaterial.LightSpec.BackdropBlurRadius - 28.0) < 0.01 && Math.Abs(LiquidGlassMaterial.LightSpec.VeilAlpha - 0.45) < 0.001 && LiquidGlassMaterial.LightSpec.TopGloss == 0.0 && LiquidGlassMaterial.LightSpec.EdgeThickness == 0.0, "浅色唯一液态玻璃精确对齐 Apple Music Web 均匀霜雾磨砂（零顶面白边）");
+    AssertTrue(Math.Abs(CodaOmni.Windows.Views.Shell.FloatingPlayerBarView.ComputeGoldenPillWidth(1040.0) - 643.0) < 1.0, "默认窗口工作区下悬浮播放条精确遵循 0.618 黄金占比");
+    AssertTrue(Math.Abs(CodaOmni.Windows.Views.Shell.FloatingPlayerBarView.ComputeGoldenPillWidth(1680.0) - 720.0) < 1.0, "宽屏最大化下悬浮播放条优雅收敛至 720px 上限");
+    AssertTrue(floatingXaml.Contains("Height=\"52\"") && floatingXaml.Contains("CodaGlyphIcon"), "悬浮播放条采用 52px 黄金高度与全套纯色微颗粒 iOS 小图标");
+    AssertTrue(mainXaml.Contains("TopBarWindowControls") && topBarXaml.Contains("IdleDotsPanel") && topBarXaml.Contains("ControlsGlass"), "右上角控制簇采用静息微点 + 悬停液态玻璃展开对齐动画");
+
+    // 19. 全应用 iOS 纯色实心 + 银盐颗粒噪点小图标体系回归
+    AssertTrue(CodaIconFactory.CoreIconKeys.Count == 15 && CodaIconFactory.AllIconKeys.Count >= 35, "图标工厂完整覆盖 15 个核心导航与全应用 35+ 播控操作小图标");
+    AssertTrue(FilmGrainHelper.LightInkIconGrainBrush.IsFrozen && FilmGrainHelper.DarkInkIconGrainBrush.IsFrozen, "深浅图标同源银盐微颗粒画刷已预生成并冻结");
+    foreach (var key in CodaIconFactory.AllIconKeys)
+    {
+        var glyph = CodaIconFactory.Get(key, CodaIconTone.Active);
+        AssertTrue(glyph is not null && glyph.IsFrozen, $"纯色微颗粒图标 {key} 成功生成并冻结");
+    }
+    AssertTrue(nowPlayingXaml.Contains("CodaGlyphIcon") && trayMenuXaml.Contains("CodaGlyphIcon") && topBarXaml.Contains("CodaGlyphIcon"), "正在播放舞台、托盘菜单与顶栏全量小图标均接入纯色微颗粒体系");
+
+    // 20. 七大内置平台（酷狗扫码 / 酷我 / 汽水 / Apple Music 官方登录页 / B 站放最后）契约回归
+    var authDialogXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Dialogs", "PlatformAuthDialog.xaml"));
+    AssertTrue(authDialogXaml.Contains("PanelWebLogin") && authDialogXaml.Contains("BtnOpenOfficialLogin"), "登录弹窗原生支持 Apple 官方页面登录与令牌同步");
+    var kuwoAccount = new PlatformAccountItem { SourceId = "kuwo", Name = "酷我音乐", ShortName = "酷我", SupportsCookie = true };
+    var qishuiAccount = new PlatformAccountItem { SourceId = "qishui", Name = "汽水音乐", ShortName = "汽水", SupportsCookie = true };
+    var appleAccount = new PlatformAccountItem { SourceId = "itunes", Name = "Apple Music", ShortName = "Apple", SupportsWebLogin = true, WebLoginUrl = "https://music.apple.com/cn/login" };
+    var kugouAccount = new PlatformAccountItem { SourceId = "kugou", Name = "酷狗音乐", ShortName = "酷狗", SupportsQr = true };
+    AssertEqual(appleAccount.LoginButtonLabel, "Apple 官方登录", "Apple Music 平台卡片直出官方登录按钮文案");
+    AssertEqual(kugouAccount.LoginButtonLabel, "扫码 / 账号登录", "酷狗平台卡片支持官方扫码登录文案");
+    AssertEqual(new SongItem { SourceId = "kuwo" }.PlatformTag, "酷我", "酷我曲目标签映射准确");
+    AssertEqual(new SongItem { SourceId = "qishui" }.PlatformTag, "汽水", "汽水曲目标签映射准确");
+    AssertTrue(
+        File.Exists(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Assets", "Platforms", "kuwo.png"))
+        && File.Exists(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Assets", "Platforms", "qishui.png")),
+        "酷我与汽水官方风格 Logo 资源已正确落盘并内嵌"
+    );
+}
+
+// 18. 新发现 / 搜索结果双态视图模型切换回归
+{
+    var vm = new MainViewModel { SuppressSettingsSave = true };
+    AssertEqual(vm.DiscoverPageTitle, "新发现", "默认页头为新发现");
+    AssertEqual(vm.IsShowingSearchResults, false, "默认处于浏览新发现态");
+    vm.SearchKeyword = "方大同";
+    AssertEqual(vm.IsShowingSearchResults, false, "未提交回车前不提前跳变搜索结果态");
+    vm.HotSearchKeywords.Add("测试热词");
+    AssertEqual(vm.HasHotSearchKeywordsVisibility, System.Windows.Visibility.Visible, "新发现浏览态展示随机热门词带");
+    await vm.SearchAsync();
+    AssertEqual(vm.IsShowingSearchResults, true, "提交搜索后进入搜索结果态");
+    AssertEqual(vm.HasHotSearchKeywordsVisibility, System.Windows.Visibility.Collapsed, "搜索结果态自动隐藏无关随机热词带");
+    AssertEqual(vm.DiscoverPageTitle, "搜索「方大同」", "搜索态页头精准展示当前检索词");
+    vm.OpenDiscoverView();
+    AssertEqual(vm.IsShowingSearchResults, false, "点击侧栏新发现立即退出搜索结果回归探索态");
+    AssertEqual(vm.HasHotSearchKeywordsVisibility, System.Windows.Visibility.Visible, "回归新发现浏览态后恢复展示热门词带");
+    AssertEqual(vm.SearchKeyword, string.Empty, "回归新发现后同步清空侧栏搜索框");
+    AssertEqual(vm.DiscoverPageTitle, "新发现", "回归后页头恢复为新发现");
 }
 
 Console.WriteLine($"[OK] CodaOmni.Windows 原生端全部 {passed} 项全功能回归与端到端实机联调测试通过。");

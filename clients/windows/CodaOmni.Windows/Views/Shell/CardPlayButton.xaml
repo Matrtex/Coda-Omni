@@ -19,14 +19,14 @@
         <!-- 唯一统一液态玻璃表面（绑定所在卡片封面作为实时折射取景源，深浅参数 1:1 同步底部播放胶囊） -->
         <shell:LiquidGlassSurface x:Name="ButtonGlass" CornerRadius="17" Variant="Pill" IsGlassActive="True" />
 
-        <!-- 静息播放三角（随深浅液态玻璃参数自动切换高对比墨色/纯白） -->
-        <Path x:Name="PlayTriangle" Data="M 4,2 L 18,10 L 4,18 Z"
-              Width="11.5" Height="11.5" Stretch="Uniform" Margin="2.2,0,0,0"
-              HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
-            <Path.RenderTransform>
+        <!-- 静息播放三角（iOS 纯实心 + 微颗粒，随深浅液态玻璃参数自动切换高对比墨色/纯白） -->
+        <shell:CodaGlyphIcon x:Name="PlayTriangle" Icon="play"
+                             Width="13.5" Height="13.5" Margin="1.2,0,0,0"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+            <shell:CodaGlyphIcon.RenderTransform>
                 <ScaleTransform x:Name="TriangleScale" ScaleX="1" ScaleY="1" />
-            </Path.RenderTransform>
-        </Path>
+            </shell:CodaGlyphIcon.RenderTransform>
+        </shell:CodaGlyphIcon>
 
         <!-- 正在播放三柱律动均衡声波 -->
         <StackPanel x:Name="EqWaveHost" Orientation="Horizontal"

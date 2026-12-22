@@ -83,9 +83,7 @@
 
         <Button Click="OnCloseStageClick" Style="{StaticResource IconCircleButtonStyle}" Width="34" Height="34"
                 HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18,14,0,0" Panel.ZIndex="80" ToolTip="收起正在播放 (Esc)">
-            <Path x:Name="StageCloseChevron" Data="M 6,9 L 12,15 L 18,9" Stroke="#CCFFFFFF" StrokeThickness="1.9"
-                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                  Width="16" Height="16" Stretch="Uniform" />
+            <shell:CodaGlyphIcon x:Name="StageCloseChevron" Icon="chevronDown" Tint="#CCFFFFFF" Width="16" Height="16" />
         </Button>
 
         <!-- 全屏 50/50 呼吸感双栏舞台 -->
@@ -113,9 +111,8 @@
                         <Border CornerRadius="16"
                                 Background="{Binding CurrentSong.Title, Converter={StaticResource SongCoverBrushConverter}}">
                             <Grid services:RoundedClipHelper.CornerRadius="16">
-                                <Path Data="M 12,4 V 13.8 A 2.6,2.6 0 1 1 10,11.3 V 6.4 L 16,5.2 V 12.2 A 2.6,2.6 0 1 1 14,9.7 V 3.4 Z"
-                                      Fill="#36FFFFFF" Width="62" Height="62" Stretch="Uniform"
-                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <shell:CodaGlyphIcon Icon="musicNote" Tint="#36FFFFFF" Width="62" Height="62"
+                                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 <Image services:ArtworkImageHelper.CoverUrl="{Binding CurrentSong.CoverUrl}"
                                        services:ArtworkImageHelper.DecodeWidth="640"
                                        Stretch="UniformToFill"
@@ -129,30 +126,25 @@
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button Style="{StaticResource IconCircleButtonStyle}" Width="34" Height="34"
                                     Click="OnLikeClick" ToolTip="喜欢 / 取消喜欢" Margin="0,0,2,0">
-                                <Path x:Name="StageLikeHeart"
-                                      Data="M 12,20.2 C 12,20.2 4.2,15.2 4.2,9.5 C 4.2,6.5 6.5,4.3 9.2,4.3 C 10.8,4.3 12,5.4 12,5.4 C 12,5.4 13.2,4.3 14.8,4.3 C 17.5,4.3 19.8,6.5 19.8,9.5 C 19.8,15.2 12,20.2 12,20.2 Z"
-                                      Width="17" Height="17" Stretch="Uniform" StrokeThickness="1.8" StrokeLineJoin="Round">
-                                    <Path.Style>
-                                        <Style TargetType="Path">
-                                            <Setter Property="Fill" Value="Transparent" />
-                                            <Setter Property="Stroke" Value="#CCFFFFFF" />
+                                <shell:CodaGlyphIcon x:Name="StageLikeHeart" Icon="liked" Width="17.5" Height="17.5">
+                                    <shell:CodaGlyphIcon.Style>
+                                        <Style TargetType="shell:CodaGlyphIcon">
+                                            <Setter Property="Tint" Value="#90FFFFFF" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsStageBrightBackdrop}" Value="True">
-                                                    <Setter Property="Stroke" Value="#CC181B26" />
+                                                    <Setter Property="Tint" Value="#88181B26" />
                                                 </DataTrigger>
                                                 <DataTrigger Binding="{Binding IsCurrentSongLiked}" Value="True">
-                                                    <Setter Property="Fill" Value="#FA2D48" />
-                                                    <Setter Property="Stroke" Value="#FA2D48" />
+                                                    <Setter Property="Tint" Value="#FA2D48" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
-                                    </Path.Style>
-                                </Path>
+                                    </shell:CodaGlyphIcon.Style>
+                                </shell:CodaGlyphIcon>
                             </Button>
                             <Button Style="{StaticResource IconCircleButtonStyle}" Width="34" Height="34"
                                     Click="OnCycleSleepClick" ToolTip="{Binding SleepButtonLabel}">
-                                <Path x:Name="StageSleepIcon" Data="M 12,4 A 8,8 0 1 0 12,20 A 8,8 0 1 0 12,4 Z M 12,8 V 12 L 15,14"
-                                      Stroke="#B8FFFFFF" StrokeThickness="1.7" Width="15.5" Height="15.5" Stretch="Uniform" />
+                                <shell:CodaGlyphIcon x:Name="StageSleepIcon" Icon="report" Tint="#B8FFFFFF" Width="16" Height="16" />
                             </Button>
                         </StackPanel>
                         <StackPanel>
@@ -197,14 +189,13 @@
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock x:Name="StageQualityText" Text="{Binding QualityLabel}" FontSize="10.5"
                                                    FontWeight="SemiBold" Foreground="#F0FFFFFF" VerticalAlignment="Center" />
-                                        <Path x:Name="StageQualityChevron" Data="M 4,6 L 8,10 L 12,6"
-                                              Stroke="#B8FFFFFF" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                              Width="8" Height="8" Stretch="Uniform" Margin="5,1,0,0" VerticalAlignment="Center"
-                                              RenderTransformOrigin="0.5,0.5">
-                                            <Path.RenderTransform>
+                                        <shell:CodaGlyphIcon x:Name="StageQualityChevron" Icon="chevronDown" Tint="#B8FFFFFF"
+                                                             Width="9.5" Height="9.5" Margin="4,1,0,0" VerticalAlignment="Center"
+                                                             RenderTransformOrigin="0.5,0.5">
+                                            <shell:CodaGlyphIcon.RenderTransform>
                                                 <RotateTransform x:Name="QualityChevronRotate" Angle="0" />
-                                            </Path.RenderTransform>
-                                        </Path>
+                                            </shell:CodaGlyphIcon.RenderTransform>
+                                        </shell:CodaGlyphIcon>
                                     </StackPanel>
                                 </Border>
                                 <TextBlock x:Name="StageDurationText" Grid.Column="2" Text="{Binding DurationLabel}" FontSize="11.5"
@@ -213,30 +204,25 @@
                         </StackPanel>
                     </Grid>
 
-                    <!-- 舒展五键播控（零系统虚线焦点框；随机与循环独立指示激活态并实时切换四态矢量图标） -->
+                    <!-- 舒展五键播控（全部升级为 iOS 纯色实心 + 银盐微颗粒小图标） -->
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,4,0,14">
                         <Button x:Name="BtnStageShuffle" Style="{StaticResource IconCircleButtonStyle}" Width="36" Height="36" Click="OnToggleShuffleClick" ToolTip="随机播放">
-                            <Path x:Name="StageShuffleIcon" Data="M 16,3 H 21 V 8 M 4,20 L 20.5,3.5 M 21,16 V 21 H 16 M 15,15 L 20.5,20.5 M 4,4 L 9,9"
-                                  Stroke="#B8FFFFFF" StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                  Width="15.5" Height="15.5" Stretch="Uniform" />
+                            <shell:CodaGlyphIcon x:Name="StageShuffleIcon" Icon="shuffle" Tint="#B8FFFFFF" Width="16" Height="16" />
                         </Button>
                         <Button Style="{StaticResource IconCircleButtonStyle}" Width="46" Height="46"
                                 Click="OnPrevClick" Margin="14,0" ToolTip="上一首">
-                            <Path x:Name="StagePrevIcon" Data="M 5,4 H 7.5 V 16 H 5 Z M 18,4 L 8.5,10 L 18,16 Z" Fill="#FFFFFF"
-                                  Width="20" Height="18" Stretch="Uniform" />
+                            <shell:CodaGlyphIcon x:Name="StagePrevIcon" Icon="prev" Tint="#FFFFFF" Width="21" Height="21" />
                         </Button>
                         <Button Style="{StaticResource IconCircleButtonStyle}" Width="56" Height="56"
                                 Click="OnTogglePlayClick" Margin="10,0" ToolTip="播放 / 暂停">
-                            <Path x:Name="StagePlayPauseIcon" Style="{StaticResource PlayPausePathStyle}" Fill="#FFFFFF" Width="28" Height="28" />
+                            <shell:CodaGlyphIcon x:Name="StagePlayPauseIcon" Style="{StaticResource PlayPauseGlyphStyle}" Tint="#FFFFFF" Width="30" Height="30" />
                         </Button>
                         <Button Style="{StaticResource IconCircleButtonStyle}" Width="46" Height="46"
                                 Click="OnNextClick" Margin="14,0" ToolTip="下一首">
-                            <Path x:Name="StageNextIcon" Data="M 16.5,4 H 19 V 16 H 16.5 Z M 6,4 L 15.5,10 L 6,16 Z" Fill="#FFFFFF"
-                                  Width="20" Height="18" Stretch="Uniform" />
+                            <shell:CodaGlyphIcon x:Name="StageNextIcon" Icon="next" Tint="#FFFFFF" Width="21" Height="21" />
                         </Button>
                         <Button x:Name="BtnStageRepeat" Style="{StaticResource IconCircleButtonStyle}" Width="36" Height="36" Click="OnCycleRepeatClick" ToolTip="{Binding LoopModeLabel}">
-                            <Path x:Name="StageRepeatIcon" Style="{StaticResource RepeatOnlyModePathStyle}" Stroke="#B8FFFFFF" StrokeThickness="1.65"
-                                  Width="15.5" Height="15.5" />
+                            <shell:CodaGlyphIcon x:Name="StageRepeatIcon" Style="{StaticResource RepeatOnlyModeGlyphStyle}" Tint="#B8FFFFFF" Width="16" Height="16" />
                         </Button>
                     </StackPanel>
 
@@ -247,17 +233,16 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Path x:Name="StageVolLowIcon" Grid.Column="0" Data="M 3,9 H 7 L 12,5 V 19 L 7,15 H 3 Z" Fill="#88FFFFFF"
-                              Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        <shell:CodaGlyphIcon x:Name="StageVolLowIcon" Grid.Column="0" Icon="volumeLow" Tint="#88FFFFFF"
+                                             Width="13" Height="13" VerticalAlignment="Center" Margin="0,0,9,0" />
                         <shell:LiquidProgressBar x:Name="StageVolumeBar" Grid.Column="1"
                                                  Minimum="0" Maximum="1"
                                                  Value="{Binding Volume, Mode=TwoWay}"
                                                  IsLiveCommit="True"
                                                  IsLightBackdrop="{Binding IsStageBrightBackdrop}"
                                                  VerticalAlignment="Center" />
-                        <Path x:Name="StageVolHighIcon" Grid.Column="2" Data="M 3,9 H 7 L 12,5 V 19 L 7,15 H 3 Z M 15.5,8.5 A 4.5,4.5 0 0 1 15.5,15.5 M 18.5,6 A 8,8 0 0 1 18.5,18"
-                              Stroke="#88FFFFFF" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                              Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" Margin="10,0,0,0" />
+                        <shell:CodaGlyphIcon x:Name="StageVolHighIcon" Grid.Column="2" Icon="volumeHigh" Tint="#88FFFFFF"
+                                             Width="15" Height="15" VerticalAlignment="Center" Margin="9,0,0,0" />
                     </Grid>
                 </StackPanel>
 
@@ -267,8 +252,7 @@
                         <Grid Margin="0,0,14,0">
                             <Button x:Name="BtnModeComments" Style="{StaticResource IconCircleButtonStyle}" Width="34" Height="32"
                                     Click="OnSelectModeClick" Tag="comments" ToolTip="歌曲评论">
-                                <Path x:Name="StageCommentsIcon" Data="M 5,5 H 19 A 2.5,2.5 0 0 1 21.5,7.5 V 14.5 A 2.5,2.5 0 0 1 19,17 H 10 L 5,20.5 V 17 A 2.5,2.5 0 0 1 2.5,14.5 V 7.5 A 2.5,2.5 0 0 1 5,5 Z"
-                                      Stroke="#D8FFFFFF" StrokeThickness="1.6" StrokeLineJoin="Round" Width="15" Height="15" Stretch="Uniform" />
+                                <shell:CodaGlyphIcon x:Name="StageCommentsIcon" Icon="comments" Tint="#D8FFFFFF" Width="16" Height="16" />
                             </Button>
                             <Border x:Name="CommentsBadgeBorder"
                                     Visibility="{Binding HasCommentBadgeVisibility}"
@@ -281,13 +265,11 @@
                         </Grid>
                         <Button x:Name="BtnModeQueue" Style="{StaticResource IconCircleButtonStyle}" Width="34" Height="32"
                                 Click="OnSelectModeClick" Tag="queue" ToolTip="播放队列" Margin="0,0,6,0">
-                            <Path x:Name="StageQueueIcon" Data="M 4,7 H 20 M 4,12 H 20 M 4,17 H 14"
-                                  Stroke="#D8FFFFFF" StrokeThickness="1.75" StrokeStartLineCap="Round" Width="15" Height="15" Stretch="Uniform" />
+                            <shell:CodaGlyphIcon x:Name="StageQueueIcon" Icon="queue" Tint="#D8FFFFFF" Width="16" Height="16" />
                         </Button>
                         <Button x:Name="BtnModeLyrics" Style="{StaticResource IconCircleButtonStyle}" Width="34" Height="32"
                                 Background="#26FFFFFF" Click="OnSelectModeClick" Tag="lyrics" ToolTip="同步歌词">
-                            <Path x:Name="StageLyricsIcon" Data="M 7,8 H 17 M 7,12 H 14.5 M 7,16 H 12"
-                                  Stroke="#FFFFFF" StrokeThickness="1.8" StrokeStartLineCap="Round" Width="15" Height="15" Stretch="Uniform" />
+                            <shell:CodaGlyphIcon x:Name="StageLyricsIcon" Icon="lyrics" Tint="#FFFFFF" Width="16" Height="16" />
                         </Button>
                     </StackPanel>
                     <TextBlock x:Name="StagePlatformText" Text="{Binding CurrentSong.PlatformTag, FallbackValue=Coda-Omni}" FontSize="12"
@@ -458,9 +440,8 @@
                                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding FormattedLikes}" FontSize="11.5" Foreground="{DynamicResource AdaptiveInkSecondaryBrush}"
                                                                        VerticalAlignment="Center" Margin="0,0,5,0" />
-                                                            <Path Data="M 7,11 V 20 H 4 A 1,1 0 0 1 3,19 V 12 A 1,1 0 0 1 4,11 Z M 7,11 L 11,4 A 2,2 0 0 1 14,5.7 V 9 H 19 A 2,2 0 0 1 20.9,11.4 L 19.6,18.4 A 2,2 0 0 1 17.6,20 H 7"
-                                                                  Stroke="{DynamicResource AdaptiveInkMutedBrush}" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                                                  Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center" />
+                                                            <shell:CodaGlyphIcon Icon="thumbUp" Tint="{DynamicResource AdaptiveInkMutedBrush}"
+                                                                                 Width="13.5" Height="13.5" VerticalAlignment="Center" />
                                                         </StackPanel>
                                                         <StackPanel>
                                                             <TextBlock Text="{Binding Nickname}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AdaptiveInkPrimaryBrush}" />
@@ -500,9 +481,7 @@
                         </shell:IosSquircleBorder>
                         <Button Grid.Column="1" Click="OnSubmitCommentClick" Style="{StaticResource IconCircleButtonStyle}"
                                 Width="38" Height="38" Background="{DynamicResource AdaptiveSurfaceStrongBrush}" Margin="10,0,0,0" ToolTip="记录听歌笔记">
-                            <Path Data="M 12,18 V 6 M 7,11 L 12,6 L 17,11" Stroke="{DynamicResource AdaptiveInkPrimaryBrush}" StrokeThickness="1.9"
-                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                  Width="15" Height="15" Stretch="Uniform" />
+                            <shell:CodaGlyphIcon Icon="sendUp" Tint="{DynamicResource AdaptiveInkPrimaryBrush}" Width="15.5" Height="15.5" />
                         </Button>
                     </Grid>
                 </Grid>
@@ -566,9 +545,7 @@
                                                                Foreground="{DynamicResource AdaptiveInkMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
                                                     <Button Style="{StaticResource IconCircleButtonStyle}" Width="24" Height="24"
                                                             Click="OnStageRemoveQueueItemClick" ToolTip="移除">
-                                                        <Path Data="M 6,6 L 14,14 M 14,6 L 6,14" Stroke="{DynamicResource AdaptiveInkMutedBrush}"
-                                                              StrokeThickness="1.6" StrokeStartLineCap="Round"
-                                                              Width="8.5" Height="8.5" Stretch="Uniform" />
+                                                        <shell:CodaGlyphIcon Icon="close" Tint="{DynamicResource AdaptiveInkMutedBrush}" Width="9.5" Height="9.5" />
                                                     </Button>
                                                 </StackPanel>
                                             </Grid>

@@ -232,8 +232,8 @@ async fn test_builtin_update_check_and_health_contract() {
     assert_eq!(health["ok"], Value::Bool(true));
     assert_eq!(health["neteaseEapiQr"], Value::Bool(true));
 
-    // 验证网易云 EAPI type=3、QQ 音乐、B 站官方扫码二维码生成与等待态轮询正常（避免 8821 / 失效错误）
-    for source_id in ["netease", "qqmusic", "bilibili"] {
+    // 验证网易云 EAPI type=3、QQ 音乐、酷狗音乐、B 站官方扫码二维码生成与等待态轮询正常
+    for source_id in ["netease", "qqmusic", "kugou", "bilibili"] {
         let create_resp = client
             .post(format!("{base}/api/sources/{source_id}/auth/qr/create"))
             .json(&json!({}))

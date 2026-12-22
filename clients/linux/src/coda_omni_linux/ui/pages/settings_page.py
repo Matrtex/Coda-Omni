@@ -21,7 +21,7 @@ def build_settings_page(Gtk: Any, app: Any) -> Any:
     page.append(subtitle)
 
     app.update_status_label = Gtk.Label(
-        label='当前版本 v0.1.0 · 点击「检查更新」检测最新 .deb 安装包与热更新',
+        label='当前版本 v0.1.1 · 点击「检查更新」检测最新 .deb 安装包与热更新',
         xalign=0,
         wrap=True,
     )
@@ -39,8 +39,8 @@ def build_settings_page(Gtk: Any, app: Any) -> Any:
     release_btn.connect('clicked', lambda _b: webbrowser.open('https://github.com/Matrtex/Coda-Omni/releases'))
 
     def on_check_update(_btn: object) -> None:
-        info = app.bridge.check_update(platform='linux', current_version='0.1.0')
-        msg = str(info.get('message') or '当前已是最新版本 v0.1.0')
+        info = app.bridge.check_update(platform='linux', current_version='0.1.1')
+        msg = str(info.get('message') or '当前已是最新版本 v0.1.1')
         app.update_status_label.set_text(msg)
         if info.get('hasUpdate') and info.get('assetUrl'):
             webbrowser.open(str(info['assetUrl']))

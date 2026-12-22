@@ -50,6 +50,8 @@ public partial class PlayQueueDrawer : UserControl
             DrawerTranslate.BeginAnimation(TranslateTransform.XProperty, null);
             DrawerPanel.Opacity = 1.0;
             DrawerTranslate.X = 0.0;
+            InvalidateMeasure();
+            UpdateLayout();
             return;
         }
 

@@ -16,12 +16,6 @@ namespace CodaOmni.Windows.Views;
 
 public partial class TrayContextMenuWindow : Window
 {
-    private static readonly Geometry PlayGeometry = Geometry.Parse("M 3,1.5 L 12.5,7 L 3,12.5 Z");
-    private static readonly Geometry PauseGeometry = Geometry.Parse("M 2.6,1.8 H 5.6 V 12.2 H 2.6 Z M 8.4,1.8 H 11.4 V 12.2 H 8.4 Z");
-    private static readonly Geometry SunGeometry = Geometry.Parse("M 10,3.2 V 5 M 10,15 V 16.8 M 3.2,10 H 5 M 15,10 H 16.8 M 5.2,5.2 L 6.4,6.4 M 13.6,13.6 L 14.8,14.8 M 14.8,5.2 L 13.6,6.4 M 6.4,13.6 L 5.2,14.8 M 10,7 A 3,3 0 1 1 9.99,7 Z");
-    private static readonly Geometry MoonGeometry = Geometry.Parse("M 14.8,12.2 A 5.6,5.6 0 0 1 7.8,5.2 A 5.8,5.8 0 1 0 14.8,12.2 Z");
-    private static readonly Geometry VolumeOnGeometry = Geometry.Parse("M 3,8.5 H 6.5 L 11,4.8 V 15.2 L 6.5,11.5 H 3 Z M 13.8,7.2 A 3.6,3.6 0 0 1 13.8,12.8");
-    private static readonly Geometry VolumeMutedGeometry = Geometry.Parse("M 3,8.5 H 6.5 L 11,4.8 V 15.2 L 6.5,11.5 H 3 Z M 13.5,7.5 L 17.5,12.5 M 17.5,7.5 L 13.5,12.5");
     private static readonly Brush HeartLikedBrush = CreateFrozenBrush(0xFF, 0xFA, 0x2D, 0x48);
     private static readonly Brush ActivePillBgBrush = CreateFrozenBrush(0x28, 0xFA, 0x2D, 0x48);
 
@@ -110,20 +104,18 @@ public partial class TrayContextMenuWindow : Window
             ? $"{song.ArtistText} · {_vm.QualityLabel}"
             : "选一首音乐开始聆听";
 
-        PlayPauseGlyph.Data = _vm.IsPlaying ? PauseGeometry : PlayGeometry;
+        PlayPauseGlyph.Icon = _vm.IsPlaying ? "pause" : "play";
 
         if (_vm.IsCurrentSongLiked)
         {
-            HeartGlyph.Fill = HeartLikedBrush;
-            HeartGlyph.Stroke = HeartLikedBrush;
+            HeartGlyph.Tint = HeartLikedBrush;
         }
         else
         {
-            HeartGlyph.Fill = Brushes.Transparent;
-            HeartGlyph.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "TextSecondaryBrush");
+            HeartGlyph.SetResourceReference(Views.Shell.CodaGlyphIcon.TintProperty, "TextTertiaryBrush");
         }
 
-        VolumeGlyph.Data = _vm.Volume <= 0.001 ? VolumeMutedGeometry : VolumeOnGeometry;
+        VolumeGlyph.Icon = _vm.Volume <= 0.001 ? "volumeMute" : "volumeHigh";
 
         var lyricsOn = _isLyricsVisibleProvider();
         LyricsStatusText.Text = lyricsOn ? "已开启" : "已关闭";
@@ -153,7 +145,7 @@ public partial class TrayContextMenuWindow : Window
 
         ThemeModeLabel.Text = _vm.IsLightTheme ? "切换深色外观" : "切换浅色外观";
         ThemeModePillText.Text = _vm.IsLightTheme ? "浅色" : "深色";
-        ThemeModeGlyph.Data = _vm.IsLightTheme ? MoonGeometry : SunGeometry;
+        ThemeModeGlyph.Icon = _vm.IsLightTheme ? "themeDark" : "themeLight";
     }
 
     private void PlayEntranceAnimation()

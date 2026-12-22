@@ -108,7 +108,7 @@ pub(crate) async fn collect_builtin_discover_shelves(
     let mut pl_handles = Vec::new();
     let mut al_handles = Vec::new();
     for id in targets {
-        if id == "netease" || id == "qqmusic" {
+        if matches!(id.as_str(), "netease" | "qqmusic" | "kuwo" | "qishui" | "itunes") {
             let st_cl = st.clone();
             let cookie = builtin_auth::saved_cookie(&st_cl, &id);
             let id_cl = id.clone();
@@ -119,7 +119,7 @@ pub(crate) async fn collect_builtin_discover_shelves(
                     .await
             }));
         }
-        if id == "netease" || id == "qqmusic" {
+        if matches!(id.as_str(), "netease" | "qqmusic" | "itunes") {
             let st_cl = st.clone();
             let cookie = builtin_auth::saved_cookie(&st_cl, &id);
             al_handles.push(tokio::spawn(async move {
@@ -292,9 +292,9 @@ pub(crate) async fn resolve_builtin_cross_platform(
         .collect();
     let mut trial_fallback: Option<Value> = None;
     let order: &[&str] = if require_full_only {
-        &["netease", "kugou", "bilibili"]
+        &["netease", "kuwo", "qishui", "kugou", "bilibili"]
     } else {
-        &["netease", "kugou", "bilibili", "itunes"]
+        &["netease", "kuwo", "qishui", "kugou", "bilibili", "itunes"]
     };
 
     for &candidate in order {

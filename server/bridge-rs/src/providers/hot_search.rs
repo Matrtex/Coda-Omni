@@ -54,9 +54,11 @@ async fn fetch_single_platform(client: &reqwest::Client, id: &str) -> Vec<String
     match id {
         "netease" => fetch_netease_hot(client).await,
         "qqmusic" => fetch_qq_hot(client).await,
-        "bilibili" => fetch_bilibili_hot(client).await,
         "kugou" => fetch_kugou_hot(client).await,
+        "kuwo" => super::kuwo::fetch_hot_keywords(client).await,
+        "qishui" => super::qishui::fetch_hot_keywords(client).await,
         "itunes" => fetch_itunes_hot(client).await,
+        "bilibili" => fetch_bilibili_hot(client).await,
         _ => Vec::new(),
     }
 }

@@ -1,3 +1,32 @@
+## Coda-Omni 0.1.1
+
+### 简体中文
+- **内置七大合规音乐平台与全链路账号鉴权升级（B 站统一置底）**：
+  - **新增「酷我音乐 (`kuwo`)」与「汽水音乐 (`qishui`)」原生内置适配器**：开箱即可浏览酷我飙升/热歌榜、酷我精选歌单、汽水热歌榜与歌单详情、全曲库单曲/歌手/专辑/歌单检索、官方公开音频流、同步/逐字（YRC）歌词及汽水听友热评；全端同步新增干净室 iOS 微颗粒酷我与汽水官方风格图标。
+  - **酷狗音乐支持官方扫码登录**：接入酷狗 Web 签名官方二维码登录协议（`v2/qrcode` 与 `v2/get_userinfo_qrcode`），支持高清二维码实时渲染、轮询待扫/已扫/确认状态与头像昵称保存。
+  - **Apple Music 升级官方 AMP API 与 Apple 官方页面登录**：直连官方 `amp-api.music.apple.com` 呈现 Apple Music 官方推荐歌单、榜单与专辑墙；新增 **「Apple 官方登录」** 流程（调用系统浏览器直达 `https://music.apple.com/cn/login`，零 WebView 套壳、零 DRM 破解），支持一键复制提取命令并实时校验 `media-user-token`，登录后同步个人 iCloud 资料库歌单、已收藏曲目、个人专属推荐与官方同步歌词（TTML）。
+  - **全端平台顺序统一**：网易云音乐 → QQ 音乐 → 酷狗音乐 → 酷我音乐 → 汽水音乐 → Apple Music → 哔哩哔哩音乐（B 站调整至最末位）。
+- **Apple Music 级视觉体验、全端微颗粒纯色图标与搜索交互精修**：
+  - **浅色悬浮播放条对齐 Apple Music Web 均匀霜雾磨砂与黄金占比**：重写浅色液态玻璃着色器，彻底消除顶部白边与内描边，悬浮播放条精确遵循主工作区 `0.618` 黄金比例（`540px–720px × 52px`）。
+  - **全平台应用 Logo 与全应用内小图标升级**：涵盖核心导航、播控、顶栏、托盘菜单、卡片播放钮与正在播放舞台的所有图标全面升级为 iOS 纯色实心剪影 + 细微银盐颗粒质感。
+  - **Apple Music 风格单源全局搜索与「新发现」解耦**：保留侧栏唯一搜索框（`Ctrl+K` 直达、`×` 一键清空），移除右侧重复搜索框；主动检索关键词（如搜索歌手）时自动隐藏无关随机热词带，回到「新发现」随机探索态自动恢复。
+  - **右上角窗口控制簇静息微点与悬停展开动画**：静息态仅保留与窗口圆角同心的三枚呼吸微点，鼠标悬停 120fps 弹性展开统一液态玻璃控制胶囊。
+  - **底层稳定性修复**：修复 `IosSquircleBorder` 布局循环导致浅色播放列表抽屉与新发现页偶发布局失效的问题，并修复离线刷新热词误清空缓存列表的问题。
+
+### English
+- **7 Built-In Compliant Music Platforms & Upgraded Official Auth Flows (Bilibili Moved Last)**:
+  - **New Native Adapters for Kuwo Music (`kuwo`) & Qishui / Soda Music (`qishui`)**: Out-of-the-box access to Kuwo Top/Rising Charts, curated playlists, full search, official public streams & synced lyrics, plus Qishui trending charts, playlist details, full catalog search, ByteDance VOD public streams, word-timed YRC lyrics, and listener comments — complete with clean-room iOS-style film-grain platform icons across all platforms.
+  - **Kugou Music Official QR Code Login**: Added signed Kugou Web QR login (`v2/qrcode` & `v2/get_userinfo_qrcode`) with live QR rendering, status polling, and profile/session persistence.
+  - **Apple Music Official AMP API & Official Apple Login Page**: Upgraded Apple Music to live `amp-api.music.apple.com` charts, playlists, and albums; added an **Apple Official Login** flow launching `https://music.apple.com/cn/login` directly in the system browser (zero WebView wrappers, zero DRM circumvention) with live `media-user-token` validation to sync personal iCloud Library playlists, saved songs, recommendations, and official TTML synced lyrics.
+  - **Unified Platform Order Across All Clients**: NetEase Cloud Music → QQ Music → Kugou → Kuwo → Qishui → Apple Music → Bilibili Music (placed last).
+- **Apple Music Web Frosted Glass Bar, All-App Film-Grain Solid Icons & Search UX Polish**:
+  - **Zero-Rim Uniform Light Frosted Player Bar & Golden Ratio Proportions**: Rebuilt light glass shader to eliminate the top white rim, matching Apple Music Web's smooth neutral frost at golden-ratio `0.618` width (`540px–720px × 52px`).
+  - **All-Platform iOS Solid-Fill + Subtle Film-Grain Iconography**: Upgraded both brand/launcher icons and all in-app UI glyphs across Windows, Web, Apple, Android, Linux, and Mini-Apps.
+  - **Single-Source Global Search & Discover Decoupling**: Kept the sole sidebar search input (`Ctrl+K` shortcut, inline clear), renamed the discovery nav to Explore (`新发现`), and automatically hides unrelated hot-search chips during active keyword searches.
+  - **Hover-Reveal Top-Right Window Controls & Core Layout Stability**: Concentric whisper dots expand smoothly at 120fps into a unified glass pill on hover; resolved WPF `IosSquircleBorder` arrange-cycle layout bug and offline hot-keyword cache wipe.
+
+---
+
 ## Coda-Omni 0.1.0
 
 ### 简体中文

@@ -22,35 +22,35 @@ public sealed class LightLiquidGlassEffect : ShaderEffect
             nameof(Params0),
             typeof(Point4D),
             typeof(LightLiquidGlassEffect),
-            new UIPropertyMetadata(new Point4D(860, 62, 430, 31), PixelShaderConstantCallback(0)));
+            new UIPropertyMetadata(new Point4D(644, 52, 322, 26), PixelShaderConstantCallback(0)));
 
     public static readonly DependencyProperty Params1Property =
         DependencyProperty.Register(
             nameof(Params1),
             typeof(Point4D),
             typeof(LightLiquidGlassEffect),
-            new UIPropertyMetadata(new Point4D(1.0 / 860.0, 1.0 / 62.0, 399.0, 0.0), PixelShaderConstantCallback(1)));
+            new UIPropertyMetadata(new Point4D(1.0 / 644.0, 1.0 / 52.0, 296.0, 0.0), PixelShaderConstantCallback(1)));
 
     public static readonly DependencyProperty Params2Property =
         DependencyProperty.Register(
             nameof(Params2),
             typeof(Point4D),
             typeof(LightLiquidGlassEffect),
-            new UIPropertyMetadata(new Point4D(26.0, 2.8, 1.28, 0.44), PixelShaderConstantCallback(2)));
+            new UIPropertyMetadata(new Point4D(1.6, 0.0, 1.12, 0.45), PixelShaderConstantCallback(2)));
 
     public static readonly DependencyProperty Params3Property =
         DependencyProperty.Register(
             nameof(Params3),
             typeof(Point4D),
             typeof(LightLiquidGlassEffect),
-            new UIPropertyMetadata(new Point4D(0.58, 0.36, 0.34, 1.0 / 12.5), PixelShaderConstantCallback(3)));
+            new UIPropertyMetadata(new Point4D(0.13, 0.036, 0.0, 0.0), PixelShaderConstantCallback(3)));
 
     public static readonly DependencyProperty Params4Property =
         DependencyProperty.Register(
             nameof(Params4),
             typeof(Point4D),
             typeof(LightLiquidGlassEffect),
-            new UIPropertyMetadata(new Point4D(31.0, 0.022, 0.22, 0.0), PixelShaderConstantCallback(4)));
+            new UIPropertyMetadata(new Point4D(26.0, 1.0 / 5.0, 0.0, 0.0), PixelShaderConstantCallback(4)));
 
     public LightLiquidGlassEffect()
     {
@@ -115,15 +115,15 @@ public sealed class LightLiquidGlassEffect : ShaderEffect
         var innerHalfY = Math.Max(0.0, halfH - r);
 
         // 小尺寸球/胶囊按几何直径与基准高度(62px)等比缩放曲面厚度与位移像素，确保折射弧度与底部播放胶囊完全一致
-        var geomScale = Math.Clamp(minDim / spec.ReferenceMinDimPx, 0.35, 1.0);
-        var bevel = Math.Max(3.5, spec.BevelPx * geomScale);
+        var geomScale = Math.Clamp(minDim / spec.ReferenceMinDimPx, 0.38, 1.0);
+        var bevel = Math.Max(3.2, spec.BevelPx * geomScale);
         var refract = spec.RefractPx * geomScale;
         var ca = spec.ChromaticAberrationPx * geomScale;
 
         Params0 = new Point4D(w, h, halfW, halfH);
         Params1 = new Point4D(1.0 / w, 1.0 / h, innerHalfX, innerHalfY);
-        Params2 = new Point4D(refract, ca, spec.CenterSaturation, spec.EdgeSaturationBoost);
-        Params3 = new Point4D(spec.CenterVeil, spec.EdgeVeilDrop, spec.RimGloss, 1.0 / bevel);
-        Params4 = new Point4D(r, spec.LensMagnification, spec.DarkLiftGain, 0.0);
+        Params2 = new Point4D(refract, ca, spec.CenterSaturation, spec.VeilAlpha);
+        Params3 = new Point4D(spec.ShadowLift, spec.EdgeDarken, spec.TopGloss, spec.LensMagnification);
+        Params4 = new Point4D(r, 1.0 / bevel, 0.0, 0.0);
     }
 }

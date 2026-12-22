@@ -21,6 +21,18 @@ export const SearchPage: React.FC = () => {
   const [selectedSource, setSelectedSource] = useState<string>('all');
   const [hotKeywords, setHotKeywords] = useState<string[]>([]);
   const hotStripRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // 进入搜索页或按下全局 Ctrl/Cmd+K 时自动聚焦搜索输入框
+  useEffect(() => {
+    const focusInput = () => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    };
+    focusInput();
+    window.addEventListener('coda:focus-search', focusInput);
+    return () => window.removeEventListener('coda:focus-search', focusInput);
+  }, []);
   const [loading, setLoading] = useState(false);
   const [songBuckets, setSongBuckets] = useState<AggregateSearchBucket<Song>[]>([]);
   const [artistBuckets, setArtistBuckets] = useState<AggregateSearchBucket<Artist>[]>([]);
@@ -198,12 +210,21 @@ export const SearchPage: React.FC = () => {
         <LiquidGlassCapsule className="search-glass-shell rounded-full">
           <CodaIcon name="search" size={17} color="var(--text-tertiary)" />
           <input
+            ref={searchInputRef}
             placeholder="搜索歌曲、歌手、专辑或歌单..."
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
           />
           {keyword && (
-            <button type="button" className="btn-icon" style={{ width: 28, height: 28 }} onClick={() => setKeyword('')}>
+            <button
+              type="button"
+              className="btn-icon"
+              style={{ width: 28, height: 28 }}
+              onClick={() => {
+                setKeyword('');
+                setSearchedKeyword('');
+              }}
+            >
               <X size={15} />
             </button>
           )}
@@ -213,7 +234,7 @@ export const SearchPage: React.FC = () => {
         </GlassButton>
       </form>
 
-      {hotKeywords.length > 0 && (
+      {!searchedKeyword && hotKeywords.length > 0 && (
         <div
           ref={hotStripRef}
           className="hot-search-strip"

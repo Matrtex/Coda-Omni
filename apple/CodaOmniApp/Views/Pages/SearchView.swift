@@ -20,53 +20,75 @@ struct SearchView: View {
         ("aggregate", "综合"),
         ("netease", "网易云"),
         ("qqmusic", "QQ音乐"),
-        ("bilibili", "B站音乐"),
         ("kugou", "酷狗"),
+        ("kuwo", "酷我"),
+        ("qishui", "汽水"),
         ("itunes", "Apple"),
+        ("bilibili", "B站音乐"),
     ]
 
     var body: some View {
+        let trimmedKeyword = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isSearching = !trimmedKeyword.isEmpty
+
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("搜索")
-                    .font(.system(size: isWide ? 32 : 28, weight: .bold))
-                    .foregroundColor(spec.primaryInk)
-                    .padding(.trailing, isWide ? 44 : 122)
-
-                HStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundColor(spec.secondaryInk)
-                        TextField("搜索歌曲、歌手或专辑...", text: $searchKeyword)
-                            .textFieldStyle(.plain)
-                            .foregroundColor(spec.primaryInk)
-                            .onSubmit { Task { await onSearch() } }
-                        if !searchKeyword.isEmpty {
-                            Button(action: { searchKeyword = "" }) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 14))
-                                    .foregroundColor(spec.secondaryInk)
-                            }
-                            .buttonStyle(.plain)
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(isWide ? (isSearching ? "搜索「\(trimmedKeyword)」" : "新发现") : "搜索")
+                        .font(.system(size: isWide ? 32 : 28, weight: .bold))
+                        .foregroundColor(spec.primaryInk)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if isWide && isSearching {
+                        Button(action: { searchKeyword = "" }) {
+                            Text("返回新发现")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundColor(spec.primaryInk)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 6)
+                                .background(spec.chipBg, in: Capsule())
                         }
+                        .buttonStyle(LiquidGlassButtonStyle())
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 11)
-                    .codaLiquidGlass(in: Capsule(), interactive: false)
+                }
+                .padding(.trailing, isWide ? 44 : 122)
 
-                    Button(action: { Task { await onSearch() } }) {
-                        Text("搜索")
-                            .font(.system(size: 14, weight: .semibold))
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 11)
-                            .background(spec.accentColor, in: Capsule())
-                            .foregroundColor(spec.accentForegroundInk)
+                if !isWide {
+                    HStack(spacing: 10) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundColor(spec.secondaryInk)
+                            TextField("搜索歌曲、歌手或专辑...", text: $searchKeyword)
+                                .textFieldStyle(.plain)
+                                .foregroundColor(spec.primaryInk)
+                                .onSubmit { Task { await onSearch() } }
+                            if !searchKeyword.isEmpty {
+                                Button(action: { searchKeyword = "" }) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 14))
+                                        .foregroundColor(spec.secondaryInk)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
+                        .codaLiquidGlass(in: Capsule(), interactive: false)
+
+                        Button(action: { Task { await onSearch() } }) {
+                            Text("搜索")
+                                .font(.system(size: 14, weight: .semibold))
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 11)
+                                .background(spec.accentColor, in: Capsule())
+                                .foregroundColor(spec.accentForegroundInk)
+                        }
+                        .buttonStyle(LiquidGlassButtonStyle())
                     }
-                    .buttonStyle(LiquidGlassButtonStyle())
                 }
 
-                // 按平台实时随机热搜词单行横向滚动胶囊带（过多自动右侧柔焦羽化渐变引导）
-                if !hotKeywords.isEmpty {
+                // 按平台实时随机热搜词单行横向滚动胶囊带（仅浏览新发现态展示，进入搜索结果后自动隐藏）
+                if !isSearching && !hotKeywords.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(hotKeywords, id: \.self) { kw in

@@ -1,4 +1,4 @@
-"""Coda-Omni 02 破界飞跃双音图标光学渲染器：提供精确三次贝塞尔矢量采样与 C∞ 连续 SDF 真液态玻璃渲染。"""
+"""Coda-Omni 02 破界飞跃双音图标渲染器：iOS 简洁纯色填充几何图形 + 播放大屏同源细腻胶片颗粒噪点质感。"""
 
 from __future__ import annotations
 
@@ -38,7 +38,6 @@ RIGHT_BEAM_NOTE_D = (
     "C 177.6 174.5 188.5 162.2 188.5 149.2 Z"
 )
 
-# 与 SVG 画布对齐的微小视觉居中偏移
 GLYPH_OFFSET_X = 6.0
 GLYPH_OFFSET_Y = 6.0
 TOKEN_RE = re.compile(r"[MLCZ]|-?\d+(?:\.\d+)?")
@@ -120,202 +119,138 @@ def rasterize_squircle_mask(out_size: int = MASTER_SIZE, inset_ratio: float = 0.
     return mask, sdf
 
 
-def build_liquid_pillow_normals(
-    alpha_mask: np.ndarray,
-    blur_r: float = 26.0,
-    slope_gain: float = 18.0,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """使用 C∞ 连续高斯表面张力高度场计算液态球冠平滑法线，避免硬棱 Bevel 台阶折痕。"""
-    binary = (alpha_mask >= 0.5).astype(np.uint8)
-    dist_in = cv2.distanceTransform(binary, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-    dist_out = cv2.distanceTransform(1 - binary, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-    sdf = dist_in - dist_out
-
-    pillow = cv2.GaussianBlur(alpha_mask, (0, 0), sigmaX=blur_r)
-    rim_curve = cv2.GaussianBlur(alpha_mask, (0, 0), sigmaX=blur_r * 0.36)
-    height = np.power(np.clip(pillow * 0.72 + rim_curve * 0.28, 0.0, 1.0), 0.72)
-
-    gx = cv2.Sobel(height, cv2.CV_32F, 1, 0, ksize=7) / 64.0
-    gy = cv2.Sobel(height, cv2.CV_32F, 0, 1, ksize=7) / 64.0
-    nx = -gx * slope_gain
-    ny = -gy * slope_gain
-    nz = np.ones_like(height)
-    inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz + 1e-6)
-    return sdf, nx * inv_len, ny * inv_len, nz * inv_len
+def build_film_grain_field(size: int, seed: int = 0x5A17C93D) -> np.ndarray:
+    """生成与正在播放大屏 FilmGrainHelper 同源的确定性双采样三角分布光学微颗粒场（-1..1）。"""
+    rng = np.random.default_rng(seed)
+    # 512px 颗粒粒度上采样至 1024px，确保缩放到 64-256px 应用图标后颗粒细腻可见而不糊成灰雾
+    base = size // 2
+    r1 = rng.random((base, base), dtype=np.float32)
+    r2 = rng.random((base, base), dtype=np.float32)
+    tri = (r1 + r2) - 1.0  # -1..1 三角分布
+    fine = (rng.random((size, size), dtype=np.float32) + rng.random((size, size), dtype=np.float32)) - 1.0
+    up = cv2.resize(tri, (size, size), interpolation=cv2.INTER_NEAREST)
+    return (up * 0.68 + fine * 0.32).astype(np.float32)
 
 
-def _make_mercury_background(mode: str, size: int) -> np.ndarray:
-    y, x = np.mgrid[0:size, 0:size].astype(np.float32) / (size - 1)
-    diag = np.clip(x * 0.38 + y * 0.62, 0.0, 1.0)
-
-    def mix(c0: list[float], c1: list[float], t: np.ndarray) -> np.ndarray:
-        t3 = t[..., None]
-        return np.array(c0, dtype=np.float32) * (1.0 - t3) + np.array(c1, dtype=np.float32) * t3
-
-    def blob(cx: float, cy: float, sx: float, sy: float, col: list[float], weight: float) -> np.ndarray:
-        g = np.exp(-(((x - cx) / sx) ** 2 + ((y - cy) / sy) ** 2))
-        return g[..., None] * np.array(col, dtype=np.float32) * weight
-
-    if mode == "light":
-        bg = mix([0.992, 0.993, 0.998], [0.892, 0.898, 0.916], diag)
-        ribbon = np.exp(-(((x * 0.62 + y * 0.78) - 0.56) / 0.16) ** 2)
-        bg -= ribbon[..., None] * np.array([0.10, 0.10, 0.12], dtype=np.float32) * 0.55
-        bg += blob(0.28, 0.22, 0.36, 0.30, [1.0, 1.0, 1.0], 0.10)
-        return np.clip(bg, 0.0, 1.0)
-
-    if mode == "tinted":
-        bg = mix([0.22, 0.225, 0.245], [0.068, 0.070, 0.082], diag)
-        ribbon = np.exp(-(((x * 0.62 + y * 0.78) - 0.56) / 0.15) ** 2)
-        bg += ribbon[..., None] * np.array([0.85, 0.86, 0.90], dtype=np.float32) * 0.15
-        return np.clip(bg, 0.0, 1.0)
-
-    # dark：纯净中性碳黑曜石 + 极其克制的铂银柔光带
-    bg = mix([0.085, 0.086, 0.098], [0.024, 0.025, 0.030], diag)
-    ribbon = np.exp(-(((x * 0.62 + y * 0.78) - 0.56) / 0.14) ** 2)
-    bg += ribbon[..., None] * np.array([0.82, 0.84, 0.90], dtype=np.float32) * 0.14
-    bg += blob(0.30, 0.25, 0.38, 0.32, [0.92, 0.93, 0.96], 0.10)
-    return np.clip(bg, 0.0, 1.0)
-
-
-def _refract_sample(img: np.ndarray, nx: np.ndarray, ny: np.ndarray, strength_px: float, ca_px: float) -> np.ndarray:
-    h, w = img.shape[:2]
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    out = np.empty_like(img)
-    for ch, off in enumerate((strength_px - ca_px, strength_px, strength_px + ca_px)):
-        mx = np.clip(xx - nx * off, 0, w - 1)
-        my = np.clip(yy - ny * off, 0, h - 1)
-        out[..., ch] = cv2.remap(img[..., ch], mx, my, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-    return out
-
-
-def _shade_liquid_piece(
+def _apply_finish(
     canvas: np.ndarray,
-    alpha: np.ndarray,
-    sdf: np.ndarray,
-    nx: np.ndarray,
-    ny: np.ndarray,
-    nz: np.ndarray,
-    *,
     mode: str,
-    clear: bool,
-    tint: tuple[float, float, float],
-    veil: float,
-    refract_px: float,
-    ca_px: float,
-    blur_sigma: float,
-    shadow_a: float,
-    caustic_a: float,
-    spec_a: float,
-    fresnel_a: float,
-    inner_rim_a: float,
-) -> np.ndarray:
-    sz = canvas.shape[0]
-    res = canvas.copy()
-    is_light = mode == "light"
-
-    # 1. 双层悬浮柔影
-    sh_far = cv2.GaussianBlur(cv2.warpAffine(alpha, np.float32([[1, 0, 10], [0, 1, 28]]), (sz, sz)), (0, 0), sigmaX=24.0)
-    sh_near = cv2.GaussianBlur(cv2.warpAffine(alpha, np.float32([[1, 0, 4], [0, 1, 10]]), (sz, sz)), (0, 0), sigmaX=7.5)
-    sh_col = np.array([0.04, 0.05, 0.09], dtype=np.float32) if is_light else np.array([0.0, 0.0, 0.0], dtype=np.float32)
-    sh_w = np.clip(sh_far * shadow_a + sh_near * (shadow_a * 0.42), 0.0, 0.72)[..., None]
-    res = res * (1.0 - sh_w) + sh_col * sh_w
-
-    # 2. 底部焦散透光亮斑（Caustic pool）
-    if caustic_a > 0:
-        c_shift = cv2.warpAffine(alpha, np.float32([[1, 0, 14], [0, 1, 30]]), (sz, sz))
-        c_core = np.clip(c_shift * (1.0 - cv2.GaussianBlur(c_shift, (0, 0), sigmaX=20.0) * 0.35), 0.0, 1.0)
-        c_mask = cv2.GaussianBlur(c_core, (0, 0), sigmaX=12.0)[..., None]
-        res = np.clip(res + c_mask * np.array([0.96, 0.98, 1.0], dtype=np.float32) * caustic_a, 0.0, 1.0)
-
-    # 3. 微磨砂折射采样 + RGB 色散
-    bg_src = cv2.GaussianBlur(res, (0, 0), sigmaX=blur_sigma) if blur_sigma > 0 else res
-    refracted = _refract_sample(bg_src, nx, ny, refract_px, ca_px)
-
-    # 4. 双软箱棚拍反射 + 光滑菲涅尔 + 极细弧唇折光（零粗白边）
-    l1 = np.array([-0.42, -0.78, 0.46], dtype=np.float32)
-    l1 /= np.linalg.norm(l1)
-    l2 = np.array([0.52, 0.70, 0.49], dtype=np.float32)
-    l2 /= np.linalg.norm(l2)
-    h1 = l1 + np.array([0, 0, 1], dtype=np.float32)
-    h1 /= np.linalg.norm(h1)
-    h2 = l2 + np.array([0, 0, 1], dtype=np.float32)
-    h2 /= np.linalg.norm(h2)
-
-    ndh1 = np.clip(nx * h1[0] + ny * h1[1] + nz * h1[2], 0.0, 1.0)
-    ndh2 = np.clip(nx * h2[0] + ny * h2[1] + nz * h2[2], 0.0, 1.0)
-    ndl = np.clip(nx * l1[0] + ny * l1[1] + nz * l1[2], 0.0, 1.0)
-
-    spec_crisp = np.power(ndh1, 120.0) * spec_a
-    spec_soft = np.power(ndh1, 14.0) * (spec_a * 0.28)
-    spec_bounce = np.power(ndh2, 42.0) * (spec_a * 0.46)
-    fresnel = np.power(np.clip(1.0 - nz, 0.0, 1.0), 2.2) * fresnel_a
-
-    lip = np.exp(-((sdf - 2.8) / 4.2) ** 2) * (alpha > 0.02)
-    lip_top = lip * np.clip((-ny) * 0.8 + (-nx) * 0.35 + 0.25, 0.0, 1.0) * inner_rim_a
-    lip_bot = lip * np.clip(ny * 0.8 + nx * 0.35 + 0.15, 0.0, 1.0) * (inner_rim_a * 0.55)
-
-    tint_arr = np.array(tint, dtype=np.float32)
-    if clear:
-        body = refracted * (1.0 - veil) + tint_arr * veil
-        if is_light:
-            edge_ao = np.exp(-(np.maximum(sdf, 0.0) / 15.0) ** 2) * (1.0 - ndl * 0.65) * 0.24
-            body = body * (1.0 - edge_ao[..., None])
-            body += (spec_crisp * 1.15 + spec_soft * 0.45 + spec_bounce * 0.35 + lip_top * 0.65)[..., None]
-            body -= (lip_bot * 0.40)[..., None]
-        else:
-            edge_ao = np.exp(-(np.maximum(sdf, 0.0) / 14.0) ** 2) * (1.0 - ndl) * 0.22
-            body = body * (1.08 - edge_ao[..., None])
-            body += (fresnel + spec_crisp + spec_soft + spec_bounce + lip_top + lip_bot)[..., None] * np.array(
-                [0.96, 0.98, 1.0], dtype=np.float32
-            )
-    else:
-        if is_light:
-            body = tint_arr * (0.76 + 0.30 * ndl[..., None])
-            body += (spec_crisp * 0.72 + spec_soft * 0.28 + spec_bounce * 0.22 + fresnel * 0.32 + lip_top * 0.42)[
-                ..., None
-            ] * np.array([0.93, 0.96, 1.0], dtype=np.float32)
-        else:
-            body = tint_arr * (0.86 + 0.16 * ndl[..., None])
-            body -= (np.exp(-(np.maximum(sdf, 0.0) / 12.0) ** 2) * (1.0 - ndl) * 0.12)[..., None]
-            body += (spec_crisp * 0.55 + spec_soft * 0.26 + spec_bounce * 0.18 + lip_top * 0.28)[..., None]
-
-    body = np.clip(body, 0.0, 1.0)
-    a3 = alpha[..., None]
-    return np.clip(res * (1.0 - a3) + body * a3, 0.0, 1.0)
-
-
-def _apply_finish(canvas: np.ndarray, mode: str, squircle: bool, inset_ratio: float) -> Image.Image:
+    squircle: bool,
+    inset_ratio: float,
+    grain_field: np.ndarray,
+    grain_strength: float,
+) -> Image.Image:
     sz = canvas.shape[0]
     yy, xx = np.mgrid[0:sz, 0:sz].astype(np.float32) / (sz - 1)
-    dome = np.clip(1.0 - ((xx - 0.5) * 1.45) ** 2 - (yy * 1.65) ** 2, 0.0, 1.0)
     is_light = mode == "light"
-    out = canvas + dome[..., None] * (0.02 if is_light else 0.055)
+
+    # 极克制 iOS 柔和顶光与银盐细微颗粒质感（零浮夸亮斑、零脏灰雾）
+    dome = np.clip(1.0 - ((xx - 0.5) * 1.45) ** 2 - (yy * 1.75) ** 2, 0.0, 1.0)
+    out = canvas + dome[..., None] * (0.014 if is_light else 0.032)
+    out = np.clip(out + grain_field[..., None] * grain_strength, 0.0, 1.0)
 
     if not squircle:
         rgb = np.clip(out * 255.0, 0, 255).astype(np.uint8)
         return Image.fromarray(rgb, mode="RGB").convert("RGBA")
 
     sq_mask, sq_sdf = rasterize_squircle_mask(sz, inset_ratio=inset_ratio)
-    edge = np.exp(-((sq_sdf - 1.2) / 1.8) ** 2) * (sq_mask > 0.01)
+    edge = np.exp(-((sq_sdf - 1.2) / 1.7) ** 2) * (sq_mask > 0.01)
     if is_light:
         sd = np.clip(xx * 0.45 + yy * 0.65, 0.0, 1.0)
-        out -= (edge * sd * 0.07)[..., None]
+        out -= (edge * sd * 0.05)[..., None]
     else:
         ld = np.clip(1.0 - (xx * 0.65 + yy * 0.75), 0.15, 1.0)
-        out += (edge * ld * 0.16)[..., None]
+        out += (edge * ld * 0.11)[..., None]
     out = np.clip(out, 0.0, 1.0)
     rgba = np.clip(np.dstack([out * 255.0, sq_mask * 255.0]), 0, 255).astype(np.uint8)
     return Image.fromarray(rgba, mode="RGBA")
 
 
 class IconMasterCache:
-    """缓存 1024px 贝塞尔遮罩与法线，一次预计算快速导出全平台多变体图标。"""
+    """缓存 1024px 贝塞尔遮罩与银盐颗粒场，统一渲染全平台 iOS 纯色填充 + 微颗粒噪点主图标。"""
 
     def __init__(self) -> None:
         self.left_m = rasterize_glyph_mask(LEFT_NOTE_D, MASTER_SIZE)
         self.right_m = rasterize_glyph_mask(RIGHT_BEAM_NOTE_D, MASTER_SIZE)
-        self.l_sdf, self.l_nx, self.l_ny, self.l_nz = build_liquid_pillow_normals(self.left_m, blur_r=26.0, slope_gain=18.0)
-        self.r_sdf, self.r_nx, self.r_ny, self.r_nz = build_liquid_pillow_normals(self.right_m, blur_r=28.0, slope_gain=19.0)
+        self.grain_dark = build_film_grain_field(MASTER_SIZE, seed=0x5A17C93D)
+        self.grain_light = build_film_grain_field(MASTER_SIZE, seed=0x7E4B219F)
+
+    def _compose_ios_solid_plate(
+        self,
+        mode: str,
+        *,
+        squircle: bool,
+        inset_ratio: float,
+        grain_strength: float,
+    ) -> Image.Image:
+        yy, xx = np.mgrid[0:MASTER_SIZE, 0:MASTER_SIZE].astype(np.float32) / (MASTER_SIZE - 1)
+        t_bg = np.clip(xx * 0.28 + yy * 0.72, 0.0, 1.0)[..., None]
+        is_light = mode == "light"
+
+        if is_light:
+            bg = (
+                np.array([0.976, 0.978, 0.986], dtype=np.float32) * (1.0 - t_bg)
+                + np.array([0.924, 0.928, 0.942], dtype=np.float32) * t_bg
+            )
+            left_col = np.array([0.082, 0.086, 0.102], dtype=np.float32)
+            right_col = np.array([0.415, 0.430, 0.470], dtype=np.float32)
+            grain = self.grain_light
+        elif mode == "tinted":
+            bg = (
+                np.array([0.165, 0.170, 0.190], dtype=np.float32) * (1.0 - t_bg)
+                + np.array([0.095, 0.098, 0.114], dtype=np.float32) * t_bg
+            )
+            left_col = np.array([0.985, 0.988, 0.996], dtype=np.float32)
+            right_col = np.array([0.675, 0.692, 0.735], dtype=np.float32)
+            grain = self.grain_dark
+        else:
+            # 深色 iOS 纯净曜石哑光底板 + 清晰双阶铂银实心双音
+            bg = (
+                np.array([0.108, 0.110, 0.128], dtype=np.float32) * (1.0 - t_bg)
+                + np.array([0.045, 0.046, 0.056], dtype=np.float32) * t_bg
+            )
+            left_col = np.array([0.968, 0.972, 0.986], dtype=np.float32)
+            right_col = np.array([0.620, 0.638, 0.682], dtype=np.float32)
+            grain = self.grain_dark
+
+        # 音符下方极轻柔和接触影（仅增强微立体层次，保持 iOS 简洁纯色填充本质）
+        combined_glyph = np.clip(self.left_m + self.right_m, 0.0, 1.0)
+        soft_sh = cv2.GaussianBlur(
+            cv2.warpAffine(combined_glyph, np.float32([[1, 0, 0], [0, 1, 14]]), (MASTER_SIZE, MASTER_SIZE)),
+            (0, 0),
+            sigmaX=16.0,
+        )
+        sh_alpha = (soft_sh * (0.085 if is_light else 0.26))[..., None]
+        out = bg * (1.0 - sh_alpha)
+
+        ra = self.right_m[..., None]
+        la = self.left_m[..., None]
+        out = out * (1.0 - ra) + right_col * ra
+        out = out * (1.0 - la) + left_col * la
+
+        return _apply_finish(
+            np.clip(out, 0.0, 1.0),
+            mode,
+            squircle=squircle,
+            inset_ratio=inset_ratio,
+            grain_field=grain,
+            grain_strength=grain_strength,
+        )
+
+    def render_clean_solid(
+        self,
+        mode: str = "dark",
+        *,
+        squircle: bool = True,
+        inset_ratio: float = 0.03125,
+    ) -> Image.Image:
+        """渲染 48px–1024px 主应用图标：iOS 简洁纯色填充 + 细微银盐颗粒质感。"""
+        return self._compose_ios_solid_plate(
+            mode,
+            squircle=squircle,
+            inset_ratio=inset_ratio,
+            grain_strength=0.026 if mode != "light" else 0.022,
+        )
 
     def render_liquid_glass(
         self,
@@ -324,29 +259,8 @@ class IconMasterCache:
         squircle: bool = True,
         inset_ratio: float = 0.03125,
     ) -> Image.Image:
-        """渲染 V1 · 水银烟晶 1024px 主图标（用于 48px–1024px 大/中尺寸资产）。"""
-        is_light = mode == "light"
-        canvas = _make_mercury_background(mode, MASTER_SIZE)
-        canvas = _shade_liquid_piece(
-            canvas, self.right_m, self.r_sdf, self.r_nx, self.r_ny, self.r_nz,
-            mode=mode, clear=True,
-            tint=(0.14, 0.16, 0.22) if is_light else (0.88, 0.90, 0.95),
-            veil=0.18 if is_light else 0.14,
-            refract_px=42.0, ca_px=5.5, blur_sigma=2.4,
-            shadow_a=0.18 if is_light else 0.45,
-            caustic_a=0.12 if is_light else 0.18,
-            spec_a=0.95, fresnel_a=0.20 if is_light else 0.42,
-            inner_rim_a=0.28 if is_light else 0.38,
-        )
-        canvas = _shade_liquid_piece(
-            canvas, self.left_m, self.l_sdf, self.l_nx, self.l_ny, self.l_nz,
-            mode=mode, clear=False,
-            tint=(0.075, 0.08, 0.098) if is_light else (0.94, 0.95, 0.98),
-            veil=1.0, refract_px=0.0, ca_px=0.0, blur_sigma=0.0,
-            shadow_a=0.24 if is_light else 0.48, caustic_a=0.0,
-            spec_a=0.68, fresnel_a=0.22, inner_rim_a=0.22,
-        )
-        return _apply_finish(canvas, mode, squircle=squircle, inset_ratio=inset_ratio)
+        """兼容别名：统一转发至简洁纯色微颗粒主渲染器。"""
+        return self.render_clean_solid(mode, squircle=squircle, inset_ratio=inset_ratio)
 
     def render_flat_platinum(
         self,
@@ -355,24 +269,10 @@ class IconMasterCache:
         squircle: bool = True,
         inset_ratio: float = 0.03125,
     ) -> Image.Image:
-        """渲染 A · 双阶铂银 1024px 纯平面矢量主图（用于 16px–32px 小尺寸防糊化）。"""
-        yy, xx = np.mgrid[0:MASTER_SIZE, 0:MASTER_SIZE].astype(np.float32) / (MASTER_SIZE - 1)
-        t_bg = np.clip(xx * 0.38 + yy * 0.62, 0.0, 1.0)[..., None]
-        if mode == "light":
-            bg = np.array([1.0, 1.0, 1.0], dtype=np.float32) * (1.0 - t_bg) + np.array([0.922, 0.925, 0.941], dtype=np.float32) * t_bg
-            left_col = np.array([0.078, 0.082, 0.094], dtype=np.float32)
-            right_col = np.array([0.44, 0.455, 0.495], dtype=np.float32)
-        elif mode == "tinted":
-            bg = np.array([0.24, 0.245, 0.26], dtype=np.float32) * (1.0 - t_bg) + np.array([0.09, 0.092, 0.105], dtype=np.float32) * t_bg
-            left_col = np.array([1.0, 1.0, 1.0], dtype=np.float32)
-            right_col = np.array([0.74, 0.76, 0.80], dtype=np.float32)
-        else:
-            bg = np.array([0.106, 0.106, 0.122], dtype=np.float32) * (1.0 - t_bg) + np.array([0.027, 0.027, 0.035], dtype=np.float32) * t_bg
-            left_col = np.array([0.96, 0.965, 0.98], dtype=np.float32)
-            right_col = np.array([0.61, 0.63, 0.675], dtype=np.float32)
-
-        ra = self.right_m[..., None]
-        la = self.left_m[..., None]
-        out = bg * (1.0 - ra) + right_col * ra
-        out = out * (1.0 - la) + left_col * la
-        return _apply_finish(np.clip(out, 0.0, 1.0), mode, squircle=squircle, inset_ratio=inset_ratio)
+        """渲染 16px–32px 小尺寸应用图标：iOS 简洁纯色填充 + 轻克制颗粒防糊化。"""
+        return self._compose_ios_solid_plate(
+            mode,
+            squircle=squircle,
+            inset_ratio=inset_ratio,
+            grain_strength=0.015,
+        )

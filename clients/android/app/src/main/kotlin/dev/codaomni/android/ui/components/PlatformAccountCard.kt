@@ -134,7 +134,12 @@ fun PlatformAccountCard(
                     colors = primaryBtnColors,
                 ) {
                     Text(
-                        text = if (pf.supportsQr) "扫码/账号登录" else "登录账号",
+                        text = when {
+                            pf.supportsWebLogin && pf.sourceId == "itunes" -> "Apple 官方登录"
+                            pf.supportsWebLogin -> "官方页面登录"
+                            pf.supportsQr -> "扫码/账号登录"
+                            else -> "登录账号"
+                        },
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     )

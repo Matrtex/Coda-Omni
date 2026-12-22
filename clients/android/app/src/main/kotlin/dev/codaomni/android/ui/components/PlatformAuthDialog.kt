@@ -62,8 +62,10 @@ fun PlatformAuthDialog(
 ) {
     val scope = rememberCoroutineScope()
     val spec = LiquidGlassSpec.of(isLight)
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val defaultMode = remember(platform.sourceId) {
         when {
+            platform.supportsWebLogin -> "web"
             platform.supportsQr -> "qr"
             platform.supportsSms -> "sms"
             else -> "cookie"
@@ -143,18 +145,62 @@ fun PlatformAuthDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (platform.supportsWebLogin) {
+                        ModeChip(if (platform.sourceId == "itunes") "Apple 官方页" else "官方登录", mode == "web", spec) { mode = "web" }
+                    }
                     if (platform.supportsQr) {
                         ModeChip("扫码", mode == "qr", spec) { mode = "qr" }
                     }
                     if (platform.supportsSms) {
                         ModeChip("短信", mode == "sms", spec) { mode = "sms" }
                     }
-                    if (platform.supportsCookie || (!platform.supportsQr && !platform.supportsSms)) {
+                    if (!platform.supportsWebLogin && (platform.supportsCookie || (!platform.supportsQr && !platform.supportsSms))) {
                         ModeChip("Cookie", mode == "cookie", spec) { mode = "cookie" }
                     }
                 }
 
                 when (mode) {
+                    "web" -> {
+                        Text(
+                            "1. 在系统浏览器打开 Apple 官方页面登录您的 Apple ID，登录后复制 media-user-token 粘贴至下方即可同步 iCloud 资料库。",
+                            fontSize = 12.sp,
+                            color = spec.secondaryInk,
+                        )
+                        Button(
+                            onClick = { uriHandler.openUri(platform.webLoginUrl ?: "https://music.apple.com/cn/login") },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = IosSquircleShape(99.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = spec.primaryCtaBg,
+                                contentColor = spec.primaryCtaFg,
+                            ),
+                        ) { Text("打开 Apple Music 官方登录页", fontWeight = FontWeight.SemiBold) }
+                        OutlinedTextField(
+                            value = cookieInput,
+                            onValueChange = { cookieInput = it },
+                            placeholder = { Text("粘贴 media-user-token 或完整 Cookie…") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(96.dp),
+                            shape = IosSquircleShape(14.dp),
+                            colors = fieldColors,
+                        )
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val nick = bridge.cookieLogin(platform.sourceId, cookieInput)
+                                    if (nick != null) onLoggedIn(nick) else errorMsg = "Apple Music 令牌无效或已过期"
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = IosSquircleShape(99.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = spec.primaryCtaBg,
+                                contentColor = spec.primaryCtaFg,
+                            ),
+                        ) { Text("验证并同步 Apple 资料库", fontWeight = FontWeight.SemiBold) }
+                    }
+
                     "qr" -> {
                         if (platform.qrChannels.size > 1) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

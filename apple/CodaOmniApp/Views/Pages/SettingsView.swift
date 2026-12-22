@@ -9,8 +9,8 @@ struct SettingsView: View {
     let spec: CodaLiquidGlassSpec
     let onRefreshBridge: () async -> Void
 
-    @State private var updateStatus = "当前版本 v0.1.0 · 点击「检查更新」检测最新发行版与热更新"
-    @State private var latestVersion = "v0.1.0"
+    @State private var updateStatus = "当前版本 v0.1.1 · 点击「检查更新」检测最新发行版与热更新"
+    @State private var latestVersion = "v0.1.1"
     @State private var releaseUrl = "https://github.com/Matrtex/Coda-Omni/releases"
     @State private var hasUpdate = false
     @State private var checking = false
@@ -102,17 +102,17 @@ struct SettingsView: View {
         checking = true
         updateStatus = "正在连接官方发行通道检查最新版本…"
         defer { checking = false }
-        let endpoint = "\(bridge.baseUrl)/api/update/check?platform=\(currentPlatformKey)&currentVersion=0.1.0"
+        let endpoint = "\(bridge.baseUrl)/api/update/check?platform=\(currentPlatformKey)&currentVersion=0.1.1"
         guard let url = URL(string: endpoint) else { return }
         do {
             let (data, _) = try await URLSession.shared.data(from: url)
             if let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                latestVersion = "v\(obj["latestVersion"] as? String ?? "0.1.0")"
+                latestVersion = "v\(obj["latestVersion"] as? String ?? "0.1.1")"
                 hasUpdate = (obj["hasUpdate"] as? Bool) ?? false
                 releaseUrl = (obj["assetUrl"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                     ?? (obj["releaseUrl"] as? String)
                     ?? releaseUrl
-                updateStatus = (obj["message"] as? String) ?? "当前已是最新版本 v0.1.0"
+                updateStatus = (obj["message"] as? String) ?? "当前已是最新版本 v0.1.1"
             }
         } catch {
             updateStatus = "暂时无法连接更新服务，可稍后重试或点击「发行页面」获取最新安装包。"

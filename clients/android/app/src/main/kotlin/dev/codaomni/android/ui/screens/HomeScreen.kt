@@ -72,9 +72,11 @@ private val PLATFORM_RAIL_SPECS = listOf(
     PlatformRailSpec("aggregate", "全部"),
     PlatformRailSpec("netease", "网易云"),
     PlatformRailSpec("qqmusic", "QQ音乐"),
-    PlatformRailSpec("bilibili", "哔哩哔哩"),
     PlatformRailSpec("kugou", "酷狗"),
+    PlatformRailSpec("kuwo", "酷我"),
+    PlatformRailSpec("qishui", "汽水"),
     PlatformRailSpec("itunes", "Apple"),
+    PlatformRailSpec("bilibili", "哔哩哔哩"),
 )
 
 @Composable

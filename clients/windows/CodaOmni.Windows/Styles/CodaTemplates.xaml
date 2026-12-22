@@ -2,7 +2,7 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:services="clr-namespace:CodaOmni.Windows.Services"
                     xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
-    <!-- 全窗口共享 Apple Music 曲目行模板：真实高清封面缩略图 + 平台徽标 + 缩进极细分割线 -->
+    <!-- 全窗口共享 Apple Music 曲目行模板与 iOS 纯色实心 + 银盐噪点播控小图标共享样式 -->
     <DataTemplate x:Key="SongRowTemplate">
         <Grid Height="56">
             <Grid.ColumnDefinitions>
@@ -16,9 +16,8 @@
             <shell:IosSquircleBorder Width="44" Height="44" CornerRadius="8" HorizontalAlignment="Left"
                                      Background="{DynamicResource InputBgBrush}" ClipContent="True">
                 <Grid>
-                    <Path Data="M 12,4 V 13.8 A 2.6,2.6 0 1 1 10,11.3 V 6.4 L 16,5.2 V 12.2 A 2.6,2.6 0 1 1 14,9.7 V 3.4 Z"
-                          Fill="{DynamicResource TextTertiaryBrush}" Width="15" Height="15" Stretch="Uniform"
-                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <shell:CodaGlyphIcon Icon="musicNote" Tint="{DynamicResource TextTertiaryBrush}"
+                                         Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
                            services:ArtworkImageHelper.DecodeWidth="128"
                            Stretch="UniformToFill"
@@ -49,7 +48,49 @@
         </Grid>
     </DataTemplate>
 
-    <!-- 播放 / 暂停矢量图标共享样式 -->
+    <!-- iOS 纯色实心 + 银盐颗粒播放 / 暂停小图标样式 -->
+    <Style x:Key="PlayPauseGlyphStyle" TargetType="shell:CodaGlyphIcon">
+        <Setter Property="Tint" Value="{DynamicResource PillIconBrush}" />
+        <Setter Property="Icon" Value="play" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                <Setter Property="Icon" Value="pause" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- iOS 纯色实心 + 银盐颗粒四态播放模式小图标样式 -->
+    <Style x:Key="LoopModeGlyphStyle" TargetType="shell:CodaGlyphIcon">
+        <Setter Property="Tint" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="Icon" Value="repeatAll" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding LoopModeKey}" Value="shuffle">
+                <Setter Property="Icon" Value="shuffle" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding LoopModeKey}" Value="repeat-one">
+                <Setter Property="Icon" Value="repeatOne" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding LoopModeKey}" Value="sequence">
+                <Setter Property="Icon" Value="sequence" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- 正在播放页右侧循环/顺序按钮专用纯实心微颗粒小图标样式 -->
+    <Style x:Key="RepeatOnlyModeGlyphStyle" TargetType="shell:CodaGlyphIcon">
+        <Setter Property="Tint" Value="#B8FFFFFF" />
+        <Setter Property="Icon" Value="repeatAll" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding LoopModeKey}" Value="repeat-one">
+                <Setter Property="Icon" Value="repeatOne" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding LoopModeKey}" Value="sequence">
+                <Setter Property="Icon" Value="sequence" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- 兼容保留：传统 Path 播控样式（供外部弹窗向后兼容） -->
     <Style x:Key="PlayPausePathStyle" TargetType="Path">
         <Setter Property="Fill" Value="{DynamicResource PillIconBrush}" />
         <Setter Property="Stretch" Value="Uniform" />
@@ -63,7 +104,6 @@
         </Style.Triggers>
     </Style>
 
-    <!-- 四态播放模式（列表循环 / 随机播放 / 单曲循环 / 顺序播放）动态矢量图标共享样式 -->
     <Style x:Key="LoopModePathStyle" TargetType="Path">
         <Setter Property="Stroke" Value="{DynamicResource TextSecondaryBrush}" />
         <Setter Property="StrokeThickness" Value="1.7" />
@@ -76,24 +116,6 @@
             <DataTrigger Binding="{Binding LoopModeKey}" Value="shuffle">
                 <Setter Property="Data" Value="M 16,3 H 21 V 8 M 4,20 L 20.5,3.5 M 21,16 V 21 H 16 M 15,15 L 20.5,20.5 M 4,4 L 9,9" />
             </DataTrigger>
-            <DataTrigger Binding="{Binding LoopModeKey}" Value="repeat-one">
-                <Setter Property="Data" Value="M 17,2.5 L 21,6.5 L 17,10.5 M 3,11 V 9 A 3.5,3.5 0 0 1 6.5,5.5 H 20.5 M 7,21.5 L 3,17.5 L 7,13.5 M 21,13 V 15 A 3.5,3.5 0 0 1 17.5,18.5 H 3.5 M 10.8,10.4 L 12.2,9.2 V 14.8 M 10.8,14.8 H 13.6" />
-            </DataTrigger>
-            <DataTrigger Binding="{Binding LoopModeKey}" Value="sequence">
-                <Setter Property="Data" Value="M 4,6.5 H 19 M 4,12 H 14.5 M 4,17.5 H 19.5 M 16.5,14.5 L 19.5,17.5 L 16.5,20.5" />
-            </DataTrigger>
-        </Style.Triggers>
-    </Style>
-    <!-- 正在播放页右侧循环/顺序按钮专用矢量图标（随机态时仍保持循环符号，避免左右双随机图标重叠） -->
-    <Style x:Key="RepeatOnlyModePathStyle" TargetType="Path">
-        <Setter Property="Stroke" Value="#B8FFFFFF" />
-        <Setter Property="StrokeThickness" Value="1.65" />
-        <Setter Property="StrokeStartLineCap" Value="Round" />
-        <Setter Property="StrokeEndLineCap" Value="Round" />
-        <Setter Property="StrokeLineJoin" Value="Round" />
-        <Setter Property="Stretch" Value="Uniform" />
-        <Setter Property="Data" Value="M 17,2.5 L 21,6.5 L 17,10.5 M 3,11 V 9 A 3.5,3.5 0 0 1 6.5,5.5 H 20.5 M 7,21.5 L 3,17.5 L 7,13.5 M 21,13 V 15 A 3.5,3.5 0 0 1 17.5,18.5 H 3.5" />
-        <Style.Triggers>
             <DataTrigger Binding="{Binding LoopModeKey}" Value="repeat-one">
                 <Setter Property="Data" Value="M 17,2.5 L 21,6.5 L 17,10.5 M 3,11 V 9 A 3.5,3.5 0 0 1 6.5,5.5 H 20.5 M 7,21.5 L 3,17.5 L 7,13.5 M 21,13 V 15 A 3.5,3.5 0 0 1 17.5,18.5 H 3.5 M 10.8,10.4 L 12.2,9.2 V 14.8 M 10.8,14.8 H 13.6" />
             </DataTrigger>

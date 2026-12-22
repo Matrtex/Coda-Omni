@@ -94,6 +94,10 @@ public sealed class BridgeAuthClient
                     SupportsQr = auth.TryGetProperty("qr", out var qr) && qr.GetBoolean(),
                     SupportsSms = auth.TryGetProperty("sms", out var sms) && sms.GetBoolean(),
                     SupportsCookie = auth.TryGetProperty("cookie", out var ck) && ck.GetBoolean(),
+                    SupportsWebLogin = auth.TryGetProperty("webLogin", out var wl) && wl.GetBoolean(),
+                    WebLoginUrl = auth.TryGetProperty("webLoginUrl", out var wlu) && wlu.ValueKind == JsonValueKind.String
+                        ? wlu.GetString()
+                        : null,
                     HasLibrary = auth.TryGetProperty("hasLibrary", out var hl) && hl.GetBoolean(),
                     Nickname = nickname,
                     AvatarUrl = string.IsNullOrWhiteSpace(avatarUrl) ? null : avatarUrl,

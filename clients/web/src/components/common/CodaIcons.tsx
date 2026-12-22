@@ -1,11 +1,45 @@
-// Web 端统一 Coda-Omni 定制双色光学矢量图标与官方音乐平台 Logo 组件（消费 @coda-omni/core 单一图标规范）。
+// Web 端统一 iOS 纯色实心 + 细微银盐颗粒噪点矢量图标与官方音乐平台 Logo 组件（消费 @coda-omni/core 单一图标规范）。
 
 import React from 'react';
 import {
+  CODA_ICON_GRAIN_SPEC,
   CODA_ICON_SPECS,
   hasBuiltinPlatformLogo,
   type CodaIconName,
 } from '@coda-omni/core';
+
+/** 全局挂载一次的隐藏 SVG 银盐微颗粒滤镜定义，所有 UI 小图标通过 url(#coda-icon-grain) 零额外节点复用。 */
+export const CodaIconGrainDefs: React.FC = () => (
+  <svg
+    width="0"
+    height="0"
+    aria-hidden="true"
+    focusable="false"
+    style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden', pointerEvents: 'none' }}
+  >
+    <defs>
+      <filter id="coda-icon-grain" x="-4%" y="-4%" width="108%" height="108%" colorInterpolationFilters="sRGB">
+        <feTurbulence
+          type="fractalNoise"
+          baseFrequency={CODA_ICON_GRAIN_SPEC.baseFrequency}
+          numOctaves={CODA_ICON_GRAIN_SPEC.numOctaves}
+          seed="17"
+          stitchTiles="stitch"
+          result="noise"
+        />
+        <feColorMatrix type="saturate" values="0" in="noise" result="mono" />
+        <feComponentTransfer in="mono" result="softNoise">
+          <feFuncR type="linear" slope="0.34" intercept="0.33" />
+          <feFuncG type="linear" slope="0.34" intercept="0.33" />
+          <feFuncB type="linear" slope="0.34" intercept="0.33" />
+          <feFuncA type="linear" slope="0.19" intercept="0" />
+        </feComponentTransfer>
+        <feComposite in="softNoise" in2="SourceGraphic" operator="in" result="clippedNoise" />
+        <feBlend in="SourceGraphic" in2="clippedNoise" mode="soft-light" />
+      </filter>
+    </defs>
+  </svg>
+);
 
 interface CodaIconProps {
   name: CodaIconName;
@@ -19,7 +53,6 @@ export const CodaIcon: React.FC<CodaIconProps> = ({
   name,
   size = 18,
   color = 'currentColor',
-  active = false,
   className,
 }) => {
   const spec = CODA_ICON_SPECS[name];
@@ -33,19 +66,11 @@ export const CodaIcon: React.FC<CodaIconProps> = ({
       aria-hidden="true"
       style={{ flexShrink: 0 }}
     >
-      {spec.filledPaths?.map((d, i) => (
-        <path key={`fill-${i}`} d={d} fill={color} fillRule="evenodd" clipRule="evenodd" />
-      ))}
-      {spec.strokePaths.map((d, i) => (
-        <path
-          key={`str-${i}`}
-          d={d}
-          stroke={color}
-          strokeWidth={active ? 2.0 : 1.85}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      ))}
+      <g filter="url(#coda-icon-grain)">
+        {spec.filledPaths?.map((d, i) => (
+          <path key={`fill-${i}`} d={d} fill={color} fillRule="evenodd" clipRule="evenodd" />
+        ))}
+      </g>
     </svg>
   );
 };

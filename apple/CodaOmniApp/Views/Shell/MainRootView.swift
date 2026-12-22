@@ -98,10 +98,17 @@ struct MainRootView: View {
                         SidebarView(
                             selectedTab: $selectedTab,
                             selectedSourceId: $selectedSourceId,
+                            searchKeyword: $searchKeyword,
                             bridgeOnline: bridgeOnline,
                             spec: currentSpec,
                             authPlatforms: authPlatforms,
                             userPlaylists: filteredUserPlaylists,
+                            onSearchSubmit: { Task { await performSearch() } },
+                            onOpenDiscover: {
+                                searchKeyword = ""
+                                searchResults = []
+                                selectedTab = 1
+                            },
                             onSelectSource: { selectSource($0) },
                             onOpenPlaylist: { openPlaylistFromSidebar($0) },
                             onImportLocal: { showImporter = true },

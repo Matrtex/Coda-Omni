@@ -22,6 +22,8 @@ public struct PlatformAccountSummary: Identifiable, Equatable {
     public let supportsQr: Bool
     public let supportsSms: Bool
     public let supportsCookie: Bool
+    public let supportsWebLogin: Bool
+    public let webLoginUrl: String?
     public let hasLibrary: Bool
     public let nickname: String
     public let avatarUrl: String?
@@ -37,6 +39,8 @@ public struct PlatformAccountSummary: Identifiable, Equatable {
         supportsQr: Bool = true,
         supportsSms: Bool = false,
         supportsCookie: Bool = true,
+        supportsWebLogin: Bool = false,
+        webLoginUrl: String? = nil,
         hasLibrary: Bool = true,
         nickname: String = "",
         avatarUrl: String? = nil,
@@ -51,6 +55,8 @@ public struct PlatformAccountSummary: Identifiable, Equatable {
         self.supportsQr = supportsQr
         self.supportsSms = supportsSms
         self.supportsCookie = supportsCookie
+        self.supportsWebLogin = supportsWebLogin
+        self.webLoginUrl = webLoginUrl
         self.hasLibrary = hasLibrary
         self.nickname = nickname
         self.avatarUrl = avatarUrl
@@ -115,6 +121,8 @@ extension BridgeClient {
                 supportsQr: (auth["qr"] as? Bool) ?? false,
                 supportsSms: (auth["sms"] as? Bool) ?? false,
                 supportsCookie: (auth["cookie"] as? Bool) ?? false,
+                supportsWebLogin: (auth["webLogin"] as? Bool) ?? false,
+                webLoginUrl: auth["webLoginUrl"] as? String,
                 hasLibrary: (auth["hasLibrary"] as? Bool) ?? false,
                 nickname: (prof?["nickname"] as? String) ?? "",
                 avatarUrl: Self.normalizeHttpsImageUrl(rawAvatar),

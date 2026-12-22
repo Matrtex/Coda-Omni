@@ -1,4 +1,4 @@
-// Android 原生统一 Coda-Omni 定制双色光学矢量图标（24×24 网格）、官方平台真实 Logo 与径向水光波纹主题切换层。
+// Android 原生统一 iOS 风格纯色实心 + 细微银盐颗粒噪点矢量图标（24×24 网格）、官方平台真实 Logo 与径向水光波纹层。
 
 package dev.codaomni.android.ui.components
 
@@ -21,13 +21,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -36,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.R
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -46,11 +50,13 @@ import kotlin.math.sin
 enum class CodaIconKind {
     Home,
     Search,
+    Explore,
     NowPlaying,
     Liked,
     Report,
     AllPlatforms,
     Library,
+    CoverFlow,
     Platforms,
     LocalMusic,
     DesktopLyrics,
@@ -59,7 +65,38 @@ enum class CodaIconKind {
     ThemeDark,
 }
 
-/** 纯原生 Jetpack Compose Canvas 极简单色几何矢量图标（零冗余装饰，与 core/src/design/icons.ts 全端 1:1 对齐）。 */
+private fun DrawScope.drawSolidWithFilmGrain(
+    silhouette: Path,
+    tint: Color,
+    active: Boolean,
+) {
+    drawPath(silhouette, color = tint)
+    val relLum = 0.299f * tint.red + 0.587f * tint.green + 0.114f * tint.blue
+    val strength = if (active) 0.21f else 0.17f
+    clipPath(silhouette) {
+        val cols = 12
+        val rows = 12
+        val cw = size.width / cols
+        val ch = size.height / rows
+        var state = if (relLum >= 0.52f) 0x3C9A61B7u else 0x62E41F8Du
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                state = state xor (state shl 13)
+                state = state xor (state shr 17)
+                state = state xor (state shl 5)
+                val a = (state and 0xFFu).toInt()
+                val b = ((state shr 8) and 0xFFu).toInt()
+                val centered = (((a + b) shr 1) - 128) / 128f
+                val alpha = abs(centered) * strength
+                if (alpha < 0.025f) continue
+                val speck = if (centered >= 0f) Color.White.copy(alpha = alpha * 0.85f) else Color.Black.copy(alpha = alpha * 0.90f)
+                drawRect(speck, topLeft = Offset(c * cw, r * ch), size = Size(cw, ch))
+            }
+        }
+    }
+}
+
+/** 纯原生 Jetpack Compose Canvas iOS 纯色实心 + 银盐颗粒噪点矢量图标（与 core/src/design/icons.ts 全端 1:1 对齐）。 */
 @Composable
 fun CodaIcon(
     kind: CodaIconKind,
@@ -72,137 +109,157 @@ fun CodaIcon(
         val s = min(this.size.width, this.size.height) / 24f
         val ox = (this.size.width - 24f * s) * 0.5f
         val oy = (this.size.height - 24f * s) * 0.5f
-        val sw = (if (active) 2.0f else 1.85f) * s
-        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        fun pt(x: Float, y: Float) = Offset(ox + x * s, oy + y * s)
-        fun sz(w: Float, h: Float) = Size(w * s, h * s)
+        fun x(v: Float) = ox + v * s
+        fun y(v: Float) = oy + v * s
+        fun rr(l: Float, t: Float, r: Float, b: Float, rad: Float) =
+            RoundRect(x(l), y(t), x(r), y(b), CornerRadius(rad * s))
+        fun oval(cx: Float, cy: Float, rad: Float) =
+            Rect(x(cx - rad), y(cy - rad), x(cx + rad), y(cy + rad))
 
-        when (kind) {
-            CodaIconKind.Home -> {
-                val house = Path().apply {
-                    moveTo(ox + 12f * s, oy + 3.6f * s)
-                    lineTo(ox + 3.8f * s, oy + 11.2f * s)
-                    lineTo(ox + 5.6f * s, oy + 11.2f * s)
-                    lineTo(ox + 5.6f * s, oy + 19.6f * s)
-                    lineTo(ox + 10.0f * s, oy + 19.6f * s)
-                    lineTo(ox + 10.0f * s, oy + 14.2f * s)
-                    lineTo(ox + 14.0f * s, oy + 14.2f * s)
-                    lineTo(ox + 14.0f * s, oy + 19.6f * s)
-                    lineTo(ox + 18.4f * s, oy + 19.6f * s)
-                    lineTo(ox + 18.4f * s, oy + 11.2f * s)
-                    lineTo(ox + 20.2f * s, oy + 11.2f * s)
+        val path = Path().apply {
+            fillType = PathFillType.EvenOdd
+            when (kind) {
+                CodaIconKind.Home -> {
+                    moveTo(x(12f), y(3.6f))
+                    lineTo(x(3.8f), y(11.3f))
+                    lineTo(x(5.6f), y(11.3f))
+                    lineTo(x(5.6f), y(19.8f))
+                    lineTo(x(9.8f), y(19.8f))
+                    lineTo(x(9.8f), y(14.0f))
+                    lineTo(x(14.2f), y(14.0f))
+                    lineTo(x(14.2f), y(19.8f))
+                    lineTo(x(18.4f), y(19.8f))
+                    lineTo(x(18.4f), y(11.3f))
+                    lineTo(x(20.2f), y(11.3f))
                     close()
                 }
-                drawPath(house, color = tint)
-            }
 
-            CodaIconKind.Search -> {
-                drawCircle(tint, radius = 6.3f * s, center = pt(10.8f, 10.8f), style = stroke)
-                drawLine(tint, pt(15.5f, 15.5f), pt(19.8f, 19.8f), strokeWidth = sw, cap = StrokeCap.Round)
-            }
-
-            CodaIconKind.NowPlaying -> {
-                drawRoundRect(tint, topLeft = pt(5.4f, 9.6f), size = sz(2.8f, 9.6f), cornerRadius = CornerRadius(1.4f * s))
-                drawRoundRect(tint, topLeft = pt(10.6f, 5.2f), size = sz(2.8f, 14.0f), cornerRadius = CornerRadius(1.4f * s))
-                drawRoundRect(tint, topLeft = pt(15.8f, 8.0f), size = sz(2.8f, 11.2f), cornerRadius = CornerRadius(1.4f * s))
-            }
-
-            CodaIconKind.Liked -> {
-                val heart = Path().apply {
-                    moveTo(ox + 12f * s, oy + 20.2f * s)
-                    cubicTo(ox + 12f * s, oy + 20.2f * s, ox + 4.0f * s, oy + 15.1f * s, ox + 4.0f * s, oy + 9.4f * s)
-                    cubicTo(ox + 4.0f * s, oy + 6.4f * s, ox + 6.3f * s, oy + 4.2f * s, ox + 9.1f * s, oy + 4.2f * s)
-                    cubicTo(ox + 10.7f * s, oy + 4.2f * s, ox + 12f * s, oy + 5.3f * s, ox + 12f * s, oy + 5.3f * s)
-                    cubicTo(ox + 12f * s, oy + 5.3f * s, ox + 13.3f * s, oy + 4.2f * s, ox + 14.9f * s, oy + 4.2f * s)
-                    cubicTo(ox + 17.7f * s, oy + 4.2f * s, ox + 20.0f * s, oy + 6.4f * s, ox + 20.0f * s, oy + 9.4f * s)
-                    cubicTo(ox + 20.0f * s, oy + 15.1f * s, ox + 12f * s, oy + 20.2f * s, ox + 12f * s, oy + 20.2f * s)
+                CodaIconKind.Search -> {
+                    addOval(oval(10.4f, 10.4f, 6.9f))
+                    addOval(oval(10.4f, 10.4f, 4.3f))
+                    moveTo(x(16.0f), y(14.1f))
+                    lineTo(x(20.4f), y(18.5f))
+                    lineTo(x(18.5f), y(20.4f))
+                    lineTo(x(14.1f), y(16.0f))
                     close()
                 }
-                drawPath(heart, color = tint)
-            }
 
-            CodaIconKind.Report -> {
-                drawCircle(tint, radius = 8.0f * s, center = pt(12f, 12f), style = stroke)
-                drawLine(tint, pt(12f, 7.6f), pt(12f, 12f), strokeWidth = sw, cap = StrokeCap.Round)
-                drawLine(tint, pt(12f, 12f), pt(15.2f, 14.0f), strokeWidth = sw, cap = StrokeCap.Round)
-            }
-
-            CodaIconKind.AllPlatforms -> {
-                listOf(4.0f to 4.2f, 13.4f to 4.2f, 4.0f to 13.4f, 13.4f to 13.4f).forEach { (x, y) ->
-                    drawRoundRect(tint, topLeft = pt(x, y), size = sz(6.6f, 6.6f), cornerRadius = CornerRadius(1.6f * s))
-                }
-            }
-
-            CodaIconKind.Library -> {
-                drawRoundRect(tint, topLeft = pt(4.4f, 4.4f), size = sz(15.2f, 15.2f), cornerRadius = CornerRadius(2.6f * s), style = stroke)
-                drawLine(tint, pt(8.4f, 9.6f), pt(15.6f, 9.6f), strokeWidth = sw, cap = StrokeCap.Round)
-                drawLine(tint, pt(8.4f, 13.4f), pt(13.6f, 13.4f), strokeWidth = sw, cap = StrokeCap.Round)
-            }
-
-            CodaIconKind.Platforms -> {
-                drawCircle(tint, radius = 3.7f * s, center = pt(12f, 7.9f))
-                val shoulder = Path().apply {
-                    moveTo(ox + 5.0f * s, oy + 19.6f * s)
-                    cubicTo(ox + 5.6f * s, oy + 15.4f * s, ox + 8.6f * s, oy + 13.6f * s, ox + 12f * s, oy + 13.6f * s)
-                    cubicTo(ox + 15.4f * s, oy + 13.6f * s, ox + 18.4f * s, oy + 15.4f * s, ox + 19.0f * s, oy + 19.6f * s)
+                CodaIconKind.Explore -> {
+                    addOval(oval(12f, 12f, 8.5f))
+                    moveTo(x(15.6f), y(8.4f))
+                    lineTo(x(13.7f), y(13.7f))
+                    lineTo(x(8.4f), y(15.6f))
+                    lineTo(x(10.3f), y(10.3f))
                     close()
                 }
-                drawPath(shoulder, color = tint)
-            }
 
-            CodaIconKind.LocalMusic -> {
-                drawCircle(tint, radius = 8.0f * s, center = pt(12f, 12f), style = stroke)
-                drawLine(tint, pt(12f, 7.6f), pt(12f, 14.8f), strokeWidth = sw, cap = StrokeCap.Round)
-                drawLine(tint, pt(9.0f, 12.2f), pt(12f, 15.2f), strokeWidth = sw, cap = StrokeCap.Round)
-                drawLine(tint, pt(15.0f, 12.2f), pt(12f, 15.2f), strokeWidth = sw, cap = StrokeCap.Round)
-            }
-
-            CodaIconKind.DesktopLyrics -> {
-                drawRoundRect(tint, topLeft = pt(3.6f, 5.2f), size = sz(16.8f, 12.2f), cornerRadius = CornerRadius(2.4f * s), style = stroke)
-                drawLine(tint, pt(8.0f, 10.0f), pt(16.0f, 10.0f), strokeWidth = sw, cap = StrokeCap.Round)
-                drawLine(tint, pt(8.0f, 13.2f), pt(13.2f, 13.2f), strokeWidth = sw, cap = StrokeCap.Round)
-            }
-
-            CodaIconKind.Settings -> {
-                drawCircle(tint, radius = 3.1f * s, center = pt(12f, 12f), style = stroke)
-                drawCircle(tint, radius = 6.3f * s, center = pt(12f, 12f), style = stroke)
-                for (i in 0 until 6) {
-                    val angle = i * (PI / 3.0)
-                    val x1 = 12f + (cos(angle) * 6.4).toFloat()
-                    val y1 = 12f + (sin(angle) * 6.4).toFloat()
-                    val x2 = 12f + (cos(angle) * 8.9).toFloat()
-                    val y2 = 12f + (sin(angle) * 8.9).toFloat()
-                    drawLine(tint, pt(x1, y1), pt(x2, y2), strokeWidth = sw * 1.15f, cap = StrokeCap.Round)
+                CodaIconKind.NowPlaying -> {
+                    addRoundRect(rr(5.3f, 9.6f, 8.3f, 19.4f, 1.5f))
+                    addRoundRect(rr(10.5f, 5.2f, 13.5f, 19.4f, 1.5f))
+                    addRoundRect(rr(15.7f, 8.0f, 18.7f, 19.4f, 1.5f))
                 }
-            }
 
-            CodaIconKind.ThemeLight -> {
-                drawCircle(tint, radius = 4.0f * s, center = pt(12f, 12f))
-                val rays = listOf(
-                    (12f to 3.4f) to (12f to 5.2f),
-                    (12f to 18.8f) to (12f to 20.6f),
-                    (3.4f to 12f) to (5.2f to 12f),
-                    (18.8f to 12f) to (20.6f to 12f),
-                    (5.9f to 5.9f) to (7.2f to 7.2f),
-                    (16.8f to 16.8f) to (18.1f to 18.1f),
-                    (18.1f to 5.9f) to (16.8f to 7.2f),
-                    (7.2f to 16.8f) to (5.9f to 18.1f),
-                )
-                rays.forEach { (a, b) ->
-                    drawLine(tint, pt(a.first, a.second), pt(b.first, b.second), strokeWidth = sw, cap = StrokeCap.Round)
+                CodaIconKind.Liked -> {
+                    moveTo(x(12f), y(20.3f))
+                    cubicTo(x(12f), y(20.3f), x(3.8f), y(15.1f), x(3.8f), y(9.3f))
+                    cubicTo(x(3.8f), y(6.2f), x(6.2f), y(4.0f), x(9.0f), y(4.0f))
+                    cubicTo(x(10.7f), y(4.0f), x(12f), y(5.1f), x(12f), y(5.1f))
+                    cubicTo(x(12f), y(5.1f), x(13.3f), y(4.0f), x(15.0f), y(4.0f))
+                    cubicTo(x(17.8f), y(4.0f), x(20.2f), y(6.2f), x(20.2f), y(9.3f))
+                    cubicTo(x(20.2f), y(15.1f), x(12f), y(20.3f), x(12f), y(20.3f))
+                    close()
                 }
-            }
 
-            CodaIconKind.ThemeDark -> {
-                drawArc(tint, 20f, 232f, false, topLeft = pt(4.8f, 4.8f), size = sz(14.8f, 14.8f), style = stroke)
-                val innerArc = Path().apply {
-                    moveTo(ox + 9.4f * s, oy + 4.8f * s)
-                    quadraticTo(ox + 9.2f * s, oy + 14.6f * s, ox + 19.2f * s, oy + 14.6f * s)
+                CodaIconKind.Report -> {
+                    addOval(oval(12f, 12f, 8.5f))
+                    addRoundRect(rr(11.0f, 6.6f, 13.0f, 13.0f, 1.0f))
+                    moveTo(x(11.6f), y(11.2f))
+                    lineTo(x(16.1f), y(13.6f))
+                    lineTo(x(15.1f), y(15.2f))
+                    lineTo(x(11.0f), y(12.8f))
+                    close()
                 }
-                drawPath(innerArc, color = tint, style = stroke)
+
+                CodaIconKind.AllPlatforms -> {
+                    addRoundRect(rr(3.8f, 3.8f, 10.8f, 10.8f, 1.8f))
+                    addRoundRect(rr(13.2f, 3.8f, 20.2f, 10.8f, 1.8f))
+                    addRoundRect(rr(3.8f, 13.2f, 10.8f, 20.2f, 1.8f))
+                    addRoundRect(rr(13.2f, 13.2f, 20.2f, 20.2f, 1.8f))
+                }
+
+                CodaIconKind.Library -> {
+                    addRoundRect(rr(3.8f, 3.8f, 20.2f, 20.2f, 2.8f))
+                    addRoundRect(rr(7.8f, 8.6f, 16.2f, 10.6f, 1.0f))
+                    addRoundRect(rr(7.8f, 12.8f, 13.8f, 14.8f, 1.0f))
+                }
+
+                CodaIconKind.CoverFlow -> {
+                    addRoundRect(rr(7.2f, 4.8f, 16.8f, 19.2f, 2.0f))
+                    addRoundRect(rr(3.0f, 6.8f, 5.6f, 17.2f, 1.3f))
+                    addRoundRect(rr(18.4f, 6.8f, 21.0f, 17.2f, 1.3f))
+                }
+
+                CodaIconKind.Platforms -> {
+                    addOval(oval(12f, 7.8f, 3.8f))
+                    moveTo(x(4.8f), y(19.6f))
+                    cubicTo(x(5.3f), y(15.5f), x(8.3f), y(13.5f), x(12f), y(13.5f))
+                    cubicTo(x(15.7f), y(13.5f), x(18.7f), y(15.5f), x(19.2f), y(19.6f))
+                    lineTo(x(18.2f), y(20.4f))
+                    lineTo(x(5.8f), y(20.4f))
+                    close()
+                }
+
+                CodaIconKind.LocalMusic -> {
+                    addOval(oval(12f, 12f, 8.5f))
+                    addRoundRect(rr(11.0f, 6.6f, 13.0f, 14.8f, 1.0f))
+                    moveTo(x(7.8f), y(11.6f))
+                    lineTo(x(9.2f), y(10.4f))
+                    lineTo(x(12.0f), y(13.3f))
+                    lineTo(x(14.8f), y(10.4f))
+                    lineTo(x(16.2f), y(11.6f))
+                    lineTo(x(12.0f), y(16.2f))
+                    close()
+                }
+
+                CodaIconKind.DesktopLyrics -> {
+                    addRoundRect(rr(3.2f, 4.6f, 20.8f, 17.6f, 2.8f))
+                    moveTo(x(5.3f), y(16.8f))
+                    lineTo(x(10.8f), y(16.8f))
+                    lineTo(x(5.6f), y(20.6f))
+                    close()
+                    addRoundRect(rr(8.0f, 8.9f, 16.0f, 10.7f, 0.9f))
+                    addRoundRect(rr(8.0f, 12.1f, 13.0f, 13.9f, 0.9f))
+                }
+
+                CodaIconKind.Settings -> {
+                    addOval(oval(12f, 12f, 6.8f))
+                    for (i in 0 until 8) {
+                        val a = i * (PI / 4.0)
+                        val cx = 12f + (cos(a) * 7.5).toFloat()
+                        val cy = 12f + (sin(a) * 7.5).toFloat()
+                        addOval(oval(cx, cy, 2.15f))
+                    }
+                    addOval(oval(12f, 12f, 3.2f))
+                }
+
+                CodaIconKind.ThemeLight -> {
+                    addOval(oval(12f, 12f, 4.2f))
+                    for (i in 0 until 8) {
+                        val a = i * (PI / 4.0)
+                        val cx = 12f + (cos(a) * 7.8).toFloat()
+                        val cy = 12f + (sin(a) * 7.8).toFloat()
+                        addOval(oval(cx, cy, 1.35f))
+                    }
+                }
+
+                CodaIconKind.ThemeDark -> {
+                    addOval(oval(12f, 12f, 7.6f))
+                    addOval(oval(15.6f, 8.4f, 6.2f))
+                }
             }
         }
+        drawSolidWithFilmGrain(path, tint, active)
     }
 }
 
@@ -217,9 +274,11 @@ fun PlatformLogoIcon(
     val resId = when (sourceId.lowercase()) {
         "netease" -> R.drawable.platform_netease
         "qqmusic" -> R.drawable.platform_qqmusic
-        "bilibili" -> R.drawable.platform_bilibili
         "kugou" -> R.drawable.platform_kugou
+        "kuwo" -> R.drawable.platform_kuwo
+        "qishui" -> R.drawable.platform_qishui
         "itunes" -> R.drawable.platform_itunes
+        "bilibili" -> R.drawable.platform_bilibili
         else -> null
     }
     if (resId != null) {

@@ -465,6 +465,7 @@ struct CodaBrandMarkView: View {
                     p.closeSubpath()
                 }
                 .fill(rightInk)
+                .codaIconFilmGrain(opacity: 0.16)
 
                 Path { p in
                     p.move(to: pt(92.3, 114.2))
@@ -478,6 +479,7 @@ struct CodaBrandMarkView: View {
                     p.closeSubpath()
                 }
                 .fill(leftInk)
+                .codaIconFilmGrain(opacity: 0.18)
             }
         }
         .frame(width: 30, height: 30)

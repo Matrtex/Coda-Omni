@@ -1,3 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
-  <path d="M 19.2,14.6 A 7.4,7.4 0 1 1 9.4,4.8 A 6.0,6.0 0 0 0 19.2,14.6 Z" fill="#F6F7FA" fill-rule="evenodd" clip-rule="evenodd" />
+  <defs>
+    <filter id="g" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="1.45" numOctaves="2" seed="9" result="n" />
+      <feColorMatrix type="saturate" values="0" in="n" result="m" />
+      <feComponentTransfer in="m" result="s"><feFuncA type="linear" slope="0.16" /></feComponentTransfer>
+      <feComposite in="s" in2="SourceGraphic" operator="in" result="clipped" />
+      <feBlend mode="overlay" in="clipped" in2="SourceGraphic" />
+    </filter>
+  </defs>
+  <g filter="url(#g)">
+    <path d="M 19.4,14.6 A 7.6,7.6 0 1 1 9.4,4.6 A 6.1,6.1 0 0 0 19.4,14.6 Z" fill="#F6F7FA" fill-rule="evenodd" clip-rule="evenodd" />
+  </g>
 </svg>

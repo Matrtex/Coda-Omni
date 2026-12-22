@@ -50,8 +50,8 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val spec = LiquidGlassSpec.of(isLight)
     var checking by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("当前版本 v0.1.0 · 点击「检查更新」检测最新 APK 安装包与热更新") }
-    var latestVersion by remember { mutableStateOf("v0.1.0") }
+    var statusText by remember { mutableStateOf("当前版本 v0.1.1 · 点击「检查更新」检测最新 APK 安装包与热更新") }
+    var latestVersion by remember { mutableStateOf("v0.1.1") }
     var downloadUrl by remember { mutableStateOf("https://github.com/Matrtex/Coda-Omni/releases") }
     var hasUpdate by remember { mutableStateOf(false) }
 
@@ -104,18 +104,18 @@ fun SettingsScreen(
                             statusText = "正在连接官方发行通道检查最新版本…"
                             val res = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    val conn = URL("$bridgeBaseUrl/api/update/check?platform=android&currentVersion=0.1.0").openConnection() as HttpURLConnection
+                                    val conn = URL("$bridgeBaseUrl/api/update/check?platform=android&currentVersion=0.1.1").openConnection() as HttpURLConnection
                                     conn.connectTimeout = 6000
                                     conn.readTimeout = 6000
                                     JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
                                 }.getOrNull()
                             }
                             if (res != null) {
-                                latestVersion = "v${res.optString("latestVersion", "0.1.0")}"
+                                latestVersion = "v${res.optString("latestVersion", "0.1.1")}"
                                 hasUpdate = res.optBoolean("hasUpdate", false)
                                 val asset = res.optString("assetUrl", "")
                                 downloadUrl = if (asset.isNotBlank()) asset else res.optString("releaseUrl", downloadUrl)
-                                statusText = res.optString("message", "当前已是最新版本 v0.1.0")
+                                statusText = res.optString("message", "当前已是最新版本 v0.1.1")
                             } else {
                                 statusText = "无法连接更新服务，请稍后重试或前往发行页面获取最新 APK。"
                             }

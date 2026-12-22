@@ -175,6 +175,9 @@ public partial class MainWindow
         SyncLiquidGlassBackdrop();
         FloatingPlayerBar.SetPreviewScrubVisual(true, 0.38);
         await CaptureVisualAsync(Path.Combine(liveOut, "win-live-home-glass-light.png"), includeShadow: true);
+        TopBarControls.SetPreviewExpanded(true);
+        await CaptureVisualAsync(Path.Combine(liveOut, "win-live-topbar-hover-light.png"), includeShadow: true);
+        TopBarControls.SetPreviewExpanded(false);
         FloatingPlayerBar.SetPreviewScrubVisual(false);
         MainContentScroll.ScrollToVerticalOffset(760);
         await Dispatcher.Yield(DispatcherPriority.Render);
@@ -194,7 +197,13 @@ public partial class MainWindow
             PlayQueueDrawerHost.Close(instant: true);
         }
 
-        // 2. 综合聚合搜索页（单曲 3 列 + 圆形歌手行 + 5 列专辑墙，浅色 & 深色双检）
+        // 2. 「新发现」浏览态与「搜索结果」双态（Apple Music 风格：仅左栏唯一搜索框，右侧清爽大标题，浅色 & 深色双检）
+        _vm.OpenDiscoverView();
+        MainContentScroll.ScrollToVerticalOffset(0);
+        await _vm.LoadRandomSearchDiscoveryAsync(forceRefresh: true);
+        await Task.Delay(2000);
+        await CaptureVisualAsync(Path.Combine(liveOut, "win-live-discover-light.png"), includeShadow: true);
+
         _vm.SearchKeyword = "王菲";
         await _vm.SearchAsync();
         _vm.ActivePage = "search";
@@ -202,7 +211,9 @@ public partial class MainWindow
         await Task.Delay(2200);
         await CaptureVisualAsync(Path.Combine(liveOut, "win-live-search-light.png"), includeShadow: true);
         ApplyThemeMode(light: false);
+        TopBarControls.SetPreviewExpanded(true);
         await CaptureVisualAsync(Path.Combine(liveOut, "win-live-search-dark.png"), includeShadow: true);
+        TopBarControls.SetPreviewExpanded(false);
 
         // 3. 歌手详情页（圆形高清肖像 + 别名统计 + 3 列热门单曲 + 5 列专辑墙）
         var topArtist = _vm.SearchArtists.FirstOrDefault();
@@ -252,7 +263,29 @@ public partial class MainWindow
         ApplyThemeMode(light: false);
 
         _vm.ActivePage = "plugins";
+        MainContentScroll.ScrollToVerticalOffset(0);
         await CaptureVisualAsync(Path.Combine(liveOut, "win-live-platforms-dark.png"), includeShadow: true);
+        ApplyThemeMode(light: true);
+        await CaptureVisualAsync(Path.Combine(liveOut, "win-live-platforms-light.png"), includeShadow: true);
+
+        // 5.2 酷狗官方扫码弹窗与 Apple Music 官方登录页弹窗实机截图验收
+        var kugouItem = _vm.PlatformAccounts.FirstOrDefault(p => p.SourceId == "kugou");
+        if (kugouItem is not null)
+        {
+            var kgDlg = new PlatformAuthDialog(_vm.AuthClient, kugouItem, lightTheme: true) { Owner = this };
+            kgDlg.Show();
+            await kgDlg.CapturePreviewAsync(Path.Combine(liveOut, "win-live-kugou-qr-light.png"), settleMs: 1400);
+            kgDlg.Close();
+        }
+        var appleItem = _vm.PlatformAccounts.FirstOrDefault(p => p.SourceId == "itunes");
+        if (appleItem is not null)
+        {
+            var apDlg = new PlatformAuthDialog(_vm.AuthClient, appleItem, lightTheme: true) { Owner = this };
+            apDlg.Show();
+            await apDlg.CapturePreviewAsync(Path.Combine(liveOut, "win-live-apple-login-light.png"), settleMs: 450);
+            apDlg.Close();
+        }
+        ApplyThemeMode(light: false);
 
         // 5.5 歌单详情页（验证顶部返回收起按钮与浅色液态玻璃浮条）
         var samplePl = _vm.RecommendPlaylists.FirstOrDefault() ?? _vm.UserPlaylists.FirstOrDefault();
@@ -323,9 +356,13 @@ public partial class MainWindow
     {
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         UpdateWindowChromeGeometry();
+        WindowCaptureRoot.UpdateLayout();
         SyncLiquidGlassBackdrop();
+        WindowCaptureRoot.UpdateLayout();
         await Task.Delay(180);
+        WindowCaptureRoot.UpdateLayout();
         SyncLiquidGlassBackdrop();
+        WindowCaptureRoot.UpdateLayout();
         FrameworkElement targetVisual = includeShadow ? WindowCaptureRoot : WindowOuterBorder;
         var dpi = VisualTreeHelper.GetDpi(targetVisual);
         var pxW = Math.Max(1, (int)Math.Round(targetVisual.ActualWidth * dpi.DpiScaleX));
