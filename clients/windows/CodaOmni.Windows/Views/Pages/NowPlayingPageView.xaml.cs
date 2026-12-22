@@ -1,15 +1,12 @@
-// Windows 正在播放沉浸舞台后台逻辑：朦胧颗粒光幕自适应对比、视野上移对称虚化歌词滚动定位与歌曲评论切换交互。
+// Windows 正在播放沉浸舞台后台逻辑：朦胧颗粒光幕自适应对比、右栏模式切换、评论与队列调度。
 
 using System.Collections.Specialized;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using CodaOmni.Windows.Models;
 using CodaOmni.Windows.Services;
@@ -25,13 +22,6 @@ public partial class NowPlayingPageView : UserControl
     private static readonly Brush ActiveSortBgLight = CreateFrozenBrush(0x1C, 0x14, 0x16, 0x20);
 
     private MainViewModel? _boundVm;
-    private readonly Stopwatch _scrollClock = new();
-    private readonly DispatcherTimer _manualResumeTimer = new();
-    private double _scrollFrom;
-    private double _scrollTarget;
-    private bool _scrollAnimating;
-    private bool _isManualBrowsing;
-    private int _lastManualFocusIdx = -1;
     private string _activeRightMode = "lyrics";
 
     private MainViewModel? Vm => DataContext as MainViewModel;
@@ -40,15 +30,10 @@ public partial class NowPlayingPageView : UserControl
     {
         InitializeComponent();
         AdaptiveContrast.ApplyToHost(StageRoot, isBrightBackdrop: false);
-        _manualResumeTimer.Interval = TimeSpan.FromSeconds(3.2);
-        _manualResumeTimer.Tick += OnManualBrowseResumeTick;
+        InitializeLyricsScrollEngine();
         DataContextChanged += OnDataContextChanged;
         IsVisibleChanged += OnStageIsVisibleChanged;
-        Unloaded += (_, _) =>
-        {
-            _manualResumeTimer.Stop();
-            DetachScrollAnimation();
-        };
+        Unloaded += (_, _) => DisposeLyricsScrollEngine();
     }
 
     /// 供主窗口切换与预览抓图使用，统一驱动歌词 / 评论 / 待播清单右栏状态。
@@ -148,6 +133,7 @@ public partial class NowPlayingPageView : UserControl
 
     private void OnLyricsViewportSizeChanged(object sender, SizeChangedEventArgs e)
     {
+        UpdateGuideOverlayVerticalPosition();
         if (IsVisible && _activeRightMode == "lyrics" && Vm is { ActiveLyricIndex: >= 0 } && !_isManualBrowsing)
         {
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollLyricIntoFocus(Vm.ActiveLyricIndex, instant: true));
@@ -254,6 +240,7 @@ public partial class NowPlayingPageView : UserControl
         SelectRightPanelMode(_activeRightMode, animate: false);
         UpdateCommentSortVisuals();
         UpdateLoopModeVisuals();
+        ApplyContinuousLyricsFocus();
     }
 
     private void UpdateLoopModeVisuals()
@@ -320,152 +307,6 @@ public partial class NowPlayingPageView : UserControl
         BtnSortLatest.Background = isHot ? Brushes.Transparent : activeBg;
         BtnSortLatest.Foreground = isHot ? idleFg : activeFg;
         BtnSortLatest.FontWeight = isHot ? FontWeights.Normal : FontWeights.SemiBold;
-    }
-
-    private void OnActiveLyricIndexChanged(int activeIdx)
-    {
-        if (activeIdx < 0 || LyricsStagePanel.Visibility != Visibility.Visible) return;
-        if (_isManualBrowsing) return;
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollLyricIntoFocus(activeIdx, instant: false));
-    }
-
-    private void ScrollLyricIntoFocus(int index, bool instant)
-    {
-        if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement container)
-        {
-            return;
-        }
-        var viewportH = LyricsScrollViewer.ViewportHeight;
-        if (viewportH <= 1) return;
-        try
-        {
-            var pt = container.TranslatePoint(new Point(0, 0), LyricsItemsControl);
-            // 将当前演唱行稳妥定位在视野上半约 38% 处：上方展示数行向外渐进模糊的已唱歌词，下方展示渐进模糊的待唱歌词
-            var desired = Math.Max(0.0, pt.Y - viewportH * 0.38 + container.ActualHeight * 0.5);
-            var clamped = Math.Min(desired, LyricsScrollViewer.ScrollableHeight);
-            if (instant)
-            {
-                DetachScrollAnimation();
-                LyricsScrollViewer.ScrollToVerticalOffset(clamped);
-                return;
-            }
-            _scrollFrom = LyricsScrollViewer.VerticalOffset;
-            _scrollTarget = clamped;
-            if (Math.Abs(_scrollTarget - _scrollFrom) < 1.5) return;
-            _scrollClock.Restart();
-            if (!_scrollAnimating)
-            {
-                _scrollAnimating = true;
-                CompositionTarget.Rendering += OnSmoothScrollFrame;
-            }
-        }
-        catch
-        {
-            // 忽略隐藏态坐标换算异常
-        }
-    }
-
-    private void OnSmoothScrollFrame(object? sender, EventArgs e)
-    {
-        if (!_scrollAnimating) return;
-        var t = Math.Clamp(_scrollClock.Elapsed.TotalMilliseconds / 480.0, 0.0, 1.0);
-        // iOS 流畅减速曲线（EaseOutQuart）
-        var ease = 1.0 - Math.Pow(1.0 - t, 3.8);
-        LyricsScrollViewer.ScrollToVerticalOffset(_scrollFrom + (_scrollTarget - _scrollFrom) * ease);
-        if (t >= 1.0) DetachScrollAnimation();
-    }
-
-    private void DetachScrollAnimation()
-    {
-        if (_scrollAnimating)
-        {
-            CompositionTarget.Rendering -= OnSmoothScrollFrame;
-            _scrollAnimating = false;
-        }
-    }
-
-    private void OnLyricsManualScroll(object sender, MouseWheelEventArgs e)
-    {
-        DetachScrollAnimation();
-        _isManualBrowsing = true;
-        _manualResumeTimer.Stop();
-        _manualResumeTimer.Start();
-    }
-
-    private void OnLyricsScrollChanged(object sender, ScrollChangedEventArgs e)
-    {
-        if (!_isManualBrowsing || _scrollAnimating || Vm is null) return;
-        if (Math.Abs(e.VerticalChange) < 0.25) return;
-        UpdateManualScrollFocusLine();
-    }
-
-    private void UpdateManualScrollFocusLine()
-    {
-        if (Vm is null || LyricsItemsControl.Items.Count == 0) return;
-        var viewportH = LyricsScrollViewer.ViewportHeight;
-        if (viewportH <= 1) return;
-        var focalY = LyricsScrollViewer.VerticalOffset + viewportH * 0.38;
-
-        var bestIdx = -1;
-        var bestDist = double.MaxValue;
-        var currentDist = double.MaxValue;
-        for (var i = 0; i < LyricsItemsControl.Items.Count; i++)
-        {
-            if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container) continue;
-            try
-            {
-                var pt = container.TranslatePoint(new Point(0, 0), LyricsItemsControl);
-                var centerY = pt.Y + container.ActualHeight * 0.5;
-                var dist = Math.Abs(centerY - focalY);
-                if (i == _lastManualFocusIdx) currentDist = dist;
-                if (dist < bestDist)
-                {
-                    bestDist = dist;
-                    bestIdx = i;
-                }
-            }
-            catch
-            {
-                // 忽略容器卸载瞬间坐标异常
-            }
-        }
-        // 加入 6px 迟滞保护，杜绝焦点行字号放大时在临界点产生微小抖动
-        if (bestIdx >= 0 && (bestIdx != _lastManualFocusIdx) && (bestDist + 6.0 < currentDist || _lastManualFocusIdx < 0))
-        {
-            _lastManualFocusIdx = bestIdx;
-            Vm.SetManualLyricFocusIndex(bestIdx);
-        }
-    }
-
-    private void OnManualBrowseResumeTick(object? sender, EventArgs e)
-    {
-        _manualResumeTimer.Stop();
-        // 仅在正在播放时自动平滑回弹到演唱行；暂停状态下保留用户手动滚动聚焦行方便自由阅读
-        if (Vm is { IsPlaying: true })
-        {
-            ClearManualLyricsBrowse(recenter: true);
-        }
-    }
-
-    private void ClearManualLyricsBrowse(bool recenter)
-    {
-        _manualResumeTimer.Stop();
-        _isManualBrowsing = false;
-        _lastManualFocusIdx = -1;
-        Vm?.SetManualLyricFocusIndex(null);
-        if (recenter && Vm is { ActiveLyricIndex: >= 0 } && LyricsStagePanel.Visibility == Visibility.Visible)
-        {
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollLyricIntoFocus(Vm.ActiveLyricIndex, instant: false));
-        }
-    }
-
-    private void OnLyricRowClick(object sender, MouseButtonEventArgs e)
-    {
-        if (Vm is not null && sender is FrameworkElement { DataContext: LyricLineItem line })
-        {
-            ClearManualLyricsBrowse(recenter: false);
-            Vm.SeekToMs(line.StartMs);
-        }
     }
 
     private void OnStageScrubStarted() => Vm?.BeginScrub();

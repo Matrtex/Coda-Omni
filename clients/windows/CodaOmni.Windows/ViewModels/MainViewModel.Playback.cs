@@ -507,6 +507,10 @@ public sealed partial class MainViewModel
         RefreshLyricDepthFocus();
         CurrentLyricLine = parsed.Count > 0 ? parsed[0].Text : "暂无同步歌词";
         CurrentLyricTranslation = parsed.Count > 0 ? parsed[0].Translation ?? string.Empty : string.Empty;
+        if (parsed.Count > 0)
+        {
+            UpdateActiveLyric(PositionMs);
+        }
     }
 
     private void UpdateActiveLyric(long posMs)
@@ -524,12 +528,9 @@ public sealed partial class MainViewModel
             var line = _lyrics[focusIdx];
             CurrentLyricLine = line.Text;
             CurrentLyricTranslation = line.Translation ?? string.Empty;
-            var adjustedMs = posMs + LyricOffsetMs;
-            var endMs = line.EndMs > line.StartMs
-                ? line.EndMs
-                : (focusIdx + 1 < _lyrics.Count ? _lyrics[focusIdx + 1].StartMs : Math.Max(line.StartMs + 4200, DurationMs));
-            var span = Math.Max(300L, endMs - line.StartMs);
-            CurrentLyricLineProgress = Math.Clamp((adjustedMs - line.StartMs) / (double)span, 0.0, 1.0);
+            long? nextStart = focusIdx + 1 < _lyrics.Count ? _lyrics[focusIdx + 1].StartMs : null;
+            CurrentLyricLineProgress = KaraokeLyricHelper.ComputeEffectiveLineProgress(
+                line, posMs, LyricOffsetMs, nextStart, DurationMs);
         }
     }
 
@@ -545,10 +546,16 @@ public sealed partial class MainViewModel
 
     private void RefreshLyricDepthFocus()
     {
-        var focus = _manualLyricFocusIndex ?? (_activeLyricIndex >= 0 ? _activeLyricIndex : 0);
+        var active = _activeLyricIndex >= 0 ? _activeLyricIndex : 0;
+        var focus = _manualLyricFocusIndex ?? active;
+        var browseClear = _manualLyricFocusIndex.HasValue ? 1.0 : 0.0;
         for (var i = 0; i < _lyrics.Count; i++)
         {
-            _lyrics[i].ApplyFocusDistance(i - focus, _isStageBrightBackdrop);
+            _lyrics[i].ApplyContinuousFocus(
+                i - focus,
+                _isStageBrightBackdrop,
+                browseClear,
+                isPlaybackActiveLine: i == _activeLyricIndex);
         }
     }
 

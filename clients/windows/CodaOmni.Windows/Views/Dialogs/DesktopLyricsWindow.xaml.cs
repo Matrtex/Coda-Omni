@@ -1,7 +1,8 @@
-// Windows 原生无背景透明悬浮桌面歌词后台逻辑：60fps 液态玻璃水波逐字进度覆盖、悬停极简控条与 Win32 鼠标穿透锁定。
+// Windows 原生无背景透明悬浮桌面歌词后台逻辑：位置记忆持久化、紧贴歌词自适应窗口尺寸、60fps 水波逐字进度与 Win32 鼠标穿透锁定。
 
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -20,6 +21,10 @@ public partial class DesktopLyricsWindow : Window
 {
     private const int GwlExStyle = -20;
     private const int WsExTransparent = 0x00000020;
+    private const double MinWindowWidth = 232.0;
+    private const double MaxWindowWidth = 820.0;
+    private const double SingleLineWindowHeight = 98.0;
+    private const double DualLineWindowHeight = 124.0;
 
     private static readonly Geometry PlayGeometry = Geometry.Parse("M 3,1.5 L 12.5,7 L 3,12.5 Z");
     private static readonly Geometry PauseGeometry = Geometry.Parse("M 2.6,1.8 H 5.6 V 12.2 H 2.6 Z M 8.4,1.8 H 11.4 V 12.2 H 8.4 Z");
@@ -29,6 +34,9 @@ public partial class DesktopLyricsWindow : Window
     private string _lastLineText = string.Empty;
     private double _visualProgress;
     private double _targetProgress;
+    private double _anchorCenterX;
+    private double _anchorTop;
+    private bool _hasAnchor;
     private bool _renderHooked;
     private bool _isLocked;
     private bool _previewFrozen;
@@ -41,12 +49,15 @@ public partial class DesktopLyricsWindow : Window
     {
         InitializeComponent();
         ApplyToolbarGlassTheme(false);
-        var area = SystemParameters.WorkArea;
-        Left = (area.Width - Width) / 2;
-        Top = area.Height - Height - 34;
+        InitializeDefaultAnchor();
+        ApplyAnchoredBounds(Width, Height);
 
         DataContextChanged += OnDataContextChanged;
-        IsVisibleChanged += (_, _) => SyncRenderLoop();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) UpdateCompactWindowBounds();
+            SyncRenderLoop();
+        };
         SourceInitialized += (_, _) => ApplyClickThroughWindowStyle();
         Closed += (_, _) =>
         {
@@ -69,6 +80,109 @@ public partial class DesktopLyricsWindow : Window
         LockStateChanged?.Invoke(locked);
     }
 
+    /// 供测试与视图调用，按当前主歌词与译文实测渲染宽度计算紧凑贴合窗口尺寸，杜绝冗余大黑框。
+    public static (double Width, double Height) ComputeCompactSize(
+        double primaryTextWidth,
+        double translationTextWidth,
+        bool hasTranslation,
+        double maxWorkAreaWidth)
+    {
+        var contentMax = Math.Max(primaryTextWidth, hasTranslation ? translationTextWidth : 0.0);
+        var upper = Math.Max(MinWindowWidth, Math.Min(MaxWindowWidth, maxWorkAreaWidth - 64.0));
+        var width = Math.Clamp(Math.Ceiling(contentMax + 52.0), MinWindowWidth, upper);
+        var height = hasTranslation ? DualLineWindowHeight : SingleLineWindowHeight;
+        return (width, height);
+    }
+
+    /// 供测试与视图调用，将用户锚定的水平中心坐标安全钳制到多屏虚拟桌面可视区域内。
+    public static (double Left, double Top) ClampPositionToVirtualScreen(
+        double centerX,
+        double top,
+        double width,
+        double height,
+        Rect virtualBounds)
+    {
+        var minLeft = virtualBounds.Left + 8.0;
+        var maxLeft = Math.Max(minLeft, virtualBounds.Right - width - 8.0);
+        var minTop = virtualBounds.Top + 8.0;
+        var maxTop = Math.Max(minTop, virtualBounds.Bottom - height - 8.0);
+        var clampedLeft = Math.Clamp(centerX - width * 0.5, minLeft, maxLeft);
+        var clampedTop = Math.Clamp(top, minTop, maxTop);
+        return (Math.Round(clampedLeft, 1), Math.Round(clampedTop, 1));
+    }
+
+    private void InitializeDefaultAnchor()
+    {
+        var area = SystemParameters.WorkArea;
+        _anchorCenterX = area.Left + area.Width * 0.5;
+        _anchorTop = area.Bottom - SingleLineWindowHeight - 34.0;
+        _hasAnchor = true;
+    }
+
+    private void RestoreSavedAnchorOrDefault()
+    {
+        if (_boundVm is not null)
+        {
+            var (savedCenterX, savedTop) = _boundVm.GetDesktopLyricsPosition();
+            if (savedCenterX.HasValue && savedTop.HasValue
+                && double.IsFinite(savedCenterX.Value) && double.IsFinite(savedTop.Value))
+            {
+                _anchorCenterX = savedCenterX.Value;
+                _anchorTop = savedTop.Value;
+                _hasAnchor = true;
+                return;
+            }
+        }
+        if (!_hasAnchor) InitializeDefaultAnchor();
+    }
+
+    private void UpdateCompactWindowBounds()
+    {
+        var lineText = _boundVm?.CurrentLyricLine ?? BaseLyricText.Text ?? string.Empty;
+        var transText = _boundVm?.CurrentLyricTranslation ?? TranslationLyricText.Text ?? string.Empty;
+        var hasTranslation = !string.IsNullOrWhiteSpace(transText);
+        TranslationLyricText.Visibility = hasTranslation ? Visibility.Visible : Visibility.Collapsed;
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var ppd = dpi.PixelsPerDip > 0 ? dpi.PixelsPerDip : 1.0;
+        var primaryWidth = MeasureTextWidth(lineText, BaseLyricText.FontFamily, BaseLyricText.FontSize, BaseLyricText.FontWeight, ppd);
+        var transWidth = hasTranslation
+            ? MeasureTextWidth(transText, TranslationLyricText.FontFamily, TranslationLyricText.FontSize, TranslationLyricText.FontWeight, ppd)
+            : 0.0;
+
+        var (targetW, targetH) = ComputeCompactSize(primaryWidth, transWidth, hasTranslation, SystemParameters.WorkArea.Width);
+        ApplyAnchoredBounds(targetW, targetH);
+    }
+
+    private void ApplyAnchoredBounds(double targetW, double targetH)
+    {
+        var virtualBounds = new Rect(
+            SystemParameters.VirtualScreenLeft,
+            SystemParameters.VirtualScreenTop,
+            Math.Max(640.0, SystemParameters.VirtualScreenWidth),
+            Math.Max(480.0, SystemParameters.VirtualScreenHeight));
+        var (left, top) = ClampPositionToVirtualScreen(_anchorCenterX, _anchorTop, targetW, targetH, virtualBounds);
+
+        if (Math.Abs(Width - targetW) > 1.0) Width = targetW;
+        if (Math.Abs(Height - targetH) > 1.0) Height = targetH;
+        if (Math.Abs(Left - left) > 0.5) Left = left;
+        if (Math.Abs(Top - top) > 0.5) Top = top;
+    }
+
+    private static double MeasureTextWidth(string text, FontFamily fontFamily, double fontSize, FontWeight weight, double pixelsPerDip)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return 0.0;
+        var ft = new FormattedText(
+            text,
+            CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            new Typeface(fontFamily, FontStyles.Normal, weight, FontStretches.Normal),
+            fontSize,
+            Brushes.White,
+            pixelsPerDip);
+        return ft.WidthIncludingTrailingWhitespace;
+    }
+
     private void ApplyClickThroughWindowStyle()
     {
         var hwnd = new WindowInteropHelper(this).Handle;
@@ -88,6 +202,8 @@ public partial class DesktopLyricsWindow : Window
             _lastLineText = _boundVm.CurrentLyricLine ?? string.Empty;
             _targetProgress = _boundVm.CurrentLyricLineProgress;
             _visualProgress = _targetProgress;
+            RestoreSavedAnchorOrDefault();
+            UpdateCompactWindowBounds();
             ApplyWaveProgress(_visualProgress);
             ApplyToolbarGlassTheme(_boundVm.IsLightTheme);
             UpdateToolbarPlayGlyph();
@@ -105,9 +221,17 @@ public partial class DesktopLyricsWindow : Window
             {
                 _lastLineText = nextText;
                 _targetProgress = _boundVm.CurrentLyricLineProgress;
-                _visualProgress = Math.Min(_targetProgress, 0.04);
-                Dispatcher.BeginInvoke(() => ApplyWaveProgress(_visualProgress));
+                _visualProgress = Math.Min(_targetProgress, 0.03);
+                Dispatcher.BeginInvoke(() =>
+                {
+                    UpdateCompactWindowBounds();
+                    ApplyWaveProgress(_visualProgress);
+                });
             }
+        }
+        else if (e.PropertyName == nameof(MainViewModel.CurrentLyricTranslation))
+        {
+            Dispatcher.BeginInvoke(UpdateCompactWindowBounds);
         }
         else if (e.PropertyName == nameof(MainViewModel.CurrentLyricLineProgress))
         {
@@ -160,18 +284,18 @@ public partial class DesktopLyricsWindow : Window
     private void OnRenderFrame(object? sender, EventArgs e)
     {
         if (_previewFrozen || _boundVm is null) return;
-        var dt = Math.Clamp(_frameClock.Elapsed.TotalSeconds, 0.001, 0.06);
+        var dt = Math.Clamp(_frameClock.Elapsed.TotalSeconds, 0.001, 0.05);
         _frameClock.Restart();
 
-        // 若目标大幅回退（手动拖进度条或换句），立即跟随；否则使用液态惯性插值呈现 60fps 丝滑流动水波
+        // 目标进度由真实逐字时钟 60fps 驱动；大跨度回退（Seek/换句）立即归位，日常推进采用紧跟高响应指数滤波
         var delta = _targetProgress - _visualProgress;
-        if (delta < -0.15)
+        if (delta < -0.10 || Math.Abs(delta) > 0.35)
         {
             _visualProgress = _targetProgress;
         }
         else
         {
-            var step = 1.0 - Math.Exp(-dt * 12.5);
+            var step = 1.0 - Math.Exp(-dt * 24.0);
             _visualProgress = Math.Clamp(_visualProgress + delta * step, 0.0, 1.0);
         }
         ApplyWaveProgress(_visualProgress);
@@ -188,7 +312,6 @@ public partial class DesktopLyricsWindow : Window
             return;
         }
 
-        // 将覆盖波前扩展到 [-0.04, 1.08]，保证首尾起止自然进出不生硬截断
         var front = -0.02 + p * 1.06;
         WaveFillLyricText.Opacity = 1.0;
         FillStopBodyStart.Offset = 0.0;
@@ -198,7 +321,6 @@ public partial class DesktopLyricsWindow : Window
         FillStopPostCrest.Offset = Math.Clamp(front + 0.028, 0.0, 1.0);
         FillStopFadeOut.Offset = Math.Clamp(front + 0.056, 0.0, 1.0);
 
-        // 仅在句中行进段亮起折射光脊微辉，接近 100% 唱完时柔和收束归于纯粹晶白
         var crestIntensity = Math.Sin(Math.Clamp(p, 0.0, 1.0) * Math.PI);
         WaveCrestGlowText.Opacity = 0.25 + 0.75 * crestIntensity;
         CrestStopLead.Offset = Math.Clamp(front - 0.055, 0.0, 1.0);
@@ -217,6 +339,12 @@ public partial class DesktopLyricsWindow : Window
         ToolbarNextGlyph.Stroke = ink;
         ToolbarLockGlyph.Stroke = ink;
         ToolbarCloseGlyph.Stroke = ink;
+        HoverOutlineBackdrop.Background = new SolidColorBrush(isLight
+            ? Color.FromArgb(0x28, 0xF5, 0xF8, 0xFF)
+            : Color.FromArgb(0x36, 0x0E, 0x13, 0x20));
+        HoverOutlineBackdrop.BorderBrush = new SolidColorBrush(isLight
+            ? Color.FromArgb(0x42, 0x16, 0x1B, 0x28)
+            : Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
     }
 
     private void UpdateToolbarPlayGlyph()
@@ -232,14 +360,16 @@ public partial class DesktopLyricsWindow : Window
         {
             HoverToolbar.BeginAnimation(OpacityProperty, null);
             HoverToolbar.Opacity = target;
+            HoverOutlineBackdrop.BeginAnimation(OpacityProperty, null);
+            HoverOutlineBackdrop.Opacity = target;
             return;
         }
-        HoverToolbar.BeginAnimation(
-            OpacityProperty,
-            new DoubleAnimation(target, TimeSpan.FromMilliseconds(visible ? 180 : 220))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            });
+        var anim = new DoubleAnimation(target, TimeSpan.FromMilliseconds(visible ? 160 : 210))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        HoverToolbar.BeginAnimation(OpacityProperty, anim);
+        HoverOutlineBackdrop.BeginAnimation(OpacityProperty, anim);
     }
 
     private void OnWindowMouseEnter(object sender, MouseEventArgs e)
@@ -255,7 +385,19 @@ public partial class DesktopLyricsWindow : Window
     private void OnDragMove(object sender, MouseButtonEventArgs e)
     {
         if (_isLocked || e.LeftButton != MouseButtonState.Pressed) return;
-        try { DragMove(); } catch { }
+        try
+        {
+            DragMove();
+            // 拖动结束后立即更新锚点并持久化写入 settings.json，确保下次打开/重启保持用户自定义位置
+            _anchorCenterX = Left + Width * 0.5;
+            _anchorTop = Top;
+            _hasAnchor = true;
+            _boundVm?.SaveDesktopLyricsPosition(_anchorCenterX, _anchorTop);
+        }
+        catch
+        {
+            // 忽略拖动被系统中断的异常
+        }
     }
 
     private void OnTogglePlayClick(object sender, RoutedEventArgs e)
@@ -289,11 +431,12 @@ public partial class DesktopLyricsWindow : Window
         Hide();
     }
 
-    /// 供自动化验收在模拟双背景（左暗右亮桌面壁纸）下核验无底框透明度与液态水波进度覆色。
+    /// 供自动化验收在模拟双背景（左暗右亮桌面壁纸）下核验紧凑无底框透明度与液态水波进度覆色。
     public async Task CapturePreviewAsync(string outPath, double previewProgress = 0.54, bool showHoverToolbar = false)
     {
         _previewFrozen = true;
         DetachRenderLoop();
+        UpdateCompactWindowBounds();
         ApplyWaveProgress(previewProgress);
         SetToolbarVisibility(visible: showHoverToolbar, instant: true);
         UpdateToolbarPlayGlyph();
@@ -306,7 +449,6 @@ public partial class DesktopLyricsWindow : Window
         var pxW = Math.Max(1, (int)Math.Round(CaptureRoot.ActualWidth * dpi.DpiScaleX));
         var pxH = Math.Max(1, (int)Math.Round(CaptureRoot.ActualHeight * dpi.DpiScaleY));
 
-        // 先渲染透明歌词本身，再将其合成至「暗色壁纸 / 亮色壁纸」双分屏校验底板上，直观验证完全无底框且深浅桌面皆高可读
         var lyricRtb = new RenderTargetBitmap(pxW, pxH, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
         lyricRtb.Render(CaptureRoot);
 

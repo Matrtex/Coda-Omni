@@ -13,6 +13,8 @@ public sealed partial class MainViewModel
 {
     private string _preferredQuality = "lossless";
     private string _closeBehavior = "ask";
+    private double? _desktopLyricsCenterX;
+    private double? _desktopLyricsTop;
     private string _updateStatusText = "当前版本 v0.1.1 · 点击「检查更新」获取最新发行版与热更新";
     private string _latestVersionLabel = "v0.1.1";
     private string _releaseNotesText = "Coda-Omni 是一款跨全平台纯净原生音乐客户端，采用 PolyForm Noncommercial 1.0.0 开源协议，坚持零 WebView、高性能与液态玻璃美学。";
@@ -35,6 +37,8 @@ public sealed partial class MainViewModel
         _closeBehavior = saved.CloseBehavior;
         _volume = saved.Volume;
         _selectedPlatformId = saved.SelectedPlatformId;
+        _desktopLyricsCenterX = saved.DesktopLyricsCenterX;
+        _desktopLyricsTop = saved.DesktopLyricsTop;
         LoadLocalProxyFields(saved);
         _audio.Volume = _volume;
         _audio.LoopMode = saved.LoopMode switch
@@ -74,8 +78,21 @@ public sealed partial class MainViewModel
             ProxyPort = int.TryParse(_proxyPortText, out var p) && p is > 0 and <= 65535 ? p : 7890,
             ProxyUsername = _proxyUsername,
             ProxyPassword = _proxyPassword,
-            ProxyScope = _proxyScope
+            ProxyScope = _proxyScope,
+            DesktopLyricsCenterX = _desktopLyricsCenterX,
+            DesktopLyricsTop = _desktopLyricsTop
         });
+    }
+
+    public (double? CenterX, double? Top) GetDesktopLyricsPosition() =>
+        (_desktopLyricsCenterX, _desktopLyricsTop);
+
+    public void SaveDesktopLyricsPosition(double centerX, double top)
+    {
+        if (!double.IsFinite(centerX) || !double.IsFinite(top)) return;
+        _desktopLyricsCenterX = Math.Round(centerX, 1);
+        _desktopLyricsTop = Math.Round(top, 1);
+        SavePersistedSettings();
     }
 
     public string AppVersionLabel

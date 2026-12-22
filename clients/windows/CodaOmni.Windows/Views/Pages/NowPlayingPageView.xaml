@@ -295,61 +295,98 @@
                                    Foreground="{DynamicResource AdaptiveInkMutedBrush}" Margin="0,8,0,0" />
                     </StackPanel>
 
-                    <!-- 有同步歌词：上下对称渐进光学景深虚化 + 顶部/底部自然雾化溶入背景 -->
-                    <ScrollViewer x:Name="LyricsScrollViewer" Grid.Row="0"
-                                  Visibility="{Binding HasSyncedLyricsVisibility}"
-                                  VerticalScrollBarVisibility="Hidden"
-                                  HorizontalScrollBarVisibility="Disabled"
-                                  SizeChanged="OnLyricsViewportSizeChanged"
-                                  ScrollChanged="OnLyricsScrollChanged"
-                                  PreviewMouseWheel="OnLyricsManualScroll">
-                        <ScrollViewer.OpacityMask>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                <GradientStop Color="#00FFFFFF" Offset="0.0" />
-                                <GradientStop Color="#FFFFFFFF" Offset="0.14" />
-                                <GradientStop Color="#FFFFFFFF" Offset="0.82" />
-                                <GradientStop Color="#00FFFFFF" Offset="1.0" />
-                            </LinearGradientBrush>
-                        </ScrollViewer.OpacityMask>
-                        <ItemsControl x:Name="LyricsItemsControl" ItemsSource="{Binding LyricLines}" Padding="8,240,16,340">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Padding="10,11" Margin="0,3" CornerRadius="14" Background="Transparent"
-                                            Cursor="Hand"
-                                            Opacity="{Binding LineOpacity}"
-                                            RenderTransformOrigin="0,0.5"
-                                            MouseLeftButtonUp="OnLyricRowClick">
-                                        <Border.RenderTransform>
-                                            <ScaleTransform ScaleX="{Binding LineScale}" ScaleY="{Binding LineScale}" />
-                                        </Border.RenderTransform>
-                                        <Border.Effect>
-                                            <BlurEffect Radius="{Binding BlurRadius}" RenderingBias="Performance" />
-                                        </Border.Effect>
-                                        <StackPanel>
-                                            <TextBlock FontSize="{Binding LineFontSize}"
-                                                       FontWeight="{Binding LineWeight}"
-                                                       Foreground="{Binding LineForeground}"
-                                                       TextWrapping="Wrap"
-                                                       LineHeight="{Binding LineHeightValue}"
-                                                       services:KaraokeLyricHelper.Line="{Binding}"
-                                                       services:KaraokeLyricHelper.IsActive="{Binding IsActive}"
-                                                       services:KaraokeLyricHelper.Progress="{Binding DataContext.CurrentLyricLineProgress, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                       services:KaraokeLyricHelper.PositionMs="{Binding DataContext.PositionMs, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                       services:KaraokeLyricHelper.OffsetMs="{Binding DataContext.LyricOffsetMs, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                       services:KaraokeLyricHelper.IsLightBackdrop="{Binding DataContext.IsStageBrightBackdrop, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                       services:KaraokeLyricHelper.IsManualBrowsing="{Binding DataContext.IsManualLyricBrowsing, RelativeSource={RelativeSource AncestorType=UserControl}}" />
-                                            <TextBlock Text="{Binding Translation}"
-                                                       FontSize="{Binding TranslationFontSize}"
-                                                       FontWeight="Medium"
-                                                       Foreground="{Binding LineForeground}" Opacity="0.72"
-                                                       Margin="0,5,0,0" TextWrapping="Wrap"
-                                                       Visibility="{Binding TranslationVisibility}" />
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
+                    <!-- 有同步歌词：60fps 物理惯性/左键拖拽滚动 + 连续光学景深聚焦 + 浏览态居中时间参考线 -->
+                    <Grid Grid.Row="0" Visibility="{Binding HasSyncedLyricsVisibility}">
+                        <ScrollViewer x:Name="LyricsScrollViewer"
+                                      Background="Transparent"
+                                      VerticalScrollBarVisibility="Hidden"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      SizeChanged="OnLyricsViewportSizeChanged"
+                                      ScrollChanged="OnLyricsScrollChanged"
+                                      PreviewMouseWheel="OnLyricsManualScroll"
+                                      PreviewMouseLeftButtonDown="OnLyricsDragMouseDown"
+                                      PreviewMouseMove="OnLyricsDragMouseMove"
+                                      PreviewMouseLeftButtonUp="OnLyricsDragMouseUp"
+                                      LostMouseCapture="OnLyricsDragLostCapture">
+                            <ScrollViewer.OpacityMask>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#00FFFFFF" Offset="0.0" />
+                                    <GradientStop Color="#FFFFFFFF" Offset="0.14" />
+                                    <GradientStop Color="#FFFFFFFF" Offset="0.82" />
+                                    <GradientStop Color="#00FFFFFF" Offset="1.0" />
+                                </LinearGradientBrush>
+                            </ScrollViewer.OpacityMask>
+                            <ItemsControl x:Name="LyricsItemsControl" ItemsSource="{Binding LyricLines}" Padding="10,240,24,340">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Padding="10,12" Margin="0,4" CornerRadius="14" Background="Transparent"
+                                                Cursor="Hand"
+                                                Opacity="{Binding LineOpacity}"
+                                                RenderTransformOrigin="0,0.5"
+                                                MouseLeftButtonUp="OnLyricRowClick">
+                                            <Border.RenderTransform>
+                                                <ScaleTransform ScaleX="{Binding LineScale}" ScaleY="{Binding LineScale}" />
+                                            </Border.RenderTransform>
+                                            <Border.Effect>
+                                                <BlurEffect Radius="{Binding BlurRadius}" RenderingBias="Performance" />
+                                            </Border.Effect>
+                                            <StackPanel>
+                                                <TextBlock FontSize="{Binding LineFontSize}"
+                                                           FontWeight="{Binding LineWeight}"
+                                                           Foreground="{Binding LineForeground}"
+                                                           TextWrapping="Wrap"
+                                                           LineHeight="{Binding LineHeightValue}"
+                                                           services:KaraokeLyricHelper.Line="{Binding}"
+                                                           services:KaraokeLyricHelper.IsActive="{Binding IsActive}"
+                                                           services:KaraokeLyricHelper.Progress="{Binding DataContext.CurrentLyricLineProgress, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                           services:KaraokeLyricHelper.PositionMs="{Binding DataContext.PositionMs, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                           services:KaraokeLyricHelper.OffsetMs="{Binding DataContext.LyricOffsetMs, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                           services:KaraokeLyricHelper.IsLightBackdrop="{Binding DataContext.IsStageBrightBackdrop, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                           services:KaraokeLyricHelper.IsManualBrowsing="{Binding DataContext.IsManualLyricBrowsing, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                                <TextBlock Text="{Binding Translation}"
+                                                           FontSize="{Binding TranslationFontSize}"
+                                                           FontWeight="Medium"
+                                                           Foreground="{Binding LineForeground}" Opacity="0.72"
+                                                           Margin="0,5,0,0" TextWrapping="Wrap"
+                                                           Visibility="{Binding TranslationVisibility}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <!-- 手动拖动或滚轮浏览时于聚焦带浮现的极简时间引导线与一键跳转播控按钮 -->
+                        <Grid x:Name="LyricsFocusGuideOverlay"
+                              VerticalAlignment="Top"
+                              Height="28"
+                              Margin="0,180,6,0"
+                              Opacity="0"
+                              IsHitTestVisible="False">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" CornerRadius="9" Padding="7,2" VerticalAlignment="Center"
+                                    Background="{DynamicResource AdaptiveSurfaceBrush}" IsHitTestVisible="False">
+                                <TextBlock x:Name="LyricsGuideTimeText" Text="0:00" FontSize="10.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AdaptiveInkSecondaryBrush}" />
+                            </Border>
+                            <Border Grid.Column="1" Height="1" VerticalAlignment="Center" Margin="10,0"
+                                    IsHitTestVisible="False" Opacity="0.34"
+                                    Background="{DynamicResource AdaptiveInkMutedBrush}" />
+                            <Button x:Name="LyricsGuidePlayButton" Grid.Column="2"
+                                    Style="{StaticResource IconCircleButtonStyle}"
+                                    Width="26" Height="26"
+                                    Background="{DynamicResource AdaptiveSurfaceStrongBrush}"
+                                    Click="OnLyricsGuidePlayClick"
+                                    ToolTip="跳转到此句播放">
+                                <shell:CodaGlyphIcon Icon="play" Tint="{DynamicResource AdaptiveInkPrimaryBrush}"
+                                                     Width="10" Height="10" Margin="1.5,0,0,0" />
+                            </Button>
+                        </Grid>
+                    </Grid>
 
                     <!-- 低调歌词偏移微调条 -->
                     <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,4,0">

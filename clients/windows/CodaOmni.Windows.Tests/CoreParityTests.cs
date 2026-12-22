@@ -520,6 +520,7 @@ if (repoRoot is not null)
 }
 
 passed += CodaOmni.Windows.Tests.ProxyAndGroupingTests.RunAll(repoRoot);
+passed += CodaOmni.Windows.Tests.LyricsExperienceTests.RunAll(repoRoot);
 
 Console.WriteLine($"[OK] CodaOmni.Windows 原生端全部 {passed} 项全功能回归与端到端实机联调测试通过。");
 
