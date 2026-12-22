@@ -378,7 +378,7 @@ class BridgeApiClient(
             pluginEngine.fetchCommentsWithTotal(song, sort)
         }
 
-    suspend fun checkAppUpdate(currentVersion: String = "0.1.2", platform: String = "android"): AppUpdateInfoModel? =
+    suspend fun checkAppUpdate(currentVersion: String = "0.1.3", platform: String = "android"): AppUpdateInfoModel? =
         withContext(Dispatchers.IO) {
             if (remoteBridgeOnline) {
                 val remote = runCatching {

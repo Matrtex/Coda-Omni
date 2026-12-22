@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const BRIDGE_VERSION: &str = "0.1.2";
+pub const BRIDGE_VERSION: &str = "0.1.3";
 
 pub const QUALITY_ORDER: &[&str] = &[
     "standard", "higher", "exhigh", "lossless", "hires", "jyeffect", "sky", "jymaster",

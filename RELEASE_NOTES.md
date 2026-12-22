@@ -1,3 +1,33 @@
+## v0.1.3 (2026-12-23)
+
+### 简体中文
+- **文档精简（#10）**：精简 `README.md` 文案，移除冗余图片说明，阅读更聚焦。
+- **Windows 端交互与视觉稳定性修复（#11）**：
+  - **歌词稳态防闪烁与 Apple 灰配色**：修复逐字/逐行歌词刷新闪烁，未播放行统一调整为柔和 Apple 灰配色。
+  - **自动隐藏悬浮细胶囊滚动条**：优化滚动条为轻盈自动隐藏悬浮细胶囊样式，不遮挡内容且保持视觉纯净。
+  - **音量胶囊收起防穿透与错峰去重影**：修复音量滑块收起时的鼠标穿透问题，并错峰处理过渡动画以消除重影。
+  - **已登录空歌单侧栏重同步提示**：当账号已登录但歌单为空时，侧栏提供清晰的重同步提示入口。
+- **Rust Bridge 稳定性增强（#11）**：保留真实用户资料字段，并补充 `host-denied` 告警日志便于排查插件网络拦截。
+- **流式并发搜索、严格原唱跨源匹配与切歌音量同步（#13）**：
+  - **NDJSON 流式渐进搜索与单源缓存秒切**：Rust Bridge 新增 `POST /api/aggregate/search/stream`（Chunked NDJSON）与 QuickJS `Promise.all` 单次并发聚合，配合按单源分桶的 120s 共享缓存及 Windows 客户端结果缓存与旧请求自动取消，多平台搜索首屏毫秒级出图、切平台零卡顿。
+  - **严格原唱跨源音频与评论匹配**：新增原唱歌手/标题一致性评分机制，自动拒绝翻唱、标注原唱、伴奏、Live/DJ 及错歌手候选结果，优先采用正版音乐平台原唱源并回传实际命中来源信息。
+  - **切歌音量强制重同步**：修复 WPF `MediaPlayer` 在切换新曲目后音量重置或与当前滑块不同步的问题，在 `PlayUri` 与 `MediaOpened` 阶段强制重同步当前音量与静音状态。
+
+### English
+- **Documentation Streamlining (#10)**: Streamlined `README.md` copy and removed verbose image captions.
+- **Windows UI & Interaction Fixes (#11)**:
+  - **Flicker-Free Lyrics & Apple Gray Palette**: Stabilized lyrics rendering to eliminate flicker and aligned inactive lines with soft Apple gray styling.
+  - **Auto-Hiding Floating Pill Scrollbar**: Refined scrollbars into slim, auto-hiding floating capsules.
+  - **Volume Pill Collapse Fix**: Prevented pointer click-through when collapsing the volume capsule and staggered transitions to eliminate ghosting.
+  - **Logged-In Empty Playlist Sidebar Prompt**: Added a clear resync prompt in the sidebar when a logged-in account has no playlists loaded.
+- **Rust Bridge Reliability (#11)**: Preserved real user profile fields and added `host-denied` warning logs for plugin host-policy diagnostics.
+- **Streaming Search, Strict Original-Artist Cross-Matching & Volume Resync (#13)**:
+  - **NDJSON Progressive Search & Instant Platform Switching**: Added `POST /api/aggregate/search/stream` (chunked NDJSON) with QuickJS `Promise.all` bundled search, per-source 120s shared cache in Rust Bridge, and client-side bucket caching + stale-request cancellation on Windows.
+  - **Strict Original-Artist Audio & Comments Matching**: Added candidate scoring that rejects covers, karaoke/accompaniment, Live/DJ edits, and mismatched artists while prioritizing verified original sources.
+  - **Track-Change Volume Resync**: Fixed WPF `MediaPlayer` volume drift on new tracks by forcing volume/mute resync on both `PlayUri` and `MediaOpened`.
+
+---
+
 ## Coda-Omni 0.1.2
 
 ### 简体中文
