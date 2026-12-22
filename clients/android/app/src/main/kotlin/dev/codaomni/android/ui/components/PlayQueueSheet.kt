@@ -11,7 +11,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,9 +30,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,20 +43,29 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import dev.codaomni.shared.MusicFormatters
 import dev.codaomni.shared.SongModel
 
@@ -69,6 +82,7 @@ fun PlayQueueSheet(
     onCycleLoopMode: () -> Unit,
     onClearQueue: () -> Unit,
     onSelectIndex: (Int) -> Unit,
+    onMoveIndex: (Int, Int) -> Unit = { _, _ -> },
     onRemoveIndex: (Int) -> Unit,
     onGoHome: () -> Unit,
 ) {
@@ -235,20 +249,67 @@ fun PlayQueueSheet(
                             }
                         }
                     } else {
+                        val listState = rememberLazyListState()
+                        val haptic = LocalHapticFeedback.current
+                        var draggingIndex by remember { mutableIntStateOf(-1) }
+                        var dragDeltaY by remember { mutableFloatStateOf(0f) }
+                        val latestQueue by rememberUpdatedState(queue)
+                        val latestMove by rememberUpdatedState(onMoveIndex)
+
                         LazyColumn(
+                            state = listState,
+                            userScrollEnabled = draggingIndex == -1,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            itemsIndexed(queue, key = { idx, item -> "${item.songKey}-$idx" }) { idx, item ->
+                            itemsIndexed(queue, key = { _, item -> item.songKey }) { idx, item ->
                                 val isCurrent = idx == currentQueueIndex
+                                val isDragged = idx == draggingIndex
+                                val dragHandleMod = Modifier.pointerInput(item.songKey) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            val liveIdx = latestQueue.indexOfFirst { it.songKey == item.songKey }
+                                            if (liveIdx >= 0) {
+                                                draggingIndex = liveIdx
+                                                dragDeltaY = 0f
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            }
+                                        },
+                                        onVerticalDrag = { change, dy ->
+                                            change.consume()
+                                            val curIdx = draggingIndex
+                                            if (curIdx !in latestQueue.indices) return@detectVerticalDragGestures
+                                            dragDeltaY += dy
+                                            val visible = listState.layoutInfo.visibleItemsInfo
+                                            val curInfo = visible.firstOrNull { it.index == curIdx } ?: return@detectVerticalDragGestures
+                                            val centerY = curInfo.offset + curInfo.size * 0.5f + dragDeltaY
+                                            val target = visible.firstOrNull { other ->
+                                                other.index != curIdx && centerY >= other.offset && centerY <= other.offset + other.size
+                                            }
+                                            if (target != null && target.index in latestQueue.indices) {
+                                                val deltaOffset = target.offset - curInfo.offset
+                                                latestMove(curIdx, target.index)
+                                                draggingIndex = target.index
+                                                dragDeltaY -= deltaOffset
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        },
+                                        onDragEnd = { draggingIndex = -1; dragDeltaY = 0f },
+                                        onDragCancel = { draggingIndex = -1; dragDeltaY = 0f },
+                                    )
+                                }
                                 QueueSheetRow(
                                     song = item,
                                     isCurrent = isCurrent,
                                     isPlaying = isCurrent && isPlaying,
+                                    isDragged = isDragged,
+                                    dragOffsetY = if (isDragged) dragDeltaY else 0f,
+                                    dragHandleModifier = dragHandleMod,
                                     spec = spec,
                                     onClick = { onSelectIndex(idx) },
                                     onRemove = { onRemoveIndex(idx) },
+                                    modifier = if (isDragged) Modifier.zIndex(12f) else Modifier.animateItem(),
                                 )
                             }
                         }
@@ -286,9 +347,13 @@ private fun QueueSheetRow(
     song: SongModel,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    isDragged: Boolean,
+    dragOffsetY: Float,
+    dragHandleModifier: Modifier,
     spec: LiquidGlassSpec,
     onClick: () -> Unit,
     onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var thumb by remember(song.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(song.coverUrl) {
@@ -296,11 +361,20 @@ private fun QueueSheetRow(
             thumb = ArtworkCache.loadBitmapAndPalette(song.coverUrl, song.songKey).first
         }
     }
+    val rowShape = IosSquircleShape(13.dp)
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clip(IosSquircleShape(13.dp))
-            .background(if (isCurrent) spec.activePillBg else Color.Transparent)
+            .graphicsLayer {
+                translationY = dragOffsetY
+                val s = if (isDragged) 1.024f else 1f
+                scaleX = s
+                scaleY = s
+            }
+            .then(if (isDragged) Modifier.shadow(12.dp, rowShape, clip = false) else Modifier)
+            .clip(rowShape)
+            .background(if (isDragged || isCurrent) spec.activePillBg else Color.Transparent)
+            .then(if (isDragged) Modifier.border(0.8.dp, spec.inputFocusBorder, rowShape) else Modifier)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -363,7 +437,20 @@ private fun QueueSheetRow(
                 fontSize = 11.sp,
             )
         }
-        IconButton(onClick = onRemove, modifier = Modifier.size(30.dp)) {
+        Box(
+            modifier = dragHandleModifier
+                .size(30.dp)
+                .clip(CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DragHandle,
+                contentDescription = "拖动排序",
+                tint = spec.mutedInk,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        IconButton(onClick = onRemove, modifier = Modifier.size(28.dp)) {
             Icon(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = "从队列移除",

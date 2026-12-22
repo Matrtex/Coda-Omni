@@ -131,6 +131,53 @@ export class PluginHostManager {
       .filter((s) => s.mode !== 'disabled');
   }
 
+  public listAllSources() {
+    const active = this.listSources();
+    const seen = new Set(active.map((s) => s.id));
+    const out = [...active];
+    for (const rec of this.records.values()) {
+      if (rec.mode !== 'disabled') continue;
+      for (const s of rec.manifest.sources ?? []) {
+        if (seen.has(s.id)) continue;
+        const name = typeof s.name === 'string' ? s.name : (s.name['zh-Hans'] || s.name.en || s.id);
+        const shortName = typeof s.shortName === 'string' ? s.shortName : (s.shortName?.['zh-Hans'] || name);
+        out.push({
+          id: s.id,
+          pluginId: rec.id,
+          name,
+          shortName,
+          mode: rec.mode,
+          capabilities: [],
+          palette: s.mark?.palette,
+          glyph: s.mark?.glyph,
+        });
+      }
+    }
+    return out;
+  }
+
+  public readPluginIcon(idOrSource: string): { bytes: Buffer; mime: string } | null {
+    const rec =
+      this.records.get(idOrSource) ??
+      Array.from(this.records.values()).find((r) => (r.manifest.sources ?? []).some((s) => s.id === idOrSource));
+    if (!rec) return null;
+    const rel = (rec.manifest.sources ?? []).map((s) => s.mark?.image).find((v) => Boolean(v));
+    if (!rel || rel.includes('..') || path.isAbsolute(rel)) return null;
+    const abs = path.resolve(rec.directory, rel);
+    if (!abs.startsWith(path.resolve(rec.directory)) || !fs.existsSync(abs)) return null;
+    const ext = path.extname(rel).toLowerCase();
+    const mime = ext === '.svg' ? 'image/svg+xml' : ext === '.webp' ? 'image/webp' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
+    return { bytes: fs.readFileSync(abs), mime };
+  }
+
+  public findPluginIdBySource(idOrPlugin: string): string | null {
+    if (this.records.has(idOrPlugin)) return idOrPlugin;
+    const rt = this.sources.get(idOrPlugin);
+    if (rt) return rt.pluginId;
+    const rec = Array.from(this.records.values()).find((r) => (r.manifest.sources ?? []).some((s) => s.id === idOrPlugin));
+    return rec ? rec.id : null;
+  }
+
   public getSourceRuntime(sourceId: string): RegisteredSourceRuntime | undefined {
     const rt = this.sources.get(sourceId);
     if (!rt) return undefined;
@@ -196,13 +243,29 @@ export class PluginHostManager {
   }
 
   public async installFromUrl(url: string, expectedSha256?: string): Promise<InstalledPluginRecord> {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('仅支持 http/https 插件下载地址');
+    const urls = [url.trim()];
+    const jsdMatch = /^https:\/\/cdn\.jsdelivr\.net\/gh\/([^/]+)\/([^@]+)@([^/]+)\/(.+)$/.exec(urls[0]!);
+    const rawMatch = /^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/.exec(urls[0]!);
+    if (jsdMatch) {
+      urls.push(`https://raw.githubusercontent.com/${jsdMatch[1]}/${jsdMatch[2]}/${jsdMatch[3]}/${jsdMatch[4]}`);
+    } else if (rawMatch) {
+      urls.push(`https://cdn.jsdelivr.net/gh/${rawMatch[1]}/${rawMatch[2]}@${rawMatch[3]}/${rawMatch[4]}`);
     }
-    const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-    if (!res.ok) throw new Error(`下载插件失败: HTTP ${res.status}`);
-    return this.installFromZip(Buffer.from(await res.arrayBuffer()), expectedSha256);
+    let lastErr: unknown = new Error('下载插件失败');
+    for (const target of urls) {
+      const parsed = new URL(target);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('仅支持 http/https 插件下载地址');
+      }
+      try {
+        const res = await fetch(target, { signal: AbortSignal.timeout(30_000) });
+        if (!res.ok) throw new Error(`下载插件失败: HTTP ${res.status}`);
+        return await this.installFromZip(Buffer.from(await res.arrayBuffer()), expectedSha256);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   }
 
   public async installFromDirectory(dirPath: string, isDevFolder = true): Promise<InstalledPluginRecord> {
@@ -282,13 +345,34 @@ export class PluginHostManager {
   }
 
   public async fetchRepoFeed(url: string): Promise<PluginRepoFeed> {
+    const base = new URL(url);
     const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`拉取插件源失败: HTTP ${res.status}`);
-    const data = (await res.json()) as { name?: string; plugins?: PluginRepoFeed['plugins'] };
+    const data = (await res.json()) as { name?: string; plugins?: Array<Record<string, unknown>> };
+    const plugins = (Array.isArray(data.plugins) ? data.plugins : []).map((item) => {
+      const next = { ...item };
+      const rawUrl = String(item.url || item.downloadUrl || '');
+      if (rawUrl) {
+        try {
+          next.url = new URL(rawUrl, base).toString();
+        } catch {
+          // 保留原值
+        }
+      }
+      const rawIcon = String(item.iconUrl || '');
+      if (rawIcon) {
+        try {
+          next.iconUrl = new URL(rawIcon, base).toString();
+        } catch {
+          // 保留原值
+        }
+      }
+      return next;
+    });
     return {
-      name: data.name || new URL(url).hostname,
+      name: data.name || base.hostname,
       url,
-      plugins: Array.isArray(data.plugins) ? data.plugins : [],
+      plugins: plugins as unknown as PluginRepoFeed['plugins'],
       fetchedAt: Date.now(),
     };
   }

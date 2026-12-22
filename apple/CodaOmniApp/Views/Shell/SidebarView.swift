@@ -17,16 +17,19 @@ struct SidebarView: View {
     let onImportLocal: () -> Void
     let onToggleTheme: (CGPoint) -> Void
 
-    private let platformLensItems: [(id: String, shortName: String)] = [
-        ("aggregate", "全部"),
-        ("netease", "网易云"),
-        ("qqmusic", "QQ"),
-        ("kugou", "酷狗"),
-        ("kuwo", "酷我"),
-        ("qishui", "汽水"),
-        ("itunes", "Apple"),
-        ("bilibili", "B站"),
-    ]
+    @State private var collapsedGroupIds: Set<String> = []
+
+    private var groupedUserPlaylists: [PlaylistGroupSection] {
+        PlaylistGroupSection.groupByPlatform(userPlaylists)
+    }
+
+    private var isMultiPlatformPlaylists: Bool {
+        Set(groupedUserPlaylists.map { $0.sourceId }).count > 1
+    }
+
+    private var platformLensItems: [HomePlatformLensItem] {
+        HomePlatformLensItem.build(from: authPlatforms)
+    }
 
     private var activeAccount: PlatformAccountSummary? {
         if selectedSourceId != "aggregate",
@@ -58,9 +61,9 @@ struct SidebarView: View {
                         .foregroundColor(spec.primaryInk)
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(bridgeOnline ? Color.green : Color.gray.opacity(0.6))
+                            .fill(Color.green)
                             .frame(width: 6, height: 6)
-                        Text(bridgeOnline ? "全平台音乐在线" : "本地无损模式")
+                        Text(bridgeOnline ? "插件引擎 · Bridge 在线" : (authPlatforms.isEmpty ? "纯净本地模式" : "本地沙盒 · \(authPlatforms.filter(\.enabled).count) 个平台"))
                             .font(.system(size: 11))
                             .foregroundColor(spec.secondaryInk)
                     }
@@ -133,6 +136,9 @@ struct SidebarView: View {
                                             PlatformLogoView(
                                                 sourceId: item.id,
                                                 name: item.shortName,
+                                                iconUrl: item.iconUrl,
+                                                brandColorHex: item.brandColor,
+                                                glyph: item.glyph,
                                                 size: 20,
                                                 radius: 6
                                             )
@@ -199,30 +205,75 @@ struct SidebarView: View {
 
             if !userPlaylists.isEmpty {
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach(userPlaylists, id: \.playlistKey) { playlist in
-                            Button(action: { onOpenPlaylist(playlist) }) {
-                                HStack(spacing: 9) {
-                                    ArtworkThumbnailView(urlString: playlist.coverUrl, cornerRadius: 7)
-                                        .frame(width: 28, height: 28)
-                                        .clipShape(IosSquircleShape(radius: 7))
-                                    VStack(alignment: .leading, spacing: 1.5) {
-                                        Text(playlist.name)
-                                            .font(.system(size: 12.5, weight: .medium))
-                                            .foregroundColor(spec.primaryInk)
-                                            .lineLimit(1)
-                                        Text(playlist.trackCount > 0 ? "\(playlist.trackCount) 首 · \(playlist.sourceName)" : playlist.sourceName)
-                                            .font(.system(size: 10.5))
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(groupedUserPlaylists) { group in
+                            let collapsed = collapsedGroupIds.contains(group.id)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Button(action: {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                        if collapsed {
+                                            collapsedGroupIds.remove(group.id)
+                                        } else {
+                                            collapsedGroupIds.insert(group.id)
+                                        }
+                                    }
+                                }) {
+                                    HStack(spacing: 6) {
+                                        let matchedPf = authPlatforms.first(where: { $0.sourceId == group.sourceId })
+                                        PlatformLogoView(
+                                            sourceId: group.sourceId,
+                                            name: group.sourceName,
+                                            iconUrl: matchedPf?.iconUrl,
+                                            brandColorHex: matchedPf?.brandColor,
+                                            glyph: matchedPf?.glyph,
+                                            size: 15,
+                                            radius: 4
+                                        )
+                                        Text(group.chipLabel(multiPlatform: isMultiPlatformPlaylists))
+                                            .font(.system(size: 11.5, weight: .semibold))
                                             .foregroundColor(spec.secondaryInk)
                                             .lineLimit(1)
+                                        Text("\(group.playlists.count)")
+                                            .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                            .foregroundColor(spec.secondaryInk.opacity(0.72))
+                                        Spacer(minLength: 0)
+                                        Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundColor(spec.secondaryInk.opacity(0.68))
                                     }
-                                    Spacer(minLength: 0)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .contentShape(Rectangle())
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5.5)
-                                .contentShape(IosSquircleShape(radius: 10))
+                                .buttonStyle(.plain)
+
+                                if !collapsed {
+                                    ForEach(group.playlists, id: \.playlistKey) { playlist in
+                                        Button(action: { onOpenPlaylist(playlist) }) {
+                                            HStack(spacing: 9) {
+                                                ArtworkThumbnailView(urlString: playlist.coverUrl, cornerRadius: 7)
+                                                    .frame(width: 28, height: 28)
+                                                    .clipShape(IosSquircleShape(radius: 7))
+                                                VStack(alignment: .leading, spacing: 1.5) {
+                                                    Text(playlist.name)
+                                                        .font(.system(size: 12.5, weight: .medium))
+                                                        .foregroundColor(spec.primaryInk)
+                                                        .lineLimit(1)
+                                                    Text(playlist.trackCount > 0 ? "\(playlist.trackCount) 首 · \(playlist.shortSourceName)" : playlist.shortSourceName)
+                                                        .font(.system(size: 10.5))
+                                                        .foregroundColor(spec.secondaryInk)
+                                                        .lineLimit(1)
+                                                }
+                                                Spacer(minLength: 0)
+                                            }
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 5)
+                                            .contentShape(IosSquircleShape(radius: 10))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -232,7 +283,7 @@ struct SidebarView: View {
                     Text("同步你的云端歌单")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(spec.primaryInk)
-                    Text("连接网易云等账号后，个人歌单将自动呈现在此")
+                    Text("下载平台插件并登录账号后，个人歌单将自动呈现在此")
                         .font(.system(size: 11))
                         .foregroundColor(spec.secondaryInk)
                     Button(action: { selectedTab = 4 }) {

@@ -25,6 +25,27 @@ public sealed class WindowsAppSettings
 
     /// 侧栏选中的音乐声源（aggregate 或具体平台 ID）。
     public string SelectedPlatformId { get; set; } = "aggregate";
+
+    /// 全局网络代理模式：system（跟随系统）/ custom（自定义）/ direct（直连）。
+    public string ProxyMode { get; set; } = "system";
+
+    /// 自定义代理协议：http / https / socks5。
+    public string ProxyProtocol { get; set; } = "http";
+
+    /// 自定义代理主机地址。
+    public string ProxyHost { get; set; } = "127.0.0.1";
+
+    /// 自定义代理端口。
+    public int ProxyPort { get; set; } = 7890;
+
+    /// 自定义代理认证用户名（可选）。
+    public string ProxyUsername { get; set; } = string.Empty;
+
+    /// 自定义代理认证密码（可选）。
+    public string ProxyPassword { get; set; } = string.Empty;
+
+    /// 代理分流范围：overseas（智能分流：仅 GitHub 更新与 Apple Music 走代理）/ global（全局代理）。
+    public string ProxyScope { get; set; } = "overseas";
 }
 
 public sealed class LocalLibraryService

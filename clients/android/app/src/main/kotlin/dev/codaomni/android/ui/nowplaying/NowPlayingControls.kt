@@ -1,11 +1,16 @@
-// Android 正在播放页专属光学控件：流体胶片氛围背景、iOS 26 晶透水滴进度条、音质胶囊、向下弹性音质选择器与带角标底栏图标。
+// Android 正在播放页专属光学控件：Apple Music 级全屏流光模糊背景、iOS 26 晶透水滴进度条、音质胶囊、弹性音质选择器与底栏图标。
 
 package dev.codaomni.android.ui.nowplaying
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -14,6 +19,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,16 +51,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -67,70 +78,145 @@ import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.MusicFormatters
 import kotlin.math.roundToInt
 
-/** 影院级流体渐变氛围光与细腻胶片微颗粒背景层。 */
+/** 竖屏优化版 Coda 多彩流体虚化光幕：FillBounds 完整保留封面四角色彩（告别竖屏 Crop 裁成单色）+ 双层高饱和旋转弥散 + 四色流体云团。 */
 @Composable
 internal fun NowPlayingBackdrop(
     artwork: ImageBitmap?,
     fluidColors: FluidColors,
 ) {
-    if (artwork != null) {
+    val drift = rememberInfiniteTransition(label = "bokehDrift")
+    val swirlAngle by drift.animateFloat(
+        initialValue = -22f,
+        targetValue = -10f,
+        animationSpec = infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "swirlAngle",
+    )
+    val swirlShift by drift.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(26_000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "swirlShift",
+    )
+    val satBase = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.62f) }) }
+    val satCloud = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.85f) }) }
+    val isBrightCover = fluidColors.luminance >= 0.62f
+
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF10121A))) {
+        if (artwork != null) {
+            // 第一层：FillBounds 完整展开封面全部象限色彩（避免竖屏 Crop 把蓝/黄/青等边缘色裁掉导致变单色），搭配 38dp 柔润虚化
+            Image(
+                bitmap = artwork,
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                colorFilter = satBase,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.14f
+                        scaleY = 1.14f
+                        alpha = 0.86f
+                    }
+                    .blur(38.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
+            )
+
+            // 第二层：旋转错位流光云团（复刻 Windows 终版双层旋转弥散 + 缓慢呼吸漂移，让封面辅色在上下象限自然流淌）
+            Image(
+                bitmap = artwork,
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                colorFilter = satCloud,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.65f
+                        scaleY = 1.55f
+                        rotationZ = swirlAngle
+                        translationX = 48f + swirlShift * 42f
+                        translationY = -36f - swirlShift * 34f
+                        alpha = 0.48f
+                    }
+                    .blur(56.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
+            )
+        }
+
+        // 第三层：四色独立鲜活流体光团（对齐 core/src/color/palette.ts 四色提取，确保多彩封面每个主辅色区都清晰透出）
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val dx = swirlShift * w * 0.08f
+            val dy = swirlShift * h * 0.05f
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(fluidColors.primary.copy(alpha = 0.48f), Color.Transparent),
+                    center = Offset(w * 0.14f + dx, h * 0.14f + dy),
+                    radius = size.maxDimension * 0.58f,
+                ),
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(fluidColors.secondary.copy(alpha = 0.56f), Color.Transparent),
+                    center = Offset(w * 0.88f - dx, h * 0.24f - dy),
+                    radius = size.maxDimension * 0.56f,
+                ),
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(fluidColors.tertiary.copy(alpha = 0.54f), Color.Transparent),
+                    center = Offset(w * 0.18f - dx, h * 0.78f + dy),
+                    radius = size.maxDimension * 0.58f,
+                ),
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(fluidColors.quaternary.copy(alpha = 0.46f), Color.Transparent),
+                    center = Offset(w * 0.86f + dx, h * 0.84f - dy),
+                    radius = size.maxDimension * 0.60f,
+                ),
+            )
+        }
+
+        // 第四层：通透对角大气柔光幕（保留鲜活多彩层次，同时确保高白封面与暗色封面纯白歌词/控件始终清晰易读）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.radialGradient(
-                        colors = listOf(fluidColors.primary.copy(alpha = 0.50f), Color.Transparent),
-                        center = Offset(220f, 320f),
-                        radius = 1100f,
+                    Brush.linearGradient(
+                        0.0f to Color(if (isBrightCover) 0x5E11131C else 0x2E11131C),
+                        0.5f to Color(if (isBrightCover) 0x740F111A else 0x460F111A),
+                        1.0f to Color(if (isBrightCover) 0x900B0D14 else 0x6A0B0D14),
                     ),
                 ),
         )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(fluidColors.secondary.copy(alpha = 0.44f), Color.Transparent),
-                        center = Offset(900f, 1500f),
-                        radius = 1150f,
-                    ),
-                ),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.16f), Color.Black.copy(alpha = 0.50f)),
-                    ),
-                ),
-        )
-    }
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        var state = 0x5A17C93D
-        val step = 12f
-        var y = 0f
-        while (y < size.height) {
-            var x = 0f
-            while (x < size.width) {
-                state = state xor (state shl 13)
-                state = state xor (state ushr 17)
-                state = state xor (state shl 5)
-                if ((state and 7) == 0) {
-                    val tint = if ((state and 8) != 0) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.045f)
-                    drawCircle(color = tint, radius = 1.1f, center = Offset(x, y))
+
+        // 第五层：细腻胶片微颗粒（精确对齐 Windows 0.044，消除 OLED 渐变色带）
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            var state = 0x5A17C93D
+            val step = 12f
+            var y = 0f
+            while (y < size.height) {
+                var x = 0f
+                while (x < size.width) {
+                    state = state xor (state shl 13)
+                    state = state xor (state ushr 17)
+                    state = state xor (state shl 5)
+                    if ((state and 7) == 0) {
+                        val tint = if ((state and 8) != 0) Color.White.copy(alpha = 0.044f) else Color.Black.copy(alpha = 0.034f)
+                        drawCircle(color = tint, radius = 1.0f, center = Offset(x, y))
+                    }
+                    x += step
                 }
-                x += step
+                y += step
             }
-            y += step
         }
     }
 }
 
-/** iOS 26 晶透水滴进度条：按压或拖拽时轨道弹性膨大（4.5dp -> 7.5dp），并浮现 24dp×14dp 液态晶透水滴胶囊滑块随指滑行。 */
+/** iOS 26 晶透水滴进度条：按压或拖拽时轨道弹性膨大并浮现晶透高光水滴。 */
 @Composable
 internal fun FluidThinScrubber(
     fraction: Float,
+    trackBgColor: Color = Color.White.copy(alpha = 0.24f),
+    trackFillColor: Color = Color.White.copy(alpha = 0.94f),
     onScrubStartOrMove: (Float) -> Unit,
     onScrubEnd: (Float) -> Unit,
 ) {
@@ -142,7 +228,7 @@ internal fun FluidThinScrubber(
 
     val interacting = isPressing || isDragging
     val trackHeight by animateDpAsState(
-        targetValue = if (interacting) 7.5.dp else 4.5.dp,
+        targetValue = if (interacting) 8.dp else 4.5.dp,
         animationSpec = spring(dampingRatio = 0.70f, stiffness = 460f),
         label = "scrubberHeight",
     )
@@ -167,7 +253,7 @@ internal fun FluidThinScrubber(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(28.dp)
+            .height(26.dp)
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
                 detectTapGestures(
@@ -212,14 +298,14 @@ internal fun FluidThinScrubber(
                 .fillMaxWidth()
                 .height(trackHeight)
                 .clip(IosSquircleShape(99.dp))
-                .background(Color.White.copy(alpha = if (interacting) 0.30f else 0.24f)),
+                .background(if (interacting) trackBgColor.copy(alpha = (trackBgColor.alpha + 0.10f).coerceAtMost(1f)) else trackBgColor),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(safeFrac.coerceIn(0.015f, 1f))
                     .fillMaxHeight()
                     .clip(IosSquircleShape(99.dp))
-                    .background(Color.White.copy(alpha = 0.94f)),
+                    .background(trackFillColor),
             )
         }
 
@@ -256,7 +342,7 @@ internal fun FluidThinScrubber(
     }
 }
 
-/** 音质胶囊触发按钮：展示当前实时音质标签（如 无损 · 614.8 kbps）与弹性旋转箭头。 */
+/** 音质胶囊触发按钮：展示当前实时音质标签与弹性旋转箭头。 */
 @Composable
 internal fun QualityPillTrigger(
     qualityLabel: String,
@@ -273,8 +359,8 @@ internal fun QualityPillTrigger(
     Row(
         modifier = modifier
             .clip(pillShape)
-            .background(Color.White.copy(alpha = if (expanded) 0.16f else 0.08f))
-            .border(0.75.dp, Color.White.copy(alpha = if (expanded) 0.34f else 0.22f), pillShape)
+            .background(Color.White.copy(alpha = if (expanded) 0.22f else 0.12f))
+            .border(0.75.dp, Color.White.copy(alpha = if (expanded) 0.36f else 0.22f), pillShape)
             .clickable(onClick = onClick)
             .padding(start = 11.dp, end = 7.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -282,14 +368,14 @@ internal fun QualityPillTrigger(
     ) {
         Text(
             text = qualityLabel.ifBlank { "无损" },
-            color = Color.White.copy(alpha = 0.90f),
+            color = Color.White.copy(alpha = 0.92f),
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
         )
         Icon(
             imageVector = Icons.Rounded.KeyboardArrowDown,
             contentDescription = "切换播放音质",
-            tint = Color.White.copy(alpha = 0.82f),
+            tint = Color.White.copy(alpha = 0.84f),
             modifier = Modifier
                 .size(15.dp)
                 .graphicsLayer { rotationZ = chevronAngle },
@@ -297,7 +383,7 @@ internal fun QualityPillTrigger(
     }
 }
 
-/** 音质胶囊正下方弹性展开的统一液态玻璃音质选择器（6 档全覆盖，绝不遮挡上方封面与曲目名）。 */
+/** 音质胶囊正上方弹性展开的统一液态玻璃音质选择器（6 档全覆盖，绝不超出手机底部安全区）。 */
 @Composable
 internal fun QualityPickerDropdown(
     visible: Boolean,
@@ -310,24 +396,24 @@ internal fun QualityPickerDropdown(
         visible = visible,
         modifier = modifier,
         enter = expandVertically(
-            expandFrom = Alignment.Top,
-            animationSpec = spring(dampingRatio = 0.72f, stiffness = 400f),
+            expandFrom = Alignment.Bottom,
+            animationSpec = spring(dampingRatio = 0.74f, stiffness = 400f),
         ) + scaleIn(
-            initialScale = 0.90f,
-            transformOrigin = TransformOrigin(0.5f, 0f),
-            animationSpec = spring(dampingRatio = 0.72f, stiffness = 400f),
+            initialScale = 0.92f,
+            transformOrigin = TransformOrigin(0.5f, 1f),
+            animationSpec = spring(dampingRatio = 0.74f, stiffness = 400f),
         ) + fadeIn(tween(150)),
         exit = shrinkVertically(
-            shrinkTowards = Alignment.Top,
-            animationSpec = tween(160),
-        ) + fadeOut(tween(140)),
+            shrinkTowards = Alignment.Bottom,
+            animationSpec = tween(150),
+        ) + fadeOut(tween(130)),
     ) {
         Column(
             modifier = Modifier
-                .width(228.dp)
+                .width(232.dp)
                 .iosLiquidGlass(
                     cornerRadius = 18.dp,
-                    tintAlpha = 0.86f,
+                    tintAlpha = 0.88f,
                     elevation = 20.dp,
                     isLight = false,
                 )
@@ -382,7 +468,7 @@ internal fun QualityPickerDropdown(
     }
 }
 
-/** 正在播放页底栏面板切换图标按钮（可选右上角评论总数角标）。 */
+/** 正在播放页底栏面板切换图标按钮（Apple Music 风格激活液态高亮圆底 + 可选右上角评论角标）。 */
 @Composable
 internal fun PanelIconButton(
     icon: ImageVector,
@@ -393,16 +479,17 @@ internal fun PanelIconButton(
     Box(contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(IosSquircleShape(11.dp))
-                .background(if (active) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(if (active) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.13f))
+                .border(0.75.dp, Color.White.copy(alpha = if (active) 0.36f else 0.20f), CircleShape)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (active) Color.White else Color.White.copy(alpha = 0.72f),
+                tint = if (active) Color(0xFF14151B) else Color.White.copy(alpha = 0.82f),
                 modifier = Modifier.size(19.dp),
             )
         }
@@ -413,8 +500,8 @@ internal fun PanelIconButton(
                     .align(Alignment.TopEnd)
                     .offset(x = 5.dp, y = (-3).dp)
                     .clip(badgeShape)
-                    .background(Color(0xD91A1B20))
-                    .border(0.65.dp, Color.White.copy(alpha = 0.30f), badgeShape)
+                    .background(Color(0xE6181A22))
+                    .border(0.65.dp, Color.White.copy(alpha = 0.34f), badgeShape)
                     .padding(horizontal = 4.5.dp, vertical = 1.dp),
             ) {
                 Text(

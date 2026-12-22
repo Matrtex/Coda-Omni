@@ -1,4 +1,4 @@
-// Android 与 Wear OS 共享领域模型、逐字歌词与评论/听歌报告模型。
+// Android 与 Wear OS 共享领域模型、音频流解析模型、专辑/歌手详情、逐字歌词与评论/听歌报告模型。
 
 package dev.codaomni.shared
 
@@ -16,35 +16,153 @@ data class SongModel(
     val durationMs: Long = 0L,
     val coverUrl: String? = null,
     val localUri: String? = null,
+    val artistId: String = "",
+    val albumId: String = "",
+    val previewUrl: String? = null,
+    val cid: Long = 0L,
+    val extraJson: String? = null,
+    val coverReferer: String? = null,
 ) {
     val songKey: String get() = "$sourceId:$id"
 }
 
+data class ResolvedAudioModel(
+    val url: String,
+    val qualityLabel: String,
+    val headers: Map<String, String> = emptyMap(),
+    val isTrial: Boolean = false,
+)
+
 data class PlaylistItemModel(
     val id: String,
-    val sourceId: String = "netease",
+    val sourceId: String = "local",
     val sourceName: String = "",
+    val shortName: String = "",
+    val sourceOrder: Int = 100,
     val name: String,
     val coverUrl: String? = null,
     val copywriter: String = "",
     val trackCount: Int = 0,
     val isPersonalized: Boolean = false,
     val isCloud: Boolean = true,
+    val groupName: String = "",
+    val isSubscribed: Boolean = false,
 ) {
     val playlistKey: String get() = "$sourceId:$id"
+
+    val resolvedSourceName: String
+        get() = sourceName.ifBlank { if (sourceId.equals("local", ignoreCase = true)) "本地" else sourceId }
+
+    val shortSourceName: String
+        get() = shortName.ifBlank { resolvedSourceName }
+
+    val resolvedGroupName: String
+        get() = groupName.ifBlank { if (isSubscribed) "收藏的歌单" else "创建的歌单" }
+}
+
+/** 按平台与平台原生分类（创建/收藏/收藏夹等）归类后的用户歌单分组。 */
+data class PlaylistGroupSection(
+    val key: String,
+    val sourceId: String,
+    val sourceName: String,
+    val shortSourceName: String,
+    val groupName: String,
+    val isSubscribed: Boolean,
+    val playlists: List<PlaylistItemModel>,
+) {
+    val sectionTitle: String get() = "$sourceName · $groupName"
+
+    fun chipLabel(multiPlatform: Boolean): String {
+        if (!multiPlatform) return groupName
+        val compactGroup = when (groupName) {
+            "创建的歌单" -> "创建"
+            "收藏的歌单" -> "收藏"
+            "创建的收藏夹" -> "收藏夹"
+            "订阅与收藏夹" -> "订阅"
+            else -> groupName
+        }
+        return "$shortSourceName · $compactGroup"
+    }
+}
+
+/** 将跨平台用户歌单稳定按「插件顺序 -> 创建优先于收藏 -> 原始分组名」归类，供主页、侧边栏与全屏歌单页共用。 */
+fun groupUserPlaylistsByPlatform(playlists: List<PlaylistItemModel>): List<PlaylistGroupSection> {
+    if (playlists.isEmpty()) return emptyList()
+    val buckets = LinkedHashMap<String, MutableList<PlaylistItemModel>>()
+    for (pl in playlists) {
+        val sid = pl.sourceId.trim().lowercase(Locale.US).ifEmpty { "local" }
+        val gName = pl.resolvedGroupName
+        val key = "$sid::${if (pl.isSubscribed) "1" else "0"}::$gName"
+        buckets.getOrPut(key) { mutableListOf() }.add(pl)
+    }
+    return buckets.entries.map { (key, items) ->
+        val first = items.first()
+        val section = PlaylistGroupSection(
+            key = key,
+            sourceId = first.sourceId.trim().lowercase(Locale.US).ifEmpty { "local" },
+            sourceName = first.resolvedSourceName,
+            shortSourceName = first.shortSourceName,
+            groupName = first.resolvedGroupName,
+            isSubscribed = first.isSubscribed,
+            playlists = items,
+        )
+        first.sourceOrder to section
+    }.sortedWith(
+        compareBy<Pair<Int, PlaylistGroupSection>>(
+            { it.first },
+            { it.second.sourceId },
+            { if (it.second.isSubscribed) 1 else 0 },
+        ),
+    ).map { it.second }
 }
 
 data class AlbumItemModel(
     val id: String,
-    val sourceId: String = "netease",
+    val sourceId: String = "",
     val name: String,
     val artistName: String = "未知歌手",
     val coverUrl: String? = null,
     val publishDate: String = "",
     val trackCount: Int = 0,
+    val artistId: String = "",
 ) {
     val albumKey: String get() = "$sourceId:$id"
 }
+
+data class AlbumDetailModel(
+    val id: String,
+    val sourceId: String,
+    val name: String,
+    val artistName: String,
+    val artistId: String = "",
+    val coverUrl: String? = null,
+    val publishDate: String = "",
+    val company: String = "",
+    val description: String = "",
+    val tracks: List<SongModel> = emptyList(),
+)
+
+data class ArtistDetailModel(
+    val id: String,
+    val sourceId: String,
+    val name: String,
+    val aliases: List<String> = emptyList(),
+    val avatarUrl: String? = null,
+    val briefDesc: String = "",
+    val musicSize: Int = 0,
+    val albumSize: Int = 0,
+    val hotSongs: List<SongModel> = emptyList(),
+    val albums: List<AlbumItemModel> = emptyList(),
+)
+
+data class AppUpdateInfoModel(
+    val currentVersion: String,
+    val latestVersion: String,
+    val hasUpdate: Boolean,
+    val releaseUrl: String,
+    val assetUrl: String,
+    val message: String,
+)
 
 data class RecommendBundleModel(
     val tracks: List<SongModel> = emptyList(),

@@ -1,6 +1,7 @@
 // QuickJS 异步网络宿主回调：实现 Coda (coda.net.fetch)、QPlayer (http.request) 与洛雪 (lx.request) 非阻塞 HTTP。
 
 use crate::domain::models::{ParsedManifest, PluginLogEntry};
+use crate::http::network::NetworkProxyManager;
 use crate::runtime::cookie_jar::{is_host_allowed, PluginCookie, PluginCookieJar};
 use crate::runtime::crypto_host::decode_b64_flexible;
 use crate::runtime::host_ops::SandboxState;
@@ -44,7 +45,7 @@ pub fn build_plugin_sandbox_state(
     secrets_dir: &Path,
     cookies_dir: &Path,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
-    http_client: reqwest::Client,
+    network: Arc<NetworkProxyManager>,
 ) -> Arc<SandboxState> {
     let storage_file = storage_dir.join(format!("{}.json", parsed.id));
     let secrets_file = secrets_dir.join(format!("{}.json", parsed.id));
@@ -106,7 +107,8 @@ pub fn build_plugin_sandbox_state(
         registered_sources: Mutex::new(Vec::new()),
         lx_platforms: Mutex::new(Vec::new()),
         logs,
-        http_client,
+        network,
+        overseas: parsed.overseas,
         device_id,
     })
 }
@@ -207,8 +209,30 @@ async fn run_coda_fetch(state: Arc<SandboxState>, args: Value) -> Result<Value, 
         .and_then(|v| v.as_u64())
         .unwrap_or(20_000)
         .clamp(1000, 60_000);
-    let mut req = state
-        .http_client
+    let follow_redirects = !args
+        .get("redirect")
+        .and_then(|v| v.as_str())
+        .map(|s| s.eq_ignore_ascii_case("manual"))
+        .unwrap_or(false);
+    let req_insecure_local = args
+        .get("insecureLocalTls")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let host_lower = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    let is_loopback_host = host_lower == "localhost"
+        || host_lower == "127.0.0.1"
+        || host_lower == "::1"
+        || host_lower.starts_with("localhost.");
+    let insecure_local = req_insecure_local && is_loopback_host;
+    let client = if !follow_redirects || insecure_local {
+        state
+            .network
+            .build_specialized_client(state.overseas, &final_url, follow_redirects, insecure_local)
+            .map_err(|e| ("network", e))?
+    } else {
+        state.network.client_for_plugin(state.overseas, &final_url)
+    };
+    let mut req = client
         .request(method, &final_url)
         .headers(headers)
         .timeout(Duration::from_millis(timeout_ms));
@@ -263,6 +287,7 @@ async fn run_coda_fetch(state: Arc<SandboxState>, args: Value) -> Result<Value, 
         "url": res_url,
         "redirected": redirected,
         "headers": out_headers,
+        "setCookies": set_cookies,
         "text": text,
         "bodyBase64": B64_STD.encode(&bytes),
     }))
@@ -304,7 +329,8 @@ async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, 
         .unwrap_or(10_000)
         .clamp(1000, 30_000);
     let mut req = state
-        .http_client
+        .network
+        .client_for_plugin(state.overseas, raw_url)
         .request(method, raw_url)
         .headers(headers)
         .timeout(Duration::from_millis(timeout_ms));
@@ -370,7 +396,8 @@ async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'
         .unwrap_or(15_000)
         .clamp(1000, 30_000);
     let mut req = state
-        .http_client
+        .network
+        .client_for_url(raw_url)
         .request(method, raw_url)
         .headers(headers)
         .timeout(Duration::from_millis(timeout_ms));

@@ -1,8 +1,10 @@
-// Android 正在播放页子面板集合：紧凑曲目头、待播队列与支持手动滚动 38% 黄金区聚焦的逐字同步歌词面板。
+// Android 正在播放页歌词子面板：智能识别中文短句居中大字排版 + 英文长句左对齐排版、一键对齐切换、上下羽化与逐字卡拉 OK 高亮。
 
 package dev.codaomni.android.ui.nowplaying
 
-import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -10,7 +12,6 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,17 +19,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
+import androidx.compose.material.icons.rounded.FormatAlignCenter
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,149 +42,48 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.codaomni.android.ui.components.AnimatedEqualizerWave
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.shared.LyricCursorModel
 import dev.codaomni.shared.LyricLineModel
-import dev.codaomni.shared.SongModel
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.floor
 
-@Composable
-internal fun CompactNowPlayingHeader(
-    song: SongModel,
-    artwork: ImageBitmap?,
-    isLiked: Boolean,
-    onReturnToArtwork: () -> Unit,
-    onToggleLike: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onReturnToArtwork)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(IosSquircleShape(11.dp))
-                .background(Color(0xFF1A1B21)),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (artwork != null) {
-                Image(
-                    bitmap = artwork,
-                    contentDescription = song.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White.copy(alpha = 0.38f))
-            }
+/** 计算歌词视觉长度以智能区分短诗意中文行与多词长行（中文字符按 1.45 宽计，英文按 1.0 计）。 */
+private fun shouldDefaultCenterLyrics(lyrics: List<LyricLineModel>): Boolean {
+    if (lyrics.isEmpty()) return true
+    if (lyrics.any { it.isSecondaryAgent }) return false
+    var sum = 0f
+    var count = 0
+    for (line in lyrics) {
+        val text = line.text.trim()
+        if (text.isEmpty()) continue
+        var visualLen = 0f
+        for (ch in text) {
+            visualLen += if (ch.code > 0x2E80) 1.45f else 1.0f
         }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = song.title,
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = song.artistText,
-                color = Color.White.copy(alpha = 0.68f),
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        IconButton(onClick = onToggleLike) {
-            Icon(
-                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = "喜欢",
-                tint = if (isLiked) Color(0xFFFA2D48) else Color.White,
-            )
-        }
+        sum += visualLen
+        count++
     }
+    return count > 0 && (sum / count) <= 17.5f
 }
 
+/** Apple Music 风格大字滚动歌词舞台：短句自动居中饱满排版（消除右侧大面积留白）、长句左对齐、支持一键切换对齐与悬浮偏移微调。 */
 @Composable
-internal fun ColumnScope.NowPlayingQueuePanel(
-    queue: List<SongModel>,
-    currentQueueIndex: Int,
-    isPlaying: Boolean,
-    onSelectQueueIndex: (Int) -> Unit,
-    onRemoveQueueIndex: (Int) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        itemsIndexed(queue, key = { idx, item -> "np-q-${item.songKey}-$idx" }) { idx, item ->
-            val isCurrent = idx == currentQueueIndex
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(IosSquircleShape(13.dp))
-                    .background(Color.White.copy(alpha = if (isCurrent) 0.18f else 0.06f))
-                    .clickable { onSelectQueueIndex(idx) }
-                    .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (isCurrent && isPlaying) {
-                    AnimatedEqualizerWave(color = Color.White, size = 14.dp)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.title,
-                        color = Color.White,
-                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = item.artistText,
-                        color = Color.White.copy(alpha = 0.60f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = { onRemoveQueueIndex(idx) }, modifier = Modifier.size(30.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "移除",
-                        tint = Color.White.copy(alpha = 0.52f),
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ColumnScope.NowPlayingLyricsPanel(
+internal fun NowPlayingLyricsPanel(
     lyrics: List<LyricLineModel>,
     cursor: LyricCursorModel,
     isPlaying: Boolean,
@@ -197,14 +96,18 @@ internal fun ColumnScope.NowPlayingLyricsPanel(
     var manualFocusIndex by remember { mutableStateOf<Int?>(null) }
     var userScrollActive by remember { mutableStateOf(false) }
     var isProgrammaticScroll by remember { mutableStateOf(false) }
+    var showTranslation by remember { mutableStateOf(true) }
+    var offsetControlsOpen by remember { mutableStateOf(false) }
+
+    val autoCentered = remember(lyrics) { shouldDefaultCenterLyrics(lyrics) }
+    var alignOverride by remember(lyrics) { mutableStateOf<Boolean?>(null) }
+    val centerAligned = alignOverride ?: autoCentered
+    val hasAnyTranslation = remember(lyrics) { lyrics.any { !it.translation.isNullOrBlank() } }
 
     LaunchedEffect(isUserDragging) {
-        if (isUserDragging) {
-            userScrollActive = true
-        }
+        if (isUserDragging) userScrollActive = true
     }
 
-    // 监听用户手动滚动与惯性滑行：动态计算距离视野 38% 黄金区最近的歌词行并临时清晰聚焦
     LaunchedEffect(listState, lyrics.size) {
         snapshotFlow {
             Triple(
@@ -216,7 +119,7 @@ internal fun ColumnScope.NowPlayingLyricsPanel(
             if ((isUserDragging || (scrolling && userScrollActive)) && !isProgrammaticScroll && lyrics.isNotEmpty()) {
                 val info = listState.layoutInfo
                 val viewportHeight = (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1)
-                val targetY = info.viewportStartOffset + viewportHeight * 0.38f
+                val targetY = info.viewportStartOffset + viewportHeight * 0.34f
                 val closest = info.visibleItemsInfo.minByOrNull { item ->
                     abs((item.offset + item.size * 0.5f) - targetY)
                 }
@@ -227,7 +130,6 @@ internal fun ColumnScope.NowPlayingLyricsPanel(
         }
     }
 
-    // 停止手动滚动后静置 3.2 秒（播放中）自动丝滑回归当前演唱行
     LaunchedEffect(listState.isScrollInProgress, isUserDragging, userScrollActive, manualFocusIndex, isPlaying) {
         if (!listState.isScrollInProgress && !isUserDragging && userScrollActive && manualFocusIndex != null && isPlaying) {
             delay(3_200L)
@@ -236,7 +138,7 @@ internal fun ColumnScope.NowPlayingLyricsPanel(
             if (cursor.lineIndex in lyrics.indices) {
                 isProgrammaticScroll = true
                 try {
-                    listState.animateScrollToItem(index = cursor.lineIndex, scrollOffset = -220)
+                    listState.animateScrollToItem(index = cursor.lineIndex, scrollOffset = -170)
                 } finally {
                     isProgrammaticScroll = false
                 }
@@ -248,7 +150,7 @@ internal fun ColumnScope.NowPlayingLyricsPanel(
         if (manualFocusIndex == null && !userScrollActive && !listState.isScrollInProgress && cursor.lineIndex in lyrics.indices) {
             isProgrammaticScroll = true
             try {
-                listState.animateScrollToItem(index = cursor.lineIndex, scrollOffset = -220)
+                listState.animateScrollToItem(index = cursor.lineIndex, scrollOffset = -170)
             } finally {
                 isProgrammaticScroll = false
             }
@@ -256,172 +158,277 @@ internal fun ColumnScope.NowPlayingLyricsPanel(
     }
 
     val focusIndex = manualFocusIndex ?: cursor.lineIndex
+    val activeFontSp = if (centerAligned) 32.sp else 29.sp
+    val activeLineHeightSp = if (centerAligned) 42.sp else 38.sp
+    val inactiveFontSp = if (centerAligned) 25.5.sp else 23.5.sp
+    val inactiveLineHeightSp = if (centerAligned) 34.sp else 31.sp
+    val trackingSp = if (centerAligned) 0.5.sp else 0.sp
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth(),
-        contentPadding = PaddingValues(top = 150.dp, bottom = 240.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        if (lyrics.isEmpty()) {
-            item {
-                Text(
-                    text = "暂无同步歌词",
-                    color = Color.White.copy(alpha = 0.55f),
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 48.dp),
-                )
-            }
-        } else {
-            itemsIndexed(lyrics) { idx, line ->
-                val isFocused = idx == focusIndex
-                val isSingingActive = idx == cursor.lineIndex && manualFocusIndex == null
-                val dist = if (focusIndex >= 0) abs(idx - focusIndex) else idx
-                val blurDp = if (isFocused) 0.dp else (dist * 2.1f).coerceAtMost(9.5f).dp
-                val lineAlpha = when (dist) {
-                    0 -> 1.0f
-                    1 -> 0.46f
-                    2 -> 0.30f
-                    3 -> 0.19f
-                    4 -> 0.11f
-                    else -> 0.06f
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.10f to Color.Black,
+                            0.84f to Color.Black,
+                            1.0f to Color.Transparent,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
+            contentPadding = PaddingValues(top = 68.dp, bottom = 156.dp, start = 4.dp, end = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            if (lyrics.isEmpty()) {
+                item {
+                    Text(
+                        text = "暂无同步歌词",
+                        color = Color.White.copy(alpha = 0.60f),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 64.dp),
+                    )
                 }
-                val align = if (line.isSecondaryAgent) TextAlign.End else TextAlign.Start
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .alpha(lineAlpha)
-                        .blur(blurDp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) {
-                            userScrollActive = false
-                            manualFocusIndex = null
-                            onSeek(line.startMs)
-                        }
-                        .padding(vertical = 4.dp),
-                ) {
-                    if (isSingingActive) {
-                        val fullText = line.text
-                        val totalChars = fullText.length
-                        val charCursor = if (line.words.isNotEmpty()) {
-                            var acc = 0f
-                            for ((wIdx, w) in line.words.withIndex()) {
-                                if (wIdx < cursor.wordIndex) {
-                                    acc += w.text.length
-                                } else if (wIdx == cursor.wordIndex) {
-                                    acc += w.text.length * cursor.wordProgress.coerceIn(0f, 1f)
-                                    break
-                                } else {
-                                    break
-                                }
+            } else {
+                itemsIndexed(lyrics) { idx, line ->
+                    val isFocused = idx == focusIndex
+                    val isSingingActive = idx == cursor.lineIndex && manualFocusIndex == null
+                    val dist = if (focusIndex >= 0) abs(idx - focusIndex) else idx
+                    val blurDp = if (isFocused) 0.dp else (dist * 1.45f).coerceAtMost(5.5f).dp
+                    val lineAlpha = when (dist) {
+                        0 -> 1.0f
+                        1 -> 0.48f
+                        2 -> 0.30f
+                        3 -> 0.18f
+                        else -> 0.10f
+                    }
+                    val align = when {
+                        line.isSecondaryAgent -> TextAlign.End
+                        centerAligned -> TextAlign.Center
+                        else -> TextAlign.Start
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .alpha(lineAlpha)
+                            .blur(blurDp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                userScrollActive = false
+                                manualFocusIndex = null
+                                onSeek(line.startMs)
                             }
-                            acc.coerceIn(0f, totalChars.toFloat())
-                        } else {
-                            (cursor.wordProgress.coerceIn(0f, 1f) * totalChars).coerceIn(0f, totalChars.toFloat())
-                        }
-                        val solidCount = floor(charCursor).toInt().coerceIn(0, totalChars)
-                        val frac = charCursor - solidCount
-                        val annotated = buildAnnotatedString {
-                            if (solidCount > 0) {
-                                withStyle(SpanStyle(color = Color.White)) {
-                                    append(fullText.substring(0, solidCount))
+                            .padding(vertical = 3.dp),
+                    ) {
+                        if (isSingingActive) {
+                            val fullText = line.text
+                            val totalChars = fullText.length
+                            val charCursor = if (line.words.isNotEmpty()) {
+                                var acc = 0f
+                                for ((wIdx, w) in line.words.withIndex()) {
+                                    if (wIdx < cursor.wordIndex) {
+                                        acc += w.text.length
+                                    } else if (wIdx == cursor.wordIndex) {
+                                        acc += w.text.length * cursor.wordProgress.coerceIn(0f, 1f)
+                                        break
+                                    } else {
+                                        break
+                                    }
                                 }
+                                acc.coerceIn(0f, totalChars.toFloat())
+                            } else {
+                                (cursor.wordProgress.coerceIn(0f, 1f) * totalChars).coerceIn(0f, totalChars.toFloat())
                             }
-                            var nextIdx = solidCount
-                            if (nextIdx < totalChars && charCursor > 0.01f && charCursor < totalChars.toFloat()) {
-                                withStyle(SpanStyle(color = Color.White.copy(alpha = if (frac >= 0.52f) 0.86f else 0.64f))) {
-                                    append(fullText[nextIdx])
+                            val solidCount = floor(charCursor).toInt().coerceIn(0, totalChars)
+                            val frac = charCursor - solidCount
+                            val annotated = buildAnnotatedString {
+                                if (solidCount > 0) {
+                                    withStyle(SpanStyle(color = Color.White)) {
+                                        append(fullText.substring(0, solidCount))
+                                    }
                                 }
-                                nextIdx++
-                                if (nextIdx < totalChars && frac >= 0.65f) {
-                                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.62f))) {
+                                var nextIdx = solidCount
+                                if (nextIdx < totalChars && charCursor > 0.01f && charCursor < totalChars.toFloat()) {
+                                    withStyle(SpanStyle(color = Color.White.copy(alpha = if (frac >= 0.52f) 0.88f else 0.64f))) {
                                         append(fullText[nextIdx])
                                     }
                                     nextIdx++
+                                    if (nextIdx < totalChars && frac >= 0.65f) {
+                                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.60f))) {
+                                            append(fullText[nextIdx])
+                                        }
+                                        nextIdx++
+                                    }
+                                }
+                                if (nextIdx < totalChars) {
+                                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.42f))) {
+                                        append(fullText.substring(nextIdx))
+                                    }
                                 }
                             }
-                            if (nextIdx < totalChars) {
-                                withStyle(SpanStyle(color = Color.White.copy(alpha = 0.42f))) {
-                                    append(fullText.substring(nextIdx))
-                                }
-                            }
+                            Text(
+                                text = annotated,
+                                fontSize = activeFontSp,
+                                lineHeight = activeLineHeightSp,
+                                letterSpacing = trackingSp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = align,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            Text(
+                                text = line.text,
+                                color = Color.White,
+                                fontSize = if (isFocused) activeFontSp else inactiveFontSp,
+                                lineHeight = if (isFocused) activeLineHeightSp else inactiveLineHeightSp,
+                                letterSpacing = trackingSp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = align,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
-                        Text(
-                            text = annotated,
-                            fontSize = 30.sp,
-                            lineHeight = 39.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = align,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else {
-                        Text(
-                            text = line.text,
-                            color = Color.White,
-                            fontSize = if (isFocused) 30.sp else 22.5.sp,
-                            lineHeight = if (isFocused) 39.sp else 30.sp,
-                            fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
-                            textAlign = align,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (!line.romanization.isNullOrBlank()) {
-                        Text(
-                            text = line.romanization!!,
-                            color = Color.White.copy(alpha = 0.70f),
-                            fontSize = 12.sp,
-                            textAlign = align,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (!line.translation.isNullOrBlank()) {
-                        Text(
-                            text = line.translation!!,
-                            color = Color.White.copy(alpha = 0.84f),
-                            fontSize = if (isFocused) 16.sp else 14.sp,
-                            textAlign = align,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        if (!line.romanization.isNullOrBlank()) {
+                            Text(
+                                text = line.romanization!!,
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 12.sp,
+                                textAlign = align,
+                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                            )
+                        }
+                        if (showTranslation && !line.translation.isNullOrBlank()) {
+                            Text(
+                                text = line.translation!!,
+                                color = Color.White.copy(alpha = if (isFocused) 0.84f else 0.64f),
+                                fontSize = if (isFocused) 16.sp else 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                lineHeight = 22.sp,
+                                textAlign = align,
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            )
+                        }
                     }
                 }
             }
         }
-    }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text("偏移 %.1fs".format(lyricOffsetMs / 1000.0), color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "-0.5s",
-                color = Color.White,
-                fontSize = 11.5.sp,
-                modifier = Modifier
-                    .clip(IosSquircleShape(99.dp))
-                    .background(Color.White.copy(alpha = 0.14f))
-                    .clickable { onAdjustLyricOffset(-500L) }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-            Text(
-                text = "+0.5s",
-                color = Color.White,
-                fontSize = 11.5.sp,
-                modifier = Modifier
-                    .clip(IosSquircleShape(99.dp))
-                    .background(Color.White.copy(alpha = 0.14f))
-                    .clickable { onAdjustLyricOffset(500L) }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            )
+        // 歌词视口底部悬浮角标：左翻译开关 + 右侧对齐切换 & 折叠偏移调节
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            if (hasAnyTranslation) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (showTranslation) Color.White.copy(alpha = 0.88f)
+                            else Color.White.copy(alpha = 0.16f),
+                        )
+                        .clickable { showTranslation = !showTranslation },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Translate,
+                        contentDescription = "切换歌词翻译",
+                        tint = if (showTranslation) Color(0xFF14151B) else Color.White,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.size(34.dp))
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AnimatedVisibility(visible = offsetControlsOpen, enter = fadeIn(), exit = fadeOut()) {
+                    Row(
+                        modifier = Modifier
+                            .clip(IosSquircleShape(99.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "-0.5s",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(IosSquircleShape(99.dp))
+                                .clickable { onAdjustLyricOffset(-500L) }
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                        )
+                        Text(
+                            text = "%.1fs".format(lyricOffsetMs / 1000.0),
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 10.5.sp,
+                        )
+                        Text(
+                            text = "+0.5s",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(IosSquircleShape(99.dp))
+                                .clickable { onAdjustLyricOffset(500L) }
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable { alignOverride = !centerAligned },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (centerAligned) Icons.Rounded.FormatAlignCenter else Icons.AutoMirrored.Rounded.FormatAlignLeft,
+                        contentDescription = "切换歌词对齐",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (offsetControlsOpen || lyricOffsetMs != 0L) Color.White.copy(alpha = 0.28f)
+                            else Color.White.copy(alpha = 0.14f),
+                        )
+                        .clickable { offsetControlsOpen = !offsetControlsOpen },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "调整歌词偏移",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
 }

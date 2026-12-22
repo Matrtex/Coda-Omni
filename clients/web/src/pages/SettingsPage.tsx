@@ -14,6 +14,7 @@ import {
   Switch,
   triggerLiquidThemeSweep,
 } from '../components/common/LiquidGlassUI';
+import { NetworkProxyCard } from '../components/settings/NetworkProxyCard';
 
 export const SettingsPage: React.FC = () => {
   const {
@@ -276,6 +277,9 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       </GlassCard>
+
+      {/* 网络与代理 */}
+      <NetworkProxyCard bridgeOnline={bridgeOnline} notify={notify} />
 
       {/* 开放跨端同步 */}
       <GlassCard className="section-block p-6 rounded-[24px]">

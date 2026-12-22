@@ -221,6 +221,7 @@ function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string
           url: res.url || finalUrl,
           redirected: res.redirected,
           headers: res.headers,
+          setCookies,
           bytes: async () => new Uint8Array(rawBuf),
           arrayBuffer: async () => rawBuf.buffer.slice(rawBuf.byteOffset, rawBuf.byteOffset + rawBuf.byteLength),
           text: async () => {

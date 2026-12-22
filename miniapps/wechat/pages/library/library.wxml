@@ -1,4 +1,4 @@
-<!-- 微信小程序音乐库与听歌报告页：本地喜欢、播放历史、实时统计与非商业合规说明 -->
+<!-- 微信小程序音乐库、插件中心按需下载与听歌报告页 -->
 <view class="page-shell">
   <view class="glass-card report-card">
     <view class="report-title">我的听歌报告</view>
@@ -39,8 +39,52 @@
     </view>
   </view>
 
+  <view class="glass-card report-card">
+    <view class="sync-row">
+      <view class="report-title">{{catalogName}}（按需点击下载）</view>
+      <view class="glass-pill" bindtap="onRefreshCatalog">刷新</view>
+    </view>
+    <view class="sync-row" wx:for="{{catalogItems}}" wx:key="id">
+      <view class="platform-ident">
+        <image wx:if="{{item.logoPath}}" class="platform-logo" src="{{item.logoPath}}" mode="aspectFill" />
+        <view class="sync-label">{{item.name}} v{{item.version}}</view>
+      </view>
+      <view class="sync-ops">
+        <view
+          wx:if="{{!item.installed || item.updateAvailable}}"
+          class="glass-pill glass-pill-active"
+          data-id="{{item.id}}"
+          data-force="{{item.updateAvailable}}"
+          bindtap="onDownloadCatalogItem"
+        >{{busyPluginId === item.id ? '下载中…' : (item.updateAvailable ? '更新' : '点击下载')}}</view>
+        <view
+          wx:if="{{item.installed}}"
+          class="glass-pill"
+          data-id="{{item.id}}"
+          bindtap="onUninstallPlugin"
+        >卸载</view>
+      </view>
+    </view>
+    <view class="license-body" wx:if="{{catalogItems.length === 0}}">
+      正在通过开放社区协议自动发现扩展目录；若暂未加载，请检查网络后点击「刷新」，或展开下方自定义源。
+    </view>
+    <view class="sync-row" style="margin-top: 12rpx;">
+      <view class="glass-pill" bindtap="onToggleCustomSource">{{showCustomSource ? '收起自定义源' : '高级：自定义源'}}</view>
+      <view wx:if="{{discoveryMode === 'custom'}}" class="glass-pill" bindtap="onResetDiscovery">恢复自动发现</view>
+    </view>
+    <view class="sync-row" wx:if="{{showCustomSource}}">
+      <input
+        class="bridge-input"
+        value="{{repoUrlInput}}"
+        placeholder="可选：输入自定义 catalog.json 地址"
+        bindinput="onRepoUrlInput"
+      />
+      <view class="glass-pill glass-pill-active" bindtap="onConnectCatalog">应用</view>
+    </view>
+  </view>
+
   <view class="glass-card report-card" wx:if="{{platforms.length > 0}}">
-    <view class="report-title">已接入平台与账号 ({{platforms.length}})</view>
+    <view class="report-title">已下载平台与账号 ({{platforms.length}})</view>
     <view class="sync-row" wx:for="{{platforms}}" wx:key="index">
       <view class="platform-ident">
         <image wx:if="{{item.logoPath}}" class="platform-logo" src="{{item.logoPath}}" mode="aspectFill" />
@@ -60,6 +104,11 @@
           data-id="{{item.source.id}}"
           bindtap="onLogoutPlatform"
         >退出</view>
+        <view
+          class="glass-pill"
+          data-id="{{item.source.pluginId || item.source.id}}"
+          bindtap="onUninstallPlugin"
+        >卸载</view>
       </view>
     </view>
   </view>
@@ -98,7 +147,7 @@
   <view class="glass-card license-card">
     <view class="license-heading">关于 Coda-Omni 原生小程序</view>
     <view class="license-body">
-      本应用遵循 PolyForm Noncommercial License 1.0.0（严禁商业使用），采用全端原生架构、零 web-view 套壳，内置多平台合规访客浏览与本人扫码同步能力。
+      本应用遵循 PolyForm Noncommercial License 1.0.0（严禁商业使用），采用全端原生架构、零 web-view 套壳；本体不含内置商业曲库，按需从插件中心下载音乐平台扩展至本地沙盒运行。
     </view>
   </view>
 </view>

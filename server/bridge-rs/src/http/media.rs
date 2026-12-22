@@ -1,15 +1,91 @@
-// 聚合推荐、聚合搜索、音频解析与防盗链票据、歌词回退、评论及详情转发路由。
+// 纯插件媒体聚合、跨插件完整音源匹配、搜索、热搜、歌词回退、评论与详情路由。
 
-use super::{builtin_media, err_resp, ok, BridgeState};
-use crate::domain::models::{extract_artist_text, PluginEnableMode, QUALITY_ORDER};
+use super::{err_resp, ok, BridgeState};
+use crate::domain::models::{extract_artist_text, PluginEnableMode};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static SHUFFLE_NONCE: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+
+pub(super) fn shuffle_slice<T>(items: &mut [T]) {
+    if items.len() <= 1 {
+        return;
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x517C_C1B7_2722_0A95);
+    let mut state = nanos ^ SHUFFLE_NONCE.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed);
+    if state == 0 {
+        state = 0x2545_F491_4F6C_DD1D;
+    }
+    for i in (1..items.len()).rev() {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let j = (state as usize) % (i + 1);
+        items.swap(i, j);
+    }
+}
+
+fn interleave_buckets(buckets: Vec<Vec<Value>>) -> Vec<Value> {
+    if buckets.len() <= 1 {
+        return buckets.into_iter().next().unwrap_or_default();
+    }
+    let max_len = buckets.iter().map(|b| b.len()).max().unwrap_or(0);
+    let mut merged = Vec::new();
+    for idx in 0..max_len {
+        for b in &buckets {
+            if let Some(item) = b.get(idx) {
+                merged.push(item.clone());
+            }
+        }
+    }
+    merged
+}
+
+/// 若插件返回了带 coverReferer 的封面地址，自动转为本地防盗链图片代理路径。
+pub(crate) fn rewrite_item_cover_proxy(item: &mut Value) {
+    let Some(obj) = item.as_object_mut() else {
+        return;
+    };
+    let referer = obj
+        .get("coverReferer")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if referer.is_empty() {
+        return;
+    }
+    if let Some(cover) = obj.get("coverUrl").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+        if cover.starts_with("http://") || cover.starts_with("https://") {
+            let proxied = format!(
+                "/api/proxy/image?url={}&referer={}",
+                urlencoding::encode(&cover),
+                urlencoding::encode(&referer)
+            );
+            obj.insert("coverUrl".to_string(), Value::String(proxied));
+        }
+    }
+}
+
+fn rewrite_detail_covers(detail: &mut Value) {
+    rewrite_item_cover_proxy(detail);
+    for key in ["tracks", "songs", "hotSongs", "albums"] {
+        if let Some(arr) = detail.get_mut(key).and_then(|v| v.as_array_mut()) {
+            for item in arr {
+                rewrite_item_cover_proxy(item);
+            }
+        }
+    }
+}
 
 #[derive(Deserialize)]
 pub(crate) struct RecommendQuery {
@@ -17,111 +93,103 @@ pub(crate) struct RecommendQuery {
     plugin_id: Option<String>,
 }
 
-/// 聚合推荐（同时兼容标准 recommendations@1 与旧版 recommend@1）。
+/// 并发聚合全部已启用插件的推荐曲目、精选/每日歌单与新碟专辑（个人推荐置顶、其余随机洗牌并跨源交错）。
 pub(crate) async fn aggregate_recommend(
     State(st): State<Arc<BridgeState>>,
     Query(q): Query<RecommendQuery>,
 ) -> Response {
     let filter_id = q.plugin_id.unwrap_or_default();
-    let sources = st.plugin_manager.list_sources();
-    let plugin_ids: HashSet<String> = sources.iter().map(|s| s.id.clone()).collect();
-    let mut tracks: Vec<Value> = Vec::new();
-    let mut playlists: Vec<Value> = Vec::new();
+    let targets: Vec<_> = st
+        .plugin_manager
+        .list_sources()
+        .into_iter()
+        .filter(|s| s.mode == PluginEnableMode::Enabled)
+        .filter(|s| {
+            filter_id.is_empty()
+                || filter_id.eq_ignore_ascii_case("aggregate")
+                || s.id == filter_id
+                || s.plugin_id == filter_id
+        })
+        .collect();
 
-    for src in sources {
-        if src.mode != PluginEnableMode::Enabled {
-            continue;
-        }
-        if !filter_id.is_empty() && src.id != filter_id && src.plugin_id != filter_id {
-            continue;
-        }
-        let mut push_track = |mut s: Value| {
-            if let Some(obj) = s.as_object_mut() {
-                obj.entry("sourceId").or_insert_with(|| Value::String(src.id.clone()));
-                obj.entry("sourceName").or_insert_with(|| Value::String(src.name.clone()));
-            }
-            tracks.push(s);
-        };
-        let mut push_playlist = |mut p: Value| {
-            if let Some(obj) = p.as_object_mut() {
-                obj.entry("sourceId").or_insert_with(|| Value::String(src.id.clone()));
-                obj.entry("sourceName").or_insert_with(|| Value::String(src.name.clone()));
-            }
-            playlists.push(p);
-        };
+    let mut handles = Vec::with_capacity(targets.len());
+    for src in targets {
+        let st_cl = st.clone();
+        handles.push(tokio::spawn(async move {
+            let mut s_tracks: Vec<Value> = Vec::new();
+            let mut s_pls: Vec<Value> = Vec::new();
+            let mut s_albs: Vec<Value> = Vec::new();
 
-        if src.capabilities.iter().any(|c| c == "recommendations@1") {
-            if let Ok(payload) = st
-                .plugin_manager
-                .invoke_capability(&src.id, "recommendations@1", "getRecommendations", &[])
-                .await
-            {
-                if let Some(arr) = payload
-                    .get("songs")
-                    .or_else(|| payload.get("tracks"))
-                    .and_then(|v| v.as_array())
-                {
-                    for s in arr {
-                        push_track(s.clone());
-                    }
+            let tag = |mut v: Value, sid: &str, sname: &str| -> Value {
+                if let Some(obj) = v.as_object_mut() {
+                    obj.entry("sourceId").or_insert_with(|| Value::String(sid.to_string()));
+                    obj.entry("sourceName").or_insert_with(|| Value::String(sname.to_string()));
                 }
-                if let Some(arr) = payload.get("playlists").and_then(|v| v.as_array()) {
-                    for p in arr {
-                        push_playlist(p.clone());
-                    }
-                }
-            } else {
-                if let Ok(Value::Array(arr)) = st
+                rewrite_item_cover_proxy(&mut v);
+                v
+            };
+
+            if src.capabilities.iter().any(|c| c == "recommendations@1") {
+                if let Ok(payload) = st_cl
                     .plugin_manager
-                    .invoke_capability(&src.id, "recommendations@1", "getRecommendedSongs", &[])
+                    .invoke_capability(&src.id, "recommendations@1", "getRecommendations", &[])
                     .await
                 {
-                    for s in arr {
-                        push_track(s);
+                    if let Some(arr) = payload.get("songs").or_else(|| payload.get("tracks")).and_then(|v| v.as_array()) {
+                        s_tracks.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
+                    }
+                    if let Some(arr) = payload.get("playlists").and_then(|v| v.as_array()) {
+                        s_pls.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
+                    }
+                    if let Some(arr) = payload.get("albums").and_then(|v| v.as_array()) {
+                        s_albs.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
+                    }
+                } else {
+                    if let Ok(Value::Array(arr)) = st_cl.plugin_manager.invoke_capability(&src.id, "recommendations@1", "getRecommendedSongs", &[]).await {
+                        s_tracks.extend(arr.into_iter().map(|x| tag(x, &src.id, &src.name)));
+                    }
+                    if let Ok(Value::Array(arr)) = st_cl.plugin_manager.invoke_capability(&src.id, "recommendations@1", "getRecommendedPlaylists", &[]).await {
+                        s_pls.extend(arr.into_iter().map(|x| tag(x, &src.id, &src.name)));
                     }
                 }
-                if let Ok(Value::Array(arr)) = st
-                    .plugin_manager
-                    .invoke_capability(&src.id, "recommendations@1", "getRecommendedPlaylists", &[])
-                    .await
-                {
-                    for p in arr {
-                        push_playlist(p);
+            } else if src.capabilities.iter().any(|c| c == "recommend@1") {
+                if let Ok(payload) = st_cl.plugin_manager.invoke_capability(&src.id, "recommend@1", "getHome", &[]).await {
+                    if let Some(arr) = payload.get("songs").or_else(|| payload.get("tracks")).and_then(|v| v.as_array()) {
+                        s_tracks.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
                     }
-                }
-            }
-        } else if src.capabilities.iter().any(|c| c == "recommend@1") {
-            if let Ok(payload) = st
-                .plugin_manager
-                .invoke_capability(&src.id, "recommend@1", "getHome", &[])
-                .await
-            {
-                if let Some(arr) = payload
-                    .get("songs")
-                    .or_else(|| payload.get("tracks"))
-                    .and_then(|v| v.as_array())
-                {
-                    for s in arr {
-                        push_track(s.clone());
-                    }
-                }
-                if let Some(arr) = payload.get("playlists").and_then(|v| v.as_array()) {
-                    for p in arr {
-                        push_playlist(p.clone());
+                    if let Some(arr) = payload.get("playlists").and_then(|v| v.as_array()) {
+                        s_pls.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
                     }
                 }
             }
+
+            shuffle_slice(&mut s_tracks);
+            let (mut personal, mut general): (Vec<Value>, Vec<Value>) = s_pls
+                .into_iter()
+                .partition(|p| p.get("isPersonalized").and_then(|v| v.as_bool()).unwrap_or(false));
+            shuffle_slice(&mut general);
+            personal.extend(general);
+            shuffle_slice(&mut s_albs);
+            (s_tracks, personal, s_albs)
+        }));
+    }
+
+    let mut track_buckets = Vec::new();
+    let mut pl_buckets = Vec::new();
+    let mut alb_buckets = Vec::new();
+    for h in handles {
+        if let Ok((t, p, a)) = h.await {
+            if !t.is_empty() { track_buckets.push(t); }
+            if !p.is_empty() { pl_buckets.push(p); }
+            if !a.is_empty() { alb_buckets.push(a); }
         }
     }
 
-    let (builtin_tracks, (builtin_playlists, builtin_albums)) = tokio::join!(
-        builtin_media::collect_builtin_recommendations(&st, &filter_id, &plugin_ids),
-        builtin_media::collect_builtin_discover_shelves(&st, &filter_id, &plugin_ids),
-    );
-    tracks.extend(builtin_tracks);
-    playlists.extend(builtin_playlists);
-
-    ok(json!({ "tracks": tracks, "playlists": playlists, "albums": builtin_albums }))
+    ok(json!({
+        "tracks": interleave_buckets(track_buckets),
+        "playlists": interleave_buckets(pl_buckets),
+        "albums": interleave_buckets(alb_buckets),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -132,69 +200,104 @@ pub(crate) struct CommentsBody {
     offset: Option<u64>,
 }
 
-/// 评论转发（同时兼容标准 coda.comments@1 与旧版 comments@1）。
+async fn invoke_comments_on_source(
+    st: &BridgeState,
+    source_id: &str,
+    song: &Value,
+    sort: &str,
+    limit: u64,
+    offset: u64,
+) -> Option<(Vec<Value>, u64, bool)> {
+    let rt = st.plugin_manager.get_source_runtime(source_id)?;
+    let raw = if rt.capabilities.iter().any(|c| c == "coda.comments@1") {
+        st.plugin_manager
+            .invoke_capability(
+                source_id,
+                "coda.comments@1",
+                "getComments",
+                &[song.clone(), Value::String(sort.to_string()), Value::from(offset), Value::from(limit)],
+            )
+            .await
+            .ok()?
+    } else if rt.capabilities.iter().any(|c| c == "comments@1") {
+        st.plugin_manager
+            .invoke_capability(
+                source_id,
+                "comments@1",
+                "getSongComments",
+                &[song.clone(), Value::from(limit), Value::from(offset)],
+            )
+            .await
+            .ok()?
+    } else {
+        return None;
+    };
+    let items = raw
+        .get("items")
+        .or_else(|| raw.get("comments"))
+        .or_else(|| raw.get("hotComments"))
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let total = raw.get("total").and_then(|v| v.as_u64()).unwrap_or(items.len() as u64);
+    let has_more = raw.get("hasMore").and_then(|v| v.as_bool()).unwrap_or(total > items.len() as u64);
+    Some((items, total, has_more))
+}
+
+/// 评论转发：优先原音源插件，若不支持评论则按歌名+歌手跨已安装支持评论的插件自动匹配。
 pub(crate) async fn resolve_comments(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<CommentsBody>,
 ) -> Response {
-    let source_id = body
-        .song
-        .get("sourceId")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
+    let source_id = body.song.get("sourceId").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let limit = body.limit.unwrap_or(20);
     let offset = body.offset.unwrap_or(0);
     let sort = body.sort.unwrap_or_else(|| "hot".to_string());
 
-    if let Some((items, total)) =
-        builtin_media::resolve_builtin_comments(&st, &source_id, &body.song, &sort, limit, offset).await
+    if let Some((items, total, has_more)) =
+        invoke_comments_on_source(&st, &source_id, &body.song, &sort, limit, offset).await
     {
-        return ok(json!({ "items": items, "total": total, "hasMore": total > (items.len() as u64) }));
+        if !items.is_empty() {
+            return ok(json!({ "items": items, "total": total, "hasMore": has_more }));
+        }
     }
 
-    let Some(rt) = st.plugin_manager.get_source_runtime(&source_id) else {
-        return ok(json!({ "items": [], "total": 0, "hasMore": false }));
-    };
-
-    let raw = if rt.capabilities.iter().any(|c| c == "coda.comments@1") {
-        st.plugin_manager
-            .invoke_capability(
-                &source_id,
-                "coda.comments@1",
-                "getComments",
-                &[body.song, Value::String(sort), Value::from(offset), Value::from(limit)],
-            )
-            .await
-            .ok()
-    } else if rt.capabilities.iter().any(|c| c == "comments@1") {
-        st.plugin_manager
-            .invoke_capability(
-                &source_id,
-                "comments@1",
-                "getSongComments",
-                &[body.song, Value::from(limit), Value::from(offset)],
-            )
-            .await
-            .ok()
-    } else {
-        None
-    };
-
-    if let Some(page) = raw {
-        let items = page
-            .get("items")
-            .or_else(|| page.get("comments"))
-            .or_else(|| page.get("hotComments"))
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        return ok(json!({
-            "items": items,
-            "total": page.get("total").cloned().unwrap_or(Value::Null),
-            "hasMore": page.get("hasMore").and_then(|v| v.as_bool()).unwrap_or(false),
-        }));
+    let title = body.song.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if !title.is_empty() {
+        let artist = extract_artist_text(&body.song);
+        let primary_artist = artist.split('/').next().unwrap_or("").trim();
+        let kw = if primary_artist.is_empty() || primary_artist == "未知歌手" {
+            title.to_string()
+        } else {
+            format!("{title} {primary_artist}")
+        };
+        for cand in st.plugin_manager.list_sources() {
+            if cand.id == source_id || cand.mode != PluginEnableMode::Enabled {
+                continue;
+            }
+            let has_comment = cand.capabilities.iter().any(|c| c == "coda.comments@1" || c == "comments@1");
+            let has_search = cand.capabilities.iter().any(|c| c == "search@1");
+            if !has_comment || !has_search {
+                continue;
+            }
+            if let Ok(page) = st
+                .plugin_manager
+                .invoke_capability(&cand.id, "search@1", "searchSongs", &[Value::String(kw.clone()), Value::from(3), Value::from(0)])
+                .await
+            {
+                if let Some(first) = page.get("items").and_then(|v| v.as_array()).and_then(|a| a.first()) {
+                    if let Some((items, total, has_more)) =
+                        invoke_comments_on_source(&st, &cand.id, first, &sort, limit, offset).await
+                    {
+                        if !items.is_empty() {
+                            return ok(json!({ "items": items, "total": total, "hasMore": has_more }));
+                        }
+                    }
+                }
+            }
+        }
     }
+
     ok(json!({ "items": [], "total": 0, "hasMore": false }))
 }
 
@@ -208,12 +311,56 @@ pub(crate) struct DetailBody {
     artist: Option<String>,
 }
 
-/// 歌单/专辑/歌手详情转发（优先内置合规适配器，其次兼容外部插件 catalog@1 与旧版能力）。
+async fn invoke_detail_on_source(
+    st: &BridgeState,
+    source_id: &str,
+    kind: &str,
+    id: &str,
+    name: Option<&str>,
+    artist: Option<&str>,
+) -> Option<Value> {
+    let rt = st.plugin_manager.get_source_runtime(source_id)?;
+    let (legacy_cap, method) = match kind {
+        "playlist" => ("playlist@1", "getPlaylistDetail"),
+        "album" => ("album@1", "getAlbumDetail"),
+        "artist" => ("artist@1", "getArtistDetail"),
+        _ => return None,
+    };
+    let mut detail = if rt.capabilities.iter().any(|c| c == "catalog@1") {
+        let entity = json!({
+            "id": id,
+            "sourceId": source_id,
+            "name": name.unwrap_or(""),
+            "artist": artist.unwrap_or(""),
+        });
+        st.plugin_manager
+            .invoke_capability(source_id, "catalog@1", method, &[entity])
+            .await
+            .ok()?
+    } else if rt.capabilities.iter().any(|c| c == legacy_cap) {
+        st.plugin_manager
+            .invoke_capability(source_id, legacy_cap, method, &[Value::String(id.to_string())])
+            .await
+            .ok()?
+    } else {
+        return None;
+    };
+    if detail.is_null() {
+        return None;
+    }
+    rewrite_detail_covers(&mut detail);
+    Some(detail)
+}
+
+/// 歌单/专辑/歌手详情路由：优先原插件，若原插件无歌手/专辑详情则自动跨已安装支持 catalog@1 的插件按名称补全。
 pub(crate) async fn resolve_detail(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<DetailBody>,
 ) -> Response {
-    if let Some(detail) = builtin_media::resolve_builtin_detail(
+    if !matches!(body.kind.as_str(), "playlist" | "album" | "artist") {
+        return err_resp(StatusCode::BAD_REQUEST, "未知详情类型 kind");
+    }
+    if let Some(detail) = invoke_detail_on_source(
         &st,
         &body.source_id,
         &body.kind,
@@ -225,32 +372,30 @@ pub(crate) async fn resolve_detail(
     {
         return ok(json!({ "detail": detail }));
     }
-    let Some(rt) = st.plugin_manager.get_source_runtime(&body.source_id) else {
-        return ok(json!({ "detail": null }));
-    };
-    let (legacy_cap, method) = match body.kind.as_str() {
-        "playlist" => ("playlist@1", "getPlaylistDetail"),
-        "album" => ("album@1", "getAlbumDetail"),
-        "artist" => ("artist@1", "getArtistDetail"),
-        _ => return err_resp(StatusCode::BAD_REQUEST, "未知详情类型 kind"),
-    };
 
-    let detail = if rt.capabilities.iter().any(|c| c == "catalog@1") {
-        let entity_arg = json!({ "id": body.id, "sourceId": body.source_id });
-        st.plugin_manager
-            .invoke_capability(&body.source_id, "catalog@1", method, &[entity_arg])
+    if matches!(body.kind.as_str(), "artist" | "album") {
+        for cand in st.plugin_manager.list_sources() {
+            if cand.id == body.source_id || cand.mode != PluginEnableMode::Enabled {
+                continue;
+            }
+            if !cand.capabilities.iter().any(|c| c == "catalog@1") {
+                continue;
+            }
+            if let Some(detail) = invoke_detail_on_source(
+                &st,
+                &cand.id,
+                &body.kind,
+                "",
+                body.name.as_deref(),
+                body.artist.as_deref(),
+            )
             .await
-            .ok()
-    } else if rt.capabilities.iter().any(|c| c == legacy_cap) {
-        st.plugin_manager
-            .invoke_capability(&body.source_id, legacy_cap, method, &[Value::String(body.id)])
-            .await
-            .ok()
-    } else {
-        None
-    };
-
-    ok(json!({ "detail": detail }))
+            {
+                return ok(json!({ "detail": detail }));
+            }
+        }
+    }
+    ok(json!({ "detail": null }))
 }
 
 #[derive(Deserialize)]
@@ -286,7 +431,6 @@ pub(crate) async fn aggregate_search(
         .filter(|s| s.mode == PluginEnableMode::Enabled && s.capabilities.iter().any(|c| c == "search@1"))
         .filter(|s| filter_ids.is_empty() || filter_ids.contains(&s.id))
         .collect();
-    let plugin_ids: HashSet<String> = targets.iter().map(|s| s.id.clone()).collect();
 
     let mut handles = Vec::new();
     for src in targets {
@@ -295,12 +439,7 @@ pub(crate) async fn aggregate_search(
         handles.push(tokio::spawn(async move {
             match st_cl
                 .plugin_manager
-                .invoke_capability(
-                    &src.id,
-                    "search@1",
-                    method,
-                    &[Value::String(kw), Value::from(limit), Value::from(offset)],
-                )
+                .invoke_capability(&src.id, "search@1", method, &[Value::String(kw), Value::from(limit), Value::from(offset)])
                 .await
             {
                 Ok(page) => {
@@ -313,7 +452,9 @@ pub(crate) async fn aggregate_search(
                         .map(|mut item| {
                             if let Some(obj) = item.as_object_mut() {
                                 obj.insert("sourceId".to_string(), Value::String(src.id.clone()));
+                                obj.entry("sourceName").or_insert_with(|| Value::String(src.name.clone()));
                             }
+                            rewrite_item_cover_proxy(&mut item);
                             item
                         })
                         .collect();
@@ -325,12 +466,7 @@ pub(crate) async fn aggregate_search(
                         "hasMore": page.get("hasMore").cloned().unwrap_or(Value::Bool(false)),
                     })
                 }
-                Err(err) => json!({
-                    "sourceId": src.id,
-                    "sourceName": src.name,
-                    "items": [],
-                    "error": err,
-                }),
+                Err(err) => json!({ "sourceId": src.id, "sourceName": src.name, "items": [], "error": err }),
             }
         }));
     }
@@ -341,256 +477,5 @@ pub(crate) async fn aggregate_search(
             results.push(bucket);
         }
     }
-    let builtin_buckets = builtin_media::collect_builtin_search(
-        &st,
-        &body.keyword,
-        stype,
-        limit,
-        offset,
-        &filter_ids,
-        &plugin_ids,
-    )
-    .await;
-    results.extend(builtin_buckets);
     ok(json!({ "results": results }))
-}
-
-#[derive(Deserialize)]
-pub(crate) struct PlaybackBody {
-    song: Value,
-    quality: Option<String>,
-}
-
-fn attach_proxy_ticket(st: &BridgeState, audio: &mut Value) {
-    let Some(obj) = audio.as_object_mut() else {
-        return;
-    };
-    let Some(url) = obj.get("url").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
-        return;
-    };
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return;
-    }
-    let mut map: HashMap<String, String> = HashMap::new();
-    if let Some(hdrs) = obj.get("headers").and_then(|v| v.as_object()) {
-        for (k, v) in hdrs {
-            if let Some(s) = v.as_str() {
-                map.insert(k.clone(), s.to_string());
-            }
-        }
-    }
-    let ticket = st.proxy_tickets.issue(url, map);
-    obj.insert(
-        "proxiedUrl".to_string(),
-        Value::String(format!("/api/proxy/audio?ticket={ticket}")),
-    );
-}
-
-pub(crate) async fn resolve_playback(
-    State(st): State<Arc<BridgeState>>,
-    Json(body): Json<PlaybackBody>,
-) -> Response {
-    let requested = body.quality.unwrap_or_else(|| "lossless".to_string());
-    let source_id = body.song.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
-
-    // 1. 优先歌曲原来源插件，按音质阶梯自动降级
-    if let Some(rt) = st.plugin_manager.get_source_runtime(source_id) {
-        if rt.capabilities.iter().any(|c| c == "playback.audio@1") {
-            let idx = QUALITY_ORDER
-                .iter()
-                .position(|&q| q == requested.as_str())
-                .unwrap_or(3);
-            let mut tiers: Vec<String> = vec![requested.clone()];
-            for &lower in QUALITY_ORDER[..idx].iter().rev() {
-                if lower != requested {
-                    tiers.push(lower.to_string());
-                }
-            }
-            for tier in tiers {
-                if let Ok(mut audio) = st
-                    .plugin_manager
-                    .invoke_capability(
-                        source_id,
-                        "playback.audio@1",
-                        "getAudioSource",
-                        &[body.song.clone(), Value::String(tier.clone())],
-                    )
-                    .await
-                {
-                    if audio.get("url").and_then(|v| v.as_str()).map(|u| !u.is_empty()).unwrap_or(false) {
-                        if let Some(obj) = audio.as_object_mut() {
-                            obj.entry("quality").or_insert_with(|| Value::String(tier));
-                            obj.insert("resolvedBy".to_string(), Value::String(rt.name.clone()));
-                        }
-                        attach_proxy_ticket(&st, &mut audio);
-                        return ok(json!({ "audio": audio }));
-                    }
-                }
-            }
-        }
-    }
-
-    // 1.5 内置多平台合规适配器音频流解析：若原平台仅有 30s 试听片段或无访客流，自动合规匹配其他已启用平台的完整公开音频
-    let primary_builtin =
-        builtin_media::resolve_builtin_audio(&st, source_id, &body.song, &requested).await;
-    if let Some(mut builtin_audio) = primary_builtin.clone() {
-        if !builtin_media::is_trial_audio(&builtin_audio) {
-            attach_proxy_ticket(&st, &mut builtin_audio);
-            return ok(json!({ "audio": builtin_audio }));
-        }
-        if let Some(mut full_audio) = builtin_media::resolve_builtin_cross_platform(
-            &st,
-            source_id,
-            &body.song,
-            &requested,
-            true,
-        )
-        .await
-        {
-            attach_proxy_ticket(&st, &mut full_audio);
-            return ok(json!({ "audio": full_audio }));
-        }
-        attach_proxy_ticket(&st, &mut builtin_audio);
-        return ok(json!({ "audio": builtin_audio }));
-    }
-    if let Some(mut fallback_audio) = builtin_media::resolve_builtin_cross_platform(
-        &st,
-        source_id,
-        &body.song,
-        &requested,
-        false,
-    )
-    .await
-    {
-        attach_proxy_ticket(&st, &mut fallback_audio);
-        return ok(json!({ "audio": fallback_audio }));
-    }
-
-    // 2. 支持 foreignSongs 的跨源换源插件
-    for src in st.plugin_manager.list_foreign_playback_sources(source_id) {
-        let artists_vec: Vec<Value> = extract_artist_text(&body.song)
-            .split(" / ")
-            .map(|s| Value::String(s.to_string()))
-            .collect();
-        let album_str = body
-            .song
-            .get("album")
-            .and_then(|a| a.as_str().or_else(|| a.get("name").and_then(|n| n.as_str())))
-            .unwrap_or("");
-        let foreign_song = json!({
-            "source": source_id,
-            "id": body.song.get("id").cloned().unwrap_or(Value::Null),
-            "data": body.song.get("data").cloned().unwrap_or(Value::Null),
-            "title": body.song.get("title").cloned().unwrap_or(Value::String(String::new())),
-            "artists": artists_vec,
-            "album": album_str,
-            "durationMs": body.song.get("durationMs").cloned().unwrap_or(Value::from(0)),
-        });
-        if let Ok(mut audio) = st
-            .plugin_manager
-            .invoke_capability(
-                &src.source_id,
-                "playback.audio@1",
-                "getAudioSource",
-                &[foreign_song, Value::String(requested.clone())],
-            )
-            .await
-        {
-            if audio.get("url").and_then(|v| v.as_str()).map(|u| !u.is_empty()).unwrap_or(false) {
-                if let Some(obj) = audio.as_object_mut() {
-                    obj.insert("resolvedBy".to_string(), Value::String(src.name));
-                }
-                attach_proxy_ticket(&st, &mut audio);
-                return ok(json!({ "audio": audio }));
-            }
-        }
-    }
-
-    // 3. 洛雪自定义音源脚本回退
-    if let Some(mut lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
-        attach_proxy_ticket(&st, &mut lx_audio);
-        return ok(json!({ "audio": lx_audio }));
-    }
-
-    err_resp(StatusCode::NOT_FOUND, "未能从已启用的插件或自定义音源解析到可用音频流")
-}
-
-#[derive(Deserialize)]
-pub(crate) struct LyricsBody {
-    song: Value,
-    #[serde(rename = "allowCommunityFallback")]
-    allow_community_fallback: Option<bool>,
-}
-
-pub(crate) async fn resolve_lyrics(
-    State(st): State<Arc<BridgeState>>,
-    Json(body): Json<LyricsBody>,
-) -> Response {
-    let source_id = body.song.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
-    if let Some(rt) = st.plugin_manager.get_source_runtime(source_id) {
-        if rt.capabilities.iter().any(|c| c == "lyrics@1") {
-            if let Ok(mut payload) = st
-                .plugin_manager
-                .invoke_capability(source_id, "lyrics@1", "getLyrics", &[body.song.clone()])
-                .await
-            {
-                let has_content = payload.get("instrumental").and_then(|v| v.as_bool()).unwrap_or(false)
-                    || payload.get("lrc").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false)
-                    || payload
-                        .get("main")
-                        .and_then(|m| m.get("text"))
-                        .and_then(|v| v.as_str())
-                        .map(|s| !s.is_empty())
-                        .unwrap_or(false);
-                if has_content {
-                    if let Some(obj) = payload.as_object_mut() {
-                        obj.insert("provider".to_string(), Value::String(rt.name));
-                    }
-                    return ok(json!({ "lyrics": payload }));
-                }
-            }
-        }
-    }
-
-    if body.allow_community_fallback.unwrap_or(true) {
-        if let Some(ttml) = builtin_media::fetch_amll_ttml_lyrics(&st.http_client, source_id, &body.song).await {
-            return ok(json!({ "lyrics": ttml }));
-        }
-    }
-
-    if let Some(builtin_lyrics) = builtin_media::resolve_builtin_lyrics(&st, source_id, &body.song).await {
-        return ok(json!({ "lyrics": builtin_lyrics }));
-    }
-
-    if body.allow_community_fallback.unwrap_or(true) {
-        if let Some(fallback) = builtin_media::fetch_community_lyrics(&st.http_client, &body.song).await {
-            return ok(json!({ "lyrics": fallback }));
-        }
-    }
-    ok(json!({ "lyrics": null }))
-}
-
-#[derive(Deserialize)]
-pub(crate) struct HotSearchQuery {
-    #[serde(rename = "sourceId")]
-    source_id: Option<String>,
-}
-
-/// 获取指定平台或聚合多平台的实时热门搜索词（每次随机洗牌返回）。
-pub(crate) async fn hot_search_keywords(
-    State(st): State<Arc<BridgeState>>,
-    Query(q): Query<HotSearchQuery>,
-) -> Response {
-    let source_id = q.source_id.unwrap_or_else(|| "aggregate".to_string());
-    let keywords = if st.builtin_enabled {
-        st.providers
-            .hot_search_keywords(&st.http_client, &source_id)
-            .await
-    } else {
-        Vec::new()
-    };
-    ok(json!({
-        "sourceId": source_id,
-        "keywords": keywords,
-    }))
 }

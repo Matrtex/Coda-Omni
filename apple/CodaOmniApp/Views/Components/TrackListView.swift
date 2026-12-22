@@ -38,6 +38,7 @@ struct TrackListView: View {
     let primaryInk: Color
     let secondaryInk: Color
     let hairline: Color
+    var onOpenArtist: ((SongModel) -> Void)? = nil
 
     var body: some View {
         LazyVStack(spacing: 0) {
@@ -99,6 +100,9 @@ struct TrackListView: View {
                         Button("立即播放") { audio.playTracks(tracks, startIndex: idx) }
                         Button("下一首播放") { audio.enqueueNext(song) }
                         Button("加入播放列表") { audio.addToQueue(song) }
+                        if let onOpenArtist {
+                            Button("查看歌手：\(song.artistText)") { onOpenArtist(song) }
+                        }
                         Button(audio.isFavorite(song) ? "取消喜欢" : "加入我喜欢") { audio.toggleFavorite(song) }
                     }
 

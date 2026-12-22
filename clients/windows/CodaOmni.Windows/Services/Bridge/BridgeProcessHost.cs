@@ -83,15 +83,17 @@ public sealed class BridgeProcessHost : IDisposable
             using var resp = await http.GetAsync($"{baseUrl.TrimEnd('/')}/api/health");
             if (!resp.IsSuccessStatusCode) return false;
             var body = await resp.Content.ReadAsStringAsync();
-            // 仅复用包含内置多平台、代理音流、目录详情与网易云 EAPI 扫码的最新内核，自动淘汰旧版残留进程
-            return body.Contains("builtinPlatformCount", StringComparison.Ordinal)
+            // 仅复用包含纯插件按需架构、代理音流、目录详情、网络代理与歌单分组的最新内核，自动淘汰旧版残留进程
+            return body.Contains("pluginOnlyMode", StringComparison.Ordinal)
+                && body.Contains("pluginHubV1", StringComparison.Ordinal)
                 && body.Contains("alwaysProxyAudio", StringComparison.Ordinal)
                 && body.Contains("catalogDetail", StringComparison.Ordinal)
-                && body.Contains("neteaseEapiQr", StringComparison.Ordinal)
                 && body.Contains("recommendShelves", StringComparison.Ordinal)
                 && body.Contains("commentTotals", StringComparison.Ordinal)
                 && body.Contains("hotSearch", StringComparison.Ordinal)
-                && body.Contains("qqAuthV2", StringComparison.Ordinal);
+                && body.Contains("networkProxy", StringComparison.Ordinal)
+                && body.Contains("nativeAuthV2", StringComparison.Ordinal)
+                && body.Contains("playlistGrouping", StringComparison.Ordinal);
         }
         catch
         {

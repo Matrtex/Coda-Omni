@@ -31,6 +31,8 @@ android {
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("io.github.dokar3:quickjs-kt:1.0.0-alpha13")
+    testImplementation("io.github.dokar3:quickjs-kt-jvm:1.0.0-alpha13")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

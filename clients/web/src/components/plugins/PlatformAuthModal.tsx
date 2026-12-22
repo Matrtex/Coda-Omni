@@ -10,7 +10,7 @@ import {
 } from '../../services/bridgeApi';
 import { GlassButton, GlassCard, LiquidSegmentTabs } from '../common/LiquidGlassUI';
 
-type LoginMode = 'web' | 'qr' | 'sms' | 'cookie';
+type LoginMode = 'web' | 'qr' | 'sms' | 'password' | 'cookie';
 
 interface PlatformAuthModalProps {
   source: ActiveSourceSummary;
@@ -26,12 +26,13 @@ export const PlatformAuthModal: React.FC<PlatformAuthModalProps> = ({
   onSuccess,
 }) => {
   const availableModes: Array<{ value: LoginMode; label: string }> = [
-    ...(auth.webLogin
-      ? [{ value: 'web' as const, label: source.id === 'itunes' ? 'Apple 官方登录' : '官方页面登录' }]
-      : []),
     ...(auth.qr ? [{ value: 'qr' as const, label: '扫码登录' }] : []),
-    ...(auth.sms ? [{ value: 'sms' as const, label: '短信验证码' }] : []),
-    ...(!auth.webLogin && (auth.cookie || (!auth.qr && !auth.sms))
+    ...(auth.sms ? [{ value: 'sms' as const, label: '手机验证码' }] : []),
+    ...(auth.password ? [{ value: 'password' as const, label: '密码登录' }] : []),
+    ...(auth.webLogin
+      ? [{ value: 'web' as const, label: auth.webLoginTitle || '官方登录页' }]
+      : []),
+    ...(auth.cookie || (!auth.qr && !auth.sms && !auth.password && !auth.webLogin)
       ? [{ value: 'cookie' as const, label: 'Cookie 凭据' }]
       : []),
   ];
@@ -48,6 +49,7 @@ export const PlatformAuthModal: React.FC<PlatformAuthModalProps> = ({
   const [countryCode, setCountryCode] = useState('86');
   const [phone, setPhone] = useState('');
   const [smsCode, setSmsCode] = useState('');
+  const [password, setPassword] = useState('');
   const [cooldown, setCooldown] = useState(0);
   const [cookieInput, setCookieInput] = useState('');
 
@@ -148,6 +150,20 @@ export const PlatformAuthModal: React.FC<PlatformAuthModalProps> = ({
     }
   };
 
+  const handlePasswordLogin = async () => {
+    if (!phone.trim() || !password) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await bridgeApi.passwordLogin(source.id, phone.trim(), password, countryCode.trim() || '86');
+      onSuccess(res.profile?.nickname);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCookieLogin = async () => {
     if (!cookieInput.trim()) return;
     setBusy(true);
@@ -224,30 +240,32 @@ export const PlatformAuthModal: React.FC<PlatformAuthModalProps> = ({
                 1. 在官方页面登录您的 {source.name} 账号
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                点击下方按钮直达 Apple 官方登录页，支持通行密钥与双重认证，登录后可同步您的 iCloud 资料库歌单与推荐。
+                {auth.webLoginHint ||
+                  `点击下方按钮直达 ${source.name} 官方登录页，支持手机号、通行密钥与扫码登录，凭据仅保存于本地沙盒。`}
               </div>
               <GlassButton
                 material="tinted"
                 className="bg-[#3f82f8] text-white w-full justify-center"
                 icon={<ExternalLink size={14} />}
                 iconPosition="start"
-                onClick={() =>
-                  window.open(auth.webLoginUrl || 'https://music.apple.com/cn/login', '_blank', 'noopener,noreferrer')
-                }
+                disabled={!auth.webLoginUrl}
+                onClick={() => {
+                  if (auth.webLoginUrl) window.open(auth.webLoginUrl, '_blank', 'noopener,noreferrer');
+                }}
               >
-                打开 Apple Music 官方登录页
+                打开 {source.name} 官方登录页
               </GlassButton>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                2. 登录后在页面控制台执行提取命令并粘贴令牌
+                2. 登录后在页面控制台执行提取命令并粘贴 {auth.webLoginTokenLabel || '登录凭据'}
               </span>
               <GlassButton
                 size="sm"
                 icon={<Copy size={12} />}
                 iconPosition="start"
                 onClick={() => {
-                  const cmd = "copy(document.cookie.match(/media-user-token=([^;]+)/)?.[1] || '')";
+                  const cmd = auth.webLoginExtractScript || 'copy(document.cookie)';
                   void navigator.clipboard?.writeText(cmd).then(() => setCopiedSnippet(true));
                 }}
               >
@@ -258,7 +276,7 @@ export const PlatformAuthModal: React.FC<PlatformAuthModalProps> = ({
               value={cookieInput}
               onChange={(e) => setCookieInput(e.target.value)}
               rows={3}
-              placeholder="在此粘贴 media-user-token 或完整 Cookie 凭据..."
+              placeholder={`在此粘贴 ${auth.webLoginTokenLabel || '登录令牌或 Cookie 凭据'}...`}
               style={{
                 width: '100%',
                 borderRadius: 14,
@@ -279,7 +297,7 @@ export const PlatformAuthModal: React.FC<PlatformAuthModalProps> = ({
               disabled={busy || !cookieInput.trim()}
               onClick={() => void handleCookieLogin()}
             >
-              验证并同步 Apple Music 资料库
+              验证并登录 {source.name}
             </GlassButton>
           </div>
         )}
@@ -416,10 +434,54 @@ export const PlatformAuthModal: React.FC<PlatformAuthModalProps> = ({
           </div>
         )}
 
+        {mode === 'password' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <div className="search-box" style={{ width: 76, height: 40 }}>
+                <input
+                  value={countryCode}
+                  onChange={(e) => setCountryCode(e.target.value)}
+                  placeholder="86"
+                  aria-label="国际区号"
+                />
+              </div>
+              <div className="search-box" style={{ flex: 1, height: 40 }}>
+                <Smartphone size={15} style={{ color: 'var(--text-tertiary)' }} />
+                <input
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="输入手机号"
+                  aria-label="手机号"
+                />
+              </div>
+            </div>
+            <div className="search-box" style={{ height: 40 }}>
+              <KeyRound size={15} style={{ color: 'var(--text-tertiary)' }} />
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="输入登录密码（本地 MD5 加密提交）"
+                aria-label="登录密码"
+              />
+            </div>
+            <GlassButton
+              material="tinted"
+              className="bg-[#3f82f8] text-white w-full justify-center"
+              icon={<CheckCircle2 size={15} />}
+              iconPosition="start"
+              disabled={busy || !phone.trim() || !password}
+              onClick={() => void handlePasswordLogin()}
+            >
+              手机号密码登录
+            </GlassButton>
+          </div>
+        )}
+
         {mode === 'cookie' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-              粘贴该音乐平台网页端或客户端导出的完整 Cookie 字符串（如 <code>MUSIC_U=...</code>），仅存储在本地沙盒：
+              粘贴该音乐平台网页端或客户端导出的完整 Cookie 字符串，仅存储在本地沙盒：
             </div>
             <textarea
               value={cookieInput}

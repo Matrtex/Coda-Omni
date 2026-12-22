@@ -26,13 +26,25 @@ export interface SourceAuthMembership {
 
 export interface SourceAuthState {
   sourceId: string;
+  builtIn?: boolean;
+  enabled?: boolean;
+  brandColor?: string;
+  description?: string;
+  iconUrl?: string | null;
   supported: boolean;
   loggedIn: boolean;
   qr: boolean;
   sms: boolean;
+  password?: boolean;
+  localQuick?: boolean;
   cookie: boolean;
   webLogin?: boolean;
   webLoginUrl?: string | null;
+  webLoginTitle?: string | null;
+  webLoginHint?: string | null;
+  webLoginExtractScript?: string | null;
+  webLoginTokenLabel?: string | null;
+  loginButtonLabel?: string | null;
   qrChannels: QrChannelInfo[];
   hasLibrary: boolean;
   hasLogout: boolean;
@@ -72,6 +84,46 @@ export interface SourceLibraryPayload {
   recentSongs: Song[];
 }
 
+export interface NetworkProxyConfig {
+  mode: 'system' | 'custom' | 'direct';
+  protocol: 'http' | 'https' | 'socks5';
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+  scope: 'overseas' | 'global';
+}
+
+export interface NetworkProxyStatus {
+  ok: boolean;
+  config: NetworkProxyConfig;
+  detectedSystemProxy: string;
+  effectiveProxy: string;
+  active: boolean;
+}
+
+export interface ProxyProbeItem {
+  name: string;
+  ok: boolean;
+  status?: number;
+  latencyMs?: number;
+  message?: string;
+}
+
+export interface LocalQqAccountInfo {
+  uin: string;
+  nickname: string;
+  avatarUrl: string;
+}
+
+export interface LocalQqDetectResult {
+  supported: boolean;
+  protocolAvailable: boolean;
+  sessionToken?: string;
+  hint?: string;
+  accounts: LocalQqAccountInfo[];
+}
+
 export const authApi = {
   getAuthSummary: () => requestJson<{ platforms: PlatformAuthSummaryItem[] }>('/api/auth/summary'),
   getAuthState: (sourceId: string) =>
@@ -92,6 +144,23 @@ export const authApi = {
       `/api/sources/${encodeURIComponent(sourceId)}/auth/sms/login`,
       { phone, code, countryCode }
     ),
+  passwordLogin: (sourceId: string, phone: string, password: string, countryCode = '86') =>
+    postJson<{ ok: boolean; loggedIn: boolean; profile?: SourceAuthProfile | null }>(
+      `/api/sources/${encodeURIComponent(sourceId)}/auth/password`,
+      { phone, password, countryCode }
+    ),
+  detectLocalAccounts: (sourceId: string) =>
+    requestJson<LocalQqDetectResult>(`/api/sources/${encodeURIComponent(sourceId)}/auth/local-accounts`),
+  localQuickLogin: (sourceId: string, uin: string, sessionToken: string) =>
+    postJson<{ ok: boolean; loggedIn: boolean; profile?: SourceAuthProfile | null }>(
+      `/api/sources/${encodeURIComponent(sourceId)}/auth/local-quick`,
+      { uin, sessionToken }
+    ),
+  getNetworkProxy: () => requestJson<NetworkProxyStatus>('/api/network/proxy'),
+  saveNetworkProxy: (cfg: Partial<NetworkProxyConfig>) =>
+    postJson<NetworkProxyStatus>('/api/network/proxy', cfg, 'PUT'),
+  testNetworkProxy: (cfg?: Partial<NetworkProxyConfig>) =>
+    postJson<{ ok: boolean; effectiveProxy: string; probes: ProxyProbeItem[] }>('/api/network/proxy/test', cfg ?? {}),
   cookieLogin: (sourceId: string, cookie: string, methodId?: string) =>
     postJson<{ ok: boolean; loggedIn: boolean; profile?: SourceAuthProfile | null }>(
       `/api/sources/${encodeURIComponent(sourceId)}/auth/cookie`,
@@ -101,6 +170,8 @@ export const authApi = {
     requestJson<{ ok: boolean; loggedIn: boolean }>(`/api/sources/${encodeURIComponent(sourceId)}/auth/logout`, {
       method: 'POST',
     }),
+  togglePlatform: (sourceId: string, enabled: boolean) =>
+    postJson<{ ok: boolean; enabled: boolean }>(`/api/platforms/${encodeURIComponent(sourceId)}/toggle`, { enabled }, 'PATCH'),
   fetchSourceLibrary: (sourceId: string) =>
     requestJson<SourceLibraryPayload>(`/api/sources/${encodeURIComponent(sourceId)}/library`),
 };

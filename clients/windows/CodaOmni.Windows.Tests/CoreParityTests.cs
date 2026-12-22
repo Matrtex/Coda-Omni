@@ -126,35 +126,35 @@ var serverTask = Task.Run(async () =>
         string responseJson = "{}";
 
         if (path == "/api/health")
-            responseJson = "{\"ok\":true}";
+            responseJson = "{\"ok\":true,\"pluginOnlyMode\":true,\"builtinPlatformCount\":0}";
         else if (path == "/api/auth/summary")
-            responseJson = "{\"platforms\":[{\"source\":{\"id\":\"netease\",\"name\":\"网易云音乐\",\"shortName\":\"网易云\",\"glyph\":\"N\"},\"auth\":{\"builtIn\":true,\"enabled\":true,\"supported\":true,\"qr\":true,\"cookie\":true,\"hasLibrary\":true,\"loggedIn\":true,\"profile\":{\"nickname\":\"测试听友\",\"avatarUrl\":\"http://example.invalid/avatar.jpg\"}}}]}";
+            responseJson = "{\"platforms\":[{\"source\":{\"id\":\"demo-music\",\"pluginId\":\"demo-music\",\"name\":\"演示音乐\",\"shortName\":\"演示\",\"glyph\":\"D\",\"iconUrl\":\"/api/plugins/demo-music/icon\",\"order\":10},\"auth\":{\"builtIn\":false,\"enabled\":true,\"supported\":true,\"qr\":true,\"cookie\":true,\"hasLibrary\":true,\"loggedIn\":true,\"profile\":{\"nickname\":\"测试听友\",\"avatarUrl\":\"http://example.invalid/avatar.jpg\"}}}]}";
         else if (path.StartsWith("/api/platforms/") && path.EndsWith("/toggle"))
             responseJson = "{\"enabled\":false}";
         else if (path == "/api/plugins")
             responseJson = "{\"plugins\":[{\"id\":\"p1\",\"mode\":\"enabled\",\"active\":true,\"sha256\":\"abc\",\"manifest\":{\"name\":{\"zh-Hans\":\"测试插件\"},\"version\":\"1.2.0\"}}]}";
         else if (path == "/api/recommend")
-            responseJson = "{\"tracks\":[{\"id\":\"rec-1\",\"sourceId\":\"netease\",\"title\":\"红豆\",\"artistId\":\"9621\",\"artists\":[\"王菲\"],\"album\":{\"id\":\"al100\",\"name\":\"唱游\"},\"durationMs\":256000}],\"playlists\":[{\"id\":\"pl-daily\",\"sourceId\":\"netease\",\"sourceName\":\"网易云音乐\",\"name\":\"每日歌曲推荐\",\"isPersonalized\":true,\"trackCount\":30,\"playCount\":18200}],\"albums\":[{\"id\":\"al100\",\"sourceId\":\"netease\",\"sourceName\":\"网易云音乐\",\"name\":\"唱游\",\"artistId\":\"9621\",\"artistName\":\"王菲\",\"publishDate\":\"1998-10-02\",\"trackCount\":10}]}";
+            responseJson = "{\"tracks\":[{\"id\":\"rec-1\",\"sourceId\":\"demo-music\",\"sourceName\":\"演示音乐\",\"title\":\"红豆\",\"artistId\":\"9621\",\"artists\":[\"王菲\"],\"album\":{\"id\":\"al100\",\"name\":\"唱游\"},\"durationMs\":256000}],\"playlists\":[{\"id\":\"pl-daily\",\"sourceId\":\"demo-music\",\"sourceName\":\"演示音乐\",\"name\":\"每日歌曲推荐\",\"isPersonalized\":true,\"trackCount\":30,\"playCount\":18200}],\"albums\":[{\"id\":\"al100\",\"sourceId\":\"demo-music\",\"sourceName\":\"演示音乐\",\"name\":\"唱游\",\"artistId\":\"9621\",\"artistName\":\"王菲\",\"publishDate\":\"1998-10-02\",\"trackCount\":10}]}";
         else if (path == "/api/aggregate/search")
         {
             if (reqBody.Contains("\"type\":\"artists\""))
-                responseJson = "{\"results\":[{\"sourceId\":\"netease\",\"sourceName\":\"网易云音乐\",\"items\":[{\"id\":\"9621\",\"name\":\"王菲\",\"aliases\":[\"王靖雯\",\"Faye Wong\"],\"avatarUrl\":\"https://example.invalid/wf.jpg\",\"musicSize\":1804,\"albumSize\":112}]}]}";
+                responseJson = "{\"results\":[{\"sourceId\":\"demo-music\",\"sourceName\":\"演示音乐\",\"items\":[{\"id\":\"9621\",\"name\":\"王菲\",\"aliases\":[\"王靖雯\",\"Faye Wong\"],\"avatarUrl\":\"https://example.invalid/wf.jpg\",\"musicSize\":1804,\"albumSize\":112}]}]}";
             else if (reqBody.Contains("\"type\":\"albums\""))
-                responseJson = "{\"results\":[{\"sourceId\":\"netease\",\"sourceName\":\"网易云音乐\",\"items\":[{\"id\":\"al100\",\"name\":\"唱游\",\"artistId\":\"9621\",\"artistName\":\"王菲\",\"publishDate\":\"1998年10月2日\",\"trackCount\":10}]}]}";
+                responseJson = "{\"results\":[{\"sourceId\":\"demo-music\",\"sourceName\":\"演示音乐\",\"items\":[{\"id\":\"al100\",\"name\":\"唱游\",\"artistId\":\"9621\",\"artistName\":\"王菲\",\"publishDate\":\"1998年10月2日\",\"trackCount\":10}]}]}";
             else
-                responseJson = "{\"results\":[{\"sourceId\":\"netease\",\"items\":[{\"id\":\"s-1\",\"title\":\"红豆\",\"artistId\":\"9621\",\"artists\":[{\"id\":\"9621\",\"name\":\"王菲\"}],\"album\":{\"id\":\"al100\",\"name\":\"唱游\"},\"durationMs\":256000}]}]}";
+                responseJson = "{\"results\":[{\"sourceId\":\"demo-music\",\"items\":[{\"id\":\"s-1\",\"title\":\"红豆\",\"artistId\":\"9621\",\"artists\":[{\"id\":\"9621\",\"name\":\"王菲\"}],\"album\":{\"id\":\"al100\",\"name\":\"唱游\"},\"durationMs\":256000}]}]}";
         }
         else if (path == "/api/detail")
         {
             if (reqBody.Contains("\"kind\":\"artist\""))
-                responseJson = "{\"detail\":{\"id\":\"9621\",\"sourceId\":\"netease\",\"sourceName\":\"网易云音乐\",\"name\":\"王菲\",\"aliases\":[\"王靖雯\",\"Faye Wong\"],\"musicSize\":1804,\"albumSize\":112,\"hotSongs\":[{\"id\":\"s-1\",\"title\":\"红豆\",\"artists\":[\"王菲\"],\"albumName\":\"唱游\",\"durationMs\":256000}],\"albums\":[{\"id\":\"al100\",\"name\":\"唱游\",\"artistId\":\"9621\",\"artistName\":\"王菲\",\"publishDate\":\"1998年10月2日\",\"trackCount\":10}]}}";
+                responseJson = "{\"detail\":{\"id\":\"9621\",\"sourceId\":\"demo-music\",\"sourceName\":\"演示音乐\",\"name\":\"王菲\",\"aliases\":[\"王靖雯\",\"Faye Wong\"],\"musicSize\":1804,\"albumSize\":112,\"hotSongs\":[{\"id\":\"s-1\",\"title\":\"红豆\",\"artists\":[\"王菲\"],\"albumName\":\"唱游\",\"durationMs\":256000}],\"albums\":[{\"id\":\"al100\",\"name\":\"唱游\",\"artistId\":\"9621\",\"artistName\":\"王菲\",\"publishDate\":\"1998年10月2日\",\"trackCount\":10}]}}";
             else if (reqBody.Contains("\"kind\":\"album\""))
-                responseJson = "{\"detail\":{\"id\":\"al100\",\"sourceId\":\"netease\",\"sourceName\":\"网易云音乐\",\"name\":\"唱游\",\"artistId\":\"9621\",\"artistName\":\"王菲\",\"publishDate\":\"1998年10月2日\",\"company\":\"百代唱片\",\"songs\":[{\"id\":\"s-1\",\"title\":\"红豆\",\"artists\":[\"王菲\"],\"durationMs\":256000}]}}";
+                responseJson = "{\"detail\":{\"id\":\"al100\",\"sourceId\":\"demo-music\",\"sourceName\":\"演示音乐\",\"name\":\"唱游\",\"artistId\":\"9621\",\"artistName\":\"王菲\",\"publishDate\":\"1998年10月2日\",\"company\":\"百代唱片\",\"songs\":[{\"id\":\"s-1\",\"title\":\"红豆\",\"artists\":[\"王菲\"],\"durationMs\":256000}]}}";
             else
                 responseJson = "{\"detail\":{\"id\":\"pl-1\",\"name\":\"云端精选\",\"tracks\":[{\"id\":\"s-1\",\"title\":\"红豆\",\"artists\":[\"王菲\"],\"durationMs\":256000}]}}";
         }
         else if (path.EndsWith("/library"))
-            responseJson = "{\"playlists\":[{\"id\":\"pl-1\",\"sourceId\":\"netease\",\"sourceName\":\"网易云音乐\",\"name\":\"我喜欢的云端歌单\",\"trackCount\":12}],\"likedSongs\":[{\"id\":\"s-1\",\"title\":\"红豆\",\"artists\":[\"王菲\"],\"durationMs\":256000}]}";
+            responseJson = "{\"playlists\":[{\"id\":\"pl-1\",\"sourceId\":\"demo-music\",\"sourceName\":\"演示音乐\",\"name\":\"我喜欢的云端歌单\",\"trackCount\":12}],\"likedSongs\":[{\"id\":\"s-1\",\"title\":\"红豆\",\"artists\":[\"王菲\"],\"durationMs\":256000}]}";
         else if (path == "/api/playback/resolve")
             responseJson = "{\"audio\":{\"url\":\"https://example.invalid/s-1.flac\",\"quality\":\"lossless\",\"bitrate\":960000}}";
         else if (path == "/api/lyrics/resolve")
@@ -188,9 +188,10 @@ try
     var client = new BridgeClient($"http://127.0.0.1:{port}");
     AssertTrue(await client.CheckHealthAsync(), "Bridge 健康检查");
     var platforms = await client.Auth.GetAuthSummaryAsync();
-    AssertEqual(platforms.Count, 1, "内置平台摘要");
+    AssertEqual(platforms.Count, 1, "已安装平台插件摘要");
+    AssertEqual(platforms[0].IconUrl, "/api/plugins/demo-music/icon", "动态插件图标路径解析");
     AssertEqual(platforms[0].AvatarUrl, "https://example.invalid/avatar.jpg", "登录用户头像解析与 HTTPS 规范化");
-    AssertTrue(await client.Auth.TogglePlatformAsync("netease", false), "平台开关切换");
+    AssertTrue(await client.Auth.TogglePlatformAsync("demo-music", false), "平台开关切换");
 
     var plugins = await client.ListPluginsAsync();
     AssertEqual(plugins.Count, 1, "插件列表数量");
@@ -214,21 +215,21 @@ try
     var searchAlbums = await client.AggregateSearchAlbumsAsync("王菲");
     AssertEqual(searchAlbums[0].Name, "唱游", "综合搜索专辑解析");
 
-    var artistDetail = await client.FetchArtistDetailAsync("netease", "9621", "王菲");
+    var artistDetail = await client.FetchArtistDetailAsync("demo-music", "9621", "王菲");
     AssertTrue(artistDetail.HasValue, "歌手详情接口响应");
     AssertEqual(artistDetail!.Value.Artist.Name, "王菲", "歌手详情名称");
     AssertEqual(artistDetail.Value.HotSongs.Count, 1, "歌手热门单曲数量");
     AssertEqual(artistDetail.Value.Albums[0].Name, "唱游", "歌手专辑目录");
 
-    var albumDetail = await client.FetchAlbumDetailAsync("netease", "al100", "唱游", "王菲");
+    var albumDetail = await client.FetchAlbumDetailAsync("demo-music", "al100", "唱游", "王菲");
     AssertTrue(albumDetail.HasValue, "专辑详情接口响应");
     AssertEqual(albumDetail!.Value.Album.Company, "百代唱片", "专辑发行公司");
     AssertEqual(albumDetail.Value.Tracks[0].TrackIndexLabel, "01", "专辑编号曲目序号");
 
-    var (cloudPls, cloudLiked) = await client.Auth.FetchLibraryAsync("netease");
+    var (cloudPls, cloudLiked) = await client.Auth.FetchLibraryAsync("demo-music");
     AssertEqual(cloudPls[0].Name, "我喜欢的云端歌单", "云端歌单同步解析");
     AssertEqual(cloudLiked.Count, 1, "云端喜欢歌曲解析");
-    var plTracks = await client.Auth.FetchPlaylistTracksAsync("netease", "pl-1");
+    var plTracks = await client.Auth.FetchPlaylistTracksAsync("demo-music", "pl-1");
     AssertEqual(plTracks[0].Title, "红豆", "歌单曲目详情解析");
 
     var audio = await client.ResolveAudioAsync(searchSongs[0]);
@@ -255,7 +256,7 @@ finally
     await serverTask;
 }
 
-// 6. 实机 Rust Bridge 端到端功能冒烟（自动拉起最新编译的 coda-bridge.exe 验证真实 5 平台、王菲搜索/歌手页/专辑页与评论）
+// 6. 实机 Rust Bridge 纯插件启动冒烟（验证零内置商业平台 + 可按需连接外部插件中心）
 var repoRoot = FindRepoRoot(AppContext.BaseDirectory);
 var bridgeExe = repoRoot is null ? null : Path.Combine(repoRoot, "server", "bridge-rs", "target", "release", "coda-bridge.exe");
 if (!string.IsNullOrEmpty(bridgeExe) && File.Exists(bridgeExe))
@@ -280,40 +281,14 @@ if (!string.IsNullOrEmpty(bridgeExe) && File.Exists(bridgeExe))
             if (await liveClient.CheckHealthAsync()) { ready = true; break; }
             await Task.Delay(150);
         }
-        AssertTrue(ready, "实机 Rust Bridge 启动健康检查");
+        AssertTrue(ready, "实机纯插件 Rust Bridge 启动健康检查");
         var livePlatforms = await liveClient.Auth.GetAuthSummaryAsync();
-        AssertEqual(livePlatforms.Count, 7, "实机内置 7 大音乐平台开箱即用");
-        AssertEqual(string.Join(",", livePlatforms.Select(p => p.SourceId)), "netease,qqmusic,kugou,kuwo,qishui,itunes,bilibili", "7 大内置平台顺序精确且 B 站位于末位");
-        var liveKugou = livePlatforms.First(p => p.SourceId == "kugou");
-        var liveApple = livePlatforms.First(p => p.SourceId == "itunes");
-        AssertTrue(liveKugou.SupportsQr, "实机酷狗平台已开启官方扫码登录");
-        AssertTrue(liveApple.SupportsWebLogin && liveApple.HasLibrary, "实机 Apple Music 支持官方登录页与 iCloud 资料库同步");
-        var kgQr = await liveClient.Auth.CreateQrAsync("kugou");
-        AssertTrue(!string.IsNullOrWhiteSpace(kgQr.Key) && !string.IsNullOrWhiteSpace(kgQr.ImageBase64), "实机酷狗扫码成功生成有效二维码 PNG");
-        var kuwoSongs = await liveClient.AggregateSearchSongsAsync("晴天", "kuwo");
-        var qishuiSongs = await liveClient.AggregateSearchSongsAsync("晴天", "qishui");
-        AssertTrue(kuwoSongs.Count > 0, "实机酷我音乐搜索返回真实曲目");
-        AssertTrue(qishuiSongs.Count > 0, "实机汽水音乐搜索返回真实曲目");
-
-        var liveSongs = await liveClient.AggregateSearchSongsAsync("王菲");
-        var liveArtists = await liveClient.AggregateSearchArtistsAsync("王菲");
-        var liveAlbums = await liveClient.AggregateSearchAlbumsAsync("王菲");
-        if (liveSongs.Count > 0 && liveArtists.Count > 0)
-        {
-            AssertTrue(liveArtists.Any(a => a.Name.Contains("王菲")), "实机搜索歌手「王菲」命中");
-            AssertTrue(liveAlbums.Count > 0, "实机搜索专辑「王菲」命中");
-            var wf = liveArtists.First(a => a.Name.Contains("王菲"));
-            var wfDetail = await liveClient.FetchArtistDetailAsync(wf.SourceId, wf.Id, wf.Name);
-            AssertTrue(wfDetail.HasValue && wfDetail.Value.HotSongs.Count > 0 && wfDetail.Value.Albums.Count > 0, "实机查看歌手详情（热门单曲与专辑）");
-
-            var firstAlbum = wfDetail!.Value.Albums[0];
-            var alDetail = await liveClient.FetchAlbumDetailAsync(firstAlbum.SourceId, firstAlbum.Id, firstAlbum.Name, firstAlbum.ArtistName);
-            AssertTrue(alDetail.HasValue && alDetail.Value.Tracks.Count > 0, "实机查看专辑详情与完整曲目");
-
-            var (liveComments, liveTotal) = await liveClient.FetchCommentsWithTotalAsync(wfDetail.Value.HotSongs[0], "hot");
-            AssertTrue(liveComments.Count > 0 && liveTotal >= liveComments.Count, "实机拉取歌曲热评与真实评论总数");
-            Console.WriteLine($"[LIVE] 实机联调通过：歌手「{wfDetail.Value.Artist.Name}」({wfDetail.Value.Artist.StatsLine})，专辑「{alDetail!.Value.Album.Name}」({alDetail.Value.Tracks.Count} 首)，热评 {liveComments.Count} 条 / 总评论 {liveTotal} 条。");
-        }
+        AssertEqual(livePlatforms.Count, 0, "实机冷启动零内置商业音乐平台");
+        var liveBootstrap = await liveClient.Plugins.GetBootstrapAsync();
+        AssertEqual(liveBootstrap.DiscoveryMode, "community", "未配置自定义源时自动启用开放社区标签发现");
+        AssertEqual(liveBootstrap.RepoUrl, string.Empty, "默认无硬编码商业插件源地址");
+        AssertEqual(liveBootstrap.DisclaimerAccepted, false, "首次下载前社区扩展免责声明默认为未确认态");
+        Console.WriteLine("[LIVE] 实机纯插件 Rust Bridge 零内置合规启动与去中心化社区发现验证通过。");
     }
     finally
     {
@@ -340,7 +315,7 @@ try
         PreferredQuality = "high",
         Volume = 0.62,
         LoopMode = "shuffle",
-        SelectedPlatformId = "netease"
+        SelectedPlatformId = "demo-music"
     });
     var reloaded = store.LoadSettings();
     AssertEqual(reloaded.IsLightTheme, true, "浅色外观偏好重启后持久保留");
@@ -348,7 +323,7 @@ try
     AssertEqual(reloaded.PreferredQuality, "high", "音质偏好持久化生效");
     AssertTrue(Math.Abs(reloaded.Volume - 0.62) < 0.001, "音量设置持久化生效");
     AssertEqual(reloaded.LoopMode, "shuffle", "循环模式持久化生效");
-    AssertEqual(reloaded.SelectedPlatformId, "netease", "选中平台持久化生效");
+    AssertEqual(reloaded.SelectedPlatformId, "demo-music", "选中平台持久化生效");
 
     store.SaveSettings(new WindowsAppSettings { CloseBehavior = "EXIT" });
     AssertEqual(store.LoadSettings().CloseBehavior, "exit", "退出配置大小写规范化");
@@ -361,9 +336,9 @@ try
 
     // 12. 播放列表引擎队列管理回归（加入队列、下一首插播、移除当前曲目与一键清空）
     var engine = new NativeAudioEngine();
-    var s1 = new SongItem { Id = "q1", SourceId = "netease", Title = "红豆", ArtistText = "王菲" };
-    var s2 = new SongItem { Id = "q2", SourceId = "netease", Title = "匆匆那年", ArtistText = "王菲" };
-    var s3 = new SongItem { Id = "q3", SourceId = "qqmusic", Title = "晴天", ArtistText = "周杰伦" };
+    var s1 = new SongItem { Id = "q1", SourceId = "demo-a", SourceName = "平台A", Title = "红豆", ArtistText = "王菲" };
+    var s2 = new SongItem { Id = "q2", SourceId = "demo-a", SourceName = "平台A", Title = "匆匆那年", ArtistText = "王菲" };
+    var s3 = new SongItem { Id = "q3", SourceId = "demo-b", SourceName = "平台B", Title = "晴天", ArtistText = "周杰伦" };
     AssertEqual(engine.Enqueue(s1), 0, "空队列加入首曲定位 0");
     AssertEqual(engine.Enqueue(s2), 1, "队尾追加第二首");
     AssertEqual(engine.Enqueue(s2), -1, "重复曲目去重拒绝");
@@ -388,7 +363,7 @@ try
     s1.IsNowPlaying = true;
     AssertTrue(songChanged && s1.IsNowPlaying, "歌曲模型支持 IsNowPlaying 实时属性变更通知");
 
-    var plItem = new UserPlaylistItem { Id = "p1", SourceId = "netease", Name = "每日推荐" };
+    var plItem = new UserPlaylistItem { Id = "p1", SourceId = "demo-a", Name = "每日推荐" };
     var plChanged = false;
     plItem.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(UserPlaylistItem.IsNowPlaying)) plChanged = true; };
     plItem.IsNowPlaying = true;
@@ -501,22 +476,27 @@ if (repoRoot is not null)
     }
     AssertTrue(nowPlayingXaml.Contains("CodaGlyphIcon") && trayMenuXaml.Contains("CodaGlyphIcon") && topBarXaml.Contains("CodaGlyphIcon"), "正在播放舞台、托盘菜单与顶栏全量小图标均接入纯色微颗粒体系");
 
-    // 20. 七大内置平台（酷狗扫码 / 酷我 / 汽水 / Apple Music 官方登录页 / B 站放最后）契约回归
+    // 20. 纯插件按需下载架构契约回归（零内嵌商业 Logo，完整支持动态插件图标、Hub 按需下载与通用官方页登录）
     var authDialogXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Dialogs", "PlatformAuthDialog.xaml"));
-    AssertTrue(authDialogXaml.Contains("PanelWebLogin") && authDialogXaml.Contains("BtnOpenOfficialLogin"), "登录弹窗原生支持 Apple 官方页面登录与令牌同步");
-    var kuwoAccount = new PlatformAccountItem { SourceId = "kuwo", Name = "酷我音乐", ShortName = "酷我", SupportsCookie = true };
-    var qishuiAccount = new PlatformAccountItem { SourceId = "qishui", Name = "汽水音乐", ShortName = "汽水", SupportsCookie = true };
-    var appleAccount = new PlatformAccountItem { SourceId = "itunes", Name = "Apple Music", ShortName = "Apple", SupportsWebLogin = true, WebLoginUrl = "https://music.apple.com/cn/login" };
-    var kugouAccount = new PlatformAccountItem { SourceId = "kugou", Name = "酷狗音乐", ShortName = "酷狗", SupportsQr = true };
-    AssertEqual(appleAccount.LoginButtonLabel, "Apple 官方登录", "Apple Music 平台卡片直出官方登录按钮文案");
-    AssertEqual(kugouAccount.LoginButtonLabel, "扫码 / 账号登录", "酷狗平台卡片支持官方扫码登录文案");
-    AssertEqual(new SongItem { SourceId = "kuwo" }.PlatformTag, "酷我", "酷我曲目标签映射准确");
-    AssertEqual(new SongItem { SourceId = "qishui" }.PlatformTag, "汽水", "汽水曲目标签映射准确");
-    AssertTrue(
-        File.Exists(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Assets", "Platforms", "kuwo.png"))
-        && File.Exists(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Assets", "Platforms", "qishui.png")),
-        "酷我与汽水官方风格 Logo 资源已正确落盘并内嵌"
-    );
+    var platformsXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "PlatformsPageView.xaml"));
+    AssertTrue(authDialogXaml.Contains("PanelWebLogin") && authDialogXaml.Contains("BtnOpenOfficialLogin"), "登录弹窗原生支持插件驱动的官方页面登录与令牌同步");
+    AssertTrue(platformsXaml.Contains("OnDownloadCatalogPlatformClick") && platformsXaml.Contains("OnUninstallPlatformClick"), "音乐平台页支持按需点击下载与卸载扩展");
+    AssertTrue(!Directory.Exists(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Assets", "Platforms")), "Windows 端零内嵌商业平台 PNG 图标资源");
+    var customWebAcc = new PlatformAccountItem
+    {
+        SourceId = "demo-web",
+        Name = "演示官方页平台",
+        IconUrl = "/api/plugins/demo-web/icon",
+        SupportsWebLogin = true,
+        WebLoginTitle = "官方 ID 登录",
+        WebLoginUrl = "https://example.invalid/login",
+        CustomLoginButtonLabel = "官方 ID 登录",
+    };
+    AssertEqual(customWebAcc.LoginButtonLabel, "官方 ID 登录", "插件自定义官方登录按钮文案准确");
+    AssertEqual(customWebAcc.LogoVisibility, System.Windows.Visibility.Visible, "插件动态图标地址正确开启图片展示");
+    AssertEqual(new SongItem { SourceId = "demo-web", SourceName = "演示平台" }.PlatformTag, "演示平台", "曲目标签优先取插件声明名称");
+    var repoItem = new PluginRepoPluginItem { Id = "demo-web", Name = "演示平台", Version = "1.0.0", Installed = false };
+    AssertEqual(repoItem.ActionLabel, "点击下载", "未下载插件展示「点击下载」按钮文案");
 }
 
 // 18. 新发现 / 搜索结果双态视图模型切换回归
@@ -538,6 +518,8 @@ if (repoRoot is not null)
     AssertEqual(vm.SearchKeyword, string.Empty, "回归新发现后同步清空侧栏搜索框");
     AssertEqual(vm.DiscoverPageTitle, "新发现", "回归后页头恢复为新发现");
 }
+
+passed += CodaOmni.Windows.Tests.ProxyAndGroupingTests.RunAll(repoRoot);
 
 Console.WriteLine($"[OK] CodaOmni.Windows 原生端全部 {passed} 项全功能回归与端到端实机联调测试通过。");
 

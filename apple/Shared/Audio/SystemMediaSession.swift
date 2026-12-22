@@ -1,4 +1,4 @@
-// Apple 端系统媒体会话控制器：统一封装 AVAudioSession、锁屏/灵动岛/CarPlay 媒体元数据与远程播控中心。
+// Apple 端系统媒体会话控制器：统一封装 AVAudioSession、锁屏/控制中心/灵动岛/CarPlay 媒体识别、路由名称与远程播控中心。
 
 import AVFoundation
 import Foundation
@@ -18,6 +18,8 @@ public final class SystemMediaSession {
         public var onNext: @MainActor () -> Void
         public var onPrevious: @MainActor () -> Void
         public var onSeek: @MainActor (Int) -> Void
+        public var onToggleLike: (@MainActor () -> Void)?
+        public var onRouteChanged: (@MainActor (String) -> Void)?
         public var isCurrentlyPlaying: @MainActor () -> Bool
 
         public init(
@@ -27,6 +29,8 @@ public final class SystemMediaSession {
             onNext: @escaping @MainActor () -> Void,
             onPrevious: @escaping @MainActor () -> Void,
             onSeek: @escaping @MainActor (Int) -> Void,
+            onToggleLike: (@MainActor () -> Void)? = nil,
+            onRouteChanged: (@MainActor (String) -> Void)? = nil,
             isCurrentlyPlaying: @escaping @MainActor () -> Bool
         ) {
             self.onPlay = onPlay
@@ -35,6 +39,8 @@ public final class SystemMediaSession {
             self.onNext = onNext
             self.onPrevious = onPrevious
             self.onSeek = onSeek
+            self.onToggleLike = onToggleLike
+            self.onRouteChanged = onRouteChanged
             self.isCurrentlyPlaying = isCurrentlyPlaying
         }
     }
@@ -56,6 +62,29 @@ public final class SystemMediaSession {
         #endif
     }
 
+    /// 读取当前系统真实音频输出设备名称（如 AirPods Pro、CarPlay、iPhone 扬声器或 macOS 原生音频）。
+    public func currentAudioOutputName() -> String {
+        #if os(iOS)
+        if let output = AVAudioSession.sharedInstance().currentRoute.outputs.first {
+            let trimmed = output.portName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+            switch output.portType {
+            case .bluetoothA2DP, .bluetoothLE, .bluetoothHFP: return "蓝牙音频"
+            case .headphones, .headsetMic: return "有线耳机"
+            case .airPlay: return "隔空播放"
+            case .carAudio: return "CarPlay 车载"
+            case .usbAudio: return "USB DAC"
+            default: return "iPhone 扬声器"
+            }
+        }
+        return "iOS 原生音频"
+        #elseif os(macOS)
+        return "macOS 原生音频"
+        #else
+        return "原生音频"
+        #endif
+    }
+
     public func makeArtwork(from data: Data) -> MPMediaItemArtwork? {
         #if canImport(UIKit)
         guard let img = UIImage(data: data) else { return nil }
@@ -73,11 +102,13 @@ public final class SystemMediaSession {
         durationMs: Int,
         positionMs: Int,
         isPlaying: Bool,
+        isFavorite: Bool = false,
         cursor: Int,
         queueCount: Int,
         artwork: MPMediaItemArtwork?
     ) {
         let center = MPNowPlayingInfoCenter.default()
+        MPRemoteCommandCenter.shared().likeCommand.isActive = isFavorite
         guard let song else {
             center.nowPlayingInfo = nil
             center.playbackState = .stopped
@@ -91,6 +122,7 @@ public final class SystemMediaSession {
             MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(positionMs) / 1000.0,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyIsLiveStream: false,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyPlaybackQueueIndex: max(0, cursor),
             MPNowPlayingInfoPropertyPlaybackQueueCount: max(1, queueCount),
@@ -141,12 +173,15 @@ public final class SystemMediaSession {
             forName: AVAudioSession.routeChangeNotification,
             object: session,
             queue: .main
-        ) { note in
-            guard let info = note.userInfo,
-                  let rawReason = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                  AVAudioSession.RouteChangeReason(rawValue: rawReason) == .oldDeviceUnavailable else { return }
-            Task { @MainActor in
-                if handlers.isCurrentlyPlaying() { handlers.onPause() }
+        ) { [weak self] note in
+            let rawReason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            let isUnplugged = rawReason.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:)) == .oldDeviceUnavailable
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if isUnplugged && handlers.isCurrentlyPlaying() {
+                    handlers.onPause()
+                }
+                handlers.onRouteChanged?(self.currentAudioOutputName())
             }
         }
         #endif
@@ -160,6 +195,8 @@ public final class SystemMediaSession {
         center.nextTrackCommand.isEnabled = true
         center.previousTrackCommand.isEnabled = true
         center.changePlaybackPositionCommand.isEnabled = true
+        center.likeCommand.isEnabled = handlers.onToggleLike != nil
+        center.likeCommand.localizedTitle = "我喜欢"
 
         center.playCommand.addTarget { _ in
             Task { @MainActor in handlers.onPlay() }
@@ -186,6 +223,12 @@ public final class SystemMediaSession {
             let targetMs = Int(posEvent.positionTime * 1000.0)
             Task { @MainActor in handlers.onSeek(targetMs) }
             return .success
+        }
+        if let onToggleLike = handlers.onToggleLike {
+            center.likeCommand.addTarget { _ in
+                Task { @MainActor in onToggleLike() }
+                return .success
+            }
         }
     }
 }

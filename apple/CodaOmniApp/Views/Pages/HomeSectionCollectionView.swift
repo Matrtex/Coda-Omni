@@ -1,4 +1,4 @@
-// Apple 全端主页分区「查看全部」完整浏览页：支持我的歌单、推荐歌单、为你精选、为你挑选与热门唱片全量查看与返回。
+// Apple 全端主页分区「查看全部」完整浏览页：我的歌单按平台与创建/收藏分组大屏展示，其他分区全量浏览。
 
 import SwiftUI
 
@@ -29,6 +29,8 @@ struct HomeSectionCollectionView: View {
     let onOpenAlbum: (AlbumSummaryModel) -> Void
     let onQuickPlayAlbum: (AlbumSummaryModel) -> Void
 
+    @State private var selectedGroupId: String = "all"
+
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: isWide ? 162 : 146, maximum: 210), spacing: isWide ? 16 : 12)]
     }
@@ -37,9 +39,13 @@ struct HomeSectionCollectionView: View {
         kind == .featuredTracks || kind == .pickTracks || kind == .recentTracks
     }
 
+    private var groupedUserPlaylists: [PlaylistGroupSection] {
+        kind == .myPlaylists ? PlaylistGroupSection.groupByPlatform(playlists) : []
+    }
+
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 12) {
                     Button(action: onBack) {
                         Image(systemName: "chevron.left")
@@ -70,39 +76,32 @@ struct HomeSectionCollectionView: View {
                         .buttonStyle(LiquidGlassButtonStyle())
                     }
                 }
-                .padding(.trailing, isWide ? 44 : 122)
+                .padding(.trailing, isWide ? 44 : 52)
 
                 Rectangle()
                     .fill(spec.hairline)
                     .frame(height: 0.7)
 
-                if kind == .myPlaylists || kind == .recommendPlaylists {
-                    LazyVGrid(columns: columns, spacing: 18) {
-                        ForEach(playlists, id: \.playlistKey) { playlist in
-                            let playing = audio.isPlaying && activePlaylistKey == playlist.playlistKey
-                            VStack(alignment: .leading, spacing: 7) {
-                                ZStack(alignment: .bottomTrailing) {
-                                    ArtworkThumbnailView(urlString: playlist.coverUrl, cornerRadius: 14)
-                                        .aspectRatio(1, contentMode: .fit)
-                                        .clipShape(IosSquircleShape(radius: 14))
-                                    CardPlayOrbButton(isPlaying: playing, size: 32) {
-                                        onQuickPlayPlaylist(playlist)
-                                    }
-                                    .padding(8)
-                                }
-                                Text(playlist.name)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(spec.primaryInk)
-                                    .lineLimit(2)
-                                Text(playlist.subtitleText)
-                                    .font(.system(size: 11.5))
-                                    .foregroundColor(spec.secondaryInk)
-                                    .lineLimit(1)
-                            }
-                            .contentShape(Rectangle())
-                            .onTapGesture { onOpenPlaylist(playlist) }
+                if kind == .myPlaylists && !groupedUserPlaylists.isEmpty {
+                    ApplePlaylistGroupFilterBar(
+                        groups: groupedUserPlaylists,
+                        totalCount: playlists.count,
+                        selectedGroupId: $selectedGroupId,
+                        spec: spec
+                    )
+
+                    let visibleGroups = selectedGroupId == "all"
+                        ? groupedUserPlaylists
+                        : groupedUserPlaylists.filter { $0.id == selectedGroupId }
+
+                    ForEach(visibleGroups) { group in
+                        VStack(alignment: .leading, spacing: 12) {
+                            ApplePlaylistGroupSectionHeader(section: group, spec: spec)
+                            playlistGrid(group.playlists)
                         }
                     }
+                } else if kind == .myPlaylists || kind == .recommendPlaylists {
+                    playlistGrid(playlists)
                 } else if kind == .albums {
                     LazyVGrid(columns: columns, spacing: 18) {
                         ForEach(albums, id: \.albumKey) { album in
@@ -143,6 +142,35 @@ struct HomeSectionCollectionView: View {
             .padding(.horizontal, pagePadding)
             .padding(.top, isWide ? 18 : 14)
             .padding(.bottom, 146)
+        }
+    }
+
+    private func playlistGrid(_ items: [PlaylistSummaryModel]) -> some View {
+        LazyVGrid(columns: columns, spacing: 18) {
+            ForEach(items, id: \.playlistKey) { playlist in
+                let playing = audio.isPlaying && activePlaylistKey == playlist.playlistKey
+                VStack(alignment: .leading, spacing: 7) {
+                    ZStack(alignment: .bottomTrailing) {
+                        ArtworkThumbnailView(urlString: playlist.coverUrl, cornerRadius: 14)
+                            .aspectRatio(1, contentMode: .fit)
+                            .clipShape(IosSquircleShape(radius: 14))
+                        CardPlayOrbButton(isPlaying: playing, size: 32) {
+                            onQuickPlayPlaylist(playlist)
+                        }
+                        .padding(8)
+                    }
+                    Text(playlist.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(spec.primaryInk)
+                        .lineLimit(2)
+                    Text(playlist.subtitleText)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(spec.secondaryInk)
+                        .lineLimit(1)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { onOpenPlaylist(playlist) }
+            }
         }
     }
 }

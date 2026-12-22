@@ -35,6 +35,7 @@ public sealed partial class MainViewModel
         _closeBehavior = saved.CloseBehavior;
         _volume = saved.Volume;
         _selectedPlatformId = saved.SelectedPlatformId;
+        LoadLocalProxyFields(saved);
         _audio.Volume = _volume;
         _audio.LoopMode = saved.LoopMode switch
         {
@@ -66,7 +67,14 @@ public sealed partial class MainViewModel
             CloseBehavior = _closeBehavior,
             Volume = _volume,
             LoopMode = loopStr,
-            SelectedPlatformId = _selectedPlatformId
+            SelectedPlatformId = _selectedPlatformId,
+            ProxyMode = _proxyMode,
+            ProxyProtocol = _proxyProtocol,
+            ProxyHost = _proxyHost,
+            ProxyPort = int.TryParse(_proxyPortText, out var p) && p is > 0 and <= 65535 ? p : 7890,
+            ProxyUsername = _proxyUsername,
+            ProxyPassword = _proxyPassword,
+            ProxyScope = _proxyScope
         });
     }
 

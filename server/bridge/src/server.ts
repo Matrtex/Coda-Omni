@@ -47,6 +47,8 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
           ok: true,
           name: 'Coda-Omni Bridge',
           version: '0.1.1',
+          pluginOnlyMode: true,
+          builtinPlatformCount: 0,
           pluginCount: pluginManager.listPlugins().length,
           sourceCount: pluginManager.listSources().length,
           lxSourceCount: lxManager.list().length,
@@ -58,6 +60,7 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
         await tryHandleBootstrapRoutes(
           method,
           pathname,
+          url,
           req,
           res,
           dataDir,

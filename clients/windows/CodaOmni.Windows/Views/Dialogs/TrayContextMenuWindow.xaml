@@ -72,7 +72,7 @@
         </Style>
     </Window.Resources>
 
-    <!-- 全应用统一液态玻璃系统托盘右键浮层（对标网易云 / QQ 音乐完整播控与桌面歌词管理） -->
+    <!-- 全应用统一液态玻璃系统托盘右键浮层（完整播控、音量调节与桌面歌词管理） -->
     <Border x:Name="CaptureRoot" Padding="14" Background="Transparent">
         <Grid x:Name="MenuCard" RenderTransformOrigin="0.85,1">
             <Grid.RenderTransform>

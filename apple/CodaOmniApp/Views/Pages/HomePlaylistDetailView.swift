@@ -14,6 +14,7 @@ struct HomePlaylistDetailView: View {
     let isWide: Bool
     let spec: CodaLiquidGlassSpec
     let onBack: () -> Void
+    var onOpenArtist: ((SongModel) -> Void)? = nil
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -60,7 +61,7 @@ struct HomePlaylistDetailView: View {
                         Text("暂无可播放曲目")
                             .font(.system(size: 14.5, weight: .semibold))
                             .foregroundColor(spec.primaryInk)
-                        Text("请确认 Bridge 在线或稍后刷新重试")
+                        Text("暂未加载到曲目，可稍后下拉或点击刷新重试")
                             .font(.system(size: 12))
                             .foregroundColor(spec.secondaryInk)
                     }
@@ -79,7 +80,8 @@ struct HomePlaylistDetailView: View {
                             accentColor: spec.accentColor,
                             primaryInk: spec.primaryInk,
                             secondaryInk: spec.secondaryInk,
-                            hairline: spec.hairline
+                            hairline: spec.hairline,
+                            onOpenArtist: onOpenArtist
                         )
                     }
                 }

@@ -1,6 +1,7 @@
 // Apple 全端全局悬浮液态玻璃浮层：3 秒居中轻提示、顶部滚动雾化遮罩与右侧/底部播放列表抽屉。
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 全局居中 3 秒液态玻璃轻提示：响应 audio.toastPayload，弹簧入场并自动消隐。
 struct CenterLiquidToastOverlay: View {
@@ -75,6 +76,7 @@ struct PlayQueueDrawerOverlay: View {
     let spec: CodaLiquidGlassSpec
     let onGoHome: () -> Void
     let onDismiss: () -> Void
+    @State private var draggingQueueKey: String? = nil
 
     var body: some View {
         ZStack(alignment: isWide ? .trailing : .bottom) {
@@ -226,6 +228,11 @@ struct PlayQueueDrawerOverlay: View {
                                 }
                                 .buttonStyle(.plain)
 
+                                Image(systemName: "line.3.horizontal")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(spec.secondaryInk.opacity(0.75))
+                                    .frame(width: 24, height: 24)
+
                                 Button(action: { audio.removeFromQueue(at: idx) }) {
                                     Image(systemName: "xmark")
                                         .font(.system(size: 10, weight: .semibold))
@@ -242,6 +249,15 @@ struct PlayQueueDrawerOverlay: View {
                                 isCurrent ? spec.chipBg : Color.clear,
                                 in: IosSquircleShape(radius: 12)
                             )
+                            .onDrag {
+                                draggingQueueKey = item.songKey
+                                return NSItemProvider(object: item.songKey as NSString)
+                            }
+                            .onDrop(of: [.plainText], delegate: QueueRowDropDelegate(
+                                targetKey: item.songKey,
+                                draggingKey: $draggingQueueKey,
+                                audio: audio
+                            ))
                         }
                     }
                     .padding(.horizontal, 10)

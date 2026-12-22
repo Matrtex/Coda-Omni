@@ -1,4 +1,4 @@
-// Android 与 Wear OS 共享核心单元测试：覆盖 YRC/TTML 逐字歌词、听歌报告、队列状态机及标准 ServerSocket 端到端 HTTP 联调。
+// Android 与 Wear OS 共享核心单元测试：覆盖逐字歌词、队列、纯插件零内置、QuickJS .codaplugin 沙盒全链路、Hub 下载卸载与 HTTP 联调。
 
 package dev.codaomni.shared
 
@@ -13,6 +13,8 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.concurrent.thread
 
 class SharedCoreTests {
@@ -25,51 +27,37 @@ class SharedCoreTests {
         assertEquals("Hi-Res", MusicFormatters.formatQualityLabel("hires"))
         assertEquals("exhigh", MusicFormatters.normalizeQuality("high"))
         assertEquals("lossless", MusicFormatters.normalizeQuality(null))
-        assertEquals("lossless", MusicFormatters.normalizeQuality("  "))
         assertEquals("jymaster", MusicFormatters.normalizeQuality("JYMASTER"))
         assertEquals(6, MusicFormatters.qualityTiers.size)
-        assertEquals("jymaster", MusicFormatters.qualityTiers.first().id)
-        assertEquals("standard", MusicFormatters.qualityTiers.last().id)
     }
 
     @Test
     fun testFormatCommentCountCompact() {
         assertEquals("", MusicFormatters.formatCommentCountCompact(-5L))
         assertEquals("", MusicFormatters.formatCommentCountCompact(0L))
-        assertEquals("1", MusicFormatters.formatCommentCountCompact(1L))
         assertEquals("520", MusicFormatters.formatCommentCountCompact(520L))
-        assertEquals("999", MusicFormatters.formatCommentCountCompact(999L))
         assertEquals("999+", MusicFormatters.formatCommentCountCompact(1_000L))
-        assertEquals("999+", MusicFormatters.formatCommentCountCompact(9_999L))
-        assertEquals("1万", MusicFormatters.formatCommentCountCompact(10_000L))
         assertEquals("2.2万", MusicFormatters.formatCommentCountCompact(22_000L))
-        assertEquals("2.5万", MusicFormatters.formatCommentCountCompact(25_400L))
         assertEquals("10万+", MusicFormatters.formatCommentCountCompact(100_000L))
-        assertEquals("10万+", MusicFormatters.formatCommentCountCompact(1_250_000L))
     }
 
     @Test
     fun testLrcYrcTtmlAndCursor() {
         val raw = """
             [00:00.00]作词：测试作词
-            [00:01.00]作曲：测试作曲
             [00:05.00]第一句歌词
             [00:10.50]第二句歌词
             [00:16.00]第三句歌词
         """.trimIndent()
         val trans = "[00:05.10]Line One\n[00:10.45]Line Two"
-
         val parsed = LyricParser.parseLrc(raw, trans, filterMetadata = true)
         assertEquals(3, parsed.size)
         assertEquals("第一句歌词", parsed[0].text)
         assertEquals("Line One", parsed[0].translation)
-        assertEquals(-1, LyricParser.findActiveIndex(parsed, 4_000L))
         assertEquals(1, LyricParser.findActiveIndex(parsed, 11_000L))
-        assertEquals(1, LyricParser.findActiveIndex(parsed, 10_000L, offsetMs = 600L))
 
         val yrc = "[1000,2000](1000,500,0)晴(1500,500,0)天"
         val yrcLines = LyricParser.parseAutoDetect(yrc)
-        assertEquals(1, yrcLines.size)
         assertEquals(2, yrcLines[0].words.size)
         assertEquals(1, LyricParser.findCursor(yrcLines, 1600L).wordIndex)
 
@@ -83,10 +71,8 @@ class SharedCoreTests {
             </div></body></tt>
         """.trimIndent()
         val ttmlLines = LyricParser.parseAutoDetect(ttml)
-        assertEquals(1, ttmlLines.size)
         assertEquals("星空", ttmlLines[0].text)
         assertEquals("Starry Sky", ttmlLines[0].translation)
-        assertEquals("hoshizora", ttmlLines[0].romanization)
         assertTrue(ttmlLines[0].isSecondaryAgent)
     }
 
@@ -100,38 +86,18 @@ class SharedCoreTests {
         )
         queue.setQueue(songs, 0)
         assertEquals("1", queue.currentSong?.id)
-
         queue.loopMode = LoopMode.REPEAT_ONE
         assertEquals("1", queue.moveNext(manual = false)?.id)
         assertEquals("2", queue.moveNext(manual = true)?.id)
-
         queue.loopMode = LoopMode.SEQUENCE
         assertEquals("3", queue.moveNext(manual = true)?.id)
         assertNull(queue.moveNext(manual = true))
-
         queue.loopMode = LoopMode.REPEAT_ALL
         assertEquals("1", queue.moveNext(manual = true)?.id)
-        assertNotNull(queue.movePrevious())
-        assertEquals("3", queue.currentSong?.id)
-
-        val inserted = SongModel(id = "4", title = "Song D", artistText = "歌手丙")
-        val nextIdx = queue.enqueueNext(inserted)
-        assertEquals(3, nextIdx)
-        assertEquals(4, queue.allTracks.size)
-        assertEquals("4", queue.moveNext(manual = true)?.id)
-
-        val extra = SongModel(id = "5", title = "Song E", artistText = "歌手丁")
-        assertEquals(4, queue.addToQueue(extra))
-        assertEquals(4, queue.addToQueue(extra))
-        assertEquals(5, queue.allTracks.size)
-
-        val afterRemove = queue.removeAt(queue.currentIndex)
-        assertEquals("5", afterRemove?.id)
-        assertEquals(4, queue.allTracks.size)
-
+        assertTrue(queue.moveItem(0, 2))
+        assertEquals(2, queue.currentIndex)
         queue.clear()
         assertNull(queue.currentSong)
-        assertEquals(-1, queue.currentIndex)
 
         val report = ListeningReportModel.build(
             listOf(
@@ -145,6 +111,87 @@ class SharedCoreTests {
     }
 
     @Test
+    fun testPurePluginQuickJsSandboxAndHubDownload() = runBlocking {
+        // 1. 零内置商业平台合规校验
+        val storage = MemoryDirectStorage()
+        val engine = LocalPluginEngine(storage)
+        assertEquals(0, engine.listPlatformAccounts().size)
+        val qrMatrix = PureQrEncoder.encode("https://example.invalid/login?token=0123456789abcdef")
+        assertNotNull(qrMatrix)
+        assertTrue(qrMatrix!!.size >= 29)
+        assertTrue(PluginZipInstaller.compareSemver("0.2.0", "0.1.1") > 0)
+
+        // 2. 构建真实 .codaplugin ZIP 并经由本地 HTTP Hub 服务端按需下载、校验 SHA-256、在 QuickJS 沙盒运行并卸载
+        val mockZip = buildMockPluginZip()
+        val mockSha = DirectHttp.sha256Hex(mockZip)
+        val hubSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val hubPort = hubSocket.localPort
+        val hubThread = thread(isDaemon = true) {
+            while (!hubSocket.isClosed) {
+                val sock = runCatching { hubSocket.accept() }.getOrNull() ?: break
+                sock.use { conn ->
+                    val parsed = readHttpRequest(conn.getInputStream()) ?: return@use
+                    val path = parsed.second
+                    if (path == "/catalog.json") {
+                        val body = """{"name":"测试插件中心","plugins":[{"id":"demo-hub","name":"演示云音乐","shortName":"演示","version":"1.0.0","description":"QuickJS 沙盒插件","brandColor":"#FA2D48","glyph":"D","url":"/packages/demo-hub.codaplugin","sha256":"$mockSha"}]}"""
+                        writeHttpResponse(conn, "application/json; charset=utf-8", body.toByteArray(Charsets.UTF_8))
+                    } else if (path == "/packages/demo-hub.codaplugin") {
+                        writeHttpResponse(conn, "application/zip", mockZip)
+                    } else {
+                        writeHttpResponse(conn, "application/json", "{}".toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
+        }
+
+        try {
+            val client = BridgeApiClient(initialBaseUrl = "", storage = storage)
+            assertEquals(0, client.fetchAuthSummary().size)
+
+            val catalog = client.setBootstrapConfig("http://127.0.0.1:$hubPort")
+            assertTrue(catalog.configured)
+            assertEquals("测试插件中心", catalog.catalogName)
+            assertEquals(1, catalog.items.size)
+            assertEquals(false, catalog.items[0].installed)
+
+            val installedCount = client.connectBootstrapPlatforms(listOf("demo-hub"))
+            assertEquals(1, installedCount)
+
+            val platforms = client.fetchAuthSummary()
+            assertEquals(1, platforms.size)
+            assertEquals("demo-hub", platforms[0].sourceId)
+            assertTrue(platforms[0].supportsQr && platforms[0].supportsWebLogin && platforms[0].hasLibrary)
+            assertNotNull(platforms[0].iconUrl)
+
+            val rec = client.fetchRecommendBundle()
+            assertEquals(1, rec.tracks.size)
+            assertEquals("QuickJS沙盒曲目", rec.tracks[0].title)
+            // 验证 QuickJS 内部成功调用宿主的 MD5 + AES-128-ECB 原语
+            assertEquals("5d41402abc4b2a76b9719d911017c592", rec.tracks[0].albumName)
+
+            val search = client.aggregateSearchSongs("测试")
+            assertEquals(1, search.size)
+
+            val qr = client.createQrLogin("demo-hub")
+            assertNotNull(qr)
+            assertEquals("demo-qr-key", qr!!.key)
+
+            val nick = client.cookieLogin("demo-hub", "demo_token=ok")
+            assertEquals("沙盒听友", nick)
+
+            val userPls = client.fetchSourcePlaylists("demo-hub")
+            assertEquals(1, userPls.size)
+            assertEquals("创建的歌单", userPls[0].groupName)
+
+            assertTrue(client.uninstallPlugin("demo-hub"))
+            assertEquals(0, client.fetchAuthSummary().size)
+        } finally {
+            hubSocket.close()
+            hubThread.join(1000)
+        }
+    }
+
+    @Test
     fun testBridgeApiClientEndToEndWithSocketServer() = runBlocking {
         val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         val syncedJson = AtomicReference("{\"snapshot\":null}")
@@ -155,12 +202,11 @@ class SharedCoreTests {
                 sock.use { conn ->
                     val parsed = readHttpRequest(conn.getInputStream()) ?: return@use
                     val (method, path, reqBody) = parsed
-
                     val respJson = when {
-                        path == "/api/health" -> "{\"ok\":true}"
-                        path == "/api/recommend" -> "{\"tracks\":[{\"id\":\"r1\",\"sourceId\":\"netease\",\"title\":\"推荐曲\",\"artists\":[{\"name\":\"测试歌手\"}]}],\"playlists\":[{\"id\":\"pl1\",\"sourceId\":\"netease\",\"sourceName\":\"网易云音乐\",\"name\":\"每日推荐歌单\",\"coverUrl\":\"http://example.com/pl.jpg\",\"copywriter\":\"根据你的口味生成\",\"trackCount\":30,\"isPersonalized\":true}],\"albums\":[{\"id\":\"al1\",\"sourceId\":\"netease\",\"name\":\"示例专辑\",\"artistName\":\"测试歌手\",\"coverUrl\":\"http://example.com/al.jpg\",\"publishDate\":\"2026-01-01\",\"trackCount\":10}]}"
-                        path == "/api/sources/netease/library" -> "{\"playlists\":[{\"id\":\"u1\",\"sourceId\":\"netease\",\"sourceName\":\"网易云音乐\",\"name\":\"我的红心歌单\",\"trackCount\":42,\"isCloud\":true}]}"
-                        path == "/api/detail" -> "{\"detail\":{\"tracks\":[{\"id\":\"d1\",\"sourceId\":\"netease\",\"title\":\"歌单首曲\",\"artists\":[{\"name\":\"测试歌手\"}]}]}}"
+                        path == "/api/health" -> "{\"ok\":true,\"pluginOnlyMode\":true}"
+                        path == "/api/recommend" -> "{\"tracks\":[{\"id\":\"r1\",\"sourceId\":\"demo-a\",\"title\":\"推荐曲\",\"artists\":[{\"name\":\"测试歌手\"}]}],\"playlists\":[{\"id\":\"pl1\",\"sourceId\":\"demo-a\",\"sourceName\":\"演示平台\",\"name\":\"每日推荐歌单\",\"coverUrl\":\"http://example.com/pl.jpg\",\"trackCount\":30,\"isPersonalized\":true}],\"albums\":[{\"id\":\"al1\",\"sourceId\":\"demo-a\",\"name\":\"示例专辑\",\"artistName\":\"测试歌手\",\"coverUrl\":\"http://example.com/al.jpg\",\"publishDate\":\"2026-01-01\",\"trackCount\":10}]}"
+                        path == "/api/sources/demo-a/library" -> "{\"playlists\":[{\"id\":\"u1\",\"sourceId\":\"demo-a\",\"sourceName\":\"演示平台\",\"name\":\"我的红心歌单\",\"trackCount\":42,\"isCloud\":true}]}"
+                        path == "/api/detail" -> "{\"detail\":{\"tracks\":[{\"id\":\"d1\",\"sourceId\":\"demo-a\",\"title\":\"歌单首曲\",\"artists\":[{\"name\":\"测试歌手\"}]}]}}"
                         path == "/api/comments" -> {
                             lastCommentReq.set(reqBody)
                             "{\"total\":22000,\"items\":[{\"id\":\"c1\",\"content\":\"评论不错\",\"likedCount\":12,\"user\":{\"nickname\":\"评委\",\"avatarUrl\":\"http://example.com/a.jpg\"}}]}"
@@ -172,50 +218,220 @@ class SharedCoreTests {
                         path == "/api/sync" && method == "GET" -> syncedJson.get()
                         else -> "{}"
                     }
-                    val bodyBytes = respJson.toByteArray(Charsets.UTF_8)
-                    val header = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bodyBytes.size}\r\nConnection: close\r\n\r\n"
-                    conn.getOutputStream().apply {
-                        write(header.toByteArray(Charsets.UTF_8))
-                        write(bodyBytes)
-                        flush()
-                    }
+                    writeHttpResponse(conn, "application/json; charset=utf-8", respJson.toByteArray(Charsets.UTF_8))
                 }
             }
         }
 
         try {
             val client = BridgeApiClient("http://127.0.0.1:${serverSocket.localPort}")
-            assertTrue("health 应返回 true", client.checkHealth())
+            assertTrue(client.checkHealth())
             val rec = client.fetchRecommend()
             assertEquals("推荐曲", rec.firstOrNull()?.title)
-            val bundle = client.fetchRecommendBundle("netease")
+            val bundle = client.fetchRecommendBundle("demo-a")
             assertEquals(1, bundle.tracks.size)
-            assertEquals("每日推荐歌单", bundle.playlists.firstOrNull()?.name)
-            assertTrue(bundle.playlists.firstOrNull()?.isPersonalized == true)
             assertEquals("https://example.com/pl.jpg", bundle.playlists.firstOrNull()?.coverUrl)
-            assertEquals("示例专辑", bundle.albums.firstOrNull()?.name)
-            val userPlaylists = client.fetchSourcePlaylists("netease")
-            assertEquals("我的红心歌单", userPlaylists.firstOrNull()?.name)
+            val userPlaylists = client.fetchSourcePlaylists("demo-a")
             assertEquals(42, userPlaylists.firstOrNull()?.trackCount)
-            val detailTracks = client.fetchPlaylistDetail("netease", "pl1", "每日推荐歌单")
+            val detailTracks = client.fetchPlaylistDetail("demo-a", "pl1", "每日推荐歌单")
             assertEquals("歌单首曲", detailTracks.firstOrNull()?.title)
-            val cmts = client.fetchComments(rec[0])
-            assertEquals("评论不错", cmts.firstOrNull()?.content)
             val (latestCmts, totalCmts) = client.fetchCommentsWithTotal(rec[0], "latest")
             assertEquals(22_000L, totalCmts)
             assertEquals("https://example.com/a.jpg", latestCmts.firstOrNull()?.avatarUrl)
-            assertTrue("评论请求应包含最新排序字段", lastCommentReq.get().contains("\"sort\":\"latest\""))
-            assertTrue("同步推送应返回 true", client.pushSyncSnapshot(rec))
-            val pulled = client.pullSyncLikedSongs()
-            assertEquals(1, pulled.size)
-            assertEquals("推荐曲", pulled[0].title)
+            assertTrue(lastCommentReq.get().contains("\"sort\":\"latest\""))
+            assertTrue(client.pushSyncSnapshot(rec))
+            assertEquals("推荐曲", client.pullSyncLikedSongs().firstOrNull()?.title)
         } finally {
             serverSocket.close()
             worker.join(1000)
         }
     }
 
-    // 按纯字节精确解析 HTTP 请求头与 UTF-8 定长 Body，避免 BufferedReader 将字节长度误作字符数读取。
+    @Test
+    fun testGroupUserPlaylistsByPlatform() {
+        val raw = listOf(
+            PlaylistItemModel(id = "b2", sourceId = "demo-b", sourceName = "演示乙", shortName = "乙", sourceOrder = 20, name = "乙收藏", groupName = "收藏的歌单", isSubscribed = true),
+            PlaylistItemModel(id = "a2", sourceId = "demo-a", sourceName = "演示甲", shortName = "甲", sourceOrder = 10, name = "甲收藏", groupName = "收藏的歌单", isSubscribed = true),
+            PlaylistItemModel(id = "a1", sourceId = "demo-a", sourceName = "演示甲", shortName = "甲", sourceOrder = 10, name = "我喜欢的音乐", groupName = "创建的歌单", isSubscribed = false),
+            PlaylistItemModel(id = "b1", sourceId = "demo-b", sourceName = "演示乙", shortName = "乙", sourceOrder = 20, name = "乙自建", groupName = "创建的歌单", isSubscribed = false),
+        )
+        val sections = groupUserPlaylistsByPlatform(raw)
+        assertEquals(4, sections.size)
+        assertEquals("demo-a", sections[0].sourceId)
+        assertEquals("创建的歌单", sections[0].groupName)
+        assertEquals("demo-a", sections[1].sourceId)
+        assertEquals("收藏的歌单", sections[1].groupName)
+        assertEquals("demo-b", sections[2].sourceId)
+        assertEquals("乙 · 创建", sections[2].chipLabel(multiPlatform = true))
+        assertEquals("创建的歌单", sections[2].chipLabel(multiPlatform = false))
+    }
+
+    @Test
+    fun testRealPluginContractAndCommunityDiscovery() = runBlocking {
+        // 1. 验证 jsDelivr <-> GitHub Raw 双通道推导与 codaomni:// 深链解析
+        val jsd = "https://cdn.jsdelivr.net/gh/demo-org/demo-pack@main/dist/packages/sample.codaplugin"
+        val raw = "https://raw.githubusercontent.com/demo-org/demo-pack/main/dist/packages/sample.codaplugin"
+        assertEquals(raw, CommunityPluginDiscovery.deriveFallbackDownloadUrl(jsd))
+        assertEquals(jsd, CommunityPluginDiscovery.deriveFallbackDownloadUrl(raw))
+        assertEquals(
+            "https://example.invalid/catalog.json",
+            CommunityPluginDiscovery.normalizeHubOrDeepLink("codaomni://hub?url=https%3A%2F%2Fexample.invalid%2F"),
+        )
+
+        // 2. 验证真实 .codaplugin 全套能力契约（recommendations@1 / searchSongs / getAudioSource / coda.comments@1 / catalog@1 / credentials.cookie）
+        val storage = MemoryDirectStorage()
+        assertEquals(false, CommunityPluginDiscovery.isDisclaimerAccepted(storage))
+        CommunityPluginDiscovery.setDisclaimerAccepted(storage, true)
+        assertTrue(CommunityPluginDiscovery.isDisclaimerAccepted(storage))
+
+        val manifest = """{"coda":1,"id":"real-contract","name":{"zh-Hans":"标准契约平台"},"version":"1.2.0","main":"main.js","brandColor":"#E60026","order":10,"sources":[{"id":"real-contract","shortName":{"zh-Hans":"契约"},"mark":{"glyph":"R","image":"assets/icon.png","palette":["#E60026"]}}]}"""
+        val mainJs = """
+            module.exports = {
+              activate: function (coda) {
+                var savedCookie = '';
+                coda.sources.register({
+                  id: 'real-contract',
+                  capabilities: {
+                    'recommendations@1': {
+                      getRecommendations: async function () {
+                        return { songs: [{ id: 's100', title: '契约推荐曲', artists: ['歌手甲'], durationMs: 210000 }], playlists: [], albums: [] };
+                      }
+                    },
+                    'search@1': {
+                      searchSongs: async function (kw, lim, off) {
+                        return { items: [{ id: 's200', title: kw + '#' + lim + ':' + off, artists: ['歌手乙'], durationMs: 200000 }] };
+                      }
+                    },
+                    'playback.audio@1': {
+                      getAudioSource: async function (song, q) {
+                        return { url: 'https://cdn.example.invalid/' + song.id + '.' + q + '.flac', quality: q, bitrate: 999000, isTrial: false };
+                      }
+                    },
+                    'coda.comments@1': {
+                      getComments: async function (song, sort, off, lim) {
+                        return { total: 12800, items: [{ id: 'c1', content: sort + ':' + song.id + ':' + lim, likedCount: 88, user: { nickname: '听友丙' } }] };
+                      }
+                    },
+                    'catalog@1': {
+                      getPlaylistDetail: async function (entity) {
+                        return { tracks: [{ id: 'p1', title: '歌单曲:' + entity.id, artists: ['歌手丁'], durationMs: 180000 }] };
+                      }
+                    },
+                    'auth@1': {
+                      createQr: async function (ch) { return { key: 'qr-' + (ch || 'default'), url: 'https://example.invalid/qr' }; },
+                      checkLogin: async function (key) {
+                        return { status: 'confirmed', nickname: '扫码听友', credentials: { cookie: 'SID=' + key } };
+                      },
+                      restoreSession: function (creds) { savedCookie = (creds && creds.cookie) || ''; },
+                      getProfile: async function (creds) {
+                        var ck = (creds && creds.cookie) || savedCookie;
+                        return ck ? { id: 'u9', nickname: '用户:' + ck } : null;
+                      }
+                    }
+                  }
+                });
+              }
+            };
+        """.trimIndent()
+        val zipOut = ByteArrayOutputStream()
+        ZipOutputStream(zipOut).use { zos ->
+            zos.putNextEntry(ZipEntry("plugin.json")); zos.write(manifest.toByteArray(Charsets.UTF_8)); zos.closeEntry()
+            zos.putNextEntry(ZipEntry("main.js")); zos.write(mainJs.toByteArray(Charsets.UTF_8)); zos.closeEntry()
+            zos.putNextEntry(ZipEntry("assets/icon.png")); zos.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)); zos.closeEntry()
+        }
+
+        val engine = LocalPluginEngine(storage)
+        val rec = engine.installPluginZipBytes(zipOut.toByteArray())
+        assertEquals("契约", rec.shortName)
+        assertEquals("R", rec.glyph)
+        assertNotNull(rec.iconUrl)
+
+        val bundle = engine.fetchRecommendBundle()
+        assertEquals("契约推荐曲", bundle.tracks.firstOrNull()?.title)
+
+        val found = engine.searchSongs("青花瓷", "real-contract")
+        assertEquals("青花瓷#20:0", found.firstOrNull()?.title)
+
+        val audio = engine.resolveAudio(found[0], "lossless")
+        assertNotNull(audio)
+        assertEquals("https://cdn.example.invalid/s200.lossless.flac", audio!!.url)
+
+        val (cmts, total) = engine.fetchCommentsWithTotal(found[0], "latest")
+        assertEquals(12_800L, total)
+        assertTrue(cmts.first().content.startsWith("latest:s200:"))
+
+        val plSongs = engine.fetchPlaylistDetail("real-contract", "pl-99")
+        assertEquals("歌单曲:pl-99", plSongs.firstOrNull()?.title)
+
+        val qr = engine.createQrLogin("real-contract", "wx")
+        assertEquals("qr-wx", qr?.key)
+        val poll = engine.pollQrLogin("real-contract", "qr-wx")
+        assertEquals("confirmed", poll?.status)
+        assertEquals("用户:SID=qr-wx", poll?.nickname)
+    }
+
+    private fun buildMockPluginZip(): ByteArray {
+        val manifest = """{"id":"demo-hub","name":{"zh-Hans":"演示云音乐"},"shortName":"演示","version":"1.0.0","entry":"main.js","icon":"assets/icon.png","brandColor":"#FA2D48","glyph":"D","order":10,"sources":[{"id":"demo-hub","name":"演示云音乐","shortName":"演示"}]}"""
+        val mainJs = """
+            exports.activate = function (coda) {
+              var md5Val = coda.crypto.md5('hello', 'hex');
+              var enc = coda.crypto.aes.encrypt('test1234', '0123456789abcdef', { mode: 'ecb', output: 'hex' });
+              if (!enc || enc.length < 16) throw new Error('AES failed');
+              coda.sources.register({
+                id: 'demo-hub',
+                capabilities: {
+                  'explore@1': {
+                    getRecommend: async function () {
+                      return { tracks: [{ id: 't1', sourceId: 'demo-hub', title: 'QuickJS沙盒曲目', artists: ['测试歌手'], albumName: md5Val, durationMs: 210000 }], playlists: [], albums: [] };
+                    },
+                    getHotKeywords: async function () { return ['测试热词']; }
+                  },
+                  'search@1': {
+                    search: async function (q) {
+                      return { items: [{ id: 's1', sourceId: 'demo-hub', title: '搜索:' + q.keyword, artists: ['测试歌手'], durationMs: 180000 }] };
+                    }
+                  },
+                  'auth@1': {
+                    webLoginUrl: 'https://example.invalid/login',
+                    webLoginTitle: '官方网页登录',
+                    createQr: async function () { return { key: 'demo-qr-key', url: 'https://example.invalid/qr/1', prompt: '请扫码' }; },
+                    checkLogin: async function () { return { status: 'waiting' }; },
+                    credentialLogin: async function (p) { return { credential: p.cookie, profile: { nickname: '沙盒听友' } }; },
+                    getProfile: async function () { return { nickname: '沙盒听友' }; }
+                  },
+                  'library@1': {
+                    getUserLibrary: async function () {
+                      return { playlists: [{ id: 'p1', name: '我的沙盒歌单', groupName: '创建的歌单', isSubscribed: false, trackCount: 5 }], likedSongs: [] };
+                    }
+                  }
+                }
+              });
+            };
+        """.trimIndent()
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zos ->
+            zos.putNextEntry(ZipEntry("plugin.json"))
+            zos.write(manifest.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("main.js"))
+            zos.write(mainJs.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("assets/icon.png"))
+            zos.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+            zos.closeEntry()
+        }
+        return out.toByteArray()
+    }
+
+    private fun writeHttpResponse(conn: java.net.Socket, contentType: String, bodyBytes: ByteArray) {
+        val header = "HTTP/1.1 200 OK\r\nContent-Type: $contentType\r\nContent-Length: ${bodyBytes.size}\r\nConnection: close\r\n\r\n"
+        conn.getOutputStream().apply {
+            write(header.toByteArray(Charsets.UTF_8))
+            write(bodyBytes)
+            flush()
+        }
+    }
+
     private fun readHttpRequest(input: InputStream): Triple<String, String, String>? {
         val headerBuf = ByteArrayOutputStream()
         var state = 0

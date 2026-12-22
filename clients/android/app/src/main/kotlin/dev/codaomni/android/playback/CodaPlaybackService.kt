@@ -1,4 +1,4 @@
-// Android 原生 Media3 后台播放服务：全面适配 vivo 原子岛/原子随身听、小米澎湃、OPPO 流体云、华为鸿蒙、荣耀灵动胶囊、三星 Now Bar、锁屏大封面热更新与蓝牙车机断点续播。
+// Android 原生 Media3 后台播放服务：动态音频请求头透传、纯白单色岛标、全厂商灵动岛/原子岛/流体云/实况窗识别与蓝牙车机断点续播。
 
 package dev.codaomni.android.playback
 
@@ -18,7 +18,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
@@ -36,6 +40,8 @@ class CodaPlaybackService : MediaLibraryService() {
         private const val PLAYBACK_CHANNEL_ID = "coda_omni_media_playback"
         private const val ROOT_ID = "coda_omni_root"
         private const val RECENT_FOLDER_ID = "coda_omni_recent"
+        private const val DEFAULT_AUDIO_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
     }
 
     private var mediaSession: MediaLibrarySession? = null
@@ -52,7 +58,8 @@ class CodaPlaybackService : MediaLibraryService() {
         val notifProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(PLAYBACK_CHANNEL_ID)
             .build()
-        notifProvider.setSmallIcon(R.mipmap.ic_launcher)
+        // 使用纯净白色透明底矢量图标，确保 OriginOS 原子岛 / ColorOS 流体云 / 澎湃超级岛 / 荣耀灵动胶囊 / 鸿蒙实况窗清晰呈现双音符标志
+        notifProvider.setSmallIcon(R.drawable.ic_stat_coda_music)
         setMediaNotificationProvider(notifProvider)
 
         val audioAttributes = AudioAttributes.Builder()
@@ -60,7 +67,23 @@ class CodaPlaybackService : MediaLibraryService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        // 支持动态注入每首音轨的 HTTP 请求头（如 B 站 DASH 音频流 Referer + User-Agent），同时兼容本地 content:// 与 file:// 音频
+        val baseHttpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(15_000)
+            .setUserAgent(DEFAULT_AUDIO_UA)
+        val dynamicHttpFactory = DataSource.Factory {
+            val ds = baseHttpFactory.createDataSource()
+            OemPlaybackBridge.currentAudioHeaders.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isNotBlank()) ds.setRequestProperty(k, v)
+            }
+            ds
+        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, dynamicHttpFactory))
+
         val exoPlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -183,7 +206,7 @@ class CodaPlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        // 向 vivo 原子随身听、鸿蒙播控/HiCar、Android Auto 与蓝牙设备提供真实可浏览队列与断点续播
+        // 向 vivo 原子随身听、ColorOS 流体云、澎湃妙播、鸿蒙播控/HiCar、Android Auto 与蓝牙设备提供真实可浏览队列与断点续播
         val libraryCallback = object : MediaLibrarySession.Callback {
             override fun onGetLibraryRoot(
                 session: MediaLibrarySession,
@@ -284,7 +307,7 @@ class CodaPlaybackService : MediaLibraryService() {
             "音乐播放控制",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "用于系统控制中心、锁屏封面、蓝牙车机及各厂商灵动岛/原子岛/流体云播控识别"
+            description = "用于系统控制中心、锁屏封面、蓝牙车机及各厂商灵动岛/原子岛/流体云/实况窗播控识别"
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setSound(null, null)
             setShowBadge(false)

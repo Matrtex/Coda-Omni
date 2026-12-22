@@ -35,6 +35,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     public ObservableCollection<AlbumItem> RecommendAlbums { get; } = new();
     public ObservableCollection<SongItem> LikedSongs { get; } = new();
     public ObservableCollection<UserPlaylistItem> UserPlaylists { get; } = new();
+    public ObservableCollection<PlaylistGroupItem> GroupedUserPlaylists { get; } = new();
     public ObservableCollection<SongItem> ActivePlaylistTracks { get; } = new();
     public ObservableCollection<SongItem> SearchResults { get; } = new();
     public ObservableCollection<ArtistItem> SearchArtists { get; } = new();
@@ -44,6 +45,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     public ObservableCollection<AlbumItem> ArtistAlbums { get; } = new();
     public ObservableCollection<SongItem> AlbumTracks { get; } = new();
     public ObservableCollection<UserPlaylistItem> CollectionPlaylists { get; } = new();
+    public ObservableCollection<PlaylistGroupItem> CollectionPlaylistGroups { get; } = new();
+    public ObservableCollection<PlaylistGroupFilterChip> CollectionGroupFilters { get; } = new();
     public ObservableCollection<ArtistItem> CollectionArtists { get; } = new();
     public ObservableCollection<AlbumItem> CollectionAlbums { get; } = new();
     public ObservableCollection<SongItem> CollectionTracks { get; } = new();
@@ -207,6 +210,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             BridgeOnline = await _bridge.CheckHealthAsync();
             if (BridgeOnline)
             {
+                await LoadProxyConfigAsync();
                 await RefreshPlatformAccountsAsync();
                 await RefreshPluginsAsync();
                 await RefreshRecommendAsync();

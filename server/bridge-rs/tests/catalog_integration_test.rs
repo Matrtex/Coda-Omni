@@ -217,8 +217,8 @@ module.exports.activate = function (coda) {
 }
 
 #[tokio::test]
-async fn test_builtin_update_check_and_health_contract() {
-    let (base, dir) = start_bridge("builtin-meta", true).await;
+async fn test_cross_plugin_trial_upgrade_hot_search_and_health_contract() {
+    let (base, dir) = start_bridge("plugin-meta", false).await;
     let client = reqwest::Client::new();
 
     let health: Value = client
@@ -230,44 +230,74 @@ async fn test_builtin_update_check_and_health_contract() {
         .await
         .unwrap();
     assert_eq!(health["ok"], Value::Bool(true));
-    assert_eq!(health["neteaseEapiQr"], Value::Bool(true));
+    assert_eq!(health["pluginOnlyMode"], Value::Bool(true));
+    assert_eq!(health["builtinPlatformCount"], json!(0));
 
-    // 验证网易云 EAPI type=3、QQ 音乐、酷狗音乐、B 站官方扫码二维码生成与等待态轮询正常
-    for source_id in ["netease", "qqmusic", "kugou", "bilibili"] {
-        let create_resp = client
-            .post(format!("{base}/api/sources/{source_id}/auth/qr/create"))
-            .json(&json!({}))
-            .send()
-            .await
-            .unwrap();
-        assert!(
-            create_resp.status().is_success(),
-            "{source_id} QR create failed: {}",
-            create_resp.status()
-        );
-        let created: Value = create_resp.json().await.unwrap();
-        let key = created["key"].as_str().unwrap_or("");
-        assert!(!key.is_empty(), "{source_id} should return non-empty QR key");
-        assert!(
-            created["imageBase64"].as_str().map(|s| s.len() > 100).unwrap_or(false),
-            "{source_id} should render QR PNG base64"
-        );
-
-        let poll_resp: Value = client
-            .post(format!("{base}/api/sources/{source_id}/auth/qr/poll"))
-            .json(&json!({ "key": key }))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(
-            poll_resp["status"].as_str(),
-            Some("waiting"),
-            "{source_id} QR poll should be waiting, got: {poll_resp}"
-        );
+    // 安装试听源插件 A 与完整音源插件 B，验证 30s 试听自动跨插件升级为完整版与热搜聚合
+    let m_a = json!({
+        "coda": 1, "id": "trial-src", "name": "试听平台", "version": "1.0.0", "order": 10, "main": "index.js",
+        "sources": [{ "id": "trial-src", "name": "试听平台", "shortName": "试听" }]
+    }).to_string();
+    let s_a = r#"
+module.exports.activate = function (coda) {
+  coda.sources.register({
+    id: 'trial-src',
+    capabilities: {
+      'explore@1': { async getHotKeywords() { return ['星河', '晚风']; } },
+      'playback.audio@1': {
+        async getAudioSource() { return { url: 'https://cdn.example.com/trial30.m4a', quality: 'higher', isTrial: true }; }
+      }
     }
+  });
+};
+"#;
+    let m_b = json!({
+        "coda": 1, "id": "full-src", "name": "完整平台", "version": "1.0.0", "order": 20, "main": "index.js",
+        "sources": [{ "id": "full-src", "name": "完整平台", "shortName": "完整" }]
+    }).to_string();
+    let s_b = r#"
+module.exports.activate = function (coda) {
+  coda.sources.register({
+    id: 'full-src',
+    capabilities: {
+      'explore@1': { async getHotKeywords() { return ['晨光', '晚风']; } },
+      'search@1': {
+        async searchSongs(kw) { return { items: [{ id: 'f1', title: kw, artists: ['星河乐队'], durationMs: 220000 }] }; }
+      },
+      'playback.audio@1': {
+        async getAudioSource() { return { url: 'https://cdn.example.com/full.flac', quality: 'lossless', isTrial: false, resolvedBy: '完整平台' }; }
+      }
+    }
+  });
+};
+"#;
+    for (m, s) in [(&m_a, s_a), (&m_b, s_b)] {
+        let resp: Value = client.post(format!("{base}/api/plugins/install-zip")).body(build_zip(&[("plugin.json", m), ("index.js", s)])).send().await.unwrap().json().await.unwrap();
+        assert_eq!(resp["plugin"]["active"], Value::Bool(true));
+    }
+
+    let play: Value = client
+        .post(format!("{base}/api/playback/resolve"))
+        .json(&json!({ "song": { "id": "t1", "sourceId": "trial-src", "title": "夜航船", "artists": "星河乐队" }, "quality": "lossless" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(play["audio"]["url"], "https://cdn.example.com/full.flac");
+    assert_eq!(play["audio"]["resolvedBy"], "完整平台 · 完整版");
+
+    let hot: Value = client
+        .get(format!("{base}/api/search/hot?sourceId=aggregate"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let kws = hot["keywords"].as_array().unwrap();
+    assert_eq!(kws.len(), 3);
 
     let upd_status = client
         .get(format!("{base}/api/update/check"))

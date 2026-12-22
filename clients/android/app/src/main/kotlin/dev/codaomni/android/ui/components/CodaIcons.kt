@@ -1,21 +1,20 @@
-// Android 原生统一 iOS 风格纯色实心 + 细微银盐颗粒噪点矢量图标（24×24 网格）、官方平台真实 Logo 与径向水光波纹层。
+// Android 原生统一 iOS 风格纯色实心 + 细微银盐颗粒噪点矢量图标（24×24 网格）与官方平台真实 Logo。
 
 package dev.codaomni.android.ui.components
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,27 +23,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.codaomni.android.R
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.sin
 
 enum class CodaIconKind {
@@ -263,27 +256,28 @@ fun CodaIcon(
     }
 }
 
-/** 官方真实音乐平台图标组件（加载 res/drawable/platform_*.png）。 */
+/** 动态平台插件图标组件（优先加载已下载插件包内的 iconUrl/本地文件，缺省优雅回退至品牌色 Squircle 首字徽标）。 */
 @Composable
 fun PlatformLogoIcon(
     sourceId: String,
     name: String,
     size: Dp = 36.dp,
     radius: Dp = 9.dp,
+    iconUrl: String? = null,
+    brandColorHex: String? = null,
+    glyph: String? = null,
 ) {
-    val resId = when (sourceId.lowercase()) {
-        "netease" -> R.drawable.platform_netease
-        "qqmusic" -> R.drawable.platform_qqmusic
-        "kugou" -> R.drawable.platform_kugou
-        "kuwo" -> R.drawable.platform_kuwo
-        "qishui" -> R.drawable.platform_qishui
-        "itunes" -> R.drawable.platform_itunes
-        "bilibili" -> R.drawable.platform_bilibili
-        else -> null
+    var logoBmp by remember(iconUrl) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(iconUrl) {
+        logoBmp = if (!iconUrl.isNullOrBlank()) {
+            ArtworkCache.loadBitmapAndPalette(iconUrl, "icon-$sourceId").first
+        } else {
+            null
+        }
     }
-    if (resId != null) {
+    if (logoBmp != null) {
         Image(
-            painter = painterResource(id = resId),
+            bitmap = logoBmp!!,
             contentDescription = name,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -291,107 +285,24 @@ fun PlatformLogoIcon(
                 .clip(RoundedCornerShape(radius)),
         )
     } else {
+        val accent = remember(brandColorHex) {
+            runCatching {
+                val hex = brandColorHex?.trim()?.removePrefix("#").orEmpty()
+                if (hex.length == 6) Color(("FF$hex").toLong(16)) else Color(0xFF5E9EFF)
+            }.getOrDefault(Color(0xFF5E9EFF))
+        }
         Box(
             modifier = Modifier
                 .size(size)
                 .clip(IosSquircleShape(radius))
-                .background(Color(0x248E929B)),
+                .background(accent.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = (name.ifBlank { sourceId }).take(1).uppercase(),
-                color = Color(0xFFD1D5DB),
+                text = (glyph?.takeIf { it.isNotBlank() } ?: name.ifBlank { sourceId }).take(1).uppercase(),
+                color = accent,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
-            )
-        }
-    }
-}
-
-/** Android 原生高性能径向水光波纹主题切换层（LeiBox / Byunie 风格，纯 Compose Canvas，零 WebView）。 */
-@Composable
-fun ThemeWaveRippleOverlay(
-    triggerId: Int,
-    origin: Offset,
-    toLight: Boolean,
-) {
-    if (triggerId <= 0) return
-    val progress = remember { Animatable(1f) }
-
-    LaunchedEffect(triggerId) {
-        progress.snapTo(0f)
-        progress.animateTo(1f, animationSpec = tween(durationMillis = 720, easing = LinearEasing))
-    }
-
-    val k = progress.value
-    if (k >= 0.999f) return
-
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val c = if (origin == Offset.Unspecified) Offset(size.width * 0.85f, 64f) else origin
-        val maxR = max(
-            max(hypot(c.x, c.y), hypot(size.width - c.x, c.y)),
-            max(hypot(c.x, size.height - c.y), hypot(size.width - c.x, size.height - c.y)),
-        ) + 90f
-        val ease = 1f - (1f - k).pow(2.4f)
-        val r = max(2f, maxR * ease)
-        val outerR = r + 48f
-        val fade = (1f - k).pow(0.72f) * min(1f, k * 14f + 0.35f)
-
-        val stops = if (toLight) {
-            arrayOf(
-                max(0f, (r - 104f) / outerR) to Color.Transparent,
-                max(0f, (r - 36f) / outerR) to Color(0xFF60C6FF).copy(alpha = 0.18f * fade),
-                min(0.99f, r / outerR) to Color.White.copy(alpha = 0.78f * fade),
-                min(0.996f, (r + 16f) / outerR) to Color(0xFF86AEFF).copy(alpha = 0.25f * fade),
-                1f to Color.Transparent,
-            )
-        } else {
-            arrayOf(
-                max(0f, (r - 104f) / outerR) to Color.Transparent,
-                max(0f, (r - 36f) / outerR) to Color(0xFF7C60EC).copy(alpha = 0.22f * fade),
-                max(0f, (r - 8f) / outerR) to Color(0xFFEE5698).copy(alpha = 0.52f * fade),
-                min(0.99f, r / outerR) to Color(0xFFF8F0FF).copy(alpha = 0.74f * fade),
-                min(0.996f, (r + 16f) / outerR) to Color(0xFF6888FF).copy(alpha = 0.28f * fade),
-                1f to Color.Transparent,
-            )
-        }
-
-        drawRect(
-            brush = Brush.radialGradient(
-                colorStops = stops,
-                center = c,
-                radius = outerR,
-            ),
-        )
-        fun buildOrganicRing(radius: Float, phase: Float): Path {
-            val path = Path()
-            val steps = 84
-            val swell = min(32f, radius * 0.08f + 10f) * fade
-            for (i in 0..steps) {
-                val a = (i.toDouble() / steps.toDouble()) * PI * 2.0
-                val harm = 0.46 * sin(2.0 * a + phase * 2.8) +
-                    0.30 * sin(3.0 * a - phase * 3.5 + 1.6) +
-                    0.24 * sin(5.0 * a + phase * 4.4 + 0.8)
-                val rr = max(2f, radius + (swell * harm).toFloat())
-                val px = c.x + (cos(a) * rr).toFloat()
-                val py = c.y + (sin(a) * rr).toFloat()
-                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-            }
-            path.close()
-            return path
-        }
-
-        drawPath(
-            path = buildOrganicRing(r, k * 2.2f),
-            color = Color.White.copy(alpha = 0.84f * fade),
-            style = Stroke(width = 2.2.dp.toPx()),
-        )
-        if (r > 24f) {
-            val echoCol = if (toLight) Color(0xFF90D6FF) else Color(0xFFF47AB4)
-            drawPath(
-                path = buildOrganicRing(r - 16f, k * 2.2f - 0.25f),
-                color = echoCol.copy(alpha = 0.40f * fade),
-                style = Stroke(width = 1.3.dp.toPx()),
             )
         }
     }

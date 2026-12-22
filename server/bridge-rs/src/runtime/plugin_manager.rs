@@ -1,12 +1,13 @@
-// 插件生命周期管理器：统一安装、校验、启停、卸载与调度 .codaplugin (Coda) 及 .qplug (QPlayer) 音源插件。
+// 插件生命周期管理器：统一安装、校验、启停、卸载、图标读取与调度 .codaplugin (Coda) 及 .qplug (QPlayer) 音源插件。
 
-use crate::runtime::host_net::build_plugin_sandbox_state;
-use crate::runtime::js_runtime::{spawn_sandbox_actor, PluginActorHandle, SandboxKind};
 use crate::domain::models::{
     now_ms, parse_and_validate_manifest, ActiveSourceSummary, InstalledPluginRecord,
     PluginEnableMode, PluginFormat, PluginLogEntry, PluginMetadataEntry, PluginMetadataFile,
     RegisteredSourceInfo,
 };
+use crate::http::network::NetworkProxyManager;
+use crate::runtime::host_net::build_plugin_sandbox_state;
+use crate::runtime::js_runtime::{spawn_sandbox_actor, PluginActorHandle, SandboxKind};
 use crate::runtime::zip_util::{extract_zip_entries, sha256_hex, write_entries_to_dir};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -23,8 +24,12 @@ pub struct SourceRuntimeEntry {
     pub format: PluginFormat,
     pub name: String,
     pub short_name: String,
+    pub description: String,
+    pub brand_color: Option<String>,
     pub palette: Option<[String; 4]>,
     pub glyph: Option<String>,
+    pub icon_url: Option<String>,
+    pub order: i32,
     pub capabilities: Vec<String>,
     pub foreign_songs: bool,
     pub actor: PluginActorHandle,
@@ -36,7 +41,7 @@ pub struct PluginManager {
     secrets_dir: PathBuf,
     cookies_dir: PathBuf,
     meta_path: PathBuf,
-    http_client: reqwest::Client,
+    network: Arc<NetworkProxyManager>,
     meta: RwLock<PluginMetadataFile>,
     records: RwLock<HashMap<String, InstalledPluginRecord>>,
     sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
@@ -44,30 +49,31 @@ pub struct PluginManager {
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
 }
 
+fn sort_summaries(list: &mut [ActiveSourceSummary]) {
+    list.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.name.cmp(&b.name)).then_with(|| a.id.cmp(&b.id)));
+}
+
 impl PluginManager {
-    pub fn new(data_dir: &Path, http_client: reqwest::Client) -> Result<Self, String> {
+    pub fn new(data_dir: &Path, network: Arc<NetworkProxyManager>) -> Result<Self, String> {
         let plugins_dir = data_dir.join("plugins");
         let storage_dir = data_dir.join("plugin-storage");
         let secrets_dir = data_dir.join("plugin-secrets");
         let cookies_dir = data_dir.join("plugin-cookies");
         let meta_path = data_dir.join("plugins-registry.json");
-
         for dir in [data_dir, &plugins_dir, &storage_dir, &secrets_dir, &cookies_dir] {
             fs::create_dir_all(dir).map_err(|e| format!("初始化数据目录失败: {e}"))?;
         }
-
         let meta: PluginMetadataFile = fs::read_to_string(&meta_path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-
         Ok(Self {
             plugins_dir,
             storage_dir,
             secrets_dir,
             cookies_dir,
             meta_path,
-            http_client,
+            network,
             meta: RwLock::new(meta),
             records: RwLock::new(HashMap::new()),
             sources: RwLock::new(HashMap::new()),
@@ -86,15 +92,7 @@ impl PluginManager {
 
     fn push_log(&self, plugin_id: &str, level: &str, msg: String) {
         if let Ok(mut logs) = self.logs.lock() {
-            logs.insert(
-                0,
-                PluginLogEntry {
-                    timestamp: now_ms(),
-                    plugin_id: plugin_id.to_string(),
-                    level: level.to_string(),
-                    message: msg,
-                },
-            );
+            logs.insert(0, PluginLogEntry { timestamp: now_ms(), plugin_id: plugin_id.to_string(), level: level.to_string(), message: msg });
             if logs.len() > 300 {
                 logs.truncate(300);
             }
@@ -102,9 +100,7 @@ impl PluginManager {
     }
 
     pub fn get_logs(&self, plugin_id: Option<&str>) -> Vec<PluginLogEntry> {
-        let Ok(logs) = self.logs.lock() else {
-            return Vec::new();
-        };
+        let Ok(logs) = self.logs.lock() else { return Vec::new() };
         match plugin_id.filter(|s| !s.is_empty()) {
             Some(pid) => logs.iter().filter(|l| l.plugin_id == pid).cloned().collect(),
             None => logs.clone(),
@@ -136,25 +132,16 @@ impl PluginManager {
     }
 
     pub fn list_plugins(&self) -> Vec<InstalledPluginRecord> {
-        self.records
-            .read()
-            .map(|m| m.values().cloned().collect())
-            .unwrap_or_default()
+        self.records.read().map(|m| m.values().cloned().collect()).unwrap_or_default()
     }
 
+    /// 列出全部非停用态音源，按 manifest.order 稳定排序。
     pub fn list_sources(&self) -> Vec<ActiveSourceSummary> {
-        let records = self.records.read().ok();
-        let sources = self.sources.read().ok();
-        let (Some(records), Some(sources)) = (records, sources) else {
-            return Vec::new();
-        };
-        sources
+        let (Ok(records), Ok(sources)) = (self.records.read(), self.sources.read()) else { return Vec::new() };
+        let mut out: Vec<ActiveSourceSummary> = sources
             .values()
             .filter_map(|s| {
-                let mode = records
-                    .get(&s.plugin_id)
-                    .map(|r| r.mode)
-                    .unwrap_or(PluginEnableMode::Disabled);
+                let mode = records.get(&s.plugin_id).map(|r| r.mode).unwrap_or(PluginEnableMode::Disabled);
                 if mode == PluginEnableMode::Disabled {
                     return None;
                 }
@@ -167,10 +154,102 @@ impl PluginManager {
                     capabilities: s.capabilities.clone(),
                     palette: s.palette.clone(),
                     glyph: s.glyph.clone(),
+                    icon_url: s.icon_url.clone(),
+                    brand_color: s.brand_color.clone(),
+                    description: (!s.description.is_empty()).then(|| s.description.clone()),
+                    order: s.order,
                     format: s.format,
                 })
             })
-            .collect()
+            .collect();
+        sort_summaries(&mut out);
+        out
+    }
+
+    /// 列出全部已安装插件的音源（含已停用态，便于在平台管理页重新开启或卸载）。
+    pub fn list_all_installed_sources(&self) -> Vec<ActiveSourceSummary> {
+        let mut out = self.list_sources();
+        let active_ids: std::collections::HashSet<String> = out.iter().map(|s| s.id.clone()).collect();
+        if let Ok(records) = self.records.read() {
+            for rec in records.values() {
+                if rec.mode != PluginEnableMode::Disabled {
+                    continue;
+                }
+                let Ok(parsed) = parse_and_validate_manifest(rec.manifest.clone()) else { continue };
+                let has_icon = parsed.declared_sources.first().and_then(|d| d.icon_path.as_ref()).is_some();
+                let icon_url = has_icon.then(|| format!("/api/plugins/{}/icon", parsed.id));
+                for decl in parsed.declared_sources {
+                    if active_ids.contains(&decl.id) {
+                        continue;
+                    }
+                    out.push(ActiveSourceSummary {
+                        id: decl.id,
+                        plugin_id: rec.id.clone(),
+                        name: decl.name,
+                        short_name: decl.short_name,
+                        mode: rec.mode,
+                        capabilities: Vec::new(),
+                        palette: decl.palette,
+                        glyph: decl.glyph,
+                        icon_url: icon_url.clone(),
+                        brand_color: parsed.brand_color.clone(),
+                        description: (!parsed.description.is_empty()).then(|| parsed.description.clone()),
+                        order: parsed.order,
+                        format: rec.format,
+                    });
+                }
+            }
+        }
+        sort_summaries(&mut out);
+        out
+    }
+
+    pub fn find_plugin_id_by_source(&self, id_or_plugin: &str) -> Option<String> {
+        if let Ok(records) = self.records.read() {
+            if records.contains_key(id_or_plugin) {
+                return Some(id_or_plugin.to_string());
+            }
+        }
+        if let Ok(sources) = self.sources.read() {
+            if let Some(rt) = sources.get(id_or_plugin) {
+                return Some(rt.plugin_id.clone());
+            }
+        }
+        if let Ok(records) = self.records.read() {
+            for rec in records.values() {
+                if let Ok(parsed) = parse_and_validate_manifest(rec.manifest.clone()) {
+                    if parsed.declared_sources.iter().any(|d| d.id == id_or_plugin) {
+                        return Some(rec.id.clone());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// 读取已安装插件声明的图标二进制（支持按 pluginId 或 sourceId 查询，严格限制目录边界）。
+    pub fn read_plugin_icon(&self, id_or_source: &str) -> Option<(Vec<u8>, &'static str)> {
+        let plugin_id = self.find_plugin_id_by_source(id_or_source)?;
+        let rec = self.records.read().ok()?.get(&plugin_id)?.clone();
+        let parsed = parse_and_validate_manifest(rec.manifest).ok()?;
+        let rel = parsed.declared_sources.iter().find_map(|d| d.icon_path.clone())?;
+        let dir = PathBuf::from(&rec.directory);
+        let canon_root = fs::canonicalize(&dir).ok()?;
+        let canon_icon = fs::canonicalize(dir.join(&rel)).ok()?;
+        if !canon_icon.starts_with(&canon_root) {
+            return None;
+        }
+        let bytes = fs::read(&canon_icon).ok()?;
+        let mime = if rel.to_ascii_lowercase().ends_with(".svg") {
+            "image/svg+xml"
+        } else if rel.to_ascii_lowercase().ends_with(".webp") {
+            "image/webp"
+        } else if rel.to_ascii_lowercase().ends_with(".jpg") || rel.to_ascii_lowercase().ends_with(".jpeg") {
+            "image/jpeg"
+        } else {
+            "image/png"
+        };
+        Some((bytes, mime))
     }
 
     pub fn get_source_runtime(&self, source_id: &str) -> Option<SourceRuntimeEntry> {
@@ -183,31 +262,20 @@ impl PluginManager {
     }
 
     pub fn list_foreign_playback_sources(&self, exclude_source_id: &str) -> Vec<SourceRuntimeEntry> {
-        let records = self.records.read().ok();
-        let sources = self.sources.read().ok();
-        let (Some(records), Some(sources)) = (records, sources) else {
-            return Vec::new();
-        };
+        let (Ok(records), Ok(sources)) = (self.records.read(), self.sources.read()) else { return Vec::new() };
         sources
             .values()
             .filter(|s| {
                 s.source_id != exclude_source_id
                     && s.foreign_songs
                     && s.capabilities.iter().any(|c| c == "playback.audio@1")
-                    && records
-                        .get(&s.plugin_id)
-                        .map(|r| r.mode != PluginEnableMode::Disabled)
-                        .unwrap_or(false)
+                    && records.get(&s.plugin_id).map(|r| r.mode != PluginEnableMode::Disabled).unwrap_or(false)
             })
             .cloned()
             .collect()
     }
 
-    pub async fn install_from_zip(
-        &self,
-        zip_bytes: &[u8],
-        expected_sha256: Option<&str>,
-    ) -> Result<InstalledPluginRecord, String> {
+    pub async fn install_from_zip(&self, zip_bytes: &[u8], expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
         let sha256 = sha256_hex(zip_bytes);
         if let Some(exp) = expected_sha256.filter(|s| !s.trim().is_empty()) {
             if !exp.eq_ignore_ascii_case(&sha256) {
@@ -219,14 +287,8 @@ impl PluginManager {
             .iter()
             .find(|e| e.name == "plugin.json" || e.name.ends_with("/plugin.json"))
             .ok_or_else(|| "压缩包中未找到 plugin.json".to_string())?;
-        let prefix = if manifest_entry.name == "plugin.json" {
-            ""
-        } else {
-            &manifest_entry.name[..manifest_entry.name.len() - "plugin.json".len()]
-        };
-
-        let raw_manifest: Value = serde_json::from_slice(&manifest_entry.data)
-            .map_err(|_| "plugin.json 不是有效的 JSON".to_string())?;
+        let prefix = if manifest_entry.name == "plugin.json" { "" } else { &manifest_entry.name[..manifest_entry.name.len() - "plugin.json".len()] };
+        let raw_manifest: Value = serde_json::from_slice(&manifest_entry.data).map_err(|_| "plugin.json 不是有效的 JSON".to_string())?;
         let parsed = parse_and_validate_manifest(raw_manifest)?;
         let target_dir = self.plugins_dir.join(&parsed.id);
         write_entries_to_dir(&entries, prefix, &target_dir)?;
@@ -248,42 +310,39 @@ impl PluginManager {
         self.load_plugin_from_entry(&entry_meta).await
     }
 
-    pub async fn install_from_url(
-        &self,
-        raw_url: &str,
-        expected_sha256: Option<&str>,
-    ) -> Result<InstalledPluginRecord, String> {
-        let parsed = Url::parse(raw_url).map_err(|_| "无效的插件下载地址".to_string())?;
-        if parsed.scheme() != "http" && parsed.scheme() != "https" {
-            return Err("仅支持 http/https 插件下载地址".to_string());
+    pub async fn install_from_url(&self, raw_url: &str, expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
+        let mut urls = vec![raw_url.trim().to_string()];
+        if let Some(fb) = crate::http::discovery::derive_fallback_download_url(raw_url) {
+            urls.push(fb);
         }
-        let res = self
-            .http_client
-            .get(raw_url)
-            .timeout(Duration::from_secs(30))
-            .send()
-            .await
-            .map_err(|e| format!("下载插件失败: {e}"))?;
-        if !res.status().is_success() {
-            return Err(format!("下载插件失败: HTTP {}", res.status().as_u16()));
+        let mut last_err = String::from("下载插件失败");
+        for target in urls {
+            let Ok(parsed) = Url::parse(&target) else {
+                return Err("无效的插件下载地址".to_string());
+            };
+            if parsed.scheme() != "http" && parsed.scheme() != "https" {
+                return Err("仅支持 http/https 插件下载地址".to_string());
+            }
+            match self.network.client_for_url(&target).get(&target).timeout(Duration::from_secs(30)).send().await {
+                Ok(res) if res.status().is_success() => match res.bytes().await {
+                    Ok(bytes) => return self.install_from_zip(&bytes, expected_sha256).await,
+                    Err(e) => last_err = format!("读取插件包失败: {e}"),
+                },
+                Ok(res) => last_err = format!("下载插件失败: HTTP {}", res.status().as_u16()),
+                Err(e) => last_err = format!("下载插件失败: {e}"),
+            }
         }
-        let bytes = res.bytes().await.map_err(|e| format!("读取插件包失败: {e}"))?;
-        self.install_from_zip(&bytes, expected_sha256).await
+        Err(last_err)
     }
 
-    pub async fn install_from_directory(
-        &self,
-        dir_path: &Path,
-        is_dev_folder: bool,
-    ) -> Result<InstalledPluginRecord, String> {
+    pub async fn install_from_directory(&self, dir_path: &Path, is_dev_folder: bool) -> Result<InstalledPluginRecord, String> {
         let resolved = fs::canonicalize(dir_path).unwrap_or_else(|_| dir_path.to_path_buf());
         let manifest_path = resolved.join("plugin.json");
         if !manifest_path.exists() {
             return Err(format!("目录下未找到 plugin.json: {}", resolved.display()));
         }
         let raw_bytes = fs::read(&manifest_path).map_err(|e| format!("读取 plugin.json 失败: {e}"))?;
-        let raw_manifest: Value =
-            serde_json::from_slice(&raw_bytes).map_err(|_| "plugin.json 格式无效".to_string())?;
+        let raw_manifest: Value = serde_json::from_slice(&raw_bytes).map_err(|_| "plugin.json 格式无效".to_string())?;
         let parsed = parse_and_validate_manifest(raw_manifest)?;
         let entry_meta = PluginMetadataEntry {
             id: parsed.id.clone(),
@@ -302,23 +361,16 @@ impl PluginManager {
         self.load_plugin_from_entry(&entry_meta).await
     }
 
-    pub async fn set_plugin_mode(
-        &self,
-        plugin_id: &str,
-        mode: PluginEnableMode,
-    ) -> Result<InstalledPluginRecord, String> {
+    pub async fn set_plugin_mode(&self, plugin_id: &str, mode: PluginEnableMode) -> Result<InstalledPluginRecord, String> {
         let entry_opt = {
             let mut meta = self.meta.write().map_err(|_| "锁失败".to_string())?;
-            if let Some(item) = meta.plugins.iter_mut().find(|p| p.id == plugin_id) {
+            meta.plugins.iter_mut().find(|p| p.id == plugin_id).map(|item| {
                 item.mode = mode;
-                Some(item.clone())
-            } else {
-                None
-            }
+                item.clone()
+            })
         };
         let entry = entry_opt.ok_or_else(|| format!("插件不存在: {plugin_id}"))?;
         self.save_registry();
-
         if mode == PluginEnableMode::Disabled {
             self.unload_plugin(plugin_id);
             if let Ok(mut recs) = self.records.write() {
@@ -379,7 +431,8 @@ impl PluginManager {
     pub async fn fetch_repo_feed(&self, raw_url: &str) -> Result<Value, String> {
         let parsed = Url::parse(raw_url).map_err(|_| "无效的插件源地址".to_string())?;
         let res = self
-            .http_client
+            .network
+            .client_for_url(raw_url)
             .get(raw_url)
             .timeout(Duration::from_secs(15))
             .send()
@@ -389,17 +442,30 @@ impl PluginManager {
             return Err(format!("拉取插件源失败: HTTP {}", res.status().as_u16()));
         }
         let data: Value = res.json().await.map_err(|e| format!("解析插件源 JSON 失败: {e}"))?;
-        let name = data
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or_else(|| parsed.host_str().unwrap_or("插件源"));
-        let plugins = data.get("plugins").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        Ok(json!({
-            "name": name,
-            "url": raw_url,
-            "plugins": plugins,
-            "fetchedAt": now_ms(),
-        }))
+        let name = data.get("name").and_then(|v| v.as_str()).unwrap_or_else(|| parsed.host_str().unwrap_or("插件源"));
+        let plugins: Vec<Value> = data
+            .get("plugins")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|mut item| {
+                if let Some(obj) = item.as_object_mut() {
+                    if let Some(raw_u) = obj.get("url").or_else(|| obj.get("downloadUrl")).and_then(|v| v.as_str()).map(|s| s.to_string()) {
+                        if let Ok(abs) = parsed.join(&raw_u) {
+                            obj.insert("url".to_string(), Value::String(abs.to_string()));
+                        }
+                    }
+                    if let Some(raw_i) = obj.get("iconUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string()) {
+                        if let Ok(abs) = parsed.join(&raw_i) {
+                            obj.insert("iconUrl".to_string(), Value::String(abs.to_string()));
+                        }
+                    }
+                }
+                item
+            })
+            .collect();
+        Ok(json!({ "name": name, "url": raw_url, "plugins": plugins, "fetchedAt": now_ms() }))
     }
 
     fn unload_plugin(&self, plugin_id: &str) {
@@ -411,16 +477,11 @@ impl PluginManager {
         }
     }
 
-    async fn load_plugin_from_entry(
-        &self,
-        entry: &PluginMetadataEntry,
-    ) -> Result<InstalledPluginRecord, String> {
+    async fn load_plugin_from_entry(&self, entry: &PluginMetadataEntry) -> Result<InstalledPluginRecord, String> {
         self.unload_plugin(&entry.id);
         let dir = PathBuf::from(&entry.directory);
-        let manifest_path = dir.join("plugin.json");
-        let raw_bytes = fs::read(&manifest_path).map_err(|e| format!("读取 plugin.json 失败: {e}"))?;
-        let raw_manifest: Value =
-            serde_json::from_slice(&raw_bytes).map_err(|_| "plugin.json 解析失败".to_string())?;
+        let raw_bytes = fs::read(dir.join("plugin.json")).map_err(|e| format!("读取 plugin.json 失败: {e}"))?;
+        let raw_manifest: Value = serde_json::from_slice(&raw_bytes).map_err(|_| "plugin.json 解析失败".to_string())?;
         let parsed = parse_and_validate_manifest(raw_manifest)?;
 
         let mut record = InstalledPluginRecord {
@@ -436,99 +497,53 @@ impl PluginManager {
             registered_sources: Vec::new(),
             last_error: None,
         };
-
         if entry.mode == PluginEnableMode::Disabled {
-            if let Ok(mut recs) = self.records.write() {
-                recs.insert(record.id.clone(), record.clone());
-            }
+            if let Ok(mut recs) = self.records.write() { recs.insert(record.id.clone(), record.clone()); }
             return Ok(record);
         }
 
-        let main_path = dir.join(&parsed.main_entry);
-        let entry_code = match fs::read_to_string(&main_path) {
+        let entry_code = match fs::read_to_string(dir.join(&parsed.main_entry)) {
             Ok(c) => c,
             Err(e) => {
                 record.last_error = Some(format!("入口脚本读取失败 ({}): {e}", parsed.main_entry));
-                if let Ok(mut recs) = self.records.write() {
-                    recs.insert(record.id.clone(), record.clone());
-                }
+                if let Ok(mut recs) = self.records.write() { recs.insert(record.id.clone(), record.clone()); }
                 return Ok(record);
             }
         };
 
-        let state = build_plugin_sandbox_state(
-            &parsed,
-            &dir,
-            &self.storage_dir,
-            &self.secrets_dir,
-            &self.cookies_dir,
-            self.logs.clone(),
-            self.http_client.clone(),
-        );
-        let kind = match parsed.format {
-            PluginFormat::Coda => SandboxKind::Coda,
-            PluginFormat::Qplug => SandboxKind::Qplug,
-        };
+        let state = build_plugin_sandbox_state(&parsed, &dir, &self.storage_dir, &self.secrets_dir, &self.cookies_dir, self.logs.clone(), self.network.clone());
+        let kind = if parsed.format == PluginFormat::Coda { SandboxKind::Coda } else { SandboxKind::Qplug };
 
         match spawn_sandbox_actor(kind, state.clone(), entry_code).await {
             Ok(actor) => {
-                let reg_list = state
-                    .registered_sources
-                    .lock()
-                    .map(|g| g.clone())
-                    .unwrap_or_default();
+                let reg_list = state.registered_sources.lock().map(|g| g.clone()).unwrap_or_default();
                 let mut reg_infos = Vec::new();
                 if let Ok(mut sources) = self.sources.write() {
                     for reg in reg_list {
-                        let declared = parsed
-                            .declared_sources
-                            .iter()
-                            .find(|d| d.id == reg.id)
-                            .or_else(|| parsed.declared_sources.first());
+                        let declared = parsed.declared_sources.iter().find(|d| d.id == reg.id).or_else(|| parsed.declared_sources.first());
                         let sname = declared.map(|d| d.name.clone()).unwrap_or_else(|| reg.id.clone());
                         let sshort = declared.map(|d| d.short_name.clone()).unwrap_or_else(|| sname.clone());
                         let palette = declared.and_then(|d| d.palette.clone());
                         let glyph = declared.and_then(|d| d.glyph.clone());
-
-                        sources.insert(
-                            reg.id.clone(),
-                            SourceRuntimeEntry {
-                                plugin_id: parsed.id.clone(),
-                                source_id: reg.id.clone(),
-                                format: parsed.format,
-                                name: sname.clone(),
-                                short_name: sshort.clone(),
-                                palette: palette.clone(),
-                                glyph: glyph.clone(),
-                                capabilities: reg.capabilities.clone(),
-                                foreign_songs: reg.foreign_songs,
-                                actor: actor.clone(),
-                            },
-                        );
+                        let icon_url = declared.and_then(|d| d.icon_path.as_ref()).map(|_| format!("/api/plugins/{}/icon", parsed.id));
+                        let desc_opt = (!parsed.description.is_empty()).then(|| parsed.description.clone());
+                        sources.insert(reg.id.clone(), SourceRuntimeEntry {
+                            plugin_id: parsed.id.clone(), source_id: reg.id.clone(), format: parsed.format,
+                            name: sname.clone(), short_name: sshort.clone(), description: parsed.description.clone(),
+                            brand_color: parsed.brand_color.clone(), palette: palette.clone(), glyph: glyph.clone(),
+                            icon_url: icon_url.clone(), order: parsed.order, capabilities: reg.capabilities.clone(),
+                            foreign_songs: reg.foreign_songs, actor: actor.clone(),
+                        });
                         reg_infos.push(RegisteredSourceInfo {
-                            id: reg.id,
-                            name: sname,
-                            short_name: sshort,
-                            capabilities: reg.capabilities,
-                            palette,
-                            glyph,
+                            id: reg.id, name: sname, short_name: sshort, capabilities: reg.capabilities, palette, glyph,
+                            icon_url, brand_color: parsed.brand_color.clone(), description: desc_opt, order: parsed.order,
                         });
                     }
                 }
-                if let Ok(mut actors) = self.actors.write() {
-                    actors.insert(parsed.id.clone(), actor);
-                }
+                if let Ok(mut actors) = self.actors.write() { actors.insert(parsed.id.clone(), actor); }
                 record.active = true;
                 record.registered_sources = reg_infos;
-                self.push_log(
-                    &parsed.id,
-                    "info",
-                    format!(
-                        "插件激活成功 ({:?})，注册音源数量: {}",
-                        parsed.format,
-                        record.registered_sources.len()
-                    ),
-                );
+                self.push_log(&parsed.id, "info", format!("插件激活成功 ({:?})，注册音源数量: {}", parsed.format, record.registered_sources.len()));
             }
             Err(err) => {
                 record.active = false;
@@ -536,32 +551,19 @@ impl PluginManager {
                 self.push_log(&parsed.id, "error", format!("插件激活失败: {err}"));
             }
         }
-
-        if let Ok(mut recs) = self.records.write() {
-            recs.insert(record.id.clone(), record.clone());
-        }
+        if let Ok(mut recs) = self.records.write() { recs.insert(record.id.clone(), record.clone()); }
         Ok(record)
     }
 
-    pub async fn invoke_capability(
-        &self,
-        source_id: &str,
-        capability: &str,
-        method: &str,
-        args: &[Value],
-    ) -> Result<Value, String> {
-        let rt = self
-            .get_source_runtime(source_id)
-            .ok_or_else(|| format!("音源未启用或不存在: {source_id}"))?;
+    pub async fn invoke_capability(&self, source_id: &str, capability: &str, method: &str, args: &[Value]) -> Result<Value, String> {
+        let rt = self.get_source_runtime(source_id).ok_or_else(|| format!("音源未启用或不存在: {source_id}"))?;
         if !rt.capabilities.iter().any(|c| c == capability) {
             return Err(format!("音源 {source_id} 不支持能力 {capability}"));
         }
-        rt.actor
-            .invoke_capability(source_id, capability, method, args)
-            .await
+        rt.actor.invoke_capability(source_id, capability, method, args).await
     }
 
-    /// 探测音源的登录与资料库同步支持情况（二维码渠道、短信、Cookie、个人资料等）。
+    /// 探测音源的登录与资料库同步支持情况（二维码渠道、短信、密码、本机快捷、官方网页登录与资料库）。
     pub async fn inspect_auth(&self, source_id: &str) -> Value {
         let Some(rt) = self.get_source_runtime(source_id) else {
             return json!({ "supported": false });

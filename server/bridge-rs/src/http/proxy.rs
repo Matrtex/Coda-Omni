@@ -78,16 +78,7 @@ pub(crate) async fn proxy_audio(
     headers: HeaderMap,
     Query(q): Query<ProxyQuery>,
 ) -> Response {
-    stream_proxy(
-        &st.http_client,
-        &st.proxy_tickets,
-        &headers,
-        q.url.as_deref(),
-        q.referer.as_deref(),
-        q.ticket.as_deref(),
-        false,
-    )
-    .await
+    stream_proxy_with_state(&st, &headers, q.url.as_deref(), q.referer.as_deref(), q.ticket.as_deref(), false).await
 }
 
 pub(crate) async fn proxy_image(
@@ -95,16 +86,24 @@ pub(crate) async fn proxy_image(
     headers: HeaderMap,
     Query(q): Query<ProxyQuery>,
 ) -> Response {
-    stream_proxy(
-        &st.http_client,
-        &st.proxy_tickets,
-        &headers,
-        q.url.as_deref(),
-        q.referer.as_deref(),
-        q.ticket.as_deref(),
-        true,
-    )
-    .await
+    stream_proxy_with_state(&st, &headers, q.url.as_deref(), q.referer.as_deref(), q.ticket.as_deref(), true).await
+}
+
+async fn stream_proxy_with_state(
+    st: &BridgeState,
+    req_headers: &HeaderMap,
+    url_param: Option<&str>,
+    referer_param: Option<&str>,
+    ticket_param: Option<&str>,
+    is_image: bool,
+) -> Response {
+    let preview_url = ticket_param
+        .and_then(|tid| st.proxy_tickets.resolve(tid))
+        .map(|t| t.url)
+        .or_else(|| url_param.map(|s| s.to_string()))
+        .unwrap_or_default();
+    let client = st.http_for_url(&preview_url);
+    stream_proxy(&client, &st.proxy_tickets, req_headers, url_param, referer_param, ticket_param, is_image).await
 }
 
 fn json_err(status: StatusCode, msg: &str) -> Response {

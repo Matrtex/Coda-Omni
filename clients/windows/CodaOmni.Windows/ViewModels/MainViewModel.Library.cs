@@ -10,6 +10,7 @@ public sealed partial class MainViewModel
 {
     private readonly List<UserPlaylistItem> _cloudPlaylists = new();
     private readonly List<UserPlaylistItem> _localPlaylists = new();
+    private readonly HashSet<string> _collapsedPlaylistGroups = new(StringComparer.OrdinalIgnoreCase);
     private UserPlaylistItem? _activePlaylist;
     private bool _isLoadingPlaylist;
 
@@ -86,7 +87,7 @@ public sealed partial class MainViewModel
         ? (acc.Supported
             ? $"登录 {acc.Name} 账号，你的个人歌单与收藏将自动同步并呈现在这里"
             : $"{acc.Name} 暂不支持云端歌单同步，你仍可随时新建本地歌单或切回「全部」查看已同步歌单")
-        : "登录网易云、QQ 音乐等平台账号，个人歌单与收藏将自动呈现在这里";
+        : "登录已下载的音乐平台账号，个人歌单与收藏将自动呈现在这里";
 
     public string PlaylistSyncHintButtonLabel => SelectedPlatformAccount is { Supported: true } acc
         ? $"连接 {acc.ShortName}"
@@ -137,6 +138,12 @@ public sealed partial class MainViewModel
             foreach (var pl in _localPlaylists) UserPlaylists.Add(pl);
         }
 
+        RebuildGroupedUserPlaylists(isAggregate);
+        if (ActivePage == "collection" && _activeCollectionKind == "grouped-playlists")
+        {
+            RefreshCollectionPlaylistGroups();
+        }
+
         OnPropertyChanged(nameof(HomeQuickPlaylists));
         OnPropertyChanged(nameof(UserPlaylistsCountText));
         OnPropertyChanged(nameof(HasUserPlaylistsVisibility));
@@ -145,6 +152,60 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(PlaylistSyncHintTitle));
         OnPropertyChanged(nameof(PlaylistSyncHintDesc));
         OnPropertyChanged(nameof(PlaylistSyncHintButtonLabel));
+    }
+
+    private void RebuildGroupedUserPlaylists(bool isAggregate)
+    {
+        GroupedUserPlaylists.Clear();
+        var buckets = new Dictionary<string, PlaylistGroupItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pl in UserPlaylists)
+        {
+            var key = pl.ResolvedGroupId;
+            if (!buckets.TryGetValue(key, out var group))
+            {
+                var platformTitle = pl.PlatformShortName;
+                var categoryTitle = pl.ResolvedGroupName;
+                var display = !pl.IsCloud
+                    ? "本地歌单"
+                    : (isAggregate ? $"{platformTitle} · {categoryTitle}" : categoryTitle);
+                var sourceKey = pl.IsCloud ? pl.SourceId : "local";
+                var iconUrl = pl.IsCloud
+                    ? PlatformAccounts.FirstOrDefault(p => string.Equals(p.SourceId, pl.SourceId, StringComparison.OrdinalIgnoreCase))?.IconUrl
+                    : null;
+                group = new PlaylistGroupItem
+                {
+                    GroupKey = key,
+                    SourceId = sourceKey,
+                    IconUrl = iconUrl,
+                    PlatformTitle = platformTitle,
+                    CategoryTitle = categoryTitle,
+                    DisplayTitle = display,
+                    SortOrder = ResolvePlatformSortRank(sourceKey) * 100 + pl.ResolvedGroupOrder,
+                    IsExpanded = !_collapsedPlaylistGroups.Contains(key),
+                };
+                buckets[key] = group;
+            }
+            group.Playlists.Add(pl);
+        }
+
+        foreach (var group in buckets.Values.OrderBy(g => g.SortOrder).ThenBy(g => g.DisplayTitle, StringComparer.Ordinal))
+        {
+            GroupedUserPlaylists.Add(group);
+        }
+    }
+
+    public void TogglePlaylistGroupExpanded(PlaylistGroupItem group)
+    {
+        group.IsExpanded = !group.IsExpanded;
+        if (group.IsExpanded) _collapsedPlaylistGroups.Remove(group.GroupKey);
+        else _collapsedPlaylistGroups.Add(group.GroupKey);
+    }
+
+    private int ResolvePlatformSortRank(string sourceId)
+    {
+        if (string.Equals(sourceId, "local", StringComparison.OrdinalIgnoreCase)) return 999;
+        var matched = PlatformAccounts.FirstOrDefault(p => string.Equals(p.SourceId, sourceId, StringComparison.OrdinalIgnoreCase));
+        return matched is not null ? matched.Order : 500;
     }
 
     private void MergeCloudPlaylists(string sourceId, IEnumerable<UserPlaylistItem> items)
@@ -237,7 +298,7 @@ public sealed partial class MainViewModel
             Songs = new List<SongItem>(),
         };
         _localPlaylists.Insert(0, item);
-        _library.SaveLocalPlaylists(_localPlaylists);
+        if (!SuppressSettingsSave) _library.SaveLocalPlaylists(_localPlaylists);
         RebuildUserPlaylists();
         StatusMessage = $"已创建本地歌单「{name}」";
         return item;

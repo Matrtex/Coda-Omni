@@ -158,11 +158,11 @@ pub(crate) async fn check_update(
     let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
 
     let resp = st
-        .http_client
+        .http_for_overseas()
         .get(&api_url)
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", format!("Coda-Omni/{current}"))
-        .timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(10))
         .send()
         .await;
 
@@ -329,8 +329,8 @@ pub(crate) async fn download_update(
     let target_bg = target_path.clone();
     let name_bg = clean_name.clone();
     tokio::spawn(async move {
-        let resp = st_bg
-            .http_client
+        let dl_client = st_bg.http_for_overseas();
+        let resp = dl_client
             .get(&url)
             .header("User-Agent", format!("Coda-Omni/{BRIDGE_VERSION}"))
             .timeout(Duration::from_secs(300))
@@ -340,7 +340,7 @@ pub(crate) async fn download_update(
         let Ok(mut res) = resp else {
             if let Ok(mut guard) = st_bg.update_manager.status.write() {
                 guard.state = "error".to_string();
-                guard.message = "下载更新包失败：网络连接中断".to_string();
+                guard.message = "下载更新包失败：无法连接 GitHub，请在「设置 → 网络与代理」配置代理后重试".to_string();
             }
             return;
         };
@@ -422,18 +422,18 @@ pub(crate) async fn get_update_status(State(st): State<Arc<BridgeState>>) -> Res
     ok(json!(snapshot))
 }
 
-/// 零重启热刷新音源适配规则与运行时缓存。
+/// 零重启热刷新已安装插件运行时与网关配置。
 pub(crate) async fn hot_refresh_runtime(State(st): State<Arc<BridgeState>>) -> Response {
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    let active_count = st.providers.list_active_sources().len();
+    let active_count = st.plugin_manager.list_sources().len();
     ok(json!({
         "ok": true,
         "version": BRIDGE_VERSION,
         "refreshedAt": now_ms,
         "activePlatforms": active_count,
-        "message": format!("已完成 {active_count} 个内置音乐平台规则与网关配置热刷新（无需重启）")
+        "message": format!("已完成 {active_count} 个已安装平台插件与网关配置热刷新（无需重启）")
     }))
 }

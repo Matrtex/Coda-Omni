@@ -1,42 +1,196 @@
-// Node Bridge 云端热更平台目录引导路由（与 Rust Bridge /api/bootstrap* 完全协议对齐）。
+// Node Bridge 去中心化社区插件自动发现与引导路由（与 Rust Bridge /api/bootstrap* 协议完全对齐）。
 
 import fs from 'node:fs';
 import path from 'node:path';
 import type http from 'node:http';
+import { URL } from 'node:url';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
 import { type NodeAuthSessionStore, restoreNodeSavedSessions } from './authRoutes.js';
 
+const COMMUNITY_PLUGIN_TOPIC = 'coda-omni-plugin';
+const COMMUNITY_DISCOVERY_API =
+  'https://api.github.com/search/repositories?q=topic:coda-omni-plugin&sort=stars&order=desc&per_page=10';
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
 interface BootstrapCfg {
   repoUrl?: string;
+  disclaimerAccepted?: boolean;
 }
 
-function resolveRepoUrl(dataDir: string, pluginManager: PluginHostManager): string | null {
+interface CachedFeed {
+  name: string;
+  url?: string;
+  discoveryMode?: 'community' | 'custom';
+  plugins: Array<Record<string, unknown>>;
+  fetchedAt: number;
+}
+
+function readConfig(dataDir: string): BootstrapCfg {
   const cfgPath = path.join(dataDir, 'bootstrap.json');
   try {
     if (fs.existsSync(cfgPath)) {
-      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as BootstrapCfg;
-      if (cfg.repoUrl?.trim()) return cfg.repoUrl.trim();
+      return JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as BootstrapCfg;
     }
   } catch {
     // 忽略损坏配置
   }
+  return {};
+}
+
+function writeConfig(dataDir: string, cfg: BootstrapCfg): void {
+  fs.writeFileSync(path.join(dataDir, 'bootstrap.json'), JSON.stringify(cfg, null, 2), 'utf-8');
+}
+
+function resolveRepoUrl(dataDir: string, pluginManager: PluginHostManager): string | null {
+  const cfg = readConfig(dataDir);
+  if (cfg.repoUrl?.trim()) return cfg.repoUrl.trim();
   const envUrl = process.env.CODA_BOOTSTRAP_REPO_URL?.trim();
   if (envUrl) return envUrl;
   return pluginManager.listRepoUrls()[0] ?? null;
 }
 
-async function fetchOrCachedFeed(dataDir: string, pluginManager: PluginHostManager, repoUrl: string) {
+function normalizeHubOrDeepLink(raw: string): string {
+  let candidate = raw.trim();
+  if (/^codaomni:\/\//i.test(candidate)) {
+    const parsedDeep = new URL(candidate);
+    const extracted =
+      parsedDeep.searchParams.get('url') ||
+      parsedDeep.searchParams.get('repo') ||
+      parsedDeep.searchParams.get('source') ||
+      '';
+    if (!extracted.trim()) throw new Error('深链中缺少有效的 url 参数');
+    candidate = extracted.trim();
+  }
+  const parsed = new URL(candidate);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('仅支持 http/https 插件中心地址');
+  }
+  if (!parsed.pathname || parsed.pathname === '/') {
+    parsed.pathname = '/catalog.json';
+    return parsed.toString();
+  }
+  return candidate;
+}
+
+function readCache(dataDir: string, expectedMode: 'community' | 'custom', expectedUrl?: string): CachedFeed | null {
   const cachePath = path.join(dataDir, 'bootstrap-cache.json');
+  if (!fs.existsSync(cachePath)) return null;
   try {
-    const feed = await pluginManager.fetchRepoFeed(repoUrl);
-    fs.writeFileSync(cachePath, JSON.stringify(feed, null, 2), 'utf-8');
-    return feed;
-  } catch (err) {
-    if (fs.existsSync(cachePath)) {
-      return JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as Awaited<
-        ReturnType<PluginHostManager['fetchRepoFeed']>
-      >;
+    const cached = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as CachedFeed;
+    const mode = cached.discoveryMode ?? 'custom';
+    if (mode !== expectedMode) return null;
+    if (expectedUrl && cached.url && cached.url !== expectedUrl) return null;
+    return cached;
+  } catch {
+    return null;
+  }
+}
+
+function isCacheFresh(feed: CachedFeed): boolean {
+  return Array.isArray(feed.plugins) && feed.plugins.length > 0 && Date.now() - (feed.fetchedAt || 0) < CACHE_TTL_MS;
+}
+
+function saveCache(dataDir: string, feed: CachedFeed): void {
+  fs.writeFileSync(path.join(dataDir, 'bootstrap-cache.json'), JSON.stringify(feed, null, 2), 'utf-8');
+}
+
+async function discoverCommunityFeed(pluginManager: PluginHostManager): Promise<CachedFeed> {
+  const apiUrl = process.env.CODA_DISCOVERY_API_URL?.trim() || COMMUNITY_DISCOVERY_API;
+  const res = await fetch(apiUrl, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'Coda-Omni-Extension-Discovery/1.0',
+    },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) throw new Error(`社区扩展发现接口响应异常: HTTP ${res.status}`);
+  const payload = (await res.json()) as {
+    items?: Array<{ full_name?: string; default_branch?: string; archived?: boolean; disabled?: boolean }>;
+  };
+  const repos = (payload.items ?? [])
+    .filter((r) => !r.archived && !r.disabled && r.full_name && r.full_name.includes('/'))
+    .slice(0, 6);
+
+  const seenIds = new Set<string>();
+  const merged: Array<Record<string, unknown>> = [];
+  let catalogName = '社区扩展目录';
+
+  for (const repo of repos) {
+    const fullName = repo.full_name!.trim();
+    const branch = (repo.default_branch || 'main').trim();
+    const candidates = [
+      `https://cdn.jsdelivr.net/gh/${fullName}@${branch}/dist/catalog.json`,
+      `https://cdn.jsdelivr.net/gh/${fullName}@${branch}/catalog.json`,
+      `https://raw.githubusercontent.com/${fullName}/${branch}/dist/catalog.json`,
+      `https://raw.githubusercontent.com/${fullName}/${branch}/catalog.json`,
+    ];
+    for (const url of candidates) {
+      try {
+        const feed = await pluginManager.fetchRepoFeed(url);
+        const list = (feed.plugins ?? []) as unknown as Array<Record<string, unknown>>;
+        if (list.length === 0) continue;
+        if (feed.name && catalogName === '社区扩展目录') catalogName = feed.name;
+        for (const item of list) {
+          const id = String(item.id || '');
+          if (!id || seenIds.has(id)) continue;
+          seenIds.add(id);
+          merged.push({ ...item, sourceRepo: fullName, catalogUrl: url });
+        }
+        break;
+      } catch {
+        // 尝试下一个候选通道
+      }
     }
+  }
+
+  merged.sort((a, b) => Number(a.order ?? 100) - Number(b.order ?? 100) || String(a.id).localeCompare(String(b.id)));
+  return { name: catalogName, discoveryMode: 'community', plugins: merged, fetchedAt: Date.now() };
+}
+
+async function resolveEffectiveFeed(
+  dataDir: string,
+  pluginManager: PluginHostManager,
+  customUrl: string | null,
+  forceRefresh: boolean
+): Promise<{ mode: 'community' | 'custom'; feed: CachedFeed }> {
+  if (customUrl) {
+    if (!forceRefresh) {
+      const cached = readCache(dataDir, 'custom', customUrl);
+      if (cached && isCacheFresh(cached)) return { mode: 'custom', feed: cached };
+    }
+    try {
+      const raw = await pluginManager.fetchRepoFeed(customUrl);
+      const feed: CachedFeed = {
+        name: raw.name || '自定义扩展目录',
+        url: customUrl,
+        discoveryMode: 'custom',
+        plugins: (raw.plugins ?? []) as unknown as Array<Record<string, unknown>>,
+        fetchedAt: Date.now(),
+      };
+      saveCache(dataDir, feed);
+      return { mode: 'custom', feed };
+    } catch (err) {
+      const stale = readCache(dataDir, 'custom', customUrl);
+      if (stale) return { mode: 'custom', feed: stale };
+      throw err;
+    }
+  }
+
+  if (!forceRefresh) {
+    const cached = readCache(dataDir, 'community');
+    if (cached && isCacheFresh(cached)) return { mode: 'community', feed: cached };
+  }
+  try {
+    const feed = await discoverCommunityFeed(pluginManager);
+    if (feed.plugins.length > 0) {
+      saveCache(dataDir, feed);
+      return { mode: 'community', feed };
+    }
+    const stale = readCache(dataDir, 'community');
+    return { mode: 'community', feed: stale ?? feed };
+  } catch (err) {
+    const stale = readCache(dataDir, 'community');
+    if (stale) return { mode: 'community', feed: stale };
     throw err;
   }
 }
@@ -44,19 +198,31 @@ async function fetchOrCachedFeed(dataDir: string, pluginManager: PluginHostManag
 function enrichPlatforms(
   pluginManager: PluginHostManager,
   plugins: Array<Record<string, unknown>>
-): Array<Record<string, unknown> & { id: string; url: string; installed: boolean; sha256?: string }> {
-  const installedIds = new Set(pluginManager.listPlugins().map((p) => p.id));
+): Array<Record<string, unknown> & { id: string; url: string; installed: boolean; updateAvailable: boolean; sha256?: string }> {
+  const installedMap = new Map(
+    pluginManager.listPlugins().map((p) => [
+      p.id,
+      { version: String(p.manifest.version || '1.0.0'), enabled: p.mode !== 'disabled' },
+    ])
+  );
   const activeIds = new Set(pluginManager.listSources().map((s) => s.id));
   return plugins
     .filter((item) => Boolean(item.id) && Boolean(item.url || item.downloadUrl))
     .map((item) => {
       const id = String(item.id);
+      const info = installedMap.get(id);
+      const installed = Boolean(info) || activeIds.has(id);
+      const remoteVer = String(item.version || '1.0.0');
+      const updateAvailable = Boolean(info && info.version !== remoteVer);
       return {
         ...item,
         id,
         url: String(item.url || item.downloadUrl),
         sha256: item.sha256 ? String(item.sha256) : undefined,
-        installed: installedIds.has(id) || activeIds.has(id),
+        installed,
+        enabled: info ? info.enabled : installed,
+        updateAvailable,
+        installedVersion: info?.version,
       };
     });
 }
@@ -64,6 +230,7 @@ function enrichPlatforms(
 export async function tryHandleBootstrapRoutes(
   method: string,
   pathname: string,
+  url: URL,
   req: http.IncomingMessage,
   res: http.ServerResponse,
   dataDir: string,
@@ -73,32 +240,30 @@ export async function tryHandleBootstrapRoutes(
   sendJson: (r: http.ServerResponse, status: number, payload: unknown) => void
 ): Promise<boolean> {
   if (method === 'GET' && pathname === '/api/bootstrap') {
+    const forceRefresh = ['1', 'true', 'yes'].includes((url.searchParams.get('refresh') || '').toLowerCase());
+    const cfg = readConfig(dataDir);
     const repoUrl = resolveRepoUrl(dataDir, pluginManager);
     const connectedCount = pluginManager.listSources().length;
-    if (!repoUrl) {
-      sendJson(res, 200, {
-        configured: false,
-        repoUrl: null,
-        catalogName: null,
-        connectedCount,
-        availablePlatforms: [],
-      });
-      return true;
-    }
     try {
-      const feed = await fetchOrCachedFeed(dataDir, pluginManager, repoUrl);
+      const { mode, feed } = await resolveEffectiveFeed(dataDir, pluginManager, repoUrl, forceRefresh);
       sendJson(res, 200, {
         configured: true,
+        discoveryMode: mode,
+        discoveryTopic: COMMUNITY_PLUGIN_TOPIC,
         repoUrl,
-        catalogName: feed.name || '默认音乐平台目录',
+        catalogName: feed.name || '社区扩展目录',
+        disclaimerAccepted: Boolean(cfg.disclaimerAccepted),
         connectedCount,
-        availablePlatforms: enrichPlatforms(pluginManager, (feed.plugins ?? []) as unknown as Array<Record<string, unknown>>),
+        availablePlatforms: enrichPlatforms(pluginManager, feed.plugins),
       });
     } catch (err) {
       sendJson(res, 200, {
-        configured: true,
+        configured: Boolean(repoUrl),
+        discoveryMode: repoUrl ? 'custom' : 'community',
+        discoveryTopic: COMMUNITY_PLUGIN_TOPIC,
         repoUrl,
-        catalogName: '平台目录',
+        catalogName: '社区扩展目录',
+        disclaimerAccepted: Boolean(cfg.disclaimerAccepted),
         connectedCount,
         availablePlatforms: [],
         error: err instanceof Error ? err.message : String(err),
@@ -107,36 +272,76 @@ export async function tryHandleBootstrapRoutes(
     return true;
   }
 
+  if (method === 'POST' && pathname === '/api/bootstrap/disclaimer') {
+    const body = await readJson<{ accepted?: boolean }>(req);
+    const cfg = readConfig(dataDir);
+    cfg.disclaimerAccepted = body.accepted !== false;
+    writeConfig(dataDir, cfg);
+    sendJson(res, 200, { ok: true, disclaimerAccepted: cfg.disclaimerAccepted });
+    return true;
+  }
+
   if (method === 'POST' && pathname === '/api/bootstrap/config') {
-    const body = await readJson<{ repoUrl?: string }>(req);
-    const repoUrl = (body.repoUrl || '').trim();
-    if (!/^https?:\/\//i.test(repoUrl)) {
-      sendJson(res, 400, { error: '请输入有效的 http/https 平台源地址' });
+    const body = await readJson<{ repoUrl?: string; reset?: boolean }>(req);
+    const cfg = readConfig(dataDir);
+    if (body.reset || !(body.repoUrl || '').trim()) {
+      delete cfg.repoUrl;
+      writeConfig(dataDir, cfg);
+      for (const existing of pluginManager.listRepoUrls()) {
+        pluginManager.removeRepoUrl(existing);
+      }
+      const { mode, feed } = await resolveEffectiveFeed(dataDir, pluginManager, null, true);
+      sendJson(res, 200, {
+        configured: true,
+        discoveryMode: mode,
+        discoveryTopic: COMMUNITY_PLUGIN_TOPIC,
+        repoUrl: null,
+        catalogName: feed.name || '社区扩展目录',
+        disclaimerAccepted: Boolean(cfg.disclaimerAccepted),
+        connectedCount: pluginManager.listSources().length,
+        availablePlatforms: enrichPlatforms(pluginManager, feed.plugins),
+      });
       return true;
     }
-    const feed = await pluginManager.fetchRepoFeed(repoUrl);
-    fs.writeFileSync(path.join(dataDir, 'bootstrap.json'), JSON.stringify({ repoUrl }, null, 2), 'utf-8');
-    fs.writeFileSync(path.join(dataDir, 'bootstrap-cache.json'), JSON.stringify(feed, null, 2), 'utf-8');
+
+    const repoUrl = normalizeHubOrDeepLink(body.repoUrl || '');
+    const raw = await pluginManager.fetchRepoFeed(repoUrl);
+    const feed: CachedFeed = {
+      name: raw.name || '自定义扩展目录',
+      url: repoUrl,
+      discoveryMode: 'custom',
+      plugins: (raw.plugins ?? []) as unknown as Array<Record<string, unknown>>,
+      fetchedAt: Date.now(),
+    };
+    cfg.repoUrl = repoUrl;
+    writeConfig(dataDir, cfg);
+    saveCache(dataDir, feed);
     pluginManager.addRepoUrl(repoUrl);
     sendJson(res, 200, {
       configured: true,
+      discoveryMode: 'custom',
+      discoveryTopic: COMMUNITY_PLUGIN_TOPIC,
       repoUrl,
-      catalogName: feed.name || '音乐平台目录',
+      catalogName: feed.name,
+      disclaimerAccepted: Boolean(cfg.disclaimerAccepted),
       connectedCount: pluginManager.listSources().length,
-      availablePlatforms: enrichPlatforms(pluginManager, (feed.plugins ?? []) as unknown as Array<Record<string, unknown>>),
+      availablePlatforms: enrichPlatforms(pluginManager, feed.plugins),
     });
     return true;
   }
 
   if (method === 'POST' && pathname === '/api/bootstrap/connect') {
-    const body = await readJson<{ ids?: string[]; repoUrl?: string }>(req);
-    const repoUrl = body.repoUrl?.trim() || resolveRepoUrl(dataDir, pluginManager);
-    if (!repoUrl) {
-      sendJson(res, 400, { error: '尚未配置默认平台源地址' });
-      return true;
+    const body = await readJson<{ ids?: string[]; repoUrl?: string; force?: boolean; acceptDisclaimer?: boolean }>(req);
+    if (body.acceptDisclaimer) {
+      const cfg = readConfig(dataDir);
+      if (!cfg.disclaimerAccepted) {
+        cfg.disclaimerAccepted = true;
+        writeConfig(dataDir, cfg);
+      }
     }
-    const feed = await fetchOrCachedFeed(dataDir, pluginManager, repoUrl);
-    const list = enrichPlatforms(pluginManager, (feed.plugins ?? []) as unknown as Array<Record<string, unknown>>);
+    const repoUrl = body.repoUrl?.trim() ? normalizeHubOrDeepLink(body.repoUrl) : resolveRepoUrl(dataDir, pluginManager);
+    const { feed } = await resolveEffectiveFeed(dataDir, pluginManager, repoUrl, false);
+    const list = enrichPlatforms(pluginManager, feed.plugins);
     const wanted = new Set(body.ids ?? []);
     const installed: string[] = [];
     const failed: Array<{ id: string; error: string }> = [];
@@ -144,7 +349,7 @@ export async function tryHandleBootstrapRoutes(
     for (const item of list) {
       const id = String(item.id);
       if (wanted.size > 0 && !wanted.has(id)) continue;
-      if (item.installed) {
+      if (item.installed && !item.updateAvailable && !body.force) {
         installed.push(id);
         continue;
       }

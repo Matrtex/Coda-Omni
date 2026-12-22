@@ -392,7 +392,7 @@ send(EVENT_NAMES.inited, { sources: { wy: { name: 'wy', type: 'music', actions: 
     let resolved: Value = client
         .post(format!("{base}/api/playback/resolve"))
         .json(&json!({
-            "song": { "id": "8899", "sourceId": "netease", "title": "测试曲目", "artists": "Linnea" },
+            "song": { "id": "8899", "sourceId": "wy", "title": "测试曲目", "artists": "Linnea" },
             "quality": "lossless"
         }))
         .send()

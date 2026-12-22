@@ -3,100 +3,237 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
-    <!-- C 端音乐平台与账号中心：开箱直见全部内置音乐平台卡片，一键扫码登录/开关平台/导入本地音乐，极客扩展彻底折叠 -->
+    <!-- C 端音乐平台与插件中心：本体零内置商业曲库，按需从插件中心点击下载平台扩展至本地沙盒运行 -->
     <StackPanel>
-        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,0.8" Padding="0,0,0,14" Margin="0,0,0,20">
-            <StackPanel>
-                <TextBlock Text="音乐平台与账号" FontSize="34" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                <TextBlock Text="所有主流平台均已内置，免登录即可浏览与播放公开/访客音源；登录本人账号可同步歌单与权限内音质。"
-                           FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0" />
-            </StackPanel>
+        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,0.8" Padding="0,0,0,14" Margin="0,0,0,16">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="刷新状态" Click="OnRefreshBridgeClick"
+                        Style="{StaticResource GlassPillButtonStyle}" VerticalAlignment="Center" />
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Text="音乐平台与插件中心" FontSize="34" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="程序本体不含内置商业音乐源；点击下载需要的平台插件至本机沙盒后，即刻获得完整推荐、搜索、无损播控与账号登录能力。"
+                               FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,5,0,0" />
+                </StackPanel>
+            </DockPanel>
         </Border>
 
-        <!-- 内置全平台品牌卡片列表 -->
-        <ItemsControl ItemsSource="{Binding PlatformAccounts}" Margin="0,0,0,18">
-            <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                    <shell:IosSquircleBorder CornerRadius="18" Background="{DynamicResource WaterCardBgBrush}"
-                                             BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75"
-                                             Padding="18,16" Margin="0,0,0,12" ClipContent="False">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <!-- 平台真实官方 Logo（iOS 连续圆角裁剪，浅深双色零黑边） -->
-                            <shell:IosSquircleBorder Grid.Column="0" Width="44" Height="44" Margin="0,0,15,0"
-                                                     VerticalAlignment="Center" CornerRadius="11" ClipContent="True">
-                                <Grid>
-                                    <Border Background="{Binding BrandSoftBrush}" Visibility="{Binding FallbackGlyphVisibility}">
-                                        <TextBlock Text="{Binding Glyph}" FontSize="20" FontWeight="Bold"
-                                                   Foreground="{Binding BrandBrush}"
-                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Border>
-                                    <Image Source="{Binding LogoImage}" Visibility="{Binding LogoVisibility}"
-                                           Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
-                                </Grid>
-                            </shell:IosSquircleBorder>
-
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="Bold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-                                    <Border CornerRadius="8" Background="{Binding BrandSoftBrush}" Padding="8,2.5" Margin="10,0,0,0">
-                                        <TextBlock Text="{Binding StatusBadge}" FontSize="11" FontWeight="SemiBold"
-                                                   Foreground="{Binding BrandBrush}" />
-                                    </Border>
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,5,0,0">
-                                    <Grid Width="20" Height="20" Margin="0,0,7,0"
-                                          Visibility="{Binding HasAvatarVisibility}"
-                                          services:RoundedClipHelper.CornerRadius="10">
-                                        <Border CornerRadius="10" Background="{DynamicResource InputBgBrush}" />
-                                        <Image services:ArtworkImageHelper.CoverUrl="{Binding AvatarUrl}"
-                                               services:ArtworkImageHelper.DecodeWidth="64"
-                                               Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
-                                    </Grid>
-                                    <TextBlock Text="{Binding SubtitleText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
-                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                            </StackPanel>
-
-                            <WrapPanel Grid.Column="2" VerticalAlignment="Center">
-                                <Button Content="浏览" Click="OnSelectPlatformClick" Tag="{Binding SourceId}"
-                                        Style="{StaticResource GlassPillButtonStyle}" Margin="0,0,8,0" />
-                                <Button Content="{Binding LoginButtonLabel}" Click="OnOpenPlatformLoginClick"
-                                        Visibility="{Binding LoginBtnVisibility}"
-                                        Style="{StaticResource PrimaryPillButtonStyle}" Margin="0,0,8,0" />
-                                <Button Content="同步歌单" Click="OnSyncPlatformLibraryClick"
-                                        Visibility="{Binding SyncBtnVisibility}"
-                                        Style="{StaticResource GlassPillButtonStyle}" Margin="0,0,8,0" />
-                                <Button Content="退出" Click="OnLogoutPlatformClick"
-                                        Visibility="{Binding LogoutBtnVisibility}"
-                                        Style="{StaticResource GlassPillButtonStyle}" Margin="0,0,8,0" />
-                                <Button Content="{Binding ToggleButtonLabel}" Click="OnTogglePlatformClick"
-                                        Visibility="{Binding ToggleBtnVisibility}"
-                                        Style="{StaticResource GlassPillButtonStyle}" />
-                            </WrapPanel>
-                        </Grid>
-                    </shell:IosSquircleBorder>
-                </DataTemplate>
-            </ItemsControl.ItemTemplate>
-        </ItemsControl>
-
-        <!-- 本地无损曲库一等入口卡片 -->
+        <!-- 一、自动发现的社区音乐平台扩展列表（零地址输入，按需直接点击下载） -->
         <shell:IosSquircleBorder CornerRadius="18" Background="{DynamicResource WaterCardBgBrush}"
                                  BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75"
-                                 Padding="18,16" Margin="0,0,0,22" ClipContent="False">
+                                 Padding="18,16" Margin="0,0,0,18" ClipContent="False">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,12">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="刷新目录" Click="OnRefreshCatalogClick"
+                                Style="{StaticResource GlassPillButtonStyle}" Padding="12,6" FontSize="12" Margin="0,0,8,0" />
+                        <Button Content="一键下载全部" Click="OnDownloadAllRepoClick"
+                                Visibility="{Binding HasDownloadableRepoItemsVisibility}"
+                                Style="{StaticResource PrimaryPillButtonStyle}" Padding="14,6" FontSize="12" />
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock Text="{Binding CatalogName}" FontSize="17" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding CatalogSubtitleText}"
+                                   FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                </DockPanel>
+
+                <TextBlock Text="{Binding CatalogFeedback}" Visibility="{Binding HasCatalogFeedbackVisibility}"
+                           FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextWrapping="Wrap" Margin="2,0,2,10" />
+
+                <!-- 目录内可点击下载的音乐平台卡片 -->
+                <ItemsControl ItemsSource="{Binding RepoFeedItems}" Visibility="{Binding HasRepoFeedVisibility}" Margin="0,4,0,0">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <shell:IosSquircleBorder CornerRadius="14" Background="{DynamicResource InputBgBrush}"
+                                                     BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.65"
+                                                     Padding="14,12" Margin="0,0,0,9" ClipContent="False">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <shell:IosSquircleBorder Grid.Column="0" Width="40" Height="40" Margin="0,0,13,0"
+                                                             VerticalAlignment="Center" CornerRadius="10" ClipContent="True">
+                                        <Grid>
+                                            <Border Background="{Binding BrandSoftBrush}" Visibility="{Binding FallbackGlyphVisibility}">
+                                                <TextBlock Text="{Binding Glyph}" FontSize="18" FontWeight="Bold"
+                                                           Foreground="{Binding BrandBrush}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <Image services:ArtworkImageHelper.CoverUrl="{Binding IconUrl}"
+                                                   services:ArtworkImageHelper.DecodeWidth="128"
+                                                   Visibility="{Binding LogoVisibility}"
+                                                   Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                        </Grid>
+                                    </shell:IosSquircleBorder>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontSize="14.5" FontWeight="Bold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                            <Border CornerRadius="7" Background="{DynamicResource WaterCardBgBrush}"
+                                                    Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding VersionBadge}" FontSize="10.5"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </Border>
+                                            <Border CornerRadius="7" Background="{Binding BrandSoftBrush}"
+                                                    Padding="7,2" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                    Visibility="{Binding HasAuthBadgesVisibility}">
+                                                <TextBlock Text="{Binding AuthBadgesText}" FontSize="10.5" FontWeight="Medium"
+                                                           Foreground="{Binding BrandBrush}" />
+                                            </Border>
+                                        </WrapPanel>
+                                        <TextBlock Text="{Binding Description}" FontSize="11.8"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="{Binding ActionLabel}" Click="OnDownloadCatalogPlatformClick"
+                                                IsEnabled="{Binding CanDownload}"
+                                                Visibility="{Binding InstallBtnVisibility}"
+                                                Style="{StaticResource PrimaryPillButtonStyle}" Padding="14,6" FontSize="12" Margin="0,0,6,0" />
+                                        <Border CornerRadius="11" Background="{DynamicResource WaterCardBgBrush}"
+                                                Padding="11,5" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                Visibility="{Binding InstalledBadgeVisibility}">
+                                            <TextBlock Text="已下载" FontSize="11.5" FontWeight="SemiBold"
+                                                       Foreground="#22C55E" />
+                                        </Border>
+                                        <Button Content="卸载" Click="OnUninstallCatalogPlatformClick"
+                                                Visibility="{Binding UninstallBtnVisibility}"
+                                                Style="{StaticResource GlassPillButtonStyle}" Padding="11,5" FontSize="11.5" />
+                                    </StackPanel>
+                                </Grid>
+                            </shell:IosSquircleBorder>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Visibility="{Binding NoRepoFeedVisibility}"
+                           Text="正在通过社区开放标签自动发现扩展目录；若当前网络暂不可达，请检查设置中的代理配置后点击「刷新目录」，或在下方「扩展实验室」手动指定自定义源或导入本地 .codaplugin 文件。"
+                           FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}" TextWrapping="Wrap" Margin="2,4,2,2" />
+            </StackPanel>
+        </shell:IosSquircleBorder>
+
+        <!-- 二、已下载的音乐平台与账号管理 -->
+        <StackPanel Visibility="{Binding HasPlatformsVisibility}">
+            <DockPanel Margin="2,0,2,10">
+                <Border DockPanel.Dock="Right" CornerRadius="9" Background="{DynamicResource InputBgBrush}"
+                        Padding="10,4" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding LoggedInSummaryBadge}" FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                </Border>
+                <TextBlock Text="已下载的音乐平台" FontSize="18" FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+            </DockPanel>
+
+            <!-- 仅在已下载支持本机快捷登录的平台插件时展示本机桌面端检测条 -->
+            <shell:IosSquircleBorder Visibility="{Binding ShowDesktopClientBannerVisibility}"
+                                     CornerRadius="14" Background="{DynamicResource InputBgBrush}"
+                                     BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.7"
+                                     Padding="14,9" Margin="0,0,0,12" ClipContent="False">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="7.5" Height="7.5" Fill="{Binding DesktopClientStatusDotBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding DesktopClientStatusText}" FontSize="12"
+                               Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </shell:IosSquircleBorder>
+
+            <ItemsControl ItemsSource="{Binding PlatformAccounts}" Margin="0,0,0,16">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <shell:IosSquircleBorder CornerRadius="18" Background="{DynamicResource WaterCardBgBrush}"
+                                                 BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75"
+                                                 Padding="18,16" Margin="0,0,0,12" ClipContent="False">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <shell:IosSquircleBorder Grid.Column="0" Width="46" Height="46" Margin="0,0,15,0"
+                                                         VerticalAlignment="Center" CornerRadius="11.5" ClipContent="True">
+                                    <Grid>
+                                        <Border Background="{Binding BrandSoftBrush}" Visibility="{Binding FallbackGlyphVisibility}">
+                                            <TextBlock Text="{Binding Glyph}" FontSize="20" FontWeight="Bold"
+                                                       Foreground="{Binding BrandBrush}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <Image services:ArtworkImageHelper.CoverUrl="{Binding IconUrl}"
+                                               services:ArtworkImageHelper.DecodeWidth="128"
+                                               Visibility="{Binding LogoVisibility}"
+                                               Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </Grid>
+                                </shell:IosSquircleBorder>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                        <Border CornerRadius="8" Background="{Binding BrandSoftBrush}" Padding="8,2.5" Margin="10,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding StatusBadge}" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{Binding BrandBrush}" />
+                                        </Border>
+                                        <Border CornerRadius="8" Background="{DynamicResource InputBgBrush}" Padding="8,2.5" Margin="6,0,0,0"
+                                                VerticalAlignment="Center" Visibility="{Binding HasAuthMethodsSummaryVisibility}">
+                                            <TextBlock Text="{Binding AuthMethodsSummary}" FontSize="10.8" FontWeight="Medium"
+                                                       Foreground="{DynamicResource TextTertiaryBrush}" />
+                                        </Border>
+                                    </WrapPanel>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,5.5,0,0">
+                                        <Grid Width="20" Height="20" Margin="0,0,7,0"
+                                              Visibility="{Binding HasAvatarVisibility}"
+                                              services:RoundedClipHelper.CornerRadius="10">
+                                            <Border CornerRadius="10" Background="{DynamicResource InputBgBrush}" />
+                                            <Image services:ArtworkImageHelper.CoverUrl="{Binding AvatarUrl}"
+                                                   services:ArtworkImageHelper.DecodeWidth="64"
+                                                   Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                        </Grid>
+                                        <TextBlock Text="{Binding SubtitleText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <WrapPanel Grid.Column="2" VerticalAlignment="Center">
+                                    <Button Content="浏览" Click="OnSelectPlatformClick" Tag="{Binding SourceId}"
+                                            Style="{StaticResource GlassPillButtonStyle}" Margin="0,0,8,0" />
+                                    <Button Content="{Binding LoginButtonLabel}" Click="OnOpenPlatformLoginClick"
+                                            Visibility="{Binding LoginBtnVisibility}"
+                                            Style="{StaticResource PrimaryPillButtonStyle}" Margin="0,0,8,0" />
+                                    <Button Content="同步歌单" Click="OnSyncPlatformLibraryClick"
+                                            Visibility="{Binding SyncBtnVisibility}"
+                                            Style="{StaticResource GlassPillButtonStyle}" Margin="0,0,8,0" />
+                                    <Button Content="退出" Click="OnLogoutPlatformClick"
+                                            Visibility="{Binding LogoutBtnVisibility}"
+                                            Style="{StaticResource GlassPillButtonStyle}" Margin="0,0,8,0" />
+                                    <Button Content="{Binding ToggleButtonLabel}" Click="OnTogglePlatformClick"
+                                            Visibility="{Binding ToggleBtnVisibility}"
+                                            Style="{StaticResource GlassPillButtonStyle}" Margin="0,0,8,0" />
+                                    <Button Content="卸载" Click="OnUninstallPlatformClick"
+                                            Visibility="{Binding UninstallBtnVisibility}"
+                                            Style="{StaticResource GlassPillButtonStyle}" />
+                                </WrapPanel>
+                            </Grid>
+                        </shell:IosSquircleBorder>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <!-- 三、本地无损曲库一等入口卡片 -->
+        <shell:IosSquircleBorder CornerRadius="18" Background="{DynamicResource WaterCardBgBrush}"
+                                 BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75"
+                                 Padding="18,16" Margin="0,0,0,20" ClipContent="False">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <shell:IosSquircleBorder Width="44" Height="44" CornerRadius="11" Background="{DynamicResource InputBgBrush}" Margin="0,0,15,0" ClipContent="False">
+                <shell:IosSquircleBorder Width="46" Height="46" CornerRadius="11.5" Background="{DynamicResource InputBgBrush}" Margin="0,0,15,0" ClipContent="False">
                     <Image Source="{StaticResource CodaIconLocalMusicMuted}" Width="24" Height="24"
                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </shell:IosSquircleBorder>
@@ -110,7 +247,7 @@
             </Grid>
         </shell:IosSquircleBorder>
 
-        <!-- 极客扩展实验室：默认完全隐藏，普通 C 端用户无需关心 -->
+        <!-- 四、极客扩展实验室（本地导入 .codaplugin / .qplug / 洛雪脚本 / 跨端同步） -->
         <Button Content="{Binding AdvancedToggleLabel}" Click="OnToggleAdvancedClick"
                 Style="{StaticResource TextLinkButtonStyle}"
                 FontSize="12" HorizontalAlignment="Left" Padding="8,4" Margin="0,0,0,12" />
@@ -119,9 +256,24 @@
             <shell:IosSquircleBorder CornerRadius="18" Background="{DynamicResource WaterCardBgBrush}"
                                      BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75" Padding="18" Margin="0,0,0,14" ClipContent="False">
                 <StackPanel>
-                    <TextBlock Text="高级扩展与跨端同步" FontSize="14" FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,12" />
-                    <WrapPanel Margin="0,0,0,12">
+                    <TextBlock Text="自定义插件源 / 深链与本地扩展导入" FontSize="14" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox Text="{Binding RepoUrlInput, UpdateSourceTrigger=PropertyChanged}"
+                                 Tag="可选：填入自定义 catalog.json 地址或 codaomni://hub?url=... 深链"
+                                 Style="{StaticResource GlassTextBoxStyle}" Height="36" KeyDown="OnRepoUrlKeyDown" />
+                        <Button Grid.Column="1" Content="应用自定义源" Click="OnFetchRepoClick"
+                                Style="{StaticResource GlassPillButtonStyle}" Margin="8,0,0,0" Height="36" Padding="14,0" />
+                        <Button Grid.Column="2" Content="恢复自动发现" Click="OnResetDiscoveryClick"
+                                Visibility="{Binding IsCustomDiscoveryVisibility}"
+                                Style="{StaticResource GlassPillButtonStyle}" Margin="8,0,0,0" Height="36" Padding="12,0" />
+                    </Grid>
+                    <WrapPanel>
                         <Button Content="导入 .codaplugin / .qplug" Click="OnInstallPluginClick"
                                 Style="{StaticResource GlassPillButtonStyle}" Margin="0,0,8,8" />
                         <Button Content="导入洛雪 .js 脚本" Click="OnInstallLxFileClick"
@@ -131,17 +283,6 @@
                         <Button Content="拉取跨端快照" Click="OnPullSyncClick"
                                 Style="{StaticResource GlassPillButtonStyle}" Margin="0,0,0,8" />
                     </WrapPanel>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox Text="{Binding RepoUrlInput, UpdateSourceTrigger=PropertyChanged}"
-                                 Tag="可选：订阅第三方扩展目录 JSON 地址"
-                                 Style="{StaticResource GlassTextBoxStyle}" Height="38" KeyDown="OnRepoUrlKeyDown" />
-                        <Button Grid.Column="1" Content="拉取目录" Click="OnFetchRepoClick"
-                                Style="{StaticResource GlassPillButtonStyle}" Margin="8,0,0,0" Height="38" />
-                    </Grid>
                 </StackPanel>
             </shell:IosSquircleBorder>
         </StackPanel>

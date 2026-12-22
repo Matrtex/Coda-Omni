@@ -1,4 +1,4 @@
-// Android 原生播放状态协调器：统一托管 Media3 Controller、队列增删、音质无缝切换、逐字歌词、评论排序、轻提示与听歌记录。
+// Android 原生播放状态协调器：统一托管 Media3 Controller、音频流请求头透传、持久化偏好、队列增删、音质无缝切换与逐字歌词。
 
 package dev.codaomni.android.playback
 
@@ -24,6 +24,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.FluidColors
 import dev.codaomni.shared.BridgeApiClient
@@ -44,6 +45,7 @@ import kotlinx.coroutines.launch
 class PlaybackCoordinator(
     private val bridge: BridgeApiClient,
     private val scope: CoroutineScope,
+    private val localStore: AndroidLocalStore? = null,
 ) {
     private val queue = QueueController()
     private var sleepJob: Job? = null
@@ -73,7 +75,7 @@ class PlaybackCoordinator(
         internal set
     var durationMs by mutableLongStateOf(0L)
         internal set
-    var preferredQuality by mutableStateOf("lossless")
+    var preferredQuality by mutableStateOf(MusicFormatters.normalizeQuality(localStore?.loadPreferredQuality()))
         private set
     var qualityLabel by mutableStateOf("无损")
         private set
@@ -98,7 +100,9 @@ class PlaybackCoordinator(
     var toastId by mutableIntStateOf(0)
         private set
 
-    val records = mutableStateListOf<ListeningRecordModel>()
+    val records = mutableStateListOf<ListeningRecordModel>().apply {
+        localStore?.loadHistory()?.let { addAll(it) }
+    }
 
     fun showToast(msg: String) {
         val clean = msg.trim()
@@ -124,6 +128,8 @@ class PlaybackCoordinator(
                 0,
                 ListeningRecordModel(song = song, playedAtMs = System.currentTimeMillis(), listenedMs = elapsed),
             )
+            if (records.size > 120) records.removeRange(120, records.size)
+            localStore?.saveHistory(records)
         }
     }
 
@@ -171,10 +177,11 @@ class PlaybackCoordinator(
         loadJob?.cancel()
         loadJob = scope.launch {
             val playUri = if (!song.localUri.isNullOrBlank()) {
+                OemPlaybackBridge.currentAudioHeaders = emptyMap()
                 qualityLabel = "无损 · 本地"
                 Uri.parse(song.localUri)
             } else {
-                val resolved = bridge.resolveAudio(song, preferredQuality)
+                val resolved = bridge.resolveAudioFull(song, preferredQuality)
                 if (resolved == null) {
                     if (currentSong?.songKey == song.songKey) {
                         showToast("未能解析该曲目音源，请检查网络或平台登录状态")
@@ -182,8 +189,9 @@ class PlaybackCoordinator(
                     return@launch
                 }
                 if (currentSong?.songKey != song.songKey) return@launch
-                qualityLabel = resolved.second
-                Uri.parse(resolved.first)
+                OemPlaybackBridge.currentAudioHeaders = resolved.headers
+                qualityLabel = resolved.qualityLabel
+                Uri.parse(resolved.url)
             }
             if (currentSong?.songKey != song.songKey) return@launch
             val item = buildMediaItem(song, playUri)
@@ -204,10 +212,11 @@ class PlaybackCoordinator(
         }
     }
 
-    /** 切换首选音质，并在当前播放为在线曲目时无缝重解析并定位回原进度续播。 */
+    /** 切换首选音质，持久化并无缝重解析在线音轨且定位回原进度续播。 */
     fun switchQuality(quality: String) {
         val normalized = MusicFormatters.normalizeQuality(quality)
         preferredQuality = normalized
+        localStore?.savePreferredQuality(normalized)
         val tierName = MusicFormatters.qualityTiers.firstOrNull { it.id == normalized }?.label
             ?: MusicFormatters.formatQualityLabel(normalized)
         val song = currentSong
@@ -224,21 +233,22 @@ class PlaybackCoordinator(
         showToast("正在切换音质：$tierName…")
         qualityJob?.cancel()
         qualityJob = scope.launch {
-            val resolved = bridge.resolveAudio(song, normalized)
+            val resolved = bridge.resolveAudioFull(song, normalized)
             if (currentSong?.songKey != song.songKey) return@launch
             if (resolved == null) {
                 showToast("当前曲目暂不支持 $tierName，保持原音质")
                 return@launch
             }
-            qualityLabel = resolved.second
-            val item = buildMediaItem(song, Uri.parse(resolved.first))
+            OemPlaybackBridge.currentAudioHeaders = resolved.headers
+            qualityLabel = resolved.qualityLabel
+            val item = buildMediaItem(song, Uri.parse(resolved.url))
             OemPlaybackBridge.lastPlayedItem = item
             mediaController?.apply {
                 setMediaItem(item, resumePos)
                 prepare()
                 if (shouldResume) play()
             }
-            showToast("已切换至 ${resolved.second}")
+            showToast("已切换至 ${resolved.qualityLabel}")
         }
     }
 
@@ -313,6 +323,13 @@ class PlaybackCoordinator(
         }
         if (wasCurrent) {
             startTrackInternal(nextSong)
+        }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (queue.moveItem(fromIndex, toIndex)) {
+            syncQueueSnapshot()
+            syncOemBrowsableQueue()
         }
     }
 
@@ -413,6 +430,7 @@ class PlaybackCoordinator(
         qualityJob?.cancel()
         commentJob?.cancel()
         artworkJob?.cancel()
+        OemPlaybackBridge.currentAudioHeaders = emptyMap()
         mediaController?.apply {
             stop()
             clearMediaItems()
@@ -436,6 +454,8 @@ class PlaybackCoordinator(
                 .setMediaMetadata(
                     MediaMetadata.Builder()
                         .setTitle(track.title)
+                        .setDisplayTitle(track.title)
+                        .setSubtitle(track.artistText)
                         .setArtist(track.artistText)
                         .setAlbumTitle(track.albumName.ifBlank { track.artistText })
                         .setIsPlayable(true)
@@ -451,6 +471,8 @@ class PlaybackCoordinator(
         val coverBytes = OemMediaCompat.bitmapToArtworkBytes(ArtworkCache.getCachedBitmap(song.coverUrl))
         val metaBuilder = MediaMetadata.Builder()
             .setTitle(song.title)
+            .setDisplayTitle(song.title)
+            .setSubtitle(song.artistText)
             .setArtist(song.artistText)
             .setAlbumTitle(song.albumName.ifBlank { song.artistText })
             .setIsPlayable(true)
@@ -474,9 +496,10 @@ class PlaybackCoordinator(
 fun rememberPlaybackCoordinator(
     context: Context,
     bridge: BridgeApiClient,
+    localStore: AndroidLocalStore? = null,
 ): PlaybackCoordinator {
     val scope = rememberCoroutineScope()
-    val coordinator = remember(bridge) { PlaybackCoordinator(bridge, scope) }
+    val coordinator = remember(bridge) { PlaybackCoordinator(bridge, scope, localStore) }
 
     DisposableEffect(coordinator.mediaController) {
         val ctrl = coordinator.mediaController

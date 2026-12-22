@@ -28,7 +28,7 @@ struct CodaLiquidGlassSpec {
     let shadowRadius: CGFloat
     let shadowY: CGFloat
 
-    /// 深色模式唯一基准：纯净中性黑曜石画布 #0B0B0D、烟熏黑曜石玻璃 #0B0B0E、极隐暗晶细边与纯白高对比强调色。
+    /// 深色模式唯一基准（1:1 对齐 Windows DarkSpec：黑曜石画布 #0B0B0D、烟熏黑曜石实景磨砂 #720B0B0E、0.6pt #15FFFFFF 细边）。
     static let dark = CodaLiquidGlassSpec(
         isDark: true,
         pageBg: Color(red: 0.043, green: 0.043, blue: 0.051),
@@ -36,25 +36,25 @@ struct CodaLiquidGlassSpec {
         accentColor: Color(red: 0.95, green: 0.955, blue: 0.97),
         accentForegroundInk: Color(red: 0.06, green: 0.062, blue: 0.075),
         primaryInk: Color(red: 0.965, green: 0.969, blue: 0.98),
-        secondaryInk: Color.white.opacity(0.62),
+        secondaryInk: Color.white.opacity(0.65),
         cardBg: Color.white.opacity(0.055),
         chipBg: Color.white.opacity(0.11),
         inputBg: Color.white.opacity(0.09),
         hairline: Color.white.opacity(0.08),
-        glassFaceTop: Color(red: 0.043, green: 0.043, blue: 0.055).opacity(0.66),
-        glassFaceBottom: Color(red: 0.043, green: 0.043, blue: 0.055).opacity(0.58),
-        sheenTop: Color.white.opacity(0.065),
-        sheenBottom: Color.black.opacity(0.06),
-        edgeTop: Color.white.opacity(0.14),
-        edgeMid: Color.white.opacity(0.06),
-        edgeBottom: Color.white.opacity(0.04),
-        edgeLineWidth: 0.7,
-        shadowColor: Color.black.opacity(0.42),
-        shadowRadius: 18,
-        shadowY: 6
+        glassFaceTop: Color(red: 0.043, green: 0.043, blue: 0.055).opacity(0.45),
+        glassFaceBottom: Color(red: 0.043, green: 0.043, blue: 0.055).opacity(0.45),
+        sheenTop: Color.white.opacity(0.03),
+        sheenBottom: Color.black.opacity(0.024),
+        edgeTop: Color.white.opacity(0.085),
+        edgeMid: Color.white.opacity(0.04),
+        edgeBottom: Color.white.opacity(0.032),
+        edgeLineWidth: 0.6,
+        shadowColor: Color.black.opacity(0.52),
+        shadowRadius: 20,
+        shadowY: 8
     )
 
-    /// 浅色模式唯一基准：纯净瓷白画布 #FAFAFB、零黑边瓷白通透磨砂、柔和空气阴影与高对比曜石墨色强调。
+    /// 浅色模式唯一基准（1:1 对齐 Windows LightSpec：瓷白画布 #FAFAFB、中性银白霜雾 #F1F2F4 均匀透彩、零顶面白带/零黑边）。
     static let light = CodaLiquidGlassSpec(
         isDark: false,
         pageBg: Color(red: 0.98, green: 0.98, blue: 0.984),
@@ -67,17 +67,17 @@ struct CodaLiquidGlassSpec {
         chipBg: Color.black.opacity(0.06),
         inputBg: Color.black.opacity(0.048),
         hairline: Color.black.opacity(0.07),
-        glassFaceTop: Color.white.opacity(0.76),
-        glassFaceBottom: Color(red: 0.972, green: 0.976, blue: 0.986).opacity(0.64),
-        sheenTop: Color.white.opacity(0.42),
+        glassFaceTop: Color(red: 0.945, green: 0.948, blue: 0.955).opacity(0.46),
+        glassFaceBottom: Color(red: 0.945, green: 0.948, blue: 0.955).opacity(0.42),
+        sheenTop: Color.clear,
         sheenBottom: Color.clear,
-        edgeTop: Color.white.opacity(0.68),
-        edgeMid: Color.white.opacity(0.22),
-        edgeBottom: Color.white.opacity(0.32),
+        edgeTop: Color.black.opacity(0.045),
+        edgeMid: Color.black.opacity(0.035),
+        edgeBottom: Color.black.opacity(0.045),
         edgeLineWidth: 0.6,
-        shadowColor: Color.black.opacity(0.11),
-        shadowRadius: 18,
-        shadowY: 6
+        shadowColor: Color.black.opacity(0.13),
+        shadowRadius: 16,
+        shadowY: 4.5
     )
 
     static func resolved(isDark: Bool) -> CodaLiquidGlassSpec {
@@ -201,51 +201,91 @@ struct FluidAmbientBackground: View {
     let palette: ArtworkFluidPalette
     let isLowMemory: Bool
     let hasArtwork: Bool
+    var artworkUrl: String? = nil
 
     var body: some View {
+        let isBright = palette.luminance >= 0.62
         ZStack {
-            CodaLiquidGlassSpec.dark.pageBg
+            Color(red: 0.063, green: 0.070, blue: 0.102)
 
             if isLowMemory {
                 LinearGradient(
                     colors: [
-                        palette.primary.opacity(hasArtwork ? 0.52 : 0.22),
-                        palette.secondary.opacity(hasArtwork ? 0.42 : 0.16),
-                        CodaLiquidGlassSpec.dark.pageBg,
+                        palette.primary.opacity(hasArtwork ? 0.62 : 0.24),
+                        palette.secondary.opacity(hasArtwork ? 0.52 : 0.18),
+                        Color(red: 0.063, green: 0.070, blue: 0.102),
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
             } else {
+                if let urlStr = artworkUrl, let url = URL(string: urlStr) {
+                    // 第一层：拉伸铺满保留封面全部四角色彩（防竖屏裁切变单色）+ 高饱和 38pt 柔润虚化
+                    AsyncImage(url: url) { phase in
+                        if case .success(let image) = phase {
+                            ZStack {
+                                image
+                                    .resizable()
+                                    .scaleEffect(1.14)
+                                    .saturation(1.62)
+                                    .blur(radius: 38)
+                                    .opacity(0.86)
+
+                                // 第二层：Windows 终版旋转错位流光云团层
+                                image
+                                    .resizable()
+                                    .scaleEffect(x: 1.65, y: 1.55)
+                                    .rotationEffect(.degrees(-16))
+                                    .offset(x: 34, y: -26)
+                                    .saturation(1.85)
+                                    .blur(radius: 56)
+                                    .opacity(0.48)
+                            }
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+
+                // 第三层：四象限鲜活主辅色流光云团，凸显多彩封面所有层次
                 GeometryReader { geo in
                     let side = max(geo.size.width, geo.size.height)
                     ZStack {
                         Circle()
-                            .fill(palette.primary.opacity(hasArtwork ? 0.62 : 0.24))
-                            .frame(width: side * 0.92, height: side * 0.92)
-                            .offset(x: -side * 0.24, y: -side * 0.24)
-                            .blur(radius: 105)
+                            .fill(palette.primary.opacity(hasArtwork ? 0.48 : 0.28))
+                            .frame(width: side * 0.72, height: side * 0.72)
+                            .offset(x: -side * 0.26, y: -side * 0.30)
+                            .blur(radius: 95)
 
                         Circle()
-                            .fill(palette.secondary.opacity(hasArtwork ? 0.56 : 0.2))
-                            .frame(width: side * 0.86, height: side * 0.86)
-                            .offset(x: side * 0.24, y: side * 0.24)
-                            .blur(radius: 110)
+                            .fill(palette.secondary.opacity(hasArtwork ? 0.56 : 0.24))
+                            .frame(width: side * 0.70, height: side * 0.70)
+                            .offset(x: side * 0.28, y: -side * 0.16)
+                            .blur(radius: 95)
+
+                        Circle()
+                            .fill(palette.accent.opacity(hasArtwork ? 0.42 : 0.20))
+                            .frame(width: side * 0.68, height: side * 0.68)
+                            .offset(x: -side * 0.24, y: side * 0.28)
+                            .blur(radius: 100)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                RadialGradient(
-                    colors: [Color.black.opacity(0.10), Color.black.opacity(0.46)],
-                    center: .center,
-                    startRadius: 40,
-                    endRadius: 560
+                // 第四层：Windows 对角通透柔光暗幕
+                LinearGradient(
+                    stops: [
+                        .init(color: Color(red: 0.067, green: 0.075, blue: 0.110).opacity(isBright ? 0.37 : 0.18), location: 0.0),
+                        .init(color: Color(red: 0.059, green: 0.067, blue: 0.102).opacity(isBright ? 0.46 : 0.27), location: 0.5),
+                        .init(color: Color(red: 0.043, green: 0.051, blue: 0.078).opacity(isBright ? 0.56 : 0.42), location: 1.0),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
 
-                // 细腻胶片颗粒噪点层（柔和雾感并消除渐变色带）
+                // 第五层：细腻胶片微颗粒（对齐 Windows 0.044，消除渐变色带）
                 Canvas { context, size in
                     var state: UInt32 = 0x5A17C93D
-                    let step: CGFloat = 4
+                    let step: CGFloat = 5
                     var y: CGFloat = 0
                     while y < size.height {
                         var x: CGFloat = 0
@@ -255,10 +295,10 @@ struct FluidAmbientBackground: View {
                             state ^= state << 5
                             if (state & 0x7) == 0 {
                                 let light = (state & 0x8) != 0
-                                let rect = CGRect(x: x, y: y, width: 1.5, height: 1.5)
+                                let rect = CGRect(x: x, y: y, width: 1.4, height: 1.4)
                                 context.fill(
                                     Path(rect),
-                                    with: .color(light ? Color.white.opacity(0.055) : Color.black.opacity(0.045))
+                                    with: .color(light ? Color.white.opacity(0.044) : Color.black.opacity(0.034))
                                 )
                             }
                             x += step

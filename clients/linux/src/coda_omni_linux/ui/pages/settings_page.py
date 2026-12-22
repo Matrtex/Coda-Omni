@@ -1,4 +1,4 @@
-"""Linux 原生 GTK4 设置与关于页面：提供版本信息、在线检查更新、安装包获取与零重启音源配置热更新。"""
+"""Linux 原生 GTK4 设置与关于页面：提供网络代理热生效配置、版本信息、在线检查更新与零重启音源配置热更新。"""
 
 from __future__ import annotations
 
@@ -20,6 +20,75 @@ def build_settings_page(Gtk: Any, app: Any) -> Any:
     subtitle.add_css_class('coda-subtitle')
     page.append(subtitle)
 
+    # 1. 网络与代理功能区
+    proxy_title = Gtk.Label(label='网络与代理（智能分流 · 无需重启立即生效）', xalign=0)
+    proxy_title.add_css_class('coda-section-title')
+    page.append(proxy_title)
+
+    proxy_state = app.bridge.get_network_proxy()
+    proxy_cfg = dict(proxy_state.get('config') or {})
+    proxy_status = Gtk.Label(
+        label=f"当前生效：{proxy_state.get('effectiveProxy') or '直连模式'}",
+        xalign=0,
+        wrap=True,
+    )
+    page.append(proxy_status)
+
+    proxy_form = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    host_entry = Gtk.Entry(placeholder_text='代理主机（如 127.0.0.1）')
+    host_entry.set_text(str(proxy_cfg.get('host') or '127.0.0.1'))
+
+    port_entry = Gtk.Entry(placeholder_text='端口（如 7890）')
+    port_entry.set_text(str(proxy_cfg.get('port') or 7890))
+    if hasattr(port_entry, 'set_width_chars'):
+        port_entry.set_width_chars(8)
+
+    btn_sys = Gtk.Button(label='跟随系统')
+    btn_sys.add_css_class('coda-pill-ghost')
+    btn_custom = Gtk.Button(label='保存自定义代理')
+    btn_custom.add_css_class('coda-pill-primary')
+    btn_direct = Gtk.Button(label='直连')
+    btn_direct.add_css_class('coda-pill-ghost')
+    btn_test = Gtk.Button(label='测试连通性')
+    btn_test.add_css_class('coda-pill-ghost')
+
+    def apply_proxy(mode: str) -> None:
+        try:
+            port_val = int(port_entry.get_text().strip() or '7890')
+            res = app.bridge.save_network_proxy({
+                'mode': mode,
+                'protocol': str(proxy_cfg.get('protocol') or 'http'),
+                'host': host_entry.get_text().strip() or '127.0.0.1',
+                'port': port_val,
+                'scope': str(proxy_cfg.get('scope') or 'overseas'),
+            })
+            eff = str(res.get('effectiveProxy') or '')
+            proxy_status.set_text(f"已生效：{eff}" if eff else '已切换为直连模式')
+        except Exception as exc:
+            proxy_status.set_text(f'保存代理失败：{exc}')
+
+    def on_test_proxy(_btn: object) -> None:
+        try:
+            res = app.bridge.test_network_proxy()
+            probes = list(res.get('probes') or [])
+            summary = ' · '.join(
+                f"{p.get('name')} {'✓ ' + str(p.get('latencyMs', 0)) + 'ms' if p.get('ok') else '✗'}"
+                for p in probes
+            )
+            proxy_status.set_text(summary or '连通性测试完成')
+        except Exception as exc:
+            proxy_status.set_text(f'测试失败：{exc}')
+
+    btn_sys.connect('clicked', lambda _b: apply_proxy('system'))
+    btn_custom.connect('clicked', lambda _b: apply_proxy('custom'))
+    btn_direct.connect('clicked', lambda _b: apply_proxy('direct'))
+    btn_test.connect('clicked', on_test_proxy)
+
+    for w in (host_entry, port_entry, btn_sys, btn_custom, btn_direct, btn_test):
+        proxy_form.append(w)
+    page.append(proxy_form)
+
+    # 2. 关于与热更新
     app.update_status_label = Gtk.Label(
         label='当前版本 v0.1.1 · 点击「检查更新」检测最新 .deb 安装包与热更新',
         xalign=0,

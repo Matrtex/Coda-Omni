@@ -163,7 +163,7 @@ test('听歌报告聚合统计准确', () => {
   const strArtistsSong = { ...sampleSongs[0]!, artists: ['王菲', '方大同'] as unknown as Song['artists'] };
   assert.equal(formatArtists(strArtistsSong.artists), '王菲 / 方大同');
   const strSummary = generateListeningReport(
-    [{ id: 'r4', songKey: 'netease:99', song: strArtistsSong, playedAt: now - 1000, listenedMs: 60_000, completed: true }],
+    [{ id: 'r4', songKey: 'demo:99', song: strArtistsSong, playedAt: now - 1000, listenedMs: 60_000, completed: true }],
     'week',
     now
   );

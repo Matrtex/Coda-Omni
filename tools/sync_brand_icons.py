@@ -1,16 +1,12 @@
-"""全平台统一 iOS 纯色填充微颗粒图标与官方平台 Logo 同步分发脚本：分发至 Web、Apple、Android、Linux 与小程序。"""
+"""全平台统一 iOS 纯色填充微颗粒 UI 图标同步分发脚本：分发至 Linux SVG 与小程序 Tab 图标（零商业平台 Logo）。"""
 
 from __future__ import annotations
 
-import json
-import shutil
 import numpy as np
 from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC_LOGOS = ROOT / 'clients' / 'windows' / 'CodaOmni.Windows' / 'Assets' / 'Platforms'
-PLATFORM_IDS = ('netease', 'qqmusic', 'kugou', 'kuwo', 'qishui', 'itunes', 'bilibili')
 
 # 与 core/src/design/icons.ts 1:1 完全一致的 24×24 iOS 纯色实心填充几何图标规范
 ICON_SPECS: dict[str, list[str]] = {
@@ -74,34 +70,6 @@ ICON_SPECS: dict[str, list[str]] = {
         'M 19.4,14.6 A 7.6,7.6 0 1 1 9.4,4.6 A 6.1,6.1 0 0 0 19.4,14.6 Z',
     ],
 }
-
-
-def distribute_official_platform_logos() -> None:
-    plain_targets = [
-        ROOT / 'clients' / 'web' / 'public' / 'platforms',
-        ROOT / 'clients' / 'linux' / 'src' / 'coda_omni_linux' / 'assets' / 'platforms',
-        ROOT / 'miniapps' / 'wechat' / 'assets' / 'platforms',
-    ]
-    for dst_dir in plain_targets:
-        dst_dir.mkdir(parents=True, exist_ok=True)
-        for pid in PLATFORM_IDS:
-            shutil.copy2(SRC_LOGOS / f'{pid}.png', dst_dir / f'{pid}.png')
-
-    android_dir = ROOT / 'clients' / 'android' / 'app' / 'src' / 'main' / 'res' / 'drawable'
-    android_dir.mkdir(parents=True, exist_ok=True)
-    for pid in PLATFORM_IDS:
-        shutil.copy2(SRC_LOGOS / f'{pid}.png', android_dir / f'platform_{pid}.png')
-
-    xcassets = ROOT / 'apple' / 'Resources' / 'Assets.xcassets'
-    for pid in PLATFORM_IDS:
-        imgset = xcassets / f'platform_{pid}.imageset'
-        imgset.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(SRC_LOGOS / f'{pid}.png', imgset / f'{pid}.png')
-        contents = {
-            'images': [{'filename': f'{pid}.png', 'idiom': 'universal', 'scale': '2x'}],
-            'info': {'author': 'xcode', 'version': 1},
-        }
-        (imgset / 'Contents.json').write_text(json.dumps(contents, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
 def _render_svg_file(path: Path, filled: list[str], color: str) -> None:
@@ -188,10 +156,9 @@ def write_miniapp_icons() -> None:
 
 
 def main() -> int:
-    distribute_official_platform_logos()
     write_linux_svg_icons()
     write_miniapp_icons()
-    print('[OK] 已完成全平台 iOS 纯色填充微颗粒矢量图标与官方平台 Logo 同步分发。')
+    print('[OK] 已完成全平台 iOS 纯色填充微颗粒 UI 图标同步分发（零商业平台图标）。')
     return 0
 
 

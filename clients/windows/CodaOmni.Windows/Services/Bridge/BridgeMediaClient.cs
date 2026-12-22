@@ -70,7 +70,7 @@ public sealed class BridgeMediaClient
                 var name = p.TryGetProperty("name", out var nEl) ? nEl.GetString()
                     : (p.TryGetProperty("title", out var tEl) ? tEl.GetString() : string.Empty);
                 if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name)) continue;
-                var srcId = p.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? "netease" : "netease";
+                var srcId = p.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? "plugin" : "plugin";
                 var srcName = p.TryGetProperty("sourceName", out var snEl) ? snEl.GetString() ?? srcId : srcId;
                 var cover = p.TryGetProperty("coverUrl", out var cEl) ? cEl.GetString() : null;
                 var copywriter = p.TryGetProperty("copywriter", out var cwEl) ? cwEl.GetString() ?? string.Empty : string.Empty;
@@ -104,7 +104,7 @@ public sealed class BridgeMediaClient
                 var id = a.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? string.Empty : string.Empty;
                 var name = a.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? string.Empty : string.Empty;
                 if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name)) continue;
-                var srcId = a.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? "netease" : "netease";
+                var srcId = a.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? "plugin" : "plugin";
                 var srcName = a.TryGetProperty("sourceName", out var snEl) ? snEl.GetString() ?? srcId : srcId;
                 albums.Add(new AlbumItem
                 {
@@ -312,7 +312,7 @@ public sealed class BridgeMediaClient
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var b in buckets.EnumerateArray())
         {
-            var srcId = b.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? "netease" : "netease";
+            var srcId = b.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? "plugin" : "plugin";
             var srcName = b.TryGetProperty("sourceName", out var snEl) ? snEl.GetString() ?? string.Empty : string.Empty;
             if (!b.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) continue;
             foreach (var row in items.EnumerateArray())
@@ -339,7 +339,7 @@ public sealed class BridgeMediaClient
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var b in buckets.EnumerateArray())
         {
-            var srcId = b.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? "netease" : "netease";
+            var srcId = b.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? "plugin" : "plugin";
             var srcName = b.TryGetProperty("sourceName", out var snEl) ? snEl.GetString() ?? string.Empty : string.Empty;
             if (!b.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) continue;
             foreach (var row in items.EnumerateArray())
@@ -361,7 +361,7 @@ public sealed class BridgeMediaClient
     {
         using var doc = await _transport.PostJsonAsync("/api/detail", new
         {
-            sourceId = string.IsNullOrWhiteSpace(sourceId) ? "netease" : sourceId,
+            sourceId = sourceId ?? string.Empty,
             kind = "artist",
             id = artistId ?? string.Empty,
             name = fallbackName ?? string.Empty,
@@ -370,7 +370,7 @@ public sealed class BridgeMediaClient
         {
             return null;
         }
-        var src = detail.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? sourceId : sourceId;
+        var src = detail.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? sourceId ?? string.Empty : sourceId ?? string.Empty;
         var srcName = detail.TryGetProperty("sourceName", out var snEl) ? snEl.GetString() ?? string.Empty : string.Empty;
         var artist = ParseArtistElement(detail, src, srcName);
         if (string.IsNullOrWhiteSpace(artist.Name) && !string.IsNullOrWhiteSpace(fallbackName))
@@ -407,7 +407,7 @@ public sealed class BridgeMediaClient
     {
         using var doc = await _transport.PostJsonAsync("/api/detail", new
         {
-            sourceId = string.IsNullOrWhiteSpace(sourceId) ? "netease" : sourceId,
+            sourceId = sourceId ?? string.Empty,
             kind = "album",
             id = albumId ?? string.Empty,
             name = fallbackName ?? string.Empty,
@@ -417,7 +417,7 @@ public sealed class BridgeMediaClient
         {
             return null;
         }
-        var src = detail.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? sourceId : sourceId;
+        var src = detail.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? sourceId ?? string.Empty : sourceId ?? string.Empty;
         var srcName = detail.TryGetProperty("sourceName", out var snEl) ? snEl.GetString() ?? string.Empty : string.Empty;
         var album = ParseAlbumElement(detail, src, srcName);
         if (string.IsNullOrWhiteSpace(album.Name) && !string.IsNullOrWhiteSpace(fallbackName))

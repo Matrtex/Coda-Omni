@@ -1,7 +1,8 @@
-// 支付宝小程序音乐库页逻辑：展示本地收藏、历史播放与实时听歌统计。
+// 支付宝小程序音乐库、插件中心按需下载与听歌报告页逻辑。
 
 const player = require('../../utils/player');
 const api = require('../../utils/api');
+const platform = require('../../utils/platform');
 
 function computeTopArtist(artistCounts) {
   let topName = '暂无';
@@ -16,6 +17,13 @@ function computeTopArtist(artistCounts) {
   return topName;
 }
 
+function resolveIconUrl(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  if (/^https?:\/\//i.test(raw)) return raw;
+  if (raw.charAt(0) === '/') return api.getBridgeUrl() + raw;
+  return '';
+}
+
 Page({
   data: {
     section: 'favorites',
@@ -23,6 +31,13 @@ Page({
     totalMinutes: 0,
     topArtist: '暂无',
     displayTracks: [],
+    repoUrlInput: '',
+    catalogName: '社区扩展目录',
+    discoveryMode: 'community',
+    disclaimerAccepted: false,
+    showCustomSource: false,
+    catalogItems: [],
+    busyPluginId: '',
     platforms: [],
     qrTargetName: '',
     qrTargetId: '',
@@ -48,16 +63,100 @@ Page({
     if (this._qrTimer) clearInterval(this._qrTimer);
   },
 
-  loadPlatforms() {
-    const builtinLogos = { netease: true, qqmusic: true, kugou: true, kuwo: true, qishui: true, itunes: true, bilibili: true };
+  loadPlatforms(forceRefresh) {
     api.getAuthSummary().then((list) => {
       const enriched = (list || []).map((item) => {
-        const sid = (item && item.source && item.source.id ? String(item.source.id) : '').toLowerCase();
+        const iconRaw = (item && item.source && item.source.iconUrl) || (item && item.auth && item.auth.iconUrl) || '';
         return Object.assign({}, item, {
-          logoPath: builtinLogos[sid] ? `/assets/platforms/${sid}.png` : ''
+          logoPath: resolveIconUrl(iconRaw)
         });
       });
       this.setData({ platforms: enriched });
+    });
+    api.getBootstrap(Boolean(forceRefresh)).then((boot) => {
+      const items = ((boot && boot.availablePlatforms) || []).map((it) =>
+        Object.assign({}, it, { logoPath: resolveIconUrl(it.iconUrl) })
+      );
+      this.setData({
+        catalogName: (boot && boot.catalogName) || '社区扩展目录',
+        discoveryMode: (boot && boot.discoveryMode) || 'community',
+        disclaimerAccepted: Boolean(boot && boot.disclaimerAccepted),
+        repoUrlInput: (boot && boot.repoUrl) || '',
+        catalogItems: items
+      });
+    });
+  },
+
+  onRefreshCatalog() {
+    this.loadPlatforms(true);
+  },
+
+  onToggleCustomSource() {
+    this.setData({ showCustomSource: !this.data.showCustomSource });
+  },
+
+  onResetDiscovery() {
+    api.setBootstrapConfig('', true).then(() => {
+      platform.showToast('已恢复社区自动发现');
+      this.loadPlatforms(false);
+    }).catch(() => {
+      platform.showToast('恢复失败');
+    });
+  },
+
+  onRepoUrlInput(e) {
+    this.setData({ repoUrlInput: e.detail.value });
+  },
+
+  onConnectCatalog() {
+    const url = (this.data.repoUrlInput || '').trim();
+    if (!url) {
+      this.onResetDiscovery();
+      return;
+    }
+    api.setBootstrapConfig(url, false).then(() => {
+      platform.showToast('已切换自定义扩展目录');
+      this.loadPlatforms(false);
+    }).catch(() => {
+      platform.showToast('连接自定义源失败');
+    });
+  },
+
+  onDownloadCatalogItem(e) {
+    const id = e.currentTarget.dataset.id;
+    const force = Boolean(e.currentTarget.dataset.force);
+    if (!id || this.data.busyPluginId) return;
+    const run = () => {
+      this.setData({ busyPluginId: id, disclaimerAccepted: true });
+      api.connectBootstrapPlatforms([id], force, true).then(() => {
+        platform.showToast('插件已下载并激活');
+        this.setData({ busyPluginId: '' });
+        this.loadPlatforms(false);
+      }).catch(() => {
+        platform.showToast('下载插件失败');
+        this.setData({ busyPluginId: '' });
+      });
+    };
+    if (this.data.disclaimerAccepted) {
+      run();
+      return;
+    }
+    platform.showConfirm(
+      '第三方社区扩展确认',
+      '以下扩展由第三方开源社区提供，仅在本地沙盒运行。请遵守各平台用户协议与版权规范。'
+    ).then((ok) => {
+      if (ok) run();
+    });
+  },
+
+  onUninstallPlugin(e) {
+    const id = e.currentTarget.dataset.id;
+    if (!id) return;
+    api.uninstallPlugin(id).then(() => {
+      platform.showToast('已卸载插件');
+      this.loadPlatforms();
+    }).catch(() => {
+      platform.showToast('卸载失败');
     });
   },
 

@@ -39,7 +39,8 @@ public final class NativeAudioPlayer: ObservableObject {
     @Published public private(set) var sleepMinutesLeft = 0
     @Published public private(set) var favorites: [SongModel] = []
     @Published public private(set) var history: [ListeningRecordModel] = []
-    @Published public var statusText = "纯净宿主就绪 · 可导入本地离线音频或连接自托管 Bridge"
+    @Published public private(set) var audioOutputDeviceName = "原生音频"
+    @Published public var statusText = "纯原生就绪 · 可播本地音频或按需下载平台插件"
     @Published public private(set) var toastPayload: CodaToastPayload?
 
     public let bridge = BridgeClient()
@@ -64,6 +65,7 @@ public final class NativeAudioPlayer: ObservableObject {
         preferredQuality = Self.normalizeQualityKey(savedQuality)
         favorites = libraryStore.loadFavorites()
         history = libraryStore.loadHistory()
+        audioOutputDeviceName = mediaSession.currentAudioOutputName()
         mediaSession.configure(
             handlers: SystemMediaSession.CommandHandlers(
                 onPlay: { [weak self] in self?.play() },
@@ -72,6 +74,8 @@ public final class NativeAudioPlayer: ObservableObject {
                 onNext: { [weak self] in self?.playNext(manual: true) },
                 onPrevious: { [weak self] in self?.playPrevious() },
                 onSeek: { [weak self] ms in self?.seek(toMs: ms) },
+                onToggleLike: { [weak self] in self?.toggleFavorite() },
+                onRouteChanged: { [weak self] name in self?.audioOutputDeviceName = name },
                 isCurrentlyPlaying: { [weak self] in self?.isPlaying ?? false }
             )
         )
@@ -160,6 +164,17 @@ public final class NativeAudioPlayer: ObservableObject {
         showToast("已移除：\(removed.title)")
     }
 
+    /// 拖动排序待播队列中的曲目并精确保持当前播放游标（正在播放的歌曲不中断）。
+    public func moveQueueItem(from fromIndex: Int, to toIndex: Int) {
+        guard queue.indices.contains(fromIndex), queue.indices.contains(toIndex), fromIndex != toIndex else { return }
+        let moved = queue.remove(at: fromIndex)
+        queue.insert(moved, at: toIndex)
+        if cursor == fromIndex { cursor = toIndex }
+        else if fromIndex < cursor && toIndex >= cursor { cursor -= 1 }
+        else if fromIndex > cursor && toIndex <= cursor { cursor += 1 }
+        publishNowPlaying()
+    }
+
     /// 一键清空待播队列并复位当前播放态。
     public func clearQueue() {
         guard !queue.isEmpty || currentSong != nil else { return }
@@ -244,7 +259,7 @@ public final class NativeAudioPlayer: ObservableObject {
 
         let resumeMs = positionMs
         let wasPlaying = isPlaying
-        guard let resolved = await bridge.resolveAudio(song: song, quality: normalized),
+        guard let resolved = await bridge.resolveAudioFull(song: song, quality: normalized),
               let streamUrl = URL(string: resolved.url) else {
             let targetLabel = MusicFormatters.formatQualityLabel(quality: normalized)
             showToast("当前曲目暂不支持 \(targetLabel)")
@@ -253,7 +268,7 @@ public final class NativeAudioPlayer: ObservableObject {
         guard !Task.isCancelled, currentSong?.songKey == song.songKey else { return }
 
         qualityLabel = resolved.qualityLabel
-        player.replaceCurrentItem(with: AVPlayerItem(url: streamUrl))
+        player.replaceCurrentItem(with: makePlayerItem(url: streamUrl, headers: resolved.headers))
         if resumeMs > 500 {
             let target = CMTime(seconds: Double(resumeMs) / 1000.0, preferredTimescale: 600)
             _ = await player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -442,6 +457,7 @@ public final class NativeAudioPlayer: ObservableObject {
             showToast("已加入我喜欢：\(target.title)")
         }
         libraryStore.save(favorites: favorites, history: history)
+        publishNowPlaying()
     }
 
     @discardableResult
@@ -508,10 +524,10 @@ public final class NativeAudioPlayer: ObservableObject {
             return
         }
 
-        if let resolved = await bridge.resolveAudio(song: song, quality: preferredQuality), let streamUrl = URL(string: resolved.url) {
+        if let resolved = await bridge.resolveAudioFull(song: song, quality: preferredQuality), let streamUrl = URL(string: resolved.url) {
             guard !Task.isCancelled, currentSong?.songKey == song.songKey else { return }
             qualityLabel = resolved.qualityLabel
-            player.replaceCurrentItem(with: AVPlayerItem(url: streamUrl))
+            player.replaceCurrentItem(with: makePlayerItem(url: streamUrl, headers: resolved.headers))
             player.play()
             isPlaying = true
             statusText = "正在播放：\(song.title) · \(resolved.qualityLabel)"
@@ -540,20 +556,19 @@ public final class NativeAudioPlayer: ObservableObject {
         commentTotalCount = total
     }
 
+    private func makePlayerItem(url: URL, headers: [String: String]) -> AVPlayerItem {
+        guard !headers.isEmpty else { return AVPlayerItem(url: url) }
+        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        return AVPlayerItem(asset: asset)
+    }
+
     private func loadPalette(for song: SongModel) async {
-        guard let coverStr = song.coverUrl, let url = URL(string: coverStr) else { return }
-        do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            guard currentSong?.songKey == song.songKey else { return }
-            if let extracted = ArtworkFluidPalette.extract(fromImageData: data) {
-                fluidPalette = extracted
-            }
-            if let artwork = mediaSession.makeArtwork(from: data) {
-                currentArtwork = artwork
-                publishNowPlaying()
-            }
-        } catch {
-            // 保留种子色板
+        guard let coverStr = song.coverUrl, let data = await MediaArtworkFetcher.fetchData(from: coverStr),
+              currentSong?.songKey == song.songKey else { return }
+        if let extracted = ArtworkFluidPalette.extract(fromImageData: data) { fluidPalette = extracted }
+        if let artwork = mediaSession.makeArtwork(from: data) {
+            currentArtwork = artwork
+            publishNowPlaying()
         }
     }
 
@@ -563,21 +578,16 @@ public final class NativeAudioPlayer: ObservableObject {
         let elapsedMs = Int(Date().timeIntervalSince(started) * 1000)
         guard elapsedMs >= 3000 else { return }
         history.insert(ListeningRecordModel(song: song, playedAt: Date(), listenedMs: elapsedMs), at: 0)
-        if history.count > 100 {
-            history = Array(history.prefix(100))
-        }
+        if history.count > 100 { history = Array(history.prefix(100)) }
         libraryStore.save(favorites: favorites, history: history)
+        publishNowPlaying()
     }
 
     private func publishNowPlaying() {
         mediaSession.publishNowPlaying(
-            song: currentSong,
-            durationMs: durationMs,
-            positionMs: positionMs,
-            isPlaying: isPlaying,
-            cursor: cursor,
-            queueCount: queue.count,
-            artwork: currentArtwork
+            song: currentSong, durationMs: durationMs, positionMs: positionMs,
+            isPlaying: isPlaying, isFavorite: isFavorite(currentSong),
+            cursor: cursor, queueCount: queue.count, artwork: currentArtwork
         )
     }
 }

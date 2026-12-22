@@ -1,34 +1,42 @@
-// 云端热更平台目录引导路由：支持发布期注入或用户配置默认平台源，实现 C 端零配置勾选接入与静默热更新。
+// 去中心化社区插件自动发现与自定义源引导路由：默认零配置按 topic:coda-omni-plugin 自动发现并缓存 24h，支持按需下载与免责确认。
 
+use super::discovery::{
+    discover_community_catalog, normalize_hub_or_deeplink_url, COMMUNITY_PLUGIN_TOPIC,
+    DISCOVERY_CACHE_TTL_MS,
+};
 use super::{auth, err_resp, ok, BridgeState};
-use axum::extract::State;
+use crate::domain::models::{now_ms, PluginEnableMode};
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use url::Url;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct BootstrapConfigFile {
     repo_url: Option<String>,
+    #[serde(default)]
+    disclaimer_accepted: bool,
 }
 
-fn read_saved_repo_url(data_dir: &Path) -> Option<String> {
+fn read_bootstrap_config(data_dir: &Path) -> BootstrapConfigFile {
     let cfg_path = data_dir.join("bootstrap.json");
-    if let Ok(text) = fs::read_to_string(&cfg_path) {
-        if let Ok(cfg) = serde_json::from_str::<BootstrapConfigFile>(&text) {
-            if let Some(url) = cfg.repo_url.filter(|s| !s.trim().is_empty()) {
-                return Some(url.trim().to_string());
-            }
-        }
-    }
-    None
+    fs::read_to_string(&cfg_path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<BootstrapConfigFile>(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_bootstrap_config(data_dir: &Path, cfg: &BootstrapConfigFile) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    fs::write(data_dir.join("bootstrap.json"), text)
+        .map_err(|e| format!("保存插件中心配置失败: {e}"))
 }
 
 fn read_sidecar_repo_url() -> Option<String> {
@@ -36,13 +44,16 @@ fn read_sidecar_repo_url() -> Option<String> {
     let sidecar = exe_dir.join("coda-bootstrap.json");
     let text = fs::read_to_string(sidecar).ok()?;
     let cfg: BootstrapConfigFile = serde_json::from_str(&text).ok()?;
-    cfg.repo_url.filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string())
+    cfg.repo_url
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().to_string())
 }
 
-/// 按优先级解析默认平台目录源（本地配置 > 环境变量 > 发布构建期注入 > 同目录配置 > 已保存源）。
+/// 按优先级解析自定义插件源地址（本地配置 > 环境变量 > 构建期注入 > 同目录配置）；返回 None 时自动启用社区标签发现。
 pub fn resolve_bootstrap_repo_url(st: &BridgeState) -> Option<String> {
-    if let Some(saved) = read_saved_repo_url(&st.data_dir) {
-        return Some(saved);
+    let cfg = read_bootstrap_config(&st.data_dir);
+    if let Some(saved) = cfg.repo_url.filter(|s| !s.trim().is_empty()) {
+        return Some(saved.trim().to_string());
     }
     if let Ok(env_url) = std::env::var("CODA_BOOTSTRAP_REPO_URL") {
         let trimmed = env_url.trim();
@@ -62,40 +73,116 @@ pub fn resolve_bootstrap_repo_url(st: &BridgeState) -> Option<String> {
     st.plugin_manager.list_repo_urls().into_iter().next()
 }
 
-fn save_bootstrap_repo_url(data_dir: &Path, repo_url: &str) -> Result<(), String> {
-    let cfg = BootstrapConfigFile {
-        repo_url: Some(repo_url.trim().to_string()),
-    };
-    let text = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
-    fs::write(data_dir.join("bootstrap.json"), text).map_err(|e| format!("保存平台源配置失败: {e}"))
+fn read_cached_feed(data_dir: &Path, expected_mode: &str, expected_url: Option<&str>) -> Option<Value> {
+    let cache_path = data_dir.join("bootstrap-cache.json");
+    let cached_text = fs::read_to_string(&cache_path).ok()?;
+    let cached: Value = serde_json::from_str(&cached_text).ok()?;
+    let mode = cached.get("discoveryMode").and_then(|v| v.as_str()).unwrap_or("custom");
+    if mode != expected_mode {
+        return None;
+    }
+    if let Some(url) = expected_url {
+        let cached_url = cached.get("url").and_then(|v| v.as_str()).unwrap_or("");
+        if !cached_url.is_empty() && cached_url != url {
+            return None;
+        }
+    }
+    Some(cached)
 }
 
-async fn fetch_or_cached_feed(st: &BridgeState, repo_url: &str) -> Result<Value, String> {
-    let cache_path = st.data_dir.join("bootstrap-cache.json");
-    match st.plugin_manager.fetch_repo_feed(repo_url).await {
-        Ok(feed) => {
-            if let Ok(text) = serde_json::to_string_pretty(&feed) {
-                let _ = fs::write(&cache_path, text);
-            }
-            Ok(feed)
-        }
-        Err(err) => {
-            if let Ok(cached_text) = fs::read_to_string(&cache_path) {
-                if let Ok(cached) = serde_json::from_str::<Value>(&cached_text) {
-                    return Ok(cached);
+fn is_cache_fresh(feed: &Value) -> bool {
+    let fetched_at = feed.get("fetchedAt").and_then(|v| v.as_i64()).unwrap_or(0);
+    let has_items = feed
+        .get("plugins")
+        .and_then(|v| v.as_array())
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
+    has_items && now_ms().saturating_sub(fetched_at) < DISCOVERY_CACHE_TTL_MS
+}
+
+fn save_cached_feed(data_dir: &Path, feed: &Value) {
+    if let Ok(text) = serde_json::to_string_pretty(feed) {
+        let _ = fs::write(data_dir.join("bootstrap-cache.json"), text);
+    }
+}
+
+async fn resolve_effective_feed(
+    st: &BridgeState,
+    custom_url: Option<&str>,
+    force_refresh: bool,
+) -> Result<(String, Value), String> {
+    if let Some(url) = custom_url {
+        if !force_refresh {
+            if let Some(cached) = read_cached_feed(&st.data_dir, "custom", Some(url)) {
+                if is_cache_fresh(&cached) {
+                    return Ok(("custom".to_string(), cached));
                 }
             }
-            Err(err)
+        }
+        match st.plugin_manager.fetch_repo_feed(url).await {
+            Ok(mut feed) => {
+                if let Some(obj) = feed.as_object_mut() {
+                    obj.insert("discoveryMode".to_string(), Value::String("custom".to_string()));
+                }
+                save_cached_feed(&st.data_dir, &feed);
+                Ok(("custom".to_string(), feed))
+            }
+            Err(err) => {
+                if let Some(stale) = read_cached_feed(&st.data_dir, "custom", Some(url)) {
+                    return Ok(("custom".to_string(), stale));
+                }
+                Err(err)
+            }
+        }
+    } else {
+        if !force_refresh {
+            if let Some(cached) = read_cached_feed(&st.data_dir, "community", None) {
+                if is_cache_fresh(&cached) {
+                    return Ok(("community".to_string(), cached));
+                }
+            }
+        }
+        match discover_community_catalog(st).await {
+            Ok(feed) => {
+                let has_items = feed
+                    .get("plugins")
+                    .and_then(|v| v.as_array())
+                    .map(|a| !a.is_empty())
+                    .unwrap_or(false);
+                if has_items {
+                    save_cached_feed(&st.data_dir, &feed);
+                    return Ok(("community".to_string(), feed));
+                }
+                if let Some(stale) = read_cached_feed(&st.data_dir, "community", None) {
+                    return Ok(("community".to_string(), stale));
+                }
+                Ok(("community".to_string(), feed))
+            }
+            Err(err) => {
+                if let Some(stale) = read_cached_feed(&st.data_dir, "community", None) {
+                    return Ok(("community".to_string(), stale));
+                }
+                Err(err)
+            }
         }
     }
 }
 
 fn enrich_available_platforms(st: &BridgeState, feed: &Value) -> Vec<Value> {
-    let installed_ids: HashSet<String> = st
+    let installed_map: HashMap<String, (String, bool)> = st
         .plugin_manager
         .list_plugins()
         .into_iter()
-        .map(|p| p.id)
+        .map(|p| {
+            let ver = p
+                .manifest
+                .get("version")
+                .and_then(|v| v.as_str())
+                .unwrap_or("1.0.0")
+                .to_string();
+            let enabled = p.mode != PluginEnableMode::Disabled;
+            (p.id, (ver, enabled))
+        })
         .collect();
     let active_source_ids: HashSet<String> = st
         .plugin_manager
@@ -124,46 +211,74 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value) -> Vec<Value> {
             if dl_url.is_empty() {
                 return None;
             }
-            let installed = installed_ids.contains(&id) || active_source_ids.contains(&id);
+            let remote_ver = obj
+                .get("version")
+                .and_then(|v| v.as_str())
+                .unwrap_or("1.0.0")
+                .to_string();
+            let installed_info = installed_map.get(&id);
+            let installed = installed_info.is_some() || active_source_ids.contains(&id);
+            let installed_ver = installed_info.map(|(v, _)| v.clone());
+            let enabled = installed_info.map(|(_, en)| *en).unwrap_or(installed);
+            let update_available = installed_ver
+                .as_ref()
+                .map(|iv| iv != &remote_ver)
+                .unwrap_or(false);
             obj.insert("url".to_string(), Value::String(dl_url));
             obj.insert("installed".to_string(), Value::Bool(installed));
+            obj.insert("enabled".to_string(), Value::Bool(enabled));
+            obj.insert("updateAvailable".to_string(), Value::Bool(update_available));
+            if let Some(iv) = installed_ver {
+                obj.insert("installedVersion".to_string(), Value::String(iv));
+            }
             Some(item)
         })
         .collect()
 }
 
-pub(crate) async fn get_bootstrap(State(st): State<Arc<BridgeState>>) -> Response {
-    let sources = st.plugin_manager.list_sources();
-    let repo_url = resolve_bootstrap_repo_url(&st);
-    let Some(url) = repo_url else {
-        return ok(json!({
-            "configured": false,
-            "repoUrl": null,
-            "catalogName": null,
-            "connectedCount": sources.len(),
-            "availablePlatforms": [],
-        }));
-    };
+#[derive(Deserialize, Default)]
+pub(crate) struct BootstrapQuery {
+    #[serde(default)]
+    refresh: Option<String>,
+}
 
-    match fetch_or_cached_feed(&st, &url).await {
-        Ok(feed) => {
+pub(crate) async fn get_bootstrap(
+    State(st): State<Arc<BridgeState>>,
+    Query(q): Query<BootstrapQuery>,
+) -> Response {
+    let force_refresh = matches!(
+        q.refresh.as_deref().map(|s| s.to_ascii_lowercase()).as_deref(),
+        Some("1") | Some("true") | Some("yes")
+    );
+    let cfg = read_bootstrap_config(&st.data_dir);
+    let sources = st.plugin_manager.list_sources();
+    let custom_url = resolve_bootstrap_repo_url(&st);
+
+    match resolve_effective_feed(&st, custom_url.as_deref(), force_refresh).await {
+        Ok((mode, feed)) => {
             let catalog_name = feed
                 .get("name")
                 .and_then(|v| v.as_str())
-                .unwrap_or("默认音乐平台目录");
+                .unwrap_or("社区扩展目录");
             let platforms = enrich_available_platforms(&st, &feed);
             ok(json!({
                 "configured": true,
-                "repoUrl": url,
+                "discoveryMode": mode,
+                "discoveryTopic": COMMUNITY_PLUGIN_TOPIC,
+                "repoUrl": custom_url,
                 "catalogName": catalog_name,
+                "disclaimerAccepted": cfg.disclaimer_accepted,
                 "connectedCount": sources.len(),
                 "availablePlatforms": platforms,
             }))
         }
         Err(err) => ok(json!({
-            "configured": true,
-            "repoUrl": url,
-            "catalogName": "平台目录",
+            "configured": custom_url.is_some(),
+            "discoveryMode": if custom_url.is_some() { "custom" } else { "community" },
+            "discoveryTopic": COMMUNITY_PLUGIN_TOPIC,
+            "repoUrl": custom_url,
+            "catalogName": "社区扩展目录",
+            "disclaimerAccepted": cfg.disclaimer_accepted,
             "connectedCount": sources.len(),
             "availablePlatforms": [],
             "error": err,
@@ -173,43 +288,106 @@ pub(crate) async fn get_bootstrap(State(st): State<Arc<BridgeState>>) -> Respons
 
 #[derive(Deserialize)]
 pub(crate) struct BootstrapConfigBody {
-    #[serde(rename = "repoUrl")]
+    #[serde(rename = "repoUrl", default)]
     repo_url: String,
+    #[serde(default)]
+    reset: bool,
 }
 
 pub(crate) async fn set_bootstrap_config(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<BootstrapConfigBody>,
 ) -> Response {
-    let url = body.repo_url.trim().to_string();
-    let Ok(parsed) = Url::parse(&url) else {
-        return err_resp(StatusCode::BAD_REQUEST, "请输入有效的 http/https 平台源地址");
-    };
-    if parsed.scheme() != "http" && parsed.scheme() != "https" {
-        return err_resp(StatusCode::BAD_REQUEST, "仅支持 http/https 平台源地址");
+    let mut cfg = read_bootstrap_config(&st.data_dir);
+    if body.reset || body.repo_url.trim().is_empty() {
+        cfg.repo_url = None;
+        if let Err(e) = write_bootstrap_config(&st.data_dir, &cfg) {
+            return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e);
+        }
+        for existing in st.plugin_manager.list_repo_urls() {
+            let _ = st.plugin_manager.remove_repo_url(&existing);
+        }
+        return match resolve_effective_feed(&st, None, true).await {
+            Ok((mode, feed)) => ok(json!({
+                "configured": true,
+                "discoveryMode": mode,
+                "discoveryTopic": COMMUNITY_PLUGIN_TOPIC,
+                "repoUrl": null,
+                "catalogName": feed.get("name").and_then(|v| v.as_str()).unwrap_or("社区扩展目录"),
+                "disclaimerAccepted": cfg.disclaimer_accepted,
+                "connectedCount": st.plugin_manager.list_sources().len(),
+                "availablePlatforms": enrich_available_platforms(&st, &feed),
+            })),
+            Err(err) => ok(json!({
+                "configured": false,
+                "discoveryMode": "community",
+                "discoveryTopic": COMMUNITY_PLUGIN_TOPIC,
+                "repoUrl": null,
+                "catalogName": "社区扩展目录",
+                "disclaimerAccepted": cfg.disclaimer_accepted,
+                "connectedCount": st.plugin_manager.list_sources().len(),
+                "availablePlatforms": [],
+                "error": err,
+            })),
+        };
     }
 
-    let feed = match st.plugin_manager.fetch_repo_feed(&url).await {
+    let url = match normalize_hub_or_deeplink_url(&body.repo_url) {
+        Ok(u) => u,
+        Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
+    };
+
+    let mut feed = match st.plugin_manager.fetch_repo_feed(&url).await {
         Ok(f) => f,
         Err(e) => return err_resp(StatusCode::BAD_GATEWAY, e),
     };
-    if let Err(e) = save_bootstrap_repo_url(&st.data_dir, &url) {
+    if let Some(obj) = feed.as_object_mut() {
+        obj.insert("discoveryMode".to_string(), Value::String("custom".to_string()));
+    }
+    cfg.repo_url = Some(url.clone());
+    if let Err(e) = write_bootstrap_config(&st.data_dir, &cfg) {
         return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
     let _ = st.plugin_manager.add_repo_url(&url);
-    if let Ok(text) = serde_json::to_string_pretty(&feed) {
-        let _ = fs::write(st.data_dir.join("bootstrap-cache.json"), text);
-    }
+    save_cached_feed(&st.data_dir, &feed);
 
-    let catalog_name = feed.get("name").and_then(|v| v.as_str()).unwrap_or("音乐平台目录");
+    let catalog_name = feed
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("自定义扩展目录");
     let platforms = enrich_available_platforms(&st, &feed);
     ok(json!({
         "configured": true,
+        "discoveryMode": "custom",
+        "discoveryTopic": COMMUNITY_PLUGIN_TOPIC,
         "repoUrl": url,
         "catalogName": catalog_name,
+        "disclaimerAccepted": cfg.disclaimer_accepted,
         "connectedCount": st.plugin_manager.list_sources().len(),
         "availablePlatforms": platforms,
     }))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct DisclaimerBody {
+    #[serde(default = "default_true")]
+    accepted: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+pub(crate) async fn accept_disclaimer(
+    State(st): State<Arc<BridgeState>>,
+    Json(body): Json<DisclaimerBody>,
+) -> Response {
+    let mut cfg = read_bootstrap_config(&st.data_dir);
+    cfg.disclaimer_accepted = body.accepted;
+    if let Err(e) = write_bootstrap_config(&st.data_dir, &cfg) {
+        return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    ok(json!({ "ok": true, "disclaimerAccepted": cfg.disclaimer_accepted }))
 }
 
 #[derive(Deserialize)]
@@ -217,22 +395,32 @@ pub(crate) struct BootstrapConnectBody {
     ids: Vec<String>,
     #[serde(rename = "repoUrl")]
     repo_url: Option<String>,
+    #[serde(default)]
+    force: bool,
+    #[serde(rename = "acceptDisclaimer", default)]
+    accept_disclaimer: bool,
 }
 
 pub(crate) async fn connect_bootstrap_platforms(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<BootstrapConnectBody>,
 ) -> Response {
-    let repo_url = body
+    if body.accept_disclaimer {
+        let mut cfg = read_bootstrap_config(&st.data_dir);
+        if !cfg.disclaimer_accepted {
+            cfg.disclaimer_accepted = true;
+            let _ = write_bootstrap_config(&st.data_dir, &cfg);
+        }
+    }
+
+    let custom_url = body
         .repo_url
         .filter(|s| !s.trim().is_empty())
+        .and_then(|s| normalize_hub_or_deeplink_url(&s).ok())
         .or_else(|| resolve_bootstrap_repo_url(&st));
-    let Some(url) = repo_url else {
-        return err_resp(StatusCode::BAD_REQUEST, "尚未配置默认平台源地址");
-    };
 
-    let feed = match fetch_or_cached_feed(&st, &url).await {
-        Ok(f) => f,
+    let (_mode, feed) = match resolve_effective_feed(&st, custom_url.as_deref(), false).await {
+        Ok(res) => res,
         Err(e) => return err_resp(StatusCode::BAD_GATEWAY, e),
     };
     let catalog = enrich_available_platforms(&st, &feed);
@@ -247,7 +435,8 @@ pub(crate) async fn connect_bootstrap_platforms(
             continue;
         }
         let already = item.get("installed").and_then(|v| v.as_bool()).unwrap_or(false);
-        if already {
+        let update_avail = item.get("updateAvailable").and_then(|v| v.as_bool()).unwrap_or(false);
+        if already && !update_avail && !body.force {
             installed.push(id);
             continue;
         }

@@ -83,6 +83,9 @@ export interface Playlist {
   ownerId?: string;
   isOwned?: boolean;
   isSubscribed?: boolean;
+  groupId?: string;
+  groupName?: string;
+  groupOrder?: number;
   data?: Record<string, JSONValue>;
 }
 
@@ -126,7 +129,7 @@ export interface AudioSource {
   /** 文件大小（字节） */
   size?: number;
   durationMs?: number;
-  encryption?: { scheme: 'qmc' | 'qishui'; key: string };
+  encryption?: { scheme: string; key: string };
   /** 需附带防盗链上游头时由 Bridge 签发的短时代理路径 */
   proxiedUrl?: string;
   /** 解析来源说明（例如平台名或自定义音源名） */

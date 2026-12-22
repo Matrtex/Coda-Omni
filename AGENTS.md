@@ -1,6 +1,6 @@
 # Coda-Omni 项目强制开发规范（AGENTS.md）
 
-本文件为本仓库常驻生效的工程与代码规范，所有贡献者与 AI 代理在新增、修改或重构任何代码时**必须严格遵守**，严禁破坏目录边界、全端原生原则、零内置插件红线、命名大小写、格式化标准与门禁校验。
+本文件为本仓库常驻生效的工程与代码规范，所有贡献者与 AI 代理在新增、修改或重构任何代码时**必须严格遵守**，严禁破坏目录边界、全端原生原则、合规多平台原则、命名大小写、格式化标准、门禁校验与 PR 分支协作规范。
 
 ---
 
@@ -27,10 +27,10 @@
 1. **全端原生原则（零 Web 套壳）**：
    - `clients/windows/`、`clients/linux/`、`clients/android/`、`clients/watch/` 以及 `miniapps/*` 必须使用各自平台官方原生 UI 框架与原生音频引擎开发；
    - **严禁**使用 Electron、Tauri WebView、Android WebView、WKWebView 或小程序 `<web-view>` 套壳复用 `clients/web/` 页面。
-2. **合规开箱多平台原则（内置合规适配器 / 严禁破解付费 DRM）**：
-   - Coda-Omni 内置多平台合规原生音乐适配器（如网易云音乐、QQ 音乐、哔哩哔哩音乐、酷狗音乐、Apple 音乐发现等）以及本地离线无损音频播放，C 端用户打开即用，免登录即可浏览与播放各平台公开/访客音源，并可通过原生扫码/账号登录同步本人歌单与权限内音质；
-   - **严禁**破解商业平台 VIP 付费锁、绕过 DRM 加密保护、绕过人机验证码或伪造越权凭据，所有在线请求严格限定于公开内容与用户本人合法登录态权限范围；
-   - 原有标准 `.codaplugin`（格式 1）、`.qplug` 与洛雪 `globalThis.lx` 扩展运行时作为高级实验室能力保留，不干扰普通 C 端用户体验。
+2. **纯插件零内置原则（零内置商业平台 / 按需下载本地沙盒 / 严禁破解付费 DRM）**：
+   - **Coda-Omni 主仓库严格零内置任何商业音乐平台代码、商业接口地址或商业平台 Logo 图标**，开箱即作为纯净本地无损音乐播放器运行；
+   - 用户如需接入在线音乐平台，须自行配置外部插件分发中心（如独立部署的 `Coda-Omni-Hub` 或任意开源插件源），并在各端「音乐平台与插件中心」按需点击「下载」将 `.codaplugin` 插件包拉取至本机隔离沙盒（Windows/Linux/Web/小程序由 `coda-bridge` 运行，Android 由内置 QuickJS 运行，Apple 由内置 JavaScriptCore 运行），随时支持一键卸载；
+   - **严禁**破解商业平台 VIP 付费锁、绕过 DRM 加密保护、绕过人机验证码或伪造越权凭据，同时继续兼容社区标准 `.codaplugin`（格式 1）、`.qplug` 与洛雪 `globalThis.lx` 脚本扩展。
 3. **干净室与非商业原则**：
    - 所有源码、图标、算法与样式均为独立干净室实现，严禁复制受 AGPL / GPL 约束的外部项目源码或未获透明授权的商业素材；
    - 本项目采用 **PolyForm Noncommercial License 1.0.0**，严禁引入广告、内购、收费墙、第三方统计追踪 SDK 或变更非商业许可条款。
@@ -89,3 +89,29 @@ npm run build
 ```bash
 npm run check
 ```
+
+---
+
+## 七、分支协作、PR 合并与发版规范
+
+所有协作者与 AI 代理在提交改动时均须遵循本节流程，确保每次合入 `main` 前均通过全端自动化校验且粒度清晰可回滚。
+
+1. **日常开发（建主题分支 → 提 PR → 合入 `main`）**：
+   - 严禁日常功能/修复直接推送 `main`；
+   - 每项独立功能或修复开短生命周期主题分支（如 `feat/direct-native-engine`、`fix/lyrics-ttml-ruby`、`docs/contributing-guide`），避免多个不相关改动捆绑进同一超大提交；
+   - 推送分支并向 `main` **提 PR**，自动触发全端 CI（将 **Windows / Linux / Web / 小程序 / Android / Apple / Rust `cargo test`** 全部作为 Status Checks）；
+   - **全部 Status Checks 全绿后，再通过 Squash/Merge 合入 `main`**。
+2. **GitHub 分支保护 / Ruleset 推荐配置**（协作者高效不卡人）：
+   - 勾选 **Require a pull request before merging** + **Require status checks to pass**（覆盖上述全端 CI 检查项）；
+   - **Required approvals 设为 `0`**（或允许 `admin` 紧急旁路）：确保单人开发时仍可依靠全端 CI 守门合并，不被另一位协作者离线卡死；需要互相把关时随时发起 Review 即可。
+3. **发版纪律**：
+   - **严禁**把功能代码和升版本号混在同一个大 commit 里；
+   - 等 `main` 上功能 PR 全部合入且全端 CI 全绿后，再单独提交一个 `chore(release): 0.1.x`（仅包含全端版本号与 `RELEASE_NOTES.md` 更新），然后打 `v0.1.x` tag 触发自动发版流水线。
+4. **CI 完整性与依赖安全维护**：
+   - 将 Rust Bridge 的 `cargo test`（`server/bridge-rs`）纳入 `.github/workflows/build-native-platforms.yml` 作为常驻必选 Status Check，避免依赖本地自觉运行；
+   - 规范调整时同步更新 `CONTRIBUTING.md`，保持对外贡献指南与本文件一致；
+   - 推送或巡检时如发现 GitHub Dependabot 漏洞告警（尤其是 Critical / High），应单独开修复分支升级依赖并走 PR 验证。
+5. **AI 代理执行清单**：
+   - 改动前先检查 `git status`，避免误暂存工作区中其他并行未提交文件；
+   - 在主题分支完成最小职责改动并跑通本地门禁（涉及 Rust 桥接改动时加跑 `cargo test`）；
+   - 推送分支、创建 PR，确认全端 Status Checks 全绿后再执行 Squash/Merge；未经用户明确要求，不强推 `main`、不跳过 CI。

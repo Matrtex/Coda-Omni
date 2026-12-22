@@ -1,6 +1,7 @@
 // 洛雪自定义音源脚本 (globalThis.lx) 沙盒管理器：支持脚本安装、启停、平台码映射与音频流解析。
 
 use crate::domain::models::{extract_artist_text, now_ms, CustomLxSourceRecord, PluginFormat, PluginLogEntry};
+use crate::http::network::NetworkProxyManager;
 use crate::runtime::cookie_jar::PluginCookieJar;
 use crate::runtime::host_ops::SandboxState;
 use crate::runtime::js_runtime::{spawn_sandbox_actor, PluginActorHandle, SandboxKind};
@@ -39,7 +40,7 @@ struct LoadedLxRuntime {
 pub struct LxSourceManager {
     scripts_dir: PathBuf,
     meta_path: PathBuf,
-    http_client: reqwest::Client,
+    network: Arc<NetworkProxyManager>,
     metas: RwLock<Vec<LxScriptMeta>>,
     loaded: RwLock<HashMap<String, LoadedLxRuntime>>,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
@@ -56,15 +57,11 @@ fn quality_to_lx(q: &str) -> &'static str {
     }
 }
 
-fn source_to_lx_code(source_id: &str) -> &str {
-    match source_id {
-        "netease" => "wy",
-        "qq" => "tx",
-        "kugou" => "kg",
-        "kuwo" => "kw",
-        "migu" => "mg",
-        other => other,
+fn source_to_lx_code<'a>(song: &'a Value, source_id: &'a str) -> &'a str {
+    if let Some(explicit) = song.get("lxSource").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        return explicit;
     }
+    source_id
 }
 
 fn parse_script_header(code: &str, fallback_name: &str) -> (String, Option<String>, String, Option<String>) {
@@ -91,7 +88,7 @@ fn parse_script_header(code: &str, fallback_name: &str) -> (String, Option<Strin
 }
 
 impl LxSourceManager {
-    pub fn new(data_dir: &Path, http_client: reqwest::Client) -> Result<Self, String> {
+    pub fn new(data_dir: &Path, network: Arc<NetworkProxyManager>) -> Result<Self, String> {
         let scripts_dir = data_dir.join("lx-sources");
         let meta_path = data_dir.join("lx-registry.json");
         fs::create_dir_all(&scripts_dir).map_err(|e| format!("初始化洛雪脚本目录失败: {e}"))?;
@@ -103,7 +100,7 @@ impl LxSourceManager {
         Ok(Self {
             scripts_dir,
             meta_path,
-            http_client,
+            network,
             metas: RwLock::new(metas),
             loaded: RwLock::new(HashMap::new()),
             logs: Arc::new(Mutex::new(Vec::new())),
@@ -251,7 +248,8 @@ impl LxSourceManager {
             registered_sources: Mutex::new(Vec::new()),
             lx_platforms: Mutex::new(Vec::new()),
             logs: self.logs.clone(),
-            http_client: self.http_client.clone(),
+            network: self.network.clone(),
+            overseas: false,
             device_id: meta.id.clone(),
         });
 
@@ -285,7 +283,7 @@ impl LxSourceManager {
     /// 尝试使用所有已启用的洛雪脚本解析曲目播放链接。
     pub async fn resolve_url(&self, song: &Value, quality: &str) -> Option<Value> {
         let source_id = song.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
-        let lx_source = source_to_lx_code(source_id);
+        let lx_source = source_to_lx_code(song, source_id);
         let lx_quality = quality_to_lx(quality);
 
         let song_id = song

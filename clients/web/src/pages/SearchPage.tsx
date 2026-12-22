@@ -380,7 +380,7 @@ export const SearchPage: React.FC = () => {
                   <MediaCard
                     key={`${artist.sourceId}-${artist.id}`}
                     title={artist.name}
-                    subtitle={artist.sourceId === 'netease' ? '网易云音乐' : artist.sourceId}
+                    subtitle={activeSources.find((s) => s.id === artist.sourceId)?.name || artist.sourceId}
                     coverUrl={artist.coverUrl}
                     rounded
                     onClick={() => openDetail({ kind: 'artist', artist })}

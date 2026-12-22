@@ -1,10 +1,12 @@
-// Android 手机与平板纯原生客户端 Gradle 构建配置（Jetpack Compose + Media3，零 WebView）。
+// Android 手机与平板纯原生客户端 Gradle 构建配置（Jetpack Compose + Media3，支持全架构单一通用包与可选 ABI 分包）。
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val enableAbiSplits = project.findProperty("enableAbiSplits")?.toString()?.equals("true", ignoreCase = true) == true
 
 android {
     namespace = "dev.codaomni.android"
@@ -18,6 +20,16 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+    if (enableAbiSplits) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a", "x86_64")
+                isUniversalApk = true
+            }
+        }
     }
     signingConfigs {
         create("release") {

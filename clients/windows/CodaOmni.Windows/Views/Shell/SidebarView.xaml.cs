@@ -39,9 +39,9 @@ public partial class SidebarView : UserControl
                     UpdateActiveHighlight(Vm.ActivePage, Vm.SelectedPlatformId, Vm.IsLightTheme));
             }
         };
-        SidebarPlaylistsList.ItemContainerGenerator.StatusChanged += (_, _) =>
+        SidebarPlaylistGroupsList.ItemContainerGenerator.StatusChanged += (_, _) =>
         {
-            if (SidebarPlaylistsList.ItemContainerGenerator.Status == System.Windows.Controls.Primitives.GeneratorStatus.ContainersGenerated && Vm is not null)
+            if (SidebarPlaylistGroupsList.ItemContainerGenerator.Status == System.Windows.Controls.Primitives.GeneratorStatus.ContainersGenerated && Vm is not null)
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
                     UpdateActiveHighlight(Vm.ActivePage, Vm.SelectedPlatformId, Vm.IsLightTheme));
@@ -142,19 +142,27 @@ public partial class SidebarView : UserControl
         Brush activeFg,
         Brush inactiveFg)
     {
-        if (SidebarPlaylistsList is null) return;
+        if (SidebarPlaylistGroupsList is null) return;
         var activeKey = Vm?.ActivePlaylist?.PlaylistKey;
-        for (var i = 0; i < SidebarPlaylistsList.Items.Count; i++)
+        foreach (var btn in EnumerateVisualDescendants<Button>(SidebarPlaylistGroupsList))
         {
-            if (SidebarPlaylistsList.ItemContainerGenerator.ContainerFromIndex(i) is not ContentPresenter cp) continue;
-            if (VisualTreeHelper.GetChildrenCount(cp) == 0 || VisualTreeHelper.GetChild(cp, 0) is not Button btn) continue;
-            var item = SidebarPlaylistsList.Items[i] as UserPlaylistItem;
+            if (btn.DataContext is not UserPlaylistItem item) continue;
             var selected = activePage == "playlist" &&
-                           item is not null &&
                            string.Equals(item.PlaylistKey, activeKey, StringComparison.OrdinalIgnoreCase);
             ApplyUnifiedGlassState(btn, selected, isLightTheme);
             btn.Foreground = selected ? activeFg : inactiveFg;
             btn.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Medium;
+        }
+    }
+
+    private static IEnumerable<T> EnumerateVisualDescendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T typed) yield return typed;
+            foreach (var sub in EnumerateVisualDescendants<T>(child)) yield return sub;
         }
     }
 
@@ -302,6 +310,24 @@ public partial class SidebarView : UserControl
         if (Vm is not null && sender is FrameworkElement { DataContext: UserPlaylistItem playlist })
         {
             await Vm.OpenPlaylistAsync(playlist);
+        }
+    }
+
+    private void OnPlaylistGroupHeaderClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null && sender is FrameworkElement { DataContext: PlaylistGroupItem group })
+        {
+            Vm.TogglePlaylistGroupExpanded(group);
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+                UpdateActiveHighlight(Vm.ActivePage, Vm.SelectedPlatformId, Vm.IsLightTheme));
+        }
+    }
+
+    private void OnOpenMyPlaylistsPageClick(object sender, MouseButtonEventArgs e)
+    {
+        if (Vm is not null && Vm.UserPlaylists.Count > 0)
+        {
+            Vm.OpenHomeCollection("my-playlists");
         }
     }
 

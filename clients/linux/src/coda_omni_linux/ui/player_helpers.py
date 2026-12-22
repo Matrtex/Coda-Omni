@@ -210,24 +210,9 @@ def build_sidebar(gtk: Any, app: Any) -> Any:
         rail_scroll = gtk.ScrolledWindow()
     rail_scroll.add_css_class('coda-platform-rail')
     rail_box = gtk.Box(orientation=gtk.Orientation.HORIZONTAL, spacing=6)
+    app._rail_box = rail_box
     app._rail_buttons = []
-    for src_id, label in (
-        ('aggregate', '全部'),
-        ('netease', '网易云'),
-        ('qqmusic', 'QQ'),
-        ('kugou', '酷狗'),
-        ('kuwo', '酷我'),
-        ('qishui', '汽水'),
-        ('itunes', 'Apple'),
-        ('bilibili', 'B站'),
-    ):
-        btn = gtk.Button(label=label)
-        btn.add_css_class('coda-rail-pill')
-        if src_id == 'aggregate':
-            btn.add_css_class('coda-rail-active')
-        btn.connect('clicked', lambda _b, sid=src_id: app._on_select_source_lens(sid))
-        rail_box.append(btn)
-        app._rail_buttons.append((src_id, btn))
+    refresh_sidebar_rail(gtk, app, [])
     rail_scroll.set_child(rail_box)
     sidebar_box.append(rail_scroll)
 
@@ -236,7 +221,7 @@ def build_sidebar(gtk: Any, app: Any) -> Any:
         ('search', '搜索发现', 'search', 'system-search-symbolic'),
         ('lyrics', '正在播放', 'now_playing', 'audio-x-generic-symbolic'),
         ('report', '资料库与歌单', 'liked', 'emblem-favorite-symbolic'),
-        ('plugins', '平台与账号', 'platforms', 'application-x-addon-symbolic'),
+        ('plugins', '平台与插件中心', 'platforms', 'application-x-addon-symbolic'),
     ]
     nav_list = gtk.ListBox()
     app._nav_entries = []
@@ -260,3 +245,35 @@ def build_sidebar(gtk: Any, app: Any) -> Any:
     nav_list.connect('row-activated', app._on_nav_changed)
     sidebar_box.append(nav_list)
     return sidebar_box
+
+
+def refresh_sidebar_rail(gtk: Any, app: Any, platforms: list[dict[str, object]]) -> None:
+    """按已下载并启用的平台插件动态重建侧栏横向声源切换轨道。"""
+    rail_box = getattr(app, '_rail_box', None)
+    if rail_box is None:
+        return
+    while child := rail_box.get_first_child():
+        rail_box.remove(child)
+    app._rail_buttons = []
+    entries: list[tuple[str, str]] = [('aggregate', '全部')]
+    for item in platforms:
+        src = item.get('source') if isinstance(item.get('source'), dict) else {}
+        auth = item.get('auth') if isinstance(item.get('auth'), dict) else {}
+        if auth.get('enabled') is False:
+            continue
+        sid = str(src.get('id') or '').strip()
+        label = str(src.get('shortName') or src.get('name') or sid).strip()
+        if sid:
+            entries.append((sid, label))
+    current = getattr(app, '_selected_source_id', 'aggregate')
+    if current not in {e[0] for e in entries}:
+        current = 'aggregate'
+        app._selected_source_id = 'aggregate'
+    for src_id, label in entries:
+        btn = gtk.Button(label=label)
+        btn.add_css_class('coda-rail-pill')
+        if src_id == current:
+            btn.add_css_class('coda-rail-active')
+        btn.connect('clicked', lambda _b, sid=src_id: app._on_select_source_lens(sid))
+        rail_box.append(btn)
+        app._rail_buttons.append((src_id, btn))

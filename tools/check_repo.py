@@ -70,6 +70,29 @@ FORBIDDEN_WEBVIEW_PATTERNS = [
     (re.compile(r'\bWeb\s*\(\s*\{'), '鸿蒙 ArkUI Web 套壳组件'),
 ]
 
+# 主仓库严禁内置任何商业音乐平台接口域名（所有商业平台适配器须拆至外部独立插件包按需下载）
+FORBIDDEN_COMMERCIAL_HOSTS = (
+    'music.163.com',
+    'interface.music.163.com',
+    'interface3.music.163.com',
+    'u.y.qq.com',
+    'c.y.qq.com',
+    'ssl.ptlogin2.qq.com',
+    'login-user.kugou.com',
+    'complexsearch.kugou.com',
+    'mobilecdn.kugou.com',
+    'kuwo.cn',
+    'api.qishui.com',
+    'amp-api.music.apple.com',
+    'api.bilibili.com',
+    'passport.bilibili.com',
+)
+
+FORBIDDEN_PLATFORM_ASSET_DIRS = (
+    'assets/platforms',
+    'public/platforms',
+)
+
 NATIVE_ONLY_ROOTS = {
     'apple',
     'miniapps',
@@ -274,6 +297,33 @@ def check_source_files(errors: list[str]) -> int:
     return checked
 
 
+def check_commercial_platform_isolation(errors: list[str]) -> None:
+    """校验主仓库零内置商业音乐平台：禁止商业平台图标资产目录与商业接口域名残留。"""
+    self_rel = 'tools/check_repo.py'
+    for path in ROOT.rglob('*'):
+        if should_skip(path):
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        rel_lower = rel.lower()
+        if path.is_file():
+            for bad_dir in FORBIDDEN_PLATFORM_ASSET_DIRS:
+                if f'/{bad_dir}/' in f'/{rel_lower}':
+                    errors.append(f'禁止在主仓库打包商业音乐平台图标资产: {rel}')
+                    break
+            if path.name.lower().startswith('platform_') and path.suffix.lower() in {'.png', '.jpg', '.webp'}:
+                errors.append(f'禁止在主仓库打包商业平台图标文件: {rel}')
+            if rel != self_rel and path.suffix.lower() in SOURCE_EXTS and 'vendor' not in path.parts:
+                try:
+                    content = path.read_text(encoding='utf-8')
+                except UnicodeDecodeError:
+                    continue
+                lower_content = content.lower()
+                for host in FORBIDDEN_COMMERCIAL_HOSTS:
+                    if host in lower_content:
+                        errors.append(f'检测到主仓库源码残留商业平台接口域名 ({host}): {rel}')
+                        break
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='Coda-Omni 仓库全量门禁与版本号校验')
     parser.add_argument('--expected-version', help='要求全端版本号严格等于指定版本（如 0.0.1）')
@@ -283,6 +333,7 @@ def main() -> int:
     check_top_level_layout(errors)
     check_workspace_versions(errors, expected_version=args.expected_version)
     checked_count = check_source_files(errors)
+    check_commercial_platform_isolation(errors)
     check_miniapp_sync(errors)
 
     if errors:
@@ -291,7 +342,7 @@ def main() -> int:
             print(f'  - {err}')
         return 1
 
-    print(f'[OK] Coda-Omni 仓库门禁检查全部通过（已校验 {checked_count} 个业务源码文件，含全端版本与防套壳校验）。')
+    print(f'[OK] Coda-Omni 仓库门禁检查全部通过（已校验 {checked_count} 个业务源码文件，含全端版本、零商业内置与防套壳校验）。')
     return 0
 
 

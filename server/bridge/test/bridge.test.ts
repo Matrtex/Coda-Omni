@@ -227,7 +227,7 @@ test('2. 洛雪脚本 globalThis.lx 安装、md5 工具调用与跨源音源解�
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        song: { id: '888', sourceId: 'netease', title: 'LX 测试曲', artists: 'Tester' },
+        song: { id: '888', sourceId: 'wy', title: 'LX 测试曲', artists: 'Tester' },
         quality: 'lossless',
       }),
     });

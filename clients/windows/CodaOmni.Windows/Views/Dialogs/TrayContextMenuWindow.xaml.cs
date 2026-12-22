@@ -1,4 +1,4 @@
-// Windows 系统托盘原生液态玻璃右键菜单后台逻辑：对标网易云 / QQ 音乐的播控、音量、循环、桌面歌词开关与锁屏穿透控制。
+// Windows 系统托盘原生液态玻璃右键菜单后台逻辑：提供完整播控、音量、循环、桌面歌词开关与锁屏穿透控制。
 
 using System.ComponentModel;
 using System.IO;

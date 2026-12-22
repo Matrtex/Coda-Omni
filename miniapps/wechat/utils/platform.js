@@ -90,6 +90,39 @@ function showToast(title) {
   api.showToast({ title, icon: 'none', duration: 1800 });
 }
 
+function showConfirm(title, content) {
+  const { name, api } = detectRuntime();
+  return new Promise((resolve) => {
+    if (!api) {
+      resolve(true);
+      return;
+    }
+    if (name === 'alipay' && typeof api.confirm === 'function') {
+      api.confirm({
+        title,
+        content,
+        confirmButtonText: '同意并下载',
+        cancelButtonText: '取消',
+        success(res) { resolve(Boolean(res && res.confirm)); },
+        fail() { resolve(false); }
+      });
+      return;
+    }
+    if (typeof api.showModal === 'function') {
+      api.showModal({
+        title,
+        content,
+        confirmText: '同意并下载',
+        cancelText: '取消',
+        success(res) { resolve(Boolean(res && res.confirm)); },
+        fail() { resolve(false); }
+      });
+      return;
+    }
+    resolve(true);
+  });
+}
+
 function switchTab(url) {
   const { api } = detectRuntime();
   if (!api || typeof api.switchTab !== 'function') return;
@@ -114,6 +147,7 @@ module.exports = {
   setStorageSync,
   requestJson,
   showToast,
+  showConfirm,
   switchTab,
   createAudioDriver
 };

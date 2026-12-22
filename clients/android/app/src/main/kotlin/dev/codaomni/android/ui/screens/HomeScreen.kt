@@ -1,7 +1,8 @@
-// Android 主页视图：真实官方平台 Logo 声源轨道、我的歌单与每日推荐货架、编辑精选、唱片发现、内联歌单详情与曲目清单。
+// Android 主页视图：按已下载音乐平台插件动态构建声源轨道、我的歌单、专属推荐、热门新碟、编辑精选与详情。
 
 package dev.codaomni.android.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -24,15 +25,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,12 +55,21 @@ import dev.codaomni.android.ui.components.AppleMusicEditorialRow
 import dev.codaomni.android.ui.components.AppleMusicSquareDiscoveryRow
 import dev.codaomni.android.ui.components.CodaIcon
 import dev.codaomni.android.ui.components.CodaIconKind
+import dev.codaomni.android.ui.components.HomeMoreSectionFooter
+import dev.codaomni.android.ui.components.HomeSectionHeader
+import dev.codaomni.android.ui.components.HomeUserPlaylistsSection
+import dev.codaomni.android.ui.components.HorizontalAlbumRow
 import dev.codaomni.android.ui.components.HorizontalPlaylistRow
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlatformLogoIcon
+import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.iosLiquidGlass
+import dev.codaomni.android.ui.components.rememberPageScrollPadding
+import dev.codaomni.shared.AlbumDetailModel
+import dev.codaomni.shared.AlbumItemModel
+import dev.codaomni.shared.ArtistDetailModel
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PlaylistItemModel
@@ -66,23 +77,10 @@ import dev.codaomni.shared.RecommendBundleModel
 import dev.codaomni.shared.SongModel
 import kotlinx.coroutines.launch
 
-private data class PlatformRailSpec(val id: String, val label: String)
-
-private val PLATFORM_RAIL_SPECS = listOf(
-    PlatformRailSpec("aggregate", "全部"),
-    PlatformRailSpec("netease", "网易云"),
-    PlatformRailSpec("qqmusic", "QQ音乐"),
-    PlatformRailSpec("kugou", "酷狗"),
-    PlatformRailSpec("kuwo", "酷我"),
-    PlatformRailSpec("qishui", "汽水"),
-    PlatformRailSpec("itunes", "Apple"),
-    PlatformRailSpec("bilibili", "哔哩哔哩"),
-)
-
 @Composable
 fun HomeScreen(
     bridge: BridgeApiClient,
-    bridgeOnline: Boolean,
+    refreshNonce: Int,
     authPlatforms: List<PlatformAccountModel>,
     localTracks: List<SongModel>,
     recommendTracks: List<SongModel>,
@@ -101,21 +99,35 @@ fun HomeScreen(
     val spec = LiquidGlassSpec.of(isLight)
     var selectedSourceId by remember { mutableStateOf("aggregate") }
     var bundle by remember { mutableStateOf(RecommendBundleModel()) }
+    var loadingFeed by remember { mutableStateOf(true) }
+    var retryNonce by remember { mutableIntStateOf(0) }
     var userPlaylists by remember { mutableStateOf<List<PlaylistItemModel>>(emptyList()) }
     var openedPlaylist by remember { mutableStateOf<PlaylistItemModel?>(null) }
+    var openedAlbum by remember { mutableStateOf<AlbumItemModel?>(null) }
+    var albumDetail by remember { mutableStateOf<AlbumDetailModel?>(null) }
+    var openedArtistReq by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var artistDetail by remember { mutableStateOf<ArtistDetailModel?>(null) }
     var openedSection by remember { mutableStateOf<HomeCollectionSection?>(null) }
     var detailTracks by remember { mutableStateOf<List<SongModel>>(emptyList()) }
     var detailLoading by remember { mutableStateOf(false) }
 
     val railState = rememberLazyListState()
+    val homeListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    SyncLiquidGlassScroll(homeListState)
+    val scrollPadding = rememberPageScrollPadding()
 
-    LaunchedEffect(selectedSourceId, bridgeOnline, authPlatforms) {
-        if (!bridgeOnline) {
-            bundle = RecommendBundleModel()
-            userPlaylists = emptyList()
-            return@LaunchedEffect
+    BackHandler(enabled = openedArtistReq != null || openedAlbum != null || openedPlaylist != null || openedSection != null) {
+        when {
+            openedArtistReq != null -> openedArtistReq = null
+            openedAlbum != null -> openedAlbum = null
+            openedPlaylist != null -> openedPlaylist = null
+            openedSection != null -> openedSection = null
         }
+    }
+
+    LaunchedEffect(selectedSourceId, refreshNonce, retryNonce, authPlatforms) {
+        loadingFeed = true
         val filterId = if (selectedSourceId == "aggregate") null else selectedSourceId
         bundle = bridge.fetchRecommendBundle(filterId)
 
@@ -129,9 +141,12 @@ fun HomeScreen(
             }
         }
         userPlaylists = fetched
+        loadingFeed = false
     }
 
     fun openPlaylistDetail(playlist: PlaylistItemModel) {
+        openedAlbum = null
+        openedArtistReq = null
         openedPlaylist = playlist
         detailTracks = emptyList()
         detailLoading = true
@@ -144,20 +159,91 @@ fun HomeScreen(
         }
     }
 
-    fun playPlaylistDirectly(playlist: PlaylistItemModel) {
-        if (activePlaylistKey == playlist.playlistKey) {
-            onTogglePlayPause()
-            return
+    fun openAlbumDetail(album: AlbumItemModel) {
+        openedPlaylist = null
+        openedArtistReq = null
+        openedAlbum = album
+        albumDetail = null
+        detailLoading = true
+        scope.launch {
+            val loaded = bridge.fetchAlbumDetail(album.sourceId, album.id, album.name, album.artistName)
+            if (openedAlbum?.albumKey == album.albumKey) {
+                albumDetail = loaded
+                detailLoading = false
+            }
         }
+    }
+
+    fun openArtistDetail(sourceId: String, artistId: String, artistName: String) {
+        if (artistName.isBlank()) return
+        openedPlaylist = null
+        openedAlbum = null
+        openedArtistReq = Triple(sourceId, artistId, artistName)
+        artistDetail = null
+        detailLoading = true
+        scope.launch {
+            val loaded = bridge.fetchArtistDetail(sourceId, artistId, artistName)
+            if (openedArtistReq?.third == artistName) {
+                artistDetail = loaded
+                detailLoading = false
+            }
+        }
+    }
+
+    fun playPlaylistDirectly(playlist: PlaylistItemModel) {
+        if (activePlaylistKey == playlist.playlistKey) { onTogglePlayPause(); return }
         onShowToast("正在加载歌单「${playlist.name}」…")
         scope.launch {
             val loaded = bridge.fetchPlaylistDetail(playlist.sourceId, playlist.id, playlist.name)
-            if (loaded.isEmpty()) {
-                onShowToast("暂未获取到「${playlist.name}」的曲目")
-            } else {
-                onPlayTracks(loaded, 0, playlist.playlistKey)
-            }
+            if (loaded.isEmpty()) onShowToast("暂未获取到「${playlist.name}」的曲目") else onPlayTracks(loaded, 0, playlist.playlistKey)
         }
+    }
+
+    fun playAlbumDirectly(album: AlbumItemModel) {
+        if (activePlaylistKey == album.albumKey) { onTogglePlayPause(); return }
+        onShowToast("正在加载专辑「${album.name}」…")
+        scope.launch {
+            val tracks = bridge.fetchAlbumDetail(album.sourceId, album.id, album.name, album.artistName)?.tracks.orEmpty()
+            if (tracks.isEmpty()) onShowToast("暂未获取到「${album.name}」的专辑曲目") else onPlayTracks(tracks, 0, album.albumKey)
+        }
+    }
+
+    openedArtistReq?.let { (_, _, artistName) ->
+        ArtistDetailScreen(
+            artistName = artistName,
+            detail = artistDetail,
+            loading = detailLoading,
+            activeSongKey = activeSongKey,
+            isPlaying = isPlaying,
+            isLight = isLight,
+            onBack = { openedArtistReq = null },
+            onOpenAlbum = { openAlbumDetail(it) },
+            onPlayTracks = { list, idx -> onPlayTracks(list, idx, null) },
+            onEnqueueNext = onEnqueueNext,
+        )
+        return
+    }
+
+    openedAlbum?.let { activeAlbum ->
+        AlbumDetailScreen(
+            title = activeAlbum.name,
+            subtitle = activeAlbum.artistName,
+            fallbackCoverUrl = activeAlbum.coverUrl,
+            detail = albumDetail,
+            loading = detailLoading,
+            activeSongKey = activeSongKey,
+            isPlaying = isPlaying,
+            isLight = isLight,
+            onBack = { openedAlbum = null },
+            onOpenArtist = { src, aid, aname -> openArtistDetail(src, aid, aname) },
+            onPlayTracks = { list, idx -> onPlayTracks(list, idx, activeAlbum.albumKey) },
+            onAddAllToQueue = { list ->
+                list.forEach { onAddToQueue(it) }
+                onShowToast("已将 ${list.size} 首专辑曲目加入播放列表")
+            },
+            onEnqueueNext = onEnqueueNext,
+        )
+        return
     }
 
     openedPlaylist?.let { activePl ->
@@ -214,6 +300,7 @@ fun HomeScreen(
         )
         return
     }
+
     val visibleTracks = if (selectedSourceId == "aggregate") {
         allMerged
     } else {
@@ -228,174 +315,84 @@ fun HomeScreen(
         }
         base.sortedByDescending { it.isPersonalized }
     }
-    val hasAnyContent = allMerged.isNotEmpty() || userPlaylists.isNotEmpty() || recommendedPlaylists.isNotEmpty()
+    val hasAnyContent = visibleTracks.isNotEmpty() || userPlaylists.isNotEmpty() || recommendedPlaylists.isNotEmpty() || bundle.albums.isNotEmpty()
+
+    val railSpecs = remember(authPlatforms) {
+        buildList {
+            add(PlatformRailSpec("aggregate", "全部"))
+            authPlatforms.filter { it.enabled }.forEach { pf ->
+                add(PlatformRailSpec(pf.sourceId, pf.shortName.ifBlank { pf.name }, pf.iconUrl, pf.brandColor, pf.glyph))
+            }
+        }
+    }
+    LaunchedEffect(railSpecs) {
+        if (selectedSourceId != "aggregate" && railSpecs.none { it.id == selectedSourceId }) {
+            selectedSourceId = "aggregate"
+        }
+    }
 
     LazyColumn(
+        state = homeListState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 18.dp),
+        contentPadding = scrollPadding,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (bridgeOnline || hasAnyContent) {
+        if (railSpecs.size > 1) {
             item(key = "platform-rail") {
-                LazyRow(
-                    state = railState,
-                    contentPadding = PaddingValues(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0.0f to Color.Transparent,
-                                    0.04f to Color.Black,
-                                    0.91f to Color.Black,
-                                    1.0f to Color.Transparent,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        },
-                ) {
-                    itemsIndexed(PLATFORM_RAIL_SPECS) { idx, railItem ->
-                        val active = selectedSourceId == railItem.id
-                        val chipShape = IosSquircleShape(13.dp)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clip(chipShape)
-                                .background(if (active) spec.activePillBg else spec.surfaceCardBg)
-                                .then(
-                                    if (active && !spec.isLight) {
-                                        Modifier.border(0.75.dp, spec.activePillBorder, chipShape)
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .clickable {
-                                    selectedSourceId = railItem.id
-                                    scope.launch { railState.animateScrollToItem(idx) }
-                                }
-                                .animateContentSize(
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioLowBouncy,
-                                        stiffness = Spring.StiffnessMediumLow,
-                                    ),
-                                )
-                                .padding(horizontal = if (active) 12.dp else 10.dp),
-                        ) {
-                            if (railItem.id == "aggregate") {
-                                CodaIcon(
-                                    kind = CodaIconKind.AllPlatforms,
-                                    tint = if (active) spec.foregroundInk else spec.secondaryInk,
-                                    size = 17.dp,
-                                    active = active,
-                                )
-                            } else {
-                                PlatformLogoIcon(
-                                    sourceId = railItem.id,
-                                    name = railItem.label,
-                                    size = 18.dp,
-                                    radius = 5.dp,
-                                )
-                            }
-                            if (active) {
-                                Text(
-                                    text = railItem.label,
-                                    color = spec.foregroundInk,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                    }
-                }
+                HomePlatformRail(
+                    railState = railState,
+                    railSpecs = railSpecs,
+                    selectedSourceId = selectedSourceId,
+                    spec = spec,
+                    onSelect = { idx, id ->
+                        selectedSourceId = id
+                        scope.launch { railState.animateScrollToItem(idx) }
+                    },
+                )
             }
         }
 
-        if (!hasAnyContent) {
-            item(key = "home-empty") {
+        if (loadingFeed && !hasAnyContent) {
+            item(key = "home-loading") {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .iosLiquidGlass(
-                            cornerRadius = 22.dp,
-                            tintAlpha = if (isLight) 0.80f else 0.36f,
-                            elevation = if (isLight) 10.dp else 8.dp,
-                            isLight = isLight,
-                        )
-                        .padding(horizontal = 24.dp, vertical = 38.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 56.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = null,
-                        tint = spec.mutedInk,
-                        modifier = Modifier.size(34.dp),
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "选择你要接入的音乐平台",
-                        color = spec.foregroundInk,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "接入后即可免登录使用访客音源，也可扫码登录同步歌单或导入本机无损音频",
-                        color = spec.secondaryInk,
-                        fontSize = 12.5.sp,
-                    )
-                    Spacer(modifier = Modifier.height(18.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = onOpenPlatforms,
-                            shape = IosSquircleShape(99.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = spec.primaryCtaBg,
-                                contentColor = spec.primaryCtaFg,
-                            ),
-                        ) {
-                            Text("平台与账号", fontWeight = FontWeight.SemiBold)
-                        }
-                        Button(
-                            onClick = onImportLocalAudio,
-                            shape = IosSquircleShape(99.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = spec.secondaryCtaBg,
-                                contentColor = spec.secondaryCtaFg,
-                            ),
-                        ) {
-                            Text("导入本地音频")
-                        }
-                    }
+                    CircularProgressIndicator(color = spec.foregroundInk, strokeWidth = 2.2.dp, modifier = Modifier.size(28.dp))
+                    Text("正在拉取各平台实时音乐推荐…", color = spec.secondaryInk, fontSize = 13.sp)
                 }
+            }
+        } else if (!hasAnyContent) {
+            item(key = "home-empty") {
+                HomeEmptyStateCard(
+                    hasInstalledPlatforms = authPlatforms.isNotEmpty(),
+                    isLight = isLight,
+                    spec = spec,
+                    onOpenPlatforms = onOpenPlatforms,
+                    onRetry = { retryNonce += 1 },
+                    onImportLocalAudio = onImportLocalAudio,
+                )
             }
         } else {
             if (userPlaylists.isNotEmpty()) {
                 item(key = "my-playlists-section") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ClickableSectionHeader("我的歌单", userPlaylists.size.toString(), spec) {
-                            openedSection = HomeCollectionSection.MY_PLAYLISTS
-                        }
-                        HorizontalPlaylistRow(
-                            playlists = userPlaylists,
-                            activePlaylistKey = activePlaylistKey,
-                            isPlaying = isPlaying,
-                            isLight = isLight,
-                            onOpenPlaylist = { openPlaylistDetail(it) },
-                            onPlayPlaylist = { playPlaylistDirectly(it) },
-                        )
-                    }
+                    HomeUserPlaylistsSection(
+                        playlists = userPlaylists,
+                        activePlaylistKey = activePlaylistKey,
+                        isPlaying = isPlaying,
+                        isLight = isLight,
+                        onOpenAll = { openedSection = HomeCollectionSection.MY_PLAYLISTS },
+                        onOpenPlaylist = { openPlaylistDetail(it) },
+                        onPlayPlaylist = { playPlaylistDirectly(it) },
+                    )
                 }
             }
 
             if (recommendedPlaylists.isNotEmpty()) {
                 item(key = "recommended-playlists-section") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ClickableSectionHeader("为你专属推荐歌单（含每日推荐）", recommendedPlaylists.size.toString(), spec) {
+                        HomeSectionHeader("为你专属推荐歌单（含每日推荐）", recommendedPlaylists.size.toString(), spec) {
                             openedSection = HomeCollectionSection.RECOMMEND_PLAYLISTS
                         }
                         HorizontalPlaylistRow(
@@ -413,7 +410,7 @@ fun HomeScreen(
             if (visibleTracks.isNotEmpty()) {
                 item(key = "editorial-section") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ClickableSectionHeader("为你精选", null, spec) {
+                        HomeSectionHeader("为你精选", null, spec) {
                             openedSection = HomeCollectionSection.FEATURED
                         }
                         AppleMusicEditorialRow(
@@ -425,11 +422,29 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
 
+            if (bundle.albums.isNotEmpty()) {
+                item(key = "albums-section") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HomeSectionHeader("热门新碟唱片", bundle.albums.size.toString(), spec) {
+                            openedSection = HomeCollectionSection.DISCOVERY
+                        }
+                        HorizontalAlbumRow(
+                            albums = bundle.albums,
+                            activeAlbumKey = activePlaylistKey,
+                            isPlaying = isPlaying,
+                            isLight = isLight,
+                            onOpenAlbum = { openAlbumDetail(it) },
+                            onPlayAlbum = { playAlbumDirectly(it) },
+                        )
+                    }
+                }
+            } else if (visibleTracks.isNotEmpty()) {
                 item(key = "discovery-section") {
                     val discoveryTracks = if (visibleTracks.size > 4) visibleTracks.drop(4) else visibleTracks
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ClickableSectionHeader("热门唱片与发现", null, spec) {
+                        HomeSectionHeader("热门唱片与发现", null, spec) {
                             openedSection = HomeCollectionSection.DISCOVERY
                         }
                         AppleMusicSquareDiscoveryRow(
@@ -444,14 +459,17 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
 
+            if (visibleTracks.isNotEmpty()) {
+                val previewPicks = visibleTracks.take(6)
                 item(key = "picks-header") {
-                    ClickableSectionHeader("为你挑选", null, spec) {
+                    HomeSectionHeader("为你挑选", if (visibleTracks.size > 6) visibleTracks.size.toString() else null, spec) {
                         openedSection = HomeCollectionSection.PICKS
                     }
                 }
 
-                itemsIndexed(visibleTracks, key = { idx, song -> "pick-${song.songKey}-$idx" }) { idx, song ->
+                itemsIndexed(previewPicks, key = { idx, song -> "pick-${song.songKey}-$idx" }) { idx, song ->
                     TrackItemRow(
                         song = song,
                         isActive = activeSongKey == song.songKey,
@@ -459,75 +477,23 @@ fun HomeScreen(
                         isLight = isLight,
                         onPlay = { onPlayTracks(visibleTracks, idx, null) },
                         onEnqueueNext = { onEnqueueNext(song) },
-                        showDivider = idx + 1 < visibleTracks.size,
+                        onOpenArtist = {
+                            openArtistDetail(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim())
+                        },
+                        showDivider = idx + 1 < previewPicks.size,
                     )
                 }
-            } else if (userPlaylists.isEmpty() && recommendedPlaylists.isEmpty()) {
-                item(key = "platform-empty-hint") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .iosLiquidGlass(
-                                cornerRadius = 18.dp,
-                                tintAlpha = if (isLight) 0.80f else 0.34f,
-                                elevation = if (isLight) 8.dp else 6.dp,
-                                isLight = isLight,
-                            )
-                            .padding(horizontal = 18.dp, vertical = 22.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "当前平台暂无推荐内容",
-                            color = spec.foregroundInk,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "可切换到其他音乐平台，或在「平台与账号」页登录账号以同步专属歌单。",
-                            color = spec.secondaryInk,
-                            fontSize = 12.5.sp,
+
+                if (visibleTracks.size > previewPicks.size) {
+                    item(key = "picks-more-cta") {
+                        HomeMoreSectionFooter(
+                            label = "查看全部 ${visibleTracks.size} 首精选推荐",
+                            spec = spec,
+                            onClick = { openedSection = HomeCollectionSection.PICKS },
                         )
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ClickableSectionHeader(
-    title: String,
-    countBadge: String?,
-    spec: LiquidGlassSpec,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .clip(IosSquircleShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = title,
-            color = spec.foregroundInk,
-            fontSize = 19.sp,
-            fontWeight = FontWeight.Bold,
-        )
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = "查看全部",
-            tint = spec.mutedInk,
-            modifier = Modifier.size(20.dp),
-        )
-        if (!countBadge.isNullOrBlank()) {
-            Text(
-                text = countBadge,
-                color = spec.mutedInk,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-            )
         }
     }
 }

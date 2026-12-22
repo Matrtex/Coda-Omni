@@ -1,4 +1,4 @@
-// 全平台统一 Coda-Omni iOS 风格纯色填充几何矢量图标体系（24×24 网格，100% 实心剪影 + 细微颗粒噪点质感契约）与官方平台注册表。
+// 全平台统一 Coda-Omni iOS 风格纯色填充几何矢量图标体系（24×24 网格，100% 实心剪影 + 细微颗粒噪点质感契约）。
 
 export type CodaIconName =
   | 'home'
@@ -198,17 +198,6 @@ export const CODA_ICON_SPECS: Record<CodaIconName, CodaIconSpec> = {
   },
 };
 
-export const BUILTIN_PLATFORM_LOGO_IDS = [
-  'netease',
-  'qqmusic',
-  'kugou',
-  'kuwo',
-  'qishui',
-  'itunes',
-  'bilibili',
-] as const;
-export type BuiltinPlatformLogoId = (typeof BUILTIN_PLATFORM_LOGO_IDS)[number];
-
 /** 全平台统一的极简图标状态语义配色：默认克制中性墨色，选中态纯净高对比黑白。 */
 export const CODA_ICON_STATE_COLORS = {
   dark: {
@@ -224,7 +213,3 @@ export const CODA_ICON_STATE_COLORS = {
     activeDuotoneOpacity: 0,
   },
 } as const;
-
-export function hasBuiltinPlatformLogo(sourceId: string): sourceId is BuiltinPlatformLogoId {
-  return (BUILTIN_PLATFORM_LOGO_IDS as readonly string[]).includes(sourceId.toLowerCase());
-}
