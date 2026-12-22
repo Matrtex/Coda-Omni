@@ -2,6 +2,10 @@
 
 package dev.codaomni.shared
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -157,28 +161,34 @@ class LocalPluginEngine(
         return rec to host
     }
 
-    internal suspend fun enabledHosts(): List<Pair<InstalledLocalPlugin, QuickJsPluginHost>> {
-        val out = mutableListOf<Pair<InstalledLocalPlugin, QuickJsPluginHost>>()
-        for (rec in listInstalledPlugins()) {
-            if (!rec.enabled) continue
-            runCatching {
-                val host = getOrBootHost(rec)
-                restoreSavedSession(host, rec.sourceId)
-                out.add(rec to host)
+    internal suspend fun enabledHosts(): List<Pair<InstalledLocalPlugin, QuickJsPluginHost>> = coroutineScope {
+        listInstalledPlugins()
+            .filter { it.enabled }
+            .map { rec ->
+                async(Dispatchers.IO) {
+                    runCatching {
+                        val host = getOrBootHost(rec)
+                        restoreSavedSession(host, rec.sourceId)
+                        rec to host
+                    }.getOrNull()
+                }
             }
-        }
-        return out
+            .awaitAll()
+            .filterNotNull()
     }
 
     private val restoredSessions = ConcurrentHashMap.newKeySet<String>()
 
     private suspend fun restoreSavedSession(host: QuickJsPluginHost, sourceId: String) {
-        if (!restoredSessions.add("${host.plugin.id}:$sourceId")) return
         val session = loadAuthSession(sourceId) ?: return
-        val cred = session.optString("credential").ifBlank { return }
-        runCatching {
+        val cred = session.optCleanString("credential").ifBlank { return }
+        val key = "${host.plugin.id}:$sourceId:${cred.hashCode()}"
+        if (!restoredSessions.add(key)) return
+        val ok = runCatching {
             host.invoke(sourceId, "auth@1", "restoreSession", JSONArray().put(JSONObject().put("cookie", cred)))
-        }
+            true
+        }.getOrDefault(false)
+        if (!ok) restoredSessions.remove(key)
     }
 
     private fun loadAuthSession(sourceId: String): JSONObject? {
@@ -194,36 +204,36 @@ class LocalPluginEngine(
         if (profile != null) obj.put("profile", profile)
         if (membership != null) obj.put("membership", membership)
         storage.putString("coda_plugin_auth_$sourceId", obj.toString())
+        restoredSessions.removeIf { it.contains(":$sourceId:") }
     }
 
-    suspend fun listPlatformAccounts(): List<PlatformAccountModel> {
+    suspend fun listPlatformAccounts(): List<PlatformAccountModel> = coroutineScope {
         val installed = listInstalledPlugins()
-        val result = mutableListOf<PlatformAccountModel>()
-        for (rec in installed) {
-            val inspect = if (rec.enabled) {
-                runCatching {
-                    val host = getOrBootHost(rec)
-                    restoreSavedSession(host, rec.sourceId)
-                    host.inspectAuth(rec.sourceId).also { authInspectCache[rec.sourceId] = it }
-                }.getOrDefault(authInspectCache[rec.sourceId] ?: JSONObject())
-            } else {
-                authInspectCache[rec.sourceId] ?: JSONObject()
-            }
-            val session = loadAuthSession(rec.sourceId)
-            val prof = session?.optJSONObject("profile")
-            val mem = session?.optJSONObject("membership")
-            val channelsArr = inspect.optJSONArray("qrChannels")
-            val channels = buildList {
-                if (channelsArr != null) {
-                    for (i in 0 until channelsArr.length()) {
-                        val ch = channelsArr.optJSONObject(i) ?: continue
-                        val cid = ch.optString("id")
-                        if (cid.isNotBlank()) add(QrChannelModel(cid, ch.optString("label").ifBlank { ch.optString("name", cid) }))
+        installed.map { rec ->
+            async(Dispatchers.IO) {
+                val inspect = if (rec.enabled) {
+                    authInspectCache[rec.sourceId] ?: runCatching {
+                        val host = getOrBootHost(rec)
+                        restoreSavedSession(host, rec.sourceId)
+                        host.inspectAuth(rec.sourceId).also { authInspectCache[rec.sourceId] = it }
+                    }.getOrDefault(JSONObject())
+                } else {
+                    authInspectCache[rec.sourceId] ?: JSONObject()
+                }
+                val session = loadAuthSession(rec.sourceId)
+                val prof = session?.optJSONObject("profile")
+                val mem = session?.optJSONObject("membership")
+                val channelsArr = inspect.optJSONArray("qrChannels")
+                val channels = buildList {
+                    if (channelsArr != null) {
+                        for (i in 0 until channelsArr.length()) {
+                            val ch = channelsArr.optJSONObject(i) ?: continue
+                            val cid = ch.optCleanString("id")
+                            if (cid.isNotBlank()) add(QrChannelModel(cid, ch.optCleanString("label").ifBlank { ch.optCleanString("name", cid) }))
+                        }
                     }
                 }
-            }
-            val rawAvatar = prof?.optString("avatarUrl")?.ifBlank { prof.optString("avatar") }?.ifBlank { null }
-            result.add(
+                val rawAvatar = prof?.optCleanStringOrNull("avatarUrl") ?: prof?.optCleanStringOrNull("avatar")
                 PlatformAccountModel(
                     sourceId = rec.sourceId,
                     pluginId = rec.id,
@@ -236,27 +246,26 @@ class LocalPluginEngine(
                     order = rec.order,
                     enabled = rec.enabled,
                     supported = inspect.optBoolean("supported", false),
-                    loggedIn = session != null && session.optString("credential").isNotBlank(),
+                    loggedIn = session != null && session.optCleanString("credential").isNotBlank(),
                     supportsQr = inspect.optBoolean("qr", false),
                     supportsSms = inspect.optBoolean("sms", false),
                     supportsPassword = inspect.optBoolean("password", false),
                     supportsCookie = inspect.optBoolean("cookie", false),
                     supportsWebLogin = inspect.optBoolean("webLogin", false),
-                    webLoginUrl = inspect.optString("webLoginUrl").ifBlank { null },
-                    webLoginTitle = inspect.optString("webLoginTitle").ifBlank { null },
-                    webLoginHint = inspect.optString("webLoginHint").ifBlank { null },
-                    webLoginExtractScript = inspect.optString("webLoginExtractScript").ifBlank { null },
-                    webLoginTokenLabel = inspect.optString("webLoginTokenLabel").ifBlank { null },
-                    loginButtonLabel = inspect.optString("loginButtonLabel").ifBlank { null },
+                    webLoginUrl = inspect.optCleanStringOrNull("webLoginUrl"),
+                    webLoginTitle = inspect.optCleanStringOrNull("webLoginTitle"),
+                    webLoginHint = inspect.optCleanStringOrNull("webLoginHint"),
+                    webLoginExtractScript = inspect.optCleanStringOrNull("webLoginExtractScript"),
+                    webLoginTokenLabel = inspect.optCleanStringOrNull("webLoginTokenLabel"),
+                    loginButtonLabel = inspect.optCleanStringOrNull("loginButtonLabel"),
                     hasLibrary = inspect.optBoolean("hasLibrary", false),
-                    nickname = prof?.optString("nickname").orEmpty(),
+                    nickname = prof?.optCleanString("nickname").orEmpty(),
                     avatarUrl = DirectHttp.normalizeHttpsUrl(rawAvatar),
-                    membershipLabel = mem?.optString("label").orEmpty(),
+                    membershipLabel = mem?.optCleanString("label").orEmpty(),
                     qrChannels = channels,
-                ),
-            )
-        }
-        return result
+                )
+            }
+        }.awaitAll()
     }
 
     suspend fun createQrLogin(sourceId: String, channel: String? = null): QrSessionModel? {
@@ -407,7 +416,7 @@ class LocalPluginEngine(
         if (pair != null) {
             val (rec, host) = pair
             runCatching { host.invoke(rec.sourceId, "auth@1", "logout", JSONArray()) }
-            restoredSessions.remove("${rec.id}:${rec.sourceId}")
+            restoredSessions.removeIf { it.startsWith("${rec.id}:${rec.sourceId}:") }
         }
         storage.remove("coda_plugin_auth_$sourceId")
     }

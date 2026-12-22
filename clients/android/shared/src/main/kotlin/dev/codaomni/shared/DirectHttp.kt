@@ -67,6 +67,14 @@ internal data class DirectHttpResponse(
     fun jsonOrNull(): JSONObject? = runCatching { JSONObject(text) }.getOrNull()
 }
 
+internal fun JSONObject.optCleanString(key: String, fallback: String = ""): String {
+    if (isNull(key)) return fallback
+    val v = optString(key, "").trim()
+    return if (v.isEmpty() || v.equals("null", ignoreCase = true)) fallback else v
+}
+
+internal fun JSONObject.optCleanStringOrNull(key: String): String? = optCleanString(key).ifEmpty { null }
+
 internal object DirectHttp {
     const val CHROME_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"

@@ -35,6 +35,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.PlatformAccountModel
 
+internal fun resolvePlatformLoginLabel(pf: PlatformAccountModel): String {
+    val custom = pf.loginButtonLabel?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+    if (custom != null) return custom
+    val webTitle = pf.webLoginTitle?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+    return when {
+        pf.supportsWebLogin && !pf.supportsQr && !pf.supportsSms -> webTitle ?: "官方页面登录"
+        pf.supportsQr && (pf.supportsSms || pf.supportsPassword) -> "扫码 / 手机号登录"
+        pf.supportsQr -> "扫码登录"
+        pf.supportsSms -> "手机号登录"
+        else -> "登录账号"
+    }
+}
+
 @Composable
 fun PlatformAccountCard(
     pf: PlatformAccountModel,
@@ -143,12 +156,7 @@ fun PlatformAccountCard(
                     colors = primaryBtnColors,
                 ) {
                     Text(
-                        text = pf.loginButtonLabel?.takeIf { it.isNotBlank() } ?: when {
-                            pf.supportsWebLogin && !pf.supportsQr && !pf.supportsSms -> pf.webLoginTitle ?: "官方页面登录"
-                            pf.supportsQr && (pf.supportsSms || pf.supportsPassword) -> "扫码 / 手机号登录"
-                            pf.supportsQr -> "扫码 / 快捷登录"
-                            else -> "登录账号"
-                        },
+                        text = resolvePlatformLoginLabel(pf),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     )

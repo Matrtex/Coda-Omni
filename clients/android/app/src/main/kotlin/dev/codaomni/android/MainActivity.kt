@@ -76,13 +76,15 @@ import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginSummaryModel
 import dev.codaomni.shared.SongModel
-import dev.codaomni.shared.aggregateSearchAlbums
-import dev.codaomni.shared.aggregateSearchArtists
+import dev.codaomni.shared.aggregateSearchBundleStreaming
 import dev.codaomni.shared.fetchAuthSummary
+import dev.codaomni.shared.fetchBootstrap
 import dev.codaomni.shared.fetchSourceLibraryLikedSongs
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val pendingExternalAudio = mutableStateOf<Uri?>(null)
@@ -141,6 +143,8 @@ private fun CodaOmniAndroidApp(
     var searchKeyword by remember { mutableStateOf("") }
     var searchSourceId by remember { mutableStateOf("aggregate") }
     var isSearching by remember { mutableStateOf(false) }
+    var isStreamingSearch by remember { mutableStateOf(false) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var authPlatforms by remember { mutableStateOf<List<PlatformAccountModel>>(emptyList()) }
     var headerAvatarBmp by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -151,7 +155,9 @@ private fun CodaOmniAndroidApp(
     val searchArtistResults = remember { mutableStateListOf<ArtistItemModel>() }
     val searchAlbumResults = remember { mutableStateListOf<AlbumItemModel>() }
     val plugins = remember { mutableStateListOf<PluginSummaryModel>() }
-    val feedState = remember { AppFeedState() }
+    val feedState = remember {
+        AppFeedState().apply { seedHomeFromDiskSnapshot(localStore.loadHomeSnapshot()) }
+    }
     val homeListState = rememberLazyListState()
     val discoverListState = rememberLazyListState()
 
@@ -183,7 +189,7 @@ private fun CodaOmniAndroidApp(
         }
     }
 
-    suspend fun refreshEngineData() {
+    suspend fun refreshEngineData(forceRefresh: Boolean = false) {
         bridgeOnline = bridge.checkHealth()
         plugins.clear()
         if (bridgeOnline) {
@@ -192,22 +198,37 @@ private fun CodaOmniAndroidApp(
         val nextPlatforms = bridge.fetchAuthSummary()
         authPlatforms = nextPlatforms
         refreshNonce += 1
-        // 原子并发刷新主页推荐与全部已登录平台云端歌单，消除打开主页跳动
-        feedState.loadHomeAtomically(bridge, nextPlatforms)
-        // 若本地喜欢列表尚空且存在已登录云端资料库，自动同步首平台喜爱曲目填充音乐库
-        if (likedTracks.isEmpty()) {
-            val firstLib = nextPlatforms.firstOrNull { it.enabled && it.loggedIn && it.hasLibrary }
-            if (firstLib != null) {
-                val cloudLiked = runCatching { bridge.fetchSourceLibraryLikedSongs(firstLib.sourceId) }.getOrDefault(emptyList())
-                if (cloudLiked.isNotEmpty()) {
-                    likedTracks.addAll(cloudLiked)
-                    localStore.saveLikedSongs(likedTracks)
+        // 原子并发刷新主页推荐与全部已登录平台云端歌单，并持久化首屏快照供下次冷启动秒显
+        feedState.loadHomeAtomically(
+            bridge = bridge,
+            authPlatforms = nextPlatforms,
+            forceRefresh = forceRefresh,
+            onSnapshotReady = { localStore.saveHomeSnapshot(it) },
+        )
+        // 后台低优先级预热社区目录与云端喜欢曲目，不阻塞首屏交互
+        scope.launch {
+            if (!feedState.hubCatalogInitialized) {
+                val cat = runCatching { bridge.fetchBootstrap() }.getOrNull()
+                if (cat != null) {
+                    feedState.hubCatalog = cat
+                    feedState.hubCatalogInitialized = true
                 }
             }
-        }
-        // 后台静默预热「新发现」首屏，切换时零等待
-        if (!feedState.discoverInitialized && nextPlatforms.any { it.enabled }) {
-            scope.launch { feedState.loadDiscover(bridge, nextPlatforms) }
+            if (likedTracks.isEmpty()) {
+                val firstLib = nextPlatforms.firstOrNull { it.enabled && it.loggedIn && it.hasLibrary }
+                if (firstLib != null) {
+                    val cloudLiked = runCatching { bridge.fetchSourceLibraryLikedSongs(firstLib.sourceId) }.getOrDefault(emptyList())
+                    if (cloudLiked.isNotEmpty()) {
+                        likedTracks.addAll(cloudLiked)
+                        localStore.saveLikedSongs(likedTracks)
+                    }
+                }
+            }
+            // 延后错峰预热「新发现」，避免与用户刚打开应用时的点击抢占插件宿主锁
+            if (!feedState.discoverInitialized && nextPlatforms.any { it.enabled }) {
+                delay(650L)
+                feedState.loadDiscover(bridge, nextPlatforms)
+            }
         }
     }
 
@@ -339,35 +360,47 @@ private fun CodaOmniAndroidApp(
                     artistResults = searchArtistResults,
                     albumResults = searchAlbumResults,
                     searching = isSearching,
+                    streamingMore = isStreamingSearch,
                     activeSongKey = playback.currentSong?.songKey,
                     activePlaylistKey = playback.activePlaylistKey,
                     isPlaying = playback.isPlaying,
                     isLight = isLight,
                     onSearch = { targetSource ->
-                        scope.launch {
-                            val kw = searchKeyword.trim()
-                            feedState.scrollRegistry.clearPrefix("search:shelf:")
-                            feedState.scrollRegistry.clearPrefix("search:main")
-                            searchResults.clear()
-                            searchArtistResults.clear()
-                            searchAlbumResults.clear()
-                            if (kw.isNotEmpty()) {
-                                isSearching = true
-                                val localMatched = localTracks.filter {
-                                    it.title.contains(kw, ignoreCase = true) ||
-                                        it.artistText.contains(kw, ignoreCase = true)
-                                }
-                                val (songs, artists, albums) = coroutineScope {
-                                    val sDef = async { bridge.aggregateSearchSongs(kw, targetSource) }
-                                    val arDef = async { bridge.aggregateSearchArtists(kw, targetSource) }
-                                    val alDef = async { bridge.aggregateSearchAlbums(kw, targetSource) }
-                                    Triple(sDef.await(), arDef.await(), alDef.await())
-                                }
-                                searchResults.addAll(localMatched)
-                                searchResults.addAll(songs)
-                                searchArtistResults.addAll(artists)
-                                searchAlbumResults.addAll(albums)
+                        searchJob?.cancel()
+                        val kw = searchKeyword.trim()
+                        feedState.scrollRegistry.clearPrefix("search:shelf:")
+                        feedState.scrollRegistry.clearPrefix("search:main")
+                        searchResults.clear()
+                        searchArtistResults.clear()
+                        searchAlbumResults.clear()
+                        if (kw.isEmpty()) {
+                            isSearching = false
+                            isStreamingSearch = false
+                            return@SearchScreen
+                        }
+                        val localMatched = localTracks.filter {
+                            it.title.contains(kw, true) || it.artistText.contains(kw, true)
+                        }
+                        if (localMatched.isNotEmpty()) searchResults.addAll(localMatched)
+                        isSearching = localMatched.isEmpty()
+                        isStreamingSearch = true
+                        fun applySnap(songs: List<SongModel>, artists: List<ArtistItemModel>, albums: List<AlbumItemModel>) {
+                            searchResults.clear(); searchResults.addAll(localMatched); searchResults.addAll(songs)
+                            searchArtistResults.clear(); searchArtistResults.addAll(artists)
+                            searchAlbumResults.clear(); searchAlbumResults.addAll(albums)
+                            if (searchResults.isNotEmpty() || searchArtistResults.isNotEmpty() || searchAlbumResults.isNotEmpty()) {
                                 isSearching = false
+                            }
+                        }
+                        searchJob = scope.launch {
+                            try {
+                                val res = bridge.aggregateSearchBundleStreaming(kw, targetSource) { p ->
+                                    withContext(Dispatchers.Main) { applySnap(p.songs, p.artists, p.albums) }
+                                }
+                                applySnap(res.songs, res.artists, res.albums)
+                            } finally {
+                                isSearching = false
+                                isStreamingSearch = false
                             }
                         }
                     },
@@ -380,75 +413,72 @@ private fun CodaOmniAndroidApp(
 
                 "plugins" -> PlatformsScreen(
                     bridge = bridge,
+                    feedState = feedState,
+                    initialPlatforms = authPlatforms,
                     bridgeUrlInput = bridgeUrlInput,
                     onBridgeUrlChange = { bridgeUrlInput = it },
                     onConnectBridge = {
                         bridge.baseUrl = bridgeUrlInput
                         localStore.saveBridgeUrl(bridgeUrlInput)
                         scope.launch {
-                            refreshEngineData()
+                            refreshEngineData(forceRefresh = true)
                             playback.showToast(if (bridgeOnline) "已连接自托管 Bridge" else "已切换回端上直连模式")
                         }
                     },
                     plugins = plugins,
-                    records = playback.records,
                     localTracks = localTracks,
                     likedTracks = likedTracks,
                     activeSongKey = playback.currentSong?.songKey,
+                    activePlaylistKey = playback.activePlaylistKey,
                     isPlaying = playback.isPlaying,
                     syncStatus = syncStatus,
                     loggedInAccount = loggedInAccount,
                     headerAvatarBmp = headerAvatarBmp,
                     isLight = isLight,
                     onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
+                    onTogglePlayPause = { playback.togglePlayPause() },
                     onEnqueueNext = { song -> playback.enqueueNext(song) },
+                    onAddToQueue = { song -> playback.addToQueue(song) },
                     onStatusMessage = { msg ->
                         syncStatus = msg
                         playback.showToast(msg)
                     },
-                    onAuthChanged = { scope.launch { refreshEngineData() } },
+                    onAuthChanged = { scope.launch { refreshEngineData(forceRefresh = true) } },
                     onImportLikedSongs = { incoming ->
                         val existing = likedTracks.map { it.songKey }.toSet()
                         likedTracks.addAll(0, incoming.filter { it.songKey !in existing })
                         localStore.saveLikedSongs(likedTracks)
                     },
                     onImportLocalAudio = { audioPicker.launch(arrayOf("audio/*")) },
-                    onRefreshAll = { scope.launch { refreshEngineData() } },
+                    onRefreshAll = { scope.launch { refreshEngineData(forceRefresh = true) } },
                     onPushSync = {
                         scope.launch {
-                            val msg = if (bridge.pushSyncSnapshot(likedTracks)) {
-                                "已推送 ${likedTracks.size} 首喜爱曲目"
-                            } else {
-                                "需先连接自托管 Bridge 服务才可跨端同步"
-                            }
-                            syncStatus = msg
-                            playback.showToast(msg)
+                            val msg = if (bridge.pushSyncSnapshot(likedTracks)) "已推送 ${likedTracks.size} 首喜爱曲目"
+                            else "需先连接自托管 Bridge 服务才可跨端同步"
+                            syncStatus = msg; playback.showToast(msg)
                         }
                     },
                     onPullSync = {
                         scope.launch {
-                            val pulled = bridge.pullSyncLikedSongs()
                             val existing = likedTracks.map { it.songKey }.toSet()
-                            val added = pulled.filter { it.songKey !in existing }
+                            val added = bridge.pullSyncLikedSongs().filter { it.songKey !in existing }
                             likedTracks.addAll(0, added)
                             localStore.saveLikedSongs(likedTracks)
                             val msg = "已从云端合并 ${added.size} 首喜爱曲目"
-                            syncStatus = msg
-                            playback.showToast(msg)
+                            syncStatus = msg; playback.showToast(msg)
                         }
                     },
-                    onInstallPluginUrl = { url -> scope.launch { if (bridge.installPluginFromUrl(url)) refreshEngineData() } },
+                    onInstallPluginUrl = { url -> scope.launch { if (bridge.installPluginFromUrl(url)) refreshEngineData(forceRefresh = true) } },
                     onInstallLxScript = { code ->
                         scope.launch {
                             if (bridge.installLxScript(code)) {
-                                syncStatus = "已安装洛雪自定义音源"
-                                playback.showToast("已安装洛雪自定义音源")
+                                syncStatus = "已安装洛雪自定义音源"; playback.showToast("已安装洛雪自定义音源")
                             }
                         }
                     },
                     onTogglePluginMode = { p ->
                         val nextMode = if (p.mode == "enabled") "match-only" else "enabled"
-                        scope.launch { if (bridge.setPluginMode(p.id, nextMode)) refreshEngineData() }
+                        scope.launch { if (bridge.setPluginMode(p.id, nextMode)) refreshEngineData(forceRefresh = true) }
                     },
                 )
 
@@ -465,7 +495,7 @@ private fun CodaOmniAndroidApp(
                     onSelectSource = { sid ->
                         scope.launch { feedState.loadHomeAtomically(bridge, authPlatforms, sid) }
                     },
-                    onRetry = { scope.launch { refreshEngineData() } },
+                    onRetry = { scope.launch { refreshEngineData(forceRefresh = true) } },
                     onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
                     onTogglePlayPause = { playback.togglePlayPause() },
                     onEnqueueNext = { song -> playback.enqueueNext(song) },
@@ -515,6 +545,7 @@ private fun CodaOmniAndroidApp(
                         song = playback.currentSong,
                         artwork = playback.currentArtwork,
                         isPlaying = playback.isPlaying,
+                        isLoading = playback.isResolvingTrack,
                         isLight = isLight,
                         onOpenNowPlaying = {
                             if (playback.currentSong != null) {

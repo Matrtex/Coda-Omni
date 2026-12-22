@@ -28,16 +28,50 @@ internal object PluginShimJs {
     });
   }
 
+  var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  var B64_LUT = new Int16Array(128);
+  for (var bi = 0; bi < 128; bi++) B64_LUT[bi] = -1;
+  for (var bj = 0; bj < B64_CHARS.length; bj++) B64_LUT[B64_CHARS.charCodeAt(bj)] = bj;
+  B64_LUT[45] = 62;
+  B64_LUT[95] = 63;
+
   function bytesToB64(bytes) {
     var u8 = toUint8(bytes);
-    var bin = '';
-    for (var i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
-    return syncCall('codec_b64_encode', { latin1: bin, url: false });
+    var out = '';
+    for (var i = 0; i < u8.length; i += 3) {
+      var b0 = u8[i];
+      var has1 = i + 1 < u8.length;
+      var has2 = i + 2 < u8.length;
+      var b1 = has1 ? u8[i + 1] : 0;
+      var b2 = has2 ? u8[i + 2] : 0;
+      var n = (b0 << 16) | (b1 << 8) | b2;
+      out += B64_CHARS[(n >>> 18) & 63] + B64_CHARS[(n >>> 12) & 63] +
+        (has1 ? B64_CHARS[(n >>> 6) & 63] : '=') + (has2 ? B64_CHARS[n & 63] : '=');
+    }
+    return out;
   }
 
   function b64ToBytes(b64) {
-    var arr = syncCall('codec_b64_decode_arr', { text: String(b64 || '') });
-    return new Uint8Array(arr || []);
+    var s = String(b64 || '').replace(/[^A-Za-z0-9+/_-]/g, '');
+    var len = s.length;
+    if (len === 0) return new Uint8Array(0);
+    var out = new Uint8Array((len * 3) >>> 2);
+    var oi = 0;
+    for (var i = 0; i < len; i += 4) {
+      var c0 = s.charCodeAt(i);
+      var c1 = i + 1 < len ? s.charCodeAt(i + 1) : 0;
+      var c2 = i + 2 < len ? s.charCodeAt(i + 2) : 0;
+      var c3 = i + 3 < len ? s.charCodeAt(i + 3) : 0;
+      var v0 = c0 < 128 ? B64_LUT[c0] : -1;
+      var v1 = c1 < 128 ? B64_LUT[c1] : -1;
+      var v2 = c2 < 128 ? B64_LUT[c2] : -1;
+      var v3 = c3 < 128 ? B64_LUT[c3] : -1;
+      if (v0 < 0 || v1 < 0) break;
+      out[oi++] = (v0 << 2) | (v1 >>> 4);
+      if (v2 >= 0) out[oi++] = ((v1 & 15) << 4) | (v2 >>> 2);
+      if (v3 >= 0) out[oi++] = ((v2 & 3) << 6) | v3;
+    }
+    return oi === out.length ? out : out.subarray(0, oi);
   }
 
   function toUint8(input) {
@@ -271,8 +305,18 @@ internal object PluginShimJs {
             payload.bodyBase64 = rpc.bytesToB64(opts.body);
           }
           return rpc.asyncCall('coda_fetch', payload).then(function (res) {
-            var rawBytes = rpc.b64ToBytes(res.bodyBase64 || '');
             var hdrs = new Headers(res.headers || {});
+            var rawBytesCache = null;
+            function ensureBytes() {
+              if (rawBytesCache) return rawBytesCache;
+              if (res.bodyId) {
+                var fetchedB64 = rpc.syncCall('fetch_body_b64', { id: res.bodyId });
+                rawBytesCache = rpc.b64ToBytes(fetchedB64 || '');
+              } else {
+                rawBytesCache = rpc.b64ToBytes(res.bodyBase64 || '');
+              }
+              return rawBytesCache;
+            }
             return {
               status: res.status,
               statusText: res.statusText || '',
@@ -281,8 +325,11 @@ internal object PluginShimJs {
               redirected: !!res.redirected,
               headers: hdrs,
               setCookies: Array.isArray(res.setCookies) ? res.setCookies : [],
-              bytes: function () { return Promise.resolve(rawBytes); },
-              arrayBuffer: function () { return Promise.resolve(rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength)); },
+              bytes: function () { return Promise.resolve(ensureBytes()); },
+              arrayBuffer: function () {
+                var b = ensureBytes();
+                return Promise.resolve(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+              },
               text: function () { return Promise.resolve(res.text || ''); },
               json: function () { return Promise.resolve(JSON.parse(res.text || 'null')); }
             };
@@ -414,9 +461,31 @@ internal object PluginShimJs {
     if (!src) throw new Error('音源不存在: ' + sourceId);
     var cap = src.capabilities[capability];
     if (!cap) throw new Error('音源不支持能力: ' + capability);
+    var args = JSON.parse(argsJson || '[]');
+    if (capability === 'search@1' && method === '__bundle') {
+      var kw = String(args[0] || '');
+      var songLim = Number(args[1] || 20) || 20;
+      var artistLim = Number(args[2] || 14) || 14;
+      var albumLim = Number(args[3] || 16) || 16;
+      var offset = Number(args[4] || 0) || 0;
+      var safeRun = function (fn, fallbackType, lim) {
+        if (typeof fn === 'function') {
+          return Promise.resolve().then(function () { return fn.call(cap, kw, lim, offset); }).catch(function () { return { items: [] }; });
+        }
+        if (typeof cap.search === 'function') {
+          return Promise.resolve().then(function () { return cap.search({ keyword: kw, type: fallbackType, limit: lim, offset: offset }); }).catch(function () { return { items: [] }; });
+        }
+        return Promise.resolve({ items: [] });
+      };
+      var trio = await Promise.all([
+        safeRun(cap.searchSongs, 'songs', songLim),
+        safeRun(cap.searchArtists, 'artists', artistLim),
+        safeRun(cap.searchAlbums, 'albums', albumLim)
+      ]);
+      return JSON.stringify({ ok: { songs: trio[0] || { items: [] }, artists: trio[1] || { items: [] }, albums: trio[2] || { items: [] } } });
+    }
     var fn = cap[method];
     if (typeof fn !== 'function') throw new Error('能力未实现方法: ' + capability + '.' + method);
-    var args = JSON.parse(argsJson || '[]');
     var result = await Promise.resolve(fn.apply(cap, args));
     return JSON.stringify({ ok: result === undefined ? null : result });
   };

@@ -185,7 +185,7 @@ class BridgeApiClient(
                     }
                 }.getOrDefault(emptyList())
             }
-            pluginEngine.fetchPlaylistDetail(sourceId, playlistId)
+            pluginEngine.fetchPlaylistDetail(sourceId, playlistId, name)
         }
 
     suspend fun fetchAlbumDetail(sourceId: String, albumId: String, name: String = "", artist: String = ""): AlbumDetailModel? =

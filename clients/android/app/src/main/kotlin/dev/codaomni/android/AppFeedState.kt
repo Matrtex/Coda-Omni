@@ -11,32 +11,38 @@ import dev.codaomni.shared.AlbumDetailModel
 import dev.codaomni.shared.AlbumItemModel
 import dev.codaomni.shared.ArtistDetailModel
 import dev.codaomni.shared.ArtistItemModel
+import dev.codaomni.shared.BootstrapCatalogModel
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.RecommendBundleModel
 import dev.codaomni.shared.SongModel
-import dev.codaomni.shared.aggregateSearchAlbums
-import dev.codaomni.shared.aggregateSearchArtists
+import dev.codaomni.shared.aggregateSearchBundleStreaming
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 @Stable
 class AppFeedState {
     // 全应用横/纵向滚动位置持久化注册表
     val scrollRegistry = ScrollPositionRegistry()
 
-    // 主页持久化状态（跨 Tab 切换保持滚动与数据，原子提交杜绝布局跳动）
+    // 主页持久化状态（跨 Tab 切换保持滚动与数据，支持按源缓存瞬切与冷启动快照瞬显）
     var homeSourceId by mutableStateOf("aggregate")
     var homeBundle by mutableStateOf(RecommendBundleModel())
     var homeUserPlaylists by mutableStateOf<List<PlaylistItemModel>>(emptyList())
     var homeLoading by mutableStateOf(true)
+    var homeRefreshing by mutableStateOf(false)
     var homeInitialized by mutableStateOf(false)
 
-    // 新发现页持久化状态（1:1 对齐 Windows 新发现：热词、平台筛选、单曲/歌手/专辑）
+    // 社区扩展目录持久化状态（进入「我的」首帧即显零空白）
+    var hubCatalog by mutableStateOf(BootstrapCatalogModel(false))
+    var hubCatalogInitialized by mutableStateOf(false)
+
+    // 新发现页持久化状态（1:1 对齐 Windows 新发现：热词、平台筛选、流式并发单曲/歌手/专辑）
     var discoverSourceId by mutableStateOf("aggregate")
     var discoverTopic by mutableStateOf("")
     var discoverHotKeywords by mutableStateOf<List<String>>(emptyList())
@@ -46,7 +52,8 @@ class AppFeedState {
     var discoverLoading by mutableStateOf(false)
     var discoverInitialized by mutableStateOf(false)
 
-    // 详情页与热搜词会话级内存 LRU 缓存（返回或二次进入同一歌手/专辑/歌单零重刷秒开）
+    // 详情页、按源主页与热搜词会话级内存 LRU 缓存
+    private val homeSourceCache = HashMap<String, Pair<RecommendBundleModel, List<PlaylistItemModel>>>()
     private val artistDetailCache = object : LinkedHashMap<String, ArtistDetailModel>(48, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtistDetailModel>?): Boolean = size > 40
     }
@@ -58,8 +65,14 @@ class AppFeedState {
     }
     private val hotKeywordsCache = HashMap<String, List<String>>()
 
-    private val homeMutex = Mutex()
-    private val discoverMutex = Mutex()
+    private val homeReqSeq = AtomicLong(0L)
+    private val discoverReqSeq = AtomicLong(0L)
+
+    fun seedHomeFromDiskSnapshot(snapshot: RecommendBundleModel?) {
+        if (snapshot == null || homeInitialized) return
+        homeBundle = snapshot
+        homeLoading = false
+    }
 
     fun artistCacheKey(sourceId: String, artistId: String, artistName: String): String =
         "${sourceId.lowercase()}:${artistId.ifBlank { artistName.trim().lowercase() }}"
@@ -136,12 +149,14 @@ class AppFeedState {
         return loaded
     }
 
-    /** 原子并发拉取主页推荐与已登录平台云端歌单，单帧同步提交杜绝「我的歌单」后插导致页面跳动。 */
+    /** 原子并发拉取主页推荐与已登录平台云端歌单：按源命中缓存即刻秒切，序号防抖避免旧请求晚到覆盖新选择。 */
     suspend fun loadHomeAtomically(
         bridge: BridgeApiClient,
         authPlatforms: List<PlatformAccountModel>,
         sourceId: String = homeSourceId,
-    ) = homeMutex.withLock {
+        forceRefresh: Boolean = false,
+        onSnapshotReady: ((RecommendBundleModel) -> Unit)? = null,
+    ) {
         val validSource = if (sourceId == "aggregate" ||
             authPlatforms.any { it.enabled && it.sourceId.equals(sourceId, ignoreCase = true) }
         ) {
@@ -149,8 +164,21 @@ class AppFeedState {
         } else {
             "aggregate"
         }
+        val reqId = homeReqSeq.incrementAndGet()
         homeSourceId = validSource
-        if (!homeInitialized) homeLoading = true
+
+        val cached = if (!forceRefresh) homeSourceCache[validSource] else null
+        if (cached != null) {
+            homeBundle = cached.first
+            homeUserPlaylists = cached.second
+            homeInitialized = true
+            homeLoading = false
+            homeRefreshing = false
+            return
+        }
+
+        val hasVisibleData = homeBundle.tracks.isNotEmpty() || homeBundle.playlists.isNotEmpty() || homeUserPlaylists.isNotEmpty()
+        if (!hasVisibleData) homeLoading = true else homeRefreshing = true
 
         val filterId = if (validSource == "aggregate") null else validSource
         val targetLibs = authPlatforms.filter { pf ->
@@ -166,21 +194,28 @@ class AppFeedState {
             bundleDeferred.await() to plDeferred.awaitAll().flatten()
         }
 
-        // 单帧原子赋值，保证平台条、我的歌单与推荐歌单同步出现
+        if (homeReqSeq.get() != reqId) return
+        if (fetchedBundle.tracks.isNotEmpty() || fetchedBundle.playlists.isNotEmpty() || fetchedBundle.albums.isNotEmpty() || fetchedPlaylists.isNotEmpty()) {
+            homeSourceCache[validSource] = fetchedBundle to fetchedPlaylists
+        }
         homeBundle = fetchedBundle
         homeUserPlaylists = fetchedPlaylists
         homeInitialized = true
         homeLoading = false
+        homeRefreshing = false
+        if (validSource == "aggregate") {
+            onSnapshotReady?.invoke(fetchedBundle)
+        }
     }
 
-    /** 并发拉取新发现页热词与当前探索主题的单曲/歌手/专辑（支持手动点热词与换一批）。 */
+    /** 流式并发拉取新发现页热词与单曲/歌手/专辑：最快平台约 300ms 率先呈现，旧请求自动失效不闪现。 */
     suspend fun loadDiscover(
         bridge: BridgeApiClient,
         authPlatforms: List<PlatformAccountModel>,
         sourceId: String = discoverSourceId,
         topicOverride: String? = null,
         forceShuffle: Boolean = false,
-    ) = discoverMutex.withLock {
+    ) {
         val validSource = if (sourceId == "aggregate" ||
             authPlatforms.any { it.enabled && it.sourceId.equals(sourceId, ignoreCase = true) }
         ) {
@@ -194,19 +229,22 @@ class AppFeedState {
         if (!forceShuffle && !sourceChanged && topicOverride.isNullOrBlank() &&
             discoverInitialized && (discoverSongs.isNotEmpty() || discoverArtists.isNotEmpty() || discoverAlbums.isNotEmpty())
         ) {
-            return@withLock
+            return
         }
 
+        val reqId = discoverReqSeq.incrementAndGet()
         if (forceShuffle || sourceChanged || !topicOverride.isNullOrBlank()) {
             scrollRegistry.clearPrefix("discover:shelf:")
+            discoverSongs = emptyList()
+            discoverArtists = emptyList()
+            discoverAlbums = emptyList()
         }
         discoverLoading = true
         val keywords = if (sourceChanged || discoverHotKeywords.isEmpty() || forceShuffle) {
-            val fetched = runCatching { bridge.fetchHotSearchKeywords(validSource) }.getOrDefault(emptyList())
+            val fetched = runCatching { fetchSearchHotKeywordsCached(bridge, validSource) }.getOrDefault(emptyList())
             if (fetched.isNotEmpty()) {
                 fetched
             } else {
-                // 无热搜接口时回退当前主页曲目提取的随机探索词
                 homeBundle.tracks
                     .flatMap { listOf(it.artistText.substringBefore('/').trim(), it.title) }
                     .filter { it.isNotBlank() && it != "未知歌手" && it.length <= 14 }
@@ -218,41 +256,37 @@ class AppFeedState {
             discoverHotKeywords
         }
 
+        if (discoverReqSeq.get() != reqId) return
         val chosenTopic = topicOverride?.trim()?.takeIf { it.isNotEmpty() } ?: run {
             val pool = keywords.filter { !it.equals(discoverTopic, ignoreCase = true) }.ifEmpty { keywords }
             pool.randomOrNull().orEmpty()
         }
-
-        if (chosenTopic.isEmpty()) {
-            discoverHotKeywords = keywords
-            discoverTopic = ""
-            discoverSongs = emptyList()
-            discoverArtists = emptyList()
-            discoverAlbums = emptyList()
-            discoverInitialized = true
-            discoverLoading = false
-            return@withLock
-        }
-
-        val (songs, artists, albums) = coroutineScope {
-            val sDef = async { runCatching { bridge.aggregateSearchSongs(chosenTopic, validSource) }.getOrDefault(emptyList()) }
-            val arDef = async { runCatching { bridge.aggregateSearchArtists(chosenTopic, validSource) }.getOrDefault(emptyList()) }
-            val alDef = async { runCatching { bridge.aggregateSearchAlbums(chosenTopic, validSource) }.getOrDefault(emptyList()) }
-            val rawSongs = sDef.await()
-            val rawArtists = arDef.await()
-            val rawAlbums = alDef.await()
-            Triple(
-                if (topicOverride == null) rawSongs.shuffled() else rawSongs,
-                if (topicOverride == null) rawArtists.shuffled() else rawArtists,
-                if (topicOverride == null) rawAlbums.shuffled() else rawAlbums,
-            )
-        }
-
         discoverHotKeywords = keywords
         discoverTopic = chosenTopic
-        discoverSongs = songs
-        discoverArtists = artists
-        discoverAlbums = albums
+
+        if (chosenTopic.isEmpty()) {
+            discoverInitialized = true
+            discoverLoading = false
+            return
+        }
+
+        val finalBundle = bridge.aggregateSearchBundleStreaming(chosenTopic, validSource) { partial ->
+            if (discoverReqSeq.get() != reqId) return@aggregateSearchBundleStreaming
+            withContext(Dispatchers.Main) {
+                if (discoverReqSeq.get() != reqId) return@withContext
+                discoverSongs = partial.songs
+                discoverArtists = partial.artists
+                discoverAlbums = partial.albums
+                if (partial.songs.isNotEmpty() || partial.artists.isNotEmpty() || partial.albums.isNotEmpty()) {
+                    discoverLoading = false
+                }
+            }
+        }
+
+        if (discoverReqSeq.get() != reqId) return
+        discoverSongs = finalBundle.songs
+        discoverArtists = finalBundle.artists
+        discoverAlbums = finalBundle.albums
         discoverInitialized = true
         discoverLoading = false
     }

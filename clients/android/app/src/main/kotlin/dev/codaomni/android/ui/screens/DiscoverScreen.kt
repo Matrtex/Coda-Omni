@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +44,7 @@ import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlatformFilterChipRow
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
+import dev.codaomni.android.ui.components.TrackListSkeleton
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
 import dev.codaomni.shared.AlbumDetailModel
@@ -243,12 +243,7 @@ fun DiscoverScreen(
             }
         } else if (feedState.discoverLoading && !hasAny) {
             item(key = "discover-loading") {
-                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 56.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(color = spec.foregroundInk, strokeWidth = 2.2.dp, modifier = Modifier.size(28.dp))
-                        Text("正在探索全平台热门单曲、歌手与专辑…", color = spec.secondaryInk, fontSize = 13.sp)
-                    }
-                }
+                TrackListSkeleton(count = 6, isLight = isLight, modifier = Modifier.padding(top = 6.dp))
             }
         } else if (!hasAny) {
             item(key = "discover-empty") {

@@ -2,11 +2,19 @@
 
 package dev.codaomni.shared
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 
-suspend fun LocalPluginEngine.fetchHotSearchKeywords(sourceId: String = "aggregate"): List<String> {
+private const val ENGINE_FEED_TIMEOUT_MS = 6_500L
+private const val ENGINE_FALLBACK_TIMEOUT_MS = 5_000L
+
+suspend fun LocalPluginEngine.fetchHotSearchKeywords(sourceId: String = "aggregate"): List<String> = coroutineScope {
     val hosts = enabledHosts()
     val targets = if (sourceId.isBlank() || sourceId.equals("aggregate", true)) {
         hosts
@@ -14,23 +22,30 @@ suspend fun LocalPluginEngine.fetchHotSearchKeywords(sourceId: String = "aggrega
         hosts.filter { it.first.sourceId.equals(sourceId, true) }
     }
     val seen = LinkedHashSet<String>()
-    for ((rec, host) in targets) {
-        if (!host.hasCapability(rec.sourceId, "explore@1")) continue
-        val raw = runCatching { host.invoke(rec.sourceId, "explore@1", "getHotKeywords", JSONArray()) }.getOrNull()
-        val arr = when (raw) {
-            is JSONArray -> raw
-            is JSONObject -> raw.optJSONArray("keywords") ?: raw.optJSONArray("items")
-            else -> null
-        } ?: continue
-        for (i in 0 until arr.length()) {
-            val kw = (arr.optJSONObject(i)?.optString("keyword") ?: arr.optString(i)).trim()
-            if (kw.isNotEmpty()) seen.add(kw)
+    val batches = targets.map { (rec, host) ->
+        async(Dispatchers.IO) {
+            if (!host.hasCapability(rec.sourceId, "explore@1")) return@async emptyList<String>()
+            withTimeoutOrNull(4_500L) {
+                val raw = runCatching { host.invoke(rec.sourceId, "explore@1", "getHotKeywords", JSONArray()) }.getOrNull()
+                val arr = when (raw) {
+                    is JSONArray -> raw
+                    is JSONObject -> raw.optJSONArray("keywords") ?: raw.optJSONArray("items")
+                    else -> null
+                } ?: return@withTimeoutOrNull emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val kw = (arr.optJSONObject(i)?.optCleanString("keyword") ?: arr.optString(i)).trim()
+                        if (kw.isNotEmpty() && !kw.equals("null", true)) add(kw)
+                    }
+                }
+            }.orEmpty()
         }
-    }
-    return seen.toMutableList().apply { shuffle() }.take(24)
+    }.awaitAll()
+    batches.forEach { it.forEach { kw -> seen.add(kw) } }
+    seen.toMutableList().apply { shuffle() }.take(24)
 }
 
-suspend fun LocalPluginEngine.fetchRecommendBundle(pluginId: String? = null): RecommendBundleModel {
+suspend fun LocalPluginEngine.fetchRecommendBundle(pluginId: String? = null): RecommendBundleModel = coroutineScope {
     val hosts = enabledHosts()
     val filter = pluginId?.trim().orEmpty()
     val targets = if (filter.isEmpty() || filter.equals("aggregate", true)) {
@@ -38,90 +53,85 @@ suspend fun LocalPluginEngine.fetchRecommendBundle(pluginId: String? = null): Re
     } else {
         hosts.filter { it.first.sourceId.equals(filter, true) || it.first.id.equals(filter, true) }
     }
-    val trackBuckets = mutableListOf<List<SongModel>>()
-    val personalPlaylists = mutableListOf<PlaylistItemModel>()
-    val publicPlaylists = mutableListOf<PlaylistItemModel>()
-    val albumBuckets = mutableListOf<List<AlbumItemModel>>()
 
-    for ((rec, host) in targets) {
-        val res: JSONObject = when {
-            host.hasCapability(rec.sourceId, "recommendations@1") -> runCatching {
-                host.invoke(rec.sourceId, "recommendations@1", "getRecommendations", JSONArray()) as? JSONObject
-            }.getOrNull()
-            host.hasCapability(rec.sourceId, "explore@1") -> runCatching {
-                host.invoke(rec.sourceId, "explore@1", "getRecommend", JSONArray()) as? JSONObject
-            }.getOrNull()
-            host.hasCapability(rec.sourceId, "recommend@1") -> runCatching {
-                host.invoke(rec.sourceId, "recommend@1", "getHome", JSONArray()) as? JSONObject
-            }.getOrNull()
-            else -> null
-        } ?: continue
+    val perSource = targets.map { (rec, host) ->
+        async(Dispatchers.IO) {
+            withTimeoutOrNull(ENGINE_FEED_TIMEOUT_MS) {
+                val res: JSONObject = when {
+                    host.hasCapability(rec.sourceId, "recommendations@1") -> runCatching {
+                        host.invoke(rec.sourceId, "recommendations@1", "getRecommendations", JSONArray()) as? JSONObject
+                    }.getOrNull()
+                    host.hasCapability(rec.sourceId, "explore@1") -> runCatching {
+                        host.invoke(rec.sourceId, "explore@1", "getRecommend", JSONArray()) as? JSONObject
+                    }.getOrNull()
+                    host.hasCapability(rec.sourceId, "recommend@1") -> runCatching {
+                        host.invoke(rec.sourceId, "recommend@1", "getHome", JSONArray()) as? JSONObject
+                    }.getOrNull()
+                    else -> null
+                } ?: return@withTimeoutOrNull null
 
-        val tArr = res.optJSONArray("tracks") ?: res.optJSONArray("songs")
-        if (tArr != null) {
-            val list = buildList {
-                for (i in 0 until tArr.length()) {
-                    tArr.optJSONObject(i)?.let { add(parsePluginSong(it, rec.sourceId)) }
+                val tList = res.optJSONArray("tracks")?.let { arr ->
+                    buildList { for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(parsePluginSong(it, rec.sourceId)) } }.shuffled()
+                } ?: res.optJSONArray("songs")?.let { arr ->
+                    buildList { for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(parsePluginSong(it, rec.sourceId)) } }.shuffled()
+                }.orEmpty()
+
+                val pPersonal = mutableListOf<PlaylistItemModel>()
+                val pPublic = mutableListOf<PlaylistItemModel>()
+                res.optJSONArray("playlists")?.let { pArr ->
+                    for (i in 0 until pArr.length()) {
+                        val pl = parsePluginPlaylist(pArr.optJSONObject(i), rec) ?: continue
+                        if (pl.isPersonalized) pPersonal.add(pl) else pPublic.add(pl)
+                    }
                 }
-            }.shuffled()
-            if (list.isNotEmpty()) trackBuckets.add(list)
-        }
-        val pArr = res.optJSONArray("playlists")
-        if (pArr != null) {
-            for (i in 0 until pArr.length()) {
-                val pl = parsePluginPlaylist(pArr.optJSONObject(i), rec) ?: continue
-                if (pl.isPersonalized) personalPlaylists.add(pl) else publicPlaylists.add(pl)
+
+                val aList = res.optJSONArray("albums")?.let { aArr ->
+                    buildList { for (i in 0 until aArr.length()) parsePluginAlbum(aArr.optJSONObject(i), rec.sourceId)?.let { add(it) } }.shuffled()
+                }.orEmpty()
+                Triple(tList, pPersonal to pPublic, aList)
             }
         }
-        val aArr = res.optJSONArray("albums")
-        if (aArr != null) {
-            val list = buildList {
-                for (i in 0 until aArr.length()) {
-                    parsePluginAlbum(aArr.optJSONObject(i), rec.sourceId)?.let { add(it) }
-                }
-            }.shuffled()
-            if (list.isNotEmpty()) albumBuckets.add(list)
-        }
-    }
+    }.awaitAll().filterNotNull()
 
-    val tracks = interleaveBuckets(trackBuckets).take(48)
-    val playlists = (personalPlaylists + publicPlaylists.shuffled()).take(30)
-    val albums = interleaveBuckets(albumBuckets).take(24)
-    return RecommendBundleModel(tracks = tracks, playlists = playlists, albums = albums)
+    val trackBuckets = perSource.map { it.first }.filter { it.isNotEmpty() }
+    val personalPlaylists = perSource.flatMap { it.second.first }
+    val publicPlaylists = perSource.flatMap { it.second.second }
+    val albumBuckets = perSource.map { it.third }.filter { it.isNotEmpty() }
+
+    RecommendBundleModel(
+        tracks = interleaveBuckets(trackBuckets).take(48),
+        playlists = (personalPlaylists + publicPlaylists.shuffled()).take(30),
+        albums = interleaveBuckets(albumBuckets).take(24),
+    )
 }
 
-suspend fun LocalPluginEngine.searchSongs(keyword: String, sourceId: String = "aggregate"): List<SongModel> {
+suspend fun LocalPluginEngine.searchSongs(keyword: String, sourceId: String = "aggregate"): List<SongModel> = coroutineScope {
     val kw = keyword.trim()
-    if (kw.isEmpty()) return emptyList()
+    if (kw.isEmpty()) return@coroutineScope emptyList()
     val hosts = enabledHosts()
     val targets = if (sourceId.isBlank() || sourceId.equals("aggregate", true)) {
         hosts
     } else {
         hosts.filter { it.first.sourceId.equals(sourceId, true) }
     }
-    val buckets = mutableListOf<List<SongModel>>()
-    for ((rec, host) in targets) {
-        if (!host.hasCapability(rec.sourceId, "search@1")) continue
-        val res = runCatching {
-            host.invoke(
-                rec.sourceId,
-                "search@1",
-                "searchSongs",
-                JSONArray().put(kw).put(20).put(0),
-            ) as? JSONObject
-        }.getOrNull() ?: runCatching {
-            val query = JSONObject().put("keyword", kw).put("type", "songs").put("limit", 20).put("offset", 0)
-            host.invoke(rec.sourceId, "search@1", "search", JSONArray().put(query)) as? JSONObject
-        }.getOrNull() ?: continue
-        val arr = res.optJSONArray("items") ?: res.optJSONArray("songs") ?: continue
-        val list = buildList {
-            for (i in 0 until arr.length()) {
-                arr.optJSONObject(i)?.let { add(parsePluginSong(it, rec.sourceId)) }
-            }
+    val buckets = targets.map { (rec, host) ->
+        async(Dispatchers.IO) {
+            if (!host.hasCapability(rec.sourceId, "search@1")) return@async emptyList()
+            withTimeoutOrNull(ENGINE_FEED_TIMEOUT_MS) {
+                val res = runCatching {
+                    host.invoke(rec.sourceId, "search@1", "searchSongs", JSONArray().put(kw).put(20).put(0)) as? JSONObject
+                }.getOrNull() ?: runCatching {
+                    val query = JSONObject().put("keyword", kw).put("type", "songs").put("limit", 20).put("offset", 0)
+                    host.invoke(rec.sourceId, "search@1", "search", JSONArray().put(query)) as? JSONObject
+                }.getOrNull() ?: return@withTimeoutOrNull emptyList()
+                val arr = res.optJSONArray("items") ?: res.optJSONArray("songs") ?: return@withTimeoutOrNull emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(parsePluginSong(it, rec.sourceId)) }
+                }
+            }.orEmpty()
         }
-        if (list.isNotEmpty()) buckets.add(list)
-    }
-    return interleaveBuckets(buckets)
+    }.awaitAll().filter { it.isNotEmpty() }
+    interleaveBuckets(buckets)
 }
 
 suspend fun LocalPluginEngine.resolveAudio(song: SongModel, quality: String = "lossless"): ResolvedAudioModel? {
@@ -131,23 +141,38 @@ suspend fun LocalPluginEngine.resolveAudio(song: SongModel, quality: String = "l
     if (primaryPair != null) {
         val (rec, host) = primaryPair
         if (host.hasCapability(rec.sourceId, "playback.audio@1")) {
-            primaryResult = invokeResolveAudio(host, rec.sourceId, song, normQ)
+            primaryResult = withTimeoutOrNull(ENGINE_FEED_TIMEOUT_MS) {
+                invokeResolveAudio(host, rec.sourceId, song, normQ)
+            }
         }
     }
     if (primaryResult != null && !primaryResult.isTrial) return primaryResult
 
-    // 主源返回 30s 试听或失败时，自动跨已下载的其他插件匹配完整音源
-    for ((rec, host) in enabledHosts()) {
-        if (rec.sourceId.equals(song.sourceId, true)) continue
-        if (!host.hasCapability(rec.sourceId, "search@1") || !host.hasCapability(rec.sourceId, "playback.audio@1")) continue
-        val candidates = searchSongs("${song.title} ${song.artistText.substringBefore('/').trim()}", rec.sourceId)
-        val best = candidates.firstOrNull { cand ->
-            cand.title.contains(song.title, true) || song.title.contains(cand.title, true)
-        } ?: candidates.firstOrNull() ?: continue
-        val matched = invokeResolveAudio(host, rec.sourceId, best, normQ)
-        if (matched != null && !matched.isTrial) return matched
+    // 主源返回试听或失败时，并发跨已下载其他插件匹配原唱完整音源
+    val primaryArtist = song.artistText.substringBefore('/').trim()
+    val others = enabledHosts().filter { (rec, host) ->
+        !rec.sourceId.equals(song.sourceId, true) &&
+            host.hasCapability(rec.sourceId, "search@1") &&
+            host.hasCapability(rec.sourceId, "playback.audio@1")
     }
-    return primaryResult
+    val matched = coroutineScope {
+        others.map { (rec, host) ->
+            async(Dispatchers.IO) {
+                withTimeoutOrNull(ENGINE_FALLBACK_TIMEOUT_MS) {
+                    val cands = searchSongs("${song.title} $primaryArtist", rec.sourceId)
+                    val best = cands.firstOrNull { c ->
+                        val titleOk = c.title.equals(song.title, true) || c.title.contains(song.title, true)
+                        val artistOk = primaryArtist.isBlank() || c.artistText.contains(primaryArtist, true)
+                        titleOk && artistOk
+                    } ?: cands.firstOrNull { c ->
+                        c.title.contains(song.title, true) || song.title.contains(c.title, true)
+                    } ?: return@withTimeoutOrNull null
+                    invokeResolveAudio(host, rec.sourceId, best, normQ)?.takeIf { !it.isTrial }
+                }
+            }
+        }.awaitAll().firstOrNull { it != null }
+    }
+    return matched ?: primaryResult
 }
 
 private suspend fun invokeResolveAudio(
@@ -157,13 +182,10 @@ private suspend fun invokeResolveAudio(
     quality: String,
 ): ResolvedAudioModel? {
     val songObj = songToPluginJson(song)
-    val order = listOf("standard", "higher", "exhigh", "lossless", "hires", "jymaster")
-    val startIdx = order.indexOf(quality).takeIf { it >= 0 } ?: 3
     val tiers = buildList {
         add(quality)
-        for (i in (startIdx - 1) downTo 0) {
-            if (order[i] != quality) add(order[i])
-        }
+        if (quality != "exhigh" && quality != "standard") add("exhigh")
+        if (quality != "standard") add("standard")
     }
     var res: JSONObject? = null
     for (tier in tiers) {
@@ -233,19 +255,26 @@ suspend fun LocalPluginEngine.fetchCommentsWithTotal(song: SongModel, sort: Stri
     if (pair != null) {
         val (rec, host) = pair
         if (host.hasCapability(rec.sourceId, "coda.comments@1") || host.hasCapability(rec.sourceId, "comments@1")) {
-            val parsed = invokeComments(host, rec.sourceId, song, normSort)
-            if (parsed.first.isNotEmpty() || parsed.second > 0L) return parsed
+            val parsed = withTimeoutOrNull(ENGINE_FALLBACK_TIMEOUT_MS) { invokeComments(host, rec.sourceId, song, normSort) }
+            if (parsed != null && (parsed.first.isNotEmpty() || parsed.second > 0L)) return parsed
         }
     }
-    for ((rec, host) in enabledHosts()) {
-        if (rec.sourceId.equals(song.sourceId, true)) continue
-        val hasCmt = host.hasCapability(rec.sourceId, "coda.comments@1") || host.hasCapability(rec.sourceId, "comments@1")
-        if (!hasCmt || !host.hasCapability(rec.sourceId, "search@1")) continue
-        val cand = searchSongs("${song.title} ${song.artistText.substringBefore('/').trim()}", rec.sourceId).firstOrNull() ?: continue
-        val parsed = invokeComments(host, rec.sourceId, cand, normSort)
-        if (parsed.first.isNotEmpty()) return parsed
+    val query = "${song.title} ${song.artistText.substringBefore('/').trim()}".trim()
+    val others = enabledHosts().filter { (rec, host) ->
+        !rec.sourceId.equals(song.sourceId, true) &&
+            (host.hasCapability(rec.sourceId, "coda.comments@1") || host.hasCapability(rec.sourceId, "comments@1")) &&
+            host.hasCapability(rec.sourceId, "search@1")
     }
-    return emptyList<CommentItemModel>() to 0L
+    return coroutineScope {
+        others.map { (rec, host) ->
+            async(Dispatchers.IO) {
+                withTimeoutOrNull(ENGINE_FALLBACK_TIMEOUT_MS) {
+                    val cand = searchSongs(query, rec.sourceId).firstOrNull() ?: return@withTimeoutOrNull null
+                    invokeComments(host, rec.sourceId, cand, normSort).takeIf { it.first.isNotEmpty() }
+                }
+            }
+        }.awaitAll().firstOrNull { it != null } ?: (emptyList<CommentItemModel>() to 0L)
+    }
 }
 
 private suspend fun invokeComments(
@@ -316,19 +345,41 @@ suspend fun LocalPluginEngine.fetchSourceLibrary(sourceId: String): Pair<List<Pl
     return playlists to liked
 }
 
-suspend fun LocalPluginEngine.fetchPlaylistDetail(sourceId: String, playlistId: String): List<SongModel> {
+suspend fun LocalPluginEngine.fetchPlaylistDetail(
+    sourceId: String,
+    playlistId: String,
+    name: String = "",
+): List<SongModel> {
     val (rec, host) = findHostForSource(sourceId) ?: return emptyList()
-    if (!host.hasCapability(rec.sourceId, "catalog@1")) return emptyList()
-    val res = runCatching {
-        val entity = JSONObject().put("id", playlistId).put("sourceId", rec.sourceId)
-        host.invoke(rec.sourceId, "catalog@1", "getPlaylistDetail", JSONArray().put(entity)) as? JSONObject
-    }.getOrNull() ?: return emptyList()
-    val arr = res.optJSONArray("tracks") ?: res.optJSONArray("songs") ?: return emptyList()
-    return buildList {
-        for (i in 0 until arr.length()) {
-            arr.optJSONObject(i)?.let { add(parsePluginSong(it, rec.sourceId)) }
+    val entity = JSONObject().put("id", playlistId).put("sourceId", rec.sourceId).put("name", name)
+    val res = when {
+        host.hasCapability(rec.sourceId, "catalog@1") -> runCatching {
+            host.invoke(rec.sourceId, "catalog@1", "getPlaylistDetail", JSONArray().put(entity)) as? JSONObject
+        }.getOrNull()
+        host.hasCapability(rec.sourceId, "playlist@1") -> runCatching {
+            host.invoke(rec.sourceId, "playlist@1", "getPlaylistDetail", JSONArray().put(playlistId)) as? JSONObject
+        }.getOrNull()
+        host.hasCapability(rec.sourceId, "detail@1") -> runCatching {
+            host.invoke(rec.sourceId, "detail@1", "getPlaylistDetail", JSONArray().put(playlistId)) as? JSONObject
+        }.getOrNull()
+        else -> null
+    }
+    val arr = res?.optJSONArray("tracks")
+        ?: res?.optJSONArray("songs")
+        ?: res?.optJSONArray("items")
+        ?: res?.optJSONObject("playlist")?.optJSONArray("tracks")
+        ?: res?.optJSONObject("result")?.optJSONArray("tracks")
+    if (arr != null && arr.length() > 0) {
+        return buildList {
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(parsePluginSong(it, rec.sourceId)) }
         }
     }
+    // 若歌单详情暂为空且为当前用户的红心歌单，尝试从资料库喜欢列表兜底返回
+    if (host.hasCapability(rec.sourceId, "library@1") && name.contains("喜欢")) {
+        val liked = fetchSourceLibrary(rec.sourceId).second
+        if (liked.isNotEmpty()) return liked
+    }
+    return emptyList()
 }
 
 suspend fun LocalPluginEngine.fetchAlbumDetail(
@@ -339,41 +390,51 @@ suspend fun LocalPluginEngine.fetchAlbumDetail(
 ): AlbumDetailModel? {
     val pair = findHostForSource(sourceId)
     if (pair != null && pair.second.hasCapability(pair.first.sourceId, "catalog@1")) {
-        val res = runCatching {
-            val entity = JSONObject().put("id", albumId).put("sourceId", pair.first.sourceId).put("name", name).put("artist", artist)
-            pair.second.invoke(pair.first.sourceId, "catalog@1", "getAlbumDetail", JSONArray().put(entity)) as? JSONObject
-        }.getOrNull()
+        val res = withTimeoutOrNull(ENGINE_FEED_TIMEOUT_MS) {
+            runCatching {
+                val entity = JSONObject().put("id", albumId).put("sourceId", pair.first.sourceId).put("name", name).put("artist", artist)
+                pair.second.invoke(pair.first.sourceId, "catalog@1", "getAlbumDetail", JSONArray().put(entity)) as? JSONObject
+            }.getOrNull()
+        }
         if (res != null) return parseAlbumDetailJson(res, pair.first.sourceId, albumId, name, artist)
     }
-    for ((rec, host) in enabledHosts()) {
-        if (rec.sourceId.equals(sourceId, true) || !host.hasCapability(rec.sourceId, "catalog@1")) continue
-        val res = runCatching {
-            val entity = JSONObject().put("id", "").put("sourceId", rec.sourceId).put("name", name).put("artist", artist)
-            host.invoke(rec.sourceId, "catalog@1", "getAlbumDetail", JSONArray().put(entity)) as? JSONObject
-        }.getOrNull()
-        if (res != null) return parseAlbumDetailJson(res, rec.sourceId, albumId, name, artist)
+    val others = enabledHosts().filter { !it.first.sourceId.equals(sourceId, true) && it.second.hasCapability(it.first.sourceId, "catalog@1") }
+    return coroutineScope {
+        others.map { (rec, host) ->
+            async(Dispatchers.IO) {
+                withTimeoutOrNull(ENGINE_FALLBACK_TIMEOUT_MS) {
+                    val entity = JSONObject().put("id", "").put("sourceId", rec.sourceId).put("name", name).put("artist", artist)
+                    val res = runCatching { host.invoke(rec.sourceId, "catalog@1", "getAlbumDetail", JSONArray().put(entity)) as? JSONObject }.getOrNull()
+                    res?.let { parseAlbumDetailJson(it, rec.sourceId, albumId, name, artist) }
+                }
+            }
+        }.awaitAll().firstOrNull { it != null }
     }
-    return null
 }
 
 suspend fun LocalPluginEngine.fetchArtistDetail(sourceId: String, artistId: String, name: String): ArtistDetailModel? {
     val pair = findHostForSource(sourceId)
     if (pair != null && pair.second.hasCapability(pair.first.sourceId, "catalog@1")) {
-        val res = runCatching {
-            val entity = JSONObject().put("id", artistId).put("sourceId", pair.first.sourceId).put("name", name)
-            pair.second.invoke(pair.first.sourceId, "catalog@1", "getArtistDetail", JSONArray().put(entity)) as? JSONObject
-        }.getOrNull()
+        val res = withTimeoutOrNull(ENGINE_FEED_TIMEOUT_MS) {
+            runCatching {
+                val entity = JSONObject().put("id", artistId).put("sourceId", pair.first.sourceId).put("name", name)
+                pair.second.invoke(pair.first.sourceId, "catalog@1", "getArtistDetail", JSONArray().put(entity)) as? JSONObject
+            }.getOrNull()
+        }
         if (res != null) return parseArtistDetailJson(res, pair.first.sourceId, artistId, name)
     }
-    for ((rec, host) in enabledHosts()) {
-        if (rec.sourceId.equals(sourceId, true) || !host.hasCapability(rec.sourceId, "catalog@1")) continue
-        val res = runCatching {
-            val entity = JSONObject().put("id", "").put("sourceId", rec.sourceId).put("name", name)
-            host.invoke(rec.sourceId, "catalog@1", "getArtistDetail", JSONArray().put(entity)) as? JSONObject
-        }.getOrNull()
-        if (res != null) return parseArtistDetailJson(res, rec.sourceId, artistId, name)
+    val others = enabledHosts().filter { !it.first.sourceId.equals(sourceId, true) && it.second.hasCapability(it.first.sourceId, "catalog@1") }
+    return coroutineScope {
+        others.map { (rec, host) ->
+            async(Dispatchers.IO) {
+                withTimeoutOrNull(ENGINE_FALLBACK_TIMEOUT_MS) {
+                    val entity = JSONObject().put("id", "").put("sourceId", rec.sourceId).put("name", name)
+                    val res = runCatching { host.invoke(rec.sourceId, "catalog@1", "getArtistDetail", JSONArray().put(entity)) as? JSONObject }.getOrNull()
+                    res?.let { parseArtistDetailJson(it, rec.sourceId, artistId, name) }
+                }
+            }
+        }.awaitAll().firstOrNull { it != null }
     }
-    return null
 }
 
 fun LocalPluginEngine.checkGithubReleaseUpdate(currentVersion: String, platform: String = "android"): AppUpdateInfoModel {
@@ -401,165 +462,4 @@ fun LocalPluginEngine.checkGithubReleaseUpdate(currentVersion: String, platform:
     val hasUpdate = PluginZipInstaller.compareSemver(latest, currentVersion) > 0
     val msg = if (hasUpdate) "发现新版本 v$latest（当前 v$currentVersion）" else "当前已是最新版本 v$currentVersion"
     return AppUpdateInfoModel(currentVersion, latest, hasUpdate, releaseUrl, assetUrl, msg)
-}
-
-internal fun songToPluginJson(song: SongModel): JSONObject = JSONObject()
-    .put("id", song.id)
-    .put("sourceId", song.sourceId)
-    .put("title", song.title)
-    .put("artists", song.artistText)
-    .put("albumName", song.albumName)
-    .put("durationMs", song.durationMs)
-    .put("coverUrl", song.coverUrl ?: "")
-    .apply {
-        if (!song.extraJson.isNullOrBlank()) {
-            runCatching { put("data", JSONObject(song.extraJson)) }
-        }
-    }
-
-internal fun parsePluginSong(s: JSONObject, fallbackSource: String): SongModel {
-    val artistsRaw = s.opt("artists")
-    val artistText = when (artistsRaw) {
-        is String -> artistsRaw.ifBlank { "未知歌手" }
-        is JSONArray -> buildList {
-            for (i in 0 until artistsRaw.length()) {
-                val n = artistsRaw.optJSONObject(i)?.optString("name") ?: artistsRaw.optString(i)
-                if (n.isNotBlank()) add(n)
-            }
-        }.joinToString(" / ").ifBlank { "未知歌手" }
-        else -> "未知歌手"
-    }
-    val albumObj = s.optJSONObject("album")
-    val albumName = albumObj?.optString("name")?.ifBlank { null }
-        ?: s.optString("albumName").ifBlank { null }
-        ?: (s.opt("album") as? String)?.ifBlank { null }
-        ?: ""
-    val dataObj = s.optJSONObject("data")
-    return SongModel(
-        id = s.optString("id"),
-        sourceId = s.optString("sourceId", fallbackSource).ifBlank { fallbackSource },
-        title = s.optString("title"),
-        artistText = artistText,
-        albumName = albumName,
-        durationMs = s.optLong("durationMs", 0L),
-        coverUrl = DirectHttp.normalizeHttpsUrl(s.optString("coverUrl").ifBlank { null }),
-        artistId = s.optString("artistId", ""),
-        albumId = s.optString("albumId", albumObj?.optString("id", "").orEmpty()),
-        extraJson = dataObj?.toString(),
-        coverReferer = s.optString("coverReferer").ifBlank { null },
-    )
-}
-
-private fun parsePluginPlaylist(p: JSONObject?, rec: InstalledLocalPlugin): PlaylistItemModel? {
-    if (p == null) return null
-    val id = p.optString("id").trim()
-    val name = p.optString("name").ifBlank { p.optString("title") }.trim()
-    if (id.isEmpty() || name.isEmpty()) return null
-    val sub = p.optBoolean("isSubscribed", p.optBoolean("subscribed", false))
-    return PlaylistItemModel(
-        id = id,
-        sourceId = p.optString("sourceId", rec.sourceId).ifBlank { rec.sourceId },
-        sourceName = p.optString("sourceName", rec.name).ifBlank { rec.name },
-        shortName = rec.shortName,
-        sourceOrder = rec.order,
-        name = name,
-        coverUrl = DirectHttp.normalizeHttpsUrl(p.optString("coverUrl").ifBlank { null }),
-        copywriter = p.optString("copywriter", ""),
-        trackCount = p.optInt("trackCount", 0),
-        isPersonalized = p.optBoolean("isPersonalized", false),
-        isCloud = true,
-        groupName = p.optString("groupName").ifBlank { if (sub) "收藏的歌单" else "创建的歌单" },
-        isSubscribed = sub,
-    )
-}
-
-private fun parsePluginAlbum(a: JSONObject?, fallbackSource: String): AlbumItemModel? {
-    if (a == null) return null
-    val id = a.optString("id").trim()
-    val name = a.optString("name").ifBlank { a.optString("title") }.trim()
-    if (id.isEmpty() || name.isEmpty()) return null
-    return AlbumItemModel(
-        id = id,
-        sourceId = a.optString("sourceId", fallbackSource).ifBlank { fallbackSource },
-        name = name,
-        artistName = a.optString("artistName").ifBlank { "未知歌手" },
-        coverUrl = DirectHttp.normalizeHttpsUrl(a.optString("coverUrl").ifBlank { null }),
-        publishDate = a.optString("publishDate", ""),
-        trackCount = a.optInt("trackCount", 0),
-        artistId = a.optString("artistId", ""),
-    )
-}
-
-private fun parseAlbumDetailJson(
-    detail: JSONObject,
-    sourceId: String,
-    albumId: String,
-    fallbackName: String,
-    fallbackArtist: String,
-): AlbumDetailModel {
-    val cover = DirectHttp.normalizeHttpsUrl(detail.optString("coverUrl").ifBlank { detail.optString("cover") })
-    val arr = detail.optJSONArray("songs") ?: detail.optJSONArray("tracks")
-    val tracks = buildList {
-        if (arr != null) {
-            for (i in 0 until arr.length()) {
-                val s = parsePluginSong(arr.getJSONObject(i), sourceId)
-                add(if (s.coverUrl.isNullOrBlank()) s.copy(coverUrl = cover) else s)
-            }
-        }
-    }
-    return AlbumDetailModel(
-        id = detail.optString("id").ifBlank { albumId },
-        sourceId = sourceId,
-        name = detail.optString("name").ifBlank { fallbackName },
-        artistName = detail.optString("artistName").ifBlank { fallbackArtist.ifBlank { "未知歌手" } },
-        artistId = detail.optString("artistId", ""),
-        coverUrl = cover,
-        publishDate = detail.optString("publishDate", ""),
-        company = detail.optString("company", ""),
-        description = detail.optString("description", ""),
-        tracks = tracks,
-    )
-}
-
-private fun parseArtistDetailJson(
-    detail: JSONObject,
-    sourceId: String,
-    artistId: String,
-    fallbackName: String,
-): ArtistDetailModel {
-    val songsArr = detail.optJSONArray("hotSongs") ?: detail.optJSONArray("songs")
-    val hotSongs = buildList {
-        if (songsArr != null) {
-            for (i in 0 until songsArr.length()) add(parsePluginSong(songsArr.getJSONObject(i), sourceId))
-        }
-    }
-    val albumsArr = detail.optJSONArray("albums")
-    val albums = buildList {
-        if (albumsArr != null) {
-            for (i in 0 until albumsArr.length()) parsePluginAlbum(albumsArr.optJSONObject(i), sourceId)?.let { add(it) }
-        }
-    }
-    return ArtistDetailModel(
-        id = detail.optString("id").ifBlank { artistId },
-        sourceId = sourceId,
-        name = detail.optString("name").ifBlank { fallbackName },
-        avatarUrl = DirectHttp.normalizeHttpsUrl(detail.optString("avatarUrl").ifBlank { detail.optString("coverUrl") }),
-        briefDesc = detail.optString("briefDesc", ""),
-        musicSize = detail.optInt("musicSize", hotSongs.size),
-        albumSize = detail.optInt("albumSize", albums.size),
-        hotSongs = hotSongs,
-        albums = albums,
-    )
-}
-
-private fun <T> interleaveBuckets(buckets: List<List<T>>): List<T> {
-    if (buckets.isEmpty()) return emptyList()
-    val maxLen = buckets.maxOf { it.size }
-    val out = ArrayList<T>()
-    for (i in 0 until maxLen) {
-        for (b in buckets) {
-            if (i < b.size) out.add(b[i])
-        }
-    }
-    return out
 }

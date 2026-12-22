@@ -199,7 +199,7 @@ fun SettingsScreen(
                             onClick = { OemMediaCompat.openBatteryOptimizationSettings(context) },
                             shape = IosSquircleShape(99.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg),
-                        ) { Text("允许后台保活", fontSize = 12.sp) }
+                        ) { Text("允许后台保活（防息屏中断）", fontSize = 12.sp) }
                     }
                 }
             }

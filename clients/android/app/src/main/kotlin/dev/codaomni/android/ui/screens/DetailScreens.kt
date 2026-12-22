@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -47,6 +46,7 @@ import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.LocalImmersiveHeroSetter
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
+import dev.codaomni.android.ui.components.TrackListSkeleton
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.android.ui.components.iosTactileClickable
 import dev.codaomni.android.ui.components.rememberCachedArtwork
@@ -99,7 +99,7 @@ fun AlbumDetailScreen(
 
         item(key = "album-hero") {
             val coverShape = IosSquircleShape(16.dp)
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .iosLiquidGlass(
@@ -109,72 +109,78 @@ fun AlbumDetailScreen(
                         isLight = isLight,
                     )
                     .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(106.dp)
-                        .clip(coverShape)
-                        .background(spec.inputBg)
-                        .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, coverShape) else Modifier),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    if (coverBmp != null) {
-                        Image(bitmap = coverBmp!!, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    } else {
-                        CodaSfIcon(glyph = CodaSfGlyph.MusicNote, tint = spec.mutedInk, size = 34.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(94.dp)
+                            .clip(coverShape)
+                            .background(spec.inputBg)
+                            .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, coverShape) else Modifier),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (coverBmp != null) {
+                            Image(bitmap = coverBmp!!, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        } else {
+                            CodaSfIcon(glyph = CodaSfGlyph.MusicNote, tint = spec.mutedInk, size = 32.dp)
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            text = detail?.name?.ifBlank { title } ?: title,
+                            color = spec.foregroundInk,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val artistName = detail?.artistName?.ifBlank { subtitle } ?: subtitle
+                        if (artistName.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.clickable {
+                                    onOpenArtist(detail?.sourceId.orEmpty(), detail?.artistId.orEmpty(), artistName)
+                                },
+                            ) {
+                                Text(
+                                    text = artistName,
+                                    color = spec.activeAccent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                CodaSfIcon(glyph = CodaSfGlyph.ChevronRight, tint = spec.activeAccent, size = 11.dp)
+                            }
+                        }
+                        val meta = listOfNotNull(
+                            detail?.publishDate?.takeIf { it.isNotBlank() },
+                            detail?.company?.takeIf { it.isNotBlank() },
+                            tracks.size.takeIf { it > 0 }?.let { "$it 首曲目" },
+                        ).joinToString(" · ")
+                        if (meta.isNotBlank()) {
+                            Text(meta, color = spec.secondaryInk, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(
-                        text = detail?.name?.ifBlank { title } ?: title,
-                        color = spec.foregroundInk,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val artistName = detail?.artistName?.ifBlank { subtitle } ?: subtitle
-                    if (artistName.isNotBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier.clickable {
-                                onOpenArtist(detail?.sourceId.orEmpty(), detail?.artistId.orEmpty(), artistName)
-                            },
-                        ) {
-                            Text(
-                                text = artistName,
-                                color = spec.activeAccent,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            CodaSfIcon(glyph = CodaSfGlyph.ChevronRight, tint = spec.activeAccent, size = 11.dp)
-                        }
-                    }
-                    val meta = listOfNotNull(
-                        detail?.publishDate?.takeIf { it.isNotBlank() },
-                        detail?.company?.takeIf { it.isNotBlank() },
-                        tracks.size.takeIf { it > 0 }?.let { "$it 首曲目" },
-                    ).joinToString(" · ")
-                    if (meta.isNotBlank()) {
-                        Text(meta, color = spec.secondaryInk, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DetailPlayAllChip(enabled = tracks.isNotEmpty(), spec = spec) { onPlayTracks(tracks, 0) }
-                        Box(
-                            modifier = Modifier
-                                .clip(IosSquircleShape(99.dp))
-                                .background(spec.secondaryCtaBg)
-                                .clickable(enabled = tracks.isNotEmpty()) { onAddAllToQueue(tracks) }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                        ) {
-                            Text("加入队列", color = spec.secondaryCtaFg, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DetailPlayAllChip(enabled = tracks.isNotEmpty(), spec = spec, modifier = Modifier.weight(1f)) { onPlayTracks(tracks, 0) }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(IosSquircleShape(99.dp))
+                            .background(spec.secondaryCtaBg)
+                            .clickable(enabled = tracks.isNotEmpty()) { onAddAllToQueue(tracks) }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("加入队列", color = spec.secondaryCtaFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -195,7 +201,7 @@ fun AlbumDetailScreen(
         }
 
         if (loading) {
-            item(key = "album-loading") { DetailLoadingRow(spec) }
+            item(key = "album-loading") { TrackListSkeleton(count = 6, isLight = isLight, modifier = Modifier.padding(top = 6.dp)) }
         } else if (tracks.isEmpty()) {
             item(key = "album-empty") {
                 Text("暂未获取到该专辑曲目列表", color = spec.secondaryInk, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp, horizontal = 6.dp))
@@ -288,7 +294,7 @@ fun ArtistDetailScreen(
         }
 
         if (loading) {
-            item(key = "artist-loading") { DetailLoadingRow(spec) }
+            item(key = "artist-loading") { TrackListSkeleton(count = 6, isLight = isLight, modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) }
         } else {
             if (latestAlbum != null) {
                 item(key = "artist-latest-release") {
@@ -436,24 +442,23 @@ private fun DetailBackHeader(label: String, spec: LiquidGlassSpec, isLight: Bool
 }
 
 @Composable
-private fun DetailPlayAllChip(enabled: Boolean, spec: LiquidGlassSpec, onClick: () -> Unit) {
+private fun DetailPlayAllChip(
+    enabled: Boolean,
+    spec: LiquidGlassSpec,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(IosSquircleShape(99.dp))
             .background(spec.primaryCtaBg)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.Center,
     ) {
         CodaSfIcon(glyph = CodaSfGlyph.Play, tint = spec.primaryCtaFg, size = 13.dp)
-        Text("播放全部", color = spec.primaryCtaFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun DetailLoadingRow(spec: LiquidGlassSpec) {
-    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 42.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(color = spec.foregroundInk, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text("播放全部", color = spec.primaryCtaFg, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
     }
 }
