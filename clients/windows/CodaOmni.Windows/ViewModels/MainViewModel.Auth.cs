@@ -22,6 +22,7 @@ public sealed partial class MainViewModel
 
     public ObservableCollection<PlatformAccountItem> PlatformAccounts { get; } = new();
     public ObservableCollection<PluginRepoPluginItem> RepoFeedItems { get; } = new();
+    public ObservableCollection<PluginRepoPluginItem> AvailableRepoItems { get; } = new();
 
     public IEnumerable<PlatformAccountItem> EnabledPlatforms => PlatformAccounts.Where(p => p.Enabled);
 
@@ -187,8 +188,13 @@ public sealed partial class MainViewModel
 
     public Visibility AdvancedExtensionsVisibility => ShowAdvancedExtensions ? Visibility.Visible : Visibility.Collapsed;
     public string AdvancedToggleLabel => ShowAdvancedExtensions
-        ? "收起扩展实验室 ▴"
-        : "扩展实验室（导入自定义扩展 / 跨端同步）▾";
+        ? "收起高级选项 ▴"
+        : "高级选项 · 自定义源与本地导入 ▾";
+
+    public Visibility AllCatalogInstalledVisibility =>
+        RepoFeedItems.Count > 0 && AvailableRepoItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string AllCatalogInstalledSummary =>
+        $"全部 {RepoFeedItems.Count} 个社区平台已安装";
 
     public Visibility HasHomeContentVisibility =>
         (RecommendTracks.Count > 0 || LocalTracks.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
@@ -409,7 +415,17 @@ public sealed partial class MainViewModel
         }
         CatalogName = string.IsNullOrWhiteSpace(snap.CatalogName) ? "社区扩展目录" : snap.CatalogName;
         RepoFeedItems.Clear();
-        foreach (var item in snap.Platforms) RepoFeedItems.Add(item);
+        AvailableRepoItems.Clear();
+        foreach (var item in snap.Platforms)
+        {
+            RepoFeedItems.Add(item);
+            if (!item.Installed || item.UpdateAvailable)
+            {
+                AvailableRepoItems.Add(item);
+            }
+        }
+        OnPropertyChanged(nameof(AllCatalogInstalledVisibility));
+        OnPropertyChanged(nameof(AllCatalogInstalledSummary));
     }
 
     public async Task RefreshCatalogDiscoveryAsync()

@@ -133,7 +133,6 @@ public partial class NowPlayingPageView : UserControl
 
     private void OnLyricsViewportSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        UpdateGuideOverlayVerticalPosition();
         if (IsVisible && _activeRightMode == "lyrics" && Vm is { ActiveLyricIndex: >= 0 } && !_isManualBrowsing)
         {
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollLyricIntoFocus(Vm.ActiveLyricIndex, instant: true));

@@ -112,7 +112,19 @@ public sealed class PlatformAccountItem
         }
     }
 
-    public string ToggleButtonLabel => Enabled ? "已开启" : "已停用";
+    public string ToggleButtonLabel => Enabled ? "停用" : "启用";
+    public string CompactLoginLabel => "登录";
+    public double RowContentOpacity => Enabled ? 1.0 : 0.48;
+    public Brush StatusDotBrush => !Enabled
+        ? ParseBrandBrush("#9CA3AF", 0xCC, Brushes.Gray)
+        : LoggedIn
+            ? ParseBrandBrush("#34C759", 0xFF, Brushes.LimeGreen)
+            : ParseBrandBrush("#9CA3AF", 0x99, Brushes.Gray);
+    public string CompactStatusLine => !Enabled
+        ? "已停用"
+        : LoggedIn
+            ? (string.IsNullOrWhiteSpace(Nickname) ? "已登录" : (string.IsNullOrWhiteSpace(MembershipLabel) ? Nickname : $"{Nickname} · {MembershipLabel}"))
+            : "未登录 · 公开曲库可用";
     public Visibility ToggleBtnVisibility => Visibility.Visible;
     public Visibility UninstallBtnVisibility => !BuiltIn ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LoginBtnVisibility => Enabled && Supported && !LoggedIn ? Visibility.Visible : Visibility.Collapsed;
@@ -166,11 +178,22 @@ public sealed class PluginRepoPluginItem : INotifyPropertyChanged
             _isDownloading = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsDownloading)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ActionLabel)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CompactActionLabel)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanDownload)));
         }
     }
 
     public bool CanDownload => !_isDownloading;
+
+    public string CompactActionLabel => _isDownloading
+        ? "下载中"
+        : UpdateAvailable
+            ? "更新"
+            : "获取";
+
+    public string CompactSubtitle => string.IsNullOrWhiteSpace(Description)
+        ? (AuthBadges.Count > 0 ? string.Join(" · ", AuthBadges) : "社区音乐平台扩展")
+        : Description;
 
     public string ActionLabel => _isDownloading
         ? "下载中…"
