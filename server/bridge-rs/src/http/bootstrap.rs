@@ -1,8 +1,8 @@
-// 去中心化社区插件自动发现与自定义源引导路由：默认零配置按 topic:coda-omni-plugin 自动发现并缓存 24h，支持按需下载与免责确认。
+// 去中心化社区插件自动发现与自定义源引导路由：默认零配置按 topic:coda-omni-plugin 自动发现并短时缓存，支持按需下载与免责确认。
 
 use super::discovery::{
-    discover_community_catalog, normalize_hub_or_deeplink_url, COMMUNITY_PLUGIN_TOPIC,
-    DISCOVERY_CACHE_TTL_MS,
+    discover_community_catalog, is_newer_semver, normalize_hub_or_deeplink_url,
+    COMMUNITY_PLUGIN_TOPIC, DISCOVERY_CACHE_TTL_MS,
 };
 use super::{auth, err_resp, ok, BridgeState};
 use crate::domain::models::{now_ms, PluginEnableMode};
@@ -222,7 +222,7 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value) -> Vec<Value> {
             let enabled = installed_info.map(|(_, en)| *en).unwrap_or(installed);
             let update_available = installed_ver
                 .as_ref()
-                .map(|iv| iv != &remote_ver)
+                .map(|iv| is_newer_semver(&remote_ver, iv))
                 .unwrap_or(false);
             obj.insert("url".to_string(), Value::String(dl_url));
             obj.insert("installed".to_string(), Value::Bool(installed));
@@ -419,7 +419,7 @@ pub(crate) async fn connect_bootstrap_platforms(
         .and_then(|s| normalize_hub_or_deeplink_url(&s).ok())
         .or_else(|| resolve_bootstrap_repo_url(&st));
 
-    let (_mode, feed) = match resolve_effective_feed(&st, custom_url.as_deref(), false).await {
+    let (_mode, feed) = match resolve_effective_feed(&st, custom_url.as_deref(), true).await {
         Ok(res) => res,
         Err(e) => return err_resp(StatusCode::BAD_GATEWAY, e),
     };

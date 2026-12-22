@@ -10,7 +10,28 @@ use url::Url;
 pub const COMMUNITY_PLUGIN_TOPIC: &str = "coda-omni-plugin";
 pub const COMMUNITY_DISCOVERY_API: &str =
     "https://api.github.com/search/repositories?q=topic:coda-omni-plugin&sort=stars&order=desc&per_page=10";
-pub const DISCOVERY_CACHE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+pub const DISCOVERY_CACHE_TTL_MS: i64 = 10 * 60 * 1000;
+
+/// 严格按语义化版本号段比较：仅当远端版本严格高于本地版本时返回 true，防止陈旧 CDN 目录触发降级覆盖。
+pub fn is_newer_semver(remote: &str, local: &str) -> bool {
+    fn parse(v: &str) -> Vec<u64> {
+        let core = v.trim().trim_start_matches(['v', 'V']).split(['-', '+']).next().unwrap_or("");
+        core.split('.')
+            .map(|seg| seg.trim().parse::<u64>().unwrap_or(0))
+            .collect()
+    }
+    let r = parse(remote);
+    let l = parse(local);
+    let max_len = r.len().max(l.len());
+    for i in 0..max_len {
+        let rv = *r.get(i).unwrap_or(&0);
+        let lv = *l.get(i).unwrap_or(&0);
+        if rv != lv {
+            return rv > lv;
+        }
+    }
+    false
+}
 
 /// 在 jsDelivr CDN 与 GitHub Raw 之间自动推导双通道备用下载地址，提升弱网与区域可达性。
 pub fn derive_fallback_download_url(raw_url: &str) -> Option<String> {
@@ -65,17 +86,45 @@ pub fn normalize_hub_or_deeplink_url(raw: &str) -> Result<String, String> {
     Ok(candidate)
 }
 
+/// 查询目标分支最新提交 SHA，用于构造不可变 jsDelivr `@<sha>` 地址，彻底规避 `@main` 分支 12 小时陈旧缓存。
+async fn resolve_branch_head_sha(st: &BridgeState, full_name: &str, branch: &str) -> Option<String> {
+    let url = format!("https://api.github.com/repos/{full_name}/commits/{branch}");
+    let resp = st
+        .network
+        .client_for_url(&url)
+        .get(&url)
+        .header("Accept", "application/vnd.github.sha")
+        .header("User-Agent", "Coda-Omni-Extension-Discovery/1.0")
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let text = resp.text().await.ok()?;
+    let sha = text.trim();
+    if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(sha.to_string())
+    } else {
+        None
+    }
+}
+
 async fn fetch_repo_catalog_dual_channel(
     st: &BridgeState,
     full_name: &str,
     branch: &str,
 ) -> Option<(String, Value)> {
-    let candidates = [
-        format!("https://cdn.jsdelivr.net/gh/{full_name}@{branch}/dist/catalog.json"),
-        format!("https://cdn.jsdelivr.net/gh/{full_name}@{branch}/catalog.json"),
-        format!("https://raw.githubusercontent.com/{full_name}/{branch}/dist/catalog.json"),
-        format!("https://raw.githubusercontent.com/{full_name}/{branch}/catalog.json"),
-    ];
+    let mut candidates: Vec<String> = Vec::with_capacity(6);
+    if let Some(sha) = resolve_branch_head_sha(st, full_name, branch).await {
+        candidates.push(format!("https://cdn.jsdelivr.net/gh/{full_name}@{sha}/dist/catalog.json"));
+        candidates.push(format!("https://raw.githubusercontent.com/{full_name}/{sha}/dist/catalog.json"));
+    }
+    candidates.push(format!("https://cdn.jsdelivr.net/gh/{full_name}@{branch}/dist/catalog.json"));
+    candidates.push(format!("https://cdn.jsdelivr.net/gh/{full_name}@{branch}/catalog.json"));
+    candidates.push(format!("https://raw.githubusercontent.com/{full_name}/{branch}/dist/catalog.json"));
+    candidates.push(format!("https://raw.githubusercontent.com/{full_name}/{branch}/catalog.json"));
     for url in candidates {
         if let Ok(feed) = st.plugin_manager.fetch_repo_feed(&url).await {
             let count = feed
