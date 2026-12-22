@@ -182,7 +182,7 @@ internal static class LyricsExperienceTests
         var sidebarXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "SidebarView.xaml"));
         AssertTrue(buttonsXaml.Contains("IsLightTheme=\"{DynamicResource IsLightThemeFlag}\"") && buttonsXaml.Contains("Storyboard.TargetProperty=\"PressGlow\""), "所有快速筛选与玻璃胶囊按钮均直接复用唯一 LiquidGlassSurface 并同步深浅主题与悬停弥散光");
         AssertTrue(searchXaml.Contains("Padding=\"6,7,52,10\""), "热搜词横向滚动视口预留上下悬停呼吸空间杜绝缩放截断");
-        AssertTrue(coverFlowCs.Contains("z: -0.015") && coverFlowCs.Contains("-1.065"), "Cover Flow 3D 倒影与封面彻底分离 Z 平面且采用 1:1 比例防共面 Z-fighting 与文字压扁");
+        AssertTrue(coverFlowCs.Contains("z: -0.002") && coverFlowCs.Contains("CoverFlowTextureBuilder.VisibleBottomLocalY"), "Cover Flow 3D 倒影与封面彻底分离 Z 平面且零断缝 1:1 比例防共面 Z-fighting 与文字压扁");
         AssertTrue(sidebarXaml.Contains("Angle=\"{Binding ChevronAngle}\"") && !sidebarXaml.Contains("HasPlatformLogoVisibility"), "侧边栏歌单分组标题移除多余红标与粗糙三角改用极简矢量展开箭头");
 
         // 11. Apple Music 风格悬停进度条噪点磨砂虚化、悬停音乐封面 4.5% 放大渐显展开箭头、电影级通顶歌手详情页回归
@@ -273,6 +273,13 @@ internal static class LyricsExperienceTests
 
         var volEngine = new NativeAudioEngine { Volume = 0.27 };
         AssertTrue(Math.Abs(volEngine.Volume - 0.27) < 0.001, "音频引擎独立维护目标音量不受底层会话未打开影响");
+
+        // 16. 3D Cover Flow 方案 A 统一 90° 镜面台面光学：统一底边地平面、1:1 零断缝柔化倒影与接触暗影回归
+        var coverTexCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Services", "Platform", "CoverFlowTextureBuilder.cs"));
+        var expectedDv = CoverFlowTextureBuilder.ReflectionHeight / (CoverFlowTextureBuilder.QuadHalfExtent * 2.0);
+        AssertTrue(Math.Abs((CoverFlowTextureBuilder.ReflectionVMax - CoverFlowTextureBuilder.ReflectionVMin) - expectedDv) < 1e-6, "倒影贴图 UV 保持 1:1 真实纵横比无拉伸变形");
+        AssertTrue(coverFlowCs.Contains("FloorY - sc * CoverFlowTextureBuilder.VisibleBottomLocalY") && coverFlowCs.Contains("CoverFlowTextureBuilder.VisibleBottomLocalY"), "全部 3D 唱片底边统一锁死在同一水平地平面且倒影零断缝相接");
+        AssertTrue(coverTexCs.Contains("SharedReflectionBlur") && coverTexCs.Contains("SharedContactShadowBrush") && coverFlowXaml.Contains("Position=\"0,0.32,8.75\""), "3D 封面流启用轻俯视台面机位、预烘焙磨砂玻璃倒影模糊与接触暗影");
 
         return count;
     }

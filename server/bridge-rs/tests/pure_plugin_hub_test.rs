@@ -239,6 +239,10 @@ module.exports.activate = function (coda) {
         .unwrap(),
         "https://example.invalid/catalog.json"
     );
+    assert!(coda_bridge::http::discovery::is_newer_semver("1.1.2", "1.1.1"));
+    assert!(coda_bridge::http::discovery::is_newer_semver("v1.10.0", "1.2.9"));
+    assert!(!coda_bridge::http::discovery::is_newer_semver("1.0.0", "1.1.2"));
+    assert!(!coda_bridge::http::discovery::is_newer_semver("1.1.2", "1.1.2"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

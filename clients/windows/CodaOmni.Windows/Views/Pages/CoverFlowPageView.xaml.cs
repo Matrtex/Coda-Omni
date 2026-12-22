@@ -42,9 +42,12 @@ public partial class CoverFlowPageView : UserControl
 
     private const int VisibleRadius = 5;
     private const int SlotCount = VisibleRadius * 2 + 1;
-    // 为 3D 面片四周预留透明抗锯齿缓冲带（14/384），倒影严格位于 y∈[-2.065,-1.065] 且 z=-0.015（杜绝共面 Z-fighting 花屏）
+    private const double FloorY = -1.06;
+    // 统一 90° 镜面台面基准：封面可视底边与柔化倒影顶边在 VisibleBottomLocalY 零断缝相接（1:1 光学纵横比、z=-0.002 杜绝 Z-fighting）
     private static readonly MeshGeometry3D CoverQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(-1.14, -1.14, 1.14, 1.14, flipV: false, z: 0.0);
-    private static readonly MeshGeometry3D ReflectionQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(-1.14, -2.065, 1.14, -1.065, flipV: true, z: -0.015, vMin: 0.530, vMax: 0.96354);
+    private static readonly MeshGeometry3D ReflectionQuadMesh = CoverFlowTextureBuilder.CreateQuadMesh(
+        -1.14, CoverFlowTextureBuilder.ReflectionBottomLocalY, 1.14, CoverFlowTextureBuilder.VisibleBottomLocalY,
+        flipV: true, z: -0.002, vMin: CoverFlowTextureBuilder.ReflectionVMin, vMax: CoverFlowTextureBuilder.ReflectionVMax);
 
     private readonly List<CoverCardItem> _items = new();
     private readonly List<CoverSlot3D> _slots = new();
@@ -350,7 +353,7 @@ public partial class CoverFlowPageView : UserControl
             var sc = Math.Max(0.66, 1.0 - blend * 0.14 - Math.Max(0.0, absRel - 1.0) * 0.035);
 
             slot.Translation.OffsetX = x;
-            slot.Translation.OffsetY = -0.02;
+            slot.Translation.OffsetY = FloorY - sc * CoverFlowTextureBuilder.VisibleBottomLocalY;
             slot.Translation.OffsetZ = z;
             slot.Rotation.Angle = rotY;
             slot.Scale.ScaleX = sc;

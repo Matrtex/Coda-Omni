@@ -325,7 +325,10 @@ impl PluginManager {
             }
             match self.network.client_for_url(&target).get(&target).timeout(Duration::from_secs(30)).send().await {
                 Ok(res) if res.status().is_success() => match res.bytes().await {
-                    Ok(bytes) => return self.install_from_zip(&bytes, expected_sha256).await,
+                    Ok(bytes) => match self.install_from_zip(&bytes, expected_sha256).await {
+                        Ok(rec) => return Ok(rec),
+                        Err(e) => last_err = e,
+                    },
                     Err(e) => last_err = format!("读取插件包失败: {e}"),
                 },
                 Ok(res) => last_err = format!("下载插件失败: HTTP {}", res.status().as_u16()),

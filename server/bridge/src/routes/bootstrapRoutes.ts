@@ -10,7 +10,43 @@ import { type NodeAuthSessionStore, restoreNodeSavedSessions } from './authRoute
 const COMMUNITY_PLUGIN_TOPIC = 'coda-omni-plugin';
 const COMMUNITY_DISCOVERY_API =
   'https://api.github.com/search/repositories?q=topic:coda-omni-plugin&sort=stars&order=desc&per_page=10';
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CACHE_TTL_MS = 10 * 60 * 1000;
+
+function isNewerSemver(remote: string, local: string): boolean {
+  const parse = (v: string) =>
+    v
+      .trim()
+      .replace(/^[vV]/, '')
+      .split(/[-+]/)[0]!
+      .split('.')
+      .map((s) => Number.parseInt(s.trim(), 10) || 0);
+  const r = parse(remote);
+  const l = parse(local);
+  const maxLen = Math.max(r.length, l.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const rv = r[i] ?? 0;
+    const lv = l[i] ?? 0;
+    if (rv !== lv) return rv > lv;
+  }
+  return false;
+}
+
+async function resolveBranchHeadSha(fullName: string, branch: string): Promise<string | null> {
+  try {
+    const res = await fetch(`https://api.github.com/repos/${fullName}/commits/${branch}`, {
+      headers: {
+        Accept: 'application/vnd.github.sha',
+        'User-Agent': 'Coda-Omni-Extension-Discovery/1.0',
+      },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return null;
+    const sha = (await res.text()).trim();
+    return /^[0-9a-f]{40}$/i.test(sha) ? sha : null;
+  } catch {
+    return null;
+  }
+}
 
 interface BootstrapCfg {
   repoUrl?: string;
@@ -118,7 +154,14 @@ async function discoverCommunityFeed(pluginManager: PluginHostManager): Promise<
   for (const repo of repos) {
     const fullName = repo.full_name!.trim();
     const branch = (repo.default_branch || 'main').trim();
+    const headSha = await resolveBranchHeadSha(fullName, branch);
     const candidates = [
+      ...(headSha
+        ? [
+            `https://cdn.jsdelivr.net/gh/${fullName}@${headSha}/dist/catalog.json`,
+            `https://raw.githubusercontent.com/${fullName}/${headSha}/dist/catalog.json`,
+          ]
+        : []),
       `https://cdn.jsdelivr.net/gh/${fullName}@${branch}/dist/catalog.json`,
       `https://cdn.jsdelivr.net/gh/${fullName}@${branch}/catalog.json`,
       `https://raw.githubusercontent.com/${fullName}/${branch}/dist/catalog.json`,
@@ -213,7 +256,7 @@ function enrichPlatforms(
       const info = installedMap.get(id);
       const installed = Boolean(info) || activeIds.has(id);
       const remoteVer = String(item.version || '1.0.0');
-      const updateAvailable = Boolean(info && info.version !== remoteVer);
+      const updateAvailable = Boolean(info && isNewerSemver(remoteVer, info.version));
       return {
         ...item,
         id,
@@ -340,7 +383,7 @@ export async function tryHandleBootstrapRoutes(
       }
     }
     const repoUrl = body.repoUrl?.trim() ? normalizeHubOrDeepLink(body.repoUrl) : resolveRepoUrl(dataDir, pluginManager);
-    const { feed } = await resolveEffectiveFeed(dataDir, pluginManager, repoUrl, false);
+    const { feed } = await resolveEffectiveFeed(dataDir, pluginManager, repoUrl, true);
     const list = enrichPlatforms(pluginManager, feed.plugins);
     const wanted = new Set(body.ids ?? []);
     const installed: string[] = [];

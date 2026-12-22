@@ -25,6 +25,18 @@
             </Ellipse.Fill>
         </Ellipse>
 
+        <!-- 90° 水平黑曜石镜面玻璃台面微辉（为统一地平面唱片与柔化倒影提供轻盈台面纵深感） -->
+        <Border Grid.Row="0" Height="148" VerticalAlignment="Bottom" Margin="0,0,0,-8" IsHitTestVisible="False">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                    <GradientStop Color="#00FFFFFF" Offset="0.00" />
+                    <GradientStop Color="#12FFFFFF" Offset="0.22" />
+                    <GradientStop Color="#06FFFFFF" Offset="0.58" />
+                    <GradientStop Color="#00000000" Offset="1.00" />
+                </LinearGradientBrush>
+            </Border.Background>
+        </Border>
+
         <!-- 通顶通边 3D 舞台容器：单通道纯 GPU OpacityMask 左右平滑羽化（零重复 VisualBrush 3D 重绘，满帧 120fps 丝滑切换） -->
         <Grid Grid.Row="0" Margin="0,0,0,-8">
             <Grid x:Name="ViewportFadeHost" ClipToBounds="True">
@@ -46,10 +58,10 @@
                             MouseLeftButtonUp="OnViewportMouseUp"
                             Cursor="Hand">
                     <Viewport3D.Camera>
-                        <PerspectiveCamera Position="0,-0.22,8.45"
-                                           LookDirection="0,-0.02,-1"
+                        <PerspectiveCamera Position="0,0.32,8.75"
+                                           LookDirection="0,-0.072,-1"
                                            UpDirection="0,1,0"
-                                           FieldOfView="48" />
+                                           FieldOfView="45" />
                     </Viewport3D.Camera>
                     <ModelVisual3D>
                         <ModelVisual3D.Content>

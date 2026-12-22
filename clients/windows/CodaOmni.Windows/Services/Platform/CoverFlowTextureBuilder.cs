@@ -2,6 +2,7 @@
 
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 
@@ -13,6 +14,12 @@ public static class CoverFlowTextureBuilder
 {
     public const int TextureSize = 384;
     public const int TexturePad = 14;
+    public const double QuadHalfExtent = 1.14;
+    public const double VisibleBottomLocalY = -QuadHalfExtent + (QuadHalfExtent * 2.0 * TexturePad / TextureSize);
+    public const double ReflectionHeight = 0.78;
+    public const double ReflectionBottomLocalY = VisibleBottomLocalY - ReflectionHeight;
+    public const double ReflectionVMax = 1.0 - (double)TexturePad / TextureSize;
+    public const double ReflectionVMin = ReflectionVMax - ReflectionHeight / (QuadHalfExtent * 2.0);
 
     private static readonly Color[] FallbackPalette =
     [
@@ -27,6 +34,8 @@ public static class CoverFlowTextureBuilder
     private static readonly CoverMaterialPair?[] FallbackMaterialCache = new CoverMaterialPair?[FallbackPalette.Length];
 
     private static readonly LinearGradientBrush SharedReflectionFadeMask = CreateReflectionFadeMask();
+    private static readonly LinearGradientBrush SharedContactShadowBrush = CreateContactShadowBrush();
+    private static readonly BlurEffect SharedReflectionBlur = CreateReflectionBlur();
 
     public static MeshGeometry3D CreateQuadMesh(
         double left,
@@ -93,15 +102,27 @@ public static class CoverFlowTextureBuilder
         return RenderVisualToBrush(dv);
     }
 
+    /// 预烘焙 90° 镜面玻璃台面倒影材质：融合轻度玻璃柔化模糊、指数菲涅尔渐隐与底边接触环境光遮蔽（运行期零 GPU 额外开销）。
     public static Brush BuildReflectionFadeBrush(Brush source)
     {
+        var blurred = new DrawingVisual { Effect = SharedReflectionBlur };
+        RenderOptions.SetBitmapScalingMode(blurred, BitmapScalingMode.HighQuality);
+        using (var bdc = blurred.RenderOpen())
+        {
+            bdc.DrawRectangle(source, null, new Rect(0, 0, TextureSize, TextureSize));
+        }
+
         var dv = new DrawingVisual();
         RenderOptions.SetBitmapScalingMode(dv, BitmapScalingMode.HighQuality);
+        var blurredBrush = new VisualBrush(blurred) { Stretch = Stretch.Fill };
         using (var dc = dv.RenderOpen())
         {
             dc.PushOpacityMask(SharedReflectionFadeMask);
-            dc.DrawRectangle(source, null, new Rect(0, 0, TextureSize, TextureSize));
+            dc.DrawRectangle(blurredBrush, null, new Rect(0, 0, TextureSize, TextureSize));
             dc.Pop();
+            // 唱片底边与 90° 玻璃台面相接处的极细接触阴影（AO 锚定）
+            var seamY = TextureSize - TexturePad;
+            dc.DrawRectangle(SharedContactShadowBrush, null, new Rect(TexturePad + 10, seamY - 7, TextureSize - (TexturePad + 10) * 2, 7));
         }
         return RenderVisualToBrush(dv);
     }
@@ -141,17 +162,45 @@ public static class CoverFlowTextureBuilder
         return new CoverMaterialPair(coverMat, reflMat);
     }
 
+    private static BlurEffect CreateReflectionBlur()
+    {
+        var blur = new BlurEffect
+        {
+            Radius = 5.0,
+            KernelType = KernelType.Gaussian,
+            RenderingBias = RenderingBias.Quality,
+        };
+        blur.Freeze();
+        return blur;
+    }
+
+    private static LinearGradientBrush CreateContactShadowBrush()
+    {
+        var brush = new LinearGradientBrush(
+            new GradientStopCollection
+            {
+                new(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 0.0),
+                new(Color.FromArgb(0x32, 0x00, 0x00, 0x00), 1.0),
+            },
+            new Point(0.5, 0),
+            new Point(0.5, 1));
+        brush.Freeze();
+        return brush;
+    }
+
     private static LinearGradientBrush CreateReflectionFadeMask()
     {
         var fadeMask = new LinearGradientBrush(
             new GradientStopCollection
             {
                 new(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 0.00),
-                new(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 0.54),
-                new(Color.FromArgb(0x0E, 0x00, 0x00, 0x00), 0.74),
-                new(Color.FromArgb(0x2D, 0x00, 0x00, 0x00), 0.91),
-                new(Color.FromArgb(0x42, 0x00, 0x00, 0x00), 0.96),
-                new(Color.FromArgb(0x42, 0x00, 0x00, 0x00), 1.00),
+                new(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 0.62),
+                new(Color.FromArgb(0x08, 0x00, 0x00, 0x00), 0.71),
+                new(Color.FromArgb(0x18, 0x00, 0x00, 0x00), 0.80),
+                new(Color.FromArgb(0x32, 0x00, 0x00, 0x00), 0.89),
+                new(Color.FromArgb(0x48, 0x00, 0x00, 0x00), 0.95),
+                new(Color.FromArgb(0x52, 0x00, 0x00, 0x00), 0.964),
+                new(Color.FromArgb(0x52, 0x00, 0x00, 0x00), 1.00),
             },
             new Point(0.5, 0),
             new Point(0.5, 1));
