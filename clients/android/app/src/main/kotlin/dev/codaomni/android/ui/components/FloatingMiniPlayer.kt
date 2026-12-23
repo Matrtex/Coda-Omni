@@ -6,14 +6,9 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,17 +28,20 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,12 +71,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.SongModel
-import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
-/** OriginOS 7 / iOS 26 流体水珠双质点实时背景折射着色器：体积守恒液腰收缩、弯月面张力形变、流动色散光波与零裁切弹性回弹。 */
+/** OriginOS 7 / iOS 26 流体水珠双质点实时背景折射着色器：临界阻尼零抖动收束、泊松体积守恒液腰收缩与流动色散光波。 */
 private const val MINI_PLAYER_CAPSULE_AGSL = """
 uniform shader uInput;
 uniform float2 uSize;
@@ -87,7 +83,7 @@ uniform float2 uPillHalf;
 uniform float uPillR;
 uniform float uExpand;
 uniform float uTension;
-uniform float uBounce;
+uniform float uFlowDir;
 uniform float uIsLight;
 uniform float uTintAlpha;
 uniform float uSaturation;
@@ -98,24 +94,21 @@ uniform float uDispersionPx;
 uniform float uPressGlow;
 
 float dropletSdf(float2 p, float2 b, float r) {
-    // 沿水平轴计算 0..1 归一化位置：展开时左缘冲出、中间液腰向内微收；收起时右侧收束成珠
+    // 沿水平轴计算 0..1 归一化位置：展开时左缘流淌、中间液腰向内微收；收起时右侧收束成珠
     float halfW = max(b.x, 1.0);
     float normX = clamp((p.x + halfW) / (2.0 * halfW), 0.0, 1.0);
-    float absT = clamp(abs(uTension), 0.0, 0.55);
-    float motion = smoothstep(0.005, 0.28, absT);
+    float absT = clamp(abs(uTension), 0.0, 0.45);
+    float motion = smoothstep(0.001, 0.20, absT);
 
-    // 1. 泊松体积守恒液腰收缩（纯向内收缩，绝不向外撑破高度上限）
+    // 1. 泊松体积守恒液腰收缩（纯向内收缩，临界阻尼归零绝无末尾回弹抖动）
     float bell = sin(normX * 3.1415926);
-    float waistPinch = (bell * bell) * absT * 13.5 * uPxPerDp * smoothstep(0.08, 0.45, uExpand);
+    float waistPinch = (bell * bell) * absT * 13.0 * uPxPerDp * smoothstep(0.06, 0.42, uExpand);
 
-    // 2. 水滴前端饱满、尾端微倾的液面张力非对称曲线（展开向左膨、收起向右聚）
+    // 2. 水滴前端饱满、尾端微收的液面张力非对称曲线（展开向左膨、收起向右聚）
     float flowBias = clamp(uTension * 2.4, -1.0, 1.0);
-    float meniscus = flowBias * (0.5 - normX) * 3.0 * uPxPerDp * motion;
+    float meniscus = flowBias * (0.5 - normX) * 2.6 * uPxPerDp * motion;
 
-    // 3. 落位弹性微呼吸（控制在上下 4dp 安全余量内，灵动如水珠落定且无高度跳变）
-    float bounceDy = clamp(-uBounce * 11.0, -2.4, 2.4) * uPxPerDp;
-
-    float localHalfH = clamp(b.y - waistPinch + meniscus + bounceDy, b.y * 0.62, b.y + 2.8 * uPxPerDp);
+    float localHalfH = clamp(b.y - waistPinch + meniscus, b.y * 0.64, b.y + 1.8 * uPxPerDp);
     float localR = min(r, localHalfH);
     float2 q = abs(p) - max(float2(b.x, localHalfH) - float2(localR), float2(0.0));
     return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - localR;
@@ -136,12 +129,12 @@ half4 main(float2 fragCoord) {
     float gLen = length(g);
     float2 n = (gLen > 0.0001) ? (g / gLen) : float2(0.0, -1.0);
 
-    float motionWave = clamp(abs(uTension) * 3.4, 0.0, 1.0);
+    float motionWave = smoothstep(0.001, 0.22, abs(uTension));
     float edgeDistPx = max(-d, 0.0);
     float inset = clamp(edgeDistPx / max(uBevelPx, 1.0), 0.0, 1.0);
     float bevelSlope = pow(1.0 - inset, 2.5);
-    float dynRefract = uRefractPx + 4.2 * uPxPerDp * motionWave;
-    float dynDisp = uDispersionPx + 1.05 * uPxPerDp * motionWave;
+    float dynRefract = uRefractPx + 3.8 * uPxPerDp * motionWave;
+    float dynDisp = uDispersionPx + 0.95 * uPxPerDp * motionWave;
     float2 samplePos = fragCoord - n * (bevelSlope * dynRefract);
     float2 disp = n * (bevelSlope * dynDisp);
     float2 maxC = max(uSize - float2(1.0), float2(0.0));
@@ -170,14 +163,14 @@ half4 main(float2 fragCoord) {
     float2 lightDir = normalize(float2(-0.74, -0.67));
     float specularMask = 0.14 + pow(max(dot(n, lightDir), 0.0), 4.6) * 0.88 + pow(max(dot(n, -lightDir), 0.0), 5.6) * 0.52;
     float3 envLight = mix(float3(0.92, 0.95, 1.0), clamp(rgb * 1.45 + 0.22, 0.0, 1.0), 0.55);
-    float rimPower = ((uIsLight > 0.5) ? 0.36 : 0.23) + 0.14 * motionWave;
+    float rimPower = ((uIsLight > 0.5) ? 0.36 : 0.23) + 0.13 * motionWave;
     rgb += envLight * (crispRim * specularMask * rimPower);
 
-    // 随水流方向掠过的液面焦散高光波（展开向左涌动、收起向右回聚）
+    // 随水流方向单向掠过的液面焦散高光波（由显式方向控制，杜绝尾段正负翻转闪烁）
     float normX = clamp((localP.x + max(uPillHalf.x, 1.0)) / max(2.0 * uPillHalf.x, 1.0), 0.0, 1.0);
-    float waveFront = (uTension >= 0.0) ? (1.0 - clamp(uExpand, 0.0, 1.0)) : clamp(uExpand, 0.0, 1.0);
+    float waveFront = (uFlowDir >= 0.0) ? (1.0 - clamp(uExpand, 0.0, 1.0)) : clamp(uExpand, 0.0, 1.0);
     float causticBand = exp(-pow((normX - waveFront) * 4.2, 2.0)) * motionWave;
-    float sheenSweep = (bevelSlope * 0.08 + causticBand * 0.13) * motionWave;
+    float sheenSweep = (bevelSlope * 0.075 + causticBand * 0.12) * motionWave;
     float pressBoost = uPressGlow * (1.0 - bevelSlope * 0.5) * ((uIsLight > 0.5) ? 0.14 : 0.11);
     rgb = clamp(rgb + float3(sheenSweep + pressBoost), 0.0, 1.0);
 
@@ -208,53 +201,68 @@ fun FloatingMiniPlayer(
     val capsulePressed by capsuleInteraction.collectIsPressedAsState()
     val pressGlow by animateFloatAsState(
         targetValue = if (capsulePressed) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 440f),
+        animationSpec = spring(dampingRatio = 0.92f, stiffness = 460f),
+        visibilityThreshold = 0.001f,
         label = "miniCapsuleGlow",
     )
     // 仅轻微向内压缩反馈（绝不放大撑破容器边界或造成高度跳变）
     val pressScale by animateFloatAsState(
         targetValue = if (capsulePressed && !expanded) 0.955f else 1f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+        animationSpec = spring(dampingRatio = 0.92f, stiffness = 480f),
+        visibilityThreshold = 0.0005f,
         label = "miniCapsulePressScale",
     )
 
-    // 双质点流体水珠耦合弹簧：前沿轻快灵动弹射 + 尾端黏性表面张力拖尾，兼具水滴拉扯灵动感与零高度跳变
+    // 临界阻尼双质点耦合水珠弹簧 + 亚像素收敛阈值（0.0002f < 0.06dp）：彻底消除末尾 10px 截断硬跳与回弹抖动，同时保留真实液腰拉扯手感
     val leadRaw by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 310f),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 390f),
+        visibilityThreshold = 0.0002f,
         label = "miniCapsuleLead",
     )
     val trailRaw by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 185f),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 170f),
+        visibilityThreshold = 0.0002f,
         label = "miniCapsuleTrail",
     )
     val p = leadRaw.coerceIn(0f, 1f)
-    val liquidTension = (leadRaw - trailRaw).coerceIn(-0.55f, 0.55f)
-    val liquidBounce = (leadRaw - p).coerceIn(-0.18f, 0.18f)
+    val liquidTension = (leadRaw - trailRaw).coerceIn(-0.45f, 0.45f)
+    val flowDir = if (expanded) 1f else -1f
 
-    // 收起态旋转黑胶角度，展开时归零自然回正为方形专辑封面
-    val spinTransition = rememberInfiniteTransition(label = "miniVinylSpin")
-    val vinylAngle by spinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(16_000, easing = LinearEasing), RepeatMode.Restart),
-        label = "miniVinylAngle",
-    )
-    var frozenVinylAngle by remember { mutableFloatStateOf(0f) }
-    val rawVinylAngle = if (isPlaying && song != null && p < 0.35f) {
-        frozenVinylAngle = vinylAngle
-        vinylAngle
-    } else {
-        frozenVinylAngle
+    // 连续递增黑胶旋转角（仅在收起且播放时逐帧累积，展开沿最短角路径丝滑回正 0°，彻底杜绝 360° 突跳）
+    var vinylAngle by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying, song?.songKey, expanded) {
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { nowNs ->
+                if (lastNs == 0L) {
+                    lastNs = nowNs
+                    return@withFrameNanos
+                }
+                val dtSec = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                lastNs = nowNs
+                if (!expanded && isPlaying && song != null) {
+                    vinylAngle = (vinylAngle + dtSec * 22.5f) % 360f
+                } else if (expanded && vinylAngle != 0f) {
+                    val shortestDelta = if (vinylAngle > 180f) 360f - vinylAngle else -vinylAngle
+                    val step = shortestDelta * (dtSec * 12f).coerceAtMost(1f)
+                    val next = vinylAngle + step
+                    vinylAngle = if (kotlin.math.abs(shortestDelta) < 0.25f) 0f else ((next % 360f) + 360f) % 360f
+                }
+            }
+            if (expanded && vinylAngle == 0f) break
+            if (!expanded && (!isPlaying || song == null)) break
+        }
     }
-    val shownCoverRotation = if (p < 0.05f) rawVinylAngle else rawVinylAngle * (1f - ((p - 0.05f) / 0.35f).coerceIn(0f, 1f))
+    val shownCoverRotation = vinylAngle
 
     // 56dp 几何胶囊主体 + 上下各 4dp 水珠呼吸安全余量（总容器 64dp，弹性微呼吸零裁切零跳变）
     val containerHeightDp = 64.dp
     val capsuleHeightDp = 56.dp
     val blurLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) rememberGraphicsLayer() else null
     val lensLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) rememberGraphicsLayer() else null
+    var lastBlurKey by remember { mutableStateOf("") }
     val capsuleShader = remember(backdrop != null) {
         if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { RuntimeShader(MINI_PLAYER_CAPSULE_AGSL) }.getOrNull()
@@ -276,11 +284,11 @@ fun FloatingMiniPlayer(
                 val h = size.height
                 if (w < 2f || h < 2f) return@drawBehind
 
+                val capsulePx = capsuleHeightDp.toPx().coerceAtMost(w)
+                val basePillW = capsulePx + (w - capsulePx) * p
                 val pillHalfH = (capsuleHeightDp.toPx() * 0.5f * pressScale).coerceAtMost(h * 0.5f - 0.5f)
-                val minWidthPx = (capsuleHeightDp.toPx() * pressScale).coerceAtMost(w)
-                val pillW = minWidthPx + (w - minWidthPx) * p
-                val pillHalfW = (pillW * 0.5f).coerceAtLeast(pillHalfH)
-                val pillCx = w - pillHalfW
+                val pillHalfW = (basePillW * 0.5f * pressScale).coerceAtLeast(pillHalfH)
+                val pillCx = w - basePillW * 0.5f
                 val cy = h * 0.5f
 
                 if (
@@ -292,22 +300,25 @@ fun FloatingMiniPlayer(
                     myOriginInRoot != Offset.Unspecified &&
                     backdrop.sizePx.width >= 2
                 ) {
-                    @Suppress("UNUSED_VARIABLE")
                     val rev = backdrop.revision
                     val relX = myOriginInRoot.x - backdrop.originInRoot.x
                     val relY = myOriginInRoot.y - backdrop.originInRoot.y
                     val blurRadiusPx = (if (isLight) 10.dp else 11.5.dp).toPx()
                     val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(14)
 
-                    blurLayer.renderEffect = RenderEffect.createBlurEffect(
-                        blurRadiusPx,
-                        blurRadiusPx,
-                        Shader.TileMode.CLAMP,
-                    ).asComposeRenderEffect()
-                    blurLayer.record(size = IntSize(w.roundToInt() + bleedPx * 2, h.roundToInt() + bleedPx * 2)) {
-                        drawRect(color = spec.pageCanvas)
-                        translate(left = bleedPx - relX, top = bleedPx - relY) {
-                            drawLayer(backdrop.layer)
+                    val blurKey = "$rev:${backdrop.sizePx.width}x${backdrop.sizePx.height}:${w.roundToInt()}x${h.roundToInt()}:${relX.roundToInt()},${relY.roundToInt()}:$isLight"
+                    if (lastBlurKey != blurKey) {
+                        lastBlurKey = blurKey
+                        blurLayer.renderEffect = RenderEffect.createBlurEffect(
+                            blurRadiusPx,
+                            blurRadiusPx,
+                            Shader.TileMode.CLAMP,
+                        ).asComposeRenderEffect()
+                        blurLayer.record(size = IntSize(w.roundToInt() + bleedPx * 2, h.roundToInt() + bleedPx * 2)) {
+                            drawRect(color = spec.pageCanvas)
+                            translate(left = bleedPx - relX, top = bleedPx - relY) {
+                                drawLayer(backdrop.layer)
+                            }
                         }
                     }
 
@@ -317,7 +328,7 @@ fun FloatingMiniPlayer(
                     capsuleShader.setFloatUniform("uPillR", pillHalfH)
                     capsuleShader.setFloatUniform("uExpand", p)
                     capsuleShader.setFloatUniform("uTension", liquidTension)
-                    capsuleShader.setFloatUniform("uBounce", liquidBounce)
+                    capsuleShader.setFloatUniform("uFlowDir", flowDir)
                     capsuleShader.setFloatUniform("uIsLight", if (isLight) 1f else 0f)
                     capsuleShader.setFloatUniform("uTintAlpha", if (isLight) 0.26f else 0.24f)
                     capsuleShader.setFloatUniform("uSaturation", if (isLight) 1.32f else 1.38f)
@@ -349,24 +360,23 @@ fun FloatingMiniPlayer(
             },
         contentAlignment = Alignment.CenterEnd,
     ) {
-        val animatedWidthDp = lerp(capsuleHeightDp, maxWidth, p)
-        val detailsAlpha = ((p - 0.30f) / 0.70f).coerceIn(0f, 1f)
-        val detailsSlidePx = with(density) { (1f - detailsAlpha) * 14.dp.toPx() }
+        val fullWidthDp = maxWidth
+        val animatedWidthDp = lerp(capsuleHeightDp, fullWidthDp, p)
+        val detailsAlpha = ((p - 0.28f) / 0.72f).coerceIn(0f, 1f)
+        val detailsSlidePx = with(density) { (1f - detailsAlpha) * 12.dp.toPx() }
         val vinylHoleAlpha = (1f - p * 3.2f).coerceIn(0f, 1f)
         val coverCornerDp = lerp(20.dp, 10.dp, p)
         val coverStartPad = lerp(8.dp, 10.dp, p)
-        val dropletStretch = kotlin.math.abs(liquidTension).coerceIn(0f, 0.45f)
-        val contentScaleX = pressScale * (1f + dropletStretch * 0.08f)
-        val contentScaleY = pressScale * (1f - dropletStretch * 0.055f - liquidBounce * 0.14f)
+        val actionsEnabled = expanded && p > 0.85f
 
-        // 严格裁切在当前动态胶囊宽度内的统一内容槽：收起态仅拦截右侧 56dp 水珠热区，左侧 100% 透传给底层页面
+        // 严格裁切在当前动态胶囊宽度内的统一内容槽：内层恒定全宽零重排（杜绝按钮挤压/文案重截断与末尾 6dp 阶跃跳变）
         Box(
             modifier = Modifier
                 .width(animatedWidthDp)
                 .height(capsuleHeightDp)
                 .graphicsLayer {
-                    scaleX = contentScaleX
-                    scaleY = contentScaleY
+                    scaleX = pressScale
+                    scaleY = pressScale
                 }
                 .clip(RoundedCornerShape(99.dp))
                 .semantics {
@@ -392,8 +402,10 @@ fun FloatingMiniPlayer(
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = coverStartPad, end = if (p > 0.25f) 6.dp else 0.dp),
+                    .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                    .width(fullWidthDp)
+                    .height(capsuleHeightDp)
+                    .padding(start = coverStartPad, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 共享专辑封面：随胶囊左缘平滑横移并从圆形黑胶自然形变为连续圆角方封
@@ -447,76 +459,74 @@ fun FloatingMiniPlayer(
                     }
                 }
 
-                if (detailsAlpha > 0.01f) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                alpha = detailsAlpha
-                                translationX = detailsSlidePx
-                            },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = song?.title ?: "未在播放",
-                                color = if (song != null) spec.foregroundInk else spec.secondaryInk,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            alpha = detailsAlpha
+                            translationX = detailsSlidePx
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = song?.title ?: "未在播放",
+                            color = if (song != null) spec.foregroundInk else spec.secondaryInk,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = song?.artistText ?: "轻点主页曲目开始聆听",
+                            color = spec.mutedInk,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = onTogglePlay, enabled = actionsEnabled, modifier = Modifier.size(36.dp)) {
+                        if (isLoading && song != null) {
+                            CircularProgressIndicator(
+                                color = spec.foregroundInk,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(17.dp),
                             )
-                            Text(
-                                text = song?.artistText ?: "轻点主页曲目开始聆听",
-                                color = spec.mutedInk,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        IconButton(onClick = onTogglePlay, enabled = expanded, modifier = Modifier.size(36.dp)) {
-                            if (isLoading && song != null) {
-                                CircularProgressIndicator(
-                                    color = spec.foregroundInk,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            } else {
-                                CodaSfIcon(
-                                    glyph = if (isPlaying && song != null) CodaSfGlyph.Pause else CodaSfGlyph.Play,
-                                    contentDescription = "播放暂停",
-                                    tint = if (song != null) spec.foregroundInk else spec.mutedInk,
-                                    size = 19.dp,
-                                    modifier = Modifier.offset(x = if (isPlaying && song != null) 0.dp else 1.dp),
-                                )
-                            }
-                        }
-                        IconButton(onClick = onNext, enabled = expanded, modifier = Modifier.size(34.dp)) {
+                        } else {
                             CodaSfIcon(
-                                glyph = CodaSfGlyph.Forward,
-                                contentDescription = "下一首",
+                                glyph = if (isPlaying && song != null) CodaSfGlyph.Pause else CodaSfGlyph.Play,
+                                contentDescription = "播放暂停",
                                 tint = if (song != null) spec.foregroundInk else spec.mutedInk,
                                 size = 19.dp,
+                                modifier = Modifier.offset(x = if (isPlaying && song != null) 0.dp else 1.dp),
                             )
                         }
-                        IconButton(onClick = onOpenQueue, enabled = expanded, modifier = Modifier.size(32.dp)) {
-                            CodaSfIcon(
-                                glyph = CodaSfGlyph.Queue,
-                                contentDescription = "播放列表",
-                                tint = spec.secondaryInk,
-                                size = 17.dp,
-                            )
-                        }
-                        IconButton(onClick = onToggleExpanded, enabled = expanded, modifier = Modifier.size(30.dp)) {
-                            CodaSfIcon(
-                                glyph = CodaSfGlyph.ChevronRight,
-                                contentDescription = "收起播放胶囊",
-                                tint = spec.mutedInk,
-                                size = 14.dp,
-                            )
-                        }
+                    }
+                    IconButton(onClick = onNext, enabled = actionsEnabled, modifier = Modifier.size(34.dp)) {
+                        CodaSfIcon(
+                            glyph = CodaSfGlyph.Forward,
+                            contentDescription = "下一首",
+                            tint = if (song != null) spec.foregroundInk else spec.mutedInk,
+                            size = 19.dp,
+                        )
+                    }
+                    IconButton(onClick = onOpenQueue, enabled = actionsEnabled, modifier = Modifier.size(32.dp)) {
+                        CodaSfIcon(
+                            glyph = CodaSfGlyph.Queue,
+                            contentDescription = "播放列表",
+                            tint = spec.secondaryInk,
+                            size = 17.dp,
+                        )
+                    }
+                    IconButton(onClick = onToggleExpanded, enabled = actionsEnabled, modifier = Modifier.size(30.dp)) {
+                        CodaSfIcon(
+                            glyph = CodaSfGlyph.ChevronRight,
+                            contentDescription = "收起播放胶囊",
+                            tint = spec.mutedInk,
+                            size = 14.dp,
+                        )
                     }
                 }
             }
