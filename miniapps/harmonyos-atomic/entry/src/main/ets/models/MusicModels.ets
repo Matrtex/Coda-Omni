@@ -72,10 +72,22 @@ function parseTimestampSec(raw: string): number {
   return Number.parseFloat(s) || 0;
 }
 
+function decodeHtmlEntities(raw: string): string {
+  if (!raw.includes('&')) return raw;
+  return raw
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&apos;/gi, "'")
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/gi, '"')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
+
 function parseYrcLines(raw: string): LyricLine[] {
   const rows: LyricLine[] = [];
   const lineRe = /^\[(\d+),(\d+)\](.*)$/;
-  const wordRe = /\((\d+),(\d+),\d+\)([^(]*)/g;
+  const wordRe = /\((\d+),(\d+),\d+\)(.*?)(?=\(\d+,\d+,\d+\)|$)/g;
   const lines = raw.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim();
@@ -88,11 +100,75 @@ function parseYrcLines(raw: string): LyricLine[] {
     let text = '';
     let wm = wordRe.exec(body);
     while (wm !== null) {
-      text += wm[3] ?? '';
+      text += decodeHtmlEntities(wm[3] ?? '');
       wm = wordRe.exec(body);
     }
     const clean = text.trim();
     if (clean.length > 0) rows.push({ time: startSec, text: clean, translation: '' });
+  }
+  rows.sort((a, b) => a.time - b.time);
+  return rows;
+}
+
+function parseQrcLines(raw: string): LyricLine[] {
+  const rows: LyricLine[] = [];
+  const lineRe = /^\[(\d+),(\d+)\](.*)$/;
+  const headerRe = /^\[[a-zA-Z]+:/;
+  const wordRe = /([\s\S]*?)\((\d+),(\d+)\)/g;
+  let hasQrcToken = false;
+  const lines = raw.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || trimmed.startsWith('{') || headerRe.test(trimmed)) continue;
+    const lm = lineRe.exec(trimmed);
+    if (!lm) continue;
+    const startSec = (Number.parseInt(lm[1], 10) || 0) / 1000;
+    const body = lm[3] ?? '';
+    wordRe.lastIndex = 0;
+    let text = '';
+    let matched = false;
+    let wm = wordRe.exec(body);
+    while (wm !== null) {
+      hasQrcToken = true;
+      matched = true;
+      text += decodeHtmlEntities(wm[1] ?? '');
+      wm = wordRe.exec(body);
+    }
+    const clean = matched
+      ? text.trim()
+      : !body.startsWith('(') && !body.startsWith('<')
+        ? decodeHtmlEntities(body).trim()
+        : '';
+    if (clean.length > 0) rows.push({ time: startSec, text: clean, translation: '' });
+  }
+  if (!hasQrcToken) return [];
+  rows.sort((a, b) => a.time - b.time);
+  return rows;
+}
+
+function parseKrcLines(raw: string): LyricLine[] {
+  const rows: LyricLine[] = [];
+  const lineRe = /^\[(\d+),(\d+)\](.*)$/;
+  const wordRe = /<(\d+),(\d+),\d+>([^<]*)/g;
+  const lines = raw.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    const lm = lineRe.exec(trimmed);
+    if (!lm) continue;
+    const startSec = (Number.parseInt(lm[1], 10) || 0) / 1000;
+    const body = lm[3] ?? '';
+    const firstTag = body.indexOf('<');
+    let text = firstTag > 0 ? decodeHtmlEntities(body.slice(0, firstTag)) : '';
+    wordRe.lastIndex = 0;
+    let matched = false;
+    let wm = wordRe.exec(body);
+    while (wm !== null) {
+      matched = true;
+      text += decodeHtmlEntities(wm[3] ?? '');
+      wm = wordRe.exec(body);
+    }
+    const clean = text.trim();
+    if (matched && clean.length > 0) rows.push({ time: startSec, text: clean, translation: '' });
   }
   rows.sort((a, b) => a.time - b.time);
   return rows;
@@ -116,7 +192,7 @@ function parseTtmlLines(xmlText: string): LyricLine[] {
       while (sm !== null) {
         const roleM = /\bttm:role\s*=\s*"([^"]*)"/i.exec(sm[1] ?? '');
         const role = roleM ? roleM[1] : '';
-        const content = (sm[2] ?? '').replace(/<[^>]+>/g, '');
+        const content = decodeHtmlEntities((sm[2] ?? '').replace(/<[^>]+>/g, ''));
         if (role === 'x-translation') {
           trans = trans ? `${trans} ${content.trim()}` : content.trim();
         } else if (role !== 'x-roman' && role !== 'x-bg') {
@@ -124,7 +200,7 @@ function parseTtmlLines(xmlText: string): LyricLine[] {
         }
         sm = spanRe.exec(pInner);
       }
-      const clean = (mainText || pInner.replace(/<[^>]+>/g, '')).trim();
+      const clean = (mainText || decodeHtmlEntities(pInner.replace(/<[^>]+>/g, ''))).trim();
       if (clean.length > 0) rows.push({ time: startSec, text: clean, translation: trans });
     }
     pm = pRe.exec(xmlText);
@@ -136,7 +212,7 @@ function parseTtmlLines(xmlText: string): LyricLine[] {
 function parseRawLrcLines(raw: string): LyricLine[] {
   if (!raw) return [];
   const rows: LyricLine[] = [];
-  const timeRe = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+  const timeRe = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
   const rawLines = raw.split(/\r?\n/);
 
   for (let i = 0; i < rawLines.length; i++) {
@@ -152,7 +228,7 @@ function parseRawLrcLines(raw: string): LyricLine[] {
       stamps.push(min * 60 + sec + ms / 1000);
       match = timeRe.exec(line);
     }
-    const text = line.replace(timeRe, '').trim();
+    const text = decodeHtmlEntities(line.replace(timeRe, '')).trim();
     if (stamps.length === 0 || !text) continue;
     for (let j = 0; j < stamps.length; j++) {
       rows.push({ time: stamps[j], text, translation: '' });
@@ -162,31 +238,84 @@ function parseRawLrcLines(raw: string): LyricLine[] {
   return rows;
 }
 
-export function parseLrcText(raw: string, translationRaw: string = ''): LyricLine[] {
+function parseAutoDetectLines(raw: string): LyricLine[] {
   const trimmed = raw.trim();
   if (!trimmed) return [];
   let rows: LyricLine[] = [];
-  if (trimmed.includes('<tt') || trimmed.includes('<p ')) {
-    rows = parseTtmlLines(trimmed);
-  } else if (trimmed.includes('](') && trimmed.includes(',')) {
-    rows = parseYrcLines(trimmed);
+  if (trimmed.includes('<tt') || trimmed.includes('<p ')) rows = parseTtmlLines(trimmed);
+  if (rows.length === 0 && trimmed.includes('<') && trimmed.includes('>') && trimmed.includes(',')) {
+    rows = parseKrcLines(trimmed);
   }
-  if (rows.length === 0) {
-    rows = parseRawLrcLines(trimmed);
+  if (rows.length === 0 && trimmed.includes('](') && trimmed.includes(',')) rows = parseYrcLines(trimmed);
+  if (rows.length === 0 && trimmed.includes('(') && trimmed.includes(')') && trimmed.includes(',')) {
+    rows = parseQrcLines(trimmed);
   }
+  if (rows.length === 0) rows = parseRawLrcLines(trimmed);
+  return rows;
+}
+
+export function parseLrcText(raw: string, translationRaw: string = ''): LyricLine[] {
+  const rows = parseAutoDetectLines(raw);
   if (translationRaw) {
-    const trans = parseRawLrcLines(translationRaw);
-    for (let i = 0; i < rows.length; i++) {
-      let minDiff = 0.36;
-      let matched = '';
-      for (let j = 0; j < trans.length; j++) {
-        const diff = Math.abs(trans[j].time - rows[i].time);
-        if (diff < minDiff) {
-          minDiff = diff;
-          matched = trans[j].text;
+    const valid = parseAutoDetectLines(translationRaw)
+      .filter((item) => item.text.trim().length > 0 && item.text.trim() !== '//')
+      .sort((a, b) => a.time - b.time);
+    const usedMain: boolean[] = rows.map((r) => r.translation.length > 0);
+    const usedAux: boolean[] = valid.map(() => false);
+    const tol = 0.5;
+
+    for (let j = 0; j < valid.length; j++) {
+      const aux = valid[j];
+      for (let i = 0; i < rows.length; i++) {
+        if (usedMain[i]) continue;
+        if (Math.abs(rows[i].time - aux.time) < 0.001) {
+          rows[i].translation = aux.text;
+          usedMain[i] = true;
+          usedAux[j] = true;
+          break;
+        }
+        if (rows[i].time > aux.time + 0.001) break;
+      }
+    }
+
+    for (let j = 0; j < valid.length; j++) {
+      if (usedAux[j]) continue;
+      const aux = valid[j];
+      let prevBound = -1e12;
+      for (let p = j - 1; p >= 0; p--) {
+        if (valid[p].time < aux.time) {
+          prevBound = valid[p].time + 0.001;
+          break;
         }
       }
-      if (matched && matched !== '//') rows[i].translation = matched;
+      let nextBound = 1e12;
+      for (let n = j + 1; n < valid.length; n++) {
+        if (valid[n].time > aux.time) {
+          nextBound = valid[n].time - 0.001;
+          break;
+        }
+      }
+      const lo = Math.max(prevBound, aux.time - tol);
+      const hi = Math.min(nextBound, aux.time + tol);
+      if (lo > hi) continue;
+
+      let bestIdx = -1;
+      let bestDiff = tol + 0.001;
+      for (let i = 0; i < rows.length; i++) {
+        if (usedMain[i]) continue;
+        if (rows[i].time < lo) continue;
+        if (rows[i].time > hi) break;
+        const diff = Math.abs(rows[i].time - aux.time);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        rows[bestIdx].translation = aux.text;
+        usedMain[bestIdx] = true;
+        usedAux[j] = true;
+      }
     }
   }
   return rows;

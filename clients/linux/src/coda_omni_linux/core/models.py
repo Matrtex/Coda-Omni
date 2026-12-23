@@ -31,7 +31,10 @@ QUALITY_TIERS: tuple[tuple[str, str, str], ...] = (
 
 LRC_TIME_RE = re.compile(r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]')
 YRC_LINE_RE = re.compile(r'^\[(\d+),(\d+)\](.*)$')
-YRC_WORD_RE = re.compile(r'\((\d+),(\d+),\d+\)([^(]*)')
+HEADER_TAG_RE = re.compile(r'^\[[a-zA-Z]+:')
+YRC_WORD_RE = re.compile(r'\((\d+),(\d+),\d+\)(.*?)(?=\(\d+,\d+,\d+\)|$)')
+QRC_WORD_RE = re.compile(r'([\s\S]*?)\((\d+),(\d+)\)')
+KRC_WORD_RE = re.compile(r'<(\d+),(\d+),\d+>([^<]*)')
 TTML_P_RE = re.compile(r'<p\b([^>]*)>([\s\S]*?)</p>', re.I)
 TTML_SPAN_RE = re.compile(r'<span\b([^>]*)>([\s\S]*?)</span>', re.I)
 HTML_TAG_RE = re.compile(r'<[^>]+>')
@@ -163,6 +166,18 @@ def _get_attr(attrs: str, name: str) -> str | None:
     return html.unescape(m.group(1)) if m else None
 
 
+def _normalize_trimmed_words(words: list[LyricWord]) -> str:
+    while words and not words[0].text.strip():
+        words.pop(0)
+    while words and not words[-1].text.strip():
+        words.pop()
+    if not words:
+        return ''
+    words[0].text = words[0].text.lstrip()
+    words[-1].text = words[-1].text.rstrip()
+    return ''.join(w.text for w in words)
+
+
 def parse_yrc(yrc_text: str) -> list[LyricLine]:
     lines: list[LyricLine] = []
     for raw in yrc_text.splitlines():
@@ -179,12 +194,85 @@ def parse_yrc(yrc_text: str) -> list[LyricLine]:
         for wm in YRC_WORD_RE.finditer(body):
             ws = int(wm.group(1))
             wd = int(wm.group(2))
-            wt = wm.group(3)
+            wt = html.unescape(wm.group(3))
             if wt:
                 words.append(LyricWord(text=wt, start_ms=ws, end_ms=ws + max(wd, 1)))
-        text = ''.join(w.text for w in words).strip()
+        text = _normalize_trimmed_words(words)
         if text:
-            lines.append(LyricLine(start_ms=start_ms, end_ms=start_ms + max(dur_ms, 1), text=text, words=words))
+            end_ms = max(start_ms + max(dur_ms, 1), words[-1].end_ms)
+            lines.append(LyricLine(start_ms=start_ms, end_ms=end_ms, text=text, words=words))
+    lines.sort(key=lambda item: item.start_ms)
+    return lines
+
+
+def parse_qrc(qrc_text: str) -> list[LyricLine]:
+    candidates: list[tuple[int, int, list[LyricWord], str]] = []
+    has_qrc_token = False
+    for raw in qrc_text.splitlines():
+        trimmed = raw.strip()
+        if not trimmed or trimmed.startswith('{') or HEADER_TAG_RE.match(trimmed):
+            continue
+        lm = YRC_LINE_RE.match(trimmed)
+        if not lm:
+            continue
+        start_ms = int(lm.group(1))
+        dur_ms = int(lm.group(2))
+        body = lm.group(3)
+        words: list[LyricWord] = []
+        for wm in QRC_WORD_RE.finditer(body):
+            has_qrc_token = True
+            wt = html.unescape(wm.group(1))
+            ws = int(wm.group(2))
+            wd = int(wm.group(3))
+            if wt:
+                words.append(LyricWord(text=wt, start_ms=ws, end_ms=ws + max(wd, 1)))
+        fallback = html.unescape(body).strip() if not words and not body.startswith(('(', '<')) else ''
+        candidates.append((start_ms, dur_ms, words, fallback))
+
+    if not has_qrc_token:
+        return []
+    lines: list[LyricLine] = []
+    for start_ms, dur_ms, words, fallback in candidates:
+        if words:
+            text = _normalize_trimmed_words(words)
+            if text:
+                end_ms = max(start_ms + max(dur_ms, 1), words[-1].end_ms)
+                lines.append(LyricLine(start_ms=start_ms, end_ms=end_ms, text=text, words=words))
+        elif fallback:
+            lines.append(LyricLine(start_ms=start_ms, end_ms=start_ms + max(dur_ms, 1), text=fallback))
+    lines.sort(key=lambda item: item.start_ms)
+    return lines
+
+
+def parse_krc(krc_text: str) -> list[LyricLine]:
+    lines: list[LyricLine] = []
+    for raw in krc_text.splitlines():
+        trimmed = raw.strip()
+        lm = YRC_LINE_RE.match(trimmed)
+        if not lm:
+            continue
+        start_ms = int(lm.group(1))
+        dur_ms = int(lm.group(2))
+        body = lm.group(3)
+        words: list[LyricWord] = []
+        first_tag_idx = body.find('<')
+        if first_tag_idx > 0:
+            lead = html.unescape(body[:first_tag_idx])
+            if lead.strip():
+                words.append(LyricWord(text=lead, start_ms=start_ms, end_ms=start_ms + 1))
+        for wm in KRC_WORD_RE.finditer(body):
+            offset = int(wm.group(1))
+            wd = int(wm.group(2))
+            wt = html.unescape(wm.group(3))
+            ws = start_ms + offset
+            if len(words) == 1 and first_tag_idx > 0 and words[0].end_ms == start_ms + 1 and ws > start_ms:
+                words[0].end_ms = ws
+            if wt:
+                words.append(LyricWord(text=wt, start_ms=ws, end_ms=ws + max(wd, 1)))
+        text = _normalize_trimmed_words(words)
+        if text:
+            end_ms = max(start_ms + max(dur_ms, 1), words[-1].end_ms)
+            lines.append(LyricLine(start_ms=start_ms, end_ms=end_ms, text=text, words=words))
     lines.sort(key=lambda item: item.start_ms)
     return lines
 
@@ -246,28 +334,117 @@ def parse_ttml(xml_text: str) -> list[LyricLine]:
 
 
 def _parse_lrc_raw(raw: str) -> list[LyricLine]:
-    result: list[LyricLine] = []
+    timeline: list[tuple[int, str]] = []
     if not raw:
-        return result
+        return []
     for line in raw.splitlines():
         matches = list(LRC_TIME_RE.finditer(line))
         if not matches:
             continue
-        text = LRC_TIME_RE.sub('', line).strip()
-        if not text:
-            continue
+        text = html.unescape(LRC_TIME_RE.sub('', line)).strip()
         for m in matches:
             minute = int(m.group(1))
             sec = int(m.group(2))
             frac = m.group(3) or '0'
             frac_ms = int(frac) * 100 if len(frac) == 1 else (int(frac) * 10 if len(frac) == 2 else int(frac[:3]))
             start_ms = minute * 60_000 + sec * 1000 + frac_ms
-            result.append(LyricLine(start_ms=start_ms, end_ms=start_ms + 4000, text=text))
+            timeline.append((start_ms, text))
 
-    result.sort(key=lambda item: item.start_ms)
-    for idx, item in enumerate(result):
-        item.end_ms = max(item.start_ms + 200, result[idx + 1].start_ms) if idx + 1 < len(result) else item.start_ms + 5000
+    timeline.sort(key=lambda item: item[0])
+    result: list[LyricLine] = []
+    for idx, (start_ms, text) in enumerate(timeline):
+        if not text:
+            continue
+        end_ms = start_ms + 5000
+        for j in range(idx + 1, len(timeline)):
+            if timeline[j][0] > start_ms:
+                end_ms = max(start_ms + 200, timeline[j][0])
+                break
+        result.append(LyricLine(start_ms=start_ms, end_ms=end_ms, text=text))
     return result
+
+
+def _parse_auto_detect(raw: str) -> list[LyricLine]:
+    trimmed = (raw or '').strip()
+    if not trimmed:
+        return []
+    if '<tt' in trimmed or '<p ' in trimmed:
+        ttml = parse_ttml(trimmed)
+        if ttml:
+            return ttml
+    if '<' in trimmed and '>' in trimmed and ',' in trimmed:
+        krc = parse_krc(trimmed)
+        if krc:
+            return krc
+    if '](' in trimmed and ',' in trimmed:
+        yrc = parse_yrc(trimmed)
+        if yrc:
+            return yrc
+    if '(' in trimmed and ')' in trimmed and ',' in trimmed:
+        qrc = parse_qrc(trimmed)
+        if qrc:
+            return qrc
+    return _parse_lrc_raw(trimmed)
+
+
+def _merge_aux_lines(lines: list[LyricLine], aux_lines: list[LyricLine], attr: str, tolerance_ms: int = 500) -> None:
+    if not lines or not aux_lines:
+        return
+    valid_aux = sorted(
+        (a for a in aux_lines if a.text.strip() and a.text.strip() != '//'),
+        key=lambda item: item.start_ms,
+    )
+    if not valid_aux:
+        return
+    used_main = [bool(getattr(line, attr)) for line in lines]
+    used_aux = [False] * len(valid_aux)
+
+    for j, aux in enumerate(valid_aux):
+        for i, line in enumerate(lines):
+            if used_main[i]:
+                continue
+            if line.start_ms == aux.start_ms:
+                setattr(line, attr, aux.text)
+                used_main[i] = True
+                used_aux[j] = True
+                break
+            if line.start_ms > aux.start_ms:
+                break
+
+    for j, aux in enumerate(valid_aux):
+        if used_aux[j]:
+            continue
+        prev_bound = -10**12
+        for p in range(j - 1, -1, -1):
+            if valid_aux[p].start_ms < aux.start_ms:
+                prev_bound = valid_aux[p].start_ms + 1
+                break
+        next_bound = 10**12
+        for n in range(j + 1, len(valid_aux)):
+            if valid_aux[n].start_ms > aux.start_ms:
+                next_bound = valid_aux[n].start_ms - 1
+                break
+        lo = max(prev_bound, aux.start_ms - tolerance_ms)
+        hi = min(next_bound, aux.start_ms + tolerance_ms)
+        if lo > hi:
+            continue
+        best_idx = -1
+        best_diff = tolerance_ms + 1
+        for i, line in enumerate(lines):
+            if used_main[i]:
+                continue
+            if line.start_ms < lo:
+                continue
+            if line.start_ms > hi:
+                break
+            diff = abs(line.start_ms - aux.start_ms)
+            if diff < best_diff:
+                best_diff = diff
+                best_idx = i
+        if best_idx >= 0:
+            setattr(lines[best_idx], attr, aux.text)
+            used_main[best_idx] = True
+            used_aux[j] = True
 
 
 def parse_lrc(
@@ -276,25 +453,11 @@ def parse_lrc(
     filter_metadata: bool = True,
     romanization_lrc: str | None = None,
 ) -> list[LyricLine]:
-    trimmed = (raw_lrc or '').strip()
-    lines: list[LyricLine] = []
-    if '<tt' in trimmed or '<p ' in trimmed:
-        lines = parse_ttml(trimmed)
-    elif '](' in trimmed and ',' in trimmed:
-        lines = parse_yrc(trimmed)
-    if not lines:
-        lines = _parse_lrc_raw(trimmed)
+    lines = _parse_auto_detect(raw_lrc)
 
     for aux_raw, attr in ((translation_lrc, 'translation'), (romanization_lrc, 'romanization')):
-        if not aux_raw:
-            continue
-        aux = _parse_lrc_raw(aux_raw)
-        for line in lines:
-            candidates = [t for t in aux if abs(t.start_ms - line.start_ms) <= 350]
-            if candidates:
-                best = min(candidates, key=lambda t: abs(t.start_ms - line.start_ms))
-                if best.text and best.text != '//':
-                    setattr(line, attr, best.text)
+        if aux_raw:
+            _merge_aux_lines(lines, _parse_auto_detect(aux_raw), attr)
 
     if filter_metadata and len(lines) > 3:
         start = 0

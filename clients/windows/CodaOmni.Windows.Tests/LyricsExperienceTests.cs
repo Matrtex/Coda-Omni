@@ -115,6 +115,27 @@ internal static class LyricsExperienceTests
         var smartProg = KaraokeLyricHelper.ComputeEffectiveLineProgress(lrcLongGap, 87_000, 0, nextLineStartMs: 98_140);
         AssertTrue(smartProg >= 0.95, "无逐字纯 LRC 遇到长间奏时自动按有效演唱时长限幅不再拖慢滞后");
 
+        // 5b. QRC 逐字解析、KRC 前导文本与两阶段邻域双轨对齐回归
+        var qrcSample = "[ti:测试]\n[kana:0]\n[1000,2500]夜(1000,400)色(1400,600)(合)(2000,500) &amp; 风(2500,1000)\n[4000,1500]晴(4000,700)天(4700,800)";
+        var qrcTrans = "[1080,2500]Night(1080,500) &amp; Wind(1580,500)\n[4100,1500]Sunny(4100,800)";
+        var qrcLines = LyricParser.ParseLrc(qrcSample, qrcTrans, filterMetadata: false);
+        AssertEqual(qrcLines.Count, 2, "QRC 正确跳过头部元标签并解析逐字行");
+        AssertEqual(qrcLines[0].Text, "夜色(合) & 风", "QRC 完整保留词内括号并解码 HTML 实体");
+        AssertEqual(string.Concat(qrcLines[0].Words.Select(w => w.Text)), qrcLines[0].Text, "QRC Words 与 Text 字符完全一致");
+        AssertEqual(qrcLines[0].Translation, "Night & Wind", "QRC 辅助译文轨按邻域容差精准对齐");
+
+        var krcLeadLines = LyricParser.ParseLrc("[1000,2000]男：<200,500,0>星<700,600,0>河", filterMetadata: false);
+        AssertEqual(krcLeadLines[0].Text, "男：星河", "KRC 完整保留首标签前导文本");
+        AssertEqual(krcLeadLines[0].Words[0].EndMs, 1200L, "KRC 前导文本结束时间对齐首个逐字标签");
+
+        var alignedLines = LyricParser.ParseLrc(
+            "[00:10.00]第一句\n[00:10.25]插句无译文\n[00:15.00]第二句",
+            "[00:10.00]Line One\n[00:15.12]Line Two",
+            filterMetadata: false);
+        AssertEqual(alignedLines[0].Translation, "Line One", "两阶段对齐第一阶段精确匹配译文");
+        AssertTrue(string.IsNullOrEmpty(alignedLines[1].Translation), "已消费译文绝不重复贴给邻近无译文行");
+        AssertEqual(alignedLines[2].Translation, "Line Two", "两阶段对齐第二阶段按容差匹配后续译文");
+
         // 6. 连续景深聚焦曲线（播放态与手动滚动浏览态均保留聚焦带外的景深虚化，杜绝滚动时全部骤亮显现）
         var focusLine = new LyricLineItem { Text = "测试聚焦行" };
         focusLine.ApplyContinuousFocus(0.0, lightBackdrop: false, browseClearFactor: 1.0, isPlaybackActiveLine: false);

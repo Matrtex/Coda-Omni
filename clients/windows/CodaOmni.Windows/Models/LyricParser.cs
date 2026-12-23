@@ -92,7 +92,7 @@ public static partial class LyricParser
             var ttml = ParseTtml(trimmed);
             if (ttml.Count > 0) return ttml;
         }
-        if (trimmed.Contains("]<", StringComparison.Ordinal) && trimmed.Contains(','))
+        if (trimmed.Contains('<') && trimmed.Contains('>') && trimmed.Contains(','))
         {
             var krc = ParseKrc(trimmed);
             if (krc.Count > 0) return krc;
@@ -101,6 +101,11 @@ public static partial class LyricParser
         {
             var yrc = ParseYrc(trimmed);
             if (yrc.Count > 0) return yrc;
+        }
+        if (trimmed.Contains('(') && trimmed.Contains(')') && trimmed.Contains(','))
+        {
+            var qrc = ParseQrc(trimmed);
+            if (qrc.Count > 0) return qrc;
         }
         if (trimmed.Contains('<') && trimmed.Contains('>') && trimmed.Contains(','))
         {
@@ -120,15 +125,30 @@ public static partial class LyricParser
             if (!lm.Success) continue;
             var startMs = long.Parse(lm.Groups[1].Value, CultureInfo.InvariantCulture);
             var durationMs = long.Parse(lm.Groups[2].Value, CultureInfo.InvariantCulture);
+            var body = lm.Groups[3].Value;
             var words = new List<LyricWordSpan>();
-            foreach (Match wm in KrcWordRegex().Matches(lm.Groups[3].Value))
+            var firstTagIdx = body.IndexOf('<');
+            if (firstTagIdx > 0)
+            {
+                var lead = WebUtility.HtmlDecode(body[..firstTagIdx]);
+                if (!string.IsNullOrWhiteSpace(lead))
+                {
+                    words.Add(new LyricWordSpan { Text = lead, StartMs = startMs, EndMs = startMs + 1 });
+                }
+            }
+            foreach (Match wm in KrcWordRegex().Matches(body))
             {
                 var off = long.Parse(wm.Groups[1].Value, CultureInfo.InvariantCulture);
                 var wd = long.Parse(wm.Groups[2].Value, CultureInfo.InvariantCulture);
-                var wt = wm.Groups[3].Value;
+                var wt = WebUtility.HtmlDecode(wm.Groups[3].Value);
+                var ws = startMs + off;
+                if (words.Count == 1 && firstTagIdx > 0 && words[0].EndMs == startMs + 1 && ws > startMs)
+                {
+                    words[0].EndMs = ws;
+                }
                 if (!string.IsNullOrEmpty(wt))
                 {
-                    words.Add(new LyricWordSpan { Text = wt, StartMs = startMs + off, EndMs = startMs + off + Math.Max(wd, 1) });
+                    words.Add(new LyricWordSpan { Text = wt, StartMs = ws, EndMs = ws + Math.Max(wd, 1) });
                 }
             }
             var text = NormalizeTrimmedWords(words);
@@ -455,44 +475,6 @@ public static partial class LyricParser
     {
         var m = Regex.Match(attrs, $@"(?:^|\s){Regex.Escape(name)}\s*=\s*""([^""]*)""", RegexOptions.IgnoreCase);
         return m.Success ? WebUtility.HtmlDecode(m.Groups[1].Value) : null;
-    }
-
-    private static List<LyricLineItem> ParseAuxLines(string raw)
-    {
-        var trimmed = raw.Trim();
-        if (trimmed.Contains("](", StringComparison.Ordinal) && trimmed.Contains(','))
-        {
-            var yrc = ParseYrc(trimmed);
-            if (yrc.Count > 0) return yrc;
-        }
-        return ParseRawLrcLines(trimmed);
-    }
-
-    private static void MergeAuxLines(List<LyricLineItem> lines, List<LyricLineItem> auxLines, bool isTranslation)
-    {
-        if (auxLines.Count == 0) return;
-        // 主副时间轴均已排序，双指针向前匹配，距离相同时保留最先出现的行。
-        var current = 0;
-        var next = 1;
-        foreach (var line in lines)
-        {
-            while (next < auxLines.Count)
-            {
-                if (auxLines[next].StartMs == auxLines[current].StartMs)
-                {
-                    next++;
-                    continue;
-                }
-                if (Math.Abs(auxLines[next].StartMs - line.StartMs) >= Math.Abs(auxLines[current].StartMs - line.StartMs))
-                    break;
-                current = next++;
-            }
-            var best = auxLines[current];
-            if (Math.Abs(best.StartMs - line.StartMs) > 650 || string.IsNullOrWhiteSpace(best.Text) || best.Text == "//")
-                continue;
-            if (isTranslation) line.Translation = best.Text;
-            else line.Romanization = best.Text;
-        }
     }
 
     private static List<LyricLineItem> ParseRawLrcLines(string text)
