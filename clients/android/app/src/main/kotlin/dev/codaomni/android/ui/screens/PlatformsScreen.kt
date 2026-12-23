@@ -1,4 +1,4 @@
-// Android「我的」个人中心视图：主屏聚焦个人歌单与本地音频，将音乐平台管理与设置收敛至顶部二级深入页面，不打扰日常听歌。
+// Android「我的」极简个人中心主视图：清爽身份条、三宫格个人音乐资产（喜欢/最近/本地）与歌单优先展示，平台与设置收敛至右上角小图标跳转屏。
 
 package dev.codaomni.android.ui.screens
 
@@ -10,15 +10,21 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -29,26 +35,30 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.AppFeedState
-import dev.codaomni.android.playback.OemMediaCompat
-import dev.codaomni.android.ui.components.HomeSectionHeader
+import dev.codaomni.android.ui.components.CodaSfGlyph
+import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlatformAuthDialog
 import dev.codaomni.android.ui.components.PlaylistGroupFilterBar
-import dev.codaomni.android.ui.components.ProfileHeaderHubCard
+import dev.codaomni.android.ui.components.ProfileIdentityStrip
 import dev.codaomni.android.ui.components.ProfilePlaylistListRow
+import dev.codaomni.android.ui.components.ProfileQuickAssetStrip
 import dev.codaomni.android.ui.components.ProfileSubpage
+import dev.codaomni.android.ui.components.ProfileSubpageHeader
+import dev.codaomni.android.ui.components.ProfileTrackCollectionSubpage
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
-import dev.codaomni.android.ui.components.TrackItemRow
-import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
-import dev.codaomni.android.ui.components.rememberPageTopInset
 import dev.codaomni.android.ui.components.rememberPersistentLazyListState
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
@@ -73,12 +83,15 @@ fun PlatformsScreen(
     bridge: BridgeApiClient,
     feedState: AppFeedState,
     initialPlatforms: List<PlatformAccountModel>,
+    activeSubpage: ProfileSubpage,
+    onChangeSubpage: (ProfileSubpage) -> Unit,
     bridgeUrlInput: String,
     onBridgeUrlChange: (String) -> Unit,
     onConnectBridge: () -> Unit,
     plugins: List<PluginSummaryModel>,
     localTracks: List<SongModel>,
     likedTracks: List<SongModel>,
+    recentTracks: List<SongModel>,
     activeSongKey: String?,
     activePlaylistKey: String?,
     isPlaying: Boolean,
@@ -103,7 +116,6 @@ fun PlatformsScreen(
 ) {
     val scope = rememberCoroutineScope()
     val spec = LiquidGlassSpec.of(isLight)
-    var activeSubpage by remember { mutableStateOf(ProfileSubpage.NONE) }
     var hubUrlInput by remember { mutableStateOf(bridge.pluginEngine.getHubUrl()) }
     var busyPluginId by remember { mutableStateOf<String?>(null) }
     var pluginUrlInput by remember { mutableStateOf("") }
@@ -117,29 +129,20 @@ fun PlatformsScreen(
     var detailLoading by remember { mutableStateOf(false) }
     var pendingPlayJob by remember { mutableStateOf<Job?>(null) }
 
-    val oemProfile = remember { OemMediaCompat.detectOemProfile() }
     val hubCatalog = feedState.hubCatalog
     val userPlaylists = feedState.homeUserPlaylists
     val playlistGroups = remember(userPlaylists) { groupUserPlaylistsByPlatform(userPlaylists) }
+    val loggedInPlatforms = remember(platforms) { platforms.filter { it.loggedIn } }
 
     LaunchedEffect(initialPlatforms) {
-        if (initialPlatforms.isNotEmpty() || platforms.isEmpty()) {
-            platforms = initialPlatforms
-        }
+        if (initialPlatforms.isNotEmpty() || platforms.isEmpty()) platforms = initialPlatforms
     }
-
     LaunchedEffect(playlistGroups) {
-        if (selectedGroupKey != "all" && playlistGroups.none { it.key == selectedGroupKey }) {
-            selectedGroupKey = "all"
-        }
+        if (selectedGroupKey != "all" && playlistGroups.none { it.key == selectedGroupKey }) selectedGroupKey = "all"
     }
 
     BackHandler(enabled = openedPlaylist != null || activeSubpage != ProfileSubpage.NONE) {
-        if (openedPlaylist != null) {
-            openedPlaylist = null
-        } else {
-            activeSubpage = ProfileSubpage.NONE
-        }
+        if (openedPlaylist != null) openedPlaylist = null else onChangeSubpage(ProfileSubpage.NONE)
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -153,14 +156,8 @@ fun PlatformsScreen(
         focusedPlaceholderColor = spec.mutedInk,
         unfocusedPlaceholderColor = spec.mutedInk,
     )
-    val primaryBtnColors = ButtonDefaults.buttonColors(
-        containerColor = spec.primaryCtaBg,
-        contentColor = spec.primaryCtaFg,
-    )
-    val secondaryBtnColors = ButtonDefaults.buttonColors(
-        containerColor = spec.secondaryCtaBg,
-        contentColor = spec.secondaryCtaFg,
-    )
+    val primaryBtnColors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg)
+    val secondaryBtnColors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg)
 
     LaunchedEffect(plugins.size, bridgeUrlInput) {
         coroutineScope {
@@ -172,9 +169,7 @@ fun PlatformsScreen(
                 feedState.hubCatalog = cat
                 feedState.hubCatalogInitialized = true
             }
-            if (cat.repoUrl.isNotBlank() && hubUrlInput.isBlank()) {
-                hubUrlInput = cat.repoUrl
-            }
+            if (cat.repoUrl.isNotBlank() && hubUrlInput.isBlank()) hubUrlInput = cat.repoUrl
         }
     }
 
@@ -182,10 +177,7 @@ fun PlatformsScreen(
         openedPlaylist = playlist
         val cached = feedState.getCachedPlaylistDetail(playlist.sourceId, playlist.id)
         detailTracks = cached.orEmpty()
-        if (cached != null) {
-            detailLoading = false
-            return
-        }
+        if (cached != null) { detailLoading = false; return }
         detailLoading = true
         scope.launch {
             val loaded = feedState.fetchPlaylistDetailCached(bridge, playlist.sourceId, playlist.id, playlist.name)
@@ -197,19 +189,13 @@ fun PlatformsScreen(
     }
 
     fun playPlaylistDirectly(playlist: PlaylistItemModel) {
-        if (activePlaylistKey == playlist.playlistKey) {
-            onTogglePlayPause()
-            return
-        }
+        if (activePlaylistKey == playlist.playlistKey) { onTogglePlayPause(); return }
         pendingPlayJob?.cancel()
         onStatusMessage("正在加载歌单「${playlist.name}」…")
         pendingPlayJob = scope.launch {
             val loaded = feedState.fetchPlaylistDetailCached(bridge, playlist.sourceId, playlist.id, playlist.name)
-            if (loaded.isEmpty()) {
-                onStatusMessage("暂未获取到「${playlist.name}」的曲目")
-            } else {
-                onPlayTracks(loaded, 0, playlist.playlistKey)
-            }
+            if (loaded.isEmpty()) onStatusMessage("暂未获取到「${playlist.name}」的曲目")
+            else onPlayTracks(loaded, 0, playlist.playlistKey)
         }
     }
 
@@ -229,11 +215,62 @@ fun PlatformsScreen(
         ) { subpage ->
             when (subpage) {
                 ProfileSubpage.SETTINGS -> {
-                    val topInset = rememberPageTopInset()
-                    Column(modifier = Modifier.fillMaxSize().padding(top = topInset), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ProfileSubpageBackPill(title = "设置与关于", spec = spec) { activeSubpage = ProfileSubpage.NONE }
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        ProfileSubpageHeader(title = "设置与关于", isLight = isLight, spec = spec, onBack = { onChangeSubpage(ProfileSubpage.NONE) })
                         SettingsScreen(bridge = bridge, isLight = isLight, onRefreshBridge = onRefreshAll)
                     }
+                    return@AnimatedContent
+                }
+
+                ProfileSubpage.LIKED -> {
+                    ProfileTrackCollectionSubpage(
+                        title = "我喜欢的",
+                        emptyTitle = "还没有收藏的歌曲",
+                        emptyHint = "在播放页点亮红心，或登录音乐平台同步喜爱曲目",
+                        tracks = likedTracks,
+                        activeSongKey = activeSongKey,
+                        isPlaying = isPlaying,
+                        isLight = isLight,
+                        spec = spec,
+                        onBack = { onChangeSubpage(ProfileSubpage.NONE) },
+                        onPlayTrack = { idx -> onPlayTracks(likedTracks, idx, null) },
+                        onEnqueueNext = onEnqueueNext,
+                    )
+                    return@AnimatedContent
+                }
+
+                ProfileSubpage.RECENT -> {
+                    ProfileTrackCollectionSubpage(
+                        title = "最近播放",
+                        emptyTitle = "暂无播放记录",
+                        emptyHint = "收听任意歌曲后，你的播放足迹会保存在这里",
+                        tracks = recentTracks,
+                        activeSongKey = activeSongKey,
+                        isPlaying = isPlaying,
+                        isLight = isLight,
+                        spec = spec,
+                        onBack = { onChangeSubpage(ProfileSubpage.NONE) },
+                        onPlayTrack = { idx -> onPlayTracks(recentTracks, idx, null) },
+                        onEnqueueNext = onEnqueueNext,
+                    )
+                    return@AnimatedContent
+                }
+
+                ProfileSubpage.LOCAL -> {
+                    ProfileTrackCollectionSubpage(
+                        title = "本地音乐",
+                        emptyTitle = "暂未导入本机音频",
+                        emptyHint = "支持 FLAC / WAV / ALAC / MP3 / M4A 等离线音轨",
+                        tracks = localTracks,
+                        activeSongKey = activeSongKey,
+                        isPlaying = isPlaying,
+                        isLight = isLight,
+                        spec = spec,
+                        onBack = { onChangeSubpage(ProfileSubpage.NONE) },
+                        onPlayTrack = { idx -> onPlayTracks(localTracks, idx, null) },
+                        onEnqueueNext = onEnqueueNext,
+                        onImportLocal = onImportLocalAudio,
+                    )
                     return@AnimatedContent
                 }
 
@@ -261,7 +298,7 @@ fun PlatformsScreen(
                         fieldColors = fieldColors,
                         primaryBtnColors = primaryBtnColors,
                         secondaryBtnColors = secondaryBtnColors,
-                        onBack = { activeSubpage = ProfileSubpage.NONE },
+                        onBack = { onChangeSubpage(ProfileSubpage.NONE) },
                         onRefreshDiscovery = {
                             scope.launch {
                                 busyPluginId = "__refresh__"
@@ -315,8 +352,7 @@ fun PlatformsScreen(
                                 }.onSuccess { cnt ->
                                     platforms = bridge.fetchAuthSummary()
                                     feedState.hubCatalog = bridge.fetchBootstrap()
-                                    onAuthChanged()
-                                    onRefreshAll()
+                                    onAuthChanged(); onRefreshAll()
                                     onStatusMessage("已完成 $cnt 个平台插件的本地沙盒安装")
                                 }.onFailure { onStatusMessage("批量下载失败：${it.message}") }
                                 busyPluginId = null
@@ -330,8 +366,7 @@ fun PlatformsScreen(
                                 }.onSuccess {
                                     platforms = bridge.fetchAuthSummary()
                                     feedState.hubCatalog = bridge.fetchBootstrap()
-                                    onAuthChanged()
-                                    onRefreshAll()
+                                    onAuthChanged(); onRefreshAll()
                                     onStatusMessage("「${entry.name}」已下载并在本机沙盒激活")
                                 }.onFailure { onStatusMessage("下载「${entry.name}」失败：${it.message}") }
                                 busyPluginId = null
@@ -361,8 +396,7 @@ fun PlatformsScreen(
                                 if (bridge.uninstallPlugin(pluginId)) {
                                     platforms = bridge.fetchAuthSummary()
                                     feedState.hubCatalog = bridge.fetchBootstrap()
-                                    onAuthChanged()
-                                    onRefreshAll()
+                                    onAuthChanged(); onRefreshAll()
                                     onStatusMessage("已卸载「$name」")
                                 }
                                 busyPluginId = null
@@ -380,7 +414,6 @@ fun PlatformsScreen(
                 ProfileSubpage.NONE -> Unit
             }
 
-            val loggedInCount = platforms.count { it.loggedIn }
             val visiblePlaylists = remember(userPlaylists, playlistGroups, selectedGroupKey) {
                 if (selectedGroupKey == "all") userPlaylists
                 else playlistGroups.firstOrNull { it.key == selectedGroupKey }?.playlists ?: userPlaylists
@@ -393,52 +426,80 @@ fun PlatformsScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = scrollPadding,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item(key = "mobile-hub-card") {
-                    ProfileHeaderHubCard(
+                item(key = "profile-identity-strip") {
+                    ProfileIdentityStrip(
                         loggedInAccount = loggedInAccount,
+                        loggedInPlatforms = loggedInPlatforms,
                         headerAvatarBmp = headerAvatarBmp,
-                        loggedInCount = loggedInCount,
+                        playlistCount = userPlaylists.size,
                         installedPlatformCount = platforms.size,
-                        romName = oemProfile.romName,
-                        isLight = isLight,
                         spec = spec,
-                        onImportLocalAudio = onImportLocalAudio,
-                        onRefreshAll = {
-                            onRefreshAll()
-                            onStatusMessage("已刷新全平台推荐与歌单数据")
-                        },
-                        onOpenPlatformManager = { activeSubpage = ProfileSubpage.PLATFORM_MANAGER },
-                        onOpenSettings = { activeSubpage = ProfileSubpage.SETTINGS },
+                        onOpenPlatformManager = { onChangeSubpage(ProfileSubpage.PLATFORM_MANAGER) },
                     )
                 }
 
-                if (localTracks.isNotEmpty()) {
-                    item(key = "profile-local-header") {
-                        HomeSectionHeader("本地音频", localTracks.size.toString(), spec, onClick = null)
-                    }
-                    itemsIndexed(localTracks, key = { idx, song -> "prof-loc-${song.songKey}-$idx" }) { idx, song ->
-                        TrackItemRow(
-                            song = song,
-                            isActive = activeSongKey == song.songKey,
-                            isPlaying = isPlaying,
-                            isLight = isLight,
-                            onPlay = { onPlayTracks(localTracks, idx, null) },
-                            onEnqueueNext = { onEnqueueNext(song) },
-                            showDivider = idx + 1 < localTracks.size,
-                        )
-                    }
+                item(key = "profile-quick-assets") {
+                    ProfileQuickAssetStrip(
+                        likedCount = likedTracks.size,
+                        recentCount = recentTracks.size,
+                        localCount = localTracks.size,
+                        isLight = isLight,
+                        spec = spec,
+                        onOpenLiked = { onChangeSubpage(ProfileSubpage.LIKED) },
+                        onOpenRecent = { onChangeSubpage(ProfileSubpage.RECENT) },
+                        onOpenLocal = { onChangeSubpage(ProfileSubpage.LOCAL) },
+                    )
                 }
 
                 item(key = "profile-playlists-header") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        HomeSectionHeader(
-                            title = "我的歌单",
-                            countBadge = if (userPlaylists.isNotEmpty()) userPlaylists.size.toString() else null,
-                            spec = spec,
-                            onClick = null,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Text(
+                                    text = "我的歌单",
+                                    color = spec.foregroundInk,
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                                if (userPlaylists.isNotEmpty()) {
+                                    Text(
+                                        text = userPlaylists.size.toString(),
+                                        color = spec.mutedInk,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(spec.surfaceCardBg)
+                                    .semantics { contentDescription = "刷新歌单" }
+                                    .clickable {
+                                        onRefreshAll()
+                                        onStatusMessage("已刷新歌单与推荐数据")
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CodaSfIcon(glyph = CodaSfGlyph.Refresh, tint = spec.secondaryInk, size = 14.dp)
+                            }
+                        }
+
                         if (playlistGroups.isNotEmpty()) {
                             PlaylistGroupFilterBar(
                                 groups = playlistGroups,
@@ -454,36 +515,28 @@ fun PlatformsScreen(
 
                 if (visiblePlaylists.isEmpty()) {
                     item(key = "profile-playlists-empty") {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .iosLiquidGlass(
-                                    cornerRadius = 18.dp,
-                                    tintAlpha = if (isLight) 0.80f else 0.36f,
-                                    elevation = if (isLight) 8.dp else 6.dp,
-                                    isLight = isLight,
-                                )
-                                .padding(horizontal = 16.dp, vertical = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                .clip(IosSquircleShape(16.dp))
+                                .background(spec.surfaceCardBg)
+                                .clickable { onChangeSubpage(ProfileSubpage.PLATFORM_MANAGER) }
+                                .padding(horizontal = 16.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(
-                                text = "登录后自动同步你的个人歌单",
-                                color = spec.foregroundInk,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "在「音乐平台与账号管理」中登录任意音乐平台，你创建与收藏的歌单就会直接展示在这里，方便日常快速收听。",
-                                color = spec.secondaryInk,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                            )
-                            Button(
-                                onClick = { activeSubpage = ProfileSubpage.PLATFORM_MANAGER },
-                                shape = IosSquircleShape(99.dp),
-                                colors = primaryBtnColors,
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("同步你的云端歌单", color = spec.foregroundInk, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("登录音乐平台账号后自动展示", color = spec.secondaryInk, fontSize = 12.sp)
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(IosSquircleShape(99.dp))
+                                    .background(spec.primaryCtaBg)
+                                    .padding(horizontal = 13.dp, vertical = 7.dp),
                             ) {
-                                Text("管理平台与登录", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text("去登录", color = spec.primaryCtaFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -536,8 +589,7 @@ fun PlatformsScreen(
                 onStatusMessage("已登录「${target.name}」（$nick）")
                 scope.launch {
                     platforms = bridge.fetchAuthSummary()
-                    onAuthChanged()
-                    onRefreshAll()
+                    onAuthChanged(); onRefreshAll()
                 }
             },
         )

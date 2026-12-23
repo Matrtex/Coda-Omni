@@ -1,4 +1,4 @@
-// Android 移动端「我的」顶部个人与管理入口卡片及纵向歌单行组件：将平台管理与设置收敛至顶部二级入口，日常聚焦我的歌单。
+// Android「我的」极简个人中心组件：轻盈账号身份行、三宫格音乐资产入口（我喜欢的/最近播放/本地音乐）、二级曲目页与歌单行。
 
 package dev.codaomni.android.ui.components
 
@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +17,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -33,84 +38,140 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PlaylistItemModel
+import dev.codaomni.shared.SongModel
 
 enum class ProfileSubpage {
     NONE,
+    LIKED,
+    RECENT,
+    LOCAL,
     PLATFORM_MANAGER,
     SETTINGS,
 }
 
+/** 二级跳转屏统一顶栏：紧贴状态栏下方，圆形返回球 + 页面标题 + 可选右侧操作胶囊（杜绝与主壳「我的」双标题叠层）。 */
 @Composable
-fun ProfileHeaderHubCard(
-    loggedInAccount: PlatformAccountModel?,
-    headerAvatarBmp: ImageBitmap?,
-    loggedInCount: Int,
-    installedPlatformCount: Int,
-    romName: String,
+fun ProfileSubpageHeader(
+    title: String,
     isLight: Boolean,
     spec: LiquidGlassSpec,
-    onImportLocalAudio: () -> Unit,
-    onRefreshAll: () -> Unit,
-    onOpenPlatformManager: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onBack: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null,
 ) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .iosLiquidGlass(
-                cornerRadius = 20.dp,
-                tintAlpha = if (isLight) 0.84f else 0.40f,
-                elevation = if (isLight) 10.dp else 8.dp,
-                isLight = isLight,
-            )
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .statusBarsPadding()
+            .padding(top = 10.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        LiquidGlassOrbButton(size = 36.dp, isLight = isLight, onClick = onBack) {
+            CodaSfIcon(
+                glyph = CodaSfGlyph.ChevronLeft,
+                tint = spec.foregroundInk,
+                size = 15.dp,
+                contentDescription = "返回我的",
+            )
+        }
+        Text(
+            text = title,
+            color = spec.foregroundInk,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        trailingAction?.invoke()
+    }
+}
+
+/** 极简无冗余账号身份条：直接落于画布无笨重套娃大框，展示头像、昵称与已绑平台小标，轻点直达平台账号管理。 */
+@Composable
+fun ProfileIdentityStrip(
+    loggedInAccount: PlatformAccountModel?,
+    loggedInPlatforms: List<PlatformAccountModel>,
+    headerAvatarBmp: ImageBitmap?,
+    playlistCount: Int,
+    installedPlatformCount: Int,
+    spec: LiquidGlassSpec,
+    onOpenPlatformManager: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(IosSquircleShape(16.dp))
+            .iosTactileClickable(pressedScale = 0.985f, onClick = onOpenPlatformManager)
+            .padding(vertical = 4.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(13.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .background(spec.surfaceCardBg)
+                .then(
+                    if (!spec.isLight) Modifier.border(0.8.dp, spec.surfaceBorder, CircleShape) else Modifier,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(spec.inputBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (headerAvatarBmp != null) {
-                    Image(
-                        bitmap = headerAvatarBmp,
-                        contentDescription = loggedInAccount?.nickname ?: "账号",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else if (loggedInAccount != null) {
-                    Text(
-                        text = loggedInAccount.nickname.take(1).uppercase().ifEmpty { "乐" },
-                        color = spec.foregroundInk,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                } else {
-                    CodaIcon(kind = CodaIconKind.Platforms, tint = spec.secondaryInk, size = 22.dp)
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = loggedInAccount?.nickname?.ifBlank { "已登录听友" } ?: "访客畅听模式",
-                    color = spec.foregroundInk,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (headerAvatarBmp != null) {
+                Image(
+                    bitmap = headerAvatarBmp,
+                    contentDescription = loggedInAccount?.nickname ?: "账号",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
+            } else if (loggedInAccount != null) {
                 Text(
-                    text = when {
-                        loggedInCount > 0 -> "已登录 $loggedInCount 个音乐平台 · 个人歌单已同步"
-                        installedPlatformCount > 0 -> "已安装 $installedPlatformCount 个平台扩展 · 访客音源就绪"
-                        else -> "纯净本地播放器 · 可进入平台管理按需下载扩展"
-                    },
+                    text = loggedInAccount.nickname.take(1).uppercase().ifEmpty { "乐" },
+                    color = spec.foregroundInk,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            } else {
+                CodaIcon(kind = CodaIconKind.Platforms, tint = spec.secondaryInk, size = 24.dp)
+            }
+        }
+
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = loggedInAccount?.nickname?.ifBlank { "已登录听友" } ?: "点击登录账号",
+                color = spec.foregroundInk,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (loggedInPlatforms.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    loggedInPlatforms.take(4).forEach { pf ->
+                        PlatformLogoIcon(
+                            sourceId = pf.sourceId,
+                            name = pf.shortName.ifBlank { pf.name },
+                            size = 16.dp,
+                            radius = 4.dp,
+                            iconUrl = pf.iconUrl,
+                            brandColorHex = pf.brandColor,
+                            glyph = pf.glyph,
+                        )
+                    }
+                    Text(
+                        text = if (playlistCount > 0) "已同步 $playlistCount 个歌单" else "${loggedInPlatforms.size} 个账号已连接",
+                        color = spec.secondaryInk,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Text(
+                    text = if (installedPlatformCount > 0) "登录账号同步云端歌单" else "点击右上角添加音乐平台",
                     color = spec.secondaryInk,
                     fontSize = 12.sp,
                     maxLines = 1,
@@ -119,94 +180,232 @@ fun ProfileHeaderHubCard(
             }
         }
 
-        HorizontalDivider(color = spec.dividerColor, thickness = 0.7.dp)
+        CodaSfIcon(
+            glyph = CodaSfGlyph.ChevronRight,
+            tint = spec.mutedInk,
+            size = 13.dp,
+            contentDescription = "管理音乐平台与账号",
+        )
+    }
+}
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            QuickToolTile(
-                label = "导入本地音频",
-                spec = spec,
-                modifier = Modifier.weight(1f),
-                onClick = onImportLocalAudio,
-            ) {
-                CodaIcon(kind = CodaIconKind.LocalMusic, tint = spec.foregroundInk, size = 18.dp)
-            }
-            QuickToolTile(
-                label = "刷新全源",
-                spec = spec,
-                modifier = Modifier.weight(1f),
-                onClick = onRefreshAll,
-            ) {
-                CodaSfIcon(
-                    glyph = CodaSfGlyph.Refresh,
-                    tint = if (isLight) Color(0xFF15803D) else Color(0xFF4ADE80),
-                    size = 17.dp,
-                    contentDescription = "刷新",
-                )
-            }
-        }
-
-        ProfileNavRow(
-            title = "音乐平台与账号管理",
-            subtitle = when {
-                installedPlatformCount > 0 && loggedInCount > 0 -> "已安装 $installedPlatformCount 个平台 · 已登录 $loggedInCount 个账号"
-                installedPlatformCount > 0 -> "已安装 $installedPlatformCount 个平台 · 登录账号或按需增删扩展"
-                else -> "按需下载开放社区音乐平台扩展与登录账号"
-            },
+/** 极简三宫格个人音乐资产入口（我喜欢的 / 最近播放 / 本地音乐）：轻盈平铺无外框嵌套，零截断。 */
+@Composable
+fun ProfileQuickAssetStrip(
+    likedCount: Int,
+    recentCount: Int,
+    localCount: Int,
+    isLight: Boolean,
+    spec: LiquidGlassSpec,
+    onOpenLiked: () -> Unit,
+    onOpenRecent: () -> Unit,
+    onOpenLocal: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ProfileAssetTile(
+            title = "我喜欢的",
+            countText = "$likedCount 首",
+            icon = CodaIconKind.Liked,
+            tint = if (isLight) Color(0xFFE11D48) else Color(0xFFFB7185),
             spec = spec,
-            onClick = onOpenPlatformManager,
-        ) {
-            CodaIcon(kind = CodaIconKind.Platforms, tint = spec.foregroundInk, size = 18.dp)
-        }
-
-        ProfileNavRow(
-            title = "设置与关于",
-            subtitle = "$romName · 版本更新、系统播控与后台保活",
+            modifier = Modifier.weight(1f),
+            onClick = onOpenLiked,
+        )
+        ProfileAssetTile(
+            title = "最近播放",
+            countText = "$recentCount 首",
+            icon = CodaIconKind.Report,
+            tint = if (isLight) Color(0xFF2563EB) else Color(0xFF60A5FA),
             spec = spec,
-            onClick = onOpenSettings,
-        ) {
-            CodaIcon(kind = CodaIconKind.Settings, tint = spec.foregroundInk, size = 18.dp)
-        }
+            modifier = Modifier.weight(1f),
+            onClick = onOpenRecent,
+        )
+        ProfileAssetTile(
+            title = "本地音乐",
+            countText = "$localCount 首",
+            icon = CodaIconKind.LocalMusic,
+            tint = if (isLight) Color(0xFF059669) else Color(0xFF34D399),
+            spec = spec,
+            modifier = Modifier.weight(1f),
+            onClick = onOpenLocal,
+        )
     }
 }
 
 @Composable
-private fun ProfileNavRow(
+private fun ProfileAssetTile(
     title: String,
-    subtitle: String,
+    countText: String,
+    icon: CodaIconKind,
+    tint: Color,
     spec: LiquidGlassSpec,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
-    leadingIcon: @Composable () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(IosSquircleShape(14.dp))
+    val shape = IosSquircleShape(16.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
             .background(spec.surfaceCardBg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .then(if (!spec.isLight) Modifier.border(0.7.dp, spec.surfaceBorder, shape) else Modifier)
+            .iosTactileClickable(pressedScale = 0.96f, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        leadingIcon()
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = spec.foregroundInk, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(IosSquircleShape(9.dp))
+                .background(tint.copy(alpha = 0.15f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            CodaIcon(kind = icon, tint = tint, size = 16.dp, active = true)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
-                text = subtitle,
-                color = spec.secondaryInk,
-                fontSize = 11.sp,
+                text = title,
+                color = spec.foregroundInk,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
+            Text(
+                text = countText,
+                color = spec.mutedInk,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
-        CodaSfIcon(
-            glyph = CodaSfGlyph.ChevronRight,
-            tint = spec.mutedInk,
-            size = 14.dp,
-            contentDescription = title,
+    }
+}
+
+/** 个人音乐资产二级曲目页（我喜欢的 / 最近播放 / 本地音乐）。 */
+@Composable
+fun ProfileTrackCollectionSubpage(
+    title: String,
+    emptyTitle: String,
+    emptyHint: String,
+    tracks: List<SongModel>,
+    activeSongKey: String?,
+    isPlaying: Boolean,
+    isLight: Boolean,
+    spec: LiquidGlassSpec,
+    onBack: () -> Unit,
+    onPlayTrack: (Int) -> Unit,
+    onEnqueueNext: (SongModel) -> Unit,
+    onImportLocal: (() -> Unit)? = null,
+) {
+    val listState = rememberLazyListState()
+    SyncLiquidGlassScroll(listState)
+    val bottomInset = rememberPageBottomInset()
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ProfileSubpageHeader(
+            title = title,
+            isLight = isLight,
+            spec = spec,
+            onBack = onBack,
+            trailingAction = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (onImportLocal != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(IosSquircleShape(99.dp))
+                                .background(spec.secondaryCtaBg)
+                                .clickable(onClick = onImportLocal)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = "导入音频",
+                                color = spec.secondaryCtaFg,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                    if (tracks.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(IosSquircleShape(99.dp))
+                                .background(spec.primaryCtaBg)
+                                .clickable { onPlayTrack(0) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            CodaSfIcon(glyph = CodaSfGlyph.Play, tint = spec.primaryCtaFg, size = 11.dp)
+                            Text(
+                                text = "播放",
+                                color = spec.primaryCtaFg,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            },
         )
+
+        if (tracks.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 56.dp, start = 20.dp, end = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CodaSfIcon(glyph = CodaSfGlyph.MusicNote, tint = spec.mutedInk, size = 34.dp)
+                Text(emptyTitle, color = spec.foregroundInk, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(emptyHint, color = spec.secondaryInk, fontSize = 12.5.sp)
+                if (onImportLocal != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(IosSquircleShape(99.dp))
+                            .background(spec.primaryCtaBg)
+                            .clickable(onClick = onImportLocal)
+                            .padding(horizontal = 18.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            text = "选择本机音频文件",
+                            color = spec.primaryCtaFg,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 6.dp, bottom = bottomInset),
+            ) {
+                itemsIndexed(tracks, key = { idx, s -> "prof-col-${s.songKey}-$idx" }) { idx, song ->
+                    TrackItemRow(
+                        song = song,
+                        isActive = activeSongKey == song.songKey,
+                        isPlaying = isPlaying,
+                        isLight = isLight,
+                        onPlay = { onPlayTrack(idx) },
+                        onEnqueueNext = { onEnqueueNext(song) },
+                        showDivider = idx + 1 < tracks.size,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -229,7 +428,7 @@ fun ProfilePlaylistListRow(
                 .fillMaxWidth()
                 .clip(IosSquircleShape(14.dp))
                 .iosTactileClickable(pressedScale = 0.985f, onClick = onOpen)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                .padding(horizontal = 2.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -287,7 +486,7 @@ fun ProfilePlaylistListRow(
             HorizontalDivider(
                 color = spec.dividerColor,
                 thickness = 0.6.dp,
-                modifier = Modifier.padding(start = 70.dp),
+                modifier = Modifier.padding(start = 68.dp),
             )
         }
     }

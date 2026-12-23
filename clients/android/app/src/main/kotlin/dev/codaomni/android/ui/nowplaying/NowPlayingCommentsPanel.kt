@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -90,8 +91,14 @@ internal fun FullScreenCommentsOverlay(
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val config = LocalConfiguration.current
     val dragY = remember { Animatable(0f) }
     val dismissPx = with(density) { 120.dp.toPx() }
+    val dismissTargetPx = with(density) { (config.screenHeightDp.dp + 120.dp).toPx() }
+
+    LaunchedEffect(visible) {
+        if (visible) dragY.snapTo(0f)
+    }
 
     AnimatedVisibility(
         visible = visible,
@@ -119,8 +126,8 @@ internal fun FullScreenCommentsOverlay(
                 onDragEnd = {
                     scope.launch {
                         if (dragY.value >= dismissPx) {
+                            dragY.animateTo(dismissTargetPx, tween(185))
                             onClose()
-                            dragY.snapTo(0f)
                         } else {
                             dragY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
                         }

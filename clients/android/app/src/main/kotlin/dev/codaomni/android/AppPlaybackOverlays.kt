@@ -11,6 +11,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import dev.codaomni.android.playback.PlaybackCoordinator
 import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.PlayQueueSheet
@@ -46,6 +52,11 @@ internal fun AppPlaybackOverlays(
         onGoHome = onGoHome,
     )
 
+    var nowPlayingSession by remember { mutableIntStateOf(0) }
+    LaunchedEffect(nowPlayingOpen) {
+        if (nowPlayingOpen) nowPlayingSession += 1
+    }
+
     AnimatedVisibility(
         visible = nowPlayingOpen && playback.currentSong != null,
         enter = slideInVertically(
@@ -57,6 +68,7 @@ internal fun AppPlaybackOverlays(
             targetOffsetY = { it / 4 },
         ) + fadeOut(tween(200)),
     ) {
+        key(nowPlayingSession) {
         playback.currentSong?.let { song ->
             val cursor = LyricParser.findCursor(playback.lyrics, playback.positionMs, playback.lyricOffsetMs)
             NowPlayingScreen(
@@ -108,6 +120,7 @@ internal fun AppPlaybackOverlays(
                 onNext = { playback.playNext(manual = true) },
                 onSeek = { playback.seekTo(it) },
             )
+        }
         }
     }
 }

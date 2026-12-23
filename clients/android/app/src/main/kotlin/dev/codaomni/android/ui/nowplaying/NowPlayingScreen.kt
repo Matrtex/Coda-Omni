@@ -5,8 +5,10 @@ package dev.codaomni.android.ui.nowplaying
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,8 +31,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +66,7 @@ import dev.codaomni.shared.LyricCursorModel
 import dev.codaomni.shared.LyricLineModel
 import dev.codaomni.shared.MusicFormatters
 import dev.codaomni.shared.SongModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -115,12 +120,37 @@ fun NowPlayingScreen(
     val audioOutputLabel = rememberLiveAudioOutputLabel(song.songKey)
 
     var isLyricsMode by remember { mutableStateOf(false) }
+    var lyricsControlsVisible by remember { mutableStateOf(false) }
+    var lyricsTouchNonce by remember { mutableIntStateOf(0) }
     var overlaySheet by remember { mutableStateOf<PlayerOverlaySheet?>(null) }
     var actionDockExpanded by remember { mutableStateOf(false) }
     var isDraggingScrub by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var qualityMenuOpen by remember { mutableStateOf(false) }
     var audioOutputMenuOpen by remember { mutableStateOf(false) }
+
+    fun touchLyricsControls() {
+        if (isLyricsMode) {
+            lyricsControlsVisible = true
+            lyricsTouchNonce += 1
+        }
+    }
+
+    LaunchedEffect(isLyricsMode) {
+        if (isLyricsMode) lyricsControlsVisible = false
+    }
+
+    LaunchedEffect(
+        isLyricsMode, lyricsControlsVisible, lyricsTouchNonce,
+        isDraggingScrub, qualityMenuOpen, audioOutputMenuOpen, actionDockExpanded, overlaySheet,
+    ) {
+        if (isLyricsMode && lyricsControlsVisible && !isDraggingScrub &&
+            !qualityMenuOpen && !audioOutputMenuOpen && !actionDockExpanded && overlaySheet == null
+        ) {
+            delay(4_200L)
+            lyricsControlsVisible = false
+        }
+    }
 
     // 系统左滑/返回键逐级回退：音质/输出浮层 -> 水状菜单 -> 评论/队列子页 -> 歌词返回封面 -> 关闭播放页
     BackHandler(enabled = true) {
@@ -148,8 +178,24 @@ fun NowPlayingScreen(
 
     val dragOffsetY = remember { Animatable(0f) }
     val dismissThresholdPx = with(density) { 140.dp.toPx() }
+    val dismissTargetPx = with(density) { (config.screenHeightDp.dp + 120.dp).toPx() }
     val swipeTrackThresholdPx = with(density) { 78.dp.toPx() }
     val edgeGuardPx = with(density) { 48.dp.toPx() }
+
+    fun finishDragDismiss() {
+        scope.launch {
+            if (dragOffsetY.value >= dismissThresholdPx) {
+                // 从松手位置顺势滑出屏幕底部后再触发卸载，彻底杜绝 snapTo(0f) 闪回顶部重播收起动画的闪烁 Bug
+                dragOffsetY.animateTo(
+                    targetValue = dismissTargetPx,
+                    animationSpec = tween(durationMillis = 190, easing = CubicBezierEasing(0.32f, 0f, 0.85f, 0.55f)),
+                )
+                onDismiss()
+            } else {
+                dragOffsetY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
+            }
+        }
+    }
 
     val safeDuration = maxOf(durationMs, 1000L)
     val liveFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
@@ -171,12 +217,7 @@ fun NowPlayingScreen(
                     scope.launch { dragOffsetY.snapTo(next) }
                 }
             },
-            onDragEnd = {
-                scope.launch {
-                    if (dragOffsetY.value >= dismissThresholdPx) { onDismiss(); dragOffsetY.snapTo(0f) }
-                    else dragOffsetY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
-                }
-            },
+            onDragEnd = { finishDragDismiss() },
             onDragCancel = { scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f)) } },
         )
     }
@@ -209,10 +250,7 @@ fun NowPlayingScreen(
                 if (lockedAxis == 1) {
                     if (totalDx <= -swipeTrackThresholdPx) onNext() else if (totalDx >= swipeTrackThresholdPx) onPrev()
                 } else if (lockedAxis == 2) {
-                    scope.launch {
-                        if (dragOffsetY.value >= dismissThresholdPx) { onDismiss(); dragOffsetY.snapTo(0f) }
-                        else dragOffsetY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
-                    }
+                    finishDragDismiss()
                 }
             },
             onDragCancel = { scope.launch { dragOffsetY.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f)) } },
@@ -269,22 +307,9 @@ fun NowPlayingScreen(
                     onNext = onNext,
                     onToggleQualityMenu = { audioOutputMenuOpen = false; qualityMenuOpen = !qualityMenuOpen },
                     onToggleAudioOutput = { qualityMenuOpen = false; audioOutputMenuOpen = !audioOutputMenuOpen },
-                    onToggleLyrics = {
-                        qualityMenuOpen = false
-                        audioOutputMenuOpen = false
-                        overlaySheet = null
-                        isLyricsMode = !isLyricsMode
-                    },
-                    onToggleComments = {
-                        qualityMenuOpen = false
-                        audioOutputMenuOpen = false
-                        overlaySheet = if (overlaySheet == PlayerOverlaySheet.COMMENTS) null else PlayerOverlaySheet.COMMENTS
-                    },
-                    onToggleQueue = {
-                        qualityMenuOpen = false
-                        audioOutputMenuOpen = false
-                        overlaySheet = if (overlaySheet == PlayerOverlaySheet.QUEUE) null else PlayerOverlaySheet.QUEUE
-                    },
+                    onToggleLyrics = { qualityMenuOpen = false; audioOutputMenuOpen = false; overlaySheet = null; isLyricsMode = !isLyricsMode },
+                    onToggleComments = { qualityMenuOpen = false; audioOutputMenuOpen = false; overlaySheet = if (overlaySheet == PlayerOverlaySheet.COMMENTS) null else PlayerOverlaySheet.COMMENTS },
+                    onToggleQueue = { qualityMenuOpen = false; audioOutputMenuOpen = false; overlaySheet = if (overlaySheet == PlayerOverlaySheet.QUEUE) null else PlayerOverlaySheet.QUEUE },
                     onAdjustLyricOffset = onAdjustLyricOffset,
                     onSeek = onSeek,
                 )
@@ -304,21 +329,11 @@ fun NowPlayingScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(grabberDismissModifier)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    )
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
                     .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(42.dp)
-                        .height(5.dp)
-                        .clip(IosSquircleShape(99.dp))
-                        .background(Color.White.copy(alpha = 0.38f)),
-                )
+                Box(modifier = Modifier.width(42.dp).height(5.dp).clip(IosSquircleShape(99.dp)).background(Color.White.copy(alpha = 0.38f)))
             }
 
             // 上半核心变形舞台：平滑插值 封面大屏 <-> Apple Music 歌词大头布局
@@ -371,7 +386,11 @@ fun NowPlayingScreen(
                             cursor = cursor,
                             isPlaying = isPlaying,
                             lyricOffsetMs = lyricOffsetMs,
-                            onAdjustLyricOffset = onAdjustLyricOffset,
+                            showTools = lyricsControlsVisible,
+                            onAdjustLyricOffset = {
+                                touchLyricsControls()
+                                onAdjustLyricOffset(it)
+                            },
                             onSeek = onSeek,
                         )
                     }
@@ -459,7 +478,8 @@ fun NowPlayingScreen(
                 }
             }
 
-            NowPlayingBottomDeck(
+            NowPlayingAdaptiveBottomArea(
+                showFullDeck = !isLyricsMode || lyricsControlsVisible,
                 lyricsProgress = lyricsProgress,
                 shownFraction = shownFraction,
                 displayedPos = displayedPos,
@@ -476,21 +496,21 @@ fun NowPlayingScreen(
                 commentsActive = overlaySheet == PlayerOverlaySheet.COMMENTS,
                 queueActive = overlaySheet == PlayerOverlaySheet.QUEUE,
                 actionDockExpanded = actionDockExpanded,
-                onScrubStartOrMove = { f -> isDraggingScrub = true; dragFraction = f },
-                onScrubEnd = { f -> isDraggingScrub = false; onSeek((f * safeDuration).toLong()) },
-                onToggleQualityMenu = { actionDockExpanded = false; audioOutputMenuOpen = false; qualityMenuOpen = !qualityMenuOpen },
-                onToggleAudioOutput = { actionDockExpanded = false; qualityMenuOpen = false; audioOutputMenuOpen = !audioOutputMenuOpen },
-                onCycleLoopMode = onCycleLoopMode,
-                onPrev = onPrev,
-                onTogglePlay = onTogglePlay,
-                onNext = onNext,
-                onCycleSleepTimer = onCycleSleepTimer,
+                onScrubStartOrMove = { f -> touchLyricsControls(); isDraggingScrub = true; dragFraction = f },
+                onScrubEnd = { f -> touchLyricsControls(); isDraggingScrub = false; onSeek((f * safeDuration).toLong()) },
+                onToggleQualityMenu = { touchLyricsControls(); actionDockExpanded = false; audioOutputMenuOpen = false; qualityMenuOpen = !qualityMenuOpen },
+                onToggleAudioOutput = { touchLyricsControls(); actionDockExpanded = false; qualityMenuOpen = false; audioOutputMenuOpen = !audioOutputMenuOpen },
+                onCycleLoopMode = { touchLyricsControls(); onCycleLoopMode() },
+                onPrev = { touchLyricsControls(); onPrev() },
+                onTogglePlay = { touchLyricsControls(); onTogglePlay() },
+                onNext = { touchLyricsControls(); onNext() },
+                onCycleSleepTimer = { touchLyricsControls(); onCycleSleepTimer() },
                 onToggleLyrics = {
                     qualityMenuOpen = false; audioOutputMenuOpen = false; actionDockExpanded = false; overlaySheet = null
                     isLyricsMode = !isLyricsMode
                 },
                 onToggleActionDock = {
-                    qualityMenuOpen = false; audioOutputMenuOpen = false; actionDockExpanded = !actionDockExpanded
+                    touchLyricsControls(); qualityMenuOpen = false; audioOutputMenuOpen = false; actionDockExpanded = !actionDockExpanded
                 },
                 onToggleComments = {
                     qualityMenuOpen = false; audioOutputMenuOpen = false; actionDockExpanded = false
@@ -500,6 +520,8 @@ fun NowPlayingScreen(
                     qualityMenuOpen = false; audioOutputMenuOpen = false; actionDockExpanded = false
                     overlaySheet = if (overlaySheet == PlayerOverlaySheet.QUEUE) null else PlayerOverlaySheet.QUEUE
                 },
+                onExitLyrics = { isLyricsMode = false },
+                onExpandLyricsControls = { touchLyricsControls() },
             )
         }
         }
@@ -537,37 +559,23 @@ fun NowPlayingScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {
-                            qualityMenuOpen = false
-                            audioOutputMenuOpen = false
-                        },
-                    ),
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                        qualityMenuOpen = false; audioOutputMenuOpen = false
+                    },
             )
         }
 
         QualityPickerDropdown(
             visible = qualityMenuOpen,
             preferredQuality = preferredQuality,
-            onSelectQuality = { tierId ->
-                qualityMenuOpen = false
-                onSelectQuality(tierId)
-            },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = if (isLandscape) 108.dp else 178.dp),
+            onSelectQuality = { tierId -> qualityMenuOpen = false; onSelectQuality(tierId) },
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (isLandscape) 108.dp else 178.dp),
         )
 
         AudioOutputPickerDropdown(
             visible = audioOutputMenuOpen,
             onDismiss = { audioOutputMenuOpen = false },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = if (isLandscape) 108.dp else 78.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (isLandscape) 108.dp else 78.dp),
         )
     }
 }

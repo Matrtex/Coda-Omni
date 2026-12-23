@@ -97,7 +97,7 @@ struct PlatformsView: View {
                 )
             } else if !isWide && activeSubpage == .local {
                 ProfileTrackSubpageView(
-                    title: "本地无损",
+                    title: "本地音乐",
                     emptyTitle: "暂未导入本地音频",
                     emptyHint: "支持 FLAC / WAV / ALAC / MP3 / M4A 等本机无损离线音频。",
                     tracks: localTracks,
@@ -106,15 +106,75 @@ struct PlatformsView: View {
                     onImportLocal: onImportLocal,
                     onBack: { withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) { activeSubpage = .none } }
                 )
+            } else if !isWide && activeSubpage == .platforms {
+                VStack(alignment: .leading, spacing: 8) {
+                    Button(action: {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                            activeSubpage = .none
+                        }
+                    }) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                            Text("音乐平台与账号").font(.system(size: 13.5, weight: .semibold))
+                        }
+                        .foregroundColor(currentSpec.primaryInk)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(currentSpec.chipBg, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, pagePadding)
+                    .padding(.top, 14)
+
+                    ScrollView(showsIndicators: false) {
+                        platformManagementContent(spec: currentSpec)
+                            .padding(.horizontal, pagePadding)
+                            .padding(.top, 6)
+                            .padding(.bottom, 146)
+                    }
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 20).onEnded { value in
+                        if value.startLocation.x < 34 && value.translation.width > 64 {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) { activeSubpage = .none }
+                        }
+                    }
+                )
             } else {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 18) {
-                        Text(isWide ? "音乐平台与插件中心" : "我的")
-                            .font(.system(size: isWide ? 32 : 28, weight: .bold))
-                            .foregroundColor(currentSpec.primaryInk)
-                            .padding(.trailing, isWide ? 44 : 52)
+                        if isWide {
+                            Text("音乐平台与插件中心")
+                                .font(.system(size: 32, weight: .bold))
+                                .foregroundColor(currentSpec.primaryInk)
+                                .padding(.trailing, 44)
 
-                        if !isWide {
+                            platformManagementContent(spec: currentSpec)
+                        } else {
+                            HStack(spacing: 8) {
+                                Text("我的")
+                                    .font(.system(size: 28, weight: .bold))
+                                    .foregroundColor(currentSpec.primaryInk)
+                                Spacer(minLength: 0)
+                                Button(action: {
+                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) { activeSubpage = .platforms }
+                                }) {
+                                    CodaIconView(kind: .allPlatforms, color: currentSpec.primaryInk, size: 15)
+                                        .frame(width: 34, height: 34)
+                                        .codaLiquidGlass(in: Circle(), interactive: true)
+                                }
+                                .buttonStyle(LiquidGlassButtonStyle())
+                                Button(action: {
+                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) { activeSubpage = .settings }
+                                }) {
+                                    CodaIconView(kind: .settings, color: currentSpec.primaryInk, size: 16)
+                                        .frame(width: 34, height: 34)
+                                        .codaLiquidGlass(in: Circle(), interactive: true)
+                                }
+                                .buttonStyle(LiquidGlassButtonStyle())
+                            }
+                            .padding(.trailing, 42)
+
                             mobileHubCard(spec: currentSpec)
                             ProfilePersonalAssetsCardView(
                                 localTracksCount: localTracks.count,
@@ -126,48 +186,6 @@ struct PlatformsView: View {
                                 }
                             )
                         }
-
-                        PluginHubCatalogCardView(
-                            catalogName: catalogName,
-                            discoveryMode: discoveryMode,
-                            repoEntries: repoEntries,
-                            hubBusy: hubBusy,
-                            downloadingIds: downloadingIds,
-                            hubErrorMsg: hubErrorMsg,
-                            hubUrlInput: $hubUrlInput,
-                            showCustomSource: $showCustomSource,
-                            spec: currentSpec,
-                            onRefresh: { Task { await reloadPlatforms(forceRefresh: true) } },
-                            onDownloadAll: requestDownloadAll,
-                            onDownloadOne: requestDownloadSingle,
-                            onUninstallOne: { id, name in Task { await uninstallSingle(id, name: name) } },
-                            onApplyCustomSource: { Task { await syncHubCatalog() } },
-                            onResetDiscovery: { Task { await resetCommunityDiscovery() } }
-                        )
-
-                        if !authPlatforms.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("已下载的音乐平台与账号（\(authPlatforms.count)）")
-                                    .font(.headline)
-                                    .foregroundColor(currentSpec.primaryInk)
-                                ForEach(authPlatforms) { pf in
-                                    platformAccountCard(pf, spec: currentSpec)
-                                }
-                            }
-                        }
-
-                        DisclosureGroup("高级扩展与手动配置（可选 Bridge / 插件 URL / 洛雪脚本）", isExpanded: $showAdvanced) {
-                            PlatformsAdvancedView(
-                                plugins: $plugins,
-                                bridgeOnline: $bridgeOnline,
-                                bridgeInput: $bridgeInput,
-                                spec: currentSpec,
-                                onRefresh: onRefresh,
-                                onReloadPlatforms: { await reloadPlatforms() }
-                            )
-                            .padding(.top, 10)
-                        }
-                        .foregroundColor(currentSpec.primaryInk)
                     }
                     .padding(.horizontal, pagePadding)
                     .padding(.top, isWide ? 18 : 14)
@@ -213,84 +231,104 @@ struct PlatformsView: View {
         }
     }
 
+    private func platformManagementContent(spec: CodaLiquidGlassSpec) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            PluginHubCatalogCardView(
+                catalogName: catalogName,
+                discoveryMode: discoveryMode,
+                repoEntries: repoEntries,
+                hubBusy: hubBusy,
+                downloadingIds: downloadingIds,
+                hubErrorMsg: hubErrorMsg,
+                hubUrlInput: $hubUrlInput,
+                showCustomSource: $showCustomSource,
+                spec: spec,
+                onRefresh: { Task { await reloadPlatforms(forceRefresh: true) } },
+                onDownloadAll: requestDownloadAll,
+                onDownloadOne: requestDownloadSingle,
+                onUninstallOne: { id, name in Task { await uninstallSingle(id, name: name) } },
+                onApplyCustomSource: { Task { await syncHubCatalog() } },
+                onResetDiscovery: { Task { await resetCommunityDiscovery() } }
+            )
+
+            if !authPlatforms.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("已安装平台与账号（\(authPlatforms.count)）")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(spec.secondaryInk)
+                    ForEach(authPlatforms) { pf in
+                        platformAccountCard(pf, spec: spec)
+                    }
+                }
+            }
+
+            DisclosureGroup("高级扩展与跨端同步", isExpanded: $showAdvanced) {
+                PlatformsAdvancedView(
+                    plugins: $plugins,
+                    bridgeOnline: $bridgeOnline,
+                    bridgeInput: $bridgeInput,
+                    spec: spec,
+                    onRefresh: onRefresh,
+                    onReloadPlatforms: { await reloadPlatforms() }
+                )
+                .padding(.top, 10)
+            }
+            .foregroundColor(spec.secondaryInk)
+        }
+    }
+
     private func mobileHubCard(spec: CodaLiquidGlassSpec) -> some View {
         let primaryAcc = authPlatforms.first(where: { $0.loggedIn })
-        let loggedCount = authPlatforms.filter { $0.loggedIn }.count
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+        let loggedInList = authPlatforms.filter { $0.loggedIn }
+        return Button(action: {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) { activeSubpage = .platforms }
+        }) {
+            HStack(spacing: 13) {
                 UserAvatarCircleView(
                     avatarUrl: primaryAcc?.avatarUrl,
                     fallbackText: primaryAcc?.nickname ?? "",
-                    size: 44,
-                    chipBg: spec.chipBg,
+                    size: 52,
+                    chipBg: spec.cardBg,
                     inkColor: spec.primaryInk
                 )
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(primaryAcc?.nickname.isEmpty == false ? (primaryAcc?.nickname ?? "") : "纯净本地模式")
-                        .font(.system(size: 16, weight: .bold))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(primaryAcc?.nickname.isEmpty == false ? (primaryAcc?.nickname ?? "") : "点击登录账号")
+                        .font(.system(size: 19, weight: .bold))
                         .foregroundColor(spec.primaryInk)
-                    Text(
-                        loggedCount > 0
-                            ? "已登录 \(loggedCount) 个平台 · 喜爱 \(audio.favorites.count) 首"
-                            : (authPlatforms.isEmpty ? "尚未下载音乐平台插件 · 可随时导入本地音频" : "已下载 \(authPlatforms.count) 个平台插件 · 登录可同步歌单")
-                    )
-                    .font(.caption)
-                    .foregroundColor(spec.secondaryInk)
+                        .lineLimit(1)
+                    if !loggedInList.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(Array(loggedInList.prefix(4))) { pf in
+                                PlatformLogoView(
+                                    sourceId: pf.sourceId,
+                                    name: pf.name,
+                                    iconUrl: pf.iconUrl,
+                                    brandColorHex: pf.brandColor,
+                                    glyph: pf.glyph,
+                                    size: 16,
+                                    radius: 4
+                                )
+                            }
+                            Text("\(loggedInList.count) 个账号已连接")
+                                .font(.caption)
+                                .foregroundColor(spec.secondaryInk)
+                                .lineLimit(1)
+                        }
+                    } else {
+                        Text(authPlatforms.isEmpty ? "点击右上角添加音乐平台" : "登录账号同步云端歌单")
+                            .font(.caption)
+                            .foregroundColor(spec.secondaryInk)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(spec.secondaryInk)
             }
-
-            HStack(spacing: 8) {
-                if let onImportLocal {
-                    Button(action: onImportLocal) {
-                        Label("导入本地音频", systemImage: "arrow.down.circle.fill")
-                            .font(.caption.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(spec.chipBg, in: IosSquircleShape(radius: 12))
-                            .foregroundColor(spec.primaryInk)
-                    }
-                    .buttonStyle(LiquidGlassButtonStyle())
-                }
-                Button(action: {
-                    Task {
-                        await onRefresh()
-                        audio.showToast("已刷新全源推荐与歌单数据")
-                    }
-                }) {
-                    Label("刷新全源", systemImage: "arrow.clockwise")
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(spec.chipBg, in: IosSquircleShape(radius: 12))
-                        .foregroundColor(spec.primaryInk)
-                }
-                .buttonStyle(LiquidGlassButtonStyle())
-            }
-
-            Button(action: {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-                    activeSubpage = .settings
-                }
-            }) {
-                HStack(spacing: 10) {
-                    CodaIconView(kind: .settings, color: spec.primaryInk, size: 16)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("设置与关于").font(.subheadline.weight(.semibold)).foregroundColor(spec.primaryInk)
-                        Text("版本检查、音频引擎与系统播控状态").font(.caption2).foregroundColor(spec.secondaryInk)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundColor(spec.secondaryInk)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(spec.chipBg, in: IosSquircleShape(radius: 13))
-            }
-            .buttonStyle(.plain)
+            .padding(.vertical, 4)
         }
-        .padding(14)
-        .background(spec.cardBg, in: IosSquircleShape(radius: 18))
-        .overlay(IosSquircleShape(radius: 18).strokeBorder(spec.hairline, lineWidth: 0.7))
+        .buttonStyle(.plain)
     }
 
     private func platformAccountCard(_ pf: PlatformAccountSummary, spec: CodaLiquidGlassSpec) -> some View {

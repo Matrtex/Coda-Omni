@@ -1,4 +1,4 @@
-// Android 移动端极简顶部标题栏与无缝溶解雾幕：右侧仅保留深浅主题切换液态玻璃球，滚动内容在标题下方柔和淡出不撞字。
+// Android 移动端极简顶部标题栏与无缝溶解雾幕：「我的」页右上角收敛平台与设置两枚精致液态玻璃图标球，其余页仅留主题切换球。
 
 package dev.codaomni.android.ui.components
 
@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,6 +31,8 @@ fun MainHeaderBar(
     isLight: Boolean,
     onThemeButtonPositioned: (Offset) -> Unit,
     onToggleTheme: () -> Unit,
+    onOpenPlatformManager: (() -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
@@ -66,27 +70,66 @@ fun MainHeaderBar(
                 color = spec.foregroundInk,
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
             )
 
-            LiquidGlassOrbButton(
-                size = 38.dp,
-                isLight = isLight,
-                modifier = Modifier.onGloballyPositioned { coords ->
-                    val pos = coords.positionInRoot()
-                    onThemeButtonPositioned(
-                        Offset(
-                            pos.x + coords.size.width / 2f,
-                            pos.y + coords.size.height / 2f,
-                        ),
-                    )
-                },
-                onClick = onToggleTheme,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CodaIcon(
-                    kind = if (isDarkTheme) CodaIconKind.ThemeLight else CodaIconKind.ThemeDark,
-                    tint = spec.foregroundInk,
-                    size = 18.dp,
-                )
+                if (activeTab == "plugins" && onOpenPlatformManager != null) {
+                    LiquidGlassOrbButton(
+                        size = 38.dp,
+                        isLight = isLight,
+                        modifier = Modifier.semantics { contentDescription = "音乐平台与账号管理" },
+                        onClick = onOpenPlatformManager,
+                    ) {
+                        CodaIcon(
+                            kind = CodaIconKind.AllPlatforms,
+                            tint = spec.foregroundInk,
+                            size = 17.dp,
+                        )
+                    }
+                }
+
+                if (activeTab == "plugins" && onOpenSettings != null) {
+                    LiquidGlassOrbButton(
+                        size = 38.dp,
+                        isLight = isLight,
+                        modifier = Modifier.semantics { contentDescription = "设置与关于" },
+                        onClick = onOpenSettings,
+                    ) {
+                        CodaIcon(
+                            kind = CodaIconKind.Settings,
+                            tint = spec.foregroundInk,
+                            size = 18.dp,
+                        )
+                    }
+                }
+
+                LiquidGlassOrbButton(
+                    size = 38.dp,
+                    isLight = isLight,
+                    modifier = Modifier
+                        .semantics { contentDescription = "切换深浅主题" }
+                        .onGloballyPositioned { coords ->
+                            val pos = coords.positionInRoot()
+                            onThemeButtonPositioned(
+                                Offset(
+                                    pos.x + coords.size.width / 2f,
+                                    pos.y + coords.size.height / 2f,
+                                ),
+                            )
+                        },
+                    onClick = onToggleTheme,
+                ) {
+                    CodaIcon(
+                        kind = if (isDarkTheme) CodaIconKind.ThemeLight else CodaIconKind.ThemeDark,
+                        tint = spec.foregroundInk,
+                        size = 18.dp,
+                    )
+                }
             }
         }
     }

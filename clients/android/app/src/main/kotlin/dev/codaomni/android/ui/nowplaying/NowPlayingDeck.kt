@@ -2,10 +2,18 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -13,12 +21,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,8 +36,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,9 +49,199 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
+import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.LoopMode
 import dev.codaomni.shared.MusicFormatters
+
+/** 自适应底部播控区域：封面态/唤醒态展示完整播控台，纯净歌词专注态自动收拢为 44dp 微光底条。 */
+@Composable
+internal fun NowPlayingAdaptiveBottomArea(
+    showFullDeck: Boolean,
+    lyricsProgress: Float,
+    shownFraction: Float,
+    displayedPos: Long,
+    remainMs: Long,
+    qualityLabel: String,
+    qualityMenuOpen: Boolean,
+    isPlaying: Boolean,
+    loopMode: LoopMode,
+    sleepMinutesLeft: Int,
+    audioOutputLabel: String,
+    audioOutputMenuOpen: Boolean,
+    commentBadge: String,
+    lyricsActive: Boolean,
+    commentsActive: Boolean,
+    queueActive: Boolean,
+    actionDockExpanded: Boolean,
+    onScrubStartOrMove: (Float) -> Unit,
+    onScrubEnd: (Float) -> Unit,
+    onToggleQualityMenu: () -> Unit,
+    onToggleAudioOutput: () -> Unit,
+    onCycleLoopMode: () -> Unit,
+    onPrev: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onCycleSleepTimer: () -> Unit,
+    onToggleLyrics: () -> Unit,
+    onToggleActionDock: () -> Unit,
+    onToggleComments: () -> Unit,
+    onToggleQueue: () -> Unit,
+    onExitLyrics: () -> Unit,
+    onExpandLyricsControls: () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = showFullDeck,
+        enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = 340f)) + fadeIn(tween(180)),
+        exit = shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 340f)) + fadeOut(tween(140)),
+    ) {
+        NowPlayingBottomDeck(
+            lyricsProgress = lyricsProgress,
+            shownFraction = shownFraction,
+            displayedPos = displayedPos,
+            remainMs = remainMs,
+            qualityLabel = qualityLabel,
+            qualityMenuOpen = qualityMenuOpen,
+            isPlaying = isPlaying,
+            loopMode = loopMode,
+            sleepMinutesLeft = sleepMinutesLeft,
+            audioOutputLabel = audioOutputLabel,
+            audioOutputMenuOpen = audioOutputMenuOpen,
+            commentBadge = commentBadge,
+            lyricsActive = lyricsActive,
+            commentsActive = commentsActive,
+            queueActive = queueActive,
+            actionDockExpanded = actionDockExpanded,
+            onScrubStartOrMove = onScrubStartOrMove,
+            onScrubEnd = onScrubEnd,
+            onToggleQualityMenu = onToggleQualityMenu,
+            onToggleAudioOutput = onToggleAudioOutput,
+            onCycleLoopMode = onCycleLoopMode,
+            onPrev = onPrev,
+            onTogglePlay = onTogglePlay,
+            onNext = onNext,
+            onCycleSleepTimer = onCycleSleepTimer,
+            onToggleLyrics = onToggleLyrics,
+            onToggleActionDock = onToggleActionDock,
+            onToggleComments = onToggleComments,
+            onToggleQueue = onToggleQueue,
+        )
+    }
+
+    AnimatedVisibility(
+        visible = !showFullDeck,
+        enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = 340f)) + fadeIn(tween(180)),
+        exit = shrinkVertically(tween(140)) + fadeOut(tween(110)),
+    ) {
+        PureLyricsWhisperBar(
+            fraction = shownFraction,
+            isPlaying = isPlaying,
+            onTogglePlay = onTogglePlay,
+            onExitLyrics = onExitLyrics,
+            onExpandControls = onExpandLyricsControls,
+        )
+    }
+}
+
+/** 纯净专注歌词模式极简底条：仅占 ~44dp，呈现微光细丝进度线 + 返回封面 / 播放暂停 / 展开完整播控，把 80%+ 屏幕让给歌词。 */
+@Composable
+internal fun PureLyricsWhisperBar(
+    fraction: Float,
+    isPlaying: Boolean,
+    onTogglePlay: () -> Unit,
+    onExitLyrics: () -> Unit,
+    onExpandControls: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(Unit) {
+                var totalDy = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { totalDy = 0f },
+                    onVerticalDrag = { _, dy -> totalDy += dy },
+                    onDragEnd = { if (totalDy < -36f) onExpandControls() },
+                )
+            }
+            .padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .clip(IosSquircleShape(99.dp))
+                .background(Color.White.copy(alpha = 0.16f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onExpandControls,
+                ),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction.coerceIn(0.01f, 1f))
+                    .fillMaxHeight()
+                    .clip(IosSquircleShape(99.dp))
+                    .background(Color.White.copy(alpha = 0.64f)),
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .semantics { contentDescription = "返回封面视图" }
+                    .clickable(onClick = onExitLyrics),
+                contentAlignment = Alignment.Center,
+            ) {
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.Lyrics,
+                    tint = Color.White.copy(alpha = 0.84f),
+                    size = 15.dp,
+                )
+            }
+
+            IconButton(
+                onClick = onTogglePlay,
+                modifier = Modifier.size(38.dp),
+            ) {
+                CodaSfIcon(
+                    glyph = if (isPlaying) CodaSfGlyph.Pause else CodaSfGlyph.Play,
+                    contentDescription = "播放暂停",
+                    tint = Color.White.copy(alpha = 0.90f),
+                    size = 22.dp,
+                    modifier = Modifier.offset(x = if (isPlaying) 0.dp else 1.5.dp),
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .semantics { contentDescription = "展开完整播控栏" }
+                    .clickable(onClick = onExpandControls),
+                contentAlignment = Alignment.Center,
+            ) {
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.ChevronDown,
+                    tint = Color.White.copy(alpha = 0.84f),
+                    size = 14.dp,
+                    modifier = Modifier.graphicsLayer { rotationZ = 180f },
+                )
+            }
+        }
+    }
+}
 
 @Composable
 internal fun NowPlayingBottomDeck(
