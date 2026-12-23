@@ -1,3 +1,23 @@
+## v0.1.9 (2026-12-23)
+
+### 简体中文
+
+- **Windows 离线完整版**　下载 `Coda-Omni-0.1.9-Windows-x64-Full-Setup.exe` 即可安装，已包含桌面运行时。Rust 安装向导支持原目录升级，卸载器不再保留完整安装包。手动升级前请退出托盘中的播放器。文件清单供后续增量更新使用。
+- **首页和搜索**　本地曲库先显示，推荐和搜索按平台逐批补齐。切换平台会取消旧请求，刷新失败时保留同平台的旧推荐。歌单侧栏优先请求摘要，减少对收藏曲目的预读。
+- **播放和曲库**　Windows 增加 Rust 解码、WASAPI 输出、标准 LRC 解析和 SQLite 本地索引。格式或设备不兼容时可回退到系统播放器。重新导入文件夹可发现新文件。
+- **资源占用**　桥接服务启动后主动通知客户端。封面合并重复下载，插件按需启用并限制响应缓存。切歌时取消旧请求，展开评论时再加载内容。
+- **播放界面**　减少 Windows 播放进度引发的布局更新，改善 Android 迷你播放器展开与收起时的流畅度。
+
+### English
+
+- **Windows offline installer**　Download `Coda-Omni-0.1.9-Windows-x64-Full-Setup.exe`. The package includes the desktop runtime, a Rust installation wizard and a small standalone uninstaller. Quit the tray app before upgrading manually. The file manifest enables future incremental updates.
+- **Home and search**　Local music appears first. Recommendations and search results arrive one source at a time. Switching sources cancels outdated requests. A failed refresh preserves the previous recommendations for that source. Playlist summaries reduce the need to preload favorite tracks.
+- **Playback and library**　Windows gains Rust audio decoding, WASAPI output, standard LRC parsing and a SQLite library index. The system player remains available for incompatible formats or devices. Reimport a folder to discover new files.
+- **Resource usage**　The bridge signals when it is ready, shares cover downloads, starts plugins on demand and limits cached responses. Track changes cancel stale requests. Comments load when opened.
+- **Player UI**　Fewer progress updates trigger Windows layout work. The Android mini player expands and collapses more smoothly.
+
+---
+
 ## v0.1.8 (2026-12-23)
 
 ### 简体中文
