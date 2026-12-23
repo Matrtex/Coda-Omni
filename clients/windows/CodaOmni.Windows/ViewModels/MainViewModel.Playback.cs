@@ -110,6 +110,9 @@ public sealed partial class MainViewModel
         private set => SetField(ref _currentLyricTranslation, value);
     }
 
+    /// 当正在播放页连续物理滚动舞台可见时由视图接管连续景深曲线，防止离散行距刷新在切句首帧回弹闪烁。
+    public bool IsContinuousLyricsStageActive { get; set; }
+
     public int ActiveLyricIndex
     {
         get => _activeLyricIndex;
@@ -244,8 +247,8 @@ public sealed partial class MainViewModel
         {
             if (dur > 0) DurationMs = dur;
             if (_isScrubbing) return;
-            PositionMs = pos;
             UpdateActiveLyric(pos);
+            PositionMs = pos;
         };
         _audio.TrackEnded += () => _ = PlayNextAsync(false);
 
@@ -422,19 +425,36 @@ public sealed partial class MainViewModel
         if (_lyrics.Count == 0) return;
         var idx = LyricParser.FindActiveLineIndex(_lyrics, posMs, LyricOffsetMs);
         var focusIdx = idx >= 0 ? idx : 0;
-        if (focusIdx != _activeLyricIndex)
-        {
-            ActiveLyricIndex = focusIdx;
-            RefreshLyricDepthFocus();
-        }
         if (focusIdx >= 0 && focusIdx < _lyrics.Count)
         {
             var line = _lyrics[focusIdx];
             CurrentLyricLine = line.Text;
             CurrentLyricTranslation = line.Translation ?? string.Empty;
             long? nextStart = focusIdx + 1 < _lyrics.Count ? _lyrics[focusIdx + 1].StartMs : null;
+            // 先更新新行逐字进度再切换 ActiveLyricIndex，杜绝新行点亮首帧沿用上一句 1.0 进度闪白
             CurrentLyricLineProgress = KaraokeLyricHelper.ComputeEffectiveLineProgress(
                 line, posMs, LyricOffsetMs, nextStart, DurationMs);
+        }
+        if (focusIdx != _activeLyricIndex)
+        {
+            var prevIdx = _activeLyricIndex;
+            if (IsContinuousLyricsStageActive && !_manualLyricFocusIndex.HasValue)
+            {
+                if (prevIdx >= 0 && prevIdx < _lyrics.Count)
+                {
+                    _lyrics[prevIdx].SetPlaybackActive(false, _isStageBrightBackdrop);
+                }
+                if (focusIdx >= 0 && focusIdx < _lyrics.Count)
+                {
+                    _lyrics[focusIdx].SetPlaybackActive(true, _isStageBrightBackdrop);
+                }
+                ActiveLyricIndex = focusIdx;
+            }
+            else
+            {
+                ActiveLyricIndex = focusIdx;
+                RefreshLyricDepthFocus();
+            }
         }
     }
 

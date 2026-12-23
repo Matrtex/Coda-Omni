@@ -111,6 +111,29 @@ internal object DirectHttp {
         Base64.getDecoder().decode(padded)
     }.getOrNull()
 
+    fun headAudioMeta(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Int = 1_800,
+    ): Triple<Int, String, Long>? = runCatching {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "HEAD"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", CHROME_UA)
+            headers.forEach { (k, v) -> if (v.isNotEmpty()) setRequestProperty(k, v) }
+        }
+        try {
+            val code = conn.responseCode
+            val ct = conn.contentType.orEmpty()
+            val len = conn.contentLengthLong.coerceAtLeast(0L)
+            Triple(code, ct, len)
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+
     fun get(
         url: String,
         headers: Map<String, String> = emptyMap(),

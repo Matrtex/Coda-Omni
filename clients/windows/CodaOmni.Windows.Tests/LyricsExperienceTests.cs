@@ -288,6 +288,26 @@ internal static class LyricsExperienceTests
         AssertTrue(floatingXaml.Contains("VolumeExpandedScale") && floatingCs.Contains("ScaleTransform.ScaleXProperty"), "音量胶囊展开收起使用 GPU ScaleTransform 替代 Width 布局动画");
         AssertTrue(playbackVmCs.Contains("value / 1000 != prevSec"), "播放时间文字按整秒节流通知避免 60fps 字符串重组");
 
+        // 18. 歌词单调软边不闪烁、锐利行卸载 BlurEffect、抗饥饿自动滚动自愈与声源浮层展开冻结防闪烁回归
+        var prevChar3 = -1.0;
+        for (var step = 0; step <= 60; step++)
+        {
+            var cur = step / 10.0;
+            var illum = KaraokeLyricHelper.ComputeCharIllumination(3, cur, 8);
+            AssertTrue(illum + 1e-9 >= prevChar3, "切字边界单字亮度严格单调递增绝不回落闪暗");
+            prevChar3 = illum;
+        }
+        var sharpLine = new LyricLineItem { Text = "测试零模糊卸载" };
+        sharpLine.ApplyContinuousFocus(0.0, lightBackdrop: false, browseClearFactor: 0.0, isPlaybackActiveLine: true);
+        AssertTrue(sharpLine.LineBlurEffect is null && sharpLine.LineWeight == FontWeights.Bold, "当前聚焦演唱行卸载 BlurEffect 且锁定 Bold 字重防重排闪烁");
+        sharpLine.ApplyContinuousFocus(2.5, lightBackdrop: false, browseClearFactor: 0.0, isPlaybackActiveLine: false);
+        AssertTrue(sharpLine.LineBlurEffect is not null, "远行保持光学景深模糊效果");
+        var sidebarCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "SidebarView.xaml.cs"));
+        var glassCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "LiquidGlassSurface.xaml.cs"));
+        AssertTrue(scrollCs.Contains("RequestScrollToActiveLyric") && scrollCs.Contains("DispatcherPriority.DataBind"), "歌词自动滚动使用高于 16ms 渲染定时器的 DataBind 与 LayoutUpdated 补位防卡死");
+        AssertTrue(glassCs.Contains("SuspendBackdropSync") && sidebarCs.Contains("SourcePopoverGlass.SuspendBackdropSync = true"), "声源浮层展开弹性动画期间锁定实景折射取景框杜绝展开后闪烁");
+        AssertTrue(nowPlayingXaml.Contains("Effect=\"{Binding LineBlurEffect}\"") && nowPlayingXaml.Contains("TextOptions.TextRenderingMode=\"Grayscale\""), "歌词行绑定动态 BlurEffect 并锁定 Grayscale 渲染消除 ClearType 跳闪");
+
         return count;
     }
 }

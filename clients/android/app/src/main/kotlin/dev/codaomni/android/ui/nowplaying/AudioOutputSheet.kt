@@ -121,7 +121,8 @@ internal fun AudioOutputPickerDropdown(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(min = 244.dp, max = 304.dp)
+                .padding(horizontal = 28.dp)
+                .widthIn(min = 232.dp, max = 268.dp)
                 .iosLiquidGlass(
                     cornerRadius = 20.dp,
                     tintAlpha = 0.90f,
@@ -183,8 +184,10 @@ internal fun AudioOutputPickerDropdown(
                             .clip(IosSquircleShape(12.dp))
                             .background(if (dev.isActive) Color.White.copy(alpha = 0.16f) else Color.Transparent)
                             .clickable {
-                                if (!OemMediaCompat.openSystemAudioOutputSwitcher(context)) {
-                                    OemMediaCompat.openSoundOrVolumePanel(context)
+                                if (!dev.isActive) {
+                                    if (!OemMediaCompat.openSystemAudioOutputSwitcher(context)) {
+                                        OemMediaCompat.openSoundOrVolumePanel(context)
+                                    }
                                 }
                                 onDismiss()
                             }
@@ -246,7 +249,7 @@ internal fun AudioOutputPickerDropdown(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "切换输出设备",
+                        text = "系统输出切换",
                         color = Color.White,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,

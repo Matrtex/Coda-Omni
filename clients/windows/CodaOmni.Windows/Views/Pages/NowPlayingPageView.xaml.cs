@@ -33,7 +33,19 @@ public partial class NowPlayingPageView : UserControl
         InitializeLyricsScrollEngine();
         DataContextChanged += OnDataContextChanged;
         IsVisibleChanged += OnStageIsVisibleChanged;
-        Unloaded += (_, _) => DisposeLyricsScrollEngine();
+        Unloaded += (_, _) =>
+        {
+            if (_boundVm is not null) _boundVm.IsContinuousLyricsStageActive = false;
+            DisposeLyricsScrollEngine();
+        };
+    }
+
+    private void SyncContinuousLyricsHostFlag()
+    {
+        if (_boundVm is not null)
+        {
+            _boundVm.IsContinuousLyricsStageActive = IsVisible && _activeRightMode == "lyrics";
+        }
     }
 
     /// 供主窗口切换与预览抓图使用，统一驱动歌词 / 评论 / 待播清单右栏状态。
@@ -70,10 +82,11 @@ public partial class NowPlayingPageView : UserControl
             shown.Opacity = 1.0;
         }
 
+        SyncContinuousLyricsHostFlag();
         if (mode == "lyrics" && Vm is { ActiveLyricIndex: >= 0 })
         {
             ClearManualLyricsBrowse(recenter: false);
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollLyricIntoFocus(Vm.ActiveLyricIndex, instant: !animate));
+            RequestScrollToActiveLyric(instant: !animate);
         }
         else if (mode == "comments" && Vm is not null && Vm.Comments.Count == 0 && !Vm.IsLoadingComments)
         {
@@ -95,6 +108,7 @@ public partial class NowPlayingPageView : UserControl
     {
         if (!IsVisible)
         {
+            SyncContinuousLyricsHostFlag();
             QualityPicker.Close(instant: true);
             // 收起大屏时同步重置右栏回到默认歌词态，避免下次展开仍停留在上次打开的评论/队列页
             if (_activeRightMode != "lyrics") SelectRightPanelMode("lyrics", animate: false);
@@ -102,11 +116,12 @@ public partial class NowPlayingPageView : UserControl
         }
         // 每次展开播放大屏均重置评论/队列面板，回归纯净同步歌词视图
         if (_activeRightMode != "lyrics") SelectRightPanelMode("lyrics", animate: false);
+        SyncContinuousLyricsHostFlag();
         UpdateLoopModeVisuals();
         if (Vm is { ActiveLyricIndex: >= 0 })
         {
             ClearManualLyricsBrowse(recenter: false);
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollLyricIntoFocus(Vm.ActiveLyricIndex, instant: true));
+            RequestScrollToActiveLyric(instant: true);
         }
     }
 
@@ -135,7 +150,7 @@ public partial class NowPlayingPageView : UserControl
     {
         if (IsVisible && _activeRightMode == "lyrics" && Vm is { ActiveLyricIndex: >= 0 } && !_isManualBrowsing)
         {
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollLyricIntoFocus(Vm.ActiveLyricIndex, instant: true));
+            RequestScrollToActiveLyric(instant: true);
         }
     }
 
@@ -143,6 +158,7 @@ public partial class NowPlayingPageView : UserControl
     {
         if (_boundVm is not null)
         {
+            _boundVm.IsContinuousLyricsStageActive = false;
             _boundVm.PropertyChanged -= OnVmPropertyChanged;
             _boundVm.ActiveLyricIndexChanged -= OnActiveLyricIndexChanged;
             _boundVm.LyricLines.CollectionChanged -= OnLyricLinesChanged;
@@ -153,6 +169,7 @@ public partial class NowPlayingPageView : UserControl
             _boundVm.PropertyChanged += OnVmPropertyChanged;
             _boundVm.ActiveLyricIndexChanged += OnActiveLyricIndexChanged;
             _boundVm.LyricLines.CollectionChanged += OnLyricLinesChanged;
+            SyncContinuousLyricsHostFlag();
             ApplyStageContrastPolarity(_boundVm.IsStageBrightBackdrop);
             UpdateCommentSortVisuals();
             UpdateLoopModeVisuals();
@@ -163,7 +180,7 @@ public partial class NowPlayingPageView : UserControl
     {
         if (IsVisible && _activeRightMode == "lyrics" && _boundVm is { ActiveLyricIndex: >= 0 })
         {
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollLyricIntoFocus(_boundVm.ActiveLyricIndex, instant: true));
+            RequestScrollToActiveLyric(instant: true);
         }
     }
 

@@ -14,6 +14,7 @@ public partial class QualityPickerPopover : UserControl
     public event Action<string>? QualitySelected;
     public event Action<bool>? OpenStateChanged;
 
+    private int _animGen;
     public bool IsOpen { get; private set; }
 
     public QualityPickerPopover()
@@ -33,34 +34,39 @@ public partial class QualityPickerPopover : UserControl
         ApplyUnifiedGlassTheme(lightBackdrop);
         UpdateActiveDot(currentQuality);
         IsOpen = true;
+        var gen = ++_animGen;
+        PopoverGlass.SuspendBackdropSync = false;
+        PopoverCard.BeginAnimation(OpacityProperty, null);
+        CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        CardTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+        CardScale.ScaleX = 1.0;
+        CardScale.ScaleY = 1.0;
+        CardTranslate.Y = 0.0;
+        PopoverCard.Opacity = instant ? 1.0 : 0.0;
         Visibility = Visibility.Visible;
+        UpdateLayout();
+        if (backdropSource is not null) PopoverGlass.SyncBackdrop(backdropSource);
         OpenStateChanged?.Invoke(true);
 
-        if (backdropSource is not null)
-        {
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => PopoverGlass.SyncBackdrop(backdropSource));
-        }
+        if (instant) return;
 
-        if (instant)
-        {
-            PopoverCard.BeginAnimation(OpacityProperty, null);
-            CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            CardTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-            PopoverCard.Opacity = 1.0;
-            CardScale.ScaleX = 1.0;
-            CardScale.ScaleY = 1.0;
-            CardTranslate.Y = 0.0;
-            if (backdropSource is not null) PopoverGlass.SyncBackdrop(backdropSource);
-            return;
-        }
-
+        PopoverGlass.SuspendBackdropSync = true;
         var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.34 };
         var fade = new CubicEase { EasingMode = EasingMode.EaseOut };
         var dur = TimeSpan.FromMilliseconds(280);
+        var scaleYAnim = new DoubleAnimation(0.86, 1.0, dur) { EasingFunction = spring };
+        scaleYAnim.Completed += (_, _) =>
+        {
+            if (_animGen == gen && IsOpen)
+            {
+                PopoverGlass.SuspendBackdropSync = false;
+                if (backdropSource is not null) PopoverGlass.SyncBackdrop(backdropSource);
+            }
+        };
         PopoverCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = fade });
         CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.86, 1.0, dur) { EasingFunction = spring });
-        CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.86, 1.0, dur) { EasingFunction = spring });
+        CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleYAnim);
         CardTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-10.0, 0.0, dur) { EasingFunction = spring });
     }
 
@@ -68,18 +74,26 @@ public partial class QualityPickerPopover : UserControl
     {
         if (!IsOpen && Visibility != Visibility.Visible) return;
         IsOpen = false;
-        OpenStateChanged?.Invoke(false);
+        var gen = ++_animGen;
         if (instant)
         {
+            PopoverGlass.SuspendBackdropSync = false;
             PopoverCard.Opacity = 0.0;
             Visibility = Visibility.Collapsed;
+            OpenStateChanged?.Invoke(false);
             return;
         }
+        PopoverGlass.SuspendBackdropSync = true;
+        OpenStateChanged?.Invoke(false);
         var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
         var fadeOut = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease };
         fadeOut.Completed += (_, _) =>
         {
-            if (!IsOpen) Visibility = Visibility.Collapsed;
+            if (_animGen == gen && !IsOpen)
+            {
+                Visibility = Visibility.Collapsed;
+                PopoverGlass.SuspendBackdropSync = false;
+            }
         };
         PopoverCard.BeginAnimation(OpacityProperty, fadeOut);
         CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.90, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });

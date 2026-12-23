@@ -31,10 +31,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,6 +50,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,7 +66,6 @@ import dev.codaomni.shared.LyricCursorModel
 import dev.codaomni.shared.LyricLineModel
 import dev.codaomni.shared.MusicFormatters
 import dev.codaomni.shared.SongModel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -115,42 +114,27 @@ fun NowPlayingScreen(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val config = LocalConfiguration.current
+    val hostView = LocalView.current
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE ||
         config.screenWidthDp > config.screenHeightDp + 80
     val audioOutputLabel = rememberLiveAudioOutputLabel(song.songKey)
 
+    // 正在播放大屏展示期间默认保持屏幕常亮，关闭大屏或切后台时自动还原系统息屏策略
+    DisposableEffect(hostView) {
+        val previous = hostView.keepScreenOn
+        hostView.keepScreenOn = true
+        onDispose { hostView.keepScreenOn = previous }
+    }
+
     var isLyricsMode by remember { mutableStateOf(false) }
-    var lyricsControlsVisible by remember { mutableStateOf(false) }
-    var lyricsTouchNonce by remember { mutableIntStateOf(0) }
+    // 歌词模式底部功能区完全交由用户按钮显式展开/收起，彻底取消倒计时自动收起
+    var lyricsControlsVisible by remember { mutableStateOf(true) }
     var overlaySheet by remember { mutableStateOf<PlayerOverlaySheet?>(null) }
     var actionDockExpanded by remember { mutableStateOf(false) }
     var isDraggingScrub by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var qualityMenuOpen by remember { mutableStateOf(false) }
     var audioOutputMenuOpen by remember { mutableStateOf(false) }
-
-    fun touchLyricsControls() {
-        if (isLyricsMode) {
-            lyricsControlsVisible = true
-            lyricsTouchNonce += 1
-        }
-    }
-
-    LaunchedEffect(isLyricsMode) {
-        if (isLyricsMode) lyricsControlsVisible = false
-    }
-
-    LaunchedEffect(
-        isLyricsMode, lyricsControlsVisible, lyricsTouchNonce,
-        isDraggingScrub, qualityMenuOpen, audioOutputMenuOpen, actionDockExpanded, overlaySheet,
-    ) {
-        if (isLyricsMode && lyricsControlsVisible && !isDraggingScrub &&
-            !qualityMenuOpen && !audioOutputMenuOpen && !actionDockExpanded && overlaySheet == null
-        ) {
-            delay(4_200L)
-            lyricsControlsVisible = false
-        }
-    }
 
     // 系统左滑/返回键逐级回退：音质/输出浮层 -> 水状菜单 -> 评论/队列子页 -> 歌词返回封面 -> 关闭播放页
     BackHandler(enabled = true) {
@@ -388,11 +372,9 @@ fun NowPlayingScreen(
                             cursor = cursor,
                             isPlaying = isPlaying,
                             lyricOffsetMs = lyricOffsetMs,
+                            positionMs = positionMs,
                             showTools = lyricsControlsVisible,
-                            onAdjustLyricOffset = {
-                                touchLyricsControls()
-                                onAdjustLyricOffset(it)
-                            },
+                            onAdjustLyricOffset = onAdjustLyricOffset,
                             onSeek = onSeek,
                         )
                     }
@@ -484,6 +466,7 @@ fun NowPlayingScreen(
 
             NowPlayingAdaptiveBottomArea(
                 showFullDeck = !isLyricsMode || lyricsControlsVisible,
+                isLyricsMode = isLyricsMode,
                 lyricsProgress = lyricsProgress,
                 shownFraction = shownFraction,
                 displayedPos = displayedPos,
@@ -500,21 +483,21 @@ fun NowPlayingScreen(
                 commentsActive = overlaySheet == PlayerOverlaySheet.COMMENTS,
                 queueActive = overlaySheet == PlayerOverlaySheet.QUEUE,
                 actionDockExpanded = actionDockExpanded,
-                onScrubStartOrMove = { f -> touchLyricsControls(); isDraggingScrub = true; dragFraction = f },
-                onScrubEnd = { f -> touchLyricsControls(); isDraggingScrub = false; onSeek((f * safeDuration).toLong()) },
-                onToggleQualityMenu = { touchLyricsControls(); actionDockExpanded = false; audioOutputMenuOpen = false; qualityMenuOpen = !qualityMenuOpen },
-                onToggleAudioOutput = { touchLyricsControls(); actionDockExpanded = false; qualityMenuOpen = false; audioOutputMenuOpen = !audioOutputMenuOpen },
-                onCycleLoopMode = { touchLyricsControls(); onCycleLoopMode() },
-                onPrev = { touchLyricsControls(); onPrev() },
-                onTogglePlay = { touchLyricsControls(); onTogglePlay() },
-                onNext = { touchLyricsControls(); onNext() },
-                onCycleSleepTimer = { touchLyricsControls(); onCycleSleepTimer() },
+                onScrubStartOrMove = { f -> isDraggingScrub = true; dragFraction = f },
+                onScrubEnd = { f -> isDraggingScrub = false; onSeek((f * safeDuration).toLong()) },
+                onToggleQualityMenu = { actionDockExpanded = false; audioOutputMenuOpen = false; qualityMenuOpen = !qualityMenuOpen },
+                onToggleAudioOutput = { actionDockExpanded = false; qualityMenuOpen = false; audioOutputMenuOpen = !audioOutputMenuOpen },
+                onCycleLoopMode = onCycleLoopMode,
+                onPrev = onPrev,
+                onTogglePlay = onTogglePlay,
+                onNext = onNext,
+                onCycleSleepTimer = onCycleSleepTimer,
                 onToggleLyrics = {
                     qualityMenuOpen = false; audioOutputMenuOpen = false; actionDockExpanded = false; overlaySheet = null
                     isLyricsMode = !isLyricsMode
                 },
                 onToggleActionDock = {
-                    touchLyricsControls(); qualityMenuOpen = false; audioOutputMenuOpen = false; actionDockExpanded = !actionDockExpanded
+                    qualityMenuOpen = false; audioOutputMenuOpen = false; actionDockExpanded = !actionDockExpanded
                 },
                 onToggleComments = {
                     qualityMenuOpen = false; audioOutputMenuOpen = false; actionDockExpanded = false
@@ -525,7 +508,11 @@ fun NowPlayingScreen(
                     overlaySheet = if (overlaySheet == PlayerOverlaySheet.QUEUE) null else PlayerOverlaySheet.QUEUE
                 },
                 onExitLyrics = { isLyricsMode = false },
-                onExpandLyricsControls = { touchLyricsControls() },
+                onExpandLyricsControls = { lyricsControlsVisible = true },
+                onCollapseLyricsControls = {
+                    qualityMenuOpen = false; audioOutputMenuOpen = false; actionDockExpanded = false
+                    lyricsControlsVisible = false
+                },
             )
         }
         }
