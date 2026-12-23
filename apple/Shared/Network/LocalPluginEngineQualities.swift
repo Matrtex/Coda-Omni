@@ -63,8 +63,10 @@ extension LocalPluginEngine {
         }
         var lastUnavailable: ResolvedAudioResult?
         for tier in tiers {
-            let r = ((try? await host.invoke(sourceId: sourceId, capability: "playback.audio@1", method: "getAudioSource", args: [dict, tier])) as? [String: Any])
-                ?? ((try? await host.invoke(sourceId: sourceId, capability: "playback.audio@1", method: "resolveAudio", args: [dict, tier])) as? [String: Any])
+            var r = (try? await host.invoke(sourceId: sourceId, capability: "playback.audio@1", method: "getAudioSource", args: [dict, tier])) as? [String: Any]
+            if r == nil {
+                r = (try? await host.invoke(sourceId: sourceId, capability: "playback.audio@1", method: "resolveAudio", args: [dict, tier])) as? [String: Any]
+            }
             guard let r else { continue }
             if (r["unavailable"] as? Bool) == true {
                 let reason = jsonStr(r, "reason").isEmpty ? "unavailable" : jsonStr(r, "reason")
