@@ -72,13 +72,10 @@
                                          Fill="{DynamicResource AmbientGlow2Brush}" />
                                 <Ellipse Width="520" Height="520" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="80,-80,0,0"
                                          Fill="{DynamicResource AmbientGlow3Brush}" />
-                                <!-- 海报暗房黑白柔光暗角 + 极微弱银盐胶片颗粒层 -->
-                                <Rectangle x:Name="WorkspacePosterToneLayer"
-                                           Fill="{x:Static services:FilmGrainHelper.PosterDarkToneBrush}"
-                                           Opacity="0.16" />
+                                <!-- 全局极克制复古海报银盐胶片微颗粒层（纯颗粒无柔光，保留纯净黑白通透感） -->
                                 <Rectangle x:Name="WorkspacePosterGrainLayer"
-                                           Fill="{x:Static services:FilmGrainHelper.PosterDarkGrainBrush}"
-                                           Opacity="0.18" />
+                                           Fill="{x:Static services:FilmGrainHelper.SubtleGrainBrush}"
+                                           Opacity="0.068" />
                             </Grid>
                             <ScrollViewer x:Name="MainContentScroll" Padding="0"
                                           Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
