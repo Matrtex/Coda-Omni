@@ -49,6 +49,8 @@ public partial class CoverFlowPageView : UserControl
         -1.14, CoverFlowTextureBuilder.ReflectionBottomLocalY, 1.14, CoverFlowTextureBuilder.VisibleBottomLocalY,
         flipV: true, z: -0.002, vMin: CoverFlowTextureBuilder.ReflectionVMin, vMax: CoverFlowTextureBuilder.ReflectionVMax);
 
+    private const int MaxMaterialCacheEntries = 24;
+    private static readonly DiffuseMaterial TransparentMaterial = CreateFrozenTransparentMaterial();
     private readonly List<CoverCardItem> _items = new();
     private readonly List<CoverSlot3D> _slots = new();
     private readonly Dictionary<string, CoverMaterialPair> _materialCache = new(StringComparer.OrdinalIgnoreCase);
@@ -79,11 +81,13 @@ public partial class CoverFlowPageView : UserControl
             else
             {
                 EnsureRenderLoop(false);
+                ReleaseOffscreenMaterials();
             }
         };
         Unloaded += (_, _) =>
         {
             EnsureRenderLoop(false);
+            ReleaseOffscreenMaterials();
             if (_boundVm is not null) _boundVm.PropertyChanged -= OnVmPropertyChanged;
             _boundVm = null;
         };
@@ -133,8 +137,8 @@ public partial class CoverFlowPageView : UserControl
             grp.Children.Add(new RotateTransform3D(rot));
             grp.Children.Add(trans);
 
-            var coverModel = new GeometryModel3D(CoverQuadMesh, new DiffuseMaterial(Brushes.Transparent));
-            var reflModel = new GeometryModel3D(ReflectionQuadMesh, new DiffuseMaterial(Brushes.Transparent));
+            var coverModel = new GeometryModel3D(CoverQuadMesh, TransparentMaterial);
+            var reflModel = new GeometryModel3D(ReflectionQuadMesh, TransparentMaterial);
             var modelGroup = new Model3DGroup();
             modelGroup.Children.Add(reflModel);
             modelGroup.Children.Add(coverModel);
@@ -380,69 +384,6 @@ public partial class CoverFlowPageView : UserControl
         {
             CoversRootVisual.Children.Add(s.Visual);
         }
-    }
-
-    private void BindSlotArtwork(CoverSlot3D slot, CoverCardItem item, int itemIdx)
-    {
-        slot.LoadedCoverUrl = item.CoverUrl;
-        if (!string.IsNullOrWhiteSpace(item.CoverUrl) && _materialCache.TryGetValue(item.CoverUrl, out var cached))
-        {
-            ApplySlotMaterials(slot, cached);
-            return;
-        }
-
-        ApplySlotMaterials(slot, CoverFlowTextureBuilder.GetFallbackMaterialPair(itemIdx));
-        if (!string.IsNullOrWhiteSpace(item.CoverUrl))
-        {
-            _ = EnsureMaterialLoadedAsync(item.CoverUrl, itemIdx);
-        }
-    }
-
-    private void PrewarmNeighbors(int centerIndex)
-    {
-        var start = Math.Max(0, centerIndex - VisibleRadius - 2);
-        var end = Math.Min(_items.Count - 1, centerIndex + VisibleRadius + 2);
-        for (var i = start; i <= end; i++)
-        {
-            var url = _items[i].CoverUrl;
-            if (!string.IsNullOrWhiteSpace(url) && !_materialCache.ContainsKey(url))
-            {
-                _ = EnsureMaterialLoadedAsync(url, i);
-            }
-        }
-    }
-
-    private async Task EnsureMaterialLoadedAsync(string url, int itemIdx)
-    {
-        if (_materialCache.ContainsKey(url) || !_loadingUrls.Add(url)) return;
-        try
-        {
-            var bmp = await ArtworkImageHelper.LoadBitmapAsync(url, CoverFlowTextureBuilder.TextureSize);
-            if (bmp is null) return;
-            await Dispatcher.InvokeAsync(() =>
-            {
-                if (_materialCache.Count > 64) _materialCache.Clear();
-                var pair = CoverFlowTextureBuilder.BuildMaterialPair(bmp);
-                _materialCache[url] = pair;
-                foreach (var slot in _slots)
-                {
-                    if (slot.BoundItemIndex >= 0 && string.Equals(slot.LoadedCoverUrl, url, StringComparison.Ordinal))
-                    {
-                        ApplySlotMaterials(slot, pair);
-                    }
-                }
-            }, DispatcherPriority.Background);
-        }
-        finally
-        {
-            _loadingUrls.Remove(url);
-        }
-    }
-
-    private static void ApplySlotMaterials(CoverSlot3D slot, CoverMaterialPair pair)
-    {
-        slot.CoverModel.Material = pair.CoverMaterial;
-        slot.ReflectionModel.Material = pair.ReflectionMaterial;
     }
 
     private void UpdateMetaOverlay()

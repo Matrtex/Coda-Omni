@@ -3,6 +3,17 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
+    <UserControl.Resources>
+        <ContextMenu x:Key="LibrarySongContextMenu"
+                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="立即播放" Click="OnLibraryMenuPlayClick" />
+            <MenuItem Header="下一首播放" Click="OnLibraryMenuPlayNextClick" />
+            <MenuItem Header="加入播放列表" Click="OnLibraryMenuAddQueueClick" />
+            <Separator />
+            <MenuItem Header="查看歌手" Click="OnLibraryMenuArtistClick" />
+            <MenuItem Header="查看专辑" Click="OnLibraryMenuAlbumClick" />
+        </ContextMenu>
+    </UserControl.Resources>
     <!-- 个人资料库与云端/本地歌单统一详情页：高清零黑边封面头图 + 液态铂银播放胶囊 + 双列紧凑曲目矩阵 -->
     <StackPanel>
         <!-- 打开歌单详情时的顶部圆润液态玻璃返回/收起按钮（与歌手/专辑详情页一致） -->
@@ -92,17 +103,8 @@
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
                     <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,22,2"
-                                    Cursor="Hand" MouseLeftButtonUp="OnLikedTrackClick">
-                        <ContentControl.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem Header="立即播放" Click="OnLibraryMenuPlayClick" />
-                                <MenuItem Header="下一首播放" Click="OnLibraryMenuPlayNextClick" />
-                                <MenuItem Header="加入播放列表" Click="OnLibraryMenuAddQueueClick" />
-                                <Separator />
-                                <MenuItem Header="查看歌手" Click="OnLibraryMenuArtistClick" />
-                                <MenuItem Header="查看专辑" Click="OnLibraryMenuAlbumClick" />
-                            </ContextMenu>
-                        </ContentControl.ContextMenu>
+                                    Cursor="Hand" MouseLeftButtonUp="OnLikedTrackClick"
+                                    ContextMenu="{StaticResource LibrarySongContextMenu}">
                         <Grid Height="58" Background="Transparent">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="56" />

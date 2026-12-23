@@ -70,20 +70,14 @@
                                     <pages:HomePageView Visibility="{Binding HomeVisibility}"
                                                         ImportAudioRequested="OnImportAudioRequested"
                                                         RefreshBridgeRequested="OnRefreshBridgeRequested" />
-                                    <pages:SearchPageView Visibility="{Binding DiscoverVisibility}" />
-                                    <pages:AlbumDetailPageView Visibility="{Binding AlbumDetailVisibility}" />
-                                    <pages:CollectionPageView Visibility="{Binding CollectionVisibility}" />
-                                    <pages:LibraryPageView Visibility="{Binding LikedVisibility}" />
-                                    <pages:ReportPageView Visibility="{Binding ReportVisibility}" />
-                                    <pages:PlatformsPageView Visibility="{Binding PluginsVisibility}"
-                                                             PlatformLoginRequested="OnPlatformLoginRequested"
-                                                             ImportAudioRequested="OnImportAudioRequested"
-                                                             RefreshBridgeRequested="OnRefreshBridgeRequested"
-                                                             InstallPluginRequested="OnInstallPluginRequested"
-                                                             InstallLxFileRequested="OnInstallLxFileRequested" />
-                                    <pages:SettingsPageView Visibility="{Binding SettingsVisibility}"
-                                                            ToggleThemeRequested="OnSettingsThemeToggleRequested"
-                                                            ToggleDesktopLyricsRequested="OnToggleDesktopLyricsRequested" />
+                                    <!-- 次级页面按需懒挂载、离屏自动卸载，彻底避免 12 个页面全量视觉树与封面图永久常驻 -->
+                                    <ContentControl x:Name="DiscoverPageHost" Focusable="False" Visibility="{Binding DiscoverVisibility}" />
+                                    <ContentControl x:Name="AlbumDetailPageHost" Focusable="False" Visibility="{Binding AlbumDetailVisibility}" />
+                                    <ContentControl x:Name="CollectionPageHost" Focusable="False" Visibility="{Binding CollectionVisibility}" />
+                                    <ContentControl x:Name="LibraryPageHost" Focusable="False" Visibility="{Binding LikedVisibility}" />
+                                    <ContentControl x:Name="ReportPageHost" Focusable="False" Visibility="{Binding ReportVisibility}" />
+                                    <ContentControl x:Name="PlatformsPageHost" Focusable="False" Visibility="{Binding PluginsVisibility}" />
+                                    <ContentControl x:Name="SettingsPageHost" Focusable="False" Visibility="{Binding SettingsVisibility}" />
                                 </StackPanel>
                             </ScrollViewer>
 
@@ -94,7 +88,7 @@
                                           Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
                                           services:OverlayScrollBarHelper.TrackMargin="0,50,3,86"
                                           ScrollChanged="OnWorkspaceVisualChanged">
-                                <pages:ArtistDetailPageView />
+                                <ContentControl x:Name="ArtistDetailPageHost" Focusable="False" />
                             </ScrollViewer>
 
                             <!-- Apple Music 风格独立全幅搜索工作区（浏览态通顶通边无限二维自由拖拽无圆角专辑墙 + 搜索态结果列表） -->

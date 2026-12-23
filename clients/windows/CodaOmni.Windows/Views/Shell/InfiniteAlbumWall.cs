@@ -57,6 +57,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
     private sealed class TileVisual
     {
         public required Grid Root { get; init; }
+        public required Border BodyBorder { get; init; }
         public required Image CoverImage { get; init; }
         public required ScaleTransform BodyScale { get; init; }
         public required TextBlock TitleText { get; init; }
@@ -133,11 +134,24 @@ public sealed partial class InfiniteAlbumWall : Canvas
             SyncVisibleTiles(force: true);
             UpdateAutoDriftLoop();
         };
-        IsVisibleChanged += (_, _) => UpdateAutoDriftLoop();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                SyncVisibleTiles(force: true);
+                UpdateAutoDriftLoop();
+            }
+            else
+            {
+                StopRenderLoop();
+                ReleaseOffscreenTiles();
+            }
+        };
         Unloaded += (_, _) =>
         {
             DetachHostWindow();
             StopRenderLoop();
+            ReleaseOffscreenTiles();
         };
     }
 

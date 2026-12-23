@@ -3,6 +3,14 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
+    <UserControl.Resources>
+        <ContextMenu x:Key="AlbumSongContextMenu"
+                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="立即播放" Click="OnAlbumMenuPlayClick" />
+            <MenuItem Header="下一首播放" Click="OnAlbumMenuPlayNextClick" />
+            <MenuItem Header="加入播放列表" Click="OnAlbumMenuAddQueueClick" />
+        </ContextMenu>
+    </UserControl.Resources>
     <!-- 专辑详情页：返回钮 + 176px 方形圆角高清封面 + 可点击歌手入口 + 发行日期与曲目数 + 编号曲目列表 -->
     <StackPanel>
         <Button Click="OnBackClick" Style="{StaticResource GlassPillButtonStyle}"
@@ -81,14 +89,8 @@
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
                     <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,0,1"
-                                    Cursor="Hand" MouseLeftButtonUp="OnAlbumTrackClick">
-                        <ContentControl.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem Header="立即播放" Click="OnAlbumMenuPlayClick" />
-                                <MenuItem Header="下一首播放" Click="OnAlbumMenuPlayNextClick" />
-                                <MenuItem Header="加入播放列表" Click="OnAlbumMenuAddQueueClick" />
-                            </ContextMenu>
-                        </ContentControl.ContextMenu>
+                                    Cursor="Hand" MouseLeftButtonUp="OnAlbumTrackClick"
+                                    ContextMenu="{StaticResource AlbumSongContextMenu}">
                         <Grid Height="50" Background="Transparent" Margin="4,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="38" />

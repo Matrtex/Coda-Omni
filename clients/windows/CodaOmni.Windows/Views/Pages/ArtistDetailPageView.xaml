@@ -3,6 +3,16 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
+    <UserControl.Resources>
+        <ContextMenu x:Key="ArtistSongContextMenu"
+                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="立即播放" Click="OnArtistSongPlayMenuClick" />
+            <MenuItem Header="下一首播放" Click="OnArtistSongPlayNextMenuClick" />
+            <MenuItem Header="加入播放列表" Click="OnArtistSongAddQueueMenuClick" />
+            <Separator />
+            <MenuItem Header="查看专辑" Click="OnArtistSongAlbumMenuClick" />
+        </ContextMenu>
+    </UserControl.Resources>
     <!-- Apple Music 电影级沉浸通顶歌手详情页：全幅肖像无缝融底 + 居中超大艺名 + i/播放/星标三圆钮 + 左「最新发行」与右「歌曲排行 >」双栏 + 5 列专辑墙 -->
     <StackPanel>
         <!-- 1. 全幅通顶通边电影级歌手肖像 Hero（双层自适应画幅：方图居中完整呈现人脸 + 同源柔焦氛围延展两翼，横图全幅无裁切铺满） -->
@@ -321,16 +331,8 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,14,2"
-                                                Cursor="Hand" MouseLeftButtonUp="OnArtistSongClick">
-                                    <ContentControl.ContextMenu>
-                                        <ContextMenu>
-                                            <MenuItem Header="立即播放" Click="OnArtistSongPlayMenuClick" />
-                                            <MenuItem Header="下一首播放" Click="OnArtistSongPlayNextMenuClick" />
-                                            <MenuItem Header="加入播放列表" Click="OnArtistSongAddQueueMenuClick" />
-                                            <Separator />
-                                            <MenuItem Header="查看专辑" Click="OnArtistSongAlbumMenuClick" />
-                                        </ContextMenu>
-                                    </ContentControl.ContextMenu>
+                                                Cursor="Hand" MouseLeftButtonUp="OnArtistSongClick"
+                                                ContextMenu="{StaticResource ArtistSongContextMenu}">
                                     <Grid Height="50" Background="Transparent">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="46" />

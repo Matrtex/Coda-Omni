@@ -52,8 +52,15 @@ public sealed partial class InfiniteAlbumWall
         return tiles;
     }
 
+    private const int MaxRecyclePoolSize = 24;
+
     private void SyncVisibleTiles(bool force)
     {
+        if (!IsVisible)
+        {
+            ReleaseOffscreenTiles();
+            return;
+        }
         var items = ItemsSource;
         var vw = ActualWidth;
         var vh = ActualHeight;
@@ -131,8 +138,7 @@ public sealed partial class InfiniteAlbumWall
                 var tv = _activeTiles[key];
                 _activeTiles.Remove(key);
                 if (ReferenceEquals(_hoveredTile, tv)) _hoveredTile = null;
-                tv.Root.Visibility = Visibility.Collapsed;
-                _recyclePool.Push(tv);
+                RecycleOrDisposeTile(tv);
             }
         }
 
@@ -243,7 +249,7 @@ public sealed partial class InfiniteAlbumWall
 
         return new TileVisual
         {
-            Root = root, CoverImage = img, BodyScale = bodyScale,
+            Root = root, BodyBorder = body, CoverImage = img, BodyScale = bodyScale,
             TitleText = title, SubtitleText = sub, SourceBadge = badge, SourceText = srcText
         };
     }
@@ -277,15 +283,55 @@ public sealed partial class InfiniteAlbumWall
         tv.SourceText.Text = album.SourceShortName;
     }
 
+    private void RecycleOrDisposeTile(TileVisual tv)
+    {
+        tv.BoundAlbum = null;
+        tv.BoundCoverUrl = null;
+        tv.CoverImage.Source = null;
+        if (_recyclePool.Count < MaxRecyclePoolSize)
+        {
+            tv.Root.Visibility = Visibility.Collapsed;
+            _recyclePool.Push(tv);
+            return;
+        }
+        tv.BodyBorder.CacheMode = null;
+        _worldLayer.Children.Remove(tv.Root);
+    }
+
     private void ClearActiveVisuals()
     {
         ClearHoverTile();
         foreach (var tv in _activeTiles.Values)
         {
-            tv.Root.Visibility = Visibility.Collapsed;
-            _recyclePool.Push(tv);
+            RecycleOrDisposeTile(tv);
         }
         _activeTiles.Clear();
+        _lastSyncCamX = double.NaN;
+        _lastSyncCamY = double.NaN;
+    }
+
+    /// 切离搜索墙或窗口隐藏时彻底卸下所有瓦片 BitmapCache 与封面位图引用，杜绝离屏显存常驻。
+    internal void ReleaseOffscreenTiles()
+    {
+        ClearHoverTile();
+        foreach (var tv in _activeTiles.Values)
+        {
+            tv.BoundAlbum = null;
+            tv.BoundCoverUrl = null;
+            tv.CoverImage.Source = null;
+            tv.BodyBorder.CacheMode = null;
+            _worldLayer.Children.Remove(tv.Root);
+        }
+        _activeTiles.Clear();
+        while (_recyclePool.Count > 0)
+        {
+            var tv = _recyclePool.Pop();
+            tv.BoundAlbum = null;
+            tv.BoundCoverUrl = null;
+            tv.CoverImage.Source = null;
+            tv.BodyBorder.CacheMode = null;
+            _worldLayer.Children.Remove(tv.Root);
+        }
         _lastSyncCamX = double.NaN;
         _lastSyncCamY = double.NaN;
     }

@@ -21,6 +21,16 @@ public partial class NowPlayingPageView : UserControl
     private static readonly Brush ActiveModeBgLight = CreateFrozenBrush(0x18, 0x3A, 0x3A, 0x3C);
     private static readonly Brush ActiveSortBgDark = CreateFrozenBrush(0x2C, 0xFF, 0xFF, 0xFF);
     private static readonly Brush ActiveSortBgLight = CreateFrozenBrush(0x1C, 0x3A, 0x3A, 0x3C);
+    private static readonly Brush BrightScrimBrush = CreateFrozenScrim(
+        Color.FromArgb(0xA4, 0xF4, 0xF6, 0xFB),
+        Color.FromArgb(0xBA, 0xEB, 0xEE, 0xF7),
+        Color.FromArgb(0xCE, 0xE4, 0xE8, 0xF4));
+    private static readonly Brush DarkScrimBrush = CreateFrozenScrim(
+        Color.FromArgb(0x3C, 0x11, 0x13, 0x1C),
+        Color.FromArgb(0x56, 0x0F, 0x11, 0x1A),
+        Color.FromArgb(0x7A, 0x0B, 0x0D, 0x14));
+    private static readonly Brush BrightBorderBrush = CreateFrozenBrush(0x38, 0x3A, 0x3A, 0x3C);
+    private static readonly Brush DarkBorderBrush = CreateFrozenBrush(0x48, 0xFF, 0xFF, 0xFF);
 
     private MainViewModel? _boundVm;
     private string _activeRightMode = "lyrics";
@@ -111,6 +121,10 @@ public partial class NowPlayingPageView : UserControl
         {
             SyncContinuousLyricsHostFlag();
             QualityPicker.Close(instant: true);
+            if (Vm is not null)
+            {
+                foreach (var line in Vm.LyricLines) line.ClearBlurEffect();
+            }
             // 收起大屏时同步重置右栏回到默认歌词态，避免下次展开仍停留在上次打开的评论/队列页
             if (_activeRightMode != "lyrics") SelectRightPanelMode("lyrics", animate: false);
             return;
@@ -271,29 +285,13 @@ public partial class NowPlayingPageView : UserControl
 
         if (bright)
         {
-            StageBackdropScrim.Background = new LinearGradientBrush(
-                new GradientStopCollection
-                {
-                    new(Color.FromArgb(0xA4, 0xF4, 0xF6, 0xFB), 0.0),
-                    new(Color.FromArgb(0xBA, 0xEB, 0xEE, 0xF7), 0.52),
-                    new(Color.FromArgb(0xCE, 0xE4, 0xE8, 0xF4), 1.0),
-                },
-                new Point(0, 0),
-                new Point(1, 1));
-            ApplyChromeBrushes(palette.InkPrimary, palette.InkSecondary, palette.InkMuted, palette.Surface, CreateFrozenBrush(0x38, 0x3A, 0x3A, 0x3C));
+            StageBackdropScrim.Background = BrightScrimBrush;
+            ApplyChromeBrushes(palette.InkPrimary, palette.InkSecondary, palette.InkMuted, palette.Surface, BrightBorderBrush);
         }
         else
         {
-            StageBackdropScrim.Background = new LinearGradientBrush(
-                new GradientStopCollection
-                {
-                    new(Color.FromArgb(0x3C, 0x11, 0x13, 0x1C), 0.0),
-                    new(Color.FromArgb(0x56, 0x0F, 0x11, 0x1A), 0.50),
-                    new(Color.FromArgb(0x7A, 0x0B, 0x0D, 0x14), 1.0),
-                },
-                new Point(0, 0),
-                new Point(1, 1));
-            ApplyChromeBrushes(palette.InkPrimary, palette.InkSecondary, palette.InkMuted, palette.SurfaceStrong, CreateFrozenBrush(0x48, 0xFF, 0xFF, 0xFF));
+            StageBackdropScrim.Background = DarkScrimBrush;
+            ApplyChromeBrushes(palette.InkPrimary, palette.InkSecondary, palette.InkMuted, palette.SurfaceStrong, DarkBorderBrush);
         }
         SelectRightPanelMode(_activeRightMode, animate: false);
         UpdateCommentSortVisuals();
@@ -439,6 +437,21 @@ public partial class NowPlayingPageView : UserControl
     private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
     {
         var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static LinearGradientBrush CreateFrozenScrim(Color c0, Color c1, Color c2)
+    {
+        var brush = new LinearGradientBrush(
+            new GradientStopCollection
+            {
+                new(c0, 0.0),
+                new(c1, 0.51),
+                new(c2, 1.0),
+            },
+            new Point(0, 0),
+            new Point(1, 1));
         brush.Freeze();
         return brush;
     }

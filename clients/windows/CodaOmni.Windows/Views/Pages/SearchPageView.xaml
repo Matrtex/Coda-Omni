@@ -3,6 +3,17 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
+    <UserControl.Resources>
+        <ContextMenu x:Key="SearchSongContextMenu"
+                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="立即播放" Click="OnTrackMenuPlayClick" />
+            <MenuItem Header="下一首播放" Click="OnTrackMenuPlayNextClick" />
+            <MenuItem Header="加入播放列表" Click="OnTrackMenuAddQueueClick" />
+            <Separator />
+            <MenuItem Header="查看歌手" Click="OnTrackMenuArtistClick" />
+            <MenuItem Header="查看专辑" Click="OnTrackMenuAlbumClick" />
+        </ContextMenu>
+    </UserControl.Resources>
     <!-- 新发现与全局搜索结果页（Apple Music 风格单源搜索：左栏唯一搜索框 + 右侧极简大标题页头 + 热门词 + 平台筛选 + 三段式内容） -->
     <StackPanel>
         <!-- 1. Apple Music 风格极简页头（浏览态「新发现」/ 搜索态「搜索「关键词」」，彻底消除重复搜索框） -->
@@ -118,17 +129,8 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,16,2"
-                                        Cursor="Hand" MouseLeftButtonUp="OnSearchTrackClick">
-                            <ContentControl.ContextMenu>
-                                <ContextMenu>
-                                    <MenuItem Header="立即播放" Click="OnTrackMenuPlayClick" />
-                                    <MenuItem Header="下一首播放" Click="OnTrackMenuPlayNextClick" />
-                                    <MenuItem Header="加入播放列表" Click="OnTrackMenuAddQueueClick" />
-                                    <Separator />
-                                    <MenuItem Header="查看歌手" Click="OnTrackMenuArtistClick" />
-                                    <MenuItem Header="查看专辑" Click="OnTrackMenuAlbumClick" />
-                                </ContextMenu>
-                            </ContentControl.ContextMenu>
+                                        Cursor="Hand" MouseLeftButtonUp="OnSearchTrackClick"
+                                        ContextMenu="{StaticResource SearchSongContextMenu}">
                             <Grid Height="54" Background="Transparent">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="52" />

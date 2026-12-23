@@ -61,6 +61,7 @@ public partial class MainWindow : Window
                 UpdateTopBarToolIcons();
                 if (e.PropertyName == nameof(MainViewModel.ActivePage))
                 {
+                    SyncLazySecondaryPages(_vm.ActivePage);
                     SyncNowPlayingStageTransition(_vm.ActivePage == "lyrics", instant: false);
                     if (_vm.ActivePage is "collection" or "album" or "playlist" or "search" or "discover")
                     {
@@ -127,6 +128,7 @@ public partial class MainWindow : Window
     private void OnWindowStateChanged(object? sender, EventArgs e)
     {
         UpdateWindowChromeGeometry();
+        HandleWindowVisibilityOrStateForMemory(WindowState == WindowState.Minimized || !IsVisible);
         SyncLiquidGlassBackdrop();
     }
 
@@ -228,16 +230,15 @@ public partial class MainWindow : Window
     {
         EnsureTrayAttached();
         Hide();
+        HandleWindowVisibilityOrStateForMemory(isBackground: true);
         _tray.ShowMinimizedBalloonOnce();
     }
 
     private void RestoreFromTray()
     {
+        HandleWindowVisibilityOrStateForMemory(isBackground: false);
         Show();
-        if (WindowState == WindowState.Minimized)
-        {
-            WindowState = WindowState.Normal;
-        }
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
         Topmost = true;
         Topmost = false;
