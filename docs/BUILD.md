@@ -28,15 +28,15 @@ npm test                             # core 单元测试 + bridge 插件沙盒�
 npm run build                        # 构建 core、bridge 与 web 生产产物
 ```
 
-## 2. Windows 原生桌面端（`clients/windows/` · .NET 10 SDK）
+## 2. Windows x64 离线完整版
+
+在 Windows 10/11 安装 MSVC C++ 构建工具、Windows SDK、Rust stable MSVC、.NET 10 SDK 和 Python 3.12 或更高版本。仓库根目录运行下列命令可执行四个 Rust 工程的测试、Windows 行为回归并生成 Full 安装包。构建需要联网获取依赖，安装和本地播放无需联网。
 
 ```powershell
-dotnet build clients/windows/CodaOmni.Windows.sln -c Release
-# 运行核心行为回归测试
-dotnet run --project clients/windows/CodaOmni.Windows.Tests/CodaOmni.Windows.Tests.csproj -c Release --no-build
-# 启动桌面客户端
-dotnet run --project clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj
+python tools/build_windows.py --test --out-dir "$env:TEMP/coda-release"
 ```
+
+产物包含一个 Full 安装程序和一份文件清单。可通过 `--previous-manifest <上版清单>` 生成差异数据，只有节省下载量时才会输出 `.codadelta`。不要直接运行差异数据。构建会在隔离目录验证完整解包和增量重建，不注册应用。详见 [Windows 架构和升级说明](../clients/windows/README.md)。
 
 ## 3. Linux 原生桌面端（`clients/linux/` · Python 3.10+ / GTK4 / Libadwaita / GStreamer）
 

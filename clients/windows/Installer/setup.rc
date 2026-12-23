@@ -1,0 +1,54 @@
+// 当前用户安装向导的对话框布局、图标和版本资源。
+#pragma code_page(65001)
+#include <windows.h>
+#include "version.h"
+
+1 RT_MANIFEST "setup.manifest"
+1 ICON "../CodaOmni.Windows/Assets/app.ico"
+
+1 VERSIONINFO
+FILEVERSION APP_NUMBERS
+PRODUCTVERSION APP_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404b0"
+    BEGIN
+      VALUE "CompanyName", "Coda-Omni Contributors (Noncommercial)"
+      VALUE "FileDescription", "Coda-Omni 离线安装与维护"
+      VALUE "FileVersion", APP_VERSION
+      VALUE "OriginalFilename", "CodaOmniSetup.exe"
+      VALUE "ProductName", "Coda-Omni"
+      VALUE "ProductVersion", APP_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0804, 1200
+  END
+END
+
+101 DIALOGEX 0, 0, 333, 224
+STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "Coda-Omni  ·  离线安装"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+  ICON 1, -1, 15, 11, 24, 24
+  LTEXT "Coda-Omni", 1000, 45, 9, 275, 15, SS_NOPREFIX
+  LTEXT "离线完整版  ·  仅为当前用户安装", 1001, 45, 26, 275, 13, SS_NOPREFIX
+  CONTROL "", -1, "Static", SS_ETCHEDHORZ, 14, 47, 305, 1
+  LTEXT "安装位置", 1002, 14, 57, 300, 12
+  EDITTEXT 1003, 14, 72, 249, 17, ES_AUTOHSCROLL
+  PUSHBUTTON "浏览(&B)…", 1004, 268, 71, 51, 19
+  AUTOCHECKBOX "开始菜单快捷方式(&M)", 1005, 14, 98, 147, 14
+  AUTOCHECKBOX "桌面快捷方式(&D)", 1006, 169, 98, 145, 14
+  AUTOCHECKBOX "完成后启动 Coda-Omni(&L)", 1007, 14, 117, 257, 14
+  CONTROL "", 1008, "msctls_progress32", WS_CHILD | WS_VISIBLE, 14, 139, 305, 7
+  LTEXT "请先退出正在运行的 Coda-Omni。", 1009, 14, 153, 305, 30, SS_NOPREFIX
+  CONTROL "", -1, "Static", SS_ETCHEDHORZ, 14, 185, 305, 1
+  PUSHBUTTON "卸载…", 1010, 14, 194, 58, 20
+  DEFPUSHBUTTON "安装(&I)", IDOK, 174, 194, 79, 20
+  PUSHBUTTON "取消", IDCANCEL, 259, 194, 60, 20
+END

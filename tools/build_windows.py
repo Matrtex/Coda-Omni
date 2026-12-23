@@ -1,0 +1,177 @@
+"""构建 Windows x64 离线完整版、可校验的文件清单和可选的增量更新数据。"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import struct
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CRATES = {
+    'server/bridge-rs': 'coda-bridge.exe',
+    'core/native': 'coda_native.dll',
+    'core/library': 'coda_library.dll',
+    'clients/windows/Installer': 'CodaOmniSetup.exe',
+}
+TARGET = 'x86_64-pc-windows-msvc'
+MANIFEST = 'coda-manifest.json'
+MAGIC = b'CODAFUL1'
+
+
+def digest(path: Path) -> str:
+    with path.open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest()
+
+
+def hashes(folder: Path) -> dict[str, str]:
+    return {
+        path.relative_to(folder).as_posix(): digest(path)
+        for path in sorted(folder.rglob('*'))
+        if path.is_file() and path != folder / MANIFEST
+    }
+
+
+def make_payload(folder: Path, archive: Path, files: dict[str, str], previous: dict[str, str]) -> None:
+    selected = [name for name, value in files.items() if previous.get(name) != value]
+    selected.sort(key=lambda name: (Path(name).suffix, Path(name).name, name))
+    with tarfile.open(archive, 'w:xz', format=tarfile.GNU_FORMAT, preset=6) as tar:
+        for name in [MANIFEST, *selected]:
+            path = folder / name
+            info = tarfile.TarInfo(name)
+            info.size = path.stat().st_size
+            with path.open('rb') as source:
+                tar.addfile(info, source)
+
+
+def assemble(stub: Path, payload: Path, output: Path) -> None:
+    with output.open('wb') as dest:
+        for part in (stub, payload):
+            with part.open('rb') as source:
+                shutil.copyfileobj(source, dest)
+        dest.write(bytes.fromhex(digest(payload)))
+        dest.write(struct.pack('<Q', payload.stat().st_size))
+        dest.write(MAGIC)
+
+
+def verify(exe: Path, target: Path, expected: dict[str, str], base: Path | None = None) -> None:
+    target.mkdir()
+    cmd = [str(exe), f'/VERIFY={target}']
+    if base:
+        cmd.append(f'/BASE={base}')
+    subprocess.run(cmd, check=True, timeout=180)
+    if hashes(target) != expected:
+        raise ValueError('安装器校验输出与输入包不一致')
+
+
+def package(folder: Path, stub: Path, out: Path, version: str, previous: Path | None = None) -> list[Path]:
+    out.mkdir(exist_ok=True, parents=True)
+    prefix = f'Coda-Omni-{version}-Windows-x64'
+    full = out / f'{prefix}-Full-Setup.exe'
+    manifest = out / f'{prefix}-manifest.json'
+    files = hashes(folder)
+    manifest.write_bytes(json.dumps({'version': version, 'files': files}, sort_keys=True).encode())
+    shutil.copyfile(manifest, folder / MANIFEST)
+    outputs = [full, manifest]
+    with tempfile.TemporaryDirectory(prefix='coda-offline-') as work:
+        temp = Path(work)
+        payload = temp / 'payload.tar.xz'
+        make_payload(folder, payload, files, {})
+        assemble(stub, payload, full)
+        unpacked = temp / '完整安装验证'
+        verify(full, unpacked, files)
+        if digest(unpacked / MANIFEST) != digest(manifest):
+            raise ValueError('安装清单不一致')
+        # 以真实安装器验证缺少未变化文件时的重建路径，无需访问用户安装目录。
+        test_base = dict(files)
+        test_base.pop('CodaOmni.exe')
+        make_payload(folder, payload, files, test_base)
+        test_patch = temp / 'test-update.exe'
+        assemble(stub, payload, test_patch)
+        verify(test_patch, temp / '增量验证', files, unpacked)
+        if previous and previous.is_file():
+            old = json.loads(previous.read_bytes())
+            if old['version'] != version and isinstance(old.get('files'), dict):
+                make_payload(folder, payload, files, old['files'])
+                if payload.stat().st_size + stub.stat().st_size + 48 < full.stat().st_size:
+                    patch = out / f'{prefix}-from-{digest(previous)}.codadelta'
+                    assemble(stub, payload, patch)
+                    outputs.append(patch)
+    for output in outputs:
+        print(f'{output.name}  {output.stat().st_size / 1_000_000:.2f} MB')
+    return outputs
+
+
+def bundle_notices(app: Path) -> None:
+    # 从锁定的依赖版本收集许可原文，并保留对应源码下载位置，便于离线查阅和复核。
+    packages = {}
+    for location in CRATES:
+        raw = subprocess.check_output([
+            'cargo', 'metadata', '--format-version', '1', '--locked', '--filter-platform', TARGET,
+            '--manifest-path', f'{location}/Cargo.toml',
+        ], cwd=ROOT)
+        for package_info in json.loads(raw)['packages']:
+            if package_info['source']:
+                packages[package_info['id']] = package_info
+    lines = ['Coda-Omni Windows x64 · Rust 构建依赖与第三方许可', '']
+    for _, item in sorted(packages.items()):
+        name, version = item['name'], item['version']
+        lines.extend([f"{name} {version}    {item['license']}",
+                      f'https://crates.io/api/v1/crates/{name}/{version}/download'])
+        for path in sorted(Path(item['manifest_path']).parent.iterdir()):
+            if path.is_file() and path.name.upper().startswith(('LICENSE', 'LICENCE', 'NOTICE', 'COPYING')):
+                lines.extend([path.name, path.read_text(encoding='utf-8', errors='replace')])
+        lines.append('')
+    (app / 'RUST-NOTICES.txt').write_bytes('\n'.join(lines).encode())
+
+
+def build_windows(
+    out: Path, previous: Path | None = None, run_tests: bool = False, build_env: dict[str, str] | None = None,
+) -> list[Path]:
+    version = json.loads((ROOT / 'package.json').read_bytes())['version']
+    with tempfile.TemporaryDirectory(prefix='coda-win-full-') as work:
+        app = Path(work) / 'app'
+        binaries = {}
+        env = (os.environ if build_env is None else build_env).copy()
+        # 仅为目标平台静态链接 VC 运行库，宿主过程宏须保留动态链接。
+        env['CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS'] = '-C target-feature=+crt-static'
+        for location, name in CRATES.items():
+            args = ['--target', TARGET, '--locked', '--manifest-path', f'{location}/Cargo.toml']
+            if run_tests:
+                subprocess.run(['cargo', 'test', *args], cwd=ROOT, check=True, env=env)
+            subprocess.run(['cargo', 'build', '--release', *args], cwd=ROOT, check=True, env=env)
+            binaries[name] = ROOT / location / 'target' / TARGET / 'release' / name
+        if run_tests:
+            env.pop('CODA_BRIDGE_EXE', None)
+            subprocess.run([
+                'dotnet', 'run', '--project', 'clients/windows/CodaOmni.Windows.Tests/CodaOmni.Windows.Tests.csproj',
+                '-c', 'Release', f'-p:NativeRelease={TARGET}/release',
+            ], cwd=ROOT, check=True, env=env)
+        subprocess.run([
+            'dotnet', 'publish', 'clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj',
+            '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
+            f'-p:NativeRelease={TARGET}/release', '-p:PublishSingleFile=false', '-p:DebugType=none', '-p:DebugSymbols=false',
+            '-p:EmbeddedBridgeBinaryPath=__NONE__', '-o', str(app),
+        ], cwd=ROOT, check=True)
+        stub = binaries.pop('CodaOmniSetup.exe')
+        for name, source in binaries.items():
+            shutil.copyfile(source, app / name)
+        for doc in ('LICENSE', 'THIRD_PARTY_LICENSES.md', 'PRIVACY.md'):
+            shutil.copyfile(ROOT / doc, app / doc)
+        bundle_notices(app)
+        return package(app, stub, out.resolve(), version, previous)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='打包并验证 Windows x64 Full 离线安装程序')
+    parser.add_argument('--out-dir', type=Path, required=True)
+    parser.add_argument('--previous-manifest', type=Path)
+    parser.add_argument('--test', action='store_true')
+    options = parser.parse_args()
+    build_windows(options.out_dir, options.previous_manifest, options.test)

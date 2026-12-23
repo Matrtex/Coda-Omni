@@ -1,0 +1,228 @@
+// 同卷逐文件提交，记录反向移动操作，出错时仅回滚本次改动。
+use crate::paths::{same, Directories, UNINSTALL};
+use anyhow::{ensure, Context, Result};
+use std::{
+    fs::{self, File},
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+use windows::{
+    core::HSTRING,
+    Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS},
+};
+
+fn move_once(source: &Path, dest: &Path) -> Result<()> {
+    // 不允许替换目标，避免并发出现的文件被覆盖。
+    unsafe {
+        MoveFileExW(
+            &HSTRING::from(source.as_os_str()),
+            &HSTRING::from(dest.as_os_str()),
+            MOVE_FILE_FLAGS(0),
+        )
+    }
+    .with_context(|| {
+        format!(
+            "无法移动 {} 到 {}，请先退出 Coda-Omni。",
+            source.display(),
+            dest.display()
+        )
+    })
+}
+
+#[derive(Default)]
+pub struct Batch {
+    pub dirs: Directories,
+    scratch: Vec<PathBuf>,
+    cleanup: Vec<PathBuf>,
+    discarded: Vec<PathBuf>,
+    prune: Vec<PathBuf>,
+    moves: Vec<(PathBuf, PathBuf)>,
+    own_image: Option<PathBuf>,
+}
+
+impl Batch {
+    pub fn workspace(&mut self, root: &Path, prefix: &str) -> Result<PathBuf> {
+        self.dirs.pin(root, true)?;
+        let dir = tempfile::Builder::new()
+            .prefix(prefix)
+            .tempdir_in(root)?
+            .keep();
+        self.scratch.push(dir.clone());
+        ensure!(self.dirs.pin(&dir, false)?, "暂存目录已丢失");
+        Ok(dir)
+    }
+
+    pub fn create(&mut self, path: &Path) -> Result<File> {
+        self.dirs.pin(path.parent().context("缺少父目录")?, true)?;
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = File::options()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(path)
+            .with_context(|| format!("无法创建 {}", path.display()))?;
+        self.cleanup.push(path.to_owned());
+        Ok(file)
+    }
+
+    pub fn relocate(&mut self, from: &Path, to: &Path) -> Result<()> {
+        self.dirs.pin(to.parent().context("缺少父目录")?, true)?;
+        move_once(from, to)?;
+        self.moves.push((from.to_owned(), to.to_owned()));
+        Ok(())
+    }
+
+    pub fn backup(&mut self, from: &Path, to: &Path, preserve: bool) -> Result<()> {
+        self.relocate(from, to)?;
+        if !preserve {
+            if from.file_name().is_some_and(|name| name == UNINSTALL)
+                && same(from, &std::env::current_exe()?)
+            {
+                self.own_image = Some(to.to_owned());
+            }
+            self.discarded.push(to.to_owned());
+        }
+        Ok(())
+    }
+
+    pub fn prune_parents(&mut self, path: &Path, root: &Path) {
+        self.prune.extend(
+            path.ancestors()
+                .skip(1)
+                .take_while(|dir| *dir != root && dir.starts_with(root))
+                .map(Path::to_owned),
+        );
+    }
+
+    pub fn finish(mut self, result: Result<()>) -> Result<()> {
+        if let Err(error) = result {
+            self.own_image = None;
+            self.prune.clear();
+            let mut failures = Vec::new();
+            while let Some((from, to)) = self.moves.pop() {
+                if let Err(e) = move_once(&to, &from) {
+                    failures.push(format!("{e:#}"));
+                }
+            }
+            ensure!(
+                failures.is_empty(),
+                "{error:#}\n无法完全回滚，已保留备份和暂存目录：{}\n{}",
+                self.scratch
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("、"),
+                failures.join("\n")
+            );
+            self.clean().context(format!("{error:#}；回滚后清理失败"))?;
+            return Err(error);
+        }
+        let published = self
+            .moves
+            .iter()
+            .map(|(from, _)| from)
+            .collect::<std::collections::HashSet<_>>();
+        self.cleanup.retain(|path| !published.contains(path));
+        self.cleanup.append(&mut self.discarded);
+        self.clean().context("操作已提交，但未能清理全部暂存文件")
+    }
+
+    fn clean(&mut self) -> Result<()> {
+        let mut pending = Vec::new();
+        for path in &self.cleanup {
+            if self.own_image.as_ref() == Some(path) {
+                continue;
+            }
+            if let Err(error) = fs::remove_file(path) {
+                if error.kind() != ErrorKind::NotFound {
+                    pending.push(path.clone());
+                }
+            }
+        }
+        if let Some(path) = &self.own_image {
+            defer_uninstaller(path)?;
+        }
+        self.prune.append(&mut self.scratch);
+        self.dirs.release(std::mem::take(&mut self.prune));
+        ensure!(pending.is_empty(), "无法清理 {}", pending[0].display());
+        Ok(())
+    }
+}
+
+fn defer_uninstaller(image: &Path) -> Result<()> {
+    use std::{
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+    };
+    use windows::Win32::{
+        System::SystemInformation::GetSystemDirectoryW, System::Threading::CREATE_NO_WINDOW,
+    };
+    let dir = image.parent().context("找不到卸载暂存目录")?;
+    let name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    ensure!(
+        image.file_name().is_some_and(|s| s == UNINSTALL)
+            && name.strip_prefix(".coda-undo-").is_some_and(|tail| {
+                !tail.is_empty() && tail.bytes().all(|c| c.is_ascii_alphanumeric())
+            }),
+        "不允许清理非卸载暂存文件"
+    );
+    let mut buf = [0; 32768];
+    let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+    ensure!(n > 0 && n < buf.len(), "无法定位系统命令解释器");
+    let cmd = PathBuf::from(String::from_utf16(&buf[..n])?).join("cmd.exe");
+    // 运行中的映像无法立即删除。仅在独占的暂存目录中等待父进程关闭管道，
+    // 固定命令不拼接用户路径，不递归删除，不对安装目录执行任何删除命令。
+    let mut helper = Command::new(cmd)
+        .current_dir(dir)
+        .env("CODA_EMPTY_DIR", name)
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .raw_arg(concat!(
+            "/d /q /v:off /c set /p codaWait= & ",
+            "(for /l %i in (1,1,16) do @if exist Uninstall.exe del /q Uninstall.exe) ",
+            "& cd .. & rd %CODA_EMPTY_DIR%"
+        ))
+        .spawn()?;
+    // 保留唯一写端到本进程退出，避免按固定秒数猜测安装向导的关闭时机。
+    std::mem::forget(helper.stdin.take());
+    Ok(())
+}
+
+pub fn run(operation: impl FnOnce(&mut Batch) -> Result<()>) -> Result<()> {
+    let mut batch = Batch::default();
+    let result = operation(&mut batch);
+    batch.finish(result)
+}
+
+pub fn wait_for_exit(path: &Path) -> Result<()> {
+    // 应用内热更新会自行退出。仅检查对应文件能否独占打开，不枚举、终止或向其他进程发送消息。
+    let until = Instant::now() + Duration::from_secs(12);
+    loop {
+        use std::os::windows::fs::OpenOptionsExt;
+        match File::options()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .custom_flags(windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(path)
+        {
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) if matches!(e.raw_os_error(), Some(32 | 33)) && Instant::now() < until => {
+                thread::sleep(Duration::from_millis(250));
+            }
+            Err(e) => {
+                return Err(e).with_context(|| {
+                    format!(
+                        "请退出 Coda-Omni 后重试，文件被占用或不可写：{}",
+                        path.display()
+                    )
+                })
+            }
+        }
+    }
+}

@@ -33,11 +33,39 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: 编译 Windows 原生端与测试工程
-        run: dotnet build clients/windows/CodaOmni.Windows.sln -c Release
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: 运行 Windows 行为回归测试
-        run: dotnet run --project clients/windows/CodaOmni.Windows.Tests/CodaOmni.Windows.Tests.csproj -c Release --no-build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 验证 Windows 原生引擎、离线安装和增量重建
+        run: python tools/build_windows.py --test --out-dir "$env:RUNNER_TEMP/coda-full"
+
+      - name: 在临时 Windows 运行器验证安装、覆盖升级和卸载
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coda-Omni'
+          $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Coda-Omni\Coda-Omni.lnk'
+          $dir = Join-Path $env:RUNNER_TEMP 'Coda 安装验证'
+          if ((Test-Path $key) -or (Test-Path $menu) -or (Test-Path $dir)) { throw '测试环境非空' }
+          function Invoke-CodaInstaller([string]$file, [string]$options) {
+            $p = Start-Process -FilePath $file -ArgumentList $options -WindowStyle Hidden -Wait -PassThru
+            if ($p.ExitCode -ne 0) {
+              Get-ChildItem $env:TEMP -Filter 'CodaOmniSetup-*.log' | Get-Content
+              throw "安装程序返回 $($p.ExitCode)"
+            }
+          }
+          $exe = (Get-Item "$env:RUNNER_TEMP/coda-full/*-Full-Setup.exe").FullName
+          Invoke-CodaInstaller $exe "/SILENT /DIR=""$dir"""
+          if ((Get-ItemProperty $key).InstallLocation -ne $dir -or !(Test-Path $menu)) { throw '安装登记失败' }
+          if ((Get-Item "$dir/Uninstall.exe").Length -ge 2MB) { throw '卸载器不应携带完整安装包' }
+          Set-Content -LiteralPath "$dir/user.txt" -Value 'keep'
+          Invoke-CodaInstaller $exe '/VERYSILENT'
+          Invoke-CodaInstaller "$dir/Uninstall.exe" '/UNINSTALL /SILENT'
+          if ((Test-Path $key) -or (Test-Path $menu) -or (Test-Path "$dir/CodaOmni.exe")) { throw '卸载不完整' }
+          if ((Get-Content "$dir/user.txt") -ne 'keep') { throw '用户文件未保留' }
 
   linux-native:
     name: Linux 原生端 (Python / GTK4 核心单测)
