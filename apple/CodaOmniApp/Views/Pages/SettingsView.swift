@@ -11,7 +11,7 @@ struct SettingsView: View {
     let onRefreshBridge: () async -> Void
 
     @State private var updateStatus = ""
-    @State private var latestVersion = "0.1.7"
+    @State private var latestVersion = "0.1.8"
     @State private var releaseUrl = "https://github.com/Matrtex/Coda-Omni/releases"
     @State private var hasUpdate = false
     @State private var checking = false
@@ -45,7 +45,7 @@ struct SettingsView: View {
                             Text("Coda-Omni")
                                 .font(.system(size: 18, weight: .bold))
                                 .foregroundColor(spec.primaryInk)
-                            Text(hasUpdate ? "新版本 v\(latestVersion)" : "v0.1.7")
+                            Text(hasUpdate ? "新版本 v\(latestVersion)" : "v0.1.8")
                                 .font(.caption.weight(.semibold))
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
@@ -66,7 +66,7 @@ struct SettingsView: View {
                 sectionGroup(title: "更新与数据") {
                     actionRow(
                         label: "检查软件更新",
-                        value: checking ? "检查中…" : (hasUpdate ? "v\(latestVersion) 可用" : "v0.1.7"),
+                        value: checking ? "检查中…" : (hasUpdate ? "v\(latestVersion) 可用" : "v0.1.8"),
                         valueColor: hasUpdate ? .green : spec.secondaryInk
                     ) {
                         Task { await performCheckUpdate() }
@@ -187,11 +187,11 @@ struct SettingsView: View {
         checking = true
         updateStatus = "正在检查最新版本…"
         defer { checking = false }
-        if let info = await bridge.checkAppUpdate(currentVersion: "0.1.7", platform: currentPlatformKey) {
+        if let info = await bridge.checkAppUpdate(currentVersion: "0.1.8", platform: currentPlatformKey) {
             latestVersion = info.latestVersion.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
             hasUpdate = info.hasUpdate
             releaseUrl = info.assetUrl.isEmpty ? info.releaseUrl : info.assetUrl
-            updateStatus = info.hasUpdate ? "发现新版本 v\(latestVersion)" : "当前已是最新版本 v0.1.7"
+            updateStatus = info.hasUpdate ? "发现新版本 v\(latestVersion)" : "当前已是最新版本 v0.1.8"
         } else {
             updateStatus = "暂时无法连接更新服务，请稍后重试"
         }
