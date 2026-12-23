@@ -10,6 +10,8 @@
     <SolidColorBrush x:Key="AppBgBrush" Color="#FAFAFB" />
     <SolidColorBrush x:Key="SidebarBgBrush" Color="#F3F3F5" />
     <SolidColorBrush x:Key="WaterCardBgBrush" Color="#F2F3F6" />
+    <SolidColorBrush x:Key="CategoryCardBgBrush" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="CategoryCardBorderBrush" Color="#12000000" />
     <SolidColorBrush x:Key="AccentBrush" Color="#141518" />
     <SolidColorBrush x:Key="AccentSoftBrush" Color="#14141518" />
     <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F2141518" />

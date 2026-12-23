@@ -1,4 +1,4 @@
-// Windows Apple Music 风格搜索中心视图模型域：精选专辑与歌单浏览墙、全平台/资料库双域切换、最近搜索与零延迟本地检索。
+// Windows Apple Music 风格搜索中心视图模型域：黑胶唱片封套类别浏览、资料库专辑浏览、全平台/资料库双域切换与零延迟本地检索。
 
 using System.Windows;
 using CodaOmni.Windows.Models;
@@ -7,6 +7,15 @@ namespace CodaOmni.Windows.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    private const string GlyphNote = "M 9,18 A 3,2.4 0 1 1 9,13.2 A 3,2.4 0 1 1 9,18 M 12,15.6 V 4.5 L 20,2.6 V 13.4 A 3,2.4 0 1 1 17,11";
+    private const string GlyphWave = "M 2,12 Q 6,5 10,12 T 18,12 T 22,12";
+    private const string GlyphBars = "M 4,19 V 11 M 9,19 V 5 M 14,19 V 9 M 19,19 V 3";
+    private const string GlyphDisc = "M 12,3 A 9,9 0 1 0 12,21 A 9,9 0 1 0 12,3 M 12,9.2 A 2.8,2.8 0 1 1 12,14.8 A 2.8,2.8 0 1 1 12,9.2";
+    private const string GlyphSpark = "M 12,2 L 14.3,9.7 L 22,12 L 14.3,14.3 L 12,22 L 9.7,14.3 L 2,12 L 9.7,9.7 Z";
+    private const string GlyphMoon = "M 18.5,14.5 A 7.5,7.5 0 0 1 9.5,5.5 A 7.5,7.5 0 1 0 18.5,14.5 Z";
+    private const string GlyphGrid = "M 4,4 H 10 V 10 H 4 Z M 14,4 H 20 V 10 H 14 Z M 4,14 H 10 V 20 H 4 Z M 14,14 H 20 V 20 H 14 Z";
+    private const string GlyphBolt = "M 13.5,2 L 5,13 H 11.5 L 10.5,22 L 19,11 H 12.5 Z";
+
     private string _searchScope = "all";
 
     public string SearchScope
@@ -30,6 +39,12 @@ public sealed partial class MainViewModel
     public Visibility SearchHubBrowseVisibility =>
         !IsShowingSearchResults ? Visibility.Visible : Visibility.Collapsed;
 
+    public Visibility SearchHubOnlineBrowseVisibility =>
+        !IsShowingSearchResults && !IsLibrarySearchScope ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility SearchHubLibraryBrowseVisibility =>
+        !IsShowingSearchResults && IsLibrarySearchScope ? Visibility.Visible : Visibility.Collapsed;
+
     public Visibility SearchHubOnlineResultsVisibility =>
         IsShowingSearchResults && !IsLibrarySearchScope ? Visibility.Visible : Visibility.Collapsed;
 
@@ -43,18 +58,15 @@ public sealed partial class MainViewModel
         !IsShowingSearchResults && !IsLibrarySearchScope && HotSearchKeywords.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility HasSearchBrowseAlbumsVisibility =>
-        !IsShowingSearchResults && SearchBrowseAlbums.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        !IsShowingSearchResults && IsLibrarySearchScope && SearchBrowseAlbums.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility HasSearchBrowsePlaylistsVisibility =>
-        !IsShowingSearchResults && SearchBrowsePlaylists.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        !IsShowingSearchResults && IsLibrarySearchScope && SearchBrowsePlaylists.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility SearchBrowseEmptyVisibility =>
-        !IsShowingSearchResults && SearchBrowseAlbums.Count == 0 && SearchBrowsePlaylists.Count == 0
+        !IsShowingSearchResults && IsLibrarySearchScope && SearchBrowseAlbums.Count == 0 && SearchBrowsePlaylists.Count == 0
             ? Visibility.Visible
             : Visibility.Collapsed;
-
-    public string SearchBrowseAlbumsTitle => IsLibrarySearchScope ? "资料库专辑" : "精选专辑";
-    public string SearchBrowsePlaylistsTitle => IsLibrarySearchScope ? "我的歌单" : "精选歌单";
 
     public Visibility HasLibrarySearchTracksVisibility =>
         LibrarySearchTracks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -87,104 +99,64 @@ public sealed partial class MainViewModel
         }
     }
 
-    /// 汇总当前域真实专辑封面墙与歌单墙（全部声源取聚合推荐专辑+推荐单曲所属专辑与歌单；资料库取收藏/本地专辑与我的歌单）。
+    private void InitializeSearchCategories()
+    {
+        if (SearchCategories.Count > 0) return;
+        // 16 组低饱和克制唱片封套配色（4×4 优雅呼吸布局，杜绝廉价高饱和彩虹色块与错配贴纸）
+        var items = new[]
+        {
+            SearchCategoryItem.Create("mandopop", "国语流行", "MANDOPOP", "国语流行", "POP", "#4A2230", "#22121A", "#E85D7A", GlyphNote),
+            SearchCategoryItem.Create("cantopop", "粤语流行", "CANTOPOP", "粤语经典", "HK", "#462038", "#20111C", "#D96698", GlyphDisc),
+            SearchCategoryItem.Create("global-pop", "国际流行", "GLOBAL POP", "欧美流行", "INTL", "#4B2628", "#231316", "#EB7A67", GlyphSpark),
+            SearchCategoryItem.Create("kpop", "K-Pop", "KOREAN POP", "K-Pop", "KPOP", "#3C2146", "#1C1224", "#C875E8", GlyphSpark),
+            SearchCategoryItem.Create("hiphop", "嘻哈 / 说唱", "HIP-HOP", "嘻哈说唱", "RAP", "#1E2E4D", "#111829", "#5E96F5", GlyphBars),
+            SearchCategoryItem.Create("rnb", "R&B 灵魂", "R&B · SOUL", "R&B 灵魂", "R&B", "#2D254C", "#161326", "#9A84F2", GlyphWave),
+            SearchCategoryItem.Create("charts", "热门排行", "TOP CHARTS", "热歌排行榜", "TOP", "#47341B", "#21180E", "#E6B04C", GlyphBars),
+            SearchCategoryItem.Create("hifi", "发烧无损", "HI-FI LOSSLESS", "Hi-Fi 试音", "HI-FI", "#4A1E26", "#220F14", "#E65268", GlyphDisc),
+            SearchCategoryItem.Create("focus", "工作专注", "DEEP FOCUS", "专注纯音乐", "WORK", "#1A3B32", "#0E1D19", "#4CC49D", GlyphGrid),
+            SearchCategoryItem.Create("relax", "减压治愈", "CHILL & CALM", "治愈轻音乐", "CALM", "#18373F", "#0D1B20", "#54C4D6", GlyphWave),
+            SearchCategoryItem.Create("sleep", "深夜助眠", "NIGHT SLEEP", "深夜助眠", "REST", "#2C1E40", "#151020", "#A67EE0", GlyphMoon),
+            SearchCategoryItem.Create("classical", "古典音乐", "CLASSICAL", "古典钢琴", "OPUS", "#39264A", "#1B1324", "#BE8EE8", GlyphNote),
+            SearchCategoryItem.Create("workout", "健身燃脂", "WORKOUT", "健身燃脂", "RUN", "#3B3D1A", "#1C1D0D", "#C8CF55", GlyphBolt),
+            SearchCategoryItem.Create("dj", "电子 / DJ", "ELECTRONIC", "DJ 电子混音", "CLUB", "#153E36", "#0B1E1B", "#3CD4A6", GlyphDisc),
+            SearchCategoryItem.Create("folk", "独立民谣", "ACOUSTIC FOLK", "独立民谣", "FOLK", "#243A32", "#121D19", "#69C4A3", GlyphNote),
+            SearchCategoryItem.Create("rock", "摇滚现场", "LIVE ROCK", "摇滚现场", "ROCK", "#472C1E", "#21150F", "#E68655", GlyphBolt)
+        };
+        foreach (var item in items) SearchCategories.Add(item);
+    }
+
+    /// 刷新「你的资料库」域的真实 1:1 专辑封面墙与个人歌单墙。
     public void RefreshSearchBrowseShelves()
     {
-        var pfMap = PlatformAccounts
-            .GroupBy(p => p.SourceId, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-        var showBadge = !IsLibrarySearchScope &&
-                        string.Equals(SelectedPlatformId, "aggregate", StringComparison.OrdinalIgnoreCase);
-
-        void ApplyBadge(AlbumItem al)
-        {
-            if (string.Equals(al.SourceId, "local", StringComparison.OrdinalIgnoreCase))
-            {
-                al.SourceIconUrl = null;
-                al.SourceShortName = "本地";
-                al.SourceBrandColor = "#8E8E93";
-            }
-            else if (pfMap.TryGetValue(al.SourceId, out var pf))
-            {
-                al.SourceIconUrl = pf.IconUrl;
-                al.SourceShortName = string.IsNullOrWhiteSpace(pf.ShortName) ? pf.Name : pf.ShortName;
-                al.SourceBrandColor = pf.BrandColor;
-            }
-            else
-            {
-                al.SourceIconUrl = null;
-                al.SourceShortName = string.IsNullOrWhiteSpace(al.SourceName) ? al.SourceId : al.SourceName;
-                al.SourceBrandColor = "#8E8E93";
-            }
-            al.ShowSourceBadge = showBadge;
-        }
-
         var albums = new List<AlbumItem>();
         var seenAlbumKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        void TryAddAlbum(AlbumItem al)
+        foreach (var song in LikedSongs.Concat(LocalTracks))
         {
-            if (string.IsNullOrWhiteSpace(al.Name) || string.IsNullOrWhiteSpace(al.CoverUrl)) return;
-            var key = !string.IsNullOrWhiteSpace(al.Id)
-                ? $"{al.SourceId}:{al.Id}"
-                : $"{al.Name.Trim()}|{al.ArtistName.Trim()}";
-            if (!seenAlbumKeys.Add(key)) return;
-            ApplyBadge(al);
-            albums.Add(al);
-        }
-
-        void AddAlbumsFromSongs(IEnumerable<SongItem> songs)
-        {
-            foreach (var song in songs)
+            if (albums.Count >= 16) break;
+            if (string.IsNullOrWhiteSpace(song.CoverUrl)) continue;
+            var name = string.IsNullOrWhiteSpace(song.AlbumName) ? song.Title : song.AlbumName;
+            var key = !string.IsNullOrWhiteSpace(song.AlbumId)
+                ? $"{song.SourceId}:{song.AlbumId}"
+                : $"{name.Trim()}|{song.ArtistText.Trim()}";
+            if (!seenAlbumKeys.Add(key)) continue;
+            albums.Add(new AlbumItem
             {
-                if (albums.Count >= 20) break;
-                if (string.IsNullOrWhiteSpace(song.CoverUrl)) continue;
-                var name = string.IsNullOrWhiteSpace(song.AlbumName) ? song.Title : song.AlbumName;
-                TryAddAlbum(new AlbumItem
-                {
-                    Id = song.AlbumId ?? string.Empty,
-                    SourceId = song.SourceId,
-                    SourceName = song.SourceName,
-                    Name = name,
-                    ArtistName = song.ArtistText,
-                    CoverUrl = song.CoverUrl
-                });
-            }
+                Id = song.AlbumId ?? string.Empty,
+                SourceId = song.SourceId,
+                SourceName = song.SourceName,
+                Name = name,
+                ArtistName = song.ArtistText,
+                CoverUrl = song.CoverUrl
+            });
         }
 
-        if (IsLibrarySearchScope)
-        {
-            AddAlbumsFromSongs(LikedSongs.Concat(LocalTracks));
-            ReconcileRows(SearchBrowseAlbums, albums.Take(15).ToList());
-            ReconcileRows(SearchBrowsePlaylists, UserPlaylists.Take(15).ToList());
-        }
-        else
-        {
-            foreach (var al in RecommendAlbums)
-            {
-                if (albums.Count >= 20) break;
-                TryAddAlbum(new AlbumItem
-                {
-                    Id = al.Id,
-                    SourceId = al.SourceId,
-                    SourceName = al.SourceName,
-                    Name = al.Name,
-                    ArtistName = al.ArtistName,
-                    CoverUrl = al.CoverUrl,
-                    PublishDate = al.PublishDate,
-                    TrackCount = al.TrackCount
-                });
-            }
-            if (albums.Count < 15) AddAlbumsFromSongs(RecommendTracks);
-            if (albums.Count < 10) AddAlbumsFromSongs(LikedSongs.Concat(LocalTracks));
-
-            ReconcileRows(SearchBrowseAlbums, albums.Take(15).ToList());
-            ReconcileRows(SearchBrowsePlaylists, RecommendPlaylists.Take(10).ToList());
-        }
+        ReconcileRows(SearchBrowseAlbums, albums);
+        ReconcileRows(SearchBrowsePlaylists, UserPlaylists.Take(16).ToList());
         NotifySearchHubChanged();
     }
 
-    /// 点击左侧「搜索」导航项或按 Ctrl+K：切至右侧 Apple Music 风格搜索工作区并刷新真实专辑/歌单浏览墙。
+    /// 点击左侧「搜索」导航项或按 Ctrl+K：切至右侧 Apple Music 风格搜索工作区。
     public void OpenSearchHubView()
     {
         ActivePage = "search";
@@ -196,7 +168,7 @@ public sealed partial class MainViewModel
         NotifySearchHubChanged();
     }
 
-    /// 从热门词或最近搜索直接发起搜索并定位至搜索工作区。
+    /// 从类别卡、热门词或最近搜索直接发起搜索并定位至搜索工作区。
     public async Task OpenSearchWithKeywordAsync(string keyword)
     {
         var kw = keyword?.Trim() ?? string.Empty;
@@ -212,7 +184,7 @@ public sealed partial class MainViewModel
         await SearchAsync();
     }
 
-    /// 清空搜索框并回到右侧精选专辑浏览态，不触发随机新发现网络请求。
+    /// 清空搜索框并回到右侧类别浏览态，不触发随机新发现网络请求。
     public void ClearSearchHub()
     {
         CancelActiveSearch();
@@ -232,7 +204,7 @@ public sealed partial class MainViewModel
         NotifySearchHubChanged();
     }
 
-    /// 切换右上角「全部声源 / 你的资料库」搜索域，当前有检索词时即时更新结果，浏览态即时切至资料库专辑与歌单。
+    /// 切换右上角「全部声源 / 你的资料库」搜索域，当前有检索词时即时更新结果。
     public async Task SetSearchScopeAsync(string scope)
     {
         var normalized = string.Equals(scope, "library", StringComparison.OrdinalIgnoreCase) ? "library" : "all";
@@ -314,6 +286,8 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsLibrarySearchScope));
         OnPropertyChanged(nameof(IsAllSourcesSearchScope));
         OnPropertyChanged(nameof(SearchHubBrowseVisibility));
+        OnPropertyChanged(nameof(SearchHubOnlineBrowseVisibility));
+        OnPropertyChanged(nameof(SearchHubLibraryBrowseVisibility));
         OnPropertyChanged(nameof(SearchHubOnlineResultsVisibility));
         OnPropertyChanged(nameof(SearchHubLibraryResultsVisibility));
         OnPropertyChanged(nameof(HasRecentSearchVisibility));
@@ -321,8 +295,6 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasSearchBrowseAlbumsVisibility));
         OnPropertyChanged(nameof(HasSearchBrowsePlaylistsVisibility));
         OnPropertyChanged(nameof(SearchBrowseEmptyVisibility));
-        OnPropertyChanged(nameof(SearchBrowseAlbumsTitle));
-        OnPropertyChanged(nameof(SearchBrowsePlaylistsTitle));
         OnPropertyChanged(nameof(HasLibrarySearchTracksVisibility));
         OnPropertyChanged(nameof(HasLibrarySearchPlaylistsVisibility));
         OnPropertyChanged(nameof(SearchHubEmptyResultsVisibility));

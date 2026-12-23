@@ -216,6 +216,12 @@ public partial class SearchHubView : UserControl
         UpdateScopeVisuals();
     }
 
+    private async void OnCategoryItemClicked(object? sender, SearchCategoryItem cat)
+    {
+        if (Vm is null) return;
+        await Vm.OpenSearchWithKeywordAsync(cat.Query);
+    }
+
     private async void OnBrowseAlbumClick(object sender, MouseButtonEventArgs e)
     {
         if (Vm is null || sender is not FrameworkElement { DataContext: AlbumItem album }) return;
