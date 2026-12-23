@@ -49,6 +49,8 @@ public sealed class BridgeClient
     public Task<(ArtistItem Artist, List<SongItem> HotSongs, List<AlbumItem> Albums)?> FetchArtistDetailAsync(string sourceId, string artistId, string? fallbackName = null) => Media.FetchArtistDetailAsync(sourceId, artistId, fallbackName);
     public Task<(AlbumItem Album, List<SongItem> Tracks)?> FetchAlbumDetailAsync(string sourceId, string albumId, string? fallbackName = null, string? fallbackArtist = null) => Media.FetchAlbumDetailAsync(sourceId, albumId, fallbackName, fallbackArtist);
     public Task<(string Url, string QualityLabel)?> ResolveAudioAsync(SongItem song, string quality = "lossless") => Media.ResolveAudioAsync(song, quality);
+    public Task<AudioResolveOutcome> ResolveAudioDetailedAsync(SongItem song, string quality = "lossless", bool allowQualityDowngrade = true, CancellationToken ct = default) => Media.ResolveAudioDetailedAsync(song, quality, allowQualityDowngrade, ct);
+    public Task<TrackQualitiesPayload> FetchTrackQualitiesAsync(SongItem song, CancellationToken ct = default) => Media.FetchTrackQualitiesAsync(song, ct);
     public Task<(string? Lrc, string? Translation, string? Romanization)> ResolveLyricsAsync(SongItem song) => Media.ResolveLyricsAsync(song);
     public Task<List<CommentItem>> FetchCommentsAsync(SongItem song, string sort = "hot") => Media.FetchCommentsAsync(song, sort);
     public Task<(List<CommentItem> Items, long Total)> FetchCommentsWithTotalAsync(SongItem song, string sort = "hot") => Media.FetchCommentsWithTotalAsync(song, sort);

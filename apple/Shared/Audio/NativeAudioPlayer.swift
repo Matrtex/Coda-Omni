@@ -19,11 +19,14 @@ public final class NativeAudioPlayer: ObservableObject {
     @Published public private(set) var currentSong: SongModel?
     @Published public private(set) var queue: [SongModel] = []
     @Published public private(set) var cursor = -1
-    @Published public private(set) var isPlaying = false
-    @Published public private(set) var positionMs = 0
-    @Published public private(set) var durationMs = 0
-    @Published public private(set) var qualityLabel = "标准"
-    @Published public private(set) var preferredQuality: String
+    @Published public internal(set) var isPlaying = false
+    @Published public internal(set) var positionMs = 0
+    @Published public internal(set) var durationMs = 0
+    @Published public internal(set) var qualityLabel = "标准"
+    @Published public internal(set) var preferredQuality: String
+    @Published public internal(set) var currentQualityId: String
+    @Published public internal(set) var availableQualities: [AudioQualityTier] = []
+    @Published public internal(set) var qualitySourceName = ""
     @Published public private(set) var lyrics: [LyricLineModel] = []
     @Published public private(set) var comments: [CommentItemModel] = []
     @Published public private(set) var commentTotalCount = 0
@@ -41,8 +44,8 @@ public final class NativeAudioPlayer: ObservableObject {
 
     public let bridge = BridgeClient()
 
-    private let player = AVPlayer()
-    private let mediaSession = SystemMediaSession()
+    let player = AVPlayer()
+    let mediaSession = SystemMediaSession()
     private let libraryStore = LocalLibraryStore()
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
@@ -50,6 +53,9 @@ public final class NativeAudioPlayer: ObservableObject {
     private var currentArtwork: MPMediaItemArtwork?
     private var lastPublishedDurationMs = 0
     private var loadTask: Task<Void, Never>?
+    var qualitiesTask: Task<Void, Never>?
+    var qualitySwitchTask: Task<Void, Never>?
+    var currentAudioUrl: String?
     private var sleepTask: Task<Void, Never>?
     private var sessionStartDate: Date?
 
@@ -59,7 +65,9 @@ public final class NativeAudioPlayer: ObservableObject {
 
     public init() {
         let savedQuality = UserDefaults.standard.string(forKey: Self.preferredQualityStorageKey) ?? "lossless"
-        preferredQuality = Self.normalizeQualityKey(savedQuality)
+        let normalizedQuality = Self.normalizeQualityKey(savedQuality)
+        preferredQuality = normalizedQuality
+        currentQualityId = normalizedQuality
         favorites = libraryStore.loadFavorites()
         history = libraryStore.loadHistory()
         audioOutputDeviceName = mediaSession.currentAudioOutputName()
@@ -211,6 +219,13 @@ public final class NativeAudioPlayer: ObservableObject {
     private func resetEmptyPlaybackState() {
         loadTask?.cancel()
         loadTask = nil
+        qualitiesTask?.cancel()
+        qualitiesTask = nil
+        qualitySwitchTask?.cancel()
+        qualitySwitchTask = nil
+        currentAudioUrl = nil
+        availableQualities = []
+        qualitySourceName = ""
         player.pause()
         player.replaceCurrentItem(with: nil)
         queue = []
@@ -238,59 +253,6 @@ public final class NativeAudioPlayer: ObservableObject {
         }
     }
 
-    /// 弹性切换播放音质：持久化优先音质，无感重解析当前曲目并保持精确时间戳无缝续播。
-    public func switchQuality(to quality: String) async {
-        let normalized = Self.normalizeQualityKey(quality)
-        preferredQuality = normalized
-        UserDefaults.standard.set(normalized, forKey: Self.preferredQualityStorageKey)
-
-        guard let song = currentSong else {
-            let label = MusicFormatters.formatQualityLabel(quality: normalized)
-            statusText = "已将默认音质设为 \(label)"
-            showToast("已将默认音质设为 \(label)")
-            return
-        }
-        if song.localFileUrl != nil {
-            showToast("本地无损音频将始终按原文件播放")
-            return
-        }
-        if song.sourceId == "local-showcase" {
-            qualityLabel = MusicFormatters.formatQualityLabel(quality: normalized)
-            statusText = "已切换音质：\(qualityLabel)"
-            showToast("已切换音质：\(qualityLabel)")
-            return
-        }
-
-        let resumeMs = positionMs
-        let wasPlaying = isPlaying
-        guard let resolved = await bridge.resolveAudioFull(song: song, quality: normalized),
-              let streamUrl = URL(string: resolved.url) else {
-            let targetLabel = MusicFormatters.formatQualityLabel(quality: normalized)
-            showToast("当前曲目暂不支持 \(targetLabel)")
-            return
-        }
-        guard !Task.isCancelled, currentSong?.songKey == song.songKey else { return }
-
-        qualityLabel = resolved.qualityLabel
-        player.replaceCurrentItem(with: makePlayerItem(url: streamUrl, headers: resolved.headers))
-        if resumeMs > 500 {
-            let target = CMTime(seconds: Double(resumeMs) / 1000.0, preferredTimescale: 600)
-            _ = await player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-            positionMs = resumeMs
-        }
-        if wasPlaying {
-            mediaSession.activateAudioSession()
-            player.play()
-            isPlaying = true
-        } else {
-            player.pause()
-            isPlaying = false
-        }
-        statusText = "已切换音质：\(resolved.qualityLabel)"
-        showToast("已切换音质：\(resolved.qualityLabel)")
-        publishNowPlaying()
-    }
-
     /// 切换歌曲评论排序（"hot" 热门 / "latest" 最新）并同步刷新真实总评论数。
     public func switchCommentSort(_ sort: String) async {
         let normalized = sort.lowercased() == "latest" ? "latest" : "hot"
@@ -304,12 +266,6 @@ public final class NativeAudioPlayer: ObservableObject {
         }
         guard song.localFileUrl == nil else { return }
         await loadComments(for: song, sort: normalized)
-    }
-
-    private static func normalizeQualityKey(_ raw: String) -> String {
-        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if cleaned.isEmpty { return "lossless" }
-        return cleaned == "high" ? "exhigh" : cleaned
     }
 
     public func applyDemoShowcase(songs: [SongModel]) {
@@ -499,6 +455,8 @@ public final class NativeAudioPlayer: ObservableObject {
     private func loadCurrent() async {
         guard cursor >= 0, cursor < queue.count else { return }
         let song = queue[cursor]
+        qualitySwitchTask?.cancel()
+        currentAudioUrl = nil
         currentSong = song
         positionMs = 0
         durationMs = song.durationMs
@@ -512,9 +470,11 @@ public final class NativeAudioPlayer: ObservableObject {
 
         mediaSession.activateAudioSession()
         Task { await loadPalette(for: song) }
+        scheduleLoadTrackQualities(for: song)
 
         if let localUrl = song.localFileUrl {
             qualityLabel = "无损 · 本地离线"
+            currentAudioUrl = localUrl.absoluteString
             player.replaceCurrentItem(with: AVPlayerItem(url: localUrl))
             player.play()
             isPlaying = true
@@ -528,13 +488,27 @@ public final class NativeAudioPlayer: ObservableObject {
             return
         }
 
-        if let resolved = await bridge.resolveAudioFull(song: song, quality: preferredQuality), let streamUrl = URL(string: resolved.url) {
-            guard !Task.isCancelled, currentSong?.songKey == song.songKey else { return }
+        let resolved = await bridge.resolveAudioFull(
+            song: song,
+            quality: preferredQuality,
+            allowQualityDowngrade: true,
+            allowCrossSourceFallback: false
+        )
+        guard !Task.isCancelled, currentSong?.songKey == song.songKey else { return }
+        if let resolved, !resolved.unavailable, !resolved.url.isEmpty, let streamUrl = URL(string: resolved.url) {
             qualityLabel = resolved.qualityLabel
+            currentAudioUrl = resolved.url
+            currentQualityId = resolved.qualityId.isEmpty ? preferredQuality : resolved.qualityId
+            if !resolved.sourceName.isEmpty && qualitySourceName.isEmpty {
+                qualitySourceName = resolved.sourceName
+            }
             player.replaceCurrentItem(with: makePlayerItem(url: streamUrl, headers: resolved.headers))
             player.play()
             isPlaying = true
             statusText = "正在播放：\(song.title) · \(resolved.qualityLabel)"
+            if resolved.isTrial {
+                showToast("当前曲目仅支持原平台试听片段")
+            }
             publishNowPlaying()
 
             let (lrc, trans, roman) = await bridge.resolveLyrics(song: song)
@@ -544,10 +518,13 @@ public final class NativeAudioPlayer: ObservableObject {
             }
             await loadComments(for: song, sort: commentSort)
         } else {
-            guard !Task.isCancelled, currentSong?.songKey == song.songKey else { return }
+            player.pause()
             isPlaying = false
-            statusText = "未能解析音频流：\(song.title)"
-            showToast("未能解析音频流：\(song.title)")
+            qualityLabel = "暂不可播"
+            let msg = resolved?.unavailableMessage ?? "当前原平台暂不可播放该曲目"
+            statusText = msg
+            showToast(msg)
+            publishNowPlaying()
         }
     }
 
@@ -560,7 +537,7 @@ public final class NativeAudioPlayer: ObservableObject {
         commentTotalCount = total
     }
 
-    private func makePlayerItem(url: URL, headers: [String: String]) -> AVPlayerItem {
+    func makePlayerItem(url: URL, headers: [String: String]) -> AVPlayerItem {
         guard !headers.isEmpty else { return AVPlayerItem(url: url) }
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         return AVPlayerItem(asset: asset)
@@ -587,7 +564,7 @@ public final class NativeAudioPlayer: ObservableObject {
         publishNowPlaying()
     }
 
-    private func publishNowPlaying() {
+    func publishNowPlaying() {
         mediaSession.publishNowPlaying(
             song: currentSong, durationMs: durationMs, positionMs: positionMs,
             isPlaying: isPlaying, isFavorite: isFavorite(currentSong),

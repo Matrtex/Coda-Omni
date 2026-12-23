@@ -1,6 +1,6 @@
 // Bridge HTTP 基础请求与防盗链流媒体代理地址构建工具。
 
-import type { PluginEnableMode } from '@coda-omni/core';
+import type { PluginEnableMode, SourceProfile } from '@coda-omni/core';
 
 export interface ActiveSourceSummary {
   id: string;
@@ -14,6 +14,7 @@ export interface ActiveSourceSummary {
   iconUrl?: string;
   brandColor?: string;
   order?: number;
+  profile?: SourceProfile;
 }
 
 export interface BridgeHealth {
@@ -46,6 +47,21 @@ export function postJson<T>(
     headers: { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+}
+
+export async function postJsonWithStatus<T>(
+  url: string,
+  body?: unknown,
+  signal?: AbortSignal
+): Promise<{ ok: boolean; status: number; data: T }> {
+  const res = await fetch(url, {
+    method: 'POST',
+    signal,
+    headers: { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as T;
+  return { ok: res.ok, status: res.status, data };
 }
 
 /** 将外部图片或音频 URL 自动路由到 Bridge 防跨域/防盗链代理 */

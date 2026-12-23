@@ -6,11 +6,9 @@ import {
   createEmptyQueue,
   DEFAULT_PALETTE,
   enqueueNext,
-  formatArtists,
   getCurrentTrack,
   getSongKey,
   parseLyricsPayload,
-  QUALITY_DISPLAY_NAME,
   removeAtOrderIndex,
   retreatQueue,
   setQueueMode,
@@ -25,6 +23,7 @@ import type {
   PlaybackQueueState,
   Quality,
   Song,
+  TrackQualityOption,
   UserPreferences,
 } from '@coda-omni/core';
 import { extractArtworkPalette } from '../services/artworkColor';
@@ -32,11 +31,23 @@ import { DualDeckAudioEngine } from '../services/audioEngine';
 import { bridgeApi, buildProxiedAudioUrl, buildProxiedImageUrl } from '../services/bridge';
 import { useNavigation } from './NavigationContext';
 import { PlaybackProgressContext } from './PlaybackProgressContext';
+import {
+  buildLocalTrackQualities,
+  findQualityOption,
+  resolveQualityDisplayLabel,
+  STANDARD_QUALITY_KEYS,
+  updateMediaSessionMetadata,
+} from './playbackQuality';
+import { usePlaybackSideEffects } from './usePlaybackSideEffects';
 
 export interface PlaybackContextValue {
   queue: PlaybackQueueState;
   currentSong: Song | null;
   currentAudio: AudioSource | null;
+  trackQualities: TrackQualityOption[];
+  qualitySourceName: string;
+  currentQualityId: string;
+  unavailableMessage: string | null;
   isPlaying: boolean;
   isBuffering: boolean;
   palette: ArtworkPalette;
@@ -55,7 +66,7 @@ export interface PlaybackContextValue {
   addToNext: (song: Song) => void;
   removeQueueItem: (orderIndex: number) => void;
   playAtQueueIndex: (orderIndex: number) => Promise<void>;
-  switchQuality: (quality: Quality) => Promise<void>;
+  switchQuality: (quality: Quality | string) => Promise<void>;
 }
 
 interface PlaybackProviderProps {
@@ -81,6 +92,10 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
 
   const [queue, setQueue] = useState<PlaybackQueueState>(() => createEmptyQueue('repeat-all'));
   const [currentAudio, setCurrentAudio] = useState<AudioSource | null>(null);
+  const [trackQualities, setTrackQualities] = useState<TrackQualityOption[]>([]);
+  const [qualitySourceName, setQualitySourceName] = useState('');
+  const [currentQualityId, setCurrentQualityId] = useState<string>(preferences.preferredQuality);
+  const [unavailableMessage, setUnavailableMessage] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [positionMs, setPositionMs] = useState(0);
@@ -92,6 +107,11 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
 
   const engineRef = useRef<DualDeckAudioEngine | null>(null);
   const loadSeqRef = useRef(0);
+  const currentAudioUrlRef = useRef<string | null>(null);
+  const trackQualitiesRef = useRef<TrackQualityOption[]>([]);
+  trackQualitiesRef.current = trackQualities;
+  const qualitySwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const qualitySwitchAbortRef = useRef<AbortController | null>(null);
   const sessionStartRef = useRef<{ song: Song; startedAt: number } | null>(null);
   const queueRef = useRef(queue);
   queueRef.current = queue;
@@ -131,11 +151,24 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
     [appendListeningRecord]
   );
 
+  const cancelPendingQualitySwitch = useCallback(() => {
+    if (qualitySwitchTimerRef.current) {
+      clearTimeout(qualitySwitchTimerRef.current);
+      qualitySwitchTimerRef.current = null;
+    }
+    if (qualitySwitchAbortRef.current) {
+      qualitySwitchAbortRef.current.abort();
+      qualitySwitchAbortRef.current = null;
+    }
+  }, []);
+
   const loadAndPlaySong = useCallback(
     async (song: Song, useCrossfade = false) => {
+      cancelPendingQualitySwitch();
       const seq = ++loadSeqRef.current;
       flushListeningRecord(false);
       setIsBuffering(true);
+      setUnavailableMessage(null);
       setLyricsOffsetMs(0);
       setPositionMs(0);
       setDurationMs(song.durationMs ?? 0);
@@ -170,8 +203,12 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
 
       try {
         let resolved: AudioSource;
+        let trialNotice: string | undefined;
         const localUrl = localAudioUrlsRef.current.get(key);
         if (localUrl) {
+          setTrackQualities(buildLocalTrackQualities(song));
+          setQualitySourceName('本地离线');
+          setCurrentQualityId('lossless');
           resolved = {
             url: localUrl,
             quality: 'lossless',
@@ -181,16 +218,50 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
             resolvedBy: '本地离线文件',
           };
         } else {
+          setTrackQualities([]);
+          setQualitySourceName('');
+          void bridgeApi
+            .getTrackQualities(song)
+            .then((qRes) => {
+              if (loadSeqRef.current !== seq) return;
+              setTrackQualities(qRes.qualities ?? []);
+              setQualitySourceName(qRes.sourceName || '');
+            })
+            .catch(() => {});
+
           const desired = prefsRef.current.alwaysHighestQuality ? 'jymaster' : prefsRef.current.preferredQuality;
-          const res = await bridgeApi.resolvePlayback(song, desired);
+          const res = await bridgeApi.resolvePlayback(song, desired, { allowCrossSourceFallback: false });
+          if (loadSeqRef.current !== seq) return;
+          if (res.sourceName) setQualitySourceName(res.sourceName);
+          if (res.availableQualities && res.availableQualities.length > 0) {
+            setTrackQualities(res.availableQualities);
+          }
+          if (res.status === 'unavailable' || !res.audio) {
+            const msg = res.message || '当前原平台暂不可播放该曲目';
+            currentAudioUrlRef.current = null;
+            setCurrentAudio(null);
+            setUnavailableMessage(msg);
+            engineRef.current?.pause();
+            engineRef.current?.resetAutoCrossfadeLatch();
+            setIsBuffering(false);
+            setIsPlaying(false);
+            notify(msg);
+            return;
+          }
           resolved = res.audio;
+          setCurrentQualityId(resolved.quality || desired);
+          if (res.status === 'trial_only') {
+            trialNotice = res.message || '当前曲目仅支持原平台试听片段';
+          }
         }
 
         if (loadSeqRef.current !== seq) return;
+        const playUrl = resolved.proxiedUrl || buildProxiedAudioUrl(resolved.url);
+        currentAudioUrlRef.current = playUrl;
         setCurrentAudio(resolved);
         const engine = engineRef.current;
         if (engine) {
-          await engine.playSource(resolved.proxiedUrl || buildProxiedAudioUrl(resolved.url), {
+          await engine.playSource(playUrl, {
             enabled: useCrossfade && prefsRef.current.autoMixEnabled,
             seconds: prefsRef.current.crossfadeSeconds,
             targetVolume: prefsRef.current.volume,
@@ -201,17 +272,8 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
         sessionStartRef.current = { song, startedAt: Date.now() };
         setIsPlaying(true);
         setIsBuffering(false);
-
-        if ('mediaSession' in navigator) {
-          navigator.mediaSession.metadata = new MediaMetadata({
-            title: song.title,
-            artist: formatArtists(song.artists),
-            album: typeof song.album === 'string' ? song.album : (song.album?.name ?? 'Coda-Omni'),
-            artwork: song.coverUrl
-              ? [{ src: buildProxiedImageUrl(song.coverUrl) || song.coverUrl, sizes: '512x512' }]
-              : [],
-          });
-        }
+        if (trialNotice) notify(trialNotice);
+        updateMediaSessionMetadata(song, buildProxiedImageUrl(song.coverUrl));
       } catch (err) {
         if (loadSeqRef.current !== seq) return;
         engineRef.current?.resetAutoCrossfadeLatch();
@@ -220,7 +282,7 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
         notify(`播放失败：${err instanceof Error ? err.message : String(err)}`);
       }
     },
-    [flushListeningRecord, localAudioUrlsRef, localLrcMapRef, notify]
+    [cancelPendingQualitySwitch, flushListeningRecord, localAudioUrlsRef, localLrcMapRef, notify]
   );
 
   const playNext = useCallback(
@@ -263,10 +325,11 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
     }));
     engineRef.current = engine;
     return () => {
+      cancelPendingQualitySwitch();
       engine.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [cancelPendingQualitySwitch]);
 
   useEffect(() => {
     engineRef.current?.setVolume(preferences.volume);
@@ -351,10 +414,19 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
   );
 
   const switchQuality = useCallback(
-    async (quality: Quality) => {
-      updatePreferences({ preferredQuality: quality, alwaysHighestQuality: false });
+    async (qualityId: Quality | string) => {
+      const targetId = String(qualityId || '').trim();
+      if (!targetId) return;
+      const option = findQualityOption(trackQualitiesRef.current, targetId);
+      if (option && (!option.available || option.selectable === false)) {
+        notify(option.reason || '当前曲目暂不支持该音质档位');
+        return;
+      }
+      if (STANDARD_QUALITY_KEYS.has(targetId)) {
+        updatePreferences({ preferredQuality: targetId as Quality, alwaysHighestQuality: false });
+      }
       const active = getCurrentTrack(queueRef.current);
-      const label = QUALITY_DISPLAY_NAME[quality] ?? quality;
+      const label = resolveQualityDisplayLabel(targetId, trackQualitiesRef.current);
       if (!active) {
         notify(`已切换偏好音质：${label}`);
         return;
@@ -364,79 +436,81 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
         return;
       }
 
+      cancelPendingQualitySwitch();
       const seq = ++loadSeqRef.current;
+      const controller = new AbortController();
+      qualitySwitchAbortRef.current = controller;
+
+      await new Promise<void>((resolve) => {
+        qualitySwitchTimerRef.current = setTimeout(() => {
+          qualitySwitchTimerRef.current = null;
+          resolve();
+        }, 160);
+      });
+      if (controller.signal.aborted || loadSeqRef.current !== seq) return;
+
       const resumeMs = positionRef.current;
       const engine = engineRef.current;
       const wasPlaying = Boolean(engine && !engine.isPaused);
       setIsBuffering(true);
       try {
-        const res = await bridgeApi.resolvePlayback(active, quality);
-        if (loadSeqRef.current !== seq) return;
-        const resolved = res.audio;
-        setCurrentAudio(resolved);
-        if (engine) {
-          await engine.switchSourceSeamless(
-            resolved.proxiedUrl || buildProxiedAudioUrl(resolved.url),
-            resumeMs,
-            wasPlaying,
-            prefsRef.current.volume
-          );
+        const res = await bridgeApi.resolvePlayback(active, targetId, {
+          allowQualityDowngrade: false,
+          allowCrossSourceFallback: false,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || loadSeqRef.current !== seq) return;
+        if (res.status === 'unavailable' || !res.audio) {
+          setIsBuffering(false);
+          notify(res.message || `当前曲目暂不支持「${label}」档位`);
+          return;
         }
-        if (loadSeqRef.current !== seq) return;
+        const resolved = res.audio;
+        const nextUrl = resolved.proxiedUrl || buildProxiedAudioUrl(resolved.url);
+        const resolvedLabel = resolveQualityDisplayLabel(resolved.quality || targetId, trackQualitiesRef.current);
+        setUnavailableMessage(null);
+        setCurrentAudio(resolved);
+        setCurrentQualityId(resolved.quality || targetId);
+
+        if (currentAudioUrlRef.current && nextUrl === currentAudioUrlRef.current) {
+          setIsBuffering(false);
+          notify(`当前已是「${resolvedLabel}」流`);
+          return;
+        }
+
+        currentAudioUrlRef.current = nextUrl;
+        if (engine) {
+          await engine.switchSourceSeamless(nextUrl, resumeMs, wasPlaying, prefsRef.current.volume);
+        }
+        if (controller.signal.aborted || loadSeqRef.current !== seq) return;
         setIsPlaying(wasPlaying);
         setIsBuffering(false);
-        const resolvedLabel = resolved.quality ? QUALITY_DISPLAY_NAME[resolved.quality] : undefined;
-        notify(`已切换音质：${resolvedLabel ?? label}`);
+        notify(
+          res.status === 'trial_only'
+            ? res.message || `已切换至试听音质：${resolvedLabel}`
+            : `已切换音质：${resolvedLabel}`
+        );
       } catch (err) {
-        if (loadSeqRef.current !== seq) return;
+        if (controller.signal.aborted || loadSeqRef.current !== seq) return;
         setIsBuffering(false);
         notify(`切换音质失败：${err instanceof Error ? err.message : String(err)}`);
       }
     },
-    [localAudioUrlsRef, notify, updatePreferences]
+    [cancelPendingQualitySwitch, localAudioUrlsRef, notify, updatePreferences]
   );
 
-  useEffect(() => {
-    if (!('mediaSession' in navigator)) return;
-    navigator.mediaSession.setActionHandler('play', togglePlayPause);
-    navigator.mediaSession.setActionHandler('pause', togglePlayPause);
-    navigator.mediaSession.setActionHandler('previoustrack', () => void playPrevious());
-    navigator.mediaSession.setActionHandler('nexttrack', () => void playNext(true));
-  }, [playNext, playPrevious, togglePlayPause]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        togglePlayPause();
-      } else if (e.key === 'Escape' && nowPlayingOpen) {
-        setNowPlayingOpen(false);
-      } else if (e.ctrlKey && e.key === 'ArrowRight') {
-        e.preventDefault();
-        void playNext(true);
-      } else if (e.ctrlKey && e.key === 'ArrowLeft') {
-        e.preventDefault();
-        void playPrevious();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [nowPlayingOpen, playNext, playPrevious, setNowPlayingOpen, togglePlayPause]);
-
-  useEffect(() => {
-    if (!sleepTimerEndsAt) return;
-    const timer = setInterval(() => {
-      if (Date.now() >= sleepTimerEndsAt) {
-        engineRef.current?.pause();
-        setIsPlaying(false);
-        setSleepTimerEndsAt(null);
-        notify('睡眠定时已到，已暂停播放');
-      }
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [notify, sleepTimerEndsAt]);
+  usePlaybackSideEffects({
+    engineRef,
+    nowPlayingOpen,
+    setNowPlayingOpen,
+    sleepTimerEndsAt,
+    setSleepTimerEndsAt,
+    setIsPlaying,
+    togglePlayPause,
+    playNext,
+    playPrevious,
+    notify,
+  });
 
   const setSleepTimerMinutes = useCallback(
     (minutes: number | null) => {
@@ -455,51 +529,18 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
 
   const playbackValue = useMemo<PlaybackContextValue>(
     () => ({
-      queue,
-      currentSong,
-      currentAudio,
-      isPlaying,
-      isBuffering,
-      palette,
-      lyrics,
-      lyricsOffsetMs,
-      setLyricsOffsetMs,
-      sleepTimerEndsAt,
-      setSleepTimerMinutes,
-      getCurrentPositionMs,
-      playTracks,
-      togglePlayPause,
-      playNext,
-      playPrevious,
-      seekToMs,
-      cyclePlayMode,
-      addToNext,
-      removeQueueItem,
-      playAtQueueIndex,
-      switchQuality,
+      queue, currentSong, currentAudio, trackQualities, qualitySourceName, currentQualityId,
+      unavailableMessage, isPlaying, isBuffering, palette, lyrics, lyricsOffsetMs,
+      setLyricsOffsetMs, sleepTimerEndsAt, setSleepTimerMinutes, getCurrentPositionMs,
+      playTracks, togglePlayPause, playNext, playPrevious, seekToMs, cyclePlayMode,
+      addToNext, removeQueueItem, playAtQueueIndex, switchQuality,
     }),
     [
-      queue,
-      currentSong,
-      currentAudio,
-      isPlaying,
-      isBuffering,
-      palette,
-      lyrics,
-      lyricsOffsetMs,
-      sleepTimerEndsAt,
-      setSleepTimerMinutes,
-      getCurrentPositionMs,
-      playTracks,
-      togglePlayPause,
-      playNext,
-      playPrevious,
-      seekToMs,
-      cyclePlayMode,
-      addToNext,
-      removeQueueItem,
-      playAtQueueIndex,
-      switchQuality,
+      queue, currentSong, currentAudio, trackQualities, qualitySourceName, currentQualityId,
+      unavailableMessage, isPlaying, isBuffering, palette, lyrics, lyricsOffsetMs,
+      sleepTimerEndsAt, setSleepTimerMinutes, getCurrentPositionMs, playTracks,
+      togglePlayPause, playNext, playPrevious, seekToMs, cyclePlayMode, addToNext,
+      removeQueueItem, playAtQueueIndex, switchQuality,
     ]
   );
 

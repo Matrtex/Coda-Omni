@@ -163,11 +163,39 @@ public final class BridgeClient {
         return await pluginEngine.searchSongs(keyword: kw, sourceId: sourceId)
     }
 
-    public func resolveAudioFull(song: SongModel, quality: String = "lossless") async -> ResolvedAudioResult? {
+    public func fetchTrackQualities(song: SongModel) async -> TrackQualitiesResult {
+        if remoteBridgeOnline {
+            var songDict: [String: Any] = [
+                "id": song.id,
+                "sourceId": song.sourceId,
+                "title": song.title,
+                "artists": song.artistText,
+                "album": song.albumName,
+                "durationMs": song.durationMs,
+            ]
+            if let exStr = song.extraJson,
+               let exData = exStr.data(using: .utf8),
+               let exObj = try? JSONSerialization.jsonObject(with: exData) {
+                songDict["data"] = exObj
+            }
+            if let json = await sendJson(method: "POST", path: "/api/playback/qualities", payload: ["song": songDict]) {
+                return parseTrackQualitiesDict(json, fallbackSourceId: song.sourceId)
+            }
+        }
+        return await pluginEngine.getTrackQualities(song: song)
+    }
+
+    public func resolveAudioFull(
+        song: SongModel,
+        quality: String = "lossless",
+        allowQualityDowngrade: Bool = true,
+        allowCrossSourceFallback: Bool = false
+    ) async -> ResolvedAudioResult? {
         if let direct = song.audioUrl, !direct.isEmpty {
             return ResolvedAudioResult(
                 url: direct,
-                qualityLabel: MusicFormatters.formatQualityLabel(quality: song.quality ?? quality)
+                qualityLabel: MusicFormatters.formatQualityLabel(quality: song.quality ?? quality),
+                qualityId: song.quality ?? quality
             )
         }
         if remoteBridgeOnline {
@@ -182,32 +210,61 @@ public final class BridgeClient {
             if let exStr = song.extraJson,
                let exData = exStr.data(using: .utf8),
                let exObj = try? JSONSerialization.jsonObject(with: exData) {
+                songDict["data"] = exObj
                 songDict["extra"] = exObj
             }
-            let body: [String: Any] = ["song": songDict, "quality": quality]
-            if let json = await sendJson(method: "POST", path: "/api/playback/resolve", payload: body),
-               let audio = json["audio"] as? [String: Any] {
-                let proxied = audio["proxiedUrl"] as? String
-                let rawUrl = audio["url"] as? String
-                let resolvedUrl: String?
-                if let p = proxied, !p.isEmpty {
-                    resolvedUrl = p.hasPrefix("http") ? p : "\(baseUrl)\(p)"
-                } else {
-                    resolvedUrl = rawUrl
-                }
-                if let urlStr = resolvedUrl, !urlStr.isEmpty {
-                    let q = (audio["quality"] as? String) ?? quality
-                    let br = audio["bitrate"] as? Double
-                    let headers = (audio["headers"] as? [String: String]) ?? [:]
+            let body: [String: Any] = [
+                "song": songDict,
+                "quality": quality,
+                "allowQualityDowngrade": allowQualityDowngrade,
+                "allowCrossSourceFallback": allowCrossSourceFallback,
+            ]
+            if let (status, json) = await sendJsonWithStatus(method: "POST", path: "/api/playback/resolve", payload: body) {
+                let srcName = (json["sourceName"] as? String) ?? song.sourceId
+                if !(200...299).contains(status) || (json["status"] as? String) == "unavailable" {
+                    let msg = (json["message"] as? String) ?? (json["error"] as? String) ?? "当前原平台暂不可播放该曲目"
                     return ResolvedAudioResult(
-                        url: urlStr,
-                        qualityLabel: MusicFormatters.formatQualityLabel(quality: q, bitrate: br),
-                        headers: headers
+                        url: "",
+                        qualityLabel: "暂不可播",
+                        unavailable: true,
+                        unavailableReason: (json["reason"] as? String) ?? "unavailable",
+                        unavailableMessage: msg,
+                        sourceName: srcName
                     )
+                }
+                if let audio = json["audio"] as? [String: Any] {
+                    let proxied = audio["proxiedUrl"] as? String
+                    let rawUrl = audio["url"] as? String
+                    let resolvedUrl: String?
+                    if let p = proxied, !p.isEmpty {
+                        resolvedUrl = p.hasPrefix("http") ? p : "\(baseUrl)\(p)"
+                    } else {
+                        resolvedUrl = rawUrl
+                    }
+                    if let urlStr = resolvedUrl, !urlStr.isEmpty {
+                        let q = (audio["quality"] as? String) ?? quality
+                        let br = audio["bitrate"] as? Double
+                        let headers = (audio["headers"] as? [String: String]) ?? [:]
+                        let isTrial = (json["status"] as? String) == "trial_only" || (audio["isTrial"] as? Bool) == true
+                        let label = isTrial ? "试听片段 · 30s" : MusicFormatters.formatQualityLabel(quality: q, bitrate: br)
+                        return ResolvedAudioResult(
+                            url: urlStr,
+                            qualityLabel: label,
+                            headers: headers,
+                            isTrial: isTrial,
+                            qualityId: q,
+                            sourceName: srcName
+                        )
+                    }
                 }
             }
         }
-        return await pluginEngine.resolveAudio(song: song, quality: quality)
+        return await pluginEngine.resolveAudio(
+            song: song,
+            quality: quality,
+            allowCrossSourceFallback: allowCrossSourceFallback,
+            allowQualityDowngrade: allowQualityDowngrade
+        )
     }
 
     public func resolveAudio(song: SongModel, quality: String = "lossless") async -> (url: String, qualityLabel: String)? {
@@ -370,7 +427,7 @@ public final class BridgeClient {
         }
     }
 
-    func sendJson(method: String, path: String, payload: [String: Any], pinnedBaseUrl: String? = nil) async -> [String: Any]? {
+    func sendJsonWithStatus(method: String, path: String, payload: [String: Any], pinnedBaseUrl: String? = nil) async -> (Int, [String: Any])? {
         let target = pinnedBaseUrl ?? baseUrl
         guard !target.isEmpty, target == baseUrl, let url = URL(string: "\(target)\(path)") else { return nil }
         var req = URLRequest(url: url)
@@ -380,14 +437,22 @@ public final class BridgeClient {
             req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         }
         do {
-            // 提交登录凭据时锁定原始 Bridge，禁止重定向将请求体转发至其他站点。
             let delegate = pinnedBaseUrl.map { _ in NoRedirectSessionDelegate() }
             let (data, resp) = try await session.data(for: req, delegate: delegate)
-            guard let status = (resp as? HTTPURLResponse)?.statusCode, (200...299).contains(status) else { return nil }
-            return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            guard let status = (resp as? HTTPURLResponse)?.statusCode else { return nil }
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            return (status, obj)
         } catch {
             return nil
         }
+    }
+
+    func sendJson(method: String, path: String, payload: [String: Any], pinnedBaseUrl: String? = nil) async -> [String: Any]? {
+        guard let (status, obj) = await sendJsonWithStatus(method: method, path: path, payload: payload, pinnedBaseUrl: pinnedBaseUrl),
+              (200...299).contains(status) else {
+            return nil
+        }
+        return obj
     }
 
     private static func extractLocalizedName(_ raw: Any?) -> String? {

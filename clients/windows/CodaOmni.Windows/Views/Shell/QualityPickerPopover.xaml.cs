@@ -1,10 +1,11 @@
-// 正在播放页弹性音质切换浮层后台逻辑：复用全应用唯一 LiquidGlassSurface（深浅参数同步底部胶囊 + 实时舞台光幕取景折射）。
+// 正在播放页弹性音质切换浮层后台逻辑：按当前平台与单曲真实音质目录动态生成选项，严禁跨平台写死假音质。
 
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Threading;
+using System.Windows.Shapes;
+using CodaOmni.Windows.Models;
 using CodaOmni.Windows.Services;
 
 namespace CodaOmni.Windows.Views.Shell;
@@ -14,25 +15,44 @@ public partial class QualityPickerPopover : UserControl
     public event Action<string>? QualitySelected;
     public event Action<bool>? OpenStateChanged;
 
+    private static readonly IReadOnlyList<TrackQualityOptionItem> DefaultFallbackOptions =
+    [
+        new() { Id = "lossless", Label = "无损音质", Detail = "FLAC", Badge = "FLAC", Available = true, Selectable = true },
+        new() { Id = "exhigh", Label = "极高音质", Detail = "320 kbps", Badge = "320k", Available = true, Selectable = true },
+        new() { Id = "higher", Label = "较高音质", Detail = "192 kbps", Badge = "192k", Available = true, Selectable = true },
+        new() { Id = "standard", Label = "标准音质", Detail = "128 kbps", Badge = "128k", Available = true, Selectable = true },
+    ];
+
     private int _animGen;
     public bool IsOpen { get; private set; }
 
     public QualityPickerPopover()
     {
         InitializeComponent();
-        ApplyUnifiedGlassTheme(false);
+        RebuildOptions(DefaultFallbackOptions, "lossless", string.Empty, lightBackdrop: false);
     }
 
-    public void Toggle(string currentQuality, bool lightBackdrop, FrameworkElement? backdropSource = null)
+    public void Toggle(
+        string currentQuality,
+        bool lightBackdrop,
+        FrameworkElement? backdropSource = null,
+        IReadOnlyList<TrackQualityOptionItem>? options = null,
+        string? sourceName = null)
     {
         if (IsOpen) Close();
-        else Open(currentQuality, lightBackdrop, backdropSource, instant: false);
+        else Open(currentQuality, lightBackdrop, backdropSource, instant: false, options: options, sourceName: sourceName);
     }
 
-    public void Open(string currentQuality, bool lightBackdrop, FrameworkElement? backdropSource = null, bool instant = false)
+    public void Open(
+        string currentQuality,
+        bool lightBackdrop,
+        FrameworkElement? backdropSource = null,
+        bool instant = false,
+        IReadOnlyList<TrackQualityOptionItem>? options = null,
+        string? sourceName = null)
     {
-        ApplyUnifiedGlassTheme(lightBackdrop);
-        UpdateActiveDot(currentQuality);
+        var activeOptions = options is { Count: > 0 } ? options : DefaultFallbackOptions;
+        RebuildOptions(activeOptions, currentQuality, sourceName ?? string.Empty, lightBackdrop);
         IsOpen = true;
         var gen = ++_animGen;
         PopoverGlass.SuspendBackdropSync = false;
@@ -101,61 +121,80 @@ public partial class QualityPickerPopover : UserControl
         CardTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-8.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
     }
 
-    private void ApplyUnifiedGlassTheme(bool lightBackdrop)
+    private void RebuildOptions(
+        IReadOnlyList<TrackQualityOptionItem> options,
+        string currentQuality,
+        string sourceName,
+        bool lightBackdrop)
     {
         PopoverGlass.IsLightTheme = lightBackdrop;
         var spec = LiquidGlassMaterial.GetSpec(lightBackdrop);
         HeaderLabel.Foreground = spec.SecondaryInkBrush;
-        DotMaster.Fill = spec.ForegroundInkBrush;
-        DotHires.Fill = spec.ForegroundInkBrush;
-        DotLossless.Fill = spec.ForegroundInkBrush;
-        DotExhigh.Fill = spec.ForegroundInkBrush;
-        DotHigher.Fill = spec.ForegroundInkBrush;
-        DotStandard.Fill = spec.ForegroundInkBrush;
-        ApplyButtonTextColors(OptMaster, spec);
-        ApplyButtonTextColors(OptHires, spec);
-        ApplyButtonTextColors(OptLossless, spec);
-        ApplyButtonTextColors(OptExhigh, spec);
-        ApplyButtonTextColors(OptHigher, spec);
-        ApplyButtonTextColors(OptStandard, spec);
-    }
+        HeaderLabel.Text = string.IsNullOrWhiteSpace(sourceName) ? "选择播放音质" : $"{sourceName} · 播放音质";
 
-    private static void ApplyButtonTextColors(Button btn, LiquidGlassOpticalSpec spec)
-    {
-        if (btn.Content is not DockPanel dock) return;
-        foreach (var child in dock.Children)
+        var activeKey = (currentQuality ?? "lossless").Trim().ToLowerInvariant();
+        if (activeKey == "high") activeKey = "exhigh";
+
+        OptionsPanel.Children.Clear();
+        var itemStyle = TryFindResource("NavItemButtonStyle") as Style;
+        foreach (var opt in options)
         {
-            if (child is TextBlock sub)
+            var isSelected = string.Equals(opt.Id, activeKey, StringComparison.OrdinalIgnoreCase);
+            var canClick = opt.Available && opt.Selectable;
+            var btn = new Button
             {
-                sub.Foreground = spec.SecondaryInkBrush;
-            }
-            else if (child is StackPanel sp)
-            {
-                foreach (var inner in sp.Children)
-                {
-                    if (inner is TextBlock title) title.Foreground = spec.ForegroundInkBrush;
-                }
-            }
-        }
-    }
+                Tag = opt.Id,
+                Style = itemStyle,
+                Height = 29,
+                Padding = new Thickness(10, 0, 10, 0),
+                IsEnabled = canClick,
+                Opacity = canClick ? 1.0 : 0.45,
+                ToolTip = string.IsNullOrWhiteSpace(opt.Reason) ? opt.Detail : opt.Reason,
+            };
+            btn.Click += OnOptionClick;
 
-    private void UpdateActiveDot(string quality)
-    {
-        var q = (quality ?? "lossless").ToLowerInvariant();
-        if (q == "high") q = "exhigh";
-        DotMaster.Visibility = q == "jymaster" ? Visibility.Visible : Visibility.Collapsed;
-        DotHires.Visibility = q == "hires" ? Visibility.Visible : Visibility.Collapsed;
-        DotLossless.Visibility = q == "lossless" ? Visibility.Visible : Visibility.Collapsed;
-        DotExhigh.Visibility = q == "exhigh" ? Visibility.Visible : Visibility.Collapsed;
-        DotHigher.Visibility = q == "higher" ? Visibility.Visible : Visibility.Collapsed;
-        DotStandard.Visibility = q == "standard" ? Visibility.Visible : Visibility.Collapsed;
+            var dock = new DockPanel { LastChildFill = true };
+            var rightText = !opt.Available && !string.IsNullOrWhiteSpace(opt.Reason)
+                ? opt.Reason
+                : (!string.IsNullOrWhiteSpace(opt.Badge) ? opt.Badge : opt.Detail);
+            var sub = new TextBlock
+            {
+                Text = rightText,
+                FontSize = 10.5,
+                Foreground = spec.SecondaryInkBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0),
+            };
+            DockPanel.SetDock(sub, Dock.Right);
+            dock.Children.Add(sub);
+
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            left.Children.Add(new Ellipse
+            {
+                Width = 5.5,
+                Height = 5.5,
+                Fill = spec.ForegroundInkBrush,
+                Margin = new Thickness(0, 0, 8, 0),
+                Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed,
+            });
+            left.Children.Add(new TextBlock
+            {
+                Text = opt.Label,
+                FontSize = 12.5,
+                FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Medium,
+                Foreground = spec.ForegroundInkBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            dock.Children.Add(left);
+            btn.Content = dock;
+            OptionsPanel.Children.Add(btn);
+        }
     }
 
     private void OnOptionClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
         if (sender is not Button { Tag: string quality }) return;
-        UpdateActiveDot(quality);
         Close();
         QualitySelected?.Invoke(quality);
     }

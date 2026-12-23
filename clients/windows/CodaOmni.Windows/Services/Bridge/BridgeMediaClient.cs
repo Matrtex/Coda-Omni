@@ -131,48 +131,6 @@ public sealed partial class BridgeMediaClient
         return list;
     }
 
-    public async Task<(string Url, string QualityLabel)?> ResolveAudioAsync(SongItem song, string quality = "lossless", CancellationToken ct = default)
-    {
-        using var doc = await _transport.PostJsonAsync("/api/playback/resolve", new
-        {
-            song = new
-            {
-                id = song.Id,
-                sourceId = song.SourceId,
-                title = song.Title,
-                artists = song.ArtistText,
-                durationMs = song.DurationMs,
-                data = song.ExtraData
-            },
-            quality
-        }, ct);
-        if (doc is null || !doc.RootElement.TryGetProperty("audio", out var audio)) return null;
-        var proxied = audio.TryGetProperty("proxiedUrl", out var pEl) ? pEl.GetString() : null;
-        var rawUrl = audio.TryGetProperty("url", out var uEl) ? uEl.GetString() : null;
-        // 统一优先经本机 Rust HTTP 音频代理播放（避免 Windows 10 Win32 MediaPlayer 直连现代 HTTPS CDN 出现 0:00 卡死）
-        string? url;
-        if (!string.IsNullOrWhiteSpace(proxied))
-        {
-            url = proxied.StartsWith("http", StringComparison.OrdinalIgnoreCase)
-                ? proxied
-                : _transport.BuildUrl(proxied);
-        }
-        else if (!string.IsNullOrWhiteSpace(rawUrl) && rawUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            url = _transport.BuildUrl($"/api/proxy/audio?url={Uri.EscapeDataString(rawUrl)}");
-        }
-        else
-        {
-            url = rawUrl;
-        }
-        if (string.IsNullOrWhiteSpace(url)) return null;
-        var q = audio.TryGetProperty("quality", out var qEl) ? qEl.GetString() ?? quality : quality;
-        double? br = audio.TryGetProperty("bitrate", out var bEl) && bEl.ValueKind == JsonValueKind.Number ? bEl.GetDouble() : null;
-        var isTrial = audio.TryGetProperty("isTrial", out var tEl) && tEl.ValueKind == JsonValueKind.True;
-        var label = isTrial ? "试听片段 · 30s" : FormatHelpers.FormatQualityLabel(q, br);
-        return (url, label);
-    }
-
     public async Task<(string? Lrc, string? Translation, string? Romanization)> ResolveLyricsAsync(SongItem song, CancellationToken ct = default)
     {
         using var doc = await _transport.PostJsonAsync("/api/lyrics/resolve", new

@@ -198,16 +198,28 @@ public partial class NowPlayingPageView
         e.Handled = true;
         if (Vm is null) return;
         PositionQualityPickerBelowBadge();
-        QualityPicker.Toggle(Vm.PreferredQuality, Vm.IsStageBrightBackdrop, StageBokehCacheHost);
+        QualityPicker.Toggle(
+            Vm.CurrentAudioQualityId,
+            Vm.IsStageBrightBackdrop,
+            StageBokehCacheHost,
+            Vm.CurrentTrackQualities,
+            Vm.CurrentQualitySourceName);
     }
 
     private async void OnQualitySelected(string quality)
     {
         if (Vm is null) return;
-        var bounce = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.45 };
-        QualityBadgeScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.90, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = bounce });
-        QualityBadgeScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.90, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = bounce });
-        await Vm.SwitchPlaybackQualityAsync(quality);
+        try
+        {
+            var bounce = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.45 };
+            QualityBadgeScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.90, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = bounce });
+            QualityBadgeScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.90, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = bounce });
+            await Vm.SwitchPlaybackQualityAsync(quality);
+        }
+        catch (Exception ex)
+        {
+            Vm.ShowToast($"音质切换异常：{ex.Message}");
+        }
     }
 
     public void OpenQualityPickerPreview(bool open)
@@ -215,7 +227,13 @@ public partial class NowPlayingPageView
         if (open)
         {
             PositionQualityPickerBelowBadge();
-            QualityPicker.Open(Vm?.PreferredQuality ?? "lossless", Vm?.IsStageBrightBackdrop ?? false, StageBokehCacheHost, instant: true);
+            QualityPicker.Open(
+                Vm?.CurrentAudioQualityId ?? Vm?.PreferredQuality ?? "lossless",
+                Vm?.IsStageBrightBackdrop ?? false,
+                StageBokehCacheHost,
+                instant: true,
+                options: Vm?.CurrentTrackQualities,
+                sourceName: Vm?.CurrentQualitySourceName);
         }
         else QualityPicker.Close(instant: true);
     }

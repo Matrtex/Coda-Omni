@@ -6,20 +6,43 @@ use cpal::{Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use rodio::{source::UniformSourceIterator, Source};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 const NO_SEEK: u64 = u64::MAX;
+const MAX_CONCURRENT_WORKERS: usize = 6;
+static ACTIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
 pub const OPENING: u32 = 0;
 pub const READY: u32 = 1;
 pub const ENDED: u32 = 2;
 pub const FAILED: u32 = 3;
 
+struct WorkerGuard;
+
+impl WorkerGuard {
+    fn try_acquire() -> Option<Self> {
+        let mut cur = ACTIVE_WORKERS.load(SeqCst);
+        while cur < MAX_CONCURRENT_WORKERS {
+            match ACTIVE_WORKERS.compare_exchange(cur, cur + 1, SeqCst, SeqCst) {
+                Ok(_) => return Some(Self),
+                Err(actual) => cur = actual,
+            }
+        }
+        None
+    }
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        ACTIVE_WORKERS.fetch_sub(1, SeqCst);
+    }
+}
+
 #[derive(Default)]
 struct Controls {
-    stopped: AtomicBool,
+    stopped: Arc<AtomicBool>,
     paused: AtomicBool,
     flushing: AtomicBool,
     gain: AtomicU32,
@@ -61,6 +84,7 @@ impl Player {
         if !input::local_file(Path::new(source)) && !input::valid_ticket(source) {
             return None;
         }
+        let guard = WorkerGuard::try_acquire()?;
         let player = Self {
             shared: Arc::new(Controls::default()),
         };
@@ -71,8 +95,9 @@ impl Player {
         thread::Builder::new()
             .name("coda-audio".into())
             .spawn(move || {
+                let _guard = guard;
                 let result = std::panic::catch_unwind(|| play(&source, &state));
-                if !matches!(result, Ok(Ok(()))) {
+                if !matches!(result, Ok(Ok(()))) && !state.stopped.load(SeqCst) {
                     state.state.store(FAILED, SeqCst);
                 }
             })
@@ -227,7 +252,10 @@ fn play(source: &str, state: &Arc<Controls>) -> Result<(), ()> {
         return Err(());
     }
     let failed = Arc::new(AtomicBool::default());
-    let decoder = input::decoder(source, failed.clone())?;
+    if !state.running() {
+        return Ok(());
+    }
+    let decoder = input::decoder(source, failed.clone(), state.stopped.clone())?;
     if !state.running() {
         return Ok(());
     }
@@ -236,6 +264,9 @@ fn play(source: &str, state: &Arc<Controls>) -> Result<(), ()> {
         config.channels.try_into().map_err(|_| ())?,
         rate.try_into().map_err(|_| ())?,
     );
+    if !state.running() {
+        return Ok(());
+    }
     let total = samples.total_duration().unwrap_or_default().as_millis() as u64;
     state.duration_ms.store(total, SeqCst);
     state.rate.store(rate, SeqCst);
@@ -248,6 +279,9 @@ fn play(source: &str, state: &Arc<Controls>) -> Result<(), ()> {
         SampleFormat::I24 => output::<cpal::I24>(&device, config, rx, state),
         _ => Err(()),
     }?;
+    if !state.running() {
+        return Ok(());
+    }
     stream.play().map_err(|_| ())?;
     state
         .state
@@ -260,15 +294,17 @@ fn play(source: &str, state: &Arc<Controls>) -> Result<(), ()> {
             flush(&tx, capacity, state)?;
             let target = state.seek_ms.load(SeqCst);
             let requested = Duration::from_millis(target);
-            state
-                .frames
-                .store(target.saturating_mul(rate as u64) / 1000, SeqCst);
-            samples.try_seek(requested).map_err(|_| ())?;
+            // 若底层流格式不支持 seek（如无索引流切换音质），平滑放弃 seek 并继续播放，避免误触发 FAILED 反复重建系统播放器。
+            if samples.try_seek(requested).is_ok() {
+                state
+                    .frames
+                    .store(target.saturating_mul(rate as u64) / 1000, SeqCst);
+                exhausted = false;
+            }
             let _ = state
                 .seek_ms
                 .compare_exchange(target, NO_SEEK, SeqCst, SeqCst);
             state.flushing.store(false, SeqCst);
-            exhausted = false;
             continue;
         }
         if state.paused.load(SeqCst) {

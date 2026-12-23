@@ -127,6 +127,7 @@ export class PluginHostManager {
           capabilities: Object.keys(s.capabilities),
           palette: s.palette,
           glyph: s.glyph,
+          profile: s.profile,
           order,
         };
       })
@@ -154,6 +155,7 @@ export class PluginHostManager {
           capabilities: [],
           palette: s.mark?.palette,
           glyph: s.mark?.glyph,
+          profile: s.profile,
           order,
         });
       }

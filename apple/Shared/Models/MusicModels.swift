@@ -90,12 +90,32 @@ public struct ResolvedAudioResult: Equatable, Sendable {
     public let qualityLabel: String
     public let headers: [String: String]
     public let isTrial: Bool
+    public let qualityId: String
+    public let unavailable: Bool
+    public let unavailableReason: String?
+    public let unavailableMessage: String?
+    public let sourceName: String
 
-    public init(url: String, qualityLabel: String, headers: [String: String] = [:], isTrial: Bool = false) {
+    public init(
+        url: String,
+        qualityLabel: String,
+        headers: [String: String] = [:],
+        isTrial: Bool = false,
+        qualityId: String = "",
+        unavailable: Bool = false,
+        unavailableReason: String? = nil,
+        unavailableMessage: String? = nil,
+        sourceName: String = ""
+    ) {
         self.url = url
         self.qualityLabel = qualityLabel
         self.headers = headers
         self.isTrial = isTrial
+        self.qualityId = qualityId
+        self.unavailable = unavailable
+        self.unavailableReason = unavailableReason
+        self.unavailableMessage = unavailableMessage
+        self.sourceName = sourceName
     }
 }
 
@@ -122,28 +142,6 @@ public struct CommentItemModel: Identifiable, Equatable, Sendable {
         self.content = content
         self.likedCount = likedCount
     }
-}
-
-/// 正在播放页 6 档统一音质档位定义（与 Windows 旗舰版严格 1:1 对齐）。
-public struct AudioQualityTier: Identifiable, Equatable, Sendable {
-    public let id: String
-    public let title: String
-    public let badge: String
-
-    public init(id: String, title: String, badge: String) {
-        self.id = id
-        self.title = title
-        self.badge = badge
-    }
-
-    public static let allTiers: [AudioQualityTier] = [
-        AudioQualityTier(id: "jymaster", title: "超清母带", badge: "Master"),
-        AudioQualityTier(id: "hires", title: "Hi-Res 臻音", badge: "24bit"),
-        AudioQualityTier(id: "lossless", title: "无损音质", badge: "FLAC"),
-        AudioQualityTier(id: "exhigh", title: "极高音质", badge: "320k"),
-        AudioQualityTier(id: "higher", title: "较高音质", badge: "192k"),
-        AudioQualityTier(id: "standard", title: "标准音质", badge: "128k"),
-    ]
 }
 
 /// 跨平台推荐歌单与个人同步歌单摘要模型（支持每日专属推荐优先置顶及平台原生分组）。

@@ -165,15 +165,14 @@ public sealed partial class MainViewModel
         RefreshCardPlayingStates();
     }
 
-    /// 正在播放页点击音质胶囊弹性切换音质：无感重解析并从当前精确时间戳无缝续播。
+    /// 正在播放页点击音质胶囊弹性切换音质：单通道取消 + 防抖 + 串行锁 + 同 URL 短路，杜绝高频切换导致闪退或资源泄漏。
     public async Task SwitchPlaybackQualityAsync(string quality)
     {
         var normalized = string.IsNullOrWhiteSpace(quality) ? "lossless" : quality.Trim().ToLowerInvariant();
-        PreferredQuality = normalized;
-
         var song = CurrentSong;
         if (song is null)
         {
+            PreferredQuality = normalized;
             ShowToast($"已将默认音质设为 {FormatHelpers.FormatQualityLabel(normalized)}");
             return;
         }
@@ -188,29 +187,93 @@ public sealed partial class MainViewModel
             return;
         }
 
-        var resumeMs = PositionMs;
-        var wasPlaying = IsPlaying;
-        var gen = ++_loadGeneration;
-        var resolved = await _bridge.ResolveAudioAsync(song, normalized);
-        if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
-        if (resolved is null)
+        // 校验当前平台/曲目是否确实提供目标音质，拒绝向不支持档位反复发起重连
+        if (_currentTrackQualities.Count > 0)
         {
-            ShowToast($"当前曲目暂不支持 {FormatHelpers.FormatQualityLabel(normalized)}");
+            var targetOpt = _currentTrackQualities.FirstOrDefault(q => string.Equals(q.Id, normalized, StringComparison.OrdinalIgnoreCase));
+            if (targetOpt is null)
+            {
+                ShowToast($"{_currentQualitySourceName} 暂不支持 {FormatHelpers.FormatQualityLabel(normalized)}");
+                return;
+            }
+            if (!targetOpt.Available || !targetOpt.Selectable)
+            {
+                ShowToast(string.IsNullOrWhiteSpace(targetOpt.Reason) ? $"当前平台仅提供 {targetOpt.Label}" : targetOpt.Reason);
+                return;
+            }
+        }
+
+        if (string.Equals(_currentAudioQualityId, normalized, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(_currentAudioUrl))
+        {
+            ShowToast($"当前已是 {QualityLabel}");
             return;
         }
 
-        QualityLabel = resolved.Value.QualityLabel;
-        _audio.PlayUri(new Uri(resolved.Value.Url));
-        if (resumeMs > 500)
+        _qualitySwitchCts?.Cancel();
+        var switchCts = new CancellationTokenSource();
+        _qualitySwitchCts = switchCts;
+        var ct = switchCts.Token;
+        var gen = ++_loadGeneration;
+        var acquired = false;
+        try
         {
-            _audio.SeekToMs(resumeMs);
-            PositionMs = resumeMs;
+            // 160ms 合并防抖，快速连点只执行最后一次切换，避免音频会话与解码线程风暴
+            await Task.Delay(160, ct);
+            await _qualitySwitchLock.WaitAsync(ct);
+            acquired = true;
+            if (ct.IsCancellationRequested || gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
+
+            var resumeMs = PositionMs;
+            var wasPlaying = IsPlaying;
+            var outcome = await _bridge.Media.ResolveAudioDetailedAsync(song, normalized, allowQualityDowngrade: false, ct);
+            if (ct.IsCancellationRequested || gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
+
+            if (!outcome.IsPlayable)
+            {
+                ShowToast(string.IsNullOrWhiteSpace(outcome.Message)
+                    ? $"当前曲目暂不支持 {FormatHelpers.FormatQualityLabel(normalized)}"
+                    : outcome.Message);
+                return;
+            }
+
+            PreferredQuality = normalized;
+            _currentAudioQualityId = outcome.QualityId;
+            QualityLabel = outcome.QualityLabel;
+
+            // 若新档位与当前流地址一致（例如平台实际返回同一文件），直接更新标识不重建播放器
+            if (string.Equals(outcome.Url, _currentAudioUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                ShowToast($"当前音质：{QualityLabel}");
+                return;
+            }
+
+            _currentAudioUrl = outcome.Url;
+            _audio.PlayUri(new Uri(outcome.Url!));
+            if (resumeMs > 500)
+            {
+                _audio.SeekToMs(resumeMs);
+                PositionMs = resumeMs;
+            }
+            if (!wasPlaying)
+            {
+                _audio.TogglePlayPause();
+            }
+            ShowToast($"已切换音质：{QualityLabel}");
         }
-        if (!wasPlaying)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            _audio.TogglePlayPause();
+            // 已被更新的音质切换或切歌请求取代
         }
-        ShowToast($"已切换音质：{QualityLabel}");
+        catch (Exception ex)
+        {
+            ShowToast($"切换音质失败：{ex.Message}");
+        }
+        finally
+        {
+            if (acquired) _qualitySwitchLock.Release();
+            if (ReferenceEquals(_qualitySwitchCts, switchCts)) _qualitySwitchCts = null;
+            switchCts.Dispose();
+        }
     }
 
     public void AddToPlayQueue(SongItem song)

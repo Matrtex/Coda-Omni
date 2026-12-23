@@ -396,3 +396,149 @@ test('4. 独立网页登录授权与手动登录兼容，校验失败保持沙�
     ctx.cleanup();
   }
 });
+
+test('5. 平台能力声明 profile、单曲音质查询 /api/playback/qualities 与默认严格单源不可播契约验证', async () => {
+  const ctx = createTempBridge();
+  const { bridge, baseUrl } = await ctx.boot();
+  try {
+    const manifest = {
+      coda: 1,
+      id: 'mock-profile-suite',
+      name: { 'zh-Hans': '能力档案测试插件' },
+      version: '1.0.0',
+      main: 'index.js',
+      sources: [
+        {
+          id: 'src-alpha',
+          name: { 'zh-Hans': '甲平台' },
+          shortName: '甲',
+          requires: ['playback.audio@1'],
+          profile: {
+            defaultQuality: 'exhigh',
+            supportsQualitySwitch: true,
+            qualities: [
+              { id: 'lossless', label: '无损 FLAC', badge: 'FLAC', requiresVip: true },
+              { id: 'exhigh', label: '极高 320k', badge: '320k' },
+              { id: 'standard', label: '标准 128k', badge: '128k' },
+            ],
+            playback: { strictSourceOnly: true, mayReturnTrial: true },
+          },
+        },
+        {
+          id: 'src-beta',
+          name: { 'zh-Hans': '乙平台' },
+          shortName: '乙',
+          requires: ['search@1', 'playback.audio@1'],
+        },
+      ],
+    };
+
+    const script = `
+      module.exports.activate = function (coda) {
+        coda.sources.register({
+          id: 'src-alpha',
+          capabilities: {
+            'playback.audio@1': {
+              async getTrackQualities(song) {
+                return [
+                  { id: 'lossless', label: '无损 FLAC', badge: 'FLAC', available: song.id !== 'vip-only', reason: song.id === 'vip-only' ? '需会员' : undefined },
+                  { id: 'exhigh', label: '极高 320k', badge: '320k', available: true }
+                ];
+              },
+              async getAudioSource(song, quality) {
+                if (song.id === 'vip-only') {
+                  return { unavailable: true, reason: 'vip_required', message: '甲平台会员专享曲目' };
+                }
+                if (quality === 'lossless') {
+                  return { unavailable: true, reason: 'quality_unsupported', message: '当前曲目暂无无损档位' };
+                }
+                return { url: 'https://alpha.example.invalid/' + song.id + '-' + quality + '.mp3', quality };
+              }
+            }
+          }
+        });
+        coda.sources.register({
+          id: 'src-beta',
+          capabilities: {
+            'search@1': {
+              async searchSongs() {
+                return { items: [{ id: 'beta-1', sourceId: 'src-beta', title: '测试歌曲', artists: '测试歌手' }] };
+              }
+            },
+            'playback.audio@1': {
+              async getAudioSource(song, quality) {
+                return { url: 'https://beta.example.invalid/' + song.id + '-' + quality + '.mp3', quality };
+              }
+            }
+          }
+        });
+      };
+    `;
+
+    const zip = createZipBuffer([
+      { name: 'plugin.json', data: JSON.stringify(manifest) },
+      { name: 'index.js', data: script },
+    ]);
+    const install = await fetch(`${baseUrl}/api/plugins/install-zip`, { method: 'POST', body: new Uint8Array(zip) });
+    assert.equal(install.status, 200);
+
+    // 1) /api/sources 透出 profile
+    const sourcesRes = await fetch(`${baseUrl}/api/sources`);
+    const sourcesJson = (await sourcesRes.json()) as {
+      sources: Array<{ id: string; profile?: { defaultQuality?: string; qualities?: unknown[] } }>;
+    };
+    const alpha = sourcesJson.sources.find((s) => s.id === 'src-alpha');
+    assert.equal(alpha?.profile?.defaultQuality, 'exhigh');
+    assert.equal(alpha?.profile?.qualities?.length, 3);
+
+    // 2) /api/playback/qualities 优先返回单曲动态档位
+    const qRes = await fetch(`${baseUrl}/api/playback/qualities`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ song: { id: 'vip-only', sourceId: 'src-alpha', title: '测试歌曲', artists: '测试歌手' } }),
+    });
+    assert.equal(qRes.status, 200);
+    const qJson = (await qRes.json()) as {
+      sourceName: string;
+      qualities: Array<{ id: string; available: boolean; reason?: string }>;
+    };
+    assert.equal(qJson.sourceName, '甲平台');
+    assert.equal(qJson.qualities.length, 2);
+    assert.equal(qJson.qualities[0]!.available, false);
+    assert.equal(qJson.qualities[0]!.reason, '需会员');
+
+    // 3) 默认严格单源：绝不自动切换到 src-beta，而是返回结构化 404 unavailable
+    const strictRes = await fetch(`${baseUrl}/api/playback/resolve`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        song: { id: 'vip-only', sourceId: 'src-alpha', title: '测试歌曲', artists: '测试歌手' },
+        quality: 'exhigh',
+      }),
+    });
+    assert.equal(strictRes.status, 404);
+    const strictJson = (await strictRes.json()) as { status: string; reason: string; message: string; sourceId: string };
+    assert.equal(strictJson.status, 'unavailable');
+    assert.equal(strictJson.reason, 'vip_required');
+    assert.equal(strictJson.sourceId, 'src-alpha');
+    assert.ok(strictJson.message.includes('甲平台会员专享'));
+
+    // 4) 显式切音质 allowQualityDowngrade=false 时不静默降级
+    const noDowngradeRes = await fetch(`${baseUrl}/api/playback/resolve`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        song: { id: 'normal-1', sourceId: 'src-alpha', title: '测试歌曲', artists: '测试歌手' },
+        quality: 'lossless',
+        allowQualityDowngrade: false,
+      }),
+    });
+    assert.equal(noDowngradeRes.status, 404);
+    const noDowngradeJson = (await noDowngradeRes.json()) as { status: string; reason: string };
+    assert.equal(noDowngradeJson.status, 'unavailable');
+    assert.equal(noDowngradeJson.reason, 'quality_unsupported');
+  } finally {
+    await bridge.close();
+    ctx.cleanup();
+  }
+});

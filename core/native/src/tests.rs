@@ -46,7 +46,7 @@ impl Drop for TestWave {
 #[test]
 fn decodes_and_seeks_local_pcm() {
     let file = TestWave::new("decode");
-    let mut samples = input::decoder(file.0.to_str().unwrap(), Arc::default()).unwrap();
+    let mut samples = input::decoder(file.0.to_str().unwrap(), Arc::default(), Arc::default()).unwrap();
     assert_eq!(samples.channels().get(), 1);
     assert_eq!(samples.sample_rate().get(), 44_100);
     assert_eq!(samples.total_duration(), Some(Duration::from_secs(3)));
