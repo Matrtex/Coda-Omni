@@ -1,3 +1,23 @@
+## v0.1.11 (2026-12-23)
+
+### 简体中文
+
+- **Windows 歌词与浮层渲染（#33）**：重构逐字软边亮度与聚焦行景深渲染，消除切字与切行闪烁，修复高频渲染下的滚动饥饿与偶发卡死；冻结侧栏声源与音质浮层弹性展开期间的背景重算，消除闪屏。
+- **跨源播放提速与音源校验（#33）**：Rust 桥接与 Android 直连引擎并发化跨源检索、精简音质降级并增加解析缓存，大幅缩短切歌等待；加强原唱匹配并新增音频流物理体积校验，自动拦截仅含短语音提示或未申报试听的音频流。
+- **Android 播放大屏体验升级（#33）**：升级视口比例黄金焦带、等字号 GPU 缩放、水波级联弹簧与触控即清光学景深歌词动效；同步纯银盐胶片微颗粒背景；播放大屏默认保持常亮；竖屏歌词模式底部播控区改为手动「收起播控」按钮；音频输出浮层收窄为紧凑悬浮卡片。
+- **Apple 打包版本核对（#32）**：将工程版本号正确写入 Apple 应用包并在构建阶段校验产物元数据。
+- **Windows 离线安装**：首次安装请下载 `Coda-Omni-0.1.11-Windows-x64-Full-Setup.exe`，本地无损播放可离线使用。
+
+### English
+
+- **Windows Lyrics & Overlay Rendering (#33)**: Rebuilt per-character soft-edge luminance and focused-line depth-of-field rendering to eliminate word and line flicker, and fixed scroll starvation and occasional stalls under high-frequency rendering. Frozen background recomputation while the sidebar source and quality popovers spring open to prevent screen flashing.
+- **Cross-Source Playback Speed & Stream Validation (#33)**: Parallelized cross-source lookups, streamlined quality fallback, and added resolution caching in the Rust bridge and Android direct engine to cut track-switching wait times. Strengthened original-vocal matching and added physical stream-size validation to filter out short voice prompts or undeclared preview clips.
+- **Android Now Playing Upgrade (#33)**: Upgraded lyrics motion with a viewport-proportional golden focus band, constant-size GPU scaling, ripple cascade springs, and touch-to-clear optical depth of field. Added the pure silver-halide film grain canvas, enabled keep-screen-on by default, replaced auto-collapse with a manual hide-controls button in portrait lyrics mode, and narrowed the audio output sheet into a compact floating card.
+- **Apple Bundle Version Check (#32)**: Embedded project versions properly into Apple app bundles and added build-phase artifact metadata verification.
+- **Windows Offline Installation**: For a new installation, download `Coda-Omni-0.1.11-Windows-x64-Full-Setup.exe`. Local lossless playback works offline.
+
+---
+
 ## v0.1.10 (2026-12-23)
 
 ### 简体中文
