@@ -1,6 +1,14 @@
-// 多格式歌词解析与逐字同步引擎（LRC / YRC / AMLL TTML / 翻译与罗马音对齐）
+// 多格式歌词解析与逐字同步引擎（LRC / YRC / QRC / KRC / LRCX / AMLL TTML / 双轨对齐）
 
 import type { LyricsPayload } from '../models/music.js';
+import {
+  decodeHtmlEntities,
+  isPureMusicNotice,
+  mergeAuxLines,
+  normalizeTrimmedWords,
+} from './align.js';
+
+export { decodeHtmlEntities, isPureMusicNotice, mergeAuxLines, normalizeTrimmedWords } from './align.js';
 
 export interface LyricWord {
   text: string;
@@ -77,10 +85,10 @@ export function parseTimestampToMs(raw: string): number {
   return Math.round((parseFloat(s) || 0) * 1000);
 }
 
-/** 解析标准 LRC 文本 */
+/** 解析标准 LRC 文本（保留空时间戳作为上一句截断屏障） */
 export function parseLrc(lrcText: string): LyricLine[] {
   const rawLines = lrcText.split(/\r?\n/);
-  const result: LyricLine[] = [];
+  const timeline: Array<{ startMs: number; text: string }> = [];
   const timeTagRe = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
 
   for (const raw of rawLines) {
@@ -100,29 +108,40 @@ export function parseLrc(lrcText: string): LyricLine[] {
       timestamps.push(min * 60_000 + sec * 1000 + fracMs);
     }
     if (timestamps.length === 0) continue;
-    const text = raw.replace(timeTagRe, '').trim();
-    if (!text) continue;
+    const text = decodeHtmlEntities(raw.replace(timeTagRe, '')).trim();
     for (const startMs of timestamps) {
-      result.push({
-        id: `lrc-${startMs}-${result.length}`,
-        startMs,
-        endMs: startMs + 4000,
-        text,
-      });
+      timeline.push({ startMs, text });
     }
   }
 
-  result.sort((a, b) => a.startMs - b.startMs);
-  fillLineEndTimes(result);
+  timeline.sort((a, b) => a.startMs - b.startMs);
+  const result: LyricLine[] = [];
+  for (let i = 0; i < timeline.length; i++) {
+    const cur = timeline[i]!;
+    if (!cur.text) continue;
+    let endMs = cur.startMs + 5000;
+    for (let j = i + 1; j < timeline.length; j++) {
+      if (timeline[j]!.startMs > cur.startMs) {
+        endMs = Math.max(cur.startMs + 200, timeline[j]!.startMs);
+        break;
+      }
+    }
+    result.push({
+      id: `lrc-${cur.startMs}-${result.length}`,
+      startMs: cur.startMs,
+      endMs,
+      text: cur.text,
+    });
+  }
   return result;
 }
 
-/** 解析 YRC 逐字歌词：[startMs,durationMs](wordStart,wordDur,0)字 */
+/** 解析 YRC 逐字歌词：[startMs,durationMs](wordStart,wordDur,0)字（正向前瞻保留词内括号） */
 export function parseYrc(yrcText: string): LyricLine[] {
   const rawLines = yrcText.split(/\r?\n/);
   const lines: LyricLine[] = [];
   const lineRe = /^\[(\d+),(\d+)\](.*)$/;
-  const wordRe = /\((\d+),(\d+),\d+\)([^(]*)/g;
+  const wordRe = /\((\d+),(\d+),\d+\)(.*?)(?=\(\d+,\d+,\d+\)|$)/g;
 
   for (const raw of rawLines) {
     const trimmed = raw.trim();
@@ -140,7 +159,7 @@ export function parseYrc(yrcText: string): LyricLine[] {
     while ((wm = wordRe.exec(body)) !== null) {
       const wStart = parseInt(wm[1]!, 10);
       const wDur = parseInt(wm[2]!, 10);
-      const wText = wm[3] ?? '';
+      const wText = decodeHtmlEntities(wm[3] ?? '');
       if (!wText) continue;
       words.push({
         text: wText,
@@ -149,15 +168,16 @@ export function parseYrc(yrcText: string): LyricLine[] {
       });
     }
 
-    const fullText = words.map((w) => w.text).join('').trim();
+    const fullText = normalizeTrimmedWords(words);
     if (!fullText) continue;
+    const endMs = Math.max(startMs + Math.max(durationMs, 1), words[words.length - 1]!.endMs);
 
     lines.push({
       id: `yrc-${startMs}-${lines.length}`,
       startMs,
-      endMs: startMs + Math.max(durationMs, 1),
+      endMs,
       text: fullText,
-      words: words.length > 0 ? words : undefined,
+      words,
     });
   }
 
@@ -165,7 +185,80 @@ export function parseYrc(yrcText: string): LyricLine[] {
   return lines;
 }
 
-/** 解析 KRC 逐字歌词：[lineStart,lineDur]<wordOffset,wordDur,0>字（兼容酷狗开源逐字格式） */
+/** 解析 QRC 逐字歌词：[startMs,durationMs]字(wordStartMs,wordDurMs) */
+export function parseQrc(qrcText: string): LyricLine[] {
+  const rawLines = qrcText.split(/\r?\n/);
+  const candidates: Array<{ startMs: number; durationMs: number; words: LyricWord[]; fallbackText: string }> = [];
+  const lineRe = /^\[(\d+),(\d+)\](.*)$/;
+  const wordRe = /([\s\S]*?)\((\d+),(\d+)\)/g;
+  let hasQrcWordToken = false;
+
+  for (const raw of rawLines) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('{') || /^\[[a-z]+:/i.test(trimmed)) continue;
+    const lm = lineRe.exec(trimmed);
+    if (!lm) continue;
+
+    const startMs = parseInt(lm[1]!, 10);
+    const durationMs = parseInt(lm[2]!, 10);
+    const body = lm[3] ?? '';
+    const words: LyricWord[] = [];
+    let wm: RegExpExecArray | null;
+    wordRe.lastIndex = 0;
+
+    while ((wm = wordRe.exec(body)) !== null) {
+      hasQrcWordToken = true;
+      const wText = decodeHtmlEntities(wm[1] ?? '');
+      const wStart = parseInt(wm[2]!, 10);
+      const wDur = parseInt(wm[3]!, 10);
+      if (!wText) continue;
+      words.push({
+        text: wText,
+        startMs: wStart,
+        endMs: wStart + Math.max(wDur, 1),
+      });
+    }
+
+    const fallbackText =
+      words.length === 0 && !body.startsWith('(') && !body.startsWith('<')
+        ? decodeHtmlEntities(body).trim()
+        : '';
+    candidates.push({ startMs, durationMs, words, fallbackText });
+  }
+
+  if (!hasQrcWordToken) return [];
+
+  const lines: LyricLine[] = [];
+  for (const item of candidates) {
+    if (item.words.length > 0) {
+      const fullText = normalizeTrimmedWords(item.words);
+      if (!fullText) continue;
+      const endMs = Math.max(
+        item.startMs + Math.max(item.durationMs, 1),
+        item.words[item.words.length - 1]!.endMs
+      );
+      lines.push({
+        id: `qrc-${item.startMs}-${lines.length}`,
+        startMs: item.startMs,
+        endMs,
+        text: fullText,
+        words: item.words,
+      });
+    } else if (item.fallbackText) {
+      lines.push({
+        id: `qrc-${item.startMs}-${lines.length}`,
+        startMs: item.startMs,
+        endMs: item.startMs + Math.max(item.durationMs, 1),
+        text: item.fallbackText,
+      });
+    }
+  }
+
+  lines.sort((a, b) => a.startMs - b.startMs);
+  return lines;
+}
+
+/** 解析 KRC 逐字歌词：[lineStart,lineDur]<wordOffset,wordDur,0>字（兼容首标签前导文本） */
 export function parseKrc(krcText: string): LyricLine[] {
   const rawLines = krcText.split(/\r?\n/);
   const lines: LyricLine[] = [];
@@ -182,25 +275,40 @@ export function parseKrc(krcText: string): LyricLine[] {
     const words: LyricWord[] = [];
     let wm: RegExpExecArray | null;
     wordRe.lastIndex = 0;
+
+    const firstTagIdx = body.indexOf('<');
+    if (firstTagIdx > 0) {
+      const leadText = decodeHtmlEntities(body.slice(0, firstTagIdx));
+      if (leadText.trim()) {
+        words.push({ text: leadText, startMs, endMs: startMs + 1 });
+      }
+    }
+
     while ((wm = wordRe.exec(body)) !== null) {
       const offset = parseInt(wm[1]!, 10);
       const dur = parseInt(wm[2]!, 10);
-      const wText = wm[3] ?? '';
+      const wText = decodeHtmlEntities(wm[3] ?? '');
+      const ws = startMs + offset;
+      if (words.length === 1 && firstTagIdx > 0 && words[0]!.endMs === startMs + 1 && ws > startMs) {
+        words[0] = { ...words[0]!, endMs: ws };
+      }
       if (!wText) continue;
       words.push({
         text: wText,
-        startMs: startMs + offset,
-        endMs: startMs + offset + Math.max(dur, 1),
+        startMs: ws,
+        endMs: ws + Math.max(dur, 1),
       });
     }
-    const fullText = words.map((w) => w.text).join('').trim();
+
+    const fullText = normalizeTrimmedWords(words);
     if (!fullText) continue;
+    const endMs = Math.max(startMs + Math.max(durationMs, 1), words[words.length - 1]!.endMs);
     lines.push({
       id: `krc-${startMs}-${lines.length}`,
       startMs,
-      endMs: startMs + Math.max(durationMs, 1),
+      endMs,
       text: fullText,
-      words: words.length > 0 ? words : undefined,
+      words,
     });
   }
   lines.sort((a, b) => a.startMs - b.startMs);
@@ -223,14 +331,13 @@ export function parseLrcx(lrcxText: string): LyricLine[] {
     let wm: RegExpExecArray | null;
     wordRe.lastIndex = 0;
     while ((wm = wordRe.exec(body)) !== null) {
-      const wText = wm[1] ?? '';
+      const wText = decodeHtmlEntities(wm[1] ?? '');
       const off = parseInt(wm[2]!, 10);
       const dur = parseInt(wm[3]!, 10);
       if (!wText) continue;
       words.push({ text: wText, startMs: startMs + off, endMs: startMs + off + Math.max(dur, 1) });
     }
-    if (words.length === 0) continue;
-    const fullText = words.map((w) => w.text).join('').trim();
+    const fullText = normalizeTrimmedWords(words);
     if (!fullText) continue;
     lines.push({
       id: `lrcx-${startMs}-${lines.length}`,
@@ -245,21 +352,11 @@ export function parseLrcx(lrcxText: string): LyricLine[] {
   return lines;
 }
 
-/** 解码基础 XML 实体 */
-function decodeXmlEntities(text: string): string {
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
-}
-
 /** 提取标签属性 */
 function getAttr(attrs: string, name: string): string | undefined {
   const re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*"([^"]*)"`, 'i');
   const m = re.exec(attrs);
-  return m ? decodeXmlEntities(m[1]!) : undefined;
+  return m ? decodeHtmlEntities(m[1]!) : undefined;
 }
 
 /** 解析 AMLL TTML 逐字歌词 */
@@ -289,7 +386,7 @@ export function parseTtml(xmlText: string): LyricLine[] {
     let sm: RegExpExecArray | null;
     while ((sm = spanRe.exec(pInner)) !== null) {
       const sAttrs = sm[1] ?? '';
-      const rawContent = decodeXmlEntities((sm[2] ?? '').replace(/<[^>]+>/g, ''));
+      const rawContent = decodeHtmlEntities((sm[2] ?? '').replace(/<[^>]+>/g, ''));
       const role = getAttr(sAttrs, 'ttm:role');
 
       if (role === 'x-translation') {
@@ -300,9 +397,7 @@ export function parseTtml(xmlText: string): LyricLine[] {
         romanization = (romanization ? `${romanization} ` : '') + rawContent.trim();
         continue;
       }
-      if (role === 'x-bg') {
-        continue;
-      }
+      if (role === 'x-bg') continue;
 
       const wBegin = getAttr(sAttrs, 'begin');
       const wEnd = getAttr(sAttrs, 'end');
@@ -315,8 +410,12 @@ export function parseTtml(xmlText: string): LyricLine[] {
 
     const plainText =
       words.length > 0
-        ? words.map((w) => w.text).join('').trim()
-        : decodeXmlEntities(pInner.replace(/<span[^>]*ttm:role="x-(?:translation|roman|bg)"[^>]*>[\s\S]*?<\/span>/gi, '').replace(/<[^>]+>/g, '')).trim();
+        ? normalizeTrimmedWords(words)
+        : decodeHtmlEntities(
+            pInner
+              .replace(/<span[^>]*ttm:role="x-(?:translation|roman|bg)"[^>]*>[\s\S]*?<\/span>/gi, '')
+              .replace(/<[^>]+>/g, '')
+          ).trim();
 
     if (!plainText) continue;
 
@@ -349,30 +448,38 @@ function fillLineEndTimes(lines: LyricLine[]): void {
   }
 }
 
-/** 按时间容差将辅助歌词（翻译或罗马音）合并进主歌词行 */
-function mergeAuxLines(
-  mainLines: LyricLine[],
-  auxLines: LyricLine[],
-  field: 'translation' | 'romanization',
-  toleranceMs = 350
-): void {
-  if (auxLines.length === 0 || mainLines.length === 0) return;
-
-  for (const line of mainLines) {
-    if (line[field]) continue;
-    let best: LyricLine | undefined;
-    let bestDiff = toleranceMs + 1;
-    for (const aux of auxLines) {
-      const diff = Math.abs(aux.startMs - line.startMs);
-      if (diff < bestDiff) {
-        bestDiff = diff;
-        best = aux;
-      }
-    }
-    if (best && best.text && best.text !== '//') {
-      line[field] = best.text;
-    }
+/** 自动识别并解析单个歌词文本块（支持 TTML / KRC / YRC / QRC / LRCX / LRC） */
+function parseAutoDetectedText(raw: string, formatHint?: string): LyricLine[] {
+  if (!raw || !raw.trim()) return [];
+  if (formatHint === 'ttml' || (raw.includes('<tt') && raw.includes('<p'))) {
+    const ttml = parseTtml(raw);
+    if (ttml.length > 0) return ttml;
   }
+  if (formatHint === 'yrc') {
+    const yrc = parseYrc(raw);
+    if (yrc.length > 0) return yrc;
+  }
+  if (formatHint === 'qrc') {
+    const qrc = parseQrc(raw);
+    if (qrc.length > 0) return qrc;
+  }
+  if (formatHint === 'krc' || /\[\d+,\d+\][^[\r\n]*<\d+,\d+,\d+>/.test(raw)) {
+    const krc = parseKrc(raw);
+    if (krc.length > 0) return krc;
+  }
+  if (/\[\d+,\d+\]\(\d+,\d+,\d+\)/.test(raw)) {
+    const yrc = parseYrc(raw);
+    if (yrc.length > 0) return yrc;
+  }
+  if (/\[\d+,\d+\][^\r\n]+\(\d+,\d+\)/.test(raw)) {
+    const qrc = parseQrc(raw);
+    if (qrc.length > 0) return qrc;
+  }
+  if (formatHint === 'lrcx' || /\[\d{1,3}:\d{1,2}[^\]]*\][^<]+<\d+,\d+>/.test(raw)) {
+    const lrcx = parseLrcx(raw);
+    if (lrcx.length > 0) return lrcx;
+  }
+  return parseLrc(raw);
 }
 
 /** 统一解析入口：自动优选逐字格式并合并翻译与罗马音 */
@@ -388,44 +495,29 @@ export function parseLyricsPayload(
   }
 
   let lines: LyricLine[] = [];
-  let isWordTimed = false;
-
   if (payload.main?.text) {
-    if (payload.main.format === 'ttml' || payload.main.text.includes('<tt')) {
-      lines = parseTtml(payload.main.text);
-      isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
-    } else if (payload.main.format === 'yrc') {
-      lines = parseYrc(payload.main.text);
-      isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
-    } else if (payload.main.text.includes('<') && /\[\d+,\d+\]<\d+,\d+,\d+>/.test(payload.main.text)) {
-      lines = parseKrc(payload.main.text);
-      isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
-    } else if (/\[\d{1,3}:\d{1,2}[^\]]*\][^<]+<\d+,\d+>/.test(payload.main.text)) {
-      lines = parseLrcx(payload.main.text);
-      isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
-    }
+    lines = parseAutoDetectedText(payload.main.text, payload.main.format);
+  }
+  if (lines.length === 0 && payload.lrc) {
+    lines = parseAutoDetectedText(payload.lrc);
   }
 
-  if (lines.length === 0 && payload.lrc) {
-    if (payload.lrc.includes('<tt') && payload.lrc.includes('<p')) {
-      lines = parseTtml(payload.lrc);
-      isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
-    } else if (/\[\d+,\d+\]<\d+,\d+,\d+>/.test(payload.lrc)) {
-      lines = parseKrc(payload.lrc);
-      isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
-    } else if (/\[\d{1,3}:\d{1,2}[^\]]*\][^<]+<\d+,\d+>/.test(payload.lrc)) {
-      lines = parseLrcx(payload.lrc);
-      isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
-    } else {
-      lines = parseLrc(payload.lrc);
-    }
-  }
+  const isWordTimed = lines.some((l) => Boolean(l.words && l.words.length > 0));
 
   if (payload.translation) {
-    mergeAuxLines(lines, parseLrc(payload.translation), 'translation');
+    mergeAuxLines(lines, parseAutoDetectedText(payload.translation), 'translation');
   }
   if (payload.romanization) {
-    mergeAuxLines(lines, parseLrc(payload.romanization), 'romanization');
+    mergeAuxLines(lines, parseAutoDetectedText(payload.romanization), 'romanization');
+  }
+
+  if (
+    !payload.translation &&
+    lines.length > 0 &&
+    lines.some((l) => isPureMusicNotice(l.text)) &&
+    lines.every((l) => isPureMusicNotice(l.text) || isMetadataCreditLine(l.text))
+  ) {
+    return { instrumental: true, isWordTimed: false, lines: [], provider: payload.provider };
   }
 
   if (options?.filterMetadata && lines.length > 3) {
@@ -450,11 +542,7 @@ export function parseLyricsPayload(
 }
 
 /** 根据播放毫秒与用户偏移量计算当前激活行与逐字进度 */
-export function findLyricCursor(
-  lines: LyricLine[],
-  positionMs: number,
-  offsetMs = 0
-): LyricCursor {
+export function findLyricCursor(lines: LyricLine[], positionMs: number, offsetMs = 0): LyricCursor {
   if (lines.length === 0) {
     return { lineIndex: -1, wordIndex: -1, wordProgress: 0, lineProgress: 0 };
   }

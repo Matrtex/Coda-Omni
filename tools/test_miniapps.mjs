@@ -149,9 +149,18 @@ test('1. 微信小程序 & 派生支付宝/抖音端对齐 server/bridge 全链�
     assert.equal(pulled.length, 1);
     assert.equal(pulled[0].title, '搜索命中-星光');
 
-    // 验证 YRC 与 TTML 歌词解析
-    const yrcRows = lyricsUtil.parseLrc('[1000,2000](1000,500,0)晴(1500,500,0)天');
-    assert.equal(yrcRows[0].text, '晴天');
+    // 验证 YRC、QRC、KRC 与 TTML 歌词解析及两阶段邻域双语对齐
+    const yrcRows = lyricsUtil.parseLrc('[1000,2000](1000,500,0)晴(1500,500,0)(合)(2000,500,0)天');
+    assert.equal(yrcRows[0].text, '晴(合)天');
+    const qrcRows = lyricsUtil.parseLrc(
+      '[ti:测试]\n[1000,2000]夜(1000,500)色(1500,500) &amp; 风(2000,500)',
+      '[1080,2000]Night(1080,500) &amp; Wind(1580,500)',
+      false
+    );
+    assert.equal(qrcRows[0].text, '夜色 & 风');
+    assert.equal(qrcRows[0].translation, 'Night & Wind');
+    const krcRows = lyricsUtil.parseLrc('[1000,2000]男：<200,500,0>星<700,500,0>河', '', false);
+    assert.equal(krcRows[0].text, '男：星河');
     const ttmlRows = lyricsUtil.parseLrc('<tt><body><p begin="00:02.000"><span begin="00:02.000">月</span><span begin="00:02.500">光</span><span ttm:role="x-translation">Moonlight</span></p></body></tt>');
     assert.equal(ttmlRows[0].text, '月光');
     assert.equal(ttmlRows[0].translation, 'Moonlight');
@@ -178,4 +187,8 @@ test('2. 安卓快应用 LRC/YRC/TTML 歌词解析与图标资产完整性验证
   const ttml = quickLyrics.parseLrc('<tt><body><p begin="00:01.000"><span begin="00:01.000">海</span><span begin="00:01.500">浪</span><span ttm:role="x-translation">Waves</span></p></body></tt>');
   assert.equal(ttml[0].text, '海浪');
   assert.equal(ttml[0].translation, 'Waves');
+
+  const qrc = quickLyrics.parseLrc('[1000,2000]夜(1000,500)色(1500,500)', '[1080,2000]Night(1080,500)', false);
+  assert.equal(qrc[0].text, '夜色');
+  assert.equal(qrc[0].translation, 'Night');
 });
