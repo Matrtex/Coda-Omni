@@ -216,10 +216,25 @@ public partial class SearchHubView : UserControl
         UpdateScopeVisuals();
     }
 
-    private async void OnCategoryCardClick(object sender, MouseButtonEventArgs e)
+    private async void OnBrowseAlbumClick(object sender, MouseButtonEventArgs e)
     {
-        if (Vm is null || sender is not FrameworkElement { DataContext: SearchCategoryItem cat }) return;
-        await Vm.OpenSearchWithKeywordAsync(cat.Query);
+        if (Vm is null || sender is not FrameworkElement { DataContext: AlbumItem album }) return;
+        if (!string.IsNullOrWhiteSpace(album.Id) && !string.Equals(album.SourceId, "local", StringComparison.OrdinalIgnoreCase))
+        {
+            await Vm.OpenAlbumDetailAsync(album.SourceId, album.Id, album.Name, album.ArtistName);
+        }
+        else
+        {
+            await Vm.OpenSearchWithKeywordAsync(album.Name);
+        }
+    }
+
+    private async void OnBrowsePlaylistClick(object sender, MouseButtonEventArgs e)
+    {
+        if (Vm is not null && sender is FrameworkElement { DataContext: UserPlaylistItem pl })
+        {
+            await Vm.OpenPlaylistAsync(pl);
+        }
     }
 
     private async void OnQuickKeywordClick(object sender, RoutedEventArgs e)

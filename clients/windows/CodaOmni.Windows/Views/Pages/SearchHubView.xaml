@@ -121,109 +121,35 @@
             </shell:IosSquircleBorder>
         </Grid>
 
-        <!-- 2. 浏览态（未输入关键词）：最近搜索 + 5 列 Apple Music「类别浏览」视觉卡墙 + 热门搜索 -->
+        <!-- 2. 浏览态（未输入关键词）：最近搜索 + 热门搜索 + 真实 1:1 精选专辑唱片墙 + 精选歌单墙 -->
         <StackPanel Visibility="{Binding SearchHubBrowseVisibility}">
             <!-- 最近搜索（仅在已有历史记录时轻巧呈现） -->
-            <StackPanel Visibility="{Binding HasRecentSearchVisibility}" Margin="0,0,0,18">
+            <StackPanel Visibility="{Binding HasRecentSearchVisibility}" Margin="0,0,0,16">
                 <DockPanel Margin="0,0,0,10">
                     <Button DockPanel.Dock="Right" Content="清除" Click="OnClearRecentClick"
                             Style="{StaticResource TextLinkButtonStyle}" FontSize="12" Padding="8,2" />
                     <TextBlock Text="最近搜索" FontSize="15.5" FontWeight="Bold"
                                Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                 </DockPanel>
-                <WrapPanel>
-                    <ItemsControl ItemsSource="{Binding RecentSearchKeywords}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <WrapPanel />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Button Style="{StaticResource PlatformChipButtonStyle}"
-                                        Content="{Binding}"
-                                        Click="OnQuickKeywordClick"
-                                        Margin="0,0,8,8" />
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </WrapPanel>
+                <ItemsControl ItemsSource="{Binding RecentSearchKeywords}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{StaticResource PlatformChipButtonStyle}"
+                                    Content="{Binding}"
+                                    Click="OnQuickKeywordClick"
+                                    Margin="0,0,8,8" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
             </StackPanel>
 
-            <!-- 「类别浏览」编辑部 5 列多彩视觉卡片网格 -->
-            <TextBlock Text="类别浏览" FontSize="20" FontWeight="Bold"
-                       Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,14" />
-            <ItemsControl ItemsSource="{Binding SearchCategories}" Margin="0,0,-14,16">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <UniformGrid Columns="5"
-                                     services:ResponsiveGridHelper.TargetItemWidth="196"
-                                     services:ResponsiveGridHelper.MinColumns="3"
-                                     services:ResponsiveGridHelper.MaxColumns="5" />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <ContentControl Style="{StaticResource LiquidAlbumCardStyle}" Margin="0,0,14,14"
-                                        Cursor="Hand" MouseLeftButtonUp="OnCategoryCardClick">
-                            <shell:IosSquircleBorder Height="132" CornerRadius="13" ClipContent="True"
-                                                     Background="{Binding CardGradientBrush}">
-                                <Grid>
-                                    <Rectangle Fill="{Binding AccentGlowBrush}" IsHitTestVisible="False" />
-                                    <Path Data="{Binding MotifGeometry}"
-                                          Stroke="#36FFFFFF" StrokeThickness="2.2"
-                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                          Width="82" Height="64" Stretch="Uniform"
-                                          HorizontalAlignment="Right" VerticalAlignment="Top"
-                                          Margin="0,12,14,0" Opacity="0.72" IsHitTestVisible="False" />
-                                    <!-- 动态音乐封面视觉层：右侧斜切海报卡叠合柔和景深，零外部硬编码图片 -->
-                                    <Border Width="94" Height="94"
-                                            HorizontalAlignment="Right" VerticalAlignment="Center"
-                                            Margin="0,4,-8,0"
-                                            CornerRadius="12"
-                                            Visibility="{Binding CoverVisibility}"
-                                            RenderTransformOrigin="0.5,0.5"
-                                            IsHitTestVisible="False">
-                                        <Border.RenderTransform>
-                                            <RotateTransform Angle="12" />
-                                        </Border.RenderTransform>
-                                        <Border.Effect>
-                                            <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.34" Color="#000000" />
-                                        </Border.Effect>
-                                        <Grid services:RoundedClipHelper.CornerRadius="12">
-                                            <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
-                                                   services:ArtworkImageHelper.DecodeWidth="220"
-                                                   Stretch="UniformToFill"
-                                                   RenderOptions.BitmapScalingMode="HighQuality" />
-                                        </Grid>
-                                    </Border>
-                                    <Rectangle Fill="{x:Static services:FilmGrainHelper.SubtleGrainBrush}"
-                                               Opacity="0.055" IsHitTestVisible="False" />
-                                    <Border VerticalAlignment="Bottom" Height="64" IsHitTestVisible="False">
-                                        <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                <GradientStop Color="#00000000" Offset="0.0" />
-                                                <GradientStop Color="#5C000000" Offset="0.65" />
-                                                <GradientStop Color="#84000000" Offset="1.0" />
-                                            </LinearGradientBrush>
-                                        </Border.Background>
-                                    </Border>
-                                    <TextBlock Text="{Binding Title}"
-                                               FontSize="15" FontWeight="Bold"
-                                               Foreground="#FAFFFFFF"
-                                               HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                                               Margin="13,0,13,11"
-                                               TextTrimming="CharacterEllipsis"
-                                               IsHitTestVisible="False" />
-                                </Grid>
-                            </shell:IosSquircleBorder>
-                        </ContentControl>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-
-            <!-- 热门搜索（来自已接入插件的实时热词） -->
-            <StackPanel Visibility="{Binding HasSearchHubHotKeywordsVisibility}" Margin="0,4,0,8">
+            <!-- 热门搜索胶囊条（置顶于专辑墙上方，一键点选即搜） -->
+            <StackPanel Visibility="{Binding HasSearchHubHotKeywordsVisibility}" Margin="0,0,0,20">
                 <TextBlock Text="热门搜索" FontSize="15.5" FontWeight="Bold"
                            Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
                 <ItemsControl ItemsSource="{Binding HotSearchKeywords}">
@@ -242,11 +168,126 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </StackPanel>
+
+            <!-- 精选专辑 / 资料库专辑：纯净 1:1 真实专辑唱片墙（零彩色贴纸卡片） -->
+            <StackPanel Visibility="{Binding HasSearchBrowseAlbumsVisibility}" Margin="0,0,0,22">
+                <TextBlock Text="{Binding SearchBrowseAlbumsTitle}" FontSize="20" FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,14" />
+                <ItemsControl ItemsSource="{Binding SearchBrowseAlbums}" Margin="0,0,-18,0">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Columns="5"
+                                         services:ResponsiveGridHelper.TargetItemWidth="194"
+                                         services:ResponsiveGridHelper.MinColumns="4"
+                                         services:ResponsiveGridHelper.MaxColumns="7" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <ContentControl Style="{StaticResource LiquidAlbumCardStyle}" Margin="0,0,18,18"
+                                            Cursor="Hand" MouseLeftButtonUp="OnBrowseAlbumClick">
+                                <StackPanel x:Name="BrowseAlbumCardRoot">
+                                    <shell:IosSquircleBorder Height="{Binding ActualWidth, ElementName=BrowseAlbumCardRoot}"
+                                                             CornerRadius="14"
+                                                             Background="{DynamicResource InputBgBrush}"
+                                                             ClipContent="True">
+                                        <Grid>
+                                            <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                                   services:ArtworkImageHelper.DecodeWidth="320"
+                                                   Stretch="UniformToFill"
+                                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                                            <Border Visibility="{Binding SourceBadgeVisibility}"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                    Margin="0,0,8,8" Padding="5,2.5,6.5,2.5" CornerRadius="8"
+                                                    Background="#940B0D14" BorderBrush="#26FFFFFF" BorderThickness="0.6"
+                                                    IsHitTestVisible="False">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <shell:IosSquircleBorder Width="13" Height="13" CornerRadius="3.5" Margin="0,0,4,0" ClipContent="True">
+                                                        <Grid>
+                                                            <Ellipse Width="6" Height="6" Fill="{Binding SourceBadgeBrandBrush}" Visibility="{Binding SourceBadgeDotVisibility}" />
+                                                            <Image services:ArtworkImageHelper.CoverUrl="{Binding SourceIconUrl}"
+                                                                   services:ArtworkImageHelper.DecodeWidth="48"
+                                                                   Visibility="{Binding SourceBadgeIconVisibility}"
+                                                                   Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                        </Grid>
+                                                    </shell:IosSquircleBorder>
+                                                    <TextBlock Text="{Binding SourceShortName}" FontSize="10" FontWeight="SemiBold"
+                                                               Foreground="#F4FFFFFF" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                    </shell:IosSquircleBorder>
+                                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                               Margin="1,8,1,0" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding SubtitleLine}" FontSize="11.5"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               Margin="1,2,1,0" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </ContentControl>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <!-- 精选歌单 / 我的歌单：纯净 1:1 真实歌单封面墙 -->
+            <StackPanel Visibility="{Binding HasSearchBrowsePlaylistsVisibility}" Margin="0,0,0,8">
+                <TextBlock Text="{Binding SearchBrowsePlaylistsTitle}" FontSize="20" FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,14" />
+                <ItemsControl ItemsSource="{Binding SearchBrowsePlaylists}" Margin="0,0,-18,0">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Columns="5"
+                                         services:ResponsiveGridHelper.TargetItemWidth="194"
+                                         services:ResponsiveGridHelper.MinColumns="4"
+                                         services:ResponsiveGridHelper.MaxColumns="7" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <ContentControl Style="{StaticResource LiquidAlbumCardStyle}" Margin="0,0,18,18"
+                                            Cursor="Hand" MouseLeftButtonUp="OnBrowsePlaylistClick">
+                                <StackPanel x:Name="BrowsePlCardRoot">
+                                    <shell:IosSquircleBorder Height="{Binding ActualWidth, ElementName=BrowsePlCardRoot}"
+                                                             CornerRadius="14"
+                                                             Background="{DynamicResource InputBgBrush}"
+                                                             ClipContent="True">
+                                        <Grid>
+                                            <shell:CodaGlyphIcon Icon="musicNote" Tint="{DynamicResource TextTertiaryBrush}"
+                                                                 Width="34" Height="34" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                 Visibility="{Binding FallbackVisibility}" />
+                                            <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                                   services:ArtworkImageHelper.DecodeWidth="320"
+                                                   Visibility="{Binding CoverVisibility}"
+                                                   Stretch="UniformToFill"
+                                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                                        </Grid>
+                                    </shell:IosSquircleBorder>
+                                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                               Margin="1,8,1,0" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding CardSubtitle}" FontSize="11.5"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               Margin="1,2,1,0" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </ContentControl>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <!-- 离线无专辑时的简洁搜索提示 -->
+            <StackPanel Visibility="{Binding SearchBrowseEmptyVisibility}" HorizontalAlignment="Center" Margin="0,68,0,40">
+                <TextBlock Text="输入歌曲、歌手或专辑名开始检索" FontSize="17" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                <TextBlock Text="支持跨平台聚合搜索与本地资料库即时检索" FontSize="12.5"
+                           Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,6,0,0" HorizontalAlignment="Center" />
+            </StackPanel>
         </StackPanel>
 
-        <!-- 3. 活跃搜索态通用摘要行（显示当前词统计与「返回类别浏览」按钮） -->
+        <!-- 3. 活跃搜索态通用摘要行（显示当前词统计与「返回浏览」按钮） -->
         <DockPanel Visibility="{Binding SearchResultHeaderActionVisibility}" Margin="0,-6,0,14">
-            <Button DockPanel.Dock="Right" Content="返回类别浏览" Click="OnClearSearchClick"
+            <Button DockPanel.Dock="Right" Content="返回浏览" Click="OnClearSearchClick"
                     Style="{StaticResource GlassPillButtonStyle}" FontSize="12" Padding="12,5.5" />
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock Text="{Binding ActiveSearchQuery, StringFormat=「{0}」}" FontSize="18" FontWeight="Bold"
@@ -595,7 +636,7 @@
                        Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" />
             <TextBlock Text="可尝试更换关键词，或切换右上角「全部声源 / 你的资料库」继续检索" FontSize="12.5"
                        Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,8,0,18" HorizontalAlignment="Center" />
-            <Button Content="返回类别浏览" Click="OnClearSearchClick"
+            <Button Content="返回浏览" Click="OnClearSearchClick"
                     Style="{StaticResource GlassPillButtonStyle}" HorizontalAlignment="Center" Padding="18,7" />
         </StackPanel>
     </StackPanel>

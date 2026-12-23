@@ -448,7 +448,7 @@ finally
     var mainCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "MainWindow.xaml.cs"));
     AssertTrue(sidebarXaml.Contains("Text=\"搜索\"") && sidebarXaml.Contains("Text=\"新发现\"") && !sidebarXaml.Contains("SidebarSearchBox"), "侧栏移除内嵌输入框，改为 Apple Music 风格「搜索」导航项与「新发现」并行");
     AssertTrue(sidebarCs.Contains("ApplyNav(BtnSearchNav, IconSearchNav, \"search\"") && sidebarCs.Contains("ApplyNav(BtnSearch, IconSearch, \"explore\""), "侧栏搜索采用放大镜图标且新发现采用指南针图标");
-    AssertTrue(searchHubXaml.Contains("SearchHubInputBox") && searchHubXaml.Contains("类别浏览") && searchHubXaml.Contains("你的资料库"), "右侧独立搜索区具备顶部居中胶囊搜索栏、全平台/资料库分段切换与类别浏览视觉网格");
+    AssertTrue(searchHubXaml.Contains("SearchHubInputBox") && searchHubXaml.Contains("SearchBrowseAlbums") && searchHubXaml.Contains("你的资料库"), "右侧独立搜索区具备顶部居中胶囊搜索栏、全平台/资料库分段切换与纯净 1:1 精选专辑浏览墙");
     AssertTrue(!searchXaml.Contains("SearchInputBox") && searchXaml.Contains("DiscoverPageTitle") && searchXaml.Contains("返回新发现"), "新发现页保持清爽大标题页头无重复搜索框");
     AssertTrue(mainCs.Contains("e.Key == Key.K") && mainCs.Contains("SearchHubPage.FocusSearchInput()"), "全局 Ctrl+K 快捷键直达右侧搜索工作区并聚焦居中搜索栏");
 
@@ -511,14 +511,14 @@ finally
     AssertEqual(vm.DiscoverPageTitle, "搜索「方大同」", "搜索态页头精准展示当前检索词");
     vm.OpenSearchHubView();
     AssertEqual(vm.ActivePage, "search", "点击侧栏搜索进入独立搜索工作区");
-    AssertTrue(vm.SearchCategories.Count >= 16, "搜索工作区预置完整类别浏览视觉卡片集合");
-    vm.LikedSongs.Add(new SongItem { Id = "lib-1", SourceId = "local", Title = "特别的人 __coda_lib_probe__", ArtistText = "方大同", AlbumName = "危险世界" });
+    vm.LikedSongs.Add(new SongItem { Id = "lib-1", SourceId = "local", Title = "特别的人 __coda_lib_probe__", ArtistText = "方大同", AlbumName = "危险世界", CoverUrl = "https://example.invalid/cover.jpg" });
     await vm.SetSearchScopeAsync("library");
+    AssertTrue(vm.SearchBrowseAlbums.Count >= 1, "资料库浏览态自动聚合展示真实 1:1 专辑封面墙");
     vm.SearchKeyword = "__coda_lib_probe__";
     await vm.SearchAsync();
     AssertEqual(vm.LibrarySearchTracks.Count, 1, "切换你的资料库搜索域后零延迟匹配本地与收藏曲目");
     vm.ClearSearchHub();
-    AssertEqual(vm.IsShowingSearchResults, false, "清空搜索后无缝回到类别浏览态");
+    AssertEqual(vm.IsShowingSearchResults, false, "清空搜索后无缝回到专辑浏览态");
     await vm.SetSearchScopeAsync("all");
 
     vm.OpenDiscoverView();
