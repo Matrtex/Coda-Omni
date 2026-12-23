@@ -1,4 +1,4 @@
-// 无限二维自由拖拽无圆角矩形拼接专辑墙：VSync 对齐 120fps 惯性扒动与严格点击/拖拽分离交互层。
+// Sleeve 风格无限二维 1:1 纯直角零缝隙错行专辑墙：VSync 对齐 120fps 惯性扒动、自动缓慢巡航与严格点击/拖拽分离交互层。
 
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -13,17 +13,15 @@ namespace CodaOmni.Windows.Views.Shell;
 
 public sealed partial class InfiniteAlbumWall : Canvas
 {
-    public const int ChunkCells = 6;
     public const double DragThresholdPx = 7.0;
-    private const double CellSize = 152.0;
-    private const double TileGap = 4.0;
-    private const double CellStep = CellSize + TileGap;
-    private const double ChunkSpanPx = ChunkCells * CellStep;
-    private const double OverscanPx = 280.0;
-    private const double SyncThresholdPx = 96.0;
-    private const double AutoDriftSpeedPx = 18.0;
+    public const double TileSizePx = 164.0;
+    public const double RowStaggerRatio = 0.38196601125;
+    private const double OverscanPx = 260.0;
+    private const double SyncThresholdPx = 72.0;
+    private const double AutoDriftSpeedPx = 16.0;
     private const double HoverResumeIdleSec = 2.4;
     private const double PostInteractResumeSec = 0.8;
+    private const int ExploreChunkSpan = 4;
 
     public static readonly DependencyProperty ItemsSourceProperty =
         DependencyProperty.Register(nameof(ItemsSource), typeof(ObservableCollection<AlbumItem>), typeof(InfiniteAlbumWall),
@@ -48,9 +46,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
     public event EventHandler<AlbumItem>? AlbumClicked;
     public event EventHandler? ExploreMoreRequested;
 
-    public readonly record struct ChunkTile(int Col, int Row, int ColSpan, int RowSpan);
-
-    private readonly record struct TileKey(int Cx, int Cy, int Index);
+    private readonly record struct TileKey(int Row, int Col);
 
     private readonly record struct DragSample(long Ticks, double X, double Y);
 
@@ -60,25 +56,22 @@ public sealed partial class InfiniteAlbumWall : Canvas
         public required Border BodyBorder { get; init; }
         public required Image CoverImage { get; init; }
         public required ScaleTransform BodyScale { get; init; }
-        public required TextBlock TitleText { get; init; }
-        public required TextBlock SubtitleText { get; init; }
-        public required Border SourceBadge { get; init; }
-        public required TextBlock SourceText { get; init; }
         public AlbumItem? BoundAlbum;
         public string? BoundCoverUrl;
         public double WorldX;
         public double WorldY;
-        public double Width;
-        public double Height;
+        public double Size;
     }
 
     private readonly TranslateTransform _worldTransform = new();
     private readonly Canvas _worldLayer;
-    private readonly Dictionary<(int Cx, int Cy), List<ChunkTile>> _chunkCache = new();
+    private readonly Border _hoverCaptionPill;
+    private readonly TextBlock _hoverCaptionTitle;
+    private readonly TextBlock _hoverCaptionSub;
     private readonly Dictionary<TileKey, AlbumItem> _assignedAlbums = new();
     private readonly Dictionary<TileKey, TileVisual> _activeTiles = new();
     private readonly Stack<TileVisual> _recyclePool = new();
-    private readonly HashSet<(int Cx, int Cy)> _visitedChunks = new();
+    private readonly HashSet<(int Rx, int Ry)> _visitedRegions = new();
     private readonly HashSet<TileKey> _neededScratch = new();
     private readonly List<TileKey> _removeScratch = new();
     private readonly DragSample[] _samples = new DragSample[8];
@@ -87,8 +80,8 @@ public sealed partial class InfiniteAlbumWall : Canvas
     private Window? _hostWindow;
     private TileVisual? _hoveredTile;
     private AlbumItem? _pressedAlbum;
-    private double _camX = 48.0;
-    private double _camY = -104.0;
+    private double _camX = 36.0;
+    private double _camY = -108.0;
     private double _lastSyncCamX = double.NaN;
     private double _lastSyncCamY = double.NaN;
     private double _velX;
@@ -115,7 +108,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
     private long _lastRenderTicks;
     private long _lastHoverMoveTicks;
     private long _lastInteractEndTicks;
-    private int _visitedChunkCounter;
+    private int _visitedRegionCounter;
 
     public InfiniteAlbumWall()
     {
@@ -123,14 +116,24 @@ public sealed partial class InfiniteAlbumWall : Canvas
         Background = Brushes.Transparent;
         Cursor = Cursors.Hand;
 
-        // 单一世界图层承载全部已缓存磁贴，拖移仅更新 1 个 GPU 平移矩阵并关闭子树命中测试
+        // 单一 GPU 世界图层承载全部 1:1 唱片封套，拖移仅更新 1 个平移矩阵并关闭子树命中测试
         _worldLayer = new Canvas { IsHitTestVisible = false, RenderTransform = _worldTransform };
         Children.Add(_worldLayer);
 
-        SizeChanged += (_, _) => { SyncVisibleTiles(force: true); UpdateAutoDriftLoop(); };
+        // 桌面端悬停轻浮胶囊：静置时整面专辑墙 100% 纯净无字，悬停某张封面时在左下角轻柔呈现专辑名与歌手
+        (_hoverCaptionPill, _hoverCaptionTitle, _hoverCaptionSub) = BuildHoverCaptionPill();
+        Children.Add(_hoverCaptionPill);
+
+        SizeChanged += (_, _) =>
+        {
+            PositionHoverCaption();
+            SyncVisibleTiles(force: true);
+            UpdateAutoDriftLoop();
+        };
         Loaded += (_, _) =>
         {
             AttachHostWindow();
+            PositionHoverCaption();
             SyncVisibleTiles(force: true);
             UpdateAutoDriftLoop();
         };
@@ -183,12 +186,11 @@ public sealed partial class InfiniteAlbumWall : Canvas
         _velY = 0;
         StopRenderLoop();
         ClearHoverTile();
-        _camX = 48.0;
-        _camY = -104.0;
-        _chunkCache.Clear();
+        _camX = 36.0;
+        _camY = -108.0;
         _assignedAlbums.Clear();
-        _visitedChunks.Clear();
-        _visitedChunkCounter = 0;
+        _visitedRegions.Clear();
+        _visitedRegionCounter = 0;
         ClearActiveVisuals();
         SyncVisibleTiles(force: true);
         UpdateAutoDriftLoop();

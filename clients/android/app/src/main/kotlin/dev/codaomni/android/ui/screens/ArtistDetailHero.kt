@@ -341,7 +341,6 @@ internal fun ArtistDetailHeroCard(
                             tint = Color(0xFF101218),
                             size = 22.dp,
                             contentDescription = "播放热门单曲",
-                            modifier = Modifier.offset(x = 1.8.dp),
                         )
                     }
 

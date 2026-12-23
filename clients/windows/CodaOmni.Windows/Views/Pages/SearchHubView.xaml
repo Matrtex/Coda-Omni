@@ -508,12 +508,21 @@
                 </shell:IosSquircleBorder>
             </Grid>
 
-            <!-- 单行轻盈热搜快捷带（仅浏览态且有热词时呈现，不遮挡下方无限专辑墙） -->
-            <ScrollViewer Visibility="{Binding HasSearchHubHotKeywordsVisibility}"
+            <!-- 单行轻盈热搜快捷带（边缘动态渐隐防截断 + 滚轮与左键拖拽横向平滑滑动，严格区分拖拽与点击） -->
+            <ScrollViewer x:Name="HotKeywordsScrollViewer"
+                          Visibility="{Binding HasSearchHubHotKeywordsVisibility}"
                           Margin="0,12,0,0"
                           HorizontalScrollBarVisibility="Hidden"
-                          VerticalScrollBarVisibility="Disabled">
-                <ItemsControl ItemsSource="{Binding HotSearchKeywords}">
+                          VerticalScrollBarVisibility="Disabled"
+                          CanContentScroll="False"
+                          PreviewMouseWheel="OnHotKeywordsPreviewMouseWheel"
+                          PreviewMouseLeftButtonDown="OnHotKeywordsPreviewMouseDown"
+                          PreviewMouseMove="OnHotKeywordsPreviewMouseMove"
+                          PreviewMouseLeftButtonUp="OnHotKeywordsPreviewMouseUp"
+                          LostMouseCapture="OnHotKeywordsLostMouseCapture"
+                          ScrollChanged="OnHotKeywordsScrollChanged"
+                          SizeChanged="OnHotKeywordsSizeChanged">
+                <ItemsControl ItemsSource="{Binding HotSearchKeywords}" Padding="0,0,22,0">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Orientation="Horizontal" />

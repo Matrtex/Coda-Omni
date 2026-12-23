@@ -336,7 +336,7 @@ private fun CodaOmniAndroidApp(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = if (immersiveHeroActive) 0.dp else 18.dp),
+                            .padding(horizontal = if (immersiveHeroActive || activeTab == "search") 0.dp else 18.dp),
                     ) {
             when (activeTab) {
                 "discover" -> DiscoverScreen(
@@ -360,6 +360,7 @@ private fun CodaOmniAndroidApp(
                     bridge = bridge,
                     feedState = feedState,
                     authPlatforms = authPlatforms,
+                    localTracks = localTracks,
                     keyword = searchKeyword,
                     onKeywordChange = { searchKeyword = it },
                     selectedSourceId = searchSourceId,
@@ -378,27 +379,19 @@ private fun CodaOmniAndroidApp(
                         val kw = searchKeyword.trim()
                         feedState.scrollRegistry.clearPrefix("search:shelf:")
                         feedState.scrollRegistry.clearPrefix("search:main")
-                        searchResults.clear()
-                        searchArtistResults.clear()
-                        searchAlbumResults.clear()
+                        searchResults.clear(); searchArtistResults.clear(); searchAlbumResults.clear()
                         if (kw.isEmpty()) {
-                            isSearching = false
-                            isStreamingSearch = false
+                            isSearching = false; isStreamingSearch = false
                             return@SearchScreen
                         }
-                        val localMatched = localTracks.filter {
-                            it.title.contains(kw, true) || it.artistText.contains(kw, true)
-                        }
+                        val localMatched = localTracks.filter { it.title.contains(kw, true) || it.artistText.contains(kw, true) }
                         if (localMatched.isNotEmpty()) searchResults.addAll(localMatched)
-                        isSearching = localMatched.isEmpty()
-                        isStreamingSearch = true
+                        isSearching = localMatched.isEmpty(); isStreamingSearch = true
                         fun applySnap(songs: List<SongModel>, artists: List<ArtistItemModel>, albums: List<AlbumItemModel>) {
                             searchResults.clear(); searchResults.addAll(localMatched); searchResults.addAll(songs)
                             searchArtistResults.clear(); searchArtistResults.addAll(artists)
                             searchAlbumResults.clear(); searchAlbumResults.addAll(albums)
-                            if (searchResults.isNotEmpty() || searchArtistResults.isNotEmpty() || searchAlbumResults.isNotEmpty()) {
-                                isSearching = false
-                            }
+                            if (searchResults.isNotEmpty() || searchArtistResults.isNotEmpty() || searchAlbumResults.isNotEmpty()) isSearching = false
                         }
                         searchJob = scope.launch {
                             try {
@@ -407,10 +400,14 @@ private fun CodaOmniAndroidApp(
                                 }
                                 applySnap(res.songs, res.artists, res.albums)
                             } finally {
-                                isSearching = false
-                                isStreamingSearch = false
+                                isSearching = false; isStreamingSearch = false
                             }
                         }
+                    },
+                    onClearSearch = {
+                        searchJob?.cancel(); searchKeyword = ""
+                        searchResults.clear(); searchArtistResults.clear(); searchAlbumResults.clear()
+                        isSearching = false; isStreamingSearch = false
                     },
                     onPlayList = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
                     onTogglePlayPause = { playback.togglePlayPause() },

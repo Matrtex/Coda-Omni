@@ -52,6 +52,13 @@ class AppFeedState {
     var discoverLoading by mutableStateOf(false)
     var discoverInitialized by mutableStateOf(false)
 
+    // 搜索页无限二维专辑墙扩展发现池与随机重排种子
+    var searchWallExtraAlbums by mutableStateOf<List<AlbumItemModel>>(emptyList())
+    var searchWallSeed by mutableStateOf(0)
+    private var searchWallLoadingMore = false
+    private var searchWallSeedCursor = 0
+    private var lastSearchWallFetchMs = 0L
+
     // 详情页、按源主页与热搜词会话级内存 LRU 缓存
     private val homeSourceCache = HashMap<String, Pair<RecommendBundleModel, List<PlaylistItemModel>>>()
     private val artistDetailCache = object : LinkedHashMap<String, ArtistDetailModel>(48, 0.75f, true) {
@@ -289,5 +296,48 @@ class AppFeedState {
         discoverAlbums = finalBundle.albums
         discoverInitialized = true
         discoverLoading = false
+    }
+
+    /** 搜索页无限专辑墙按需向在线插件增量发现真实音乐专辑（严剔个人歌单/UGC/重复封面，封顶 180 张）。 */
+    suspend fun loadMoreSearchWallAlbums(
+        bridge: BridgeApiClient,
+        sourceId: String,
+        hotKeywords: List<String>,
+        force: Boolean = false,
+    ) {
+        if (searchWallLoadingMore || searchWallExtraAlbums.size >= 180) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastSearchWallFetchMs < 1_200L) return
+        searchWallLoadingMore = true
+        lastSearchWallFetchMs = now
+        try {
+            val seeds = (hotKeywords + SEARCH_WALL_DISCOVERY_SEEDS).distinctBy { it.lowercase() }
+            if (seeds.isEmpty()) return
+            val picked = seeds[searchWallSeedCursor++ % seeds.size]
+            val res = runCatching { bridge.aggregateSearchBundleStreaming(picked, sourceId) {} }.getOrNull() ?: return
+            val directAlbums = dev.codaomni.android.ui.components.AlbumWallFilter.filterRealAlbums(res.albums)
+            val incoming = if (directAlbums.size >= 6) {
+                directAlbums
+            } else {
+                val fromSongs = res.songs.mapNotNull {
+                    dev.codaomni.android.ui.components.AlbumWallFilter.extractRealAlbumFromSong(it)
+                }
+                dev.codaomni.android.ui.components.AlbumWallFilter.filterRealAlbums(directAlbums + fromSongs)
+            }
+            if (incoming.isEmpty()) return
+            val merged = dev.codaomni.android.ui.components.AlbumWallFilter
+                .filterRealAlbums(searchWallExtraAlbums + incoming)
+                .take(180)
+            searchWallExtraAlbums = merged
+        } finally {
+            searchWallLoadingMore = false
+        }
+    }
+
+    companion object {
+        private val SEARCH_WALL_DISCOVERY_SEEDS = listOf(
+            "爵士", "独立摇滚", "古典", "R&B", "灵魂乐", "民谣", "电子", "粤语", "蓝调", "原声",
+            "都市流行", "后摇", "嘻哈", "氛围音乐", "英伦摇滚", "放克", "器乐", "摇滚专辑",
+        )
     }
 }

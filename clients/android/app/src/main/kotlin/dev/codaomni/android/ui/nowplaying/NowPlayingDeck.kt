@@ -223,7 +223,6 @@ internal fun PureLyricsWhisperBar(
                     contentDescription = "播放暂停",
                     tint = Color.White.copy(alpha = 0.90f),
                     size = 22.dp,
-                    modifier = Modifier.offset(x = if (isPlaying) 0.dp else 1.5.dp),
                 )
             }
 
@@ -396,7 +395,6 @@ internal fun NowPlayingBottomDeck(
                     contentDescription = "播放暂停",
                     tint = Color.White,
                     size = 38.dp,
-                    modifier = Modifier.offset(x = if (isPlaying) 0.dp else 2.dp),
                 )
             }
             IconButton(onClick = onNext) {

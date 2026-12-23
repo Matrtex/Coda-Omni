@@ -298,7 +298,6 @@ internal fun LandscapeFloatingControlDock(
                         contentDescription = "播放暂停",
                         tint = Color.White,
                         size = 28.dp,
-                        modifier = Modifier.offset(x = if (isPlaying) 0.dp else 1.5.dp),
                     )
                 }
                 IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
