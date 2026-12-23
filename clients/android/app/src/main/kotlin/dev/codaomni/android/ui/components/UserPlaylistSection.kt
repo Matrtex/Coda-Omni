@@ -68,8 +68,6 @@ fun PlaylistGroupFilterBar(
             EditorialGroupTab(
                 label = "全部",
                 count = totalCount,
-                sourceId = null,
-                sourceName = "",
                 selected = selectedGroupKey == "all",
                 spec = spec,
                 onClick = { onSelectGroup("all") },
@@ -80,8 +78,6 @@ fun PlaylistGroupFilterBar(
             EditorialGroupTab(
                 label = group.chipLabel(multiPlatform),
                 count = group.playlists.size,
-                sourceId = if (multiPlatform) group.sourceId else null,
-                sourceName = group.sourceName,
                 selected = selectedGroupKey == group.key,
                 spec = spec,
                 onClick = { onSelectGroup(group.key) },
@@ -94,8 +90,6 @@ fun PlaylistGroupFilterBar(
 private fun EditorialGroupTab(
     label: String,
     count: Int,
-    sourceId: String?,
-    sourceName: String,
     selected: Boolean,
     spec: LiquidGlassSpec,
     onClick: () -> Unit,
@@ -127,14 +121,6 @@ private fun EditorialGroupTab(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            if (sourceId != null) {
-                PlatformLogoIcon(
-                    sourceId = sourceId,
-                    name = sourceName,
-                    size = 13.dp,
-                    radius = 3.5.dp,
-                )
-            }
             Text(
                 text = label,
                 color = labelColor,
@@ -216,7 +202,7 @@ fun HomeUserPlaylistsSection(
     }
 }
 
-/** 全屏「我的歌单」分组区块标题行：精巧平台标 + 标题 + 轻量化数字计数。 */
+/** 全屏「我的歌单」分组区块标题行：极简标题 + 轻量化数字计数（无多余平台方标）。 */
 @Composable
 fun PlaylistGroupSectionHeader(
     section: PlaylistGroupSection,
@@ -230,12 +216,6 @@ fun PlaylistGroupSectionHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PlatformLogoIcon(
-            sourceId = section.sourceId,
-            name = section.sourceName,
-            size = 18.dp,
-            radius = 5.dp,
-        )
         Text(
             text = section.sectionTitle,
             color = spec.foregroundInk,

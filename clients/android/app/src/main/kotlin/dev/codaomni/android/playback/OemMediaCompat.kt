@@ -71,8 +71,8 @@ object OemMediaCompat {
                 OemMediaProfile(
                     vendorKey = "vivo",
                     romName = "vivo $label",
-                    nativeFeature = "原子岛 / 原子随身听 / 锁屏大封面与实时进度",
-                    keepAliveHint = "允许通知与后台高耗电后，OriginOS 5–7 原子岛与原子随身听即可自动识别 Coda-Omni",
+                    nativeFeature = "锁屏媒体控制 / 控制中心播控 / 蓝牙车机同步",
+                    keepAliveHint = "请开启通知权限、锁屏通知与后台高耗电以稳定展示锁屏与控制中心播控（注：OriginOS 原子岛/原子随身听对第三方应用存在系统级包名白名单限制）",
                 )
             }
             "xiaomi" in fingerprint || "redmi" in fingerprint || "poco" in fingerprint -> {

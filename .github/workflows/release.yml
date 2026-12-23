@@ -154,17 +154,40 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: 单测并构建已签名可直接安装的单一 APK
+      - name: 单测并构建固定发布签名的单一 APK（支持原位覆盖升级）
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          CODA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          CODA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          CODA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            echo "缺少 ANDROID_KEYSTORE_BASE64 签名密钥，严禁使用临时调试证书发布（会导致用户无法原位覆盖升级）" >&2
+            exit 1
+          fi
+          export CODA_KEYSTORE_PATH="${RUNNER_TEMP}/coda-omni-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$CODA_KEYSTORE_PATH"
           cd clients/android
           gradle :shared:testDebugUnitTest :app:assembleRelease :wear:assembleRelease
           cd ../..
           mkdir -p out-pkg
-          cp "$(find clients/android/app/build/outputs/apk/release -name '*.apk' | head -n 1)" "out-pkg/Coda-Omni-${VERSION}-Android.apk"
-          cp "$(find clients/android/wear/build/outputs/apk/release -name '*.apk' | head -n 1)" "out-pkg/Coda-Omni-${VERSION}-WearOS.apk"
+          APP_APK="$(find clients/android/app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          WEAR_APK="$(find clients/android/wear/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          cp "$APP_APK" "out-pkg/Coda-Omni-${VERSION}-Android.apk"
+          cp "$WEAR_APK" "out-pkg/Coda-Omni-${VERSION}-WearOS.apk"
+          echo "=== Android APK 签名指纹校验 ==="
+          APKSIGNER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -n "$APKSIGNER" ]]; then
+            "$APKSIGNER" verify --print-certs "out-pkg/Coda-Omni-${VERSION}-Android.apk"
+          else
+            keytool -printcert -jarfile "out-pkg/Coda-Omni-${VERSION}-Android.apk" || true
+          fi
+
+      - name: 清理临时签名密钥文件
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/coda-omni-release.jks"
 
       - uses: actions/upload-artifact@v4
         with:
