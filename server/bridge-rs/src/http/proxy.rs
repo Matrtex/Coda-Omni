@@ -1,5 +1,6 @@
 // 流式音频与封面防盗链代理路由：支持 HTTP Range 断点拖拽、SSRF 阻断与短时上游 Header 票据透传。
 
+use super::image_cache::ImageRequest;
 use super::BridgeState;
 use crate::domain::models::now_ms;
 use crate::runtime::cookie_jar::is_safe_external_url;
@@ -26,6 +27,7 @@ pub struct ProxyTicket {
 #[derive(Default)]
 pub struct ProxyTicketStore {
     entries: Mutex<HashMap<String, ProxyTicket>>,
+    images: super::image_cache::ImageCache,
 }
 
 impl ProxyTicketStore {
@@ -113,7 +115,7 @@ fn json_err(status: StatusCode, msg: &str) -> Response {
     res
 }
 
-/// 执行流式上游代理（音频保留 Range 响应头，图片附加一天缓存）。
+/// 音频及分段请求保持流式透传，仅公开完整图片参与下载合并。
 pub async fn stream_proxy(
     client: &reqwest::Client,
     tickets: &ProxyTicketStore,
@@ -144,6 +146,16 @@ pub async fn stream_proxy(
     if !is_safe_external_url(&target_url) {
         return json_err(StatusCode::BAD_REQUEST, "无效或不允许的代理地址");
     }
+
+    let download = if is_image && ticket_param.is_none() {
+        match tickets.images.start(&target_url, referer_param, req_headers).await {
+            ImageRequest::Hit(hit) => return hit,
+            ImageRequest::Download(download) => Some(download),
+            ImageRequest::Bypass => None,
+        }
+    } else {
+        None
+    };
 
     let mut upstream_headers = HeaderMap::new();
     upstream_headers.insert(
@@ -177,10 +189,7 @@ pub async fn stream_proxy(
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
     let mut out_headers = HeaderMap::new();
     out_headers.insert("access-control-allow-origin", HeaderValue::from_static("*"));
-    out_headers.insert(
-        "cache-control",
-        HeaderValue::from_static(if is_image { "public, max-age=86400" } else { "no-store" }),
-    );
+    out_headers.insert("cache-control", HeaderValue::from_static("no-store"));
     for name in ["content-type", "content-length", "content-range", "accept-ranges"] {
         if let Some(val) = upstream.headers().get(name) {
             if let Ok(hn) = HeaderName::from_bytes(name.as_bytes()) {
@@ -205,7 +214,14 @@ pub async fn stream_proxy(
         out_headers.insert("accept-ranges", HeaderValue::from_static("bytes"));
     }
 
-    let body = Body::from_stream(upstream.bytes_stream());
+    let body = if let Some(download) = download {
+        match download.body(upstream, &mut out_headers).await {
+            Ok(body) => body,
+            Err(_) => return json_err(StatusCode::BAD_GATEWAY, "读取上游封面失败"),
+        }
+    } else {
+        Body::from_stream(upstream.bytes_stream())
+    };
     let mut response = Response::new(body);
     *response.status_mut() = status;
     *response.headers_mut() = out_headers;

@@ -36,6 +36,9 @@ async fn main() {
         }
     };
 
+    if std::env::var_os("CODA_BRIDGE_READY_SIGNAL").is_some() {
+        println!("CODA_BRIDGE_READY");
+    }
     println!("[Coda-Omni Bridge Rust] 已启动：http://{bind_addr}");
     if let Err(err) = axum::serve(listener, app).await {
         eprintln!("[Coda-Omni Bridge Rust] 服务异常退出: {err}");

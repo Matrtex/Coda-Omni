@@ -10,7 +10,7 @@ use crate::runtime::crypto_host::{
 };
 use base64::{engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL}, Engine};
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -18,7 +18,7 @@ use url::Url;
 
 const MAX_STORAGE_BYTES: usize = 4 * 1024 * 1024;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RegisteredSourceMeta {
     pub id: String,
     pub capabilities: Vec<String>,
@@ -48,7 +48,7 @@ pub struct SandboxState {
     pub registered_sources: Mutex<Vec<RegisteredSourceMeta>>,
     pub lx_platforms: Mutex<Vec<String>>,
     pub logs: Arc<Mutex<Vec<PluginLogEntry>>>,
-    pub recent_bodies: Mutex<VecDeque<(String, Vec<u8>)>>,
+    pub(crate) body_budget: super::http_body::BodyBudget,
     pub network: Arc<NetworkProxyManager>,
     pub overseas: bool,
     pub device_id: String,
@@ -83,17 +83,6 @@ impl SandboxState {
     fn persist_secrets(&self, map: &HashMap<String, String>) -> Result<(), String> {
         let serialized = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
         fs::write(&self.secrets_file, serialized).map_err(|e| e.to_string())
-    }
-
-    pub fn stash_http_body(&self, bytes: Vec<u8>) -> String {
-        let id = uuid::Uuid::new_v4().to_string();
-        if let Ok(mut queue) = self.recent_bodies.lock() {
-            while queue.len() >= 12 {
-                queue.pop_front();
-            }
-            queue.push_back((id.clone(), bytes));
-        }
-        id
     }
 
     pub fn persist_cookies(&self, jar: &mut PluginCookieJar) -> Result<(), String> {
@@ -493,17 +482,6 @@ fn dispatch_sync(state: &SandboxState, op: &str, args: &Value) -> Result<Value, 
             jar.clear();
             let _ = state.persist_cookies(&mut jar);
             Ok(Value::Bool(true))
-        }
-        "net_read_body_b64" => {
-            let id = args.get("bodyId").and_then(|v| v.as_str()).unwrap_or("");
-            let queue = state.recent_bodies.lock().map_err(|_| ("internal", "lock".to_string()))?;
-            let b64 = queue
-                .iter()
-                .rev()
-                .find(|(k, _)| k == id)
-                .map(|(_, bytes)| B64_STD.encode(bytes))
-                .unwrap_or_default();
-            Ok(Value::String(b64))
         }
         "net_multipart" => {
             let boundary = format!("----CodaOmniBoundary{}", hex::encode(random_bytes(8)));

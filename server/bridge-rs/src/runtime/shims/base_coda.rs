@@ -271,14 +271,17 @@ pub const CODA_SHIM_JS: &str = r#"
           } else if (opts.body !== undefined && opts.body !== null) {
             payload.bodyBase64 = rpc.bytesToB64(opts.body);
           }
-          return rpc.asyncCall('coda_fetch', payload).then(function (res) {
+          return __host_fetch(JSON.stringify(payload)).then(function (res) {
             var hdrs = new Headers(res.headers || {});
             var rawBytesCache = null;
+            var textCache = null;
             function ensureBytes() {
-              if (rawBytesCache !== null) return rawBytesCache;
-              var b64 = res.bodyBase64 || (res.bodyId ? rpc.syncCall('net_read_body_b64', { bodyId: res.bodyId }) : '');
-              rawBytesCache = b64 ? rpc.b64ToBytes(b64) : new Uint8Array(0);
+              if (rawBytesCache === null) rawBytesCache = res.readBytes();
               return rawBytesCache;
+            }
+            function ensureText() {
+              if (textCache === null) textCache = res.readText();
+              return textCache;
             }
             return {
               status: res.status,
@@ -290,8 +293,8 @@ pub const CODA_SHIM_JS: &str = r#"
               setCookies: Array.isArray(res.setCookies) ? res.setCookies : [],
               bytes: function () { return Promise.resolve(ensureBytes()); },
               arrayBuffer: function () { var b = ensureBytes(); return Promise.resolve(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); },
-              text: function () { return Promise.resolve(res.text || ''); },
-              json: function () { return Promise.resolve(JSON.parse(res.text || 'null')); }
+              text: function () { return Promise.resolve(ensureText()); },
+              json: function () { return Promise.resolve(JSON.parse(ensureText() || 'null')); }
             };
           });
         },
@@ -422,6 +425,21 @@ pub const CODA_SHIM_JS: &str = r#"
     var cap = src.capabilities[capability];
     if (!cap) throw new Error('音源不支持能力: ' + capability);
     var args = JSON.parse(argsJson || '[]');
+    // 旧插件只有完整资料库接口时，也只将歌单元数据带出沙盒。上游错误直接传递。
+    if (capability === 'library@1' && method === '__playlistSummary') {
+      var page = typeof cap.getUserPlaylists === 'function' ? await cap.getUserPlaylists() : null;
+      if (page == null && typeof cap.getUserLibrary === 'function') {
+        var library = await cap.getUserLibrary();
+        page = library && library.playlists;
+      }
+      var list = Array.isArray(page) ? page : page && (page.playlists || page.items);
+      if (!Array.isArray(list)) throw new Error('歌单摘要格式错误');
+      return JSON.stringify({ ok: list.map(function (item) {
+        if (!item || typeof item !== 'object') throw new Error('歌单信息格式错误');
+        var { tracks, songs, items, ...metadata } = item;
+        return metadata;
+      }) });
+    }
     // 内置单沙盒真并发聚合搜索（一次 Promise.all 并发拉取单曲/歌手/专辑，彻底消除 Actor 串行排队瓶颈）
     if (capability === 'search@1' && method === '__bundle') {
       var kw = String(args[0] || '');

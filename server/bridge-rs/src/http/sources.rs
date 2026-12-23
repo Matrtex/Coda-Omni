@@ -1,8 +1,8 @@
 // 已安装插件音源列表查询、启停切换、通用能力调用与云端资料库歌单分组拉取路由。
 
 use super::{auth, err_resp, media, ok, BridgeState};
-use crate::domain::models::PluginEnableMode;
-use axum::extract::{Path, State};
+use crate::domain::models::{PluginEnableMode, PluginFormat};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::Json;
@@ -107,9 +107,16 @@ pub(crate) fn summarize_playlist_groups(playlists: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+#[derive(Deserialize)]
+pub(crate) struct LibraryQuery {
+    #[serde(default)]
+    summary: bool,
+}
+
 pub(crate) async fn get_source_library(
     State(st): State<Arc<BridgeState>>,
     Path(id): Path<String>,
+    Query(query): Query<LibraryQuery>,
 ) -> Response {
     let Some(rt) = st.plugin_manager.get_source_runtime(&id) else {
         return err_resp(StatusCode::NOT_FOUND, format!("音源未启用或不存在: {id}"));
@@ -141,6 +148,19 @@ pub(crate) async fn get_source_library(
             })
             .collect()
     };
+
+    if query.summary {
+        let method = match rt.format {
+            PluginFormat::Coda => "__playlistSummary",
+            PluginFormat::Qplug => "getUserPlaylists",
+        };
+        let Ok(data @ Value::Array(_)) = st.plugin_manager.invoke_capability(&id, "library@1", method, &[]).await else {
+            return err_resp(StatusCode::BAD_GATEWAY, "暂时无法获取歌单摘要");
+        };
+        let playlists = tag_items(data);
+        let groups = summarize_playlist_groups(&playlists);
+        return ok(json!({ "sourceId": id, "playlists": playlists, "playlistGroups": groups }));
+    }
 
     // 优先调用完整资料库聚合接口 library@1.getUserLibrary（单次返回分组与喜爱曲目）
     if let Ok(full) = st

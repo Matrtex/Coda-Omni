@@ -194,14 +194,18 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
 
 pub(crate) async fn get_auth_summary(State(st): State<Arc<BridgeState>>) -> Response {
     let sources = st.plugin_manager.list_all_installed_sources();
-    let mut items = Vec::with_capacity(sources.len());
-    for src in sources {
-        let auth = build_source_auth_state(&st, &src).await;
-        items.push(json!({
-            "source": src,
-            "auth": auth,
-        }));
-    }
+    use futures_util::stream::{self, StreamExt};
+    let items: Vec<_> = stream::iter(sources)
+        .map(|src| {
+            let st = st.clone();
+            async move {
+                let auth = build_source_auth_state(&st, &src).await;
+                json!({ "source": src, "auth": auth })
+            }
+        })
+        .buffered(4)
+        .collect()
+        .await;
     ok(json!({ "platforms": items }))
 }
 

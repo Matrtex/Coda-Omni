@@ -1,14 +1,14 @@
 // 插件生命周期管理器：统一安装、校验、启停、卸载、图标读取与调度 .codaplugin (Coda) 及 .qplug (QPlayer) 音源插件。
 
+mod lifecycle;
+
 use crate::domain::models::{
     now_ms, parse_and_validate_manifest, ActiveSourceSummary, InstalledPluginRecord,
     PluginEnableMode, PluginFormat, PluginLogEntry, PluginMetadataEntry, PluginMetadataFile,
-    RegisteredSourceInfo,
 };
 use crate::http::network::NetworkProxyManager;
-use crate::runtime::host_net::build_plugin_sandbox_state;
-use crate::runtime::js_runtime::{spawn_sandbox_actor, PluginActorHandle, SandboxKind};
 use crate::runtime::zip_util::{extract_zip_entries, sha256_hex, write_entries_to_dir};
+use lifecycle::PluginSlot;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
@@ -32,7 +32,6 @@ pub struct SourceRuntimeEntry {
     pub order: i32,
     pub capabilities: Vec<String>,
     pub foreign_songs: bool,
-    pub actor: PluginActorHandle,
 }
 
 pub struct PluginManager {
@@ -45,7 +44,7 @@ pub struct PluginManager {
     meta: RwLock<PluginMetadataFile>,
     records: RwLock<HashMap<String, InstalledPluginRecord>>,
     sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
-    actors: RwLock<HashMap<String, PluginActorHandle>>,
+    actors: RwLock<HashMap<String, Arc<PluginSlot>>>,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
 }
 
@@ -111,7 +110,7 @@ impl PluginManager {
         let entries = self.meta.read().map(|m| m.plugins.clone()).unwrap_or_default();
         for entry in entries {
             if Path::new(&entry.directory).exists() {
-                let _ = self.load_plugin_from_entry(&entry).await;
+                let _ = self.load_record(&entry, true).await;
             }
         }
         if let Ok(dev_dir) = std::env::var("CODA_PLUGIN_DEV_DIR") {
@@ -395,6 +394,7 @@ impl PluginManager {
 
     pub fn uninstall_plugin(&self, plugin_id: &str) {
         self.unload_plugin(plugin_id);
+        let _ = fs::remove_file(self.registration_path(plugin_id));
         let removed_entry = self.meta.write().ok().and_then(|mut meta| {
             let idx = meta.plugins.iter().position(|p| p.id == plugin_id)?;
             Some(meta.plugins.remove(idx))
@@ -487,81 +487,7 @@ impl PluginManager {
     }
 
     async fn load_plugin_from_entry(&self, entry: &PluginMetadataEntry) -> Result<InstalledPluginRecord, String> {
-        self.unload_plugin(&entry.id);
-        let dir = PathBuf::from(&entry.directory);
-        let raw_bytes = fs::read(dir.join("plugin.json")).map_err(|e| format!("读取 plugin.json 失败: {e}"))?;
-        let raw_manifest: Value = serde_json::from_slice(&raw_bytes).map_err(|_| "plugin.json 解析失败".to_string())?;
-        let parsed = parse_and_validate_manifest(raw_manifest)?;
-
-        let mut record = InstalledPluginRecord {
-            id: parsed.id.clone(),
-            manifest: parsed.normalized_manifest.clone(),
-            format: parsed.format,
-            mode: entry.mode,
-            installed_at: entry.installed_at,
-            sha256: entry.sha256.clone(),
-            directory: entry.directory.clone(),
-            is_dev_folder: Some(entry.is_dev_folder),
-            active: false,
-            registered_sources: Vec::new(),
-            last_error: None,
-        };
-        if entry.mode == PluginEnableMode::Disabled {
-            if let Ok(mut recs) = self.records.write() { recs.insert(record.id.clone(), record.clone()); }
-            return Ok(record);
-        }
-
-        let entry_code = match fs::read_to_string(dir.join(&parsed.main_entry)) {
-            Ok(c) => c,
-            Err(e) => {
-                record.last_error = Some(format!("入口脚本读取失败 ({}): {e}", parsed.main_entry));
-                if let Ok(mut recs) = self.records.write() { recs.insert(record.id.clone(), record.clone()); }
-                return Ok(record);
-            }
-        };
-
-        let state = build_plugin_sandbox_state(&parsed, &dir, &self.storage_dir, &self.secrets_dir, &self.cookies_dir, self.logs.clone(), self.network.clone());
-        let kind = if parsed.format == PluginFormat::Coda { SandboxKind::Coda } else { SandboxKind::Qplug };
-
-        match spawn_sandbox_actor(kind, state.clone(), entry_code).await {
-            Ok(actor) => {
-                let reg_list = state.registered_sources.lock().map(|g| g.clone()).unwrap_or_default();
-                let mut reg_infos = Vec::new();
-                if let Ok(mut sources) = self.sources.write() {
-                    for reg in reg_list {
-                        let declared = parsed.declared_sources.iter().find(|d| d.id == reg.id).or_else(|| parsed.declared_sources.first());
-                        let sname = declared.map(|d| d.name.clone()).unwrap_or_else(|| reg.id.clone());
-                        let sshort = declared.map(|d| d.short_name.clone()).unwrap_or_else(|| sname.clone());
-                        let palette = declared.and_then(|d| d.palette.clone());
-                        let glyph = declared.and_then(|d| d.glyph.clone());
-                        let icon_url = declared.and_then(|d| d.icon_path.as_ref()).map(|_| format!("/api/plugins/{}/icon", parsed.id));
-                        let desc_opt = (!parsed.description.is_empty()).then(|| parsed.description.clone());
-                        sources.insert(reg.id.clone(), SourceRuntimeEntry {
-                            plugin_id: parsed.id.clone(), source_id: reg.id.clone(), format: parsed.format,
-                            name: sname.clone(), short_name: sshort.clone(), description: parsed.description.clone(),
-                            brand_color: parsed.brand_color.clone(), palette: palette.clone(), glyph: glyph.clone(),
-                            icon_url: icon_url.clone(), order: parsed.order, capabilities: reg.capabilities.clone(),
-                            foreign_songs: reg.foreign_songs, actor: actor.clone(),
-                        });
-                        reg_infos.push(RegisteredSourceInfo {
-                            id: reg.id, name: sname, short_name: sshort, capabilities: reg.capabilities, palette, glyph,
-                            icon_url, brand_color: parsed.brand_color.clone(), description: desc_opt, order: parsed.order,
-                        });
-                    }
-                }
-                if let Ok(mut actors) = self.actors.write() { actors.insert(parsed.id.clone(), actor); }
-                record.active = true;
-                record.registered_sources = reg_infos;
-                self.push_log(&parsed.id, "info", format!("插件激活成功 ({:?})，注册音源数量: {}", parsed.format, record.registered_sources.len()));
-            }
-            Err(err) => {
-                record.active = false;
-                record.last_error = Some(err.clone());
-                self.push_log(&parsed.id, "error", format!("插件激活失败: {err}"));
-            }
-        }
-        if let Ok(mut recs) = self.records.write() { recs.insert(record.id.clone(), record.clone()); }
-        Ok(record)
+        self.load_record(entry, false).await
     }
 
     pub async fn invoke_capability(&self, source_id: &str, capability: &str, method: &str, args: &[Value]) -> Result<Value, String> {
@@ -569,7 +495,9 @@ impl PluginManager {
         if !rt.capabilities.iter().any(|c| c == capability) {
             return Err(format!("音源 {source_id} 不支持能力 {capability}"));
         }
-        rt.actor.invoke_capability(source_id, capability, method, args).await
+        let slot = self.slot(&rt.plugin_id)?;
+        let actor = slot.acquire(self, source_id, capability, method).await?;
+        actor.invoke_capability(source_id, capability, method, args).await
     }
 
     /// 探测音源的登录与资料库同步支持情况（二维码渠道、短信、密码、本机快捷、官方网页登录与资料库）。
@@ -577,7 +505,15 @@ impl PluginManager {
         let Some(rt) = self.get_source_runtime(source_id) else {
             return json!({ "supported": false });
         };
-        match rt.actor.inspect_auth(source_id).await {
+        if !rt.capabilities.iter().any(|cap| cap == "auth@1") {
+            return json!({ "supported": false });
+        }
+        let inspect = async {
+            let slot = self.slot(&rt.plugin_id)?;
+            let actor = slot.acquire(self, source_id, "auth@1", "inspect").await?;
+            actor.inspect_auth(source_id).await
+        };
+        match inspect.await {
             Ok(v) => v,
             Err(_) => json!({
                 "supported": rt.capabilities.iter().any(|c| c == "auth@1"),

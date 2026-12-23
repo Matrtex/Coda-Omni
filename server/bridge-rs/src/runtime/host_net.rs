@@ -8,7 +8,7 @@ use crate::runtime::host_ops::SandboxState;
 use base64::{engine::general_purpose::STANDARD as B64_STD, Engine};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -107,7 +107,7 @@ pub fn build_plugin_sandbox_state(
         registered_sources: Mutex::new(Vec::new()),
         lx_platforms: Mutex::new(Vec::new()),
         logs,
-        recent_bodies: Mutex::new(VecDeque::new()),
+        body_budget: Default::default(),
         network,
         overseas: parsed.overseas,
         device_id,
@@ -122,7 +122,7 @@ fn err_json(code: &str, msg: impl Into<String>) -> String {
     json!({ "__err": true, "code": code, "message": msg.into() }).to_string()
 }
 
-/// 异步宿主 RPC 调度：非阻塞网络请求（coda_fetch / qplug_http / lx_http）与定时休眠。
+/// 异步宿主 RPC 调度：QPlayer 与洛雪网络请求及定时休眠。
 pub async fn handle_async_op(state: Arc<SandboxState>, op: String, args_json: String) -> String {
     let args: Value = serde_json::from_str(&args_json).unwrap_or(Value::Null);
     match dispatch_async(state, &op, args).await {
@@ -142,14 +142,49 @@ async fn dispatch_async(
             tokio::time::sleep(Duration::from_millis(ms)).await;
             Ok(Value::Null)
         }
-        "coda_fetch" => run_coda_fetch(state, args).await,
         "qplug_http" => run_qplug_http(state, args).await,
         "lx_http" => run_lx_http(state, args).await,
         other => Err(("unsupported", format!("未知宿主异步调用: {other}"))),
     }
 }
 
-async fn run_coda_fetch(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
+/// 通过闭包绑定单个响应，按需向 QuickJS 交付字符串或独立的可写二进制副本。
+pub(super) fn coda_fetch<'js>(
+    ctx: rquickjs::Ctx<'js>,
+    state: Arc<SandboxState>,
+) -> rquickjs::Result<rquickjs::Function<'js>> {
+    use rquickjs::{function::Async, prelude::Func, Ctx, Exception, Function, TypedArray};
+
+    Function::new(ctx, Async(move |ctx: Ctx<'js>, request: String| {
+        let state = state.clone();
+        async move {
+            let args = serde_json::from_str(&request).unwrap_or(Value::Null);
+            let (meta, body) = match run_coda_fetch(state, args).await {
+                Ok(data) => data,
+                Err((code, message)) => {
+                    let error = Exception::from_message(ctx.clone(), &message)?;
+                    error.set("code", code)?;
+                    return Err(error.throw());
+                }
+            };
+            let result = ctx.json_parse(meta.to_string())?.into_object().ok_or(rquickjs::Error::Unknown)?;
+            let data = Arc::new(body);
+            let text = data.clone();
+            result.set("readText", Func::from(move |ctx: Ctx<'js>| {
+                rquickjs::String::from_str(ctx, &String::from_utf8_lossy(&text.bytes))
+            }))?;
+            result.set("readBytes", Func::from(move |ctx: Ctx<'js>| {
+                TypedArray::<u8>::new_copy(ctx, &data.bytes)
+            }))?;
+            Ok(result)
+        }
+    }))
+}
+
+async fn run_coda_fetch(
+    state: Arc<SandboxState>,
+    args: Value,
+) -> Result<(Value, super::http_body::HttpBody), (&'static str, String)> {
     if !state.permissions.contains("net") {
         return Err(("permission-denied", "插件未声明 net 权限".to_string()));
     }
@@ -282,19 +317,15 @@ async fn run_coda_fetch(state: Arc<SandboxState>, args: Value) -> Result<Value, 
         }
     }
 
-    let bytes = res.bytes().await.map_err(|e| ("network", e.to_string()))?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    let body_id = state.stash_http_body(bytes.to_vec());
-    Ok(json!({
+    let body = state.body_budget.read(res).await?;
+    Ok((json!({
         "status": status,
         "statusText": status_text,
         "url": res_url,
         "redirected": redirected,
         "headers": out_headers,
         "setCookies": set_cookies,
-        "text": text,
-        "bodyId": body_id,
-    }))
+    }), body))
 }
 
 async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'static str, String)> {
@@ -360,17 +391,18 @@ async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, 
             }
         }
     }
-    let bytes = res.bytes().await.map_err(|e| ("network", e.to_string()))?;
+    let body = state.body_budget.read(res).await?;
+    let bytes = &body.bytes;
     let include_b64 = args.get("includeBase64").and_then(|v| v.as_bool()).unwrap_or(false);
     let mut payload = json!({
         "status": status,
         "finalUrl": final_url,
-        "body": String::from_utf8_lossy(&bytes).into_owned(),
+        "body": String::from_utf8_lossy(bytes),
         "headers": out_headers,
         "setCookies": set_cookies,
     });
     if include_b64 {
-        payload["bodyBase64"] = Value::String(B64_STD.encode(&bytes));
+        payload["bodyBase64"] = Value::String(B64_STD.encode(bytes));
     }
     Ok(payload)
 }
@@ -421,7 +453,8 @@ async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'
             out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
         }
     }
-    let text = res.text().await.unwrap_or_default();
-    let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+    let body = state.body_budget.read(res).await?;
+    let text = String::from_utf8_lossy(&body.bytes);
+    let parsed: Value = serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text.into_owned()));
     Ok(json!({ "statusCode": status, "headers": out_headers, "body": parsed }))
 }
