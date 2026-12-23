@@ -30,20 +30,20 @@ public static class FilmGrainHelper
     /// 浅色美术纸柔光暗角罩层：微温纸面高光 + 极淡页缘收束。
     public static Brush PosterLightToneBrush { get; } = CreatePosterToneBrush(darkMode: false);
 
-    /// 统一刷新工作区或侧栏的海报暗房颗粒与黑白柔光暗角。
+    /// 统一刷新工作区或侧栏的海报暗房颗粒与黑白柔光暗角（克制甜点区间：轻柔可辨、绝不喧宾夺主）。
     public static void ApplyPosterCanvas(Shape? grainLayer, Shape? toneLayer, bool isLight, bool isSidebar = false)
     {
         if (grainLayer is not null)
         {
             grainLayer.Fill = isLight ? PosterLightPaperGrainBrush : PosterDarkGrainBrush;
             grainLayer.Opacity = isLight
-                ? (isSidebar ? 0.78 : 0.88)
-                : (isSidebar ? 0.80 : 0.92);
+                ? (isSidebar ? 0.26 : 0.34)
+                : (isSidebar ? 0.28 : 0.36);
         }
         if (toneLayer is not null)
         {
             toneLayer.Fill = isLight ? PosterLightToneBrush : PosterDarkToneBrush;
-            toneLayer.Opacity = isSidebar ? 0.68 : 1.0;
+            toneLayer.Opacity = isSidebar ? 0.24 : 0.38;
         }
     }
 

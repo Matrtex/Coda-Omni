@@ -16,10 +16,10 @@
                              Fill="{DynamicResource AmbientGlow1Brush}" />
                     <Rectangle x:Name="SidebarPosterToneLayer"
                                Fill="{x:Static services:FilmGrainHelper.PosterDarkToneBrush}"
-                               Opacity="0.68" />
+                               Opacity="0.24" />
                     <Rectangle x:Name="SidebarPosterGrainLayer"
                                Fill="{x:Static services:FilmGrainHelper.PosterDarkGrainBrush}"
-                               Opacity="0.80" />
+                               Opacity="0.28" />
                 </Grid>
                 <DockPanel LastChildFill="True" Margin="14,16,14,14">
             <!-- 1. 顶部纯净品牌标识（原设计 Coda-Omni 声波图标） -->
