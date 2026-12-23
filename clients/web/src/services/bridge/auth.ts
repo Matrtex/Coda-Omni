@@ -26,6 +26,7 @@ export interface SourceAuthMembership {
 
 export interface SourceAuthState {
   sourceId: string;
+  pluginId?: string;
   builtIn?: boolean;
   enabled?: boolean;
   brandColor?: string;
@@ -39,6 +40,7 @@ export interface SourceAuthState {
   localQuick?: boolean;
   cookie: boolean;
   webLogin?: boolean;
+  webLoginAuthorizeUrl?: string | null;
   webLoginUrl?: string | null;
   webLoginTitle?: string | null;
   webLoginHint?: string | null;
@@ -126,8 +128,8 @@ export interface LocalQqDetectResult {
 
 export const authApi = {
   getAuthSummary: () => requestJson<{ platforms: PlatformAuthSummaryItem[] }>('/api/auth/summary'),
-  getAuthState: (sourceId: string) =>
-    requestJson<SourceAuthState>(`/api/sources/${encodeURIComponent(sourceId)}/auth/state`),
+  getAuthState: (sourceId: string, signal?: AbortSignal) =>
+    requestJson<SourceAuthState>(`/api/sources/${encodeURIComponent(sourceId)}/auth/state`, { signal }),
   createQrLogin: (sourceId: string, channel?: string) =>
     postJson<QrCreateResult>(
       `/api/sources/${encodeURIComponent(sourceId)}/auth/qr/create`,
@@ -161,10 +163,12 @@ export const authApi = {
     postJson<NetworkProxyStatus>('/api/network/proxy', cfg, 'PUT'),
   testNetworkProxy: (cfg?: Partial<NetworkProxyConfig>) =>
     postJson<{ ok: boolean; effectiveProxy: string; probes: ProxyProbeItem[] }>('/api/network/proxy/test', cfg ?? {}),
-  cookieLogin: (sourceId: string, cookie: string, methodId?: string) =>
+  cookieLogin: (sourceId: string, cookie: string, methodId?: string, signal?: AbortSignal) =>
     postJson<{ ok: boolean; loggedIn: boolean; profile?: SourceAuthProfile | null }>(
       `/api/sources/${encodeURIComponent(sourceId)}/auth/cookie`,
-      { cookie, methodId }
+      { cookie, methodId },
+      'POST',
+      signal
     ),
   logoutAuth: (sourceId: string) =>
     requestJson<{ ok: boolean; loggedIn: boolean }>(`/api/sources/${encodeURIComponent(sourceId)}/auth/logout`, {

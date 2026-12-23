@@ -36,6 +36,8 @@ struct PlatformAuthSheetView: View {
     @State private var noticeMsg = ""
     @State private var noticeIsError = false
     @State private var pollTask: Task<Void, Never>?
+    @StateObject private var webAuthorization = PluginWebAuthSession()
+    @State private var bindingTask: Task<Void, Never>?
 
     private var spec: CodaLiquidGlassSpec {
         CodaLiquidGlassSpec.resolved(for: colorScheme)
@@ -46,7 +48,9 @@ struct PlatformAuthSheetView: View {
         self.platform = platform
         self.onLoggedIn = onLoggedIn
         let initMode: String
-        if platform.supportsQr {
+        if PluginAuthorizationRequest.endpoint(platform.webLoginAuthorizeUrl) != nil {
+            initMode = "web"
+        } else if platform.supportsQr {
             initMode = "qr"
         } else if platform.supportsWebLogin {
             initMode = "web"
@@ -79,7 +83,9 @@ struct PlatformAuthSheetView: View {
                             Text("登录 \(platform.name)")
                                 .font(.headline)
                                 .foregroundColor(spec.primaryInk)
-                            Text("凭据仅保存在本机应用沙盒中，登录后同步个人歌单与权限内音质。")
+                            Text(platform.authorizationBridgeUrl == nil
+                                ? "凭据由本机插件验证，登录后可同步个人歌单。"
+                                : "凭据将发送到已连接的 Bridge，由对应插件验证并保存。")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }
@@ -98,6 +104,7 @@ struct PlatformAuthSheetView: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .disabled(webAuthorization.active || busy)
                     .onChange(of: mode) { next in
                         noticeMsg = ""
                         noticeIsError = false
@@ -129,6 +136,7 @@ struct PlatformAuthSheetView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") {
+                        stopWebLogin()
                         stopPolling()
                         dismiss()
                     }
@@ -139,6 +147,7 @@ struct PlatformAuthSheetView: View {
             if mode == "qr" { startQrFlow() }
         }
         .onDisappear {
+            stopWebLogin()
             stopPolling()
         }
         #if os(macOS)
@@ -317,11 +326,52 @@ struct PlatformAuthSheetView: View {
 
     private var webLoginSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(platform.webLoginHint ?? "1. 打开「\(platform.name)」官方登录页完成登录，随后粘贴凭据以同步歌单与权限。")
+            if let endpoint = PluginAuthorizationRequest.endpoint(platform.webLoginAuthorizeUrl),
+               let host = endpoint.host {
+                Text("请确认插件的授权站点。完成授权后将自动验证并绑定账号。")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Text(verbatim: host + (endpoint.port.map { ":\($0)" } ?? ""))
+                    .font(.system(.subheadline, design: .monospaced))
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(action: startWebLogin) {
+                    Label(webAuthorization.active ? "等待授权…" : busy ? "验证中…" : "授权登录", systemImage: "lock.shield")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(spec.accentForegroundInk)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(spec.accentColor, in: Capsule())
+                }
+                .buttonStyle(LiquidGlassButtonStyle())
+                .background(PluginAuthAnchor(session: webAuthorization))
+                .disabled(busy || webAuthorization.active || !platform.enabled || !platform.supported)
+                if platform.webLoginUrl != nil || platform.supportsCookie {
+                    DisclosureGroup("手动绑定已有凭据") { manualWebLogin }
+                        .disabled(busy || webAuthorization.active)
+                }
+            } else {
+                if platform.webLoginAuthorizeUrl?.isEmpty == false {
+                    Text("插件授权地址无效，请更新插件或联系维护者。")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                manualWebLogin
+            }
+        }
+    }
+
+    private var manualWebLogin: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let hint = platform.manualLoginHint {
+                Text(verbatim: hint)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Text("仅向你信任的插件提供已有的授权凭据。")
                 .font(.caption)
                 .foregroundColor(.secondary)
 
-            if let urlStr = platform.webLoginUrl, let url = URL(string: urlStr) {
+            if let url = PluginAuthorizationRequest.endpoint(platform.webLoginUrl) {
                 Button(action: {
                     openURL(url)
                     noticeMsg = "已打开官方登录页面"
@@ -337,28 +387,12 @@ struct PlatformAuthSheetView: View {
                 .buttonStyle(LiquidGlassButtonStyle())
             }
 
-            if let script = platform.webLoginExtractScript, !script.isEmpty {
-                Button(action: {
-                    copyToPasteboard(script)
-                    noticeMsg = "已复制提取命令，请在浏览器控制台粘贴运行获取令牌"
-                    noticeIsError = false
-                }) {
-                    Label("复制凭据提取命令", systemImage: "doc.on.doc")
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(spec.chipBg, in: Capsule())
-                        .foregroundColor(spec.primaryInk)
-                }
-                .buttonStyle(LiquidGlassButtonStyle())
-            }
-
-            Text(platform.webLoginTokenLabel ?? "2. 粘贴登录凭据或完整 Cookie：")
+            Text(platform.webLoginTokenLabel ?? "登录凭据")
                 .font(.caption)
                 .foregroundColor(.secondary)
-            TextEditor(text: $cookieText)
-                .frame(height: 96)
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.25), lineWidth: 1))
+            SecureField("粘贴已有凭据", text: $cookieText)
+                .textFieldStyle(.roundedBorder)
+                .privacySensitive()
             Button(action: { submitCookie() }) {
                 Text(busy ? "验证中…" : "验证并登录")
                     .font(.subheadline.weight(.semibold))
@@ -393,19 +427,43 @@ struct PlatformAuthSheetView: View {
         }
     }
 
-    private func copyToPasteboard(_ text: String) {
-        #if canImport(UIKit)
-        UIPasteboard.general.string = text
-        #elseif canImport(AppKit)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #endif
+    private func startWebLogin() {
+        noticeMsg = ""
+        noticeIsError = false
+        webAuthorization.start(address: platform.webLoginAuthorizeUrl) { outcome in
+            switch outcome {
+            case .authorized(let credential):
+                submitCookie(authorizedCredential: credential)
+            case .cancelled:
+                noticeMsg = "已取消授权"
+            case .expired:
+                noticeMsg = "授权已超时，请重新登录"
+                noticeIsError = true
+            case .invalid:
+                noticeMsg = "授权未完成，请检查插件配置或重试"
+                noticeIsError = true
+            }
+        }
     }
 
-    private func submitCookie() {
-        Task {
-            busy = true
-            let nick = await bridge.cookieLogin(sourceId: platform.sourceId, cookie: cookieText)
+    private func stopWebLogin() {
+        webAuthorization.cancel()
+        bindingTask?.cancel()
+        bindingTask = nil
+    }
+
+    private func submitCookie(authorizedCredential: String? = nil) {
+        guard !busy, !webAuthorization.active else { return }
+        busy = true
+        bindingTask = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            let nick = await bridge.cookieLogin(
+                sourceId: platform.sourceId,
+                cookie: authorizedCredential ?? cookieText,
+                authorization: authorizedCredential == nil ? nil : platform
+            )
+            guard !Task.isCancelled else { return }
+            bindingTask = nil
             busy = false
             if let nick {
                 onLoggedIn(nick)

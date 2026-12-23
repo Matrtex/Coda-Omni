@@ -34,9 +34,15 @@ export async function requestJson<T>(url: string, init?: RequestInit): Promise<T
   return data as T;
 }
 
-export function postJson<T>(url: string, body?: unknown, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST'): Promise<T> {
+export function postJson<T>(
+  url: string,
+  body?: unknown,
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST',
+  signal?: AbortSignal
+): Promise<T> {
   return requestJson<T>(url, {
     method,
+    signal,
     headers: { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });

@@ -90,6 +90,7 @@ async function buildAuthState(
 ): Promise<Record<string, unknown>> {
   const rt = pluginManager.getSourceRuntime(sourceId);
   const auth = rt?.capabilities?.['auth@1'] as Record<string, unknown> | undefined;
+  const authorizeUrl = typeof auth?.webLoginAuthorizeUrl === 'string' ? auth.webLoginAuthorizeUrl.trim() : '';
   const saved = authStore.get(sourceId);
   const hasProfile = typeof auth?.getProfile === 'function';
   let profile: unknown = saved?.profile ?? null;
@@ -108,6 +109,7 @@ async function buildAuthState(
 
   return {
     sourceId,
+    pluginId: rt?.pluginId,
     builtIn: false,
     enabled: Boolean(rt),
     supported: Boolean(auth),
@@ -117,7 +119,8 @@ async function buildAuthState(
     password: typeof auth?.passwordLogin === 'function',
     localQuick: typeof auth?.detectLocalAccounts === 'function' && typeof auth?.localQuickLogin === 'function',
     cookie: typeof auth?.restoreSession === 'function' || typeof auth?.credentialLogin === 'function',
-    webLogin: Boolean(auth?.webLoginUrl),
+    webLogin: Boolean(authorizeUrl || auth?.webLoginUrl),
+    webLoginAuthorizeUrl: authorizeUrl || null,
     webLoginUrl: (auth?.webLoginUrl as string | undefined) ?? null,
     webLoginTitle: (auth?.webLoginTitle as string | undefined) ?? null,
     webLoginHint: (auth?.webLoginHint as string | undefined) ?? null,
@@ -308,10 +311,26 @@ export async function tryHandleAuthRoutes(
       sendJson(res, 400, { error: '请填写有效的 Cookie 或凭据内容' });
       return true;
     }
-    await pluginManager.invokeCapability(id, 'auth@1', 'restoreSession', [creds]);
-    const valid = await pluginManager.invokeCapability(id, 'auth@1', 'validate', [creds]).catch(() => true);
-    if (valid === false) {
-      sendJson(res, 401, { error: '凭据校验未通过或已失效' });
+    // 先校验再写入沙盒。未提供校验方法的旧插件仍可恢复会话，校验异常不能视作成功。
+    const auth = pluginManager.getSourceRuntime(id)?.capabilities['auth@1'];
+    if (
+      typeof auth?.webLoginAuthorizeUrl === 'string' &&
+      auth.webLoginAuthorizeUrl.trim() &&
+      (typeof auth.validate !== 'function' || typeof auth.restoreSession !== 'function')
+    ) {
+      sendJson(res, 400, { error: '插件缺少网页授权校验或会话恢复方法' });
+      return true;
+    }
+    if (typeof auth?.validate === 'function') {
+      const valid = await pluginManager.invokeCapability(id, 'auth@1', 'validate', [creds]).catch(() => false);
+      if (valid !== true) {
+        sendJson(res, 401, { error: '凭据校验未通过或已失效' });
+        return true;
+      }
+    }
+    const restored = await pluginManager.invokeCapability(id, 'auth@1', 'restoreSession', [creds]).catch(() => false);
+    if (restored === false || (restored as { ok?: boolean } | null)?.ok === false) {
+      sendJson(res, 401, { error: '恢复登录会话失败' });
       return true;
     }
     const profile = await pluginManager.invokeCapability(id, 'auth@1', 'getProfile', [creds]).catch(() => null);

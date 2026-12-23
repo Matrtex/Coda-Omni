@@ -243,38 +243,32 @@
                                     Style="{StaticResource PrimaryPillButtonStyle}" Height="42" />
                         </StackPanel>
 
-                        <!-- 4. 官方页面登录面板（零 WebView 套壳，由平台插件提供官方地址与提取脚本） -->
-                        <StackPanel x:Name="PanelWebLogin" Visibility="Collapsed" VerticalAlignment="Center">
-                            <shell:IosSquircleBorder CornerRadius="16" Background="{DynamicResource InputBgBrush}"
-                                                     BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75"
-                                                     Padding="14,12" Margin="0,0,0,14" ClipContent="False">
-                                <StackPanel>
-                                    <TextBlock x:Name="WebLoginStep1Text" Text="1. 在系统浏览器中打开平台官方页面完成登录"
-                                               FontSize="12.5" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="WebLoginStep1Desc" Text="完整支持通行密钥、手机号、第三方授权与官方风控验证。"
-                                               FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"
-                                               TextWrapping="Wrap" Margin="0,4,0,10" />
-                                    <Button x:Name="BtnOpenOfficialLogin" Content="打开官方登录页面" Click="OnOpenOfficialLoginClick"
-                                            Style="{StaticResource PrimaryPillButtonStyle}" Height="38" />
+                        <!-- 授权入口只在插件配置了回调时启用，旧插件仍可导入已有凭据。 -->
+                        <ScrollViewer x:Name="PanelWebLogin" Visibility="Collapsed" MaxHeight="395"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <StackPanel x:Name="DirectLoginPanel" Margin="0,6,0,8">
+                                    <TextBlock Text="在授权窗口中完成验证" FontSize="16" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="AuthorizeOrigin" Margin="0,8,0,6" TextWrapping="Wrap" />
+                                    <TextBlock FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                                               TextWrapping="Wrap" Text="请确认授权域名和插件来源。仅在服务提供方的页面输入密码和验证码。授权通过后会自动返回。" />
+                                    <Button x:Name="BtnAuthorize" Style="{StaticResource PrimaryPillButtonStyle}"
+                                            Click="OnAuthorizeClick" Height="42" Margin="0,16,0,8" />
+                                    <Button x:Name="BtnToggleManual" Style="{StaticResource GlassPillButtonStyle}"
+                                            Click="OnToggleManual" Content="使用已有凭据" Height="35" />
                                 </StackPanel>
-                            </shell:IosSquircleBorder>
-
-                            <DockPanel Margin="0,0,0,6">
-                                <Button x:Name="BtnCopyWebSnippet" DockPanel.Dock="Right" Content="复制提取命令"
-                                        Click="OnCopyWebSnippetClick"
-                                        Style="{StaticResource GlassPillButtonStyle}" FontSize="11.5" Padding="10,4" />
-                                <TextBlock x:Name="WebLoginStep2Text" Text="2. 登录后在开发者工具控制台运行提取命令，将凭据粘贴下方"
-                                           FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
-                                           VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" />
-                            </DockPanel>
-                            <TextBox x:Name="TxtWebToken" Tag="粘贴令牌或完整 Cookie 凭据..."
-                                     Style="{StaticResource GlassTextBoxStyle}" Height="92"
-                                     AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
-                                     Padding="12,10" Margin="0,0,0,14" />
-                            <Button x:Name="BtnVerifyWebLogin" Content="验证凭据并登录" Click="OnVerifyWebLoginClick"
-                                    Style="{StaticResource PrimaryPillButtonStyle}" Height="42" />
-                        </StackPanel>
+                                <StackPanel x:Name="ManualLoginPanel">
+                                    <TextBlock x:Name="WebLoginStep1Desc" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,8,0,10" />
+                                    <Button x:Name="BtnOpenOfficialLogin" Content="打开官方登录页面" Click="OnOpenOfficialLoginClick"
+                                            Style="{StaticResource GlassPillButtonStyle}" Height="38" Margin="0,0,0,12" />
+                                    <PasswordBox x:Name="TxtWebToken" Height="38" Padding="10,6" Margin="0,0,0,12"
+                                                 MaxLength="8192" VerticalContentAlignment="Center" />
+                                    <Button x:Name="BtnVerifyWebLogin" Content="验证凭据并登录" Click="OnVerifyWebLoginClick"
+                                            Style="{StaticResource PrimaryPillButtonStyle}" Height="42" />
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
 
                         <!-- 5. Cookie 凭据面板 -->
                         <StackPanel x:Name="PanelCookie" Visibility="Collapsed" VerticalAlignment="Center">

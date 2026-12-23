@@ -31,10 +31,11 @@ public struct PlatformAccountSummary: Identifiable, Equatable, Sendable {
     public let supportsPassword: Bool
     public let supportsCookie: Bool
     public let supportsWebLogin: Bool
+    public let webLoginAuthorizeUrl: String?
+    let authorizationBridgeUrl: String?
     public let webLoginUrl: String?
     public let webLoginTitle: String?
     public let webLoginHint: String?
-    public let webLoginExtractScript: String?
     public let webLoginTokenLabel: String?
     public let loginButtonLabel: String?
     public let hasLibrary: Bool
@@ -42,6 +43,13 @@ public struct PlatformAccountSummary: Identifiable, Equatable, Sendable {
     public let avatarUrl: String?
     public let membershipLabel: String
     public let qrChannels: [QrChannelOption]
+
+    var manualLoginHint: String? {
+        guard let hint = webLoginHint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty else { return nil }
+        let normalized = hint.lowercased().filter { !$0.isWhitespace }
+        let obsolete = ["f12", "控制台", "提取命令", "执行命令", "运行命令", "开发者工具", "console", "devtools", "document.cookie"]
+        return obsolete.contains(where: { normalized.contains($0) }) ? nil : hint
+    }
 
     public init(
         sourceId: String,
@@ -61,10 +69,11 @@ public struct PlatformAccountSummary: Identifiable, Equatable, Sendable {
         supportsPassword: Bool = false,
         supportsCookie: Bool = true,
         supportsWebLogin: Bool = false,
+        webLoginAuthorizeUrl: String? = nil,
+        authorizationBridgeUrl: String? = nil,
         webLoginUrl: String? = nil,
         webLoginTitle: String? = nil,
         webLoginHint: String? = nil,
-        webLoginExtractScript: String? = nil,
         webLoginTokenLabel: String? = nil,
         loginButtonLabel: String? = nil,
         hasLibrary: Bool = true,
@@ -89,11 +98,12 @@ public struct PlatformAccountSummary: Identifiable, Equatable, Sendable {
         self.supportsSms = supportsSms
         self.supportsPassword = supportsPassword
         self.supportsCookie = supportsCookie
-        self.supportsWebLogin = supportsWebLogin
+        self.supportsWebLogin = supportsWebLogin || webLoginAuthorizeUrl?.isEmpty == false
+        self.webLoginAuthorizeUrl = webLoginAuthorizeUrl
+        self.authorizationBridgeUrl = authorizationBridgeUrl
         self.webLoginUrl = webLoginUrl
         self.webLoginTitle = webLoginTitle
         self.webLoginHint = webLoginHint
-        self.webLoginExtractScript = webLoginExtractScript
         self.webLoginTokenLabel = webLoginTokenLabel
         self.loginButtonLabel = loginButtonLabel
         self.hasLibrary = hasLibrary
@@ -211,6 +221,7 @@ public struct BootstrapCatalogResult: Sendable {
 
 extension BridgeClient {
     public func fetchAuthSummary() async -> [PlatformAccountSummary] {
+        let requestedBridge = baseUrl
         if remoteBridgeOnline,
            let json = await getJson(path: "/api/auth/summary"),
            let rows = json["platforms"] as? [[String: Any]] {
@@ -246,10 +257,11 @@ extension BridgeClient {
                     supportsPassword: (auth["password"] as? Bool) ?? false,
                     supportsCookie: (auth["cookie"] as? Bool) ?? false,
                     supportsWebLogin: (auth["webLogin"] as? Bool) ?? false,
+                    webLoginAuthorizeUrl: auth["webLoginAuthorizeUrl"] as? String,
+                    authorizationBridgeUrl: requestedBridge,
                     webLoginUrl: auth["webLoginUrl"] as? String,
                     webLoginTitle: auth["webLoginTitle"] as? String,
                     webLoginHint: auth["webLoginHint"] as? String,
-                    webLoginExtractScript: auth["webLoginExtractScript"] as? String,
                     webLoginTokenLabel: auth["webLoginTokenLabel"] as? String,
                     loginButtonLabel: auth["loginButtonLabel"] as? String,
                     hasLibrary: (auth["hasLibrary"] as? Bool) ?? false,
@@ -359,15 +371,35 @@ extension BridgeClient {
         return await pluginEngine.passwordLogin(sourceId: sourceId, account: account, password: password, countryCode: countryCode)
     }
 
-    public func cookieLogin(sourceId: String, cookie: String) async -> String? {
-        if remoteBridgeOnline {
-            let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sourceId
-            if let json = await sendJson(method: "POST", path: "/api/sources/\(encoded)/auth/cookie", payload: ["cookie": cookie]) {
-                let prof = json["profile"] as? [String: Any]
-                return (prof?["nickname"] as? String) ?? "已认证听友"
+    public func cookieLogin(sourceId: String, cookie: String, authorization: PlatformAccountSummary? = nil) async -> String? {
+        let endpoint = remoteBridgeOnline ? baseUrl : nil
+        if let expected = authorization {
+            guard expected.enabled, expected.supported, expected.sourceId == sourceId,
+                  expected.authorizationBridgeUrl == endpoint,
+                  PluginAuthorizationRequest.endpoint(expected.webLoginAuthorizeUrl) != nil
+            else { return nil }
+            // 授权期间若切换了 Bridge、卸载了插件或变更了授权站点，不能把凭据交给新接收方。
+            if let endpoint {
+                let platforms = await fetchAuthSummary()
+                guard let current = platforms.first(where: { $0.sourceId == sourceId }),
+                      current.enabled, current.supported, current.pluginId == expected.pluginId,
+                      current.webLoginAuthorizeUrl == expected.webLoginAuthorizeUrl,
+                      current.authorizationBridgeUrl == endpoint
+                else { return nil }
             }
         }
-        return await pluginEngine.cookieLogin(sourceId: sourceId, cookie: cookie)
+        guard !Task.isCancelled, endpoint == (remoteBridgeOnline ? baseUrl : nil) else { return nil }
+        if let endpoint {
+            guard let encoded = sourceId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+            let response = await sendJson(
+                method: "POST", path: "/api/sources/\(encoded)/auth/cookie", payload: ["cookie": cookie],
+                pinnedBaseUrl: endpoint
+            )
+            guard let json = response, json["ok"] as? Bool == true, json["loggedIn"] as? Bool == true else { return nil }
+            let prof = json["profile"] as? [String: Any]
+            return (prof?["nickname"] as? String) ?? "已认证听友"
+        }
+        return await pluginEngine.cookieLogin(sourceId: sourceId, cookie: cookie, authorization: authorization)
     }
 
     public func logoutAuth(sourceId: String) async {

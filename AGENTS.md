@@ -27,6 +27,7 @@
 1. **全端原生原则（零 Web 套壳）**：
    - `clients/windows/`、`clients/linux/`、`clients/android/`、`clients/watch/` 以及 `miniapps/*` 必须使用各自平台官方原生 UI 框架与原生音频引擎开发；
    - **严禁**使用 Electron、Tauri WebView、Android WebView、WKWebView 或小程序 `<web-view>` 套壳复用 `clients/web/` 页面。
+   - 插件声明 HTTPS 授权回调时，仅允许 Windows 的 PluginWebAuthWindow 与 Android 的 PluginWebAuthDialog 在独立临时会话中嵌入授权页。Apple 端使用系统授权会话。禁止复用业务页面、注入提取脚本、读取网页 Cookie 或向页面开放原生对象。平台 SDK 和域名仅由外部插件提供。
 2. **纯插件零内置原则（零内置商业平台 / 按需下载本地沙盒 / 严禁破解付费 DRM）**：
    - **Coda-Omni 主仓库严格零内置任何商业音乐平台代码、商业接口地址或商业平台 Logo 图标**，开箱即作为纯净本地无损音乐播放器运行；
    - 用户如需接入在线音乐平台，须自行配置外部插件分发中心（如独立部署的 `Coda-Omni-Hub` 或任意开源插件源），并在各端「音乐平台与插件中心」按需点击「下载」将 `.codaplugin` 插件包拉取至本机隔离沙盒（Windows/Linux/Web/小程序由 `coda-bridge` 运行，Android 由内置 QuickJS 运行，Apple 由内置 JavaScriptCore 运行），随时支持一键卸载；

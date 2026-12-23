@@ -20,7 +20,7 @@
     "build:core": "npm --workspace=@coda-omni/core run build",
     "build:bridge": "npm --workspace=@coda-omni/bridge run build",
     "build:web": "npm --workspace=@coda-omni/web run build",
-    "test": "npm --workspace=@coda-omni/core run test && npm --workspace=@coda-omni/bridge run test",
+    "test": "npm --workspace=@coda-omni/core run test && npm --workspace=@coda-omni/bridge run test && npm --workspace=@coda-omni/web run test",
     "typecheck": "npm run build:core && npm --workspace=@coda-omni/bridge run typecheck && npm --workspace=@coda-omni/web run typecheck",
     "check": "python tools/check_repo.py && npm run typecheck && npm test && npm run build"
   },

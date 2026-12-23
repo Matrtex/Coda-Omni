@@ -3,6 +3,7 @@
 package dev.codaomni.shared
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,6 +32,9 @@ data class PlatformAccountModel(
     val supportsPassword: Boolean = false,
     val supportsCookie: Boolean,
     val supportsWebLogin: Boolean = false,
+    val webLoginAuthorizeUrl: String? = null,
+    val authorizationBridgeUrl: String? = null,
+    val localPluginSha256: String? = null,
     val webLoginUrl: String? = null,
     val webLoginTitle: String? = null,
     val webLoginHint: String? = null,
@@ -94,7 +98,8 @@ data class BootstrapCatalogModel(
 suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = withContext(Dispatchers.IO) {
     if (remoteBridgeOnline) {
         val remote = runCatching {
-            val root = request("GET", "/api/auth/summary")
+            val endpoint = baseUrl
+            val root = request("GET", "/api/auth/summary", expectedBaseUrl = endpoint)
             val arr = root.optJSONArray("platforms") ?: return@runCatching emptyList()
             buildList {
                 for (i in 0 until arr.length()) {
@@ -118,6 +123,7 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                     val rawAvatar = prof?.optCleanStringOrNull("avatarUrl") ?: prof?.optCleanStringOrNull("avatar")
                     val rawIcon = src.optCleanStringOrNull("iconUrl") ?: auth.optCleanStringOrNull("iconUrl")
                     val fullIcon = rawIcon?.let { if (it.startsWith("/")) "$baseUrl$it" else it }
+                    val authorizeUrl = (auth.opt("webLoginAuthorizeUrl") as? String)?.trim()?.takeIf { it.isNotEmpty() }
                     add(
                         PlatformAccountModel(
                             sourceId = srcId,
@@ -136,7 +142,9 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                             supportsSms = auth.optBoolean("sms", false),
                             supportsPassword = auth.optBoolean("password", false),
                             supportsCookie = auth.optBoolean("cookie", false),
-                            supportsWebLogin = auth.optBoolean("webLogin", false),
+                            supportsWebLogin = auth.optBoolean("webLogin", false) || authorizeUrl != null,
+                            webLoginAuthorizeUrl = authorizeUrl,
+                            authorizationBridgeUrl = endpoint,
                             webLoginUrl = auth.optCleanStringOrNull("webLoginUrl"),
                             webLoginTitle = auth.optCleanStringOrNull("webLoginTitle"),
                             webLoginHint = auth.optCleanStringOrNull("webLoginHint"),
@@ -273,15 +281,34 @@ suspend fun BridgeApiClient.passwordLogin(
     pluginEngine.passwordLogin(sourceId, account, password, countryCode)
 }
 
-suspend fun BridgeApiClient.cookieLogin(sourceId: String, cookie: String): String? = withContext(Dispatchers.IO) {
+suspend fun BridgeApiClient.cookieLogin(
+    sourceId: String,
+    cookie: String,
+    authorization: PluginWebAuthorization? = null,
+): String? = withContext(Dispatchers.IO) {
+    if (cookie.isBlank()) return@withContext null
+    if (authorization != null && !authorization.matches(this@cookieLogin, sourceId)) return@withContext null
     if (remoteBridgeOnline) {
         return@withContext runCatching {
+            if (authorization != null) {
+                val current = fetchAuthSummary().firstOrNull { it.sourceId == sourceId }
+                if (current == null || !current.enabled || !current.supported || current.pluginId != authorization.platform.pluginId ||
+                    current.authorizationBridgeUrl != authorization.platform.authorizationBridgeUrl ||
+                    current.webLoginAuthorizeUrl != authorization.platform.webLoginAuthorizeUrl ||
+                    !authorization.matches(this@cookieLogin, sourceId)
+                ) return@runCatching null
+            }
             val enc = URLEncoder.encode(sourceId, "UTF-8")
-            val root = request("POST", "/api/sources/$enc/auth/cookie", JSONObject().put("cookie", cookie.trim()).toString())
-            root.optJSONObject("profile")?.optString("nickname")?.ifBlank { null } ?: "已认证听友"
+            ensureActive()
+            val root = request(
+                "POST", "/api/sources/$enc/auth/cookie", JSONObject().put("cookie", cookie.trim()).toString(),
+                expectedBaseUrl = authorization?.platform?.authorizationBridgeUrl ?: baseUrl,
+            )
+            if (root.opt("ok") != true || root.opt("loggedIn") != true) return@runCatching null
+            root.optJSONObject("profile")?.optCleanStringOrNull("nickname") ?: "已认证听友"
         }.getOrNull()
     }
-    pluginEngine.cookieLogin(sourceId, cookie)
+    pluginEngine.cookieLogin(sourceId, cookie, authorization?.platform)
 }
 
 suspend fun BridgeApiClient.logoutAuth(sourceId: String) = withContext(Dispatchers.IO) {

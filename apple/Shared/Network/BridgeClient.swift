@@ -370,8 +370,9 @@ public final class BridgeClient {
         }
     }
 
-    func sendJson(method: String, path: String, payload: [String: Any]) async -> [String: Any]? {
-        guard !baseUrl.isEmpty, let url = URL(string: "\(baseUrl)\(path)") else { return nil }
+    func sendJson(method: String, path: String, payload: [String: Any], pinnedBaseUrl: String? = nil) async -> [String: Any]? {
+        let target = pinnedBaseUrl ?? baseUrl
+        guard !target.isEmpty, target == baseUrl, let url = URL(string: "\(target)\(path)") else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = method
         if method != "DELETE" || !payload.isEmpty {
@@ -379,7 +380,9 @@ public final class BridgeClient {
             req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         }
         do {
-            let (data, resp) = try await session.data(for: req)
+            // 提交登录凭据时锁定原始 Bridge，禁止重定向将请求体转发至其他站点。
+            let delegate = pinnedBaseUrl.map { _ in NoRedirectSessionDelegate() }
+            let (data, resp) = try await session.data(for: req, delegate: delegate)
             guard let status = (resp as? HTTPURLResponse)?.statusCode, (200...299).contains(status) else { return nil }
             return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         } catch {

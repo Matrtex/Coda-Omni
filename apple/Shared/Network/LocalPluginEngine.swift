@@ -1,5 +1,6 @@
 // Apple 全端本地纯插件引擎核心：统筹 JavaScriptCore 插件生命周期、插件中心按需下载/卸载与全平台原生登录态。
 
+import CoreFoundation
 import Foundation
 
 public final class LocalPluginEngine {
@@ -263,10 +264,10 @@ public final class LocalPluginEngine {
                     supportsPassword: (inspect["password"] as? Bool) ?? false,
                     supportsCookie: (inspect["cookie"] as? Bool) ?? false,
                     supportsWebLogin: (inspect["webLogin"] as? Bool) ?? false,
+                    webLoginAuthorizeUrl: inspect["webLoginAuthorizeUrl"] as? String,
                     webLoginUrl: jsonStr(inspect, "webLoginUrl").isEmpty ? nil : jsonStr(inspect, "webLoginUrl"),
                     webLoginTitle: jsonStr(inspect, "webLoginTitle").isEmpty ? nil : jsonStr(inspect, "webLoginTitle"),
                     webLoginHint: jsonStr(inspect, "webLoginHint").isEmpty ? nil : jsonStr(inspect, "webLoginHint"),
-                    webLoginExtractScript: jsonStr(inspect, "webLoginExtractScript").isEmpty ? nil : jsonStr(inspect, "webLoginExtractScript"),
                     webLoginTokenLabel: jsonStr(inspect, "webLoginTokenLabel").isEmpty ? nil : jsonStr(inspect, "webLoginTokenLabel"),
                     loginButtonLabel: jsonStr(inspect, "loginButtonLabel").isEmpty ? nil : jsonStr(inspect, "loginButtonLabel"),
                     hasLibrary: (inspect["hasLibrary"] as? Bool) ?? false,
@@ -380,20 +381,44 @@ public final class LocalPluginEngine {
         }
     }
 
-    public func cookieLogin(sourceId: String, cookie: String) async -> String? {
+    public func cookieLogin(sourceId: String, cookie: String, authorization: PlatformAccountSummary? = nil) async -> String? {
         let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let (rec, host) = await findHost(forSource: sourceId) else { return nil }
-        let credsObj: [String: Any] = ["cookie": trimmed]
-        if let inspect = try? await host.inspectAuth(sourceId: rec.sourceId),
-           (inspect["hasValidate"] as? Bool) == true {
-            let valid = try? await host.invoke(sourceId: rec.sourceId, capability: "auth@1", method: "validate", args: [credsObj])
-            if let b = valid as? Bool, !b { return nil }
-            if let dict = valid as? [String: Any], (dict["valid"] as? Bool) == false { return nil }
+        guard !trimmed.isEmpty, !Task.isCancelled,
+              let (rec, host) = await findHost(forSource: sourceId),
+              let inspect = try? await host.inspectAuth(sourceId: rec.sourceId),
+              inspect["cookie"] as? Bool == true,
+              let hasValidate = inspect["hasValidate"] as? Bool
+        else { return nil }
+        if !jsonStr(inspect, "webLoginAuthorizeUrl").isEmpty,
+           !hasValidate || inspect["hasRestoreSession"] as? Bool != true { return nil }
+        if let expected = authorization {
+            guard expected.authorizationBridgeUrl == nil, expected.pluginId == rec.id, expected.sourceId == rec.sourceId,
+                  let address = inspect["webLoginAuthorizeUrl"] as? String, address == expected.webLoginAuthorizeUrl
+            else { return nil }
         }
-        let res = (try? await host.invoke(sourceId: rec.sourceId, capability: "auth@1", method: "credentialLogin", args: [trimmed])) as? [String: Any]
-        _ = try? await host.invoke(sourceId: rec.sourceId, capability: "auth@1", method: "restoreSession", args: [credsObj])
-        let fin = await finalizeAuthResult(host: host, sourceId: rec.sourceId, res: res, fallbackCredential: trimmed)
-        return fin.ok ? fin.nickname : nil
+        let credsObj: [String: Any] = ["cookie": trimmed]
+        do {
+            // 声明校验能力的插件必须明确确认成功，异常、空返回及旧回调均不能写入会话。
+            try Task.checkCancellation()
+            if hasValidate {
+                let valid = try await host.invoke(sourceId: rec.sourceId, capability: "auth@1", method: "validate", args: [credsObj])
+                guard let number = valid as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID(), number.boolValue else { return nil }
+            }
+            try Task.checkCancellation()
+            var res: [String: Any]?
+            if inspect["hasCredentialLogin"] as? Bool == true {
+                let reply = try await host.invoke(sourceId: rec.sourceId, capability: "auth@1", method: "credentialLogin", args: [trimmed])
+                res = reply as? [String: Any]
+                if reply as? Bool == false || res?["ok"] as? Bool == false { return nil }
+            }
+            let fin = await finalizeAuthResult(
+                host: host, sourceId: rec.sourceId, res: res, fallbackCredential: trimmed,
+                requireRestore: inspect["hasRestoreSession"] as? Bool == true
+            )
+            return fin.ok ? fin.nickname : nil
+        } catch {
+            return nil
+        }
     }
 
     public func logout(sourceId: String) async {
@@ -416,7 +441,8 @@ public final class LocalPluginEngine {
         host: JscPluginHost,
         sourceId: String,
         res: [String: Any]?,
-        fallbackCredential: String = ""
+        fallbackCredential: String = "",
+        requireRestore: Bool = false
     ) async -> AuthActionResult {
         let extracted = extractCookieCredential(res)
         let cred = extracted.isEmpty ? fallbackCredential : extracted
@@ -424,7 +450,15 @@ public final class LocalPluginEngine {
             return AuthActionResult(ok: false, message: jsonStr(res, "message").isEmpty ? "平台未返回有效凭据" : jsonStr(res, "message"))
         }
         let credsArg: [String: Any] = ["cookie": cred]
-        _ = try? await host.invoke(sourceId: sourceId, capability: "auth@1", method: "restoreSession", args: [credsArg])
+        guard !Task.isCancelled else { return AuthActionResult(ok: false) }
+        do {
+            let restored = try await host.invoke(sourceId: sourceId, capability: "auth@1", method: "restoreSession", args: [credsArg])
+            if requireRestore && (restored as? Bool == false || (restored as? [String: Any])?["ok"] as? Bool == false) {
+                return AuthActionResult(ok: false)
+            }
+        } catch {
+            if requireRestore { return AuthActionResult(ok: false) }
+        }
         var prof = res?["profile"] as? [String: Any]
         if prof == nil {
             prof = (try? await host.invoke(sourceId: sourceId, capability: "auth@1", method: "getProfile", args: [credsArg])) as? [String: Any]
@@ -433,7 +467,15 @@ public final class LocalPluginEngine {
         if mem == nil {
             mem = (try? await host.invoke(sourceId: sourceId, capability: "auth@1", method: "getMembership", args: [credsArg])) as? [String: Any]
         }
-        saveAuthSession(sourceId: sourceId, credential: cred, profile: prof, membership: mem)
+        // 网络等待期间插件可能已被停用、卸载或替换，旧实例不得回写凭据。
+        let saved: Bool = {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !Task.isCancelled, hosts[host.plugin.id] === host else { return false }
+            saveAuthSession(sourceId: sourceId, credential: cred, profile: prof, membership: mem)
+            return true
+        }()
+        guard saved else { return AuthActionResult(ok: false) }
         let fallbackNick = jsonStr(res, "nickname")
         let nick = !jsonStr(prof, "nickname").isEmpty ? jsonStr(prof, "nickname") : (fallbackNick.isEmpty ? "已认证听友" : fallbackNick)
         return AuthActionResult(ok: true, nickname: nick, message: "登录成功")

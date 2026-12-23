@@ -1,5 +1,8 @@
 // 平台账号登录与资料库同步客户端（共享 BridgeHttpTransport，对接 /api/auth/* 与 /api/sources/*/library）。
 
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
 using System.Text.Json;
 using CodaOmni.Windows.Models;
 
@@ -8,6 +11,14 @@ namespace CodaOmni.Windows.Services;
 public sealed class BridgeAuthClient
 {
     private readonly BridgeHttpTransport _transport;
+    // 账号来源和凭据提交均固定在同一 Bridge，拒绝将请求体重定向到别处。
+    private static readonly HttpClient AuthorizationHttp = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    }) { Timeout = TimeSpan.FromSeconds(15) };
 
     public string BaseUrl
     {
@@ -23,14 +34,18 @@ public sealed class BridgeAuthClient
     public async Task<List<PlatformAccountItem>> GetAuthSummaryAsync() =>
         (await FetchAccountSnapshotAsync()).Accounts;
 
-    internal async Task<(List<PlatformAccountItem> Accounts, Dictionary<string, string> Owners)> FetchAccountSnapshotAsync()
+    internal async Task<(List<PlatformAccountItem> Accounts, Dictionary<string, string> Owners)> FetchAccountSnapshotAsync(
+        CancellationToken cancellationToken = default)
     {
         var result = new List<PlatformAccountItem>();
         var owners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            using var doc = await _transport.GetJsonAsync("/api/auth/summary");
-            if (doc is null || !doc.RootElement.TryGetProperty("platforms", out var list))
+            var bridge = BaseUrl;
+            using var response = await AuthorizationHttp.GetAsync($"{bridge}/api/auth/summary", cancellationToken);
+            response.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            if (bridge != BaseUrl || !doc.RootElement.TryGetProperty("platforms", out var list))
                 throw new JsonException("缺少平台账号列表");
             foreach (var item in list.EnumerateArray())
             {
@@ -122,7 +137,12 @@ public sealed class BridgeAuthClient
                     SupportsPassword = auth.TryGetProperty("password", out var pwd) && pwd.GetBoolean(),
                     SupportsLocalQuick = auth.TryGetProperty("localQuick", out var lq) && lq.GetBoolean(),
                     SupportsCookie = auth.TryGetProperty("cookie", out var ck) && ck.GetBoolean(),
-                    SupportsWebLogin = auth.TryGetProperty("webLogin", out var wl) && wl.GetBoolean(),
+                    AuthorizationBridgeUrl = bridge,
+                    SupportsWebLogin = auth.TryGetProperty("webLogin", out var wl) && wl.ValueKind == JsonValueKind.True ||
+                        auth.TryGetProperty("webLoginAuthorizeUrl", out var direct) && direct.ValueKind == JsonValueKind.String &&
+                        !string.IsNullOrWhiteSpace(direct.GetString()),
+                    WebLoginAuthorizeUrl = auth.TryGetProperty("webLoginAuthorizeUrl", out var authorizeUrl)
+                        && authorizeUrl.ValueKind == JsonValueKind.String ? authorizeUrl.GetString() : null,
                     WebLoginUrl = auth.TryGetProperty("webLoginUrl", out var wlu) && wlu.ValueKind == JsonValueKind.String
                         ? wlu.GetString()
                         : null,
@@ -264,9 +284,35 @@ public sealed class BridgeAuthClient
         return ExtractProfileNickname(text);
     }
 
-    public async Task<string?> CookieLoginAsync(string sourceId, string cookie)
+    public async Task<string?> BindAuthorizationAsync(PlatformAccountItem platform, string credential,
+        CancellationToken cancellationToken = default)
     {
-        var text = await _transport.PostJsonStrictAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/cookie", new { cookie });
+        if (platform.AuthorizationBridgeUrl is not { } bridge || bridge != BaseUrl || !platform.Enabled ||
+            !platform.Supported || PluginAuthorization.Https(platform.WebLoginAuthorizeUrl) is null)
+            throw new InvalidOperationException("授权配置已变更");
+        var (accounts, _) = await FetchAccountSnapshotAsync(cancellationToken);
+        var current = accounts.SingleOrDefault(a => a.SourceId == platform.SourceId);
+        if (current is not { Enabled: true, Supported: true, SupportsWebLogin: true } ||
+            current.AuthorizationBridgeUrl != bridge || current.PluginId != platform.PluginId ||
+            current.WebLoginAuthorizeUrl != platform.WebLoginAuthorizeUrl)
+            throw new InvalidOperationException("平台配置已变更");
+        return await CookieLoginAsync(platform.SourceId, credential, bridge, cancellationToken);
+    }
+
+    public async Task<string?> CookieLoginAsync(string sourceId, string cookie, string? expectedBridge = null,
+        CancellationToken cancellationToken = default)
+    {
+        var bridge = expectedBridge ?? BaseUrl;
+        if (bridge != BaseUrl || sourceId is "" or "." or ".." || string.IsNullOrWhiteSpace(cookie))
+            throw new InvalidOperationException("平台或凭据无效");
+        using var response = await AuthorizationHttp.PostAsJsonAsync(
+            $"{bridge}/api/sources/{Uri.EscapeDataString(sourceId)}/auth/cookie", new { cookie }, cancellationToken);
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException("平台未能验证凭据，请检查账号和网络");
+        var text = await response.Content.ReadAsStringAsync(cancellationToken);
+        using var doc = JsonDocument.Parse(text);
+        if (!doc.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True ||
+            !doc.RootElement.TryGetProperty("loggedIn", out var loggedIn) || loggedIn.ValueKind != JsonValueKind.True)
+            throw new InvalidOperationException("平台未确认登录");
         return ExtractProfileNickname(text);
     }
 
