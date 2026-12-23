@@ -20,6 +20,7 @@ public partial class SidebarView : UserControl
     public event EventHandler<PlatformAccountItem>? PlatformLoginRequested;
 
     private MainViewModel? Vm => DataContext as MainViewModel;
+    private int _popoverAnimGen;
     public bool IsSourcePopoverOpen { get; private set; }
 
     public SidebarView()
@@ -159,18 +160,28 @@ public partial class SidebarView : UserControl
     {
         if (!IsSourcePopoverOpen && SourcePopoverOverlay.Visibility != Visibility.Visible) return;
         IsSourcePopoverOpen = false;
+        var gen = ++_popoverAnimGen;
         if (instant)
         {
+            SourcePopoverGlass.SuspendBackdropSync = false;
             SourcePopoverCard.BeginAnimation(OpacityProperty, null);
+            SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            SourcePopoverTranslate.BeginAnimation(TranslateTransform.YProperty, null);
             SourcePopoverCard.Opacity = 0.0;
             SourcePopoverOverlay.Visibility = Visibility.Collapsed;
             return;
         }
+        SourcePopoverGlass.SuspendBackdropSync = true;
         var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
         var fadeOut = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease };
         fadeOut.Completed += (_, _) =>
         {
-            if (!IsSourcePopoverOpen) SourcePopoverOverlay.Visibility = Visibility.Collapsed;
+            if (_popoverAnimGen == gen && !IsSourcePopoverOpen)
+            {
+                SourcePopoverOverlay.Visibility = Visibility.Collapsed;
+                SourcePopoverGlass.SuspendBackdropSync = false;
+            }
         };
         SourcePopoverCard.BeginAnimation(OpacityProperty, fadeOut);
         SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
@@ -191,12 +202,15 @@ public partial class SidebarView : UserControl
     private void OpenSourcePopover()
     {
         IsSourcePopoverOpen = true;
+        var gen = ++_popoverAnimGen;
         if (BtnSourcePicker.IsLoaded && SidebarRootGrid.IsLoaded)
         {
             var bottomLeft = BtnSourcePicker.TranslatePoint(new Point(0, BtnSourcePicker.ActualHeight + 6), SidebarRootGrid);
             SourcePopoverCard.Margin = new Thickness(12, Math.Max(90, bottomLeft.Y), 12, 0);
         }
-        // 首次展开前先完成一次静态布局测量并立即绑定实时 GPU 折射背景，彻底杜绝首帧残留旧灰底或取景错位
+        // 在无缩放静息坐标下先完成静态布局测量并锁定实景折射取景框，再于整段 220ms 弹性展开期间冻结 Viewbox，
+        // 彻底杜绝 IsVisibleChanged(Loaded) 与 150ms fadeIn 回调在 BackEase 过冲瞬间重算取景框引发的背景闪烁。
+        SourcePopoverGlass.SuspendBackdropSync = false;
         SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         SourcePopoverTranslate.BeginAnimation(TranslateTransform.YProperty, null);
@@ -210,18 +224,23 @@ public partial class SidebarView : UserControl
         SourcePopoverOverlay.UpdateLayout();
         if (Vm is not null) UpdateSourceSelectorVisuals(Vm.SelectedPlatformId, Vm.IsLightTheme);
         SyncLiquidGlassBackdrops();
+        SourcePopoverGlass.SuspendBackdropSync = true;
 
         var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.24 };
         var fade = new CubicEase { EasingMode = EasingMode.EaseOut };
         var dur = TimeSpan.FromMilliseconds(220);
-        var fadeIn = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = fade };
-        fadeIn.Completed += (_, _) =>
+        var scaleYAnim = new DoubleAnimation(0.94, 1.0, dur) { EasingFunction = spring };
+        scaleYAnim.Completed += (_, _) =>
         {
-            if (IsSourcePopoverOpen) SyncLiquidGlassBackdrops();
+            if (_popoverAnimGen == gen && IsSourcePopoverOpen)
+            {
+                SourcePopoverGlass.SuspendBackdropSync = false;
+                SyncLiquidGlassBackdrops();
+            }
         };
-        SourcePopoverCard.BeginAnimation(OpacityProperty, fadeIn);
+        SourcePopoverCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = fade });
         SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1.0, dur) { EasingFunction = spring });
-        SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1.0, dur) { EasingFunction = spring });
+        SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleYAnim);
         SourcePopoverTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-6.0, 0.0, dur) { EasingFunction = spring });
     }
 

@@ -84,6 +84,9 @@ public partial class LiquidGlassSurface : UserControl
         set => SetValue(PressGlowProperty, value);
     }
 
+    /// 浮层展开或收起缩放动画期间暂挂取景框更新，避免 TranslatePoint 采到缩放/过冲中间态坐标导致展开后背景闪烁跳变。
+    public bool SuspendBackdropSync { get; set; }
+
     private FrameworkElement? ActiveBackdropSource => BackdropSource ?? _manualBackdropSource;
 
     public LiquidGlassSurface()
@@ -133,10 +136,10 @@ public partial class LiquidGlassSurface : UserControl
 
     private void ScheduleBackdropSync()
     {
-        if (!IsGlassActive || ActiveBackdropSource is null) return;
+        if (!IsGlassActive || SuspendBackdropSync || ActiveBackdropSource is null) return;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
-            if (ActiveBackdropSource is { } src) SyncBackdrop(src);
+            if (!SuspendBackdropSync && ActiveBackdropSource is { } src) SyncBackdrop(src);
         });
     }
 
@@ -144,7 +147,7 @@ public partial class LiquidGlassSurface : UserControl
     public void SyncBackdrop(FrameworkElement backdropSource)
     {
         _manualBackdropSource = backdropSource;
-        if (!IsGlassActive) return;
+        if (!IsGlassActive || SuspendBackdropSync) return;
 
         var w = ActualWidth;
         var h = ActualHeight;

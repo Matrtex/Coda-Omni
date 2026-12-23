@@ -68,6 +68,8 @@ public sealed partial class MainViewModel
         }
         else if (BridgeOnline)
         {
+            // 音频流与歌词真并发拉取，切歌后零串行等待
+            var lyricsTask = _bridge.Media.ResolveLyricsAsync(song, ct);
             var resolved = await _bridge.Media.ResolveAudioAsync(song, PreferredQuality, ct);
             if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
             if (resolved is null)
@@ -79,6 +81,18 @@ public sealed partial class MainViewModel
             _audio.PlayUri(new Uri(resolved.Value.Url));
             _sessionStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             StatusMessage = $"正在播放：{song.Title} · {QualityLabel}";
+
+            var (lrc, trans, roman) = await lyricsTask;
+            if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
+            if (!string.IsNullOrWhiteSpace(lrc))
+            {
+                ApplyParsedLyrics(LyricParser.ParseLrc(lrc, trans, filterMetadata: true, roman));
+            }
+            else
+            {
+                CurrentLyricLine = "暂无同步歌词";
+            }
+            return;
         }
 
         if (BridgeOnline)

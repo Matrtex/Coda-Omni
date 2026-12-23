@@ -19,14 +19,7 @@ public partial class NowPlayingPageView
     private const double InertiaFriction = 4.6;
     private const double WheelStepFactor = 0.78;
 
-    private enum LyricsScrollMode
-    {
-        Idle,
-        FollowSpring,
-        Dragging,
-        WheelSmooth,
-        Inertia
-    }
+    private enum LyricsScrollMode { Idle, FollowSpring, Dragging, WheelSmooth, Inertia }
 
     private readonly Stopwatch _physicsClock = new();
     private readonly DispatcherTimer _manualResumeTimer = new();
@@ -47,6 +40,10 @@ public partial class NowPlayingPageView
 
     private bool _isManualBrowsing;
     private int _lastManualFocusIdx = -1;
+    private bool _pendingLayoutScroll;
+    private bool _pendingLayoutScrollInstant;
+    private bool _pendingDispatchScroll;
+    private bool _pendingDispatchInstant;
 
     private void InitializeLyricsScrollEngine()
     {
@@ -57,7 +54,61 @@ public partial class NowPlayingPageView
     private void DisposeLyricsScrollEngine()
     {
         _manualResumeTimer.Stop();
+        ClearPendingLayoutScroll();
+        ResetPointerDragFlags();
         DetachScrollPhysics();
+    }
+
+    private void ClearPendingLayoutScroll()
+    {
+        if (!_pendingLayoutScroll) return;
+        _pendingLayoutScroll = false;
+        LyricsItemsControl.LayoutUpdated -= OnLyricsItemsLayoutUpdated;
+    }
+
+    private void ResetPointerDragFlags()
+    {
+        _isPointerDown = false;
+        _isPointerDragging = false;
+        _scrollMode = LyricsScrollMode.Idle;
+        _scrollVelocity = 0.0;
+        LyricsScrollViewer.ClearValue(CursorProperty);
+        if (LyricsScrollViewer.IsMouseCaptured) LyricsScrollViewer.ReleaseMouseCapture();
+    }
+
+    /// 优先同步聚焦定位；若容器尚未完成布局，采用高于 16ms 渲染定时器的 DataBind 优先级与单次 LayoutUpdated 补位，彻底杜绝饥饿卡死。
+    private void RequestScrollToActiveLyric(bool instant)
+    {
+        if (!IsVisible || _activeRightMode != "lyrics" || Vm is not { ActiveLyricIndex: >= 0 } vm) return;
+        if (TryScrollLyricIntoFocus(vm.ActiveLyricIndex, instant)) { ClearPendingLayoutScroll(); return; }
+        _pendingLayoutScrollInstant = _pendingLayoutScrollInstant || instant;
+        if (!_pendingLayoutScroll) { _pendingLayoutScroll = true; LyricsItemsControl.LayoutUpdated += OnLyricsItemsLayoutUpdated; }
+        _pendingDispatchInstant = _pendingDispatchInstant || instant;
+        if (_pendingDispatchScroll) return;
+        _pendingDispatchScroll = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.DataBind, () =>
+        {
+            _pendingDispatchScroll = false;
+            var useInstant = _pendingDispatchInstant;
+            _pendingDispatchInstant = false;
+            if (!IsVisible || _activeRightMode != "lyrics" || _isManualBrowsing || Vm is not { ActiveLyricIndex: >= 0 } liveVm) return;
+            if (TryScrollLyricIntoFocus(liveVm.ActiveLyricIndex, useInstant)) ClearPendingLayoutScroll();
+        });
+    }
+
+    private void OnLyricsItemsLayoutUpdated(object? sender, EventArgs e)
+    {
+        if (!_pendingLayoutScroll) return;
+        if (!IsVisible || _activeRightMode != "lyrics" || _isManualBrowsing || Vm is not { ActiveLyricIndex: >= 0 } vm)
+        {
+            ClearPendingLayoutScroll();
+            return;
+        }
+        if (TryScrollLyricIntoFocus(vm.ActiveLyricIndex, _pendingLayoutScrollInstant))
+        {
+            _pendingLayoutScrollInstant = false;
+            ClearPendingLayoutScroll();
+        }
     }
 
     private void EnsurePhysicsRunning()
@@ -78,19 +129,32 @@ public partial class NowPlayingPageView
 
     private void OnActiveLyricIndexChanged(int activeIdx)
     {
-        if (activeIdx < 0 || LyricsStagePanel.Visibility != Visibility.Visible) return;
+        if (activeIdx < 0 || !IsVisible || _activeRightMode != "lyrics") return;
+        // 自愈守卫：若未在拖拽/惯性滑行且回弹倒计时已停，绝不允许手动浏览标志滞留锁死自动跟随
         if (_isManualBrowsing)
         {
-            ApplyContinuousLyricsFocus();
-            return;
+            var activelyInteracting = _isPointerDragging
+                || _scrollMode is LyricsScrollMode.Dragging or LyricsScrollMode.WheelSmooth or LyricsScrollMode.Inertia
+                || _manualResumeTimer.IsEnabled;
+            if (!activelyInteracting && Vm is { IsPlaying: true })
+            {
+                ClearManualLyricsBrowse(recenter: false);
+            }
+            else
+            {
+                ApplyContinuousLyricsFocus();
+                return;
+            }
         }
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollLyricIntoFocus(activeIdx, instant: false));
+        RequestScrollToActiveLyric(instant: false);
     }
 
-    private void ScrollLyricIntoFocus(int index, bool instant)
+    private void ScrollLyricIntoFocus(int index, bool instant) => TryScrollLyricIntoFocus(index, instant);
+
+    private bool TryScrollLyricIntoFocus(int index, bool instant)
     {
         var desired = ComputeFocusOffsetForLine(index);
-        if (!desired.HasValue) return;
+        if (!desired.HasValue) return false;
         var clamped = ClampScrollOffset(desired.Value);
 
         if (instant)
@@ -103,13 +167,14 @@ public partial class NowPlayingPageView
             LyricsScrollViewer.ScrollToVerticalOffset(clamped);
             ApplyContinuousLyricsFocus();
             DetachScrollPhysics();
-            return;
+            return true;
         }
 
         _currentOffset = LyricsScrollViewer.VerticalOffset;
         _targetOffset = clamped;
         _scrollMode = LyricsScrollMode.FollowSpring;
         EnsurePhysicsRunning();
+        return true;
     }
 
     private double? ComputeFocusOffsetForLine(int index)
@@ -120,7 +185,9 @@ public partial class NowPlayingPageView
             return null;
         }
         var viewportH = LyricsScrollViewer.ViewportHeight;
-        if (viewportH <= 1.0) return null;
+        if (viewportH <= 1.0 || container.ActualHeight <= 1.0) return null;
+        // 多行歌词尚未完成首次测量（ScrollableHeight 仍为 0）时返回空，等待 LayoutUpdated 补位而不错误钳制到 0
+        if (LyricsItemsControl.Items.Count > 2 && LyricsScrollViewer.ScrollableHeight <= 1.0) return null;
         try
         {
             var pt = container.TranslatePoint(new Point(0, 0), LyricsItemsControl);
@@ -142,8 +209,15 @@ public partial class NowPlayingPageView
     {
         if (!IsVisible || _activeRightMode != "lyrics")
         {
+            ResetPointerDragFlags();
             DetachScrollPhysics();
             return;
+        }
+
+        if ((_isPointerDown || _isPointerDragging || _scrollMode == LyricsScrollMode.Dragging)
+            && Mouse.LeftButton != MouseButtonState.Pressed)
+        {
+            FinishPointerDrag(releaseVelocity: false);
         }
 
         var dt = Math.Clamp(_physicsClock.Elapsed.TotalSeconds, 0.001, 0.05);
@@ -159,6 +233,12 @@ public partial class NowPlayingPageView
         {
             case LyricsScrollMode.FollowSpring:
             {
+                if (Vm is { ActiveLyricIndex: >= 0 } liveVm
+                    && ComputeFocusOffsetForLine(liveVm.ActiveLyricIndex) is { } liveDesired)
+                {
+                    var liveClamped = ClampScrollOffset(liveDesired);
+                    if (Math.Abs(liveClamped - _targetOffset) > 1.0) _targetOffset = liveClamped;
+                }
                 // 临界阻尼弹簧：切句与回弹速度连续、无过冲抖动，呈现细腻流动感
                 var disp = _currentOffset - _targetOffset;
                 var accel = -SpringOmega * SpringOmega * disp - 2.0 * SpringOmega * _scrollVelocity;
@@ -267,7 +347,12 @@ public partial class NowPlayingPageView
 
     private void OnLyricsDragMouseMove(object sender, MouseEventArgs e)
     {
-        if (!_isPointerDown || e.LeftButton != MouseButtonState.Pressed) return;
+        if (!_isPointerDown) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            FinishPointerDrag(releaseVelocity: _isPointerDragging);
+            return;
+        }
         var pos = e.GetPosition(LyricsScrollViewer);
         var dy = pos.Y - _dragStartPoint.Y;
 
@@ -473,9 +558,9 @@ public partial class NowPlayingPageView
         _isManualBrowsing = false;
         _lastManualFocusIdx = -1;
         Vm?.SetManualLyricFocusIndex(null);
-        if (recenter && Vm is { ActiveLyricIndex: >= 0 } && LyricsStagePanel.Visibility == Visibility.Visible)
+        if (recenter && Vm is { ActiveLyricIndex: >= 0 } && IsVisible && _activeRightMode == "lyrics")
         {
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ScrollLyricIntoFocus(Vm.ActiveLyricIndex, instant: false));
+            RequestScrollToActiveLyric(instant: false);
         }
         else
         {
@@ -494,10 +579,7 @@ public partial class NowPlayingPageView
         {
             ClearManualLyricsBrowse(recenter: false);
             Vm.SeekToMs(line.StartMs);
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-            {
-                if (Vm is { ActiveLyricIndex: >= 0 }) ScrollLyricIntoFocus(Vm.ActiveLyricIndex, instant: false);
-            });
+            RequestScrollToActiveLyric(instant: false);
         }
     }
 }

@@ -141,38 +141,57 @@ suspend fun LocalPluginEngine.resolveAudio(song: SongModel, quality: String = "l
     if (primaryPair != null) {
         val (rec, host) = primaryPair
         if (host.hasCapability(rec.sourceId, "playback.audio@1")) {
-            primaryResult = withTimeoutOrNull(ENGINE_FEED_TIMEOUT_MS) {
-                invokeResolveAudio(host, rec.sourceId, song, normQ)
+            primaryResult = withTimeoutOrNull(ENGINE_FALLBACK_TIMEOUT_MS) {
+                invokeResolveAudio(host, rec.sourceId, song, normQ, allowStandardFallback = true, targetDurationMs = song.durationMs)
             }
         }
     }
     if (primaryResult != null && !primaryResult.isTrial) return primaryResult
 
-    // 主源返回试听或失败时，并发跨已下载其他插件匹配原唱完整音源
+    // 主源返回试听或失败时，严格按原唱匹配分值并发跨源解析（正版音乐平台原唱绝对优先于 UGC，且拦截版权语音提示短音频）
     val primaryArtist = song.artistText.substringBefore('/').trim()
+    val query = if (primaryArtist.isBlank() || primaryArtist == "未知歌手") song.title else "${song.title} $primaryArtist"
     val others = enabledHosts().filter { (rec, host) ->
         !rec.sourceId.equals(song.sourceId, true) &&
             host.hasCapability(rec.sourceId, "search@1") &&
             host.hasCapability(rec.sourceId, "playback.audio@1")
     }
-    val matched = coroutineScope {
+    val ranked = coroutineScope {
         others.map { (rec, host) ->
             async(Dispatchers.IO) {
-                withTimeoutOrNull(ENGINE_FALLBACK_TIMEOUT_MS) {
-                    val cands = searchSongs("${song.title} $primaryArtist", rec.sourceId)
-                    val best = cands.firstOrNull { c ->
-                        val titleOk = c.title.equals(song.title, true) || c.title.contains(song.title, true)
-                        val artistOk = primaryArtist.isBlank() || c.artistText.contains(primaryArtist, true)
-                        titleOk && artistOk
-                    } ?: cands.firstOrNull { c ->
-                        c.title.contains(song.title, true) || song.title.contains(c.title, true)
-                    } ?: return@withTimeoutOrNull null
-                    invokeResolveAudio(host, rec.sourceId, best, normQ)?.takeIf { !it.isTrial }
+                withTimeoutOrNull(3_200L) {
+                    val cands = searchSongs(query, rec.sourceId)
+                    val best = cands.take(8)
+                        .mapNotNull { c -> scoreCrossMatchCandidate(song, rec.sourceId, c)?.let { it to c } }
+                        .maxByOrNull { it.first }
+                        ?: return@withTimeoutOrNull null
+                    Triple(best.first, rec.sourceId to host, best.second)
                 }
             }
-        }.awaitAll().firstOrNull { it != null }
+        }.awaitAll().filterNotNull().sortedByDescending { it.first }
     }
-    return matched ?: primaryResult
+    val officialCandidates = ranked.filter { it.first >= 200 }
+    val ugcCandidates = ranked.filter { it.first < 200 }
+
+    suspend fun resolveFirstFull(batch: List<Triple<Int, Pair<String, QuickJsPluginHost>, SongModel>>): ResolvedAudioModel? {
+        if (batch.isEmpty()) return null
+        return coroutineScope {
+            batch.map { (score, pair, hit) ->
+                async(Dispatchers.IO) {
+                    withTimeoutOrNull(3_500L) {
+                        val dur = if (song.durationMs > 0L) song.durationMs else hit.durationMs
+                        invokeResolveAudio(pair.second, pair.first, hit, normQ, allowStandardFallback = false, targetDurationMs = dur)
+                            ?.takeIf { !it.isTrial }
+                            ?.let { score to it }
+                    }
+                }
+            }.awaitAll().filterNotNull().maxByOrNull { it.first }?.second
+        }
+    }
+
+    return resolveFirstFull(officialCandidates)
+        ?: resolveFirstFull(ugcCandidates.take(2))
+        ?: primaryResult
 }
 
 private suspend fun invokeResolveAudio(
@@ -180,12 +199,13 @@ private suspend fun invokeResolveAudio(
     sourceId: String,
     song: SongModel,
     quality: String,
+    allowStandardFallback: Boolean = true,
+    targetDurationMs: Long = 0L,
 ): ResolvedAudioModel? {
     val songObj = songToPluginJson(song)
     val tiers = buildList {
         add(quality)
-        if (quality != "exhigh" && quality != "standard") add("exhigh")
-        if (quality != "standard") add("standard")
+        if (allowStandardFallback && quality != "standard") add("standard")
     }
     var res: JSONObject? = null
     for (tier in tiers) {
@@ -220,7 +240,9 @@ private suspend fun invokeResolveAudio(
             if (v.isNotEmpty()) headers[k] = v
         }
     }
-    return ResolvedAudioModel(url = url, qualityLabel = label, headers = headers, isTrial = isTrial)
+    val rawModel = ResolvedAudioModel(url = url, qualityLabel = label, headers = headers, isTrial = isTrial)
+    val effDur = if (targetDurationMs > 0L) targetDurationMs else song.durationMs
+    return validateResolvedAudioStream(rawModel, effDur)
 }
 
 suspend fun LocalPluginEngine.resolveLyrics(song: SongModel): Triple<String?, String?, String?> {

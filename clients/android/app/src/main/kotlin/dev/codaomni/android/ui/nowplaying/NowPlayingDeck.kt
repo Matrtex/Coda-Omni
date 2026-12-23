@@ -54,10 +54,11 @@ import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.LoopMode
 import dev.codaomni.shared.MusicFormatters
 
-/** 自适应底部播控区域：封面态/唤醒态展示完整播控台，纯净歌词专注态自动收拢为 44dp 微光底条。 */
+/** 自适应底部播控区域：封面态与手动展开态展示完整播控台，歌词模式下点击按钮显式收起为 44dp 微光底条，绝不自动收起。 */
 @Composable
 internal fun NowPlayingAdaptiveBottomArea(
     showFullDeck: Boolean,
+    isLyricsMode: Boolean,
     lyricsProgress: Float,
     shownFraction: Float,
     displayedPos: Long,
@@ -89,6 +90,7 @@ internal fun NowPlayingAdaptiveBottomArea(
     onToggleQueue: () -> Unit,
     onExitLyrics: () -> Unit,
     onExpandLyricsControls: () -> Unit,
+    onCollapseLyricsControls: () -> Unit,
 ) {
     AnimatedVisibility(
         visible = showFullDeck,
@@ -96,6 +98,7 @@ internal fun NowPlayingAdaptiveBottomArea(
         exit = shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 340f)) + fadeOut(tween(140)),
     ) {
         NowPlayingBottomDeck(
+            isLyricsMode = isLyricsMode,
             lyricsProgress = lyricsProgress,
             shownFraction = shownFraction,
             displayedPos = displayedPos,
@@ -125,6 +128,7 @@ internal fun NowPlayingAdaptiveBottomArea(
             onToggleActionDock = onToggleActionDock,
             onToggleComments = onToggleComments,
             onToggleQueue = onToggleQueue,
+            onCollapseLyricsControls = onCollapseLyricsControls,
         )
     }
 
@@ -245,6 +249,7 @@ internal fun PureLyricsWhisperBar(
 
 @Composable
 internal fun NowPlayingBottomDeck(
+    isLyricsMode: Boolean,
     lyricsProgress: Float,
     shownFraction: Float,
     displayedPos: Long,
@@ -274,6 +279,7 @@ internal fun NowPlayingBottomDeck(
     onToggleActionDock: () -> Unit,
     onToggleComments: () -> Unit,
     onToggleQueue: () -> Unit,
+    onCollapseLyricsControls: () -> Unit,
 ) {
     val pillFadeState = animateFloatAsState(
         targetValue = if (actionDockExpanded) 0f else 1f,
@@ -282,7 +288,44 @@ internal fun NowPlayingBottomDeck(
         label = "audioPillYield",
     )
     Column(modifier = Modifier.fillMaxWidth()) {
-        Spacer(modifier = Modifier.height(lerp(10.dp, 6.dp, lyricsProgress)))
+        // 歌词模式下提供独立「收起播控」按钮，由用户主动控制功能区收起与展开
+        AnimatedVisibility(
+            visible = isLyricsMode,
+            enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = 340f)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(140)) + fadeOut(tween(120)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .iosLiquidGlass(cornerRadius = 99.dp, tintAlpha = 0.20f, elevation = 3.dp, isLight = false)
+                        .semantics { contentDescription = "收起播控栏" }
+                        .clickable(onClick = onCollapseLyricsControls)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.ChevronDown,
+                        tint = Color.White.copy(alpha = 0.84f),
+                        size = 11.dp,
+                    )
+                    Text(
+                        text = "收起播控",
+                        color = Color.White.copy(alpha = 0.82f),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(lerp(10.dp, 4.dp, lyricsProgress)))
 
         FluidThinScrubber(
             fraction = shownFraction,

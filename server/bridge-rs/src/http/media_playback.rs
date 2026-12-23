@@ -1,8 +1,10 @@
 // 纯插件音频解析、跨插件完整音源匹配、歌词社区回退与实时热搜聚合路由。
 
 use super::media::shuffle_slice;
+pub(crate) use super::media_match::{is_suspiciously_short_audio_bytes, score_cross_match_candidate};
 use super::{err_resp, ok, BridgeState};
-use crate::domain::models::{extract_artist_text, PluginEnableMode, QUALITY_ORDER};
+use crate::domain::models::extract_artist_text;
+use crate::domain::models::PluginEnableMode;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -41,182 +43,204 @@ fn is_trial_audio(audio: &Value) -> bool {
     audio.get("isTrial").and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
+const SINGLE_AUDIO_TIMEOUT_MS: u64 = 4_500;
+const FALLBACK_SEARCH_TIMEOUT_MS: u64 = 2_800;
+const FALLBACK_RESOLVE_TIMEOUT_MS: u64 = 3_200;
+const AUDIO_HEAD_PROBE_TIMEOUT_MS: u64 = 1_800;
+const PLAYBACK_CACHE_TTL_SECS: u64 = 180;
+
+enum AudioProbeStatus {
+    Valid,
+    TrialClip,
+    Unusable,
+}
+
+/// 轻量 HEAD 校验远端音频流：拦截返回「仅在某平台播放」语音提示（<280KB）或未标注试听的短片段，同时对不支持 HEAD/本地测例保持放行。
+async fn probe_audio_stream_validity(
+    st: &BridgeState,
+    audio: &Value,
+    target_duration_ms: i64,
+) -> AudioProbeStatus {
+    if is_trial_audio(audio) {
+        return AudioProbeStatus::TrialClip;
+    }
+    let Some(url) = audio.get("url").and_then(|v| v.as_str()) else {
+        return AudioProbeStatus::Unusable;
+    };
+    let lower = url.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return AudioProbeStatus::Valid;
+    }
+    if lower.contains("://127.0.0.1")
+        || lower.contains("://localhost")
+        || lower.contains(".example.")
+        || lower.contains(".invalid")
+        || lower.contains(".m3u8")
+        || lower.contains(".mpd")
+    {
+        return AudioProbeStatus::Valid;
+    }
+    let client = st.http_for_url(url);
+    let mut req = client
+        .head(url)
+        .header(
+            reqwest::header::USER_AGENT,
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        )
+        .timeout(Duration::from_millis(AUDIO_HEAD_PROBE_TIMEOUT_MS));
+    if let Some(hdrs) = audio.get("headers").and_then(|v| v.as_object()) {
+        for (k, v) in hdrs {
+            if let Some(s) = v.as_str() {
+                req = req.header(k.as_str(), s);
+            }
+        }
+    }
+    let Ok(resp) = req.send().await else {
+        return AudioProbeStatus::Valid;
+    };
+    let code = resp.status().as_u16();
+    if matches!(code, 403 | 404 | 410) {
+        return AudioProbeStatus::Unusable;
+    }
+    if code >= 400 {
+        return AudioProbeStatus::Valid;
+    }
+    if let Some(ct) = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) {
+        let ct_low = ct.to_ascii_lowercase();
+        if ct_low.contains("mpegurl") || ct_low.contains("dash+xml") {
+            return AudioProbeStatus::Valid;
+        }
+        if ct_low.contains("text/html") || ct_low.contains("application/json") || ct_low.starts_with("text/") {
+            return AudioProbeStatus::Unusable;
+        }
+    }
+    let content_len = resp
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    if content_len > 0 && is_suspiciously_short_audio_bytes(content_len, target_duration_ms) {
+        return if content_len < 280_000 {
+            AudioProbeStatus::Unusable
+        } else {
+            AudioProbeStatus::TrialClip
+        };
+    }
+    AudioProbeStatus::Valid
+}
+
 async fn resolve_from_single_plugin(
     st: &BridgeState,
     source_id: &str,
     song: &Value,
     requested: &str,
+    allow_standard_fallback: bool,
+    target_duration_ms: i64,
 ) -> Option<Value> {
     let rt = st.plugin_manager.get_source_runtime(source_id)?;
     if !rt.capabilities.iter().any(|c| c == "playback.audio@1") {
         return None;
     }
-    let idx = QUALITY_ORDER.iter().position(|&q| q == requested).unwrap_or(3);
-    let mut tiers: Vec<String> = vec![requested.to_string()];
-    for &lower in QUALITY_ORDER[..idx].iter().rev() {
-        if lower != requested {
-            tiers.push(lower.to_string());
+    // 多数插件忽略音质参数或服务端自动降级，精简为最多 2~3 级关键档位（请求档 -> lossless -> standard），兼顾 hires->lossless 降级与秒切速度
+    let mut tiers = vec![requested.to_string()];
+    if allow_standard_fallback {
+        if matches!(requested, "jymaster" | "hires") {
+            tiers.push("lossless".to_string());
+        }
+        if requested != "standard" {
+            tiers.push("standard".to_string());
         }
     }
-    for tier in tiers {
-        if let Ok(mut audio) = st
-            .plugin_manager
-            .invoke_capability(source_id, "playback.audio@1", "getAudioSource", &[song.clone(), Value::String(tier.clone())])
-            .await
-        {
+    let effective_dur = if target_duration_ms > 0 {
+        target_duration_ms
+    } else {
+        song.get("durationMs").and_then(Value::as_i64).unwrap_or(0)
+    };
+    for (idx, tier) in tiers.into_iter().enumerate() {
+        let timeout_ms = if idx == 0 { SINGLE_AUDIO_TIMEOUT_MS } else { FALLBACK_RESOLVE_TIMEOUT_MS };
+        let invoked = tokio::time::timeout(
+            Duration::from_millis(timeout_ms),
+            st.plugin_manager.invoke_capability(
+                source_id,
+                "playback.audio@1",
+                "getAudioSource",
+                &[song.clone(), Value::String(tier.clone())],
+            ),
+        )
+        .await;
+        if let Ok(Ok(mut audio)) = invoked {
             if audio.get("url").and_then(|v| v.as_str()).map(|u| !u.is_empty()).unwrap_or(false) {
                 if let Some(obj) = audio.as_object_mut() {
                     obj.entry("quality").or_insert_with(|| Value::String(tier));
                     obj.entry("resolvedBy").or_insert_with(|| Value::String(rt.name.clone()));
                 }
-                return Some(audio);
+                match probe_audio_stream_validity(st, &audio, effective_dur).await {
+                    AudioProbeStatus::Unusable => return None,
+                    AudioProbeStatus::TrialClip => {
+                        if let Some(obj) = audio.as_object_mut() {
+                            obj.insert("isTrial".to_string(), Value::Bool(true));
+                        }
+                        return Some(audio);
+                    }
+                    AudioProbeStatus::Valid => return Some(audio),
+                }
             }
         }
     }
     None
 }
 
-const COVER_MARKERS: &[&str] = &[
-    "原唱", "翻唱", "cover", "伴奏", "纯音乐", "钢琴版", "吉他版", "dj", "remix",
-    "加速", "降调", "教学", "弹唱", "铃声", "片段", "合集", "串烧", "翻弹", "翻奏",
-    "reaction", "卡拉ok", "karaoke", "demo", "bgm",
-];
-const LIVE_MARKERS: &[&str] = &["live", "现场", "演唱会", "音乐会", "巡演", "unplugged"];
-
-fn normalize_match_text(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(|c| c.to_lowercase())
-        .collect()
+fn decorate_matched_audio(audio: &mut Value, cand_id: &str, cand_name: &str, hit: &Value) {
+    if let Some(obj) = audio.as_object_mut() {
+        let base = obj.get("resolvedBy").and_then(|v| v.as_str()).unwrap_or(cand_name).to_string();
+        obj.insert("resolvedBy".to_string(), Value::String(format!("{base} · 完整版")));
+        obj.insert("matchedSourceId".to_string(), Value::String(cand_id.to_string()));
+        if let Some(mt) = hit.get("title").and_then(Value::as_str) {
+            obj.insert("matchedTitle".to_string(), Value::String(mt.to_string()));
+        }
+        obj.insert("matchedArtist".to_string(), Value::String(extract_artist_text(hit)));
+    }
 }
 
-fn strip_title_suffix(raw: &str) -> &str {
-    let trimmed = raw.trim();
-    for sep in ['(', '（', '[', '【', '|', '｜'] {
-        if let Some(idx) = trimmed.find(sep) {
-            let head = trimmed[..idx].trim();
-            if !head.is_empty() {
-                return head;
+async fn resolve_ranked_batch(
+    st: &Arc<BridgeState>,
+    batch: Vec<(i32, String, String, Value)>,
+    requested: &str,
+    require_full_only: bool,
+    target_duration_ms: i64,
+) -> (Option<Value>, Option<Value>) {
+    let mut join_set = tokio::task::JoinSet::new();
+    for (score, cand_id, cand_name, hit) in batch {
+        let st_cl = st.clone();
+        let req = requested.to_string();
+        join_set.spawn(async move {
+            let audio = resolve_from_single_plugin(&st_cl, &cand_id, &hit, &req, false, target_duration_ms).await?;
+            Some((score, cand_id, cand_name, hit, audio))
+        });
+    }
+    let mut best_full: Option<(i32, Value)> = None;
+    let mut trial_fallback: Option<Value> = None;
+    while let Some(res) = join_set.join_next().await {
+        let Ok(Some((score, cand_id, cand_name, hit, mut audio))) = res else { continue };
+        if !is_trial_audio(&audio) {
+            decorate_matched_audio(&mut audio, &cand_id, &cand_name, &hit);
+            if score >= 240 {
+                join_set.abort_all();
+                return (Some(audio), trial_fallback);
             }
-        }
-    }
-    trimmed
-}
-
-fn parse_artist_tokens(song: &Value) -> Vec<String> {
-    extract_artist_text(song)
-        .split(['/', '、', ',', '&'])
-        .map(normalize_match_text)
-        .filter(|s| !s.is_empty() && s != "未知歌手")
-        .collect()
-}
-
-/// 严格校验跨平台候选曲目与原曲的匹配度，过滤翻唱/原唱标注/伴奏/Live/串烧与不同歌手错配，返回可信度分值。
-pub(crate) fn score_cross_match_candidate(
-    target_song: &Value,
-    cand_source_id: &str,
-    hit: &Value,
-    allow_ugc: bool,
-) -> Option<i32> {
-    let t_title_raw = target_song.get("title").and_then(Value::as_str).unwrap_or("").trim();
-    let h_title_raw = hit.get("title").and_then(Value::as_str).unwrap_or("").trim();
-    if t_title_raw.is_empty() || h_title_raw.is_empty() {
-        return None;
-    }
-
-    let t_lower = t_title_raw.to_lowercase();
-    let h_lower = h_title_raw.to_lowercase();
-    for &marker in COVER_MARKERS {
-        if h_lower.contains(marker) && !t_lower.contains(marker) {
-            return None;
-        }
-    }
-    for &marker in LIVE_MARKERS {
-        if h_lower.contains(marker) && !t_lower.contains(marker) {
-            return None;
-        }
-    }
-    if h_lower.contains('+') && !t_lower.contains('+') {
-        return None;
-    }
-
-    let t_dur = target_song.get("durationMs").and_then(Value::as_i64).unwrap_or(0);
-    let h_dur = hit.get("durationMs").and_then(Value::as_i64).unwrap_or(0);
-    if h_dur > 0 && (h_dur < 60_000 || h_dur > 600_000) {
-        return None;
-    }
-    if t_dur > 30_000 && h_dur > 0 && (h_dur - t_dur).abs() > 25_000 {
-        return None;
-    }
-
-    let t_base = normalize_match_text(strip_title_suffix(t_title_raw));
-    let h_base = normalize_match_text(strip_title_suffix(h_title_raw));
-    let h_full = normalize_match_text(h_title_raw);
-    if t_base.is_empty() || h_full.is_empty() {
-        return None;
-    }
-    let t_artists = parse_artist_tokens(target_song);
-    let h_artists = parse_artist_tokens(hit);
-    let is_ugc = cand_source_id.eq_ignore_ascii_case("bilibili");
-
-    let mut score = if is_ugc {
-        if !allow_ugc {
-            return None;
-        }
-        if !h_full.contains(&t_base) {
-            return None;
-        }
-        if let Some(primary) = t_artists.first() {
-            if !h_full.contains(primary) {
-                return None;
+            if best_full.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+                best_full = Some((score, audio));
             }
-        }
-        if t_dur > 30_000 && h_dur > 0 && (h_dur - t_dur).abs() > 18_000 {
-            return None;
-        }
-        let mut s = 80;
-        if h_lower.contains("无损") || h_lower.contains("hi-res") || h_lower.contains("flac") {
-            s += 20;
-        }
-        if h_lower.contains("mv") {
-            s -= 25;
-        }
-        s
-    } else {
-        let title_exact = !h_base.is_empty() && t_base == h_base;
-        let title_near = !h_base.is_empty()
-            && t_base.chars().count() >= 2
-            && (h_base.contains(&t_base) || t_base.contains(&h_base))
-            && h_base.chars().count() <= t_base.chars().count() * 2 + 8;
-        if !title_exact && !title_near {
-            return None;
-        }
-        if !t_artists.is_empty() {
-            let artist_matched = t_artists.iter().any(|ta| {
-                h_artists
-                    .iter()
-                    .any(|ha| ha == ta || (ta.chars().count() >= 2 && (ha.contains(ta) || ta.contains(ha))))
-            });
-            if !artist_matched {
-                return None;
-            }
-        }
-        200 + if title_exact { 40 } else { 0 }
-    };
-
-    if t_dur > 30_000 && h_dur > 0 {
-        let diff = (h_dur - t_dur).abs();
-        if diff <= 6_000 {
-            score += 30;
-        } else if diff <= 14_000 {
-            score += 15;
+        } else if !require_full_only && trial_fallback.is_none() {
+            trial_fallback = Some(audio);
         }
     }
-    Some(score)
+    (best_full.map(|(_, a)| a), trial_fallback)
 }
 
 async fn cross_match_plugins_audio(
-    st: &BridgeState,
+    st: &Arc<BridgeState>,
     exclude_source_id: &str,
     song: &Value,
     requested: &str,
@@ -234,49 +258,101 @@ async fn cross_match_plugins_audio(
         format!("{title} {primary_artist}")
     };
 
-    // 先聚合所有已安装音源的合规匹配候选并按原唱可信度降序排序（正版音乐平台原唱 > UGC 无损原声，彻底剔除翻唱/错误歌手）
-    let mut ranked: Vec<(i32, String, String, Value)> = Vec::new();
+    // 全部候选插件并发检索（单源 2.8s 超时），把原本 6 源串行 5~10s 缩短至单次并发 RTT
+    let mut search_set = tokio::task::JoinSet::new();
     for cand in st.plugin_manager.list_sources() {
         if cand.id == exclude_source_id || cand.mode != PluginEnableMode::Enabled {
             continue;
         }
-        if !cand.capabilities.iter().any(|c| c == "search@1") || !cand.capabilities.iter().any(|c| c == "playback.audio@1") {
+        if !cand.capabilities.iter().any(|c| c == "search@1")
+            || !cand.capabilities.iter().any(|c| c == "playback.audio@1")
+        {
             continue;
         }
-        let Ok(page) = st
-            .plugin_manager
-            .invoke_capability(&cand.id, "search@1", "searchSongs", &[Value::String(keyword.clone()), Value::from(6), Value::from(0)])
+        let st_cl = st.clone();
+        let cid = cand.id;
+        let cname = cand.name;
+        let kw = keyword.clone();
+        let target = song.clone();
+        search_set.spawn(async move {
+            let page = tokio::time::timeout(
+                Duration::from_millis(FALLBACK_SEARCH_TIMEOUT_MS),
+                st_cl.plugin_manager.invoke_capability(
+                    &cid,
+                    "search@1",
+                    "searchSongs",
+                    &[Value::String(kw), Value::from(6), Value::from(0)],
+                ),
+            )
             .await
-        else {
+            .ok()?
+            .ok()?;
+            let hits = page.get("items").and_then(|v| v.as_array())?;
+            let mut per_source: Vec<(i32, String, String, Value)> = hits
+                .iter()
+                .take(6)
+                .filter_map(|hit| {
+                    score_cross_match_candidate(&target, &cid, hit, true)
+                        .map(|score| (score, cid.clone(), cname.clone(), hit.clone()))
+                })
+                .collect();
+            per_source.sort_by(|a, b| b.0.cmp(&a.0));
+            per_source.truncate(2);
+            Some(per_source)
+        });
+    }
+
+    let mut official_primary = Vec::new();
+    let mut official_secondary = Vec::new();
+    let mut ugc_hits = Vec::new();
+    while let Some(res) = search_set.join_next().await {
+        let Ok(Some(mut list)) = res else { continue };
+        if list.is_empty() {
             continue;
-        };
-        let Some(hits) = page.get("items").and_then(|v| v.as_array()) else { continue };
-        for hit in hits.iter().take(6) {
-            if let Some(score) = score_cross_match_candidate(song, &cand.id, hit, true) {
-                ranked.push((score, cand.id.clone(), cand.name.clone(), hit.clone()));
+        }
+        if list[0].0 >= 200 {
+            official_primary.push(list.remove(0));
+            if !list.is_empty() {
+                official_secondary.push(list.remove(0));
             }
+        } else {
+            ugc_hits.extend(list);
         }
     }
-    ranked.sort_by(|a, b| b.0.cmp(&a.0));
 
+    let target_duration_ms = song.get("durationMs").and_then(Value::as_i64).unwrap_or(0);
+    // 优先并发抢答所有正版音乐平台最优候选，绝不让 UGC 抢在正版原唱之前
     let mut trial_fallback: Option<Value> = None;
-    for (_, cand_id, cand_name, hit) in ranked {
-        if let Some(mut audio) = resolve_from_single_plugin(st, &cand_id, &hit, requested).await {
-            if !is_trial_audio(&audio) {
-                if let Some(obj) = audio.as_object_mut() {
-                    let base = obj.get("resolvedBy").and_then(|v| v.as_str()).unwrap_or(&cand_name).to_string();
-                    obj.insert("resolvedBy".to_string(), Value::String(format!("{base} · 完整版")));
-                    obj.insert("matchedSourceId".to_string(), Value::String(cand_id));
-                    if let Some(mt) = hit.get("title").and_then(Value::as_str) {
-                        obj.insert("matchedTitle".to_string(), Value::String(mt.to_string()));
-                    }
-                    obj.insert("matchedArtist".to_string(), Value::String(extract_artist_text(&hit)));
-                }
-                return Some(audio);
-            }
-            if !require_full_only && trial_fallback.is_none() {
-                trial_fallback = Some(audio);
-            }
+    if !official_primary.is_empty() {
+        let (full, trial) =
+            resolve_ranked_batch(st, official_primary, requested, require_full_only, target_duration_ms).await;
+        if full.is_some() {
+            return full;
+        }
+        if trial_fallback.is_none() {
+            trial_fallback = trial;
+        }
+    }
+    if !official_secondary.is_empty() {
+        let (full, trial) =
+            resolve_ranked_batch(st, official_secondary, requested, require_full_only, target_duration_ms).await;
+        if full.is_some() {
+            return full;
+        }
+        if trial_fallback.is_none() {
+            trial_fallback = trial;
+        }
+    }
+    if !ugc_hits.is_empty() {
+        ugc_hits.sort_by(|a, b| b.0.cmp(&a.0));
+        ugc_hits.truncate(2);
+        let (full, trial) =
+            resolve_ranked_batch(st, ugc_hits, requested, require_full_only, target_duration_ms).await;
+        if full.is_some() {
+            return full;
+        }
+        if trial_fallback.is_none() {
+            trial_fallback = trial;
         }
     }
     trial_fallback
@@ -288,15 +364,32 @@ pub(crate) async fn resolve_playback(
 ) -> Response {
     let requested = body.quality.unwrap_or_else(|| "lossless".to_string());
     let source_id = body.song.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
+    let song_id = body.song.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let target_duration_ms = body.song.get("durationMs").and_then(Value::as_i64).unwrap_or(0);
+    let cache_key = (!source_id.is_empty() && !song_id.is_empty())
+        .then(|| format!("playback:{}:{}:{}", source_id.to_ascii_lowercase(), song_id, requested));
 
-    // 1. 优先歌曲原来源插件；若仅返回 30s 试听片段则自动跨已安装插件匹配完整公开版
-    let primary = resolve_from_single_plugin(&st, source_id, &body.song, &requested).await;
+    if let Some(key) = cache_key.as_deref() {
+        if let Some(mut cached) = st.media_cache.get(key) {
+            attach_proxy_ticket(&st, &mut cached);
+            return ok(json!({ "audio": cached }));
+        }
+    }
+
+    // 1. 优先歌曲原来源插件；若仅返回 30s 试听片段则自动并发跨已安装插件匹配原唱完整版
+    let primary = resolve_from_single_plugin(&st, source_id, &body.song, &requested, true, target_duration_ms).await;
     if let Some(mut audio) = primary.clone() {
         if !is_trial_audio(&audio) {
+            if let Some(key) = cache_key {
+                st.media_cache.insert(key, audio.clone(), Duration::from_secs(PLAYBACK_CACHE_TTL_SECS));
+            }
             attach_proxy_ticket(&st, &mut audio);
             return ok(json!({ "audio": audio }));
         }
         if let Some(mut full) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, true).await {
+            if let Some(key) = cache_key {
+                st.media_cache.insert(key, full.clone(), Duration::from_secs(PLAYBACK_CACHE_TTL_SECS));
+            }
             attach_proxy_ticket(&st, &mut full);
             return ok(json!({ "audio": full }));
         }
@@ -305,6 +398,11 @@ pub(crate) async fn resolve_playback(
     }
 
     if let Some(mut fallback) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, false).await {
+        if !is_trial_audio(&fallback) {
+            if let Some(key) = cache_key {
+                st.media_cache.insert(key, fallback.clone(), Duration::from_secs(PLAYBACK_CACHE_TTL_SECS));
+            }
+        }
         attach_proxy_ticket(&st, &mut fallback);
         return ok(json!({ "audio": fallback }));
     }

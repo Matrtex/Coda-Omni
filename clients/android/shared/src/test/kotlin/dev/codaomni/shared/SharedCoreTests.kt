@@ -75,6 +75,17 @@ class SharedCoreTests {
         assertEquals("星空", ttmlLines[0].text)
         assertEquals("Starry Sky", ttmlLines[0].translation)
         assertTrue(ttmlLines[0].isSecondaryAgent)
+
+        // 纯 LRC 长间奏智能演唱时长限幅 + 严格原唱跨源评分过滤翻唱
+        val longGap = listOf(LyricLineModel(startMs = 10_000L, endMs = 30_000L, text = "短暂一句"))
+        assertTrue(LyricParser.findCursor(longGap, 12_500L).wordProgress >= 0.95f)
+        val target = SongModel(id = "q1", sourceId = "qqmusic", title = "晴天", artistText = "周杰伦", durationMs = 269_000L)
+        assertNull(scoreCrossMatchCandidate(target, "bilibili", SongModel(id = "b1", sourceId = "bilibili", title = "周杰伦 晴天 女声版", artistText = "某UP", durationMs = 268_000L)))
+        assertNull(scoreCrossMatchCandidate(target, "netease", SongModel(id = "n2", sourceId = "netease", title = "晴天", artistText = "某翻唱歌手", durationMs = 269_000L)))
+        assertTrue((scoreCrossMatchCandidate(target, "netease", SongModel(id = "n1", sourceId = "netease", title = "晴天", artistText = "周杰伦", durationMs = 269_000L)) ?: 0) >= 240)
+        assertTrue(isSuspiciouslyShortAudioBytes(181_521L, 247_000L))
+        assertTrue(isSuspiciouslyShortAudioBytes(480_000L, 247_000L))
+        assertFalse(isSuspiciouslyShortAudioBytes(4_257_925L, 247_000L))
     }
 
     @Test

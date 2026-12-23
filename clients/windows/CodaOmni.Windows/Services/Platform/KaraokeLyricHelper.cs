@@ -25,9 +25,7 @@ public static class KaraokeLyricHelper
         public string Text = string.Empty;
         public Run[] Runs = Array.Empty<Run>();
         public bool IsKaraokePainted;
-        public int LastSolid = -1;
-        public int LastLeadIdx = -1;
-        public int LastTrailIdx = -1;
+        public int LastQuantizedCursor = int.MinValue;
         public bool LastIsLight;
     }
 
@@ -165,6 +163,16 @@ public static class KaraokeLyricHelper
         return Math.Clamp(fallbackProgress, 0.0, 1.0) * totalElements;
     }
 
+    /// 严格单调递增的逐字软边亮度函数：随着游标推进，任意字符的亮度绝不会在切字边界回落闪烁。
+    public static double ComputeCharIllumination(int charIndex, double cursor, int totalChars)
+    {
+        if (totalChars <= 0 || cursor <= 0.005) return 0.0;
+        if (cursor >= totalChars) return 1.0;
+        if (charIndex <= 0) return Math.Clamp(cursor, 0.0, 1.0);
+        const double leadFeather = 0.35;
+        return Math.Clamp((cursor - (charIndex - leadFeather)) / (1.0 + leadFeather), 0.0, 1.0);
+    }
+
     private static void RenderKaraoke(TextBlock tb)
     {
         var line = GetLine(tb);
@@ -202,9 +210,7 @@ public static class KaraokeLyricHelper
                     cache.Runs[i].ClearValue(TextElement.ForegroundProperty);
                 }
                 cache.IsKaraokePainted = false;
-                cache.LastSolid = -1;
-                cache.LastLeadIdx = -1;
-                cache.LastTrailIdx = -1;
+                cache.LastQuantizedCursor = int.MinValue;
             }
             return;
         }
@@ -213,30 +219,18 @@ public static class KaraokeLyricHelper
         if (count == 0) return;
 
         var ramp = light ? LightRamp : DarkRamp;
-        var sungBrush = ramp[^1];
-        var unsungBrush = ramp[0];
-
-        var cursor = ComputeSungCharPosition(line, GetProgress(tb), GetPositionMs(tb), GetOffsetMs(tb));
-        var solidCount = Math.Clamp((int)Math.Floor(cursor), 0, count);
-        var frac = Math.Clamp(cursor - solidCount, 0.0, 1.0);
-
-        var leadIndex = -1;
-        var trailIndex = -1;
-        if (solidCount < count && cursor > 0.005 && cursor < count)
+        var posMs = GetPositionMs(tb);
+        var offsetMs = GetOffsetMs(tb);
+        var cursor = ComputeSungCharPosition(line, GetProgress(tb), posMs, offsetMs);
+        // 切句边界防错帧：若当前时刻尚未到达本句起点，强制归零避免上一句残留 1.0 进度闪白 1 帧
+        if (line.Words is not { Count: > 0 } && posMs > 0 && (posMs + offsetMs) < line.StartMs)
         {
-            leadIndex = Math.Clamp((int)Math.Round(frac * (RampSteps - 1)), 0, RampSteps - 1);
-            if (solidCount + 1 < count && frac > 0.55)
-            {
-                var trailRatio = (frac - 0.55) / 0.45 * 0.45;
-                trailIndex = Math.Clamp((int)Math.Round(trailRatio * (RampSteps - 1)), 0, RampSteps - 1);
-            }
+            cursor = 0.0;
         }
 
-        // 逐字进度与主题未发生变化时直接跳过（过滤 Progress 与 PositionMs 双属性同帧重复触发）
+        var quantizedCursor = Math.Clamp((int)Math.Round(cursor * RampSteps), 0, count * RampSteps);
         if (cache.IsKaraokePainted
-            && cache.LastSolid == solidCount
-            && cache.LastLeadIdx == leadIndex
-            && cache.LastTrailIdx == trailIndex
+            && cache.LastQuantizedCursor == quantizedCursor
             && cache.LastIsLight == light)
         {
             return;
@@ -244,24 +238,9 @@ public static class KaraokeLyricHelper
 
         for (var i = 0; i < count; i++)
         {
-            SolidColorBrush target;
-            if (i < solidCount)
-            {
-                target = sungBrush;
-            }
-            else if (i == solidCount && leadIndex >= 0)
-            {
-                target = ramp[leadIndex];
-            }
-            else if (i == solidCount + 1 && trailIndex >= 0)
-            {
-                target = ramp[trailIndex];
-            }
-            else
-            {
-                target = unsungBrush;
-            }
-
+            var t = ComputeCharIllumination(i, cursor, count);
+            var idx = Math.Clamp((int)Math.Round(t * (RampSteps - 1)), 0, RampSteps - 1);
+            var target = ramp[idx];
             var run = cache.Runs[i];
             if (!ReferenceEquals(run.Foreground, target))
             {
@@ -270,9 +249,7 @@ public static class KaraokeLyricHelper
         }
 
         cache.IsKaraokePainted = true;
-        cache.LastSolid = solidCount;
-        cache.LastLeadIdx = leadIndex;
-        cache.LastTrailIdx = trailIndex;
+        cache.LastQuantizedCursor = quantizedCursor;
         cache.LastIsLight = light;
     }
 

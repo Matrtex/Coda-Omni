@@ -231,8 +231,11 @@ object LyricParser {
         }
         val line = lines[ans]
         if (line.words.isEmpty()) {
-            val dur = maxOf(1L, line.endMs - line.startMs).toFloat()
-            return LyricCursorModel(ans, -1, ((target - line.startMs) / dur).coerceIn(0f, 1f))
+            val rawSpan = maxOf(300L, line.endMs - line.startMs)
+            val charLen = line.text.length.coerceAtLeast(1)
+            val estimatedVocalSpan = (charLen * 340L).coerceIn(1200L, 6200L)
+            val effectiveSpan = minOf(rawSpan, estimatedVocalSpan).toFloat()
+            return LyricCursorModel(ans, -1, ((target - line.startMs) / effectiveSpan).coerceIn(0f, 1f))
         }
         var wordIdx = -1
         var progress = 0f

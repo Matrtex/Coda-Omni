@@ -5,6 +5,7 @@ pub mod bootstrap;
 pub mod discovery;
 mod image_cache;
 mod media;
+mod media_match;
 mod media_playback;
 mod media_recommend;
 mod media_search;

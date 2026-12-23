@@ -324,20 +324,20 @@
                                     <Border Padding="10,12" Margin="0,4" CornerRadius="14" Background="Transparent"
                                             Cursor="Hand"
                                             Opacity="{Binding LineOpacity}"
+                                            Effect="{Binding LineBlurEffect}"
                                             RenderTransformOrigin="0,0.5"
                                             MouseLeftButtonUp="OnLyricRowClick">
                                         <Border.RenderTransform>
                                             <ScaleTransform ScaleX="{Binding LineScale}" ScaleY="{Binding LineScale}" />
                                         </Border.RenderTransform>
-                                        <Border.Effect>
-                                            <BlurEffect Radius="{Binding BlurRadius}" RenderingBias="Performance" />
-                                        </Border.Effect>
                                         <StackPanel>
                                             <TextBlock FontSize="{Binding LineFontSize}"
                                                        FontWeight="{Binding LineWeight}"
                                                        Foreground="{Binding LineForeground}"
                                                        TextWrapping="Wrap"
                                                        LineHeight="{Binding LineHeightValue}"
+                                                       TextOptions.TextRenderingMode="Grayscale"
+                                                       TextOptions.TextFormattingMode="Ideal"
                                                        TextOptions.TextHintingMode="Animated"
                                                        services:KaraokeLyricHelper.Line="{Binding}"
                                                        services:KaraokeLyricHelper.IsActive="{Binding IsActive}"
@@ -350,6 +350,8 @@
                                                        FontSize="{Binding TranslationFontSize}"
                                                        FontWeight="Medium"
                                                        Foreground="{Binding LineForeground}" Opacity="0.72"
+                                                       TextOptions.TextRenderingMode="Grayscale"
+                                                       TextOptions.TextFormattingMode="Ideal"
                                                        Margin="0,5,0,0" TextWrapping="Wrap"
                                                        Visibility="{Binding TranslationVisibility}" />
                                         </StackPanel>

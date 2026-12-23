@@ -2,6 +2,8 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -64,7 +66,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -236,27 +242,46 @@ internal fun NowPlayingBackdrop(
                 ),
         )
 
-        // 第五层：细腻胶片微颗粒（精确对齐 Windows 0.044，消除 OLED 渐变色带）
+        // 第五层：与 Windows FilmGrainHelper 1:1 同源的纯银盐胶片微颗粒平铺纹理（单次 GPU ShaderBrush 绘制，零逐像素循环）
+        val grainScale = (LocalDensity.current.density * 0.52f).coerceIn(1.1f, 1.85f)
+        val grainBrush = remember(grainScale) {
+            val shader = ImageShader(AndroidFilmGrainTile, TileMode.Repeated, TileMode.Repeated)
+            shader.setLocalMatrix(Matrix().apply { setScale(grainScale, grainScale) })
+            ShaderBrush(shader)
+        }
         Canvas(modifier = Modifier.fillMaxSize()) {
-            var state = 0x5A17C93D
-            val step = 12f
-            var y = 0f
-            while (y < size.height) {
-                var x = 0f
-                while (x < size.width) {
-                    state = state xor (state shl 13)
-                    state = state xor (state ushr 17)
-                    state = state xor (state shl 5)
-                    if ((state and 7) == 0) {
-                        val tint = if ((state and 8) != 0) Color.White.copy(alpha = 0.044f) else Color.Black.copy(alpha = 0.034f)
-                        drawCircle(color = tint, radius = 1.0f, center = Offset(x, y))
-                    }
-                    x += step
-                }
-                y += step
-            }
+            drawRect(brush = grainBrush, alpha = if (isBrightCover) 0.042f else 0.052f)
         }
     }
+}
+
+/** 一次生成并缓存的 256×256 三角分布纯银盐胶片颗粒纹理（与 Windows FilmGrainHelper.CreateStageGrainBrush 算法 1:1 对齐）。 */
+private val AndroidFilmGrainTile: ImageBitmap by lazy {
+    val size = 256
+    val pixels = IntArray(size * size)
+    var state = 0x5A17C93D
+    for (i in pixels.indices) {
+        state = state xor (state shl 13)
+        state = state xor (state ushr 17)
+        state = state xor (state shl 5)
+        val r1 = state and 0xFF
+        state = state xor (state shl 13)
+        state = state xor (state ushr 17)
+        state = state xor (state shl 5)
+        val r2 = state and 0xFF
+        val centered = ((r1 + r2) shr 1) - 128
+        val lum: Int
+        val alpha: Int
+        if (centered >= 0) {
+            lum = 242
+            alpha = (centered * 1.15f).roundToInt().coerceIn(0, 155)
+        } else {
+            lum = 10
+            alpha = (-centered).coerceIn(0, 130)
+        }
+        pixels[i] = (alpha shl 24) or (lum shl 16) or (lum shl 8) or lum
+    }
+    Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
 /** iOS 26 晶透水滴进度条：按压或拖拽时轨道弹性膨大并浮现晶透高光水滴。 */

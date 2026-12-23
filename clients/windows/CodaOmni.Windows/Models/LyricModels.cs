@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 
 namespace CodaOmni.Windows.Models;
 
@@ -25,11 +26,14 @@ public sealed class LyricLineItem : INotifyPropertyChanged
     private bool _isActive;
     private double _lineOpacity = 0.36;
     private double _blurRadius = 2.8;
+    private BlurEffect? _blurEffect;
+    private Effect? _lineBlurEffect;
     private double _lineScale = 0.96;
     private double _lineFontSize = 26.5;
     private double _lineHeightValue = 37.0;
     private double _translationFontSize = 14.5;
-    private FontWeight _lineWeight = FontWeights.SemiBold;
+    // 统一锁定 Bold 字重：杜绝焦点进出时 SemiBold/Bold 切换触发 TextFormatter 重排与字符横跳闪烁
+    private FontWeight _lineWeight = FontWeights.Bold;
     private Brush _lineForeground = InactiveLightInk;
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -48,6 +52,7 @@ public sealed class LyricLineItem : INotifyPropertyChanged
     public bool IsActive { get => _isActive; private set => SetField(ref _isActive, value); }
     public double LineOpacity { get => _lineOpacity; private set => SetField(ref _lineOpacity, value); }
     public double BlurRadius { get => _blurRadius; private set => SetField(ref _blurRadius, value); }
+    public Effect? LineBlurEffect { get => _lineBlurEffect; private set => SetField(ref _lineBlurEffect, value); }
     public double LineScale { get => _lineScale; private set => SetField(ref _lineScale, value); }
     public double LineFontSize { get => _lineFontSize; private set => SetField(ref _lineFontSize, value); }
     public double LineHeightValue { get => _lineHeightValue; private set => SetField(ref _lineHeightValue, value); }
@@ -55,11 +60,21 @@ public sealed class LyricLineItem : INotifyPropertyChanged
     public FontWeight LineWeight { get => _lineWeight; private set => SetField(ref _lineWeight, value); }
     public Brush LineForeground { get => _lineForeground; private set => SetField(ref _lineForeground, value); }
 
+    /// 仅更新当前演唱行标志，避免在连续物理滚动舞台工作时覆盖像素距离算出的景深参数引发 1 帧闪烁。
+    public void SetPlaybackActive(bool isPlaybackActiveLine, bool lightBackdrop)
+    {
+        IsActive = isPlaybackActiveLine;
+        if (isPlaybackActiveLine)
+        {
+            LineForeground = lightBackdrop ? ActiveDarkInk : ActiveLightInk;
+        }
+    }
+
     /// 按离散行距更新景深效果（用于初始化与静态校验，内部复用统一连续光学景深曲线）。
     public void ApplyFocusDistance(int distance, bool lightBackdrop) =>
         ApplyContinuousFocus(distance, lightBackdrop, browseClearFactor: 0.0, isPlaybackActiveLine: distance == 0);
 
-    /// 按与视野聚焦带的连续距离更新 GPU 景深（保持基础字号稳态杜绝回流跳动；播放与手动滚动均持续保留聚焦带外的光学景深虚化）。
+    /// 按与视野聚焦带的连续距离更新 GPU 景深（保持字号与字重稳态杜绝回流跳动；锐利行自动卸载 BlurEffect 消除离屏闪烁）。
     public void ApplyContinuousFocus(
         double signedDistance,
         bool lightBackdrop,
@@ -72,7 +87,7 @@ public sealed class LyricLineItem : INotifyPropertyChanged
         var isVisualFocal = d < 0.48;
 
         IsActive = isPlaybackActiveLine;
-        LineWeight = (isPlaybackActiveLine || isVisualFocal) ? FontWeights.Bold : FontWeights.SemiBold;
+        LineWeight = FontWeights.Bold;
         LineForeground = lightBackdrop
             ? ((isPlaybackActiveLine || isVisualFocal) ? ActiveDarkInk : InactiveDarkInk)
             : ((isPlaybackActiveLine || isVisualFocal) ? ActiveLightInk : InactiveLightInk);
@@ -89,22 +104,49 @@ public sealed class LyricLineItem : INotifyPropertyChanged
         var browseScale = 0.92 + 0.16 * Math.Exp(-d * 0.98);
         var targetScale = Lerp(playScale, browseScale, clear);
 
-        // 播放态与滚动浏览态均保留由聚焦带向外的自然渐隐，不因滚动而突然全部显现
-        var playOpacity = d <= 0.001
-            ? 1.00
-            : Math.Clamp(0.08 + 0.50 * Math.Exp(-d * 0.56) + 0.42 * focusWeight, 0.08, 1.0);
+        // 正在演唱行已由 KaraokeLyricHelper 独立控制未唱字透明度，提高其容器透明度下限避免入场瞬间双重压暗闪烁
+        var playOpacity = isPlaybackActiveLine
+            ? Math.Clamp(0.76 + 0.24 * focusWeight, 0.76, 1.0)
+            : (d <= 0.001
+                ? 1.00
+                : Math.Clamp(0.08 + 0.50 * Math.Exp(-d * 0.56) + 0.42 * focusWeight, 0.08, 1.0));
         var browseOpacity = Math.Clamp(0.14 + 0.46 * Math.Exp(-d * 0.56) + 0.38 * focusWeight, 0.14, 0.98);
         var targetOpacity = Lerp(playOpacity, browseOpacity, clear);
 
-        // 播放态与滚动浏览态均持续保留光学景深虚化：仅聚焦带清晰，远行始终柔焦虚化不全部显现
-        var playBlur = d <= 0.12 ? 0.0 : Math.Min(7.6, Math.Pow(Math.Max(0.0, d - 0.12), 1.08) * 1.85);
+        // 播放态与滚动浏览态均持续保留光学景深虚化；当前演唱行平滑提前去模糊保证逐字清晰锐利
+        var playBlur = isPlaybackActiveLine
+            ? (d <= 0.38 ? 0.0 : Math.Min(4.8, Math.Pow(d - 0.38, 1.08) * 1.55))
+            : (d <= 0.12 ? 0.0 : Math.Min(7.6, Math.Pow(Math.Max(0.0, d - 0.12), 1.08) * 1.85));
         var browseBlur = d <= 0.20 ? 0.0 : Math.Min(6.4, Math.Pow(Math.Max(0.0, d - 0.20), 1.06) * 1.52);
         var targetBlur = Lerp(playBlur, browseBlur, clear);
+        var roundedBlur = targetBlur <= 0.08 ? 0.0 : Math.Round(targetBlur, 2);
 
         // 微小阈值降噪，避免高频 60fps 帧间触发无意义的属性通知
         if (Math.Abs(_lineScale - targetScale) > 0.002) LineScale = Math.Round(targetScale, 3);
         if (Math.Abs(_lineOpacity - targetOpacity) > 0.004) LineOpacity = Math.Round(targetOpacity, 3);
-        if (Math.Abs(_blurRadius - targetBlur) > 0.04) BlurRadius = Math.Round(targetBlur, 2);
+        if (Math.Abs(_blurRadius - roundedBlur) > 0.04 || (roundedBlur == 0.0 && _blurRadius != 0.0))
+        {
+            BlurRadius = roundedBlur;
+        }
+        UpdateBlurEffect(roundedBlur);
+    }
+
+    private void UpdateBlurEffect(double radius)
+    {
+        if (radius <= 0.0)
+        {
+            if (_lineBlurEffect is not null) LineBlurEffect = null;
+            return;
+        }
+        _blurEffect ??= new BlurEffect { RenderingBias = RenderingBias.Performance };
+        if (Math.Abs(_blurEffect.Radius - radius) > 0.04)
+        {
+            _blurEffect.Radius = radius;
+        }
+        if (!ReferenceEquals(_lineBlurEffect, _blurEffect))
+        {
+            LineBlurEffect = _blurEffect;
+        }
     }
 
     private static double Lerp(double a, double b, double t) => a + (b - a) * t;
