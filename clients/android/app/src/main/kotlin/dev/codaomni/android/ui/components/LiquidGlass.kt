@@ -163,11 +163,13 @@ fun Modifier.iosLiquidGlass(
     elevation: Dp = 10.dp,
     isLight: Boolean = false,
     pressGlow: Float = 0f,
+    pressGlowProvider: (() -> Float)? = null,
 ): Modifier = composed {
     val spec = LiquidGlassSpec.of(isLight)
     val shape = IosSquircleShape(cornerRadius)
     val backdrop = LocalLiquidGlassBackdrop.current
     var myOriginInRoot by remember { mutableStateOf(Offset.Unspecified) }
+    val blurCacheKey = remember { mutableStateOf("") }
 
     val blurLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         rememberGraphicsLayer()
@@ -207,6 +209,7 @@ fun Modifier.iosLiquidGlass(
         .clip(shape)
         .drawBehind {
             val radiusPx = minOf(cornerRadius.toPx(), minOf(size.width, size.height) / 2f)
+            val resolvedGlow = pressGlowProvider?.invoke() ?: pressGlow
             val renderedLive = backdrop != null &&
                 blurLayer != null &&
                 myOriginInRoot != Offset.Unspecified &&
@@ -216,10 +219,11 @@ fun Modifier.iosLiquidGlass(
                     cornerRadiusPx = radiusPx,
                     spec = spec,
                     tintAlpha = tintAlpha,
-                    pressGlow = pressGlow,
+                    pressGlow = resolvedGlow,
                     blurLayer = blurLayer,
                     lensLayer = lensLayer ?: blurLayer,
                     glassShader = glassShader,
+                    blurCacheKey = blurCacheKey,
                 )
 
             if (!renderedLive) {
@@ -250,11 +254,11 @@ fun Modifier.iosLiquidGlass(
                         cornerRadius = CornerRadius(radiusPx, radiusPx),
                     )
                 }
-                if (pressGlow > 0.01f) {
+                if (resolvedGlow > 0.01f) {
                     drawRoundRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = pressGlow * (if (spec.isLight) 0.24f else 0.16f)),
+                                Color.White.copy(alpha = resolvedGlow * (if (spec.isLight) 0.24f else 0.16f)),
                                 Color.Transparent,
                             ),
                         ),
@@ -276,27 +280,33 @@ fun LiquidGlassOrbButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (pressed) 1.07f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        visibilityThreshold = 0.001f,
         label = "orbScale",
     )
-    val pressGlow by animateFloatAsState(
+    val pressGlowState = animateFloatAsState(
         targetValue = if (pressed) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+        visibilityThreshold = 0.001f,
         label = "orbTouchGlow",
     )
 
     Box(
         modifier = modifier
             .size(size)
-            .graphicsLayer(scaleX = scale, scaleY = scale)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .iosLiquidGlass(
                 cornerRadius = 99.dp,
                 tintAlpha = if (isLight) 0.45f else 0.36f,
                 elevation = if (isLight) 8.dp else 10.dp,
                 isLight = isLight,
-                pressGlow = pressGlow,
+                pressGlowProvider = { pressGlowState.value },
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,

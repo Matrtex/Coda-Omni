@@ -275,9 +275,10 @@ internal fun NowPlayingBottomDeck(
     onToggleComments: () -> Unit,
     onToggleQueue: () -> Unit,
 ) {
-    val pillFade by animateFloatAsState(
+    val pillFadeState = animateFloatAsState(
         targetValue = if (actionDockExpanded) 0f else 1f,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
+        visibilityThreshold = 0.001f,
         label = "audioPillYield",
     )
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -398,74 +399,76 @@ internal fun NowPlayingBottomDeck(
                 )
             }
 
-            if (pillFade > 0.02f) {
-                val outputInteraction = remember { MutableInteractionSource() }
-                val outputPressed by outputInteraction.collectIsPressedAsState()
-                val outputPressGlow by animateFloatAsState(
-                    targetValue = if (outputPressed) 1f else 0f,
-                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
-                    label = "audioOutputGlow",
-                )
-                val outputPressScale by animateFloatAsState(
-                    targetValue = if (outputPressed) 0.96f else 1f,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
-                    label = "audioOutputScale",
-                )
-                val outputChevronAngle by animateFloatAsState(
-                    targetValue = if (audioOutputMenuOpen) 180f else 0f,
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                    label = "audioOutputChevron",
-                )
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .widthIn(max = 186.dp)
-                        .graphicsLayer {
-                            alpha = pillFade
-                            val s = (0.86f + 0.14f * pillFade) * outputPressScale
-                            scaleX = s
-                            scaleY = s
-                        }
-                        .iosLiquidGlass(
-                            cornerRadius = 99.dp,
-                            tintAlpha = if (audioOutputMenuOpen) 0.42f else 0.22f,
-                            elevation = 5.dp,
-                            isLight = false,
-                            pressGlow = outputPressGlow,
-                        )
-                        .clickable(
-                            interactionSource = outputInteraction,
-                            indication = null,
-                            enabled = !actionDockExpanded,
-                            onClick = onToggleAudioOutput,
-                        )
-                        .padding(start = 12.dp, end = 9.dp, top = 7.dp, bottom = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.Headphones,
-                        tint = Color.White.copy(alpha = if (audioOutputMenuOpen) 0.98f else 0.88f),
-                        size = 13.5.dp,
+            val outputInteraction = remember { MutableInteractionSource() }
+            val outputPressed by outputInteraction.collectIsPressedAsState()
+            val outputPressGlowState = animateFloatAsState(
+                targetValue = if (outputPressed) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+                visibilityThreshold = 0.001f,
+                label = "audioOutputGlow",
+            )
+            val outputPressScaleState = animateFloatAsState(
+                targetValue = if (outputPressed) 0.96f else 1f,
+                animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
+                visibilityThreshold = 0.001f,
+                label = "audioOutputScale",
+            )
+            val outputChevronState = animateFloatAsState(
+                targetValue = if (audioOutputMenuOpen) 180f else 0f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                visibilityThreshold = 0.2f,
+                label = "audioOutputChevron",
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .widthIn(max = 186.dp)
+                    .graphicsLayer {
+                        val fade = pillFadeState.value.coerceIn(0f, 1f)
+                        alpha = fade
+                        val s = (0.86f + 0.14f * fade) * outputPressScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .iosLiquidGlass(
+                        cornerRadius = 99.dp,
+                        tintAlpha = if (audioOutputMenuOpen) 0.42f else 0.22f,
+                        elevation = 5.dp,
+                        isLight = false,
+                        pressGlowProvider = { outputPressGlowState.value },
                     )
-                    Text(
-                        text = audioOutputLabel,
-                        color = Color.White.copy(alpha = if (audioOutputMenuOpen) 0.98f else 0.88f),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                    .clickable(
+                        interactionSource = outputInteraction,
+                        indication = null,
+                        enabled = !actionDockExpanded,
+                        onClick = onToggleAudioOutput,
                     )
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.ChevronDown,
-                        contentDescription = "切换音频输出与音量",
-                        tint = Color.White.copy(alpha = 0.78f),
-                        size = 10.5.dp,
-                        modifier = Modifier.graphicsLayer { rotationZ = outputChevronAngle },
-                    )
-                }
+                    .padding(start = 12.dp, end = 9.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.Headphones,
+                    tint = Color.White.copy(alpha = if (audioOutputMenuOpen) 0.98f else 0.88f),
+                    size = 13.5.dp,
+                )
+                Text(
+                    text = audioOutputLabel,
+                    color = Color.White.copy(alpha = if (audioOutputMenuOpen) 0.98f else 0.88f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                CodaSfIcon(
+                    glyph = CodaSfGlyph.ChevronDown,
+                    contentDescription = "切换音频输出与音量",
+                    tint = Color.White.copy(alpha = 0.78f),
+                    size = 10.5.dp,
+                    modifier = Modifier.graphicsLayer { rotationZ = outputChevronState.value },
+                )
             }
 
             LiquidViscousActionDock(

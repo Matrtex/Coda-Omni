@@ -62,13 +62,18 @@ fun Modifier.iosTactileClickable(
 ): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = 500f),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
+        visibilityThreshold = 0.001f,
         label = "iosTactileScale",
     )
     this
-        .graphicsLayer(scaleX = scale, scaleY = scale)
+        .graphicsLayer {
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
+        }
         .clickable(
             interactionSource = interaction,
             indication = null,
@@ -95,16 +100,21 @@ fun CardPlayOrbButton(
         hovered -> 1.12f
         else -> 1f
     }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = targetScale,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        visibilityThreshold = 0.001f,
         label = "cardPlayOrbScale",
     )
 
     Box(
         modifier = modifier
             .size(size)
-            .graphicsLayer(scaleX = scale, scaleY = scale)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .iosLiquidGlass(
                 cornerRadius = 99.dp,
                 tintAlpha = if (isLight) 0.80f else 0.62f,
@@ -137,7 +147,7 @@ fun AnimatedEqualizerWave(
     size: Dp = 14.dp,
 ) {
     val transition = rememberInfiniteTransition(label = "cardEqWave")
-    val bar1 by transition.animateFloat(
+    val bar1State = transition.animateFloat(
         initialValue = 0.30f,
         targetValue = 1.00f,
         animationSpec = infiniteRepeatable(
@@ -146,7 +156,7 @@ fun AnimatedEqualizerWave(
         ),
         label = "eqBar1",
     )
-    val bar2 by transition.animateFloat(
+    val bar2State = transition.animateFloat(
         initialValue = 0.96f,
         targetValue = 0.42f,
         animationSpec = infiniteRepeatable(
@@ -155,7 +165,7 @@ fun AnimatedEqualizerWave(
         ),
         label = "eqBar2",
     )
-    val bar3 by transition.animateFloat(
+    val bar3State = transition.animateFloat(
         initialValue = 0.26f,
         targetValue = 0.92f,
         animationSpec = infiniteRepeatable(
@@ -169,7 +179,7 @@ fun AnimatedEqualizerWave(
         val barWidth = this.size.width * 0.22f
         val gap = (this.size.width - barWidth * 3f) / 2f
         val corner = CornerRadius(barWidth * 0.5f, barWidth * 0.5f)
-        val ratios = floatArrayOf(bar1, bar2, bar3)
+        val ratios = floatArrayOf(bar1State.value, bar2State.value, bar3State.value)
         for (i in 0..2) {
             val h = (this.size.height * ratios[i]).coerceAtLeast(barWidth)
             drawRoundRect(

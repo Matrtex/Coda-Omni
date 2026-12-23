@@ -168,11 +168,13 @@ fun NowPlayingScreen(
     val lyricsProgress by animateFloatAsState(
         targetValue = if (isLyricsMode) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.84f, stiffness = 290f),
+        visibilityThreshold = 0.0005f,
         label = "lyricsStageMorph",
     )
-    val playScale by animateFloatAsState(
+    val playScaleState = animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.93f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
+        visibilityThreshold = 0.0005f,
         label = "coverPlayScale",
     )
 
@@ -203,10 +205,6 @@ fun NowPlayingScreen(
     val displayedPos = (shownFraction * safeDuration).toLong()
     val remainMs = (durationMs - displayedPos).coerceAtLeast(0L)
     val commentBadge = MusicFormatters.formatCommentCountCompact(commentTotalCount)
-
-    val offsetPx = dragOffsetY.value
-    val stageScale = 1f - (offsetPx / 1800f).coerceIn(0f, 0.08f)
-    val stageCornerDp = (offsetPx / 12f).coerceIn(0f, 34f).dp
 
     val grabberDismissModifier = Modifier.pointerInput(dismissThresholdPx) {
         detectVerticalDragGestures(
@@ -263,11 +261,16 @@ fun NowPlayingScreen(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = offsetPx
-                scaleX = stageScale
-                scaleY = stageScale
+                val off = dragOffsetY.value
+                val s = 1f - (off / 1800f).coerceIn(0f, 0.08f)
+                translationY = off
+                scaleX = s
+                scaleY = s
+                clip = off > 0.5f
+                if (off > 0.5f) {
+                    shape = IosSquircleShape((off / 12f).coerceIn(0f, 34f).dp)
+                }
             }
-            .clip(IosSquircleShape(stageCornerDp))
             .background(Color(0xFF101118)),
     ) {
         if (isLandscape) {
@@ -356,7 +359,6 @@ fun NowPlayingScreen(
                 val curCoverX = lerp(coverStartX, coverEndX, p)
                 val curCoverY = lerp(coverStartY, coverEndY, p)
                 val curCoverCorner = lerp(22.dp, 11.dp, p)
-                val curPlayScale = playScale + (1f - playScale) * p
 
                 val titleStartY = coverStartY + bigCoverSize + 20.dp
                 val titleEndX = smallCoverSize + 12.dp
@@ -403,8 +405,10 @@ fun NowPlayingScreen(
                         .offset(x = curCoverX, y = curCoverY)
                         .size(curCoverSize)
                         .graphicsLayer {
-                            scaleX = curPlayScale
-                            scaleY = curPlayScale
+                            val ps = playScaleState.value
+                            val s = ps + (1f - ps) * p
+                            scaleX = s
+                            scaleY = s
                         }
                         .shadow(
                             elevation = lerp(22.dp, 8.dp, p),

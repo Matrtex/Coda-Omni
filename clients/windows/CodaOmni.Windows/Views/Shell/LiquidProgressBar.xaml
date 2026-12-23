@@ -23,9 +23,9 @@
             </Border.RenderTransform>
         </Border>
 
-        <!-- 已填进度实心高对比条 -->
-        <Border x:Name="FillBar" Height="4" CornerRadius="2" HorizontalAlignment="Left" VerticalAlignment="Center"
-                Width="0" Background="#F6FFFFFF" IsHitTestVisible="False" RenderTransformOrigin="0,0.5">
+        <!-- 已填进度实心高对比条（全宽常驻 + 纯 Render 裁切矩形，60fps 播放零 Measure/Arrange 重排） -->
+        <Border x:Name="FillBar" Height="4" CornerRadius="2" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                Background="#F6FFFFFF" IsHitTestVisible="False" RenderTransformOrigin="0,0.5">
             <Border.RenderTransform>
                 <ScaleTransform x:Name="FillScale" ScaleX="1" ScaleY="1" />
             </Border.RenderTransform>

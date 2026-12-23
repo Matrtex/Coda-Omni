@@ -249,20 +249,24 @@
                     </Button>
                 </StackPanel>
 
-                <!-- 展开态：1:1 复刻 Apple Music 右侧向左展开的内嵌磨砂音量药丸（覆盖右侧局部，零中央抖动） -->
+                <!-- 展开态：1:1 复刻 Apple Music 右侧向左展开的内嵌磨砂音量药丸（恒定宽度 + 纯 GPU ScaleTransform 零重排展开） -->
                 <Border x:Name="VolumeExpandedPill"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center"
-                        Width="32"
+                        Width="156"
                         Height="36"
                         CornerRadius="18"
                         BorderThickness="0.8"
                         Opacity="0"
                         Visibility="Collapsed"
                         IsHitTestVisible="False"
+                        RenderTransformOrigin="1,0.5"
                         Panel.ZIndex="10"
                         MouseEnter="OnVolumeExpandedMouseEnter"
                         MouseLeave="OnVolumeExpandedMouseLeave">
+                    <Border.RenderTransform>
+                        <ScaleTransform x:Name="VolumeExpandedScale" ScaleX="0.24" ScaleY="1" />
+                    </Border.RenderTransform>
                     <Grid Margin="13,0,5,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />

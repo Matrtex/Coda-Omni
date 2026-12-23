@@ -64,9 +64,10 @@ public sealed partial class MainViewModel
         get => _positionMs;
         private set
         {
+            var prevSec = _positionMs / 1000;
             if (SetField(ref _positionMs, value))
             {
-                OnPropertyChanged(nameof(PositionLabel));
+                if (value / 1000 != prevSec) OnPropertyChanged(nameof(PositionLabel));
                 OnPropertyChanged(nameof(ProgressSeconds));
             }
         }
@@ -77,9 +78,10 @@ public sealed partial class MainViewModel
         get => _durationMs;
         private set
         {
+            var prevSec = _durationMs / 1000;
             if (SetField(ref _durationMs, value))
             {
-                OnPropertyChanged(nameof(DurationLabel));
+                if (value / 1000 != prevSec) OnPropertyChanged(nameof(DurationLabel));
                 OnPropertyChanged(nameof(DurationSeconds));
             }
         }
