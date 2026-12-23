@@ -556,6 +556,8 @@ finally
             wasDragging: false, stoppedFastGlide: true, totalDragDistance: 0.0,
             new System.Windows.Point(100, 100), new System.Windows.Point(100, 100)),
         "高速惯性滑行时轻点急停不误进专辑");
+    var (ddx, ddy) = CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ComputeDriftDirection(300, 400, 1, 0);
+    AssertTrue(Math.Abs(ddx - 0.6) < 0.001 && Math.Abs(ddy - 0.8) < 0.001, "自动缓慢滚动顺应最新拖拽方向归一化");
 }
 
 passed += await CodaOmni.Windows.Tests.StreamingExperienceTests.RunAsync(repoRoot);

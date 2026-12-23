@@ -7,7 +7,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using CodaOmni.Windows.Models;
 
 namespace CodaOmni.Windows.Views.Shell;
@@ -22,6 +21,9 @@ public sealed partial class InfiniteAlbumWall : Canvas
     private const double ChunkSpanPx = ChunkCells * CellStep;
     private const double OverscanPx = 280.0;
     private const double SyncThresholdPx = 96.0;
+    private const double AutoDriftSpeedPx = 18.0;
+    private const double HoverResumeIdleSec = 2.4;
+    private const double PostInteractResumeSec = 0.8;
 
     public static readonly DependencyProperty ItemsSourceProperty =
         DependencyProperty.Register(nameof(ItemsSource), typeof(ObservableCollection<AlbumItem>), typeof(InfiniteAlbumWall),
@@ -69,8 +71,6 @@ public sealed partial class InfiniteAlbumWall : Canvas
         public double Height;
     }
 
-    private static readonly CubicEase HoverEase = CreateFrozenEase();
-
     private readonly TranslateTransform _worldTransform = new();
     private readonly Canvas _worldLayer;
     private readonly Dictionary<(int Cx, int Cy), List<ChunkTile>> _chunkCache = new();
@@ -83,6 +83,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
     private readonly DragSample[] _samples = new DragSample[8];
 
     private ObservableCollection<AlbumItem>? _subscribed;
+    private Window? _hostWindow;
     private TileVisual? _hoveredTile;
     private AlbumItem? _pressedAlbum;
     private double _camX = 48.0;
@@ -91,6 +92,10 @@ public sealed partial class InfiniteAlbumWall : Canvas
     private double _lastSyncCamY = double.NaN;
     private double _velX;
     private double _velY;
+    private double _driftDirX = 0.848;
+    private double _driftDirY = 0.530;
+    private double _driftFactor;
+    private bool _isPointerInside;
     private bool _isPointerDown;
     private bool _isDragging;
     private bool _stoppedFastGlide;
@@ -107,6 +112,8 @@ public sealed partial class InfiniteAlbumWall : Canvas
     private int _sampleHead;
     private int _sampleCount;
     private long _lastRenderTicks;
+    private long _lastHoverMoveTicks;
+    private long _lastInteractEndTicks;
     private int _visitedChunkCounter;
 
     public InfiniteAlbumWall()
@@ -119,9 +126,26 @@ public sealed partial class InfiniteAlbumWall : Canvas
         _worldLayer = new Canvas { IsHitTestVisible = false, RenderTransform = _worldTransform };
         Children.Add(_worldLayer);
 
-        SizeChanged += (_, _) => SyncVisibleTiles(force: true);
-        Loaded += (_, _) => SyncVisibleTiles(force: true);
-        Unloaded += (_, _) => StopRenderLoop();
+        SizeChanged += (_, _) => { SyncVisibleTiles(force: true); UpdateAutoDriftLoop(); };
+        Loaded += (_, _) =>
+        {
+            AttachHostWindow();
+            SyncVisibleTiles(force: true);
+            UpdateAutoDriftLoop();
+        };
+        IsVisibleChanged += (_, _) => UpdateAutoDriftLoop();
+        Unloaded += (_, _) =>
+        {
+            DetachHostWindow();
+            StopRenderLoop();
+        };
+    }
+
+    /// 按最近拖拽/滑行速度归一化新的自动缓慢漂移方向；速度过低时保留原方向。
+    public static (double X, double Y) ComputeDriftDirection(double vx, double vy, double fallbackX, double fallbackY)
+    {
+        var speed = Math.Sqrt(vx * vx + vy * vy);
+        return speed > 20.0 ? (vx / speed, vy / speed) : (fallbackX, fallbackY);
     }
 
     /// 严格区分点击与拖拽：任何触发过拖动、累计路径超阈值、起止位移超阈值或用于急停高速滑行的点按均不进入专辑。
@@ -153,6 +177,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
         _visitedChunkCounter = 0;
         ClearActiveVisuals();
         SyncVisibleTiles(force: true);
+        UpdateAutoDriftLoop();
     }
 
     private static void OnItemsSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -164,6 +189,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
         wall._assignedAlbums.Clear();
         wall.ClearActiveVisuals();
         wall.SyncVisibleTiles(force: true);
+        wall.UpdateAutoDriftLoop();
     }
 
     private static void OnLayoutSeedChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -181,6 +207,14 @@ public sealed partial class InfiniteAlbumWall : Canvas
             ClearActiveVisuals();
         }
         SyncVisibleTiles(force: true);
+        UpdateAutoDriftLoop();
+    }
+
+    protected override void OnMouseEnter(MouseEventArgs e)
+    {
+        base.OnMouseEnter(e);
+        _isPointerInside = true;
+        _lastHoverMoveTicks = Stopwatch.GetTimestamp();
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -188,6 +222,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
         base.OnMouseLeftButtonDown(e);
         _stoppedFastGlide = _inertiaActive && Math.Sqrt(_velX * _velX + _velY * _velY) > 100.0;
         _inertiaActive = false;
+        _driftFactor = 0;
         _velX = 0;
         _velY = 0;
         StopRenderLoop();
@@ -219,6 +254,8 @@ public sealed partial class InfiniteAlbumWall : Canvas
 
         if (!_isPointerDown)
         {
+            _isPointerInside = true;
+            _lastHoverMoveTicks = Stopwatch.GetTimestamp();
             if (!_inertiaActive) UpdateHoverTile(pos);
             return;
         }
@@ -294,6 +331,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
 
         if (wasDragging && Math.Sqrt(vx * vx + vy * vy) > 55.0)
         {
+            (_driftDirX, _driftDirY) = ComputeDriftDirection(vx, vy, _driftDirX, _driftDirY);
             _velX = vx;
             _velY = vy;
             _inertiaActive = true;
@@ -301,7 +339,14 @@ public sealed partial class InfiniteAlbumWall : Canvas
         }
         else
         {
-            StopRenderLoop();
+            if (wasDragging)
+            {
+                var dragDx = -(releasePt.X - pressPt.X);
+                var dragDy = -(releasePt.Y - pressPt.Y);
+                (_driftDirX, _driftDirY) = ComputeDriftDirection(dragDx * 4.0, dragDy * 4.0, _driftDirX, _driftDirY);
+            }
+            _lastInteractEndTicks = Stopwatch.GetTimestamp();
+            UpdateAutoDriftLoop();
         }
         e.Handled = true;
     }
@@ -309,6 +354,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
+        _isPointerInside = false;
         if (!_isPointerDown) ClearHoverTile();
     }
 
@@ -320,7 +366,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
         _hasPendingDrag = false;
         _pressedAlbum = null;
         Cursor = Cursors.Hand;
-        if (!_inertiaActive) StopRenderLoop();
+        if (!_inertiaActive) UpdateAutoDriftLoop();
     }
 
     protected override void OnPreviewMouseWheel(MouseWheelEventArgs e)
@@ -328,6 +374,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
         base.OnPreviewMouseWheel(e);
         if (ItemsSource is null || ItemsSource.Count == 0) return;
         ClearHoverTile();
+        _driftFactor = 0;
         var delta = -e.Delta * 2.6;
         if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
         {
@@ -337,6 +384,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
         {
             _velY = Math.Clamp(_velY + delta, -2800.0, 2800.0);
         }
+        (_driftDirX, _driftDirY) = ComputeDriftDirection(_velX, _velY, _driftDirX, _driftDirY);
         _inertiaActive = true;
         EnsureRenderLoop();
         e.Handled = true;
@@ -402,6 +450,41 @@ public sealed partial class InfiniteAlbumWall : Canvas
         SyncVisibleTiles(force: false);
     }
 
+    private void AttachHostWindow()
+    {
+        var win = Window.GetWindow(this);
+        if (ReferenceEquals(win, _hostWindow)) return;
+        DetachHostWindow();
+        _hostWindow = win;
+        if (_hostWindow is not null) _hostWindow.StateChanged += OnHostWindowStateChanged;
+    }
+
+    private void DetachHostWindow()
+    {
+        if (_hostWindow is null) return;
+        _hostWindow.StateChanged -= OnHostWindowStateChanged;
+        _hostWindow = null;
+    }
+
+    private void OnHostWindowStateChanged(object? sender, EventArgs e) => UpdateAutoDriftLoop();
+
+    private bool ShouldRunAutoDrift() =>
+        IsLoaded && IsVisible && ItemsSource is { Count: > 0 } &&
+        ActualWidth > 1.0 && ActualHeight > 1.0 &&
+        _hostWindow?.WindowState != WindowState.Minimized;
+
+    private void UpdateAutoDriftLoop()
+    {
+        if (_isDragging || _inertiaActive || ShouldRunAutoDrift())
+        {
+            EnsureRenderLoop();
+        }
+        else
+        {
+            StopRenderLoop();
+        }
+    }
+
     private void OnRenderFrame(object? sender, EventArgs e)
     {
         var now = Stopwatch.GetTimestamp();
@@ -414,28 +497,48 @@ public sealed partial class InfiniteAlbumWall : Canvas
             return;
         }
 
-        if (!_inertiaActive)
+        if (_inertiaActive)
+        {
+            _camX += _velX * dt;
+            _camY += _velY * dt;
+            var damp = Math.Exp(-3.8 * dt);
+            _velX *= damp;
+            _velY *= damp;
+            ApplyCameraTransform();
+            SyncVisibleTiles(force: false);
+
+            var speed = Math.Sqrt(_velX * _velX + _velY * _velY);
+            if (speed < AutoDriftSpeedPx * 1.15)
+            {
+                (_driftDirX, _driftDirY) = ComputeDriftDirection(_velX, _velY, _driftDirX, _driftDirY);
+                _velX = 0;
+                _velY = 0;
+                _inertiaActive = false;
+                _driftFactor = _isPointerInside ? 0.25 : 1.0;
+                if (!ShouldRunAutoDrift()) StopRenderLoop();
+            }
+            return;
+        }
+
+        if (!ShouldRunAutoDrift())
         {
             StopRenderLoop();
             return;
         }
 
-        _camX += _velX * dt;
-        _camY += _velY * dt;
+        var freq = (double)Stopwatch.Frequency;
+        var idleAfterInteract = (now - _lastInteractEndTicks) / freq >= PostInteractResumeSec;
+        var hoverAllowsDrift = !_isPointerInside || (now - _lastHoverMoveTicks) / freq >= HoverResumeIdleSec;
+        var targetFactor = !_isPointerDown && idleAfterInteract && hoverAllowsDrift ? 1.0 : 0.0;
+        _driftFactor += (targetFactor - _driftFactor) * (1.0 - Math.Exp(-3.2 * dt));
 
-        var damp = Math.Exp(-3.8 * dt);
-        _velX *= damp;
-        _velY *= damp;
-
-        ApplyCameraTransform();
-        SyncVisibleTiles(force: false);
-
-        if (Math.Sqrt(_velX * _velX + _velY * _velY) < 10.0)
+        if (_driftFactor > 0.002)
         {
-            _velX = 0;
-            _velY = 0;
-            _inertiaActive = false;
-            StopRenderLoop();
+            if (_driftFactor > 0.35) ClearHoverTile();
+            _camX += _driftDirX * AutoDriftSpeedPx * _driftFactor * dt;
+            _camY += _driftDirY * AutoDriftSpeedPx * _driftFactor * dt;
+            ApplyCameraTransform();
+            SyncVisibleTiles(force: false);
         }
     }
 
@@ -443,53 +546,5 @@ public sealed partial class InfiniteAlbumWall : Canvas
     {
         _worldTransform.X = -_camX;
         _worldTransform.Y = -_camY;
-    }
-
-    private TileVisual? FindTileAtViewportPoint(Point pt)
-    {
-        var wx = pt.X + _camX;
-        var wy = pt.Y + _camY;
-        foreach (var tv in _activeTiles.Values)
-        {
-            if (wx >= tv.WorldX && wx <= tv.WorldX + tv.Width &&
-                wy >= tv.WorldY && wy <= tv.WorldY + tv.Height)
-            {
-                return tv;
-            }
-        }
-        return null;
-    }
-
-    private AlbumItem? FindAlbumAtViewportPoint(Point pt) => FindTileAtViewportPoint(pt)?.BoundAlbum;
-
-    private void UpdateHoverTile(Point pt)
-    {
-        var hit = FindTileAtViewportPoint(pt);
-        if (ReferenceEquals(hit, _hoveredTile)) return;
-        ClearHoverTile();
-        if (hit is null) return;
-        _hoveredTile = hit;
-        AnimateTileScale(hit, 1.045, 220);
-    }
-
-    private void ClearHoverTile()
-    {
-        if (_hoveredTile is null) return;
-        AnimateTileScale(_hoveredTile, 1.0, 180);
-        _hoveredTile = null;
-    }
-
-    private static void AnimateTileScale(TileVisual tv, double target, int ms)
-    {
-        var anim = new DoubleAnimation(target, TimeSpan.FromMilliseconds(ms)) { EasingFunction = HoverEase };
-        tv.BodyScale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
-        tv.BodyScale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
-    }
-
-    private static CubicEase CreateFrozenEase()
-    {
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        ease.Freeze();
-        return ease;
     }
 }

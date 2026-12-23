@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using CodaOmni.Windows.Models;
 using CodaOmni.Windows.Services;
 
@@ -15,6 +16,7 @@ public sealed partial class InfiniteAlbumWall
     private static readonly SolidColorBrush TitleInk = FreezeBrush(0xFC, 0xFF, 0xFF, 0xFF);
     private static readonly SolidColorBrush SubInk = FreezeBrush(0xC2, 0xFF, 0xFF, 0xFF);
     private static readonly LinearGradientBrush BottomScrimBrush = CreateBottomScrim();
+    private static readonly CubicEase HoverEase = CreateFrozenEase();
 
     /// 生成单个 6×6 区块的零空洞不规则矩形拼贴（混排 2×2、2×1、1×2、1×1，区块边界无缝咬合）。
     public static List<ChunkTile> BuildChunkLayout(int cx, int cy, int seed)
@@ -305,6 +307,54 @@ public sealed partial class InfiniteAlbumWall
         var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
         brush.Freeze();
         return brush;
+    }
+
+    private TileVisual? FindTileAtViewportPoint(Point pt)
+    {
+        var wx = pt.X + _camX;
+        var wy = pt.Y + _camY;
+        foreach (var tv in _activeTiles.Values)
+        {
+            if (wx >= tv.WorldX && wx <= tv.WorldX + tv.Width &&
+                wy >= tv.WorldY && wy <= tv.WorldY + tv.Height)
+            {
+                return tv;
+            }
+        }
+        return null;
+    }
+
+    private AlbumItem? FindAlbumAtViewportPoint(Point pt) => FindTileAtViewportPoint(pt)?.BoundAlbum;
+
+    private void UpdateHoverTile(Point pt)
+    {
+        var hit = FindTileAtViewportPoint(pt);
+        if (ReferenceEquals(hit, _hoveredTile)) return;
+        ClearHoverTile();
+        if (hit is null) return;
+        _hoveredTile = hit;
+        AnimateTileScale(hit, 1.045, 220);
+    }
+
+    private void ClearHoverTile()
+    {
+        if (_hoveredTile is null) return;
+        AnimateTileScale(_hoveredTile, 1.0, 180);
+        _hoveredTile = null;
+    }
+
+    private static void AnimateTileScale(TileVisual tv, double target, int ms)
+    {
+        var anim = new DoubleAnimation(target, TimeSpan.FromMilliseconds(ms)) { EasingFunction = HoverEase };
+        tv.BodyScale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
+        tv.BodyScale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+    }
+
+    private static CubicEase CreateFrozenEase()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
     }
 
     private static LinearGradientBrush CreateBottomScrim()
