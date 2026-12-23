@@ -8,9 +8,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -23,9 +25,11 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -37,7 +41,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 @OptIn(UnstableApi::class)
 class CodaPlaybackService : MediaLibraryService() {
     companion object {
-        private const val PLAYBACK_CHANNEL_ID = "coda_omni_media_playback"
+        private const val LEGACY_PLAYBACK_CHANNEL_ID = "coda_omni_media_playback"
+        private const val PLAYBACK_CHANNEL_ID = "coda_omni_media_playback_v2"
         private const val ROOT_ID = "coda_omni_root"
         private const val RECENT_FOLDER_ID = "coda_omni_recent"
         private const val DEFAULT_AUDIO_UA =
@@ -55,11 +60,35 @@ class CodaPlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         ensurePlaybackNotificationChannel()
-        val notifProvider = DefaultMediaNotificationProvider.Builder(this)
+        val defaultProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(PLAYBACK_CHANNEL_ID)
             .build()
-        // 使用纯净白色透明底矢量图标，确保 OriginOS 原子岛 / ColorOS 流体云 / 澎湃超级岛 / 荣耀灵动胶囊 / 鸿蒙实况窗清晰呈现双音符标志
-        notifProvider.setSmallIcon(R.drawable.ic_stat_coda_music)
+            .apply { setSmallIcon(R.drawable.ic_stat_coda_music) }
+        val notifProvider = object : MediaNotification.Provider {
+            override fun createNotification(
+                mediaSession: MediaSession,
+                customLayout: ImmutableList<CommandButton>,
+                actionFactory: MediaNotification.ActionFactory,
+                onNotificationChangedCallback: MediaNotification.Provider.Callback,
+            ): MediaNotification {
+                val base = defaultProvider.createNotification(
+                    mediaSession,
+                    customLayout,
+                    actionFactory,
+                    onNotificationChangedCallback,
+                )
+                base.notification.visibility = Notification.VISIBILITY_PUBLIC
+                base.notification.category = NotificationCompat.CATEGORY_TRANSPORT
+                if (mediaSession.player.isPlaying) {
+                    base.notification.flags = base.notification.flags or Notification.FLAG_ONGOING_EVENT
+                }
+                return base
+            }
+
+            override fun handleCustomCommand(session: MediaSession, action: String, extras: Bundle): Boolean {
+                return defaultProvider.handleCustomCommand(session, action, extras)
+            }
+        }
         setMediaNotificationProvider(notifProvider)
 
         val audioAttributes = AudioAttributes.Builder()
@@ -186,13 +215,16 @@ class CodaPlaybackService : MediaLibraryService() {
             }
         }
 
-        // 封面异步下载完成后，零中断热推送字节封面至系统 MediaSession / 原子岛 / 锁屏 / 蓝牙车机
+        // 封面异步下载完成后，零中断热推送高清字节封面至系统 MediaSession / 锁屏 / 通知栏 / 蓝牙车机并主动刷新媒体通知
         OemPlaybackBridge.onUpdateArtwork = { mediaId, bytes ->
             mainHandler.post {
                 liveArtworkMediaId = mediaId
                 liveArtworkBytes = bytes
                 val updated = compatPlayer.mediaMetadata
                 sessionListeners.forEach { l -> runCatching { l.onMediaMetadataChanged(updated) } }
+                mediaSession?.let { s ->
+                    runCatching { onUpdateNotification(s, s.player.playWhenReady) }
+                }
             }
         }
 
@@ -301,15 +333,19 @@ class CodaPlaybackService : MediaLibraryService() {
     private fun ensurePlaybackNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(NotificationManager::class.java) ?: return
+        runCatching { nm.deleteNotificationChannel(LEGACY_PLAYBACK_CHANNEL_ID) }
         if (nm.getNotificationChannel(PLAYBACK_CHANNEL_ID) != null) return
+        // 使用 IMPORTANCE_DEFAULT + 静音无震动 + VISIBILITY_PUBLIC，防止 OriginOS / ColorOS / HyperOS 将 IMPORTANCE_LOW 折叠导致锁屏不展示媒体卡片
         val channel = NotificationChannel(
             PLAYBACK_CHANNEL_ID,
             "音乐播放控制",
-            NotificationManager.IMPORTANCE_LOW,
+            NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "用于系统控制中心、锁屏封面、蓝牙车机及各厂商灵动岛/原子岛/流体云/实况窗播控识别"
+            description = "用于锁屏音乐卡片、系统控制中心、蓝牙车机及状态栏播控展示"
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setSound(null, null)
+            enableVibration(false)
+            enableLights(false)
             setShowBadge(false)
         }
         nm.createNotificationChannel(channel)

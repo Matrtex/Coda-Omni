@@ -141,7 +141,15 @@ fun CodaIcon(
     }
 }
 
-/** 动态平台插件图标组件（优先加载已下载插件包内的 iconUrl/本地文件，缺省优雅回退至品牌色 Squircle 首字徽标）。 */
+private data class PlatformVisualFallbackMeta(
+    val iconUrl: String?,
+    val brandColorHex: String?,
+    val glyph: String?,
+)
+
+private val platformVisualMetaCache = java.util.concurrent.ConcurrentHashMap<String, PlatformVisualFallbackMeta>()
+
+/** 动态平台插件图标组件（优先加载已下载插件包内的 iconUrl/本地文件，缺省按尺寸自适应品牌色 Squircle 首字徽标）。 */
 @Composable
 fun PlatformLogoIcon(
     sourceId: String,
@@ -152,10 +160,23 @@ fun PlatformLogoIcon(
     brandColorHex: String? = null,
     glyph: String? = null,
 ) {
-    var logoBmp by remember(iconUrl) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(iconUrl) {
-        logoBmp = if (!iconUrl.isNullOrBlank()) {
-            ArtworkCache.loadBitmapAndPalette(iconUrl, "icon-$sourceId").first
+    if (!iconUrl.isNullOrBlank() || !brandColorHex.isNullOrBlank() || !glyph.isNullOrBlank()) {
+        val prev = platformVisualMetaCache[sourceId]
+        platformVisualMetaCache[sourceId] = PlatformVisualFallbackMeta(
+            iconUrl = iconUrl?.takeIf { it.isNotBlank() } ?: prev?.iconUrl,
+            brandColorHex = brandColorHex?.takeIf { it.isNotBlank() } ?: prev?.brandColorHex,
+            glyph = glyph?.takeIf { it.isNotBlank() } ?: prev?.glyph,
+        )
+    }
+    val cachedMeta = platformVisualMetaCache[sourceId]
+    val effectiveIconUrl = iconUrl?.takeIf { it.isNotBlank() } ?: cachedMeta?.iconUrl
+    val effectiveBrandHex = brandColorHex?.takeIf { it.isNotBlank() } ?: cachedMeta?.brandColorHex
+    val effectiveGlyph = glyph?.takeIf { it.isNotBlank() } ?: cachedMeta?.glyph
+
+    var logoBmp by remember(effectiveIconUrl) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(effectiveIconUrl) {
+        logoBmp = if (!effectiveIconUrl.isNullOrBlank()) {
+            ArtworkCache.loadBitmapAndPalette(effectiveIconUrl, "icon-$sourceId").first
         } else {
             null
         }
@@ -170,12 +191,13 @@ fun PlatformLogoIcon(
                 .clip(RoundedCornerShape(radius)),
         )
     } else {
-        val accent = remember(brandColorHex) {
+        val accent = remember(effectiveBrandHex) {
             runCatching {
-                val hex = brandColorHex?.trim()?.removePrefix("#").orEmpty()
+                val hex = effectiveBrandHex?.trim()?.removePrefix("#").orEmpty()
                 if (hex.length == 6) Color(("FF$hex").toLong(16)) else Color(0xFF5E9EFF)
             }.getOrDefault(Color(0xFF5E9EFF))
         }
+        val glyphSp = (size.value * 0.48f).coerceIn(8f, 16f).sp
         Box(
             modifier = Modifier
                 .size(size)
@@ -184,9 +206,9 @@ fun PlatformLogoIcon(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = (glyph?.takeIf { it.isNotBlank() } ?: name.ifBlank { sourceId }).take(1).uppercase(),
+                text = (effectiveGlyph ?: name.ifBlank { sourceId }).take(1).uppercase(),
                 color = accent,
-                fontSize = 15.sp,
+                fontSize = glyphSp,
                 fontWeight = FontWeight.Bold,
             )
         }

@@ -502,6 +502,9 @@ class PlaybackCoordinator(
             .setIsPlayable(true)
             .setIsBrowsable(false)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+        if (song.durationMs > 0L) {
+            metaBuilder.setDurationMs(song.durationMs)
+        }
         if (!song.coverUrl.isNullOrBlank()) {
             metaBuilder.setArtworkUri(Uri.parse(song.coverUrl))
         }
