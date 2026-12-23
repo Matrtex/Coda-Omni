@@ -1,3 +1,21 @@
+## v0.1.8 (2026-12-23)
+
+### 简体中文
+- **Apple Music 音源全局置顶（#23）**：全局提升 Apple Music 音源优先级至首位，全端跨源搜索与推荐排序自动同步。
+- **Rust Bridge / Apple JSC 沙盒 OOM 崩溃修复（#23）**：修复响应体同步解码导致的 OOM 崩溃，彻底解决 Apple Music 与汽水音乐偶发离线/空推荐问题；同步提升全端推荐超时与 Windows 单声源空态提示。
+- **聚合搜索「方案 A」平台识别微角标（#23）**：全端聚合搜索上线平台识别微角标（歌手肖像右下角 iOS 图标角标 + 轻副标，单曲与专辑同步微角标，单平台筛选时自动隐藏）。
+- **Windows 侧栏液态玻璃选择器与胶片颗粒画布（#23）**：重构侧栏「音乐声源」为 Apple 极简液态玻璃下拉选择器，修复实时 GPU 折射首帧问题并升级纯银盐胶片颗粒画布。
+- **Android 胶囊弹性动效与全端锁屏切歌稳定性（#23）**：回归 Android 悬浮播放胶囊水珠弹性展开/收起物理动效，并修复 Android（含 vivo OriginOS 5–7 / HyperOS / ColorOS）与 iOS 锁屏媒体会话注册及后台切歌稳定性。
+
+### English
+- **Apple Music Priority Boost (#23)**: Globally elevated Apple Music to top source priority across cross-source search and recommendation ranking on all platforms.
+- **Rust Bridge / Apple JSC Sandbox OOM Fix (#23)**: Fixed synchronous response-body decoding OOM crashes that caused intermittent offline/empty recommendations for Apple Music and Soda Music; raised recommendation timeouts across clients and added Windows single-source empty-state hints.
+- **Unified Search "Plan A" Platform Micro-Badges (#23)**: Rolled out platform micro-badges in aggregated search across all clients (iOS-style corner badge + subtle subtitle on artist portraits, matching micro-badges on tracks and albums, auto-hidden when filtered to a single platform).
+- **Windows Sidebar Liquid-Glass Picker & Film Grain Canvas (#23)**: Rebuilt the sidebar "Music Source" selector as a minimalist Apple liquid-glass dropdown, fixed first-frame live GPU refraction, and introduced a pure silver-halide film grain canvas.
+- **Android Droplet Pill Spring Physics & Lock-Screen Stability (#23)**: Restored Android floating mini-player droplet spring expand/collapse physics and fixed lock-screen media session registration and background track-switching stability on Android (including vivo OriginOS 5–7 / HyperOS / ColorOS) and iOS.
+
+---
+
 ## v0.1.7 (2026-12-23)
 
 ### 简体中文

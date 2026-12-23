@@ -1,6 +1,6 @@
 [package]
 name = "coda-bridge"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2021"
 description = "Coda-Omni 轻量单文件 Rust 音源桥接内核（兼容 .codaplugin、.qplug 与洛雪 globalThis.lx）"
 license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
