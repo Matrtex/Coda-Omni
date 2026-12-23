@@ -10,6 +10,9 @@ namespace CodaOmni.Windows.Services;
 public sealed class NativeAudioEngine
 {
     private MediaPlayer? _player;
+    private EventHandler? _mediaOpenedHandler;
+    private EventHandler<ExceptionEventArgs>? _mediaFailedHandler;
+    private EventHandler? _mediaEndedHandler;
     private RustAudioSession? _native;
     private Uri? _source;
     private long _pendingPosition;
@@ -56,7 +59,7 @@ public sealed class NativeAudioEngine
         var player = new MediaPlayer();
         _player = player;
         _pendingPosition = positionMs;
-        player.MediaOpened += (_, _) =>
+        _mediaOpenedHandler = (_, _) =>
         {
             if (_player != player) return;
             _mediaOpened = true;
@@ -70,15 +73,18 @@ public sealed class NativeAudioEngine
             ProgressUpdated?.Invoke(posMs, durMs);
             if (IsPlaying && _player == player) player.Play();
         };
-        player.MediaFailed += (_, e) =>
+        _mediaFailedHandler = (_, e) =>
         {
             if (_player != player) return;
             CompletePlayback(e.ErrorException?.Message ?? "音频流解码失败");
         };
-        player.MediaEnded += (_, _) =>
+        _mediaEndedHandler = (_, _) =>
         {
             if (_player == player && _mediaOpened) CompletePlayback();
         };
+        player.MediaOpened += _mediaOpenedHandler;
+        player.MediaFailed += _mediaFailedHandler;
+        player.MediaEnded += _mediaEndedHandler;
         try
         {
             player.Open(source);
@@ -247,7 +253,17 @@ public sealed class NativeAudioEngine
         _native = null;
         var player = _player;
         _player = null;
-        player?.Close();
+        if (player is not null)
+        {
+            if (_mediaOpenedHandler is not null) player.MediaOpened -= _mediaOpenedHandler;
+            if (_mediaFailedHandler is not null) player.MediaFailed -= _mediaFailedHandler;
+            if (_mediaEndedHandler is not null) player.MediaEnded -= _mediaEndedHandler;
+            _mediaOpenedHandler = null;
+            _mediaFailedHandler = null;
+            _mediaEndedHandler = null;
+            player.Stop();
+            player.Close();
+        }
     }
 
     private void ApplyVolumeToPlayer(bool forceResync)

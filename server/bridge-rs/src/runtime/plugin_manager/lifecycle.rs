@@ -215,6 +215,7 @@ impl PluginSlot {
             let icon_url = declared
                 .and_then(|d| d.icon_path.as_ref())
                 .map(|_| format!("/api/plugins/{}/icon", parsed.id));
+            let profile = declared.and_then(|d| d.profile.clone());
             sources.insert(
                 source.id.clone(),
                 SourceRuntimeEntry {
@@ -231,6 +232,7 @@ impl PluginSlot {
                     order,
                     capabilities: source.capabilities.clone(),
                     foreign_songs: source.foreign_songs,
+                    profile: profile.clone(),
                 },
             );
             record.registered_sources.push(RegisteredSourceInfo {
@@ -244,6 +246,7 @@ impl PluginSlot {
                 brand_color: parsed.brand_color.clone(),
                 description: (!parsed.description.is_empty()).then(|| parsed.description.clone()),
                 order,
+                profile,
             });
         }
         record.active = true;

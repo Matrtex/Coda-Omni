@@ -2,11 +2,53 @@
 
 import type http from 'node:http';
 import type { URL } from 'node:url';
-import type { AudioSource, LyricsPayload, Quality, Song } from '@coda-omni/core';
+import type {
+  AudioSource,
+  LyricsPayload,
+  PlaybackUnavailableReason,
+  Quality,
+  Song,
+  SourceProfile,
+  TrackQualityOption,
+} from '@coda-omni/core';
 import { formatArtists, QUALITY_ORDER } from '@coda-omni/core';
 import type { LxCustomSourceManager } from '../lx/lxRuntime.js';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
 import { readJson, sendJson } from '../http/requestUtils.js';
+
+function getProfileQualities(profile?: SourceProfile): TrackQualityOption[] {
+  if (!profile?.qualities?.length) return [];
+  return profile.qualities.map((q) => ({
+    ...q,
+    available: true,
+    selectable: q.selectable ?? true,
+  }));
+}
+
+function classifyUnavailableError(
+  raw: unknown,
+  sourceName: string
+): { reason: PlaybackUnavailableReason; message: string } {
+  const text = raw instanceof Error ? raw.message : String(raw || '');
+  const low = text.toLowerCase();
+  const prefix = sourceName || '当前平台';
+  if (low.includes('drm_protected') || low.includes('drm') || low.includes('加密')) {
+    return { reason: 'drm_protected', message: `${prefix} 该曲目受平台 DRM 加密保护，暂无法播放` };
+  }
+  if (low.includes('vip_required') || low.includes('vip') || low.includes('会员') || low.includes('付费')) {
+    return { reason: 'vip_required', message: `${prefix} 该曲目需要平台会员或购买数字专辑，暂无法播放` };
+  }
+  if (low.includes('copyright') || low.includes('版权') || low.includes('下架')) {
+    return { reason: 'copyright_restricted', message: `${prefix} 该曲目受版权限制或已下架，暂无法播放` };
+  }
+  if (low.includes('login_required') || low.includes('未登录')) {
+    return { reason: 'login_required', message: `${prefix} 需要登录账号后才可播放该曲目` };
+  }
+  if (low.includes('quality_unsupported')) {
+    return { reason: 'quality_unsupported', message: `${prefix} 当前曲目不支持所选音质` };
+  }
+  return { reason: 'unavailable', message: text.trim() || `${prefix} 暂无法提供该曲目的可播放音频流` };
+}
 
 /** 从公开免鉴权的 LRCLIB 社区歌词库回退检索歌词 */
 async function fetchCommunityLyrics(song: Song): Promise<LyricsPayload | null> {
@@ -271,17 +313,108 @@ export async function tryHandleMediaRoutes(
     return true;
   }
 
+  if (method === 'POST' && pathname === '/api/playback/qualities') {
+    const body = await readJson<{ song: Song }>(req);
+    const song = body.song;
+    const rt = pluginManager.getSourceRuntime(song.sourceId);
+    if (!rt) {
+      sendJson(res, 200, {
+        sourceId: song.sourceId,
+        sourceName: song.sourceId,
+        supportsQualitySwitch: false,
+        qualities: [],
+      });
+      return true;
+    }
+    let qualities: TrackQualityOption[] = [];
+    if (rt.capabilities['playback.audio@1']?.getTrackQualities) {
+      try {
+        const raw = (await pluginManager.invokeCapability(
+          song.sourceId,
+          'playback.audio@1',
+          'getTrackQualities',
+          [song],
+          3000
+        )) as TrackQualityOption[];
+        if (Array.isArray(raw)) {
+          qualities = raw.map((q) => ({
+            ...q,
+            available: q.available ?? true,
+            selectable: q.selectable ?? true,
+          }));
+        }
+      } catch {
+        // 回退至平台静态 profile
+      }
+    }
+    if (qualities.length === 0) qualities = getProfileQualities(rt.profile);
+    if (qualities.length === 0) {
+      qualities = [
+        { id: 'lossless', label: '无损音质', detail: 'FLAC', badge: 'FLAC', available: true, selectable: true },
+        { id: 'exhigh', label: '极高音质', detail: '320 kbps', badge: '320k', available: true, selectable: true },
+        { id: 'higher', label: '较高音质', detail: '192 kbps', badge: '192k', available: true, selectable: true },
+        { id: 'standard', label: '标准音质', detail: '128 kbps', badge: '128k', available: true, selectable: true },
+      ];
+    }
+    const selectableCount = qualities.filter((q) => q.available && q.selectable !== false).length;
+    sendJson(res, 200, {
+      sourceId: rt.sourceId,
+      sourceName: rt.name,
+      supportsQualitySwitch: rt.profile?.supportsQualitySwitch ?? selectableCount > 1,
+      defaultQuality: rt.profile?.defaultQuality ?? qualities[0]?.id,
+      qualities,
+      profile: rt.profile,
+    });
+    return true;
+  }
+
   if (method === 'POST' && pathname === '/api/playback/resolve') {
-    const body = await readJson<{ song: Song; quality?: Quality }>(req);
+    const body = await readJson<{
+      song: Song;
+      quality?: Quality;
+      allowCrossSourceFallback?: boolean;
+      allowQualityDowngrade?: boolean;
+    }>(req);
     const requestedQuality: Quality = body.quality ?? 'lossless';
+    const allowCross = body.allowCrossSourceFallback === true;
+    const allowDowngrade = body.allowQualityDowngrade !== false;
     const song = body.song;
 
     const primaryRt = pluginManager.getSourceRuntime(song.sourceId);
+    const sourceName = primaryRt?.name ?? song.sourceId;
+    const availableQualities = getProfileQualities(primaryRt?.profile);
+    let lastError: unknown;
+    let structuredUnavailable: { reason: PlaybackUnavailableReason; message: string } | null = null;
     if (primaryRt && primaryRt.capabilities['playback.audio@1']) {
-      const tiersToTry: Quality[] = [
-        requestedQuality,
-        ...QUALITY_ORDER.slice(0, QUALITY_ORDER.indexOf(requestedQuality)).reverse(),
-      ];
+      const declaredIds = availableQualities.filter((q) => q.available).map((q) => q.id);
+      let tiersToTry: string[];
+      if (declaredIds.length > 0) {
+        if (declaredIds.includes(requestedQuality)) {
+          tiersToTry = allowDowngrade
+            ? [requestedQuality, ...declaredIds.filter((id) => id !== requestedQuality)].slice(0, 3)
+            : [requestedQuality];
+        } else if (allowDowngrade) {
+          tiersToTry = declaredIds.slice(0, 3);
+        } else {
+          tiersToTry = [];
+        }
+      } else {
+        tiersToTry = allowDowngrade
+          ? [requestedQuality, ...QUALITY_ORDER.slice(0, QUALITY_ORDER.indexOf(requestedQuality)).reverse()]
+          : [requestedQuality];
+      }
+      if (tiersToTry.length === 0) {
+        sendJson(res, 404, {
+          status: 'unavailable',
+          reason: 'quality_unsupported',
+          error: `${sourceName} 当前曲目不支持所选音质`,
+          message: `${sourceName} 当前曲目不支持所选音质`,
+          sourceId: song.sourceId,
+          sourceName,
+          availableQualities,
+        });
+        return true;
+      }
       for (const tier of tiersToTry) {
         try {
           const audio = (await pluginManager.invokeCapability(
@@ -289,17 +422,56 @@ export async function tryHandleMediaRoutes(
             'playback.audio@1',
             'getAudioSource',
             [song, tier]
-          )) as AudioSource;
+          )) as AudioSource & { isTrial?: boolean; unavailable?: boolean; reason?: string; message?: string };
+          if (audio?.unavailable) {
+            const fallback = classifyUnavailableError(audio.message || audio.reason, sourceName);
+            structuredUnavailable = {
+              reason: (audio.reason as PlaybackUnavailableReason) || fallback.reason,
+              message: audio.message || fallback.message,
+            };
+            lastError = new Error(structuredUnavailable.message);
+            break;
+          }
           if (audio?.url) {
+            const status = audio.isTrial ? 'trial_only' : 'playable';
             sendJson(res, 200, {
-              audio: { ...audio, quality: audio.quality ?? tier, resolvedBy: primaryRt.name },
+              status,
+              reason: audio.isTrial ? 'trial_only' : undefined,
+              message: audio.isTrial ? `${sourceName} 当前仅返回试听片段（受平台版权或会员限制）` : undefined,
+              audio: { ...audio, quality: (audio.quality ?? tier) as Quality, resolvedBy: primaryRt.name },
+              sourceId: song.sourceId,
+              sourceName,
+              availableQualities,
             });
             return true;
           }
-        } catch {
-          // 降级或进入回退
+        } catch (err) {
+          lastError = err;
         }
       }
+    }
+
+    if (!allowCross) {
+      if (!primaryRt) {
+        const lxAudio = await lxManager.resolveUrl(song, requestedQuality);
+        if (lxAudio) {
+          sendJson(res, 200, { status: 'playable', audio: lxAudio, sourceId: song.sourceId, sourceName });
+          return true;
+        }
+      }
+      const classified = primaryRt
+        ? structuredUnavailable ?? classifyUnavailableError(lastError, sourceName)
+        : { reason: 'source_not_installed' as const, message: `音源未启用或未安装：${song.sourceId}` };
+      sendJson(res, 404, {
+        status: 'unavailable',
+        reason: classified.reason,
+        error: classified.message,
+        message: classified.message,
+        sourceId: song.sourceId,
+        sourceName,
+        availableQualities,
+      });
+      return true;
     }
 
     for (const src of pluginManager.listSources()) {
@@ -321,7 +493,7 @@ export async function tryHandleMediaRoutes(
           requestedQuality,
         ])) as AudioSource;
         if (audio?.url) {
-          sendJson(res, 200, { audio: { ...audio, resolvedBy: src.name } });
+          sendJson(res, 200, { status: 'playable', audio: { ...audio, resolvedBy: src.name }, sourceId: song.sourceId, sourceName });
           return true;
         }
       } catch {
@@ -331,11 +503,19 @@ export async function tryHandleMediaRoutes(
 
     const lxAudio = await lxManager.resolveUrl(song, requestedQuality);
     if (lxAudio) {
-      sendJson(res, 200, { audio: lxAudio });
+      sendJson(res, 200, { status: 'playable', audio: lxAudio, sourceId: song.sourceId, sourceName });
       return true;
     }
 
-    sendJson(res, 404, { error: '未能从已启用的插件或自定义音源解析到可用音频流' });
+    sendJson(res, 404, {
+      status: 'unavailable',
+      reason: 'unavailable',
+      error: `${sourceName} 暂无法解析该曲目的可用音频流`,
+      message: `${sourceName} 暂无法解析该曲目的可用音频流`,
+      sourceId: song.sourceId,
+      sourceName,
+      availableQualities,
+    });
     return true;
   }
 

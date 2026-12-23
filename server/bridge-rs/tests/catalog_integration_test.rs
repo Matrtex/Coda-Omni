@@ -276,9 +276,23 @@ module.exports.activate = function (coda) {
         assert_eq!(resp["plugin"]["active"], Value::Bool(true));
     }
 
-    let play: Value = client
+    // 默认严格原源：仅返回试听时不自动跨平台切换，返回 status=trial_only 与原试听流
+    let strict_play: Value = client
         .post(format!("{base}/api/playback/resolve"))
         .json(&json!({ "song": { "id": "t1", "sourceId": "trial-src", "title": "夜航船", "artists": "星河乐队" }, "quality": "lossless" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(strict_play["status"], "trial_only");
+    assert_eq!(strict_play["audio"]["url"], "https://cdn.example.com/trial30.m4a");
+
+    // 显式开启 allowCrossSourceFallback 时才允许跨插件匹配原唱完整版
+    let play: Value = client
+        .post(format!("{base}/api/playback/resolve"))
+        .json(&json!({ "song": { "id": "t1", "sourceId": "trial-src", "title": "夜航船", "artists": "星河乐队" }, "quality": "lossless", "allowCrossSourceFallback": true }))
         .send()
         .await
         .unwrap()
@@ -378,9 +392,22 @@ module.exports.activate = function (coda) {
         assert_eq!(resp["plugin"]["active"], Value::Bool(true));
     }
 
-    let play: Value = client
+    // 默认严格原源：原来源不可播时必须返回 404 + status=unavailable，绝不偷偷切到其他平台或翻唱
+    let strict_unavail = client
         .post(format!("{base}/api/playback/resolve"))
         .json(&json!({ "song": { "id": "v1", "sourceId": "vip-src", "title": "晴天", "artists": ["周杰伦"], "durationMs": 269000 }, "quality": "lossless" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(strict_unavail.status().as_u16(), 404);
+    let strict_body: Value = strict_unavail.json().await.unwrap();
+    assert_eq!(strict_body["status"], "unavailable");
+    assert_eq!(strict_body["sourceId"], "vip-src");
+
+    // 显式开启 allowCrossSourceFallback 时，拒绝翻唱并匹配正版原唱
+    let play: Value = client
+        .post(format!("{base}/api/playback/resolve"))
+        .json(&json!({ "song": { "id": "v1", "sourceId": "vip-src", "title": "晴天", "artists": ["周杰伦"], "durationMs": 269000 }, "quality": "lossless", "allowCrossSourceFallback": true }))
         .send()
         .await
         .unwrap()

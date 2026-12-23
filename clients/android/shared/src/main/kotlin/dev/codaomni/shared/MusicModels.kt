@@ -31,6 +31,11 @@ data class ResolvedAudioModel(
     val qualityLabel: String,
     val headers: Map<String, String> = emptyMap(),
     val isTrial: Boolean = false,
+    val qualityId: String = "",
+    val unavailable: Boolean = false,
+    val unavailableReason: String? = null,
+    val unavailableMessage: String? = null,
+    val sourceName: String = "",
 )
 
 data class PlaylistItemModel(
@@ -217,6 +222,17 @@ data class QualityTierOption(
     val id: String,
     val label: String,
     val tag: String,
+    val available: Boolean = true,
+    val selectable: Boolean = true,
+    val reason: String? = null,
+)
+
+data class TrackQualitiesModel(
+    val sourceId: String,
+    val sourceName: String = "",
+    val supportsQualitySwitch: Boolean = true,
+    val defaultQuality: String? = null,
+    val qualities: List<QualityTierOption> = emptyList(),
 )
 
 data class PluginSummaryModel(

@@ -93,6 +93,7 @@ import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
 import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.MusicFormatters
+import dev.codaomni.shared.QualityTierOption
 import kotlin.math.roundToInt
 
 
@@ -470,15 +471,19 @@ internal fun QualityPillTrigger(
     }
 }
 
-/** 音质胶囊正上方弹性展开的统一液态玻璃音质选择器（6 档全覆盖，绝不超出手机底部安全区）。 */
+/** 音质胶囊正上方弹性展开的动态液态玻璃音质选择器（按来源平台能力目录动态渲染）。 */
 @Composable
 internal fun QualityPickerDropdown(
     visible: Boolean,
     preferredQuality: String,
+    qualities: List<QualityTierOption> = emptyList(),
+    sourceName: String = "",
     onSelectQuality: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activeId = MusicFormatters.normalizeQuality(preferredQuality)
+    val items = qualities.ifEmpty { MusicFormatters.qualityTiers }
+    val headerTitle = if (sourceName.isNotBlank()) "$sourceName · 播放音质" else "选择播放音质"
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
@@ -497,7 +502,7 @@ internal fun QualityPickerDropdown(
     ) {
         Column(
             modifier = Modifier
-                .width(232.dp)
+                .width(248.dp)
                 .iosLiquidGlass(
                     cornerRadius = 18.dp,
                     tintAlpha = 0.88f,
@@ -508,20 +513,24 @@ internal fun QualityPickerDropdown(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
-                text = "选择播放音质",
+                text = headerTitle,
                 color = Color.White.copy(alpha = 0.56f),
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             )
-            MusicFormatters.qualityTiers.forEach { tier ->
-                val selected = activeId == tier.id
+            items.forEach { tier ->
+                val canSelect = tier.available && tier.selectable
+                val selected = activeId.equals(tier.id, ignoreCase = true)
+                val rowAlpha = if (canSelect) 1f else 0.42f
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(IosSquircleShape(11.dp))
                         .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                        .clickable { onSelectQuality(tier.id) }
+                        .clickable(enabled = canSelect) { onSelectQuality(tier.id) }
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -538,7 +547,7 @@ internal fun QualityPickerDropdown(
                         }
                         Text(
                             text = tier.label,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.88f),
+                            color = (if (selected) Color.White else Color.White.copy(alpha = 0.88f)).copy(alpha = rowAlpha),
                             fontSize = 12.5.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
@@ -546,12 +555,13 @@ internal fun QualityPickerDropdown(
                         )
                     }
                     Text(
-                        text = tier.tag,
-                        color = Color.White.copy(alpha = if (selected) 0.86f else 0.50f),
+                        text = if (canSelect) tier.tag else (tier.reason ?: "不可用"),
+                        color = Color.White.copy(alpha = if (selected && canSelect) 0.86f else 0.48f),
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

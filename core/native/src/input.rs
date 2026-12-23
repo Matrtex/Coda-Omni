@@ -28,7 +28,14 @@ pub(crate) fn local_file(path: &Path) -> bool {
     }
 }
 
-pub(crate) fn decoder(source: &str, failed: Arc<AtomicBool>) -> Result<Decoder<Reader>, ()> {
+pub(crate) fn decoder(
+    source: &str,
+    failed: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
+) -> Result<Decoder<Reader>, ()> {
+    if stopped.load(Ordering::Acquire) {
+        return Err(());
+    }
     let path = Path::new(source);
     let (input, length): (Reader, u64) = if local_file(path) {
         let file = File::open(path).map_err(|_| ())?;
@@ -38,7 +45,7 @@ pub(crate) fn decoder(source: &str, failed: Arc<AtomicBool>) -> Result<Decoder<R
         }
         (Box::new(file), info.len())
     } else {
-        let remote = TicketReader::open(source, failed).map_err(|_| ())?;
+        let remote = TicketReader::open(source, failed, stopped).map_err(|_| ())?;
         let len = remote.len;
         (Box::new(remote), len)
     };
@@ -70,10 +77,14 @@ struct TicketReader {
     body: Option<ureq::BodyReader<'static>>,
     remaining: u64,
     failed: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
 }
 
 impl TicketReader {
-    fn open(url: &str, failed: Arc<AtomicBool>) -> io::Result<Self> {
+    fn open(url: &str, failed: Arc<AtomicBool>, stopped: Arc<AtomicBool>) -> io::Result<Self> {
+        if stopped.load(Ordering::Acquire) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
+        }
         if !valid_ticket(url) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -81,8 +92,8 @@ impl TicketReader {
             .proxy(None)
             .max_redirects(0)
             .timeout_connect(Some(Duration::from_secs(3)))
-            .timeout_recv_response(Some(Duration::from_secs(12)))
-            .timeout_per_read(Some(Duration::from_secs(12)))
+            .timeout_recv_response(Some(Duration::from_secs(5)))
+            .timeout_per_read(Some(Duration::from_secs(5)))
             .build();
         let mut input = Self {
             agent: Agent::new_with_config(config),
@@ -92,6 +103,7 @@ impl TicketReader {
             body: None,
             remaining: 0,
             failed,
+            stopped,
         };
         input.fill(64 * 1024)?;
         Ok(input)
@@ -99,6 +111,9 @@ impl TicketReader {
 
     // 首块偏小以缩短首播等待，随后分段拉取以便长时间暂停后仍能继续播放。
     fn fill(&mut self, size: u64) -> io::Result<()> {
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
+        }
         let last = self.offset.saturating_add(size - 1);
         let response = self
             .agent
@@ -140,6 +155,11 @@ impl TicketReader {
     }
 
     fn read_range(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.stopped.load(Ordering::Acquire) {
+            self.body = None;
+            self.remaining = 0;
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
+        }
         if buf.is_empty() || self.offset >= self.len {
             return Ok(0);
         }
@@ -228,7 +248,7 @@ mod tests {
                 write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/10\r\nContent-Length: 4\r\nConnection: close\r\n\r\n{data}").unwrap();
             }
         });
-        let mut reader = TicketReader::open(&url, Arc::default()).unwrap();
+        let mut reader = TicketReader::open(&url, Arc::default(), Arc::default()).unwrap();
         let mut buf = [0u8; 4];
         reader.read_exact(&mut buf).unwrap();
         assert_eq!(&buf, b"0123");

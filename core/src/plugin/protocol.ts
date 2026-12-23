@@ -1,5 +1,7 @@
 // .codaplugin（格式 1）与洛雪自定义音源协议类型定义与清单校验
 
+import type { SourceProfile } from '../models/music.js';
+
 export type LocalizedText = string | Record<string, string>;
 
 export type CapabilityID =
@@ -36,6 +38,8 @@ export interface PluginSourceManifest {
   };
   requires: CapabilityID[];
   enableNotice?: LocalizedText;
+  /** 平台级音质、歌词、分类与播放策略声明 */
+  profile?: SourceProfile;
 }
 
 export interface PluginManifest {
@@ -80,6 +84,7 @@ export interface InstalledPluginRecord {
     capabilities: string[];
     palette?: [string, string, string, string];
     glyph?: string;
+    profile?: SourceProfile;
   }>;
 }
 

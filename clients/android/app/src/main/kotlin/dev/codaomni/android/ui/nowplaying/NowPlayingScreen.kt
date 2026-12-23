@@ -83,6 +83,8 @@ fun NowPlayingScreen(
     durationMs: Long,
     preferredQuality: String,
     qualityLabel: String,
+    availableQualities: List<dev.codaomni.shared.QualityTierOption> = emptyList(),
+    qualitySourceName: String = "",
     lyrics: List<LyricLineModel>,
     cursor: LyricCursorModel,
     lyricOffsetMs: Long,
@@ -559,6 +561,8 @@ fun NowPlayingScreen(
         QualityPickerDropdown(
             visible = qualityMenuOpen,
             preferredQuality = preferredQuality,
+            qualities = availableQualities,
+            sourceName = qualitySourceName,
             onSelectQuality = { tierId -> qualityMenuOpen = false; onSelectQuality(tierId) },
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (isLandscape) 108.dp else 178.dp),
         )

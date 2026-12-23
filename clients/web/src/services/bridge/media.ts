@@ -3,15 +3,16 @@
 import type {
   Album,
   Artist,
-  AudioSource,
   CommentItem,
   LyricsPayload,
+  PlaybackResolveResult,
   Playlist,
   Quality,
   Song,
   SyncSnapshot,
+  TrackQualitiesResult,
 } from '@coda-omni/core';
-import { postJson, requestJson } from './http';
+import { postJson, postJsonWithStatus, requestJson } from './http';
 
 export interface AggregateSearchBucket<T> {
   sourceId: string;
@@ -31,8 +32,44 @@ export const mediaApi = {
     offset?: number;
   }) => postJson<{ results: AggregateSearchBucket<T>[] }>('/api/aggregate/search', params),
 
-  resolvePlayback: (song: Song, quality: Quality) =>
-    postJson<{ audio: AudioSource }>('/api/playback/resolve', { song, quality }),
+  resolvePlayback: async (
+    song: Song,
+    quality: Quality | string,
+    options?: { allowQualityDowngrade?: boolean; allowCrossSourceFallback?: boolean; signal?: AbortSignal }
+  ): Promise<PlaybackResolveResult> => {
+    const { ok, data } = await postJsonWithStatus<Partial<PlaybackResolveResult> & { error?: string }>(
+      '/api/playback/resolve',
+      {
+        song,
+        quality,
+        allowCrossSourceFallback: options?.allowCrossSourceFallback ?? false,
+        allowQualityDowngrade: options?.allowQualityDowngrade ?? true,
+      },
+      options?.signal
+    );
+    if (ok && data?.audio) {
+      return {
+        status: data.status === 'trial_only' ? 'trial_only' : 'playable',
+        audio: data.audio,
+        reason: data.reason,
+        message: data.message,
+        sourceId: data.sourceId || song.sourceId,
+        sourceName: data.sourceName,
+        availableQualities: data.availableQualities,
+      };
+    }
+    return {
+      status: 'unavailable',
+      reason: data?.reason || 'unavailable',
+      message: data?.message || data?.error || '当前原平台暂不可播放该曲目',
+      sourceId: data?.sourceId || song.sourceId,
+      sourceName: data?.sourceName,
+      availableQualities: data?.availableQualities,
+    };
+  },
+
+  getTrackQualities: (song: Song, signal?: AbortSignal) =>
+    postJson<TrackQualitiesResult>('/api/playback/qualities', { song }, 'POST', signal),
 
   resolveLyrics: (song: Song, allowCommunityFallback = true) =>
     postJson<{ lyrics: LyricsPayload | null }>('/api/lyrics/resolve', { song, allowCommunityFallback }),

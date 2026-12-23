@@ -5,8 +5,10 @@ pub mod bootstrap;
 pub mod discovery;
 mod image_cache;
 mod media;
+mod media_lyrics;
 mod media_match;
 mod media_playback;
+mod media_quality;
 mod media_recommend;
 mod media_search;
 pub mod network;
@@ -199,11 +201,12 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/recommend/stream", get(media_recommend::recommend_stream))
         .route("/api/comments", post(media::resolve_comments))
         .route("/api/detail", post(media::resolve_detail))
-        .route("/api/search/hot", get(media_playback::hot_search_keywords))
+        .route("/api/search/hot", get(media_lyrics::hot_search_keywords))
         .route("/api/aggregate/search", post(media_search::aggregate_search))
         .route("/api/aggregate/search/stream", post(media_search::aggregate_search_stream))
         .route("/api/playback/resolve", post(media_playback::resolve_playback))
-        .route("/api/lyrics/resolve", post(media_playback::resolve_lyrics))
+        .route("/api/playback/qualities", post(media_quality::resolve_track_qualities))
+        .route("/api/lyrics/resolve", post(media_lyrics::resolve_lyrics))
         .route("/api/proxy/audio", get(proxy::proxy_audio))
         .route("/api/proxy/image", get(proxy::proxy_image))
         .route("/api/sync", get(sync::pull_sync).put(sync::push_sync))
@@ -242,6 +245,8 @@ async fn health(State(st): State<Arc<BridgeState>>) -> Response {
         "networkProxy": true,
         "nativeAuthV2": true,
         "playlistGrouping": true,
+        "strictSourcePlayback": true,
+        "platformProfiles": true,
         "builtinPlatformCount": 0,
         "pluginCount": st.plugin_manager.list_plugins().len(),
         "residentPluginCount": st.plugin_manager.resident_plugin_count(),

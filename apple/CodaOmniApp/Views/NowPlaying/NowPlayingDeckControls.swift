@@ -104,17 +104,23 @@ struct NowPlayingQualityButton: View {
     }
 
     private var qualityPickerPopover: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("选择播放音质")
+        let tiers = audio.availableQualities.isEmpty ? AudioQualityTier.allTiers : audio.availableQualities
+        let headerTitle = audio.qualitySourceName.isEmpty ? "选择播放音质" : "\(audio.qualitySourceName) · 播放音质"
+        let activeId = audio.currentQualityId.lowercased()
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(headerTitle)
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundColor(.white.opacity(0.55))
+                .lineLimit(1)
                 .padding(.horizontal, 10)
                 .padding(.top, 3)
                 .padding(.bottom, 4)
 
-            ForEach(AudioQualityTier.allTiers) { tier in
-                let isSelected = audio.preferredQuality == tier.id
+            ForEach(tiers) { tier in
+                let canSelect = tier.available && tier.selectable
+                let isSelected = activeId == tier.id.lowercased()
                 Button(action: {
+                    guard canSelect else { return }
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
                         showQualityPicker = false
                     }
@@ -126,21 +132,24 @@ struct NowPlayingQualityButton: View {
                         }
                         Text(tier.title)
                             .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundColor(.white.opacity(isSelected ? 0.98 : 0.86))
+                            .foregroundColor(.white.opacity((isSelected ? 0.98 : 0.86) * (canSelect ? 1.0 : 0.42)))
+                            .lineLimit(1)
                         Spacer()
-                        Text(tier.badge)
+                        Text(canSelect ? tier.badge : (tier.reason ?? "不可用"))
                             .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                            .foregroundColor(.white.opacity(0.52))
+                            .foregroundColor(.white.opacity(canSelect ? 0.52 : 0.36))
+                            .lineLimit(1)
                     }
                     .padding(.horizontal, 10)
                     .frame(height: 28)
                     .background(isSelected ? Color.white.opacity(0.14) : Color.clear, in: IosSquircleShape(radius: 9))
                 }
+                .disabled(!canSelect)
                 .buttonStyle(.plain)
             }
         }
         .padding(6)
-        .frame(width: 214)
+        .frame(width: 232)
         .codaLiquidGlass(in: IosSquircleShape(radius: 16), interactive: false, isOverlay: true)
     }
 }
