@@ -1,6 +1,6 @@
 [project]
 name = "coda-omni-linux"
-version = "0.1.6"
+version = "0.1.7"
 description = "Coda-Omni Linux 纯原生 GTK4 / Libadwaita / GStreamer 音乐客户端"
 requires-python = ">=3.10"
 license = { text = "PolyForm-Noncommercial-1.0.0" }

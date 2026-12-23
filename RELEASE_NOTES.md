@@ -1,3 +1,19 @@
+## v0.1.7 (2026-12-23)
+
+### 简体中文
+- **「我的」个人主页极简重构（#21）**：Android 与 Apple 移动端移除臃肿技术信息卡片，将平台与设置收敛至右上角液态玻璃图标球，主屏清爽聚焦账号身份条、`我喜欢的 / 最近播放 / 本地音乐` 三宫格与「我的歌单」。
+- **设置与平台二级页重绘（#21）**：重绘「设置与关于」及「音乐平台与账号」二级跳转页，消除双顶栏叠层，升级为清爽的 iOS / OriginOS 7 分组列表布局；更新操作改为全宽主按钮 + 居中次级浏览器链接，彻底杜绝窄屏竖排挤压。
+- **纯净专注歌词模式（#21）**：切入歌词自动收起底部大块播控台与悬浮角标为 44dp 微光细丝底条（80%+ 屏幕专注歌词），轻点右下角 `^` 或上滑可随时唤醒完整播控并在 4.2 秒无操作后自动隐退。
+- **恒定高度 SDF 胶囊与收起闪烁修复（#21）**：重写悬浮播放胶囊为恒定 58dp 高度单 SDF 实景折射形变（彻底消除展开高度跳变），并修复正在播放页与全屏评论页下滑收起时闪回顶部重播收起动画的闪烁 Bug。
+
+### English
+- **Minimalist Profile Hub Redesign (#21)**: Streamlined the Android and Apple mobile "Me" hub by removing bulky technical info cards, consolidating platforms and settings into top-right liquid-glass icon buttons, and focusing the main screen on the account bar, the `Favorites / Recent / Local` 3-tile grid, and "My Playlists".
+- **Settings & Platforms Subpage Refresh (#21)**: Redesigned the Settings & About and Music Platforms & Accounts subpages, removing stacked double headers in favor of clean iOS / OriginOS 7 grouped lists, and updating actions to a full-width primary button plus centered secondary browser link to prevent narrow-screen wrapping.
+- **Focused Pure Lyrics Mode (#21)**: Switching to lyrics automatically collapses the bottom deck and floating badges into a 44dp glowing hairline bar (80%+ screen space for lyrics); tap the bottom-right `^` or swipe up to restore full controls, which auto-hide after 4.2s of idle time.
+- **Fixed-Height SDF Mini Player & Dismiss Flicker Fix (#21)**: Rewrote the floating mini player with a constant 58dp height single-SDF live refraction morph (eliminating expand height jumps) and fixed the flicker bug where dismissing Now Playing or full-screen comments snapped back to the top before replaying the collapse animation.
+
+---
+
 ## v0.1.6 (2026-12-23)
 
 ### 简体中文

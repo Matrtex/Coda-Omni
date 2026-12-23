@@ -73,7 +73,7 @@ fun SettingsScreen(
     val notifGranted = OemMediaCompat.hasNotificationPermission(context)
     val batteryOk = OemMediaCompat.isIgnoringBatteryOptimizations(context)
 
-    val installedVersion = remember { AppUpdateInstaller.readInstalledVersionName(context, "0.1.6") }
+    val installedVersion = remember { AppUpdateInstaller.readInstalledVersionName(context, "0.1.7") }
     var checking by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(-1f) }
