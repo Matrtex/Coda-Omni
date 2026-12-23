@@ -391,12 +391,13 @@ finally
     var deskLyricsXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Dialogs", "DesktopLyricsWindow.xaml"));
     var shelfCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "HorizontalCarouselShelf.xaml.cs"));
     var qualityXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "QualityPickerPopover.xaml"));
+    var qualityCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "QualityPickerPopover.xaml.cs"));
     var cardPlayXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "CardPlayButton.xaml"));
     var cardPlayCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "CardPlayButton.xaml.cs"));
     AssertTrue(trayMenuXaml.Contains("LiquidGlassSurface") && trayMenuXaml.Contains("锁定桌面歌词"), "系统托盘菜单采用统一液态玻璃与完整播控/桌面歌词功能");
     AssertTrue(!deskLyricsXaml.Contains("#CC161820") && deskLyricsXaml.Contains("LiquidWaveFillBrush"), "桌面歌词移除深色实底盒并启用液态水波进度覆盖");
     AssertTrue(shelfCs.Contains("NotifyVerticalPageScroll") && shelfCs.Contains("IsShelfComfortablyInViewport"), "横向歌单货架具备纵向滚动防误触锁与可见性校验");
-    AssertTrue(qualityXaml.Contains("jymaster") && qualityXaml.Contains("lossless") && nowPlayingXaml.Contains("CommentsBadgeText"), "正在播放页具备弹性音质切换与评论数量展示");
+    AssertTrue(qualityXaml.Contains("OptionsPanel") && qualityCs.Contains("RebuildOptions") && nowPlayingXaml.Contains("CommentsBadgeText"), "正在播放页具备动态平台音质切换与评论数量展示");
     AssertTrue(cardPlayXaml.Contains("EqBar1") && cardPlayCs.Contains("IsPlayingActive"), "歌单卡片播放按钮具备独立悬停交互与正在播放律动波纹动画");
 
     // 14. 全应用深浅双套单一液态玻璃参数基准回归（播放胶囊、卡片按钮、轻提示、抽屉、音质浮层、托盘菜单与进度水珠零独立参数）
