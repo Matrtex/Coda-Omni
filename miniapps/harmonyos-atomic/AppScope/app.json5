@@ -3,8 +3,8 @@
     "bundleName": "dev.codaomni.atomic",
     "bundleType": "atomicService",
     "vendor": "codaomni",
-    "versionCode": 1000011,
-    "versionName": "0.1.11",
+    "versionCode": 1000012,
+    "versionName": "0.1.12",
     "label": "Coda-Omni"
   }
 }
