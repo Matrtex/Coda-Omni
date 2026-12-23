@@ -2,13 +2,22 @@
 
 package dev.codaomni.android.ui.nowplaying
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,8 +67,68 @@ import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
+import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.MusicFormatters
 import dev.codaomni.shared.SongModel
+
+/** 待播队列独立上浮液态玻璃浮层（仅关闭队列，不退出播放大屏）。 */
+@Composable
+internal fun BoxScope.NowPlayingQueueOverlay(
+    visible: Boolean,
+    queue: List<SongModel>,
+    currentQueueIndex: Int,
+    isPlaying: Boolean,
+    loopModeLabel: String,
+    onCycleLoopMode: () -> Unit,
+    onClearQueue: () -> Unit,
+    onSelectQueueIndex: (Int) -> Unit,
+    onMoveQueueIndex: (Int, Int) -> Unit,
+    onRemoveQueueIndex: (Int) -> Unit,
+    onClose: () -> Unit,
+) {
+    AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
+        )
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier.align(Alignment.BottomCenter),
+        enter = slideInVertically(spring(dampingRatio = 0.84f, stiffness = 360f)) { it / 2 } + fadeIn(tween(180)),
+        exit = slideOutVertically(tween(210)) { it / 2 } + fadeOut(tween(150)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxSize(0.82f)
+                .navigationBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .iosLiquidGlass(cornerRadius = 26.dp, tintAlpha = 0.94f, elevation = 24.dp, isLight = false)
+                .background(Color(0xCC13151C), IosSquircleShape(26.dp))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                NowPlayingQueuePanel(
+                    queue = queue,
+                    currentQueueIndex = currentQueueIndex,
+                    isPlaying = isPlaying,
+                    loopModeLabel = loopModeLabel,
+                    onCycleLoopMode = onCycleLoopMode,
+                    onClearQueue = onClearQueue,
+                    onSelectQueueIndex = onSelectQueueIndex,
+                    onMoveQueueIndex = onMoveQueueIndex,
+                    onRemoveQueueIndex = onRemoveQueueIndex,
+                    onClose = onClose,
+                )
+            }
+        }
+    }
+}
 
 /** 高质感待播队列面板：支持按住右侧手柄实时上下拖动排序（带触感反馈与悬空缩放动效）及独立收起。 */
 @Composable
@@ -103,14 +173,19 @@ internal fun ColumnScope.NowPlayingQueuePanel(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = "待播队列",
                 color = Color.White,
-                fontSize = 19.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
             Box(
                 modifier = Modifier
@@ -123,6 +198,8 @@ internal fun ColumnScope.NowPlayingQueuePanel(
                     color = Color.White.copy(alpha = 0.86f),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -143,6 +220,8 @@ internal fun ColumnScope.NowPlayingQueuePanel(
                     color = Color.White.copy(alpha = 0.90f),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
             if (queue.isNotEmpty()) {
@@ -158,6 +237,8 @@ internal fun ColumnScope.NowPlayingQueuePanel(
                         color = Color.White.copy(alpha = 0.72f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -396,6 +477,8 @@ private fun NowPlayingQueueRow(
                             color = Color.White,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }

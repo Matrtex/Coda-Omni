@@ -8,9 +8,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -48,6 +52,7 @@ internal fun resolvePlatformLoginLabel(pf: PlatformAccountModel): String {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlatformAccountCard(
     pf: PlatformAccountModel,
@@ -148,17 +153,24 @@ fun PlatformAccountCard(
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             if (pf.supported && !pf.loggedIn) {
                 Button(
                     onClick = onLoginClick,
                     shape = IosSquircleShape(99.dp),
                     colors = primaryBtnColors,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp),
                 ) {
                     Text(
                         text = resolvePlatformLoginLabel(pf),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -167,20 +179,26 @@ fun PlatformAccountCard(
                     onClick = onSyncLikedClick,
                     shape = IosSquircleShape(99.dp),
                     colors = secondaryBtnColors,
-                ) { Text("同步喜欢", fontSize = 11.5.sp) }
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp),
+                ) { Text("同步喜欢", fontSize = 11.5.sp, maxLines = 1, softWrap = false) }
             }
             if (pf.loggedIn) {
                 Button(
                     onClick = onLogoutClick,
                     shape = IosSquircleShape(99.dp),
                     colors = secondaryBtnColors,
-                ) { Text("退出", fontSize = 11.5.sp) }
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp),
+                ) { Text("退出", fontSize = 11.5.sp, maxLines = 1, softWrap = false) }
             }
             Button(
                 onClick = onUninstallClick,
                 shape = IosSquircleShape(99.dp),
                 colors = secondaryBtnColors,
-            ) { Text("卸载", fontSize = 11.5.sp) }
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(34.dp),
+            ) { Text("卸载", fontSize = 11.5.sp, maxLines = 1, softWrap = false) }
         }
     }
 }

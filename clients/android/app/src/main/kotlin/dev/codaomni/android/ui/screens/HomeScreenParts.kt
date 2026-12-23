@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -123,6 +125,8 @@ internal fun HomePlatformRail(
                         color = spec.foregroundInk,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -130,6 +134,7 @@ internal fun HomePlatformRail(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HomeEmptyStateCard(
     hasInstalledPlatforms: Boolean,
@@ -158,34 +163,40 @@ internal fun HomeEmptyStateCard(
             Spacer(modifier = Modifier.height(6.dp))
             Text("本体不含内置商业音乐源；前往插件中心按需下载平台，或直接导入本地无损音频", color = spec.secondaryInk, fontSize = 12.5.sp)
             Spacer(modifier = Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Button(
                     onClick = onOpenPlatforms,
                     shape = IosSquircleShape(99.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg),
-                ) { Text("下载平台插件", fontWeight = FontWeight.SemiBold) }
+                ) { Text("下载平台插件", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
                 Button(
                     onClick = onImportLocalAudio,
                     shape = IosSquircleShape(99.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg),
-                ) { Text("导入本地音频") }
+                ) { Text("导入本地音频", maxLines = 1, softWrap = false) }
             }
         } else {
             Text("暂未加载到网络推荐", color = spec.foregroundInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.height(6.dp))
             Text("请检查网络连接后点击重试，或直接导入本机无损音频", color = spec.secondaryInk, fontSize = 12.5.sp)
             Spacer(modifier = Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Button(
                     onClick = onRetry,
                     shape = IosSquircleShape(99.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg),
-                ) { Text("重试加载", fontWeight = FontWeight.SemiBold) }
+                ) { Text("重试加载", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
                 Button(
                     onClick = onImportLocalAudio,
                     shape = IosSquircleShape(99.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg),
-                ) { Text("导入本地音频") }
+                ) { Text("导入本地音频", maxLines = 1, softWrap = false) }
             }
         }
     }

@@ -397,6 +397,8 @@ internal fun LiquidViscousActionDock(
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.Bold,
                         lineHeight = 10.sp,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }

@@ -213,8 +213,8 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
     var draftNote by remember { mutableStateOf("") }
     val totalBadge = MusicFormatters.formatCommentCountCompact(commentTotalCount)
 
-    // 全屏评论头部：歌曲小封面 + 标题歌手 + 同心圆角排序胶囊 + 独立收起按钮（仅关闭评论，不关闭播放页）
-    Row(
+    // 全屏评论双行响应式头部：第一行歌曲封面 + 标题/评论数单行徽章 + 收起按钮，第二行统计 + 同心圆角排序胶囊，彻底杜绝窄屏或大字号折行
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .pointerInput(Unit) {
@@ -225,12 +225,11 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                     onDragEnd = { if (totalDy > 90f) onClose() },
                 )
             }
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(top = 6.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -256,29 +255,33 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                     )
                 }
             }
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     Text(
                         text = "歌曲评论",
                         color = Color.White,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                     if (totalBadge.isNotEmpty()) {
                         Box(
                             modifier = Modifier
                                 .clip(IosSquircleShape(99.dp))
-                                .background(Color.White.copy(alpha = 0.14f))
-                                .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
                         ) {
                             Text(
                                 text = totalBadge,
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 10.5.sp,
+                                color = Color.White.copy(alpha = 0.90f),
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
@@ -286,45 +289,11 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                 if (songTitle.isNotBlank()) {
                     Text(
                         text = if (songArtist.isNotBlank()) "$songTitle · $songArtist" else songTitle,
-                        color = Color.White.copy(alpha = 0.60f),
-                        fontSize = 11.5.sp,
+                        color = Color.White.copy(alpha = 0.62f),
+                        fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // 同心连续圆角排序分段胶囊：外层 16dp + 内边距 3dp + 内层激活丸 13dp
-            val outerShape = IosSquircleShape(16.dp)
-            Row(
-                modifier = Modifier
-                    .clip(outerShape)
-                    .background(Color.White.copy(alpha = 0.10f))
-                    .border(0.75.dp, Color.White.copy(alpha = 0.15f), outerShape)
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                listOf("hot" to "热门", "latest" to "最新").forEach { (id, label) ->
-                    val selected = commentSort == id
-                    Box(
-                        modifier = Modifier
-                            .clip(IosSquircleShape(13.dp))
-                            .background(if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent)
-                            .clickable { onSwitchSort(id) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
-                            fontSize = 11.5.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        )
-                    }
                 }
             }
 
@@ -342,6 +311,52 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                     size = 15.dp,
                     contentDescription = "收起评论",
                 )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = if (totalBadge.isNotEmpty()) "共 $totalBadge 条听友评论" else "听友热评与随笔",
+                color = Color.White.copy(alpha = 0.54f),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            // 同心连续圆角排序分段胶囊：外层 16dp + 内边距 3dp + 内层激活丸 13dp
+            val outerShape = IosSquircleShape(16.dp)
+            Row(
+                modifier = Modifier
+                    .clip(outerShape)
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.15f), outerShape)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                listOf("hot" to "热门", "latest" to "最新").forEach { (id, label) ->
+                    val selected = commentSort == id
+                    Box(
+                        modifier = Modifier
+                            .clip(IosSquircleShape(13.dp))
+                            .background(if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                            .clickable { onSwitchSort(id) }
+                            .padding(horizontal = 11.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
+                            fontSize = 11.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
         }
     }
@@ -501,7 +516,7 @@ private fun CommentRowItem(comment: CommentItemModel) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text("${comment.likedCount}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
+                    Text("${comment.likedCount}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                     CodaSfIcon(
                         glyph = CodaSfGlyph.ThumbUp,
                         tint = Color.White.copy(alpha = 0.56f),

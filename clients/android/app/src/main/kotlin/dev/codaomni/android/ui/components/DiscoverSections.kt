@@ -83,6 +83,8 @@ fun DiscoverHeaderMetaRow(
                 color = spec.foregroundInk,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
@@ -123,6 +125,7 @@ fun HotKeywordStrip(
                     fontSize = 12.5.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -165,6 +168,8 @@ fun PlatformFilterChipRow(
                     color = if (active) spec.primaryCtaFg else spec.foregroundInk,
                     fontSize = 12.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -194,6 +199,8 @@ fun PlatformFilterChipRow(
                     color = if (active) spec.primaryCtaFg else spec.foregroundInk,
                     fontSize = 12.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }

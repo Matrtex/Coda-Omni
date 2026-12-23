@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaRouter2
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -21,6 +22,14 @@ data class OemMediaProfile(
     val romName: String,
     val nativeFeature: String,
     val keepAliveHint: String,
+)
+
+data class AudioOutputDeviceItem(
+    val id: Int,
+    val name: String,
+    val typeLabel: String,
+    val isExternal: Boolean,
+    val isActive: Boolean,
 )
 
 object OemPlaybackBridge {
@@ -191,6 +200,83 @@ object OemMediaCompat {
         }
         if (wired != null) return "有线耳机"
         return "手机扬声器"
+    }
+
+    /** 枚举当前系统已连接的音频输出硬件，供正在播放页音频输出切换浮层展示。 */
+    fun listAudioOutputDevices(context: Context): List<AudioOutputDeviceItem> {
+        val am = context.getSystemService(AudioManager::class.java)
+            ?: return listOf(AudioOutputDeviceItem(0, "手机扬声器", "本机内置输出", false, true))
+        val outputs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull().orEmpty()
+        val result = mutableListOf<AudioOutputDeviceItem>()
+        val seen = mutableSetOf<String>()
+        var hasExternal = false
+
+        fun addUnique(id: Int, name: String, typeLabel: String, external: Boolean) {
+            val key = "$typeLabel:$name"
+            if (seen.add(key)) {
+                if (external) hasExternal = true
+                result.add(AudioOutputDeviceItem(id, name, typeLabel, external, isActive = false))
+            }
+        }
+
+        outputs.forEach { dev ->
+            val rawName = dev.productName?.toString()?.trim().orEmpty()
+            when {
+                dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET) ->
+                    addUnique(dev.id, rawName.ifBlank { "蓝牙音频" }, "蓝牙无线输出", true)
+                dev.type == AudioDeviceInfo.TYPE_USB_HEADSET || dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ->
+                    addUnique(dev.id, rawName.ifBlank { "USB DAC 音频" }, "USB 高解析输出", true)
+                dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ->
+                    addUnique(dev.id, "有线耳机", "3.5mm / Type-C 有线", true)
+            }
+        }
+        addUnique(0, "手机扬声器", "本机内置输出", false)
+
+        return result.mapIndexed { idx, item ->
+            val active = if (hasExternal) idx == 0 else !item.isExternal
+            item.copy(isActive = active)
+        }
+    }
+
+    /** 调用 Android 14+ 原生系统音频输出切换面板（MediaRouter2.showSystemOutputSwitcher），不支持时返回 false。 */
+    fun openSystemAudioOutputSwitcher(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val opened = runCatching { MediaRouter2.getInstance(context).showSystemOutputSwitcher() }.getOrDefault(false)
+            if (opened) return true
+        }
+        return runCatching {
+            val intent = Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG").apply {
+                setPackage("com.android.systemui")
+                putExtra("package_name", context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    /** 跳转系统蓝牙设置以快速配对或切换蓝牙耳机。 */
+    fun openBluetoothSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    /** 跳转系统声音与音频设置，或在不支持原生输出切换器时唤起系统音量面板。 */
+    fun openSoundOrVolumePanel(context: Context) {
+        val am = context.getSystemService(AudioManager::class.java)
+        if (am != null) {
+            runCatching {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
+            }
+            return
+        }
+        val intent = Intent(Settings.ACTION_SOUND_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
     }
 
     /** Android 13+ 检查通知权限，缺失会导致各厂商灵动岛与控制中心无法抓取媒体胶囊。 */

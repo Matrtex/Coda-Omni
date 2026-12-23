@@ -75,6 +75,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -425,6 +426,9 @@ internal fun QualityPillTrigger(
             color = Color.White.copy(alpha = 0.92f),
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
         CodaSfIcon(
             glyph = CodaSfGlyph.ChevronDown,
@@ -507,6 +511,8 @@ internal fun QualityPickerDropdown(
                             color = if (selected) Color.White else Color.White.copy(alpha = 0.88f),
                             fontSize = 12.5.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                     Text(
@@ -514,6 +520,8 @@ internal fun QualityPickerDropdown(
                         color = Color.White.copy(alpha = if (selected) 0.86f else 0.50f),
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -580,13 +588,7 @@ internal fun PanelIconButton(
                     .background(Color(0xE0181A22))
                     .padding(horizontal = 4.5.dp, vertical = 1.dp),
             ) {
-                Text(
-                    text = badge,
-                    color = Color.White,
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 10.sp,
-                )
+                Text(text = badge, color = Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, lineHeight = 10.sp, maxLines = 1, softWrap = false)
             }
         }
     }

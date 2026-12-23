@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -177,7 +179,7 @@ fun PluginHubCatalogCard(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier.height(34.dp),
                 ) {
-                    Text(if (busyPluginId == "__refresh__") "刷新中" else "刷新", fontSize = 11.5.sp)
+                    Text(if (busyPluginId == "__refresh__") "刷新中" else "刷新", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                 }
                 if (hasDownloadable) {
                     Button(
@@ -192,6 +194,8 @@ fun PluginHubCatalogCard(
                             text = if (busyPluginId == "__all__") "下载中…" else "全部下载",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -285,6 +289,7 @@ fun PluginHubCatalogCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UnifiedPlatformItemCard(
     item: UnifiedPlatformEntry,
@@ -348,6 +353,7 @@ private fun UnifiedPlatformItemCard(
                         fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     if (item.installed) {
                         Text(
@@ -355,12 +361,16 @@ private fun UnifiedPlatformItemCard(
                             color = accentGreen,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     } else if (item.version.isNotBlank()) {
                         Text(
                             text = "v${item.version}",
                             color = spec.mutedInk,
                             fontSize = 10.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -424,9 +434,9 @@ private fun UnifiedPlatformItemCard(
         }
 
         if (item.installed) {
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (acc != null && acc.supported && !acc.loggedIn) {
                     Button(
@@ -442,6 +452,7 @@ private fun UnifiedPlatformItemCard(
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -454,7 +465,7 @@ private fun UnifiedPlatformItemCard(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier.height(34.dp),
                     ) {
-                        Text("同步喜欢", fontSize = 11.5.sp, maxLines = 1)
+                        Text("同步喜欢", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                     }
                 }
                 if (acc != null && acc.loggedIn) {
@@ -466,7 +477,7 @@ private fun UnifiedPlatformItemCard(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier.height(34.dp),
                     ) {
-                        Text("退出", fontSize = 11.5.sp, maxLines = 1)
+                        Text("退出", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                     }
                 }
                 if (item.updateAvailable && item.repoEntry != null) {
@@ -478,7 +489,7 @@ private fun UnifiedPlatformItemCard(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier.height(34.dp),
                     ) {
-                        Text(if (isBusy) "更新中…" else "更新", fontSize = 11.5.sp, maxLines = 1)
+                        Text(if (isBusy) "更新中…" else "更新", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                     }
                 }
                 Button(
@@ -489,7 +500,7 @@ private fun UnifiedPlatformItemCard(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier.height(34.dp),
                 ) {
-                    Text(if (isBusy) "处理中…" else "卸载", fontSize = 11.5.sp, maxLines = 1)
+                    Text(if (isBusy) "处理中…" else "卸载", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                 }
             }
         }
