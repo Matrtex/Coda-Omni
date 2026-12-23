@@ -20,6 +20,7 @@ public partial class SidebarView : UserControl
     public event EventHandler<PlatformAccountItem>? PlatformLoginRequested;
 
     private MainViewModel? Vm => DataContext as MainViewModel;
+    public bool IsSourcePopoverOpen { get; private set; }
 
     public SidebarView()
     {
@@ -72,6 +73,13 @@ public partial class SidebarView : UserControl
         UpdateSourceSelectorVisuals(selectedPlatformId, isLightTheme);
         UpdatePlaylistItemHighlights(activePage, isLightTheme, activeFg, inactiveFg);
         UpdateSyncHintCardVisuals(isLightTheme);
+        if (SidebarPosterGrainLayer is not null)
+        {
+            SidebarPosterGrainLayer.Fill = isLightTheme
+                ? FilmGrainHelper.LightBackdropGrainBrush
+                : FilmGrainHelper.SubtleGrainBrush;
+            SidebarPosterGrainLayer.Opacity = isLightTheme ? 0.022 : 0.030;
+        }
 
         IconSearchInput.Source = CodaIconFactory.Get("search", neutralTone);
         IconLocalMusic.Source = CodaIconFactory.Get("localMusic", neutralTone);
@@ -98,6 +106,7 @@ public partial class SidebarView : UserControl
 
         SourcePopoverGlass.IsLightTheme = isLightTheme;
         SourcePopoverTitle.Foreground = spec.SecondaryInkBrush;
+        SyncLiquidGlassBackdrops();
 
         ApplyUnifiedGlassState(BtnPopoverAll, isAll, isLightTheme);
         BtnPopoverAll.Foreground = isAll ? activeFg : inactiveFg;
@@ -125,24 +134,69 @@ public partial class SidebarView : UserControl
         }
     }
 
-    private void OnToggleSourcePopoverClick(object sender, RoutedEventArgs e)
+    /// 将声源胶囊与内嵌液态玻璃面板的实时 GPU 折射背景同步至侧栏景深源（与底部悬浮播放胶囊 100% 同款光学引擎）。
+    public void SyncLiquidGlassBackdrops()
     {
-        if (SourcePickerPopup.IsOpen)
+        if (SidebarSurfaceBg is not null && BtnSourcePicker.Template?.FindName("GlassBg", BtnSourcePicker) is LiquidGlassSurface pickerGlass)
         {
-            SourcePickerPopup.IsOpen = false;
-            return;
+            pickerGlass.SyncBackdrop(SidebarSurfaceBg);
         }
-        if (Vm is not null) UpdateSourceSelectorVisuals(Vm.SelectedPlatformId, Vm.IsLightTheme);
-        SourcePickerPopup.IsOpen = true;
+        if (SidebarBackdropSource is not null && IsSourcePopoverOpen && SourcePopoverOverlay.Visibility == Visibility.Visible)
+        {
+            SourcePopoverGlass.SyncBackdrop(SidebarBackdropSource);
+        }
     }
 
-    private void OnSourcePopupOpened(object? sender, EventArgs e)
+    public void CloseSourcePopover(bool instant = false)
     {
-        if (Vm is not null)
+        if (!IsSourcePopoverOpen && SourcePopoverOverlay.Visibility != Visibility.Visible) return;
+        IsSourcePopoverOpen = false;
+        if (instant)
         {
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-                UpdateSourceSelectorVisuals(Vm.SelectedPlatformId, Vm.IsLightTheme));
+            SourcePopoverCard.BeginAnimation(OpacityProperty, null);
+            SourcePopoverCard.Opacity = 0.0;
+            SourcePopoverOverlay.Visibility = Visibility.Collapsed;
+            return;
         }
+        var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
+        var fadeOut = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease };
+        fadeOut.Completed += (_, _) =>
+        {
+            if (!IsSourcePopoverOpen) SourcePopoverOverlay.Visibility = Visibility.Collapsed;
+        };
+        SourcePopoverCard.BeginAnimation(OpacityProperty, fadeOut);
+        SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+        SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+        SourcePopoverTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-6.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+    }
+
+    private void OnToggleSourcePopoverClick(object sender, RoutedEventArgs e)
+    {
+        if (IsSourcePopoverOpen)
+        {
+            CloseSourcePopover();
+            return;
+        }
+        OpenSourcePopover();
+    }
+
+    private void OpenSourcePopover()
+    {
+        IsSourcePopoverOpen = true;
+        if (BtnSourcePicker.IsLoaded && SidebarRootGrid.IsLoaded)
+        {
+            var bottomLeft = BtnSourcePicker.TranslatePoint(new Point(0, BtnSourcePicker.ActualHeight + 6), SidebarRootGrid);
+            SourcePopoverCard.Margin = new Thickness(12, Math.Max(90, bottomLeft.Y), 12, 0);
+        }
+        SourcePopoverOverlay.Visibility = Visibility.Visible;
+        if (Vm is not null) UpdateSourceSelectorVisuals(Vm.SelectedPlatformId, Vm.IsLightTheme);
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (Vm is not null) UpdateSourceSelectorVisuals(Vm.SelectedPlatformId, Vm.IsLightTheme);
+            SyncLiquidGlassBackdrops();
+        });
+
         var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.28 };
         var fade = new CubicEase { EasingMode = EasingMode.EaseOut };
         var dur = TimeSpan.FromMilliseconds(240);
@@ -152,15 +206,20 @@ public partial class SidebarView : UserControl
         SourcePopoverTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-8.0, 0.0, dur) { EasingFunction = spring });
     }
 
-    private void OnSourcePopupClosed(object? sender, EventArgs e)
+    private void OnSourceOverlayBackdropMouseDown(object sender, MouseButtonEventArgs e)
     {
-        SourcePopoverCard.BeginAnimation(OpacityProperty, null);
-        SourcePopoverCard.Opacity = 0.0;
+        CloseSourcePopover();
+        e.Handled = true;
+    }
+
+    private void OnSidebarNavScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (IsSourcePopoverOpen) SyncLiquidGlassBackdrops();
     }
 
     private void OnSourcePopoverManageClick(object sender, RoutedEventArgs e)
     {
-        SourcePickerPopup.IsOpen = false;
+        CloseSourcePopover();
         if (Vm is not null) Vm.ActivePage = "plugins";
     }
 
@@ -252,7 +311,7 @@ public partial class SidebarView : UserControl
 
     private async void OnSelectPlatformClick(object sender, RoutedEventArgs e)
     {
-        SourcePickerPopup.IsOpen = false;
+        CloseSourcePopover();
         if (Vm is not null && sender is Button { Tag: string sourceId })
         {
             await Vm.SelectPlatformFilterAsync(sourceId);

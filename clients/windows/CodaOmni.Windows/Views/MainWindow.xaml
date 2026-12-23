@@ -72,6 +72,10 @@
                                          Fill="{DynamicResource AmbientGlow2Brush}" />
                                 <Ellipse Width="520" Height="520" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="80,-80,0,0"
                                          Fill="{DynamicResource AmbientGlow3Brush}" />
+                                <!-- 全局极微弱复古海报银盐胶片颗粒层（复用大屏同款 FilmGrainHelper，不遮挡文字锐利度） -->
+                                <Rectangle x:Name="WorkspacePosterGrainLayer"
+                                           Fill="{x:Static services:FilmGrainHelper.SubtleGrainBrush}"
+                                           Opacity="0.034" />
                             </Grid>
                             <ScrollViewer x:Name="MainContentScroll" Padding="0"
                                           Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
