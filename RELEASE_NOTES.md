@@ -1,3 +1,19 @@
+## v0.1.6 (2026-12-23)
+
+### 简体中文
+- **黏性水珠可折叠悬浮播放胶囊（#19）**：Android 悬浮播放胶囊升级为 OriginOS 7 / iOS 26 AGSL Metaball 黏性水珠展开/收起形态（收起态 58dp 旋转黑胶液滴球，左侧点击透传，支持轻点与左右滑展开/收起）。
+- **交互式音频输出浮层（#19）**：Android 正在播放页音频输出胶囊升级为可交互液态玻璃浮层，实时监听 `AudioDeviceCallback` 设备拔插，支持应用内媒体音量滑块、系统原生输出切换器与蓝牙快捷跳转。
+- **横屏 3D 播放列表封面流（#19）**：新增 Android 横屏正在播放 3D 播放列表封面流（Cover Flow）舞台：通宽从屏幕最左右边缘出发无缝环绕铺满、90° 垂直玻璃镜面反射底板、默认收起进度条与播控栏（轻点自底部浮现、闲置 4.2 秒自动收起），同步支持横屏左右分栏歌词。
+- **评论头部重构与全移动端多尺寸适配（#19）**：重构歌曲评论双行响应式头部彻底修复窄屏/大字号下 `999+` 竖排折行，并全量加固 Android 与 Apple 端窄屏多尺寸自适应布局。
+
+### English
+- **Viscous Droplet Collapsible Mini Player (#19)**: Upgraded the Android floating mini player with an OriginOS 7 / iOS 26 AGSL Metaball viscous-droplet expand/collapse transition (58dp spinning vinyl droplet when collapsed with left-side touch pass-through, supporting tap and horizontal swipe).
+- **Interactive Audio Output Sheet (#19)**: Upgraded the Android Now Playing audio output pill into an interactive liquid-glass sheet listening to `AudioDeviceCallback` hot-plug events, with an in-app media volume slider, native output switcher, and Bluetooth shortcut.
+- **Landscape 3D Playlist Cover Flow Stage (#19)**: Added a full-bleed edge-to-edge 3D Cover Flow playlist stage for Android landscape Now Playing featuring a 90° vertical glass mirror deck, auto-hiding progress/transport controls (tap to reveal, auto-hide after 4.2s idle), and side-by-side landscape lyrics.
+- **Comments Header Refactor & Multi-Size Adaptive Layout (#19)**: Refactored the song comments header into a responsive two-row layout to eliminate `999+` vertical wrapping on narrow screens / large font scales, and hardened multi-size narrow-screen adaptive layouts across Android and Apple.
+
+---
+
 ## v0.1.5 (2026-12-23)
 
 ### 简体中文

@@ -33,8 +33,8 @@ export const SettingsPage: React.FC = () => {
   const themeSectionRef = useRef<HTMLDivElement>(null);
   const controlTheme = isDarkTheme ? 'dark' : 'light';
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateMsg, setUpdateMsg] = useState('当前版本 v0.1.5 · 点击「检查更新」检测最新发行版与热更新');
-  const [latestVersion, setLatestVersion] = useState('v0.1.5');
+  const [updateMsg, setUpdateMsg] = useState('当前版本 v0.1.6 · 点击「检查更新」检测最新发行版与热更新');
+  const [latestVersion, setLatestVersion] = useState('v0.1.6');
   const [updateUrl, setUpdateUrl] = useState('https://github.com/Matrtex/Coda-Omni/releases');
   const [hasUpdate, setHasUpdate] = useState(false);
 
@@ -48,11 +48,11 @@ export const SettingsPage: React.FC = () => {
         assetUrl?: string;
         releaseUrl?: string;
         message?: string;
-      }>('/api/update/check?platform=web&currentVersion=0.1.5');
-      setLatestVersion(`v${data.latestVersion || '0.1.5'}`);
+      }>('/api/update/check?platform=web&currentVersion=0.1.6');
+      setLatestVersion(`v${data.latestVersion || '0.1.6'}`);
       setHasUpdate(Boolean(data.hasUpdate));
       setUpdateUrl(String(data.assetUrl || data.releaseUrl || 'https://github.com/Matrtex/Coda-Omni/releases'));
-      setUpdateMsg(String(data.message || '当前已是最新版本 v0.1.5'));
+      setUpdateMsg(String(data.message || '当前已是最新版本 v0.1.6'));
       notify(String(data.message || '检查更新完成'));
     } catch {
       setUpdateMsg('暂时无法连接本地桥接服务，可前往 GitHub Releases 获取各平台最新安装包');
