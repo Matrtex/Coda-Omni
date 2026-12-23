@@ -369,6 +369,8 @@ internal fun NowPlayingLyricsPanel(
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier
                                 .clip(IosSquircleShape(99.dp))
                                 .clickable { onAdjustLyricOffset(-500L) }
@@ -378,12 +380,16 @@ internal fun NowPlayingLyricsPanel(
                             text = "%.1fs".format(lyricOffsetMs / 1000.0),
                             color = Color.White.copy(alpha = 0.78f),
                             fontSize = 10.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                         Text(
                             text = "+0.5s",
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier
                                 .clip(IosSquircleShape(99.dp))
                                 .clickable { onAdjustLyricOffset(500L) }

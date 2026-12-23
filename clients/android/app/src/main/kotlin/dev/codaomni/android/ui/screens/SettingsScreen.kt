@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,6 +51,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     bridge: BridgeApiClient,
@@ -133,7 +136,10 @@ fun SettingsScreen(
 
             Text(statusText, color = spec.foregroundInk, fontSize = 13.5.sp, lineHeight = 20.sp)
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Button(
                     enabled = !checking,
                     shape = IosSquircleShape(99.dp),
@@ -159,7 +165,7 @@ fun SettingsScreen(
                         }
                     },
                 ) {
-                    Text(if (checking) "检查中…" else "检查更新", fontWeight = FontWeight.SemiBold)
+                    Text(if (checking) "检查中…" else "检查更新", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
 
                 Button(
@@ -174,7 +180,7 @@ fun SettingsScreen(
                         statusText = "已完成全平台直连引擎与推荐数据热刷新"
                     },
                 ) {
-                    Text("热更新配置")
+                    Text("热更新配置", maxLines = 1, softWrap = false)
                 }
             }
 
@@ -196,7 +202,10 @@ fun SettingsScreen(
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     val readyFile = downloadedApk?.takeIf { it.exists() }
                     Button(
                         enabled = !downloading,
@@ -245,6 +254,8 @@ fun SettingsScreen(
                                 else -> "应用内下载并安装"
                             },
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
 
@@ -258,7 +269,7 @@ fun SettingsScreen(
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)))
                         },
                     ) {
-                        Text("浏览器下载")
+                        Text("浏览器下载", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -282,20 +293,23 @@ fun SettingsScreen(
             Text("当前音频输出：$audioOut · Media3 MediaLibraryService 已注册", color = spec.secondaryInk, fontSize = 12.sp)
             Text(oemProfile.keepAliveHint, color = spec.mutedInk, fontSize = 11.5.sp, lineHeight = 17.sp)
             if (!notifGranted || !batteryOk) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     if (!notifGranted) {
                         Button(
                             onClick = { OemMediaCompat.openNotificationSettings(context) },
                             shape = IosSquircleShape(99.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg),
-                        ) { Text("开启通知/灵动岛", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                        ) { Text("开启通知/灵动岛", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
                     }
                     if (!batteryOk) {
                         Button(
                             onClick = { OemMediaCompat.openBatteryOptimizationSettings(context) },
                             shape = IosSquircleShape(99.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg),
-                        ) { Text("允许后台保活（防息屏中断）", fontSize = 12.sp) }
+                        ) { Text("允许后台保活（防息屏中断）", fontSize = 12.sp, maxLines = 1, softWrap = false) }
                     }
                 }
             }

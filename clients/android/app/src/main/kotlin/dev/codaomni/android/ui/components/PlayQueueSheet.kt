@@ -136,6 +136,7 @@ fun PlayQueueSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -144,11 +145,17 @@ fun PlayQueueSheet(
                                 color = spec.foregroundInk,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                             Text(
                                 text = "${queue.size} 首",
                                 color = spec.mutedInk,
                                 fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                         Row(
@@ -332,6 +339,8 @@ private fun QueueActionPill(
             color = spec.secondaryCtaFg,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

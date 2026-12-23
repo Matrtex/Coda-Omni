@@ -131,6 +131,7 @@ private fun CodaOmniAndroidApp(
     var activeTab by remember { mutableStateOf("home") }
     var nowPlayingOpen by remember { mutableStateOf(false) }
     var queueSheetOpen by remember { mutableStateOf(false) }
+    var miniPlayerExpanded by remember { mutableStateOf(true) }
     var isDarkTheme by remember { mutableStateOf(localStore.loadDarkTheme(true)) }
     val themeWaveController = rememberThemeWaveController()
     val rootCaptureLayer = rememberGraphicsLayer()
@@ -546,6 +547,8 @@ private fun CodaOmniAndroidApp(
                         artwork = playback.currentArtwork,
                         isPlaying = playback.isPlaying,
                         isLoading = playback.isResolvingTrack,
+                        expanded = miniPlayerExpanded,
+                        onToggleExpanded = { miniPlayerExpanded = !miniPlayerExpanded },
                         isLight = isLight,
                         onOpenNowPlaying = {
                             if (playback.currentSong != null) {
