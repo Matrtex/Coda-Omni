@@ -14,7 +14,8 @@ public sealed record UpdateCheckResult(
     string AssetName,
     string AssetUrl,
     long AssetSize,
-    string Message);
+    string Message,
+    string? Digest = null);
 
 public sealed record UpdateDownloadStatusResult(
     string State,
@@ -36,9 +37,9 @@ public sealed class BridgeUpdateClient
         _transport = transport;
     }
 
-    public async Task<UpdateCheckResult> CheckUpdateAsync(string platform = "windows", string currentVersion = "0.1.8")
+    public async Task<UpdateCheckResult> CheckUpdateAsync(string platform = "windows", string currentVersion = "0.1.8", bool delta = true)
     {
-        var query = $"/api/update/check?platform={Uri.EscapeDataString(platform)}&currentVersion={Uri.EscapeDataString(currentVersion)}";
+        var query = $"/api/update/check?platform={Uri.EscapeDataString(platform)}&currentVersion={Uri.EscapeDataString(currentVersion)}&delta={(delta ? "true" : "false")}";
         var doc = await _transport.GetJsonAsync(query);
         if (doc is null)
         {
@@ -60,7 +61,8 @@ public sealed class BridgeUpdateClient
                 ReadStr(r, "assetName", ""),
                 ReadStr(r, "assetUrl", ""),
                 r.TryGetProperty("assetSize", out var sz) && sz.TryGetInt64(out var lsz) ? lsz : 0,
-                ReadStr(r, "message", $"当前已是最新版本 v{currentVersion}")
+                ReadStr(r, "message", $"当前已是最新版本 v{currentVersion}"),
+                ReadStr(r, "assetSha256", "")
             );
         }
     }

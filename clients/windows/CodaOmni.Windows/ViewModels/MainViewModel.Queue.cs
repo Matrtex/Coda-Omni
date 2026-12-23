@@ -349,6 +349,8 @@ public sealed partial class MainViewModel
 
     private void ResetCurrentTrackState()
     {
+        _trackRequest?.Cancel();
+        _commentRequest?.Cancel();
         _loadGeneration++;
         _playingPlaylistKey = null;
         CurrentSong = null;

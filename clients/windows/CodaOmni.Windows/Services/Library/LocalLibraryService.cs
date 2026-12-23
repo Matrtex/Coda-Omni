@@ -61,6 +61,7 @@ public sealed class LocalLibraryService
     private readonly string _historyPath;
     private readonly string _playlistsPath;
     private readonly string _settingsPath;
+    public LocalTrackIndex Tracks { get; }
 
     public LocalLibraryService(string? customDataRoot = null)
     {
@@ -75,6 +76,7 @@ public sealed class LocalLibraryService
         _historyPath = Path.Combine(_dataRoot, "history.json");
         _playlistsPath = Path.Combine(_dataRoot, "playlists.json");
         _settingsPath = Path.Combine(_dataRoot, "settings.json");
+        Tracks = new LocalTrackIndex(_dataRoot);
     }
 
     public WindowsAppSettings LoadSettings()
@@ -132,33 +134,29 @@ public sealed class LocalLibraryService
 
     public void SaveHistory(IEnumerable<ListeningRecordItem> records) => WriteJson(_historyPath, records.Take(1000).ToList());
 
-    public static List<SongItem> ImportAudioFiles(IEnumerable<string> filePaths)
+    internal static bool IsAudioPath(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".mp3" or ".flac" or ".m4a" or ".wav" or ".aac" or ".ogg" or ".wma";
+
+    public static List<SongItem> ImportAudioFiles(IEnumerable<string> filePaths) =>
+        filePaths.Select(path => ImportAudioFile(path)).OfType<SongItem>().ToList();
+
+    internal static SongItem? ImportAudioFile(string fullPath, string? id = null)
     {
-        var imported = new List<SongItem>();
-        foreach (var fullPath in filePaths)
+        if (!IsAudioPath(fullPath) || !File.Exists(fullPath)) return null;
+
+        var stem = Path.GetFileNameWithoutExtension(fullPath);
+        var parts = stem.Split(" - ", 2, StringSplitOptions.TrimEntries);
+        var lrcCandidate = Path.ChangeExtension(fullPath, ".lrc");
+        return new SongItem
         {
-            if (!File.Exists(fullPath)) continue;
-            var ext = Path.GetExtension(fullPath).ToLowerInvariant();
-            if (ext is not (".mp3" or ".flac" or ".m4a" or ".wav" or ".aac" or ".ogg" or ".wma")) continue;
-
-            var stem = Path.GetFileNameWithoutExtension(fullPath);
-            var parts = stem.Split(" - ", 2, StringSplitOptions.TrimEntries);
-            var artist = parts.Length == 2 ? parts[0] : "本地音乐";
-            var title = parts.Length == 2 ? parts[1] : stem;
-
-            var lrcCandidate = Path.ChangeExtension(fullPath, ".lrc");
-            imported.Add(new SongItem
-            {
-                Id = $"win-{Guid.NewGuid():N}",
-                SourceId = "local",
-                Title = title,
-                ArtistText = artist,
-                AlbumName = "本地离线曲库",
-                LocalPath = fullPath,
-                LocalLrcPath = File.Exists(lrcCandidate) ? lrcCandidate : null
-            });
-        }
-        return imported;
+            Id = string.IsNullOrEmpty(id) ? $"win-{Guid.NewGuid():N}" : id,
+            SourceId = "local",
+            Title = parts.Length == 2 ? parts[1] : stem,
+            ArtistText = parts.Length == 2 ? parts[0] : "本地音乐",
+            AlbumName = "本地离线曲库",
+            LocalPath = fullPath,
+            LocalLrcPath = File.Exists(lrcCandidate) ? lrcCandidate : null
+        };
     }
 
     public static ReportSummary BuildReport(IEnumerable<ListeningRecordItem> records, int? windowDays = null)

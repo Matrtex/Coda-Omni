@@ -54,18 +54,18 @@ public sealed class BridgeHttpTransport
         }
     }
 
-    public async Task<JsonDocument?> GetJsonAsync(string relativePath)
+    public async Task<JsonDocument?> GetJsonAsync(string relativePath, CancellationToken ct = default)
     {
-        using var res = await Http.GetAsync(BuildUrl(relativePath));
+        using var res = await Http.GetAsync(BuildUrl(relativePath), ct);
         if (!res.IsSuccessStatusCode) return null;
-        return JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        return JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
     }
 
-    public async Task<JsonDocument?> PostJsonAsync(string relativePath, object payload)
+    public async Task<JsonDocument?> PostJsonAsync(string relativePath, object payload, CancellationToken ct = default)
     {
-        using var res = await Http.PostAsJsonAsync(BuildUrl(relativePath), payload);
+        using var res = await Http.PostAsJsonAsync(BuildUrl(relativePath), payload, ct);
         if (!res.IsSuccessStatusCode) return null;
-        return JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        return JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
     }
 
     public async Task<JsonDocument?> PatchJsonAsync(string relativePath, object payload)

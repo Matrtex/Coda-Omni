@@ -1,56 +1,50 @@
-// 内置轻量 Rust 桥接引擎自动托管器：按环境变量、同目录、内嵌资源与开发回退顺序查找并静默托管 coda-bridge.exe。
+// 内置轻量 Rust 桥接引擎自动托管器：按环境变量、同目录与开发回退顺序查找并静默托管 coda-bridge.exe。
 
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
-using System.Reflection;
+using System.Net.NetworkInformation;
 using System.Text.Json;
 
 namespace CodaOmni.Windows.Services;
 
 public sealed class BridgeProcessHost : IDisposable
 {
-    private const string EmbeddedBridgeResourceName = "CodaOmni.EmbeddedBridge.exe";
     private Process? _process;
+    private readonly string _dataDirectory;
 
-    /// <summary>确保本地 Bridge 在线；若未启动则查找或释放内嵌的 coda-bridge.exe 并静默运行。</summary>
+    public BridgeProcessHost(string? dataDirectory = null)
+    {
+        _dataDirectory = dataDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CodaOmni", "bridge-data");
+    }
+
+    /// <summary>确保本地 Bridge 在线；未启动时静默运行随附的 coda-bridge.exe。</summary>
     public async Task<bool> EnsureStartedAsync(string baseUrl)
     {
-        if (await IsHealthyAsync(baseUrl)) return true;
-
-        var port = 4318;
-        if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsed) && parsed.Port > 0)
-        {
-            port = parsed.Port;
-        }
-        if (port == 4318)
-        {
-            StopStaleBridgeProcesses();
-        }
-        var exePath = LocateOrExtractBridgeExecutable();
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri)) return false;
+        if (!uri.IsLoopback || uri.Scheme != Uri.UriSchemeHttp) return await IsHealthyAsync(baseUrl);
+        var port = uri.Port;
+        // 未监听的本机端口在 Windows 上可能触发多次 TCP 重试，先查询监听表。
+        if (IsListening(port) && await IsHealthyAsync(baseUrl)) return true;
+        var exePath = LocateBridgeExecutable();
         if (string.IsNullOrEmpty(exePath)) return false;
 
         try
         {
-            var dataDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "CodaOmni",
-                "bridge-data"
-            );
-            Directory.CreateDirectory(dataDir);
-
+            Directory.CreateDirectory(_dataDirectory);
             var psi = new ProcessStartInfo
             {
                 FileName = exePath,
                 WorkingDirectory = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory,
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                RedirectStandardOutput = false,
+                RedirectStandardOutput = true,
                 RedirectStandardError = false,
             };
             psi.Environment["CODA_BRIDGE_HOST"] = "127.0.0.1";
             psi.Environment["CODA_BRIDGE_PORT"] = port.ToString();
-            psi.Environment["CODA_DATA_DIR"] = dataDir;
+            psi.Environment["CODA_DATA_DIR"] = _dataDirectory;
             var sidecarRepoUrl = TryReadSidecarBootstrapUrl();
             if (!string.IsNullOrWhiteSpace(sidecarRepoUrl) &&
                 string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CODA_BOOTSTRAP_REPO_URL")))
@@ -58,14 +52,24 @@ public sealed class BridgeProcessHost : IDisposable
                 psi.Environment["CODA_BOOTSTRAP_REPO_URL"] = sidecarRepoUrl;
             }
 
-            _process = Process.Start(psi);
-            if (_process is null) return false;
-
-            for (var i = 0; i < 24; i++)
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            _process = process;
+            process.OutputDataReceived += (_, e) =>
             {
-                if (_process.HasExited) return false;
-                if (await IsHealthyAsync(baseUrl)) return true;
-                await Task.Delay(120);
+                if (e.Data == "CODA_BRIDGE_READY") ready.TrySetResult();
+            };
+            process.Exited += (_, _) => ready.TrySetCanceled();
+            psi.Environment["CODA_BRIDGE_READY_SIGNAL"] = "1";
+            if (!process.Start()) return false;
+            process.BeginOutputReadLine();
+            // 旧内核无信号时以监听表兜底，避免在端口开放前发送 HTTP 请求。
+            var timer = Stopwatch.StartNew();
+            while (!process.HasExited && timer.Elapsed < TimeSpan.FromSeconds(12))
+            {
+                await Task.WhenAny(ready.Task, Task.Delay(150));
+                if (ready.Task.IsCompletedSuccessfully || IsListening(port))
+                    return await IsHealthyAsync(baseUrl);
             }
         }
         catch
@@ -83,7 +87,7 @@ public sealed class BridgeProcessHost : IDisposable
             using var resp = await http.GetAsync($"{baseUrl.TrimEnd('/')}/api/health");
             if (!resp.IsSuccessStatusCode) return false;
             var body = await resp.Content.ReadAsStringAsync();
-            // 仅复用包含纯插件按需架构、代理音流、目录详情、网络代理与歌单分组的最新内核，自动淘汰旧版残留进程
+            // 复用前确认进程支持当前客户端所需的桥接能力。
             return body.Contains("pluginOnlyMode", StringComparison.Ordinal)
                 && body.Contains("pluginHubV1", StringComparison.Ordinal)
                 && body.Contains("alwaysProxyAudio", StringComparison.Ordinal)
@@ -101,37 +105,19 @@ public sealed class BridgeProcessHost : IDisposable
         }
     }
 
-    private static void StopStaleBridgeProcesses()
+    private static bool IsListening(int port)
     {
         try
         {
-            foreach (var proc in Process.GetProcesses())
-            {
-                try
-                {
-                    if (proc.ProcessName.StartsWith("coda-bridge", StringComparison.OrdinalIgnoreCase))
-                    {
-                        proc.Kill(entireProcessTree: true);
-                        proc.WaitForExit(1000);
-                    }
-                }
-                catch
-                {
-                    // 忽略无权限或已退出进程
-                }
-                finally
-                {
-                    proc.Dispose();
-                }
-            }
+            return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(x => x.Port == port);
         }
-        catch
+        catch (NetworkInformationException)
         {
-            // 忽略枚举进程异常
+            return true;
         }
     }
 
-    private static string? LocateOrExtractBridgeExecutable()
+    private static string? LocateBridgeExecutable()
     {
         var envExe = Environment.GetEnvironmentVariable("CODA_BRIDGE_EXE");
         if (!string.IsNullOrWhiteSpace(envExe) && File.Exists(envExe)) return envExe;
@@ -144,10 +130,6 @@ public sealed class BridgeProcessHost : IDisposable
         };
         var sibling = siblingCandidates.FirstOrDefault(File.Exists);
         if (!string.IsNullOrEmpty(sibling)) return sibling;
-
-        // 单文件发布包优先使用程序集内嵌引擎资源，避免耦合仓库目录结构
-        var extracted = TryExtractEmbeddedBridge();
-        if (!string.IsNullOrEmpty(extracted)) return extracted;
 
         // 本地开发运行回退查找
         var cur = new DirectoryInfo(baseDir);
@@ -182,40 +164,6 @@ public sealed class BridgeProcessHost : IDisposable
         return null;
     }
 
-    private static string? TryExtractEmbeddedBridge()
-    {
-        try
-        {
-            var asm = Assembly.GetExecutingAssembly();
-            using var stream = asm.GetManifestResourceStream(EmbeddedBridgeResourceName);
-            if (stream is null) return null;
-
-            var runtimeDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "CodaOmni",
-                "runtime"
-            );
-            Directory.CreateDirectory(runtimeDir);
-            var targetPath = Path.Combine(runtimeDir, $"coda-bridge-{stream.Length}.exe");
-
-            var needExtract = !File.Exists(targetPath) || new FileInfo(targetPath).Length != stream.Length;
-            if (needExtract)
-            {
-                var tempPath = targetPath + ".tmp";
-                using (var fs = File.Create(tempPath))
-                {
-                    stream.CopyTo(fs);
-                }
-                File.Move(tempPath, targetPath, overwrite: true);
-            }
-            return targetPath;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
     public void Dispose()
     {
         try
@@ -223,6 +171,7 @@ public sealed class BridgeProcessHost : IDisposable
             if (_process is not null && !_process.HasExited)
             {
                 _process.Kill(entireProcessTree: true);
+                _process.WaitForExit(1500);
             }
             _process?.Dispose();
             _process = null;

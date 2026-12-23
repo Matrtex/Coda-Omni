@@ -21,7 +21,12 @@ public static class ArtworkImageHelper
     private const int MaxCacheEntries = 280;
     private static readonly HttpClient Http = CreateClient();
     private static readonly ConcurrentDictionary<string, CacheEntry> Cache = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, Task<BitmapImage?>> InFlight = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, Lazy<Task<BitmapImage?>>> InFlight = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, Lazy<Task<byte[]>>> Downloads = new(StringComparer.Ordinal);
+    private const int MaxSourceBytes = 16 * 1024 * 1024;
+    private const long MaxDecodedBytes = 80L * 1024 * 1024;
+    private static readonly object BudgetLock = new();
+    private static long _decodedBytes;
     private static long _accessClock;
 
     public static string BridgeBaseUrl { get; set; } = "http://127.0.0.1:4318";
@@ -70,7 +75,7 @@ public static class ArtworkImageHelper
         }
         if (trimmed.StartsWith("//", StringComparison.Ordinal))
         {
-            return $"https:{trimmed}";
+            trimmed = $"https:{trimmed}";
         }
         if (trimmed.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
         {
@@ -79,7 +84,9 @@ public static class ArtworkImageHelper
         if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
-            return trimmed;
+            var bridge = BridgeBaseUrl.TrimEnd('/');
+            if (trimmed.StartsWith(bridge + "/api/", StringComparison.OrdinalIgnoreCase)) return trimmed;
+            return $"{bridge}/api/proxy/image?url={Uri.EscapeDataString(trimmed)}";
         }
         return null;
     }
@@ -98,24 +105,23 @@ public static class ArtworkImageHelper
 
     private static void PutCached(string key, BitmapImage bitmap)
     {
-        if (Cache.Count >= MaxCacheEntries)
+        static long Size(BitmapImage bm) => (long)bm.PixelWidth * bm.PixelHeight * 4;
+        var bytes = Size(bitmap);
+        if (bytes > MaxDecodedBytes) return;
+        lock (BudgetLock)
         {
-            var evictCount = MaxCacheEntries / 3;
-            var oldestKeys = Cache
-                .OrderBy(kv => kv.Value.LastAccessTick)
-                .Take(evictCount)
-                .Select(kv => kv.Key)
-                .ToList();
-            foreach (var oldKey in oldestKeys)
+            if (Cache.ContainsKey(key)) return;
+            if (Cache.Count >= MaxCacheEntries || _decodedBytes + bytes > MaxDecodedBytes)
             {
-                Cache.TryRemove(oldKey, out _);
+                foreach (var item in Cache.OrderBy(kv => kv.Value.LastAccessTick))
+                {
+                    if (Cache.TryRemove(item.Key, out var removed)) _decodedBytes -= Size(removed.Bitmap);
+                    if (Cache.Count < MaxCacheEntries && _decodedBytes + bytes <= MaxDecodedBytes) break;
+                }
             }
+            Cache[key] = new CacheEntry { Bitmap = bitmap, LastAccessTick = Interlocked.Increment(ref _accessClock) };
+            _decodedBytes += bytes;
         }
-        Cache[key] = new CacheEntry
-        {
-            Bitmap = bitmap,
-            LastAccessTick = Interlocked.Increment(ref _accessClock),
-        };
     }
 
     private static async void OnCoverUrlChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -158,25 +164,38 @@ public static class ArtworkImageHelper
 
     private static Task<BitmapImage?> FetchBitmapAsync(string url, int decodeWidth, string cacheKey)
     {
-        return InFlight.GetOrAdd(cacheKey, _ => LoadCoreAsync(url, decodeWidth, cacheKey));
+        return InFlight.GetOrAdd(cacheKey, _ => new Lazy<Task<BitmapImage?>>(
+            () => LoadCoreAsync(url, decodeWidth, cacheKey))).Value;
+    }
+
+    // 同一原图只下载一次。不同宽度共享传输任务，分别解码，原图缓存交给桥接层。
+    private static async Task<byte[]> ReadSourceAsync(string url)
+    {
+        try
+        {
+            if (url.StartsWith("file:///", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(url, UriKind.Absolute, out var file))
+            {
+                if (new FileInfo(file.LocalPath).Length > MaxSourceBytes) return [];
+                return await File.ReadAllBytesAsync(file.LocalPath).ConfigureAwait(false);
+            }
+            using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxSourceBytes) return [];
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await response.Content.LoadIntoBufferAsync(MaxSourceBytes, deadline.Token).ConfigureAwait(false);
+            return await response.Content.ReadAsByteArrayAsync(deadline.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            Downloads.TryRemove(url, out _);
+        }
     }
 
     private static async Task<BitmapImage?> LoadCoreAsync(string url, int decodeWidth, string cacheKey)
     {
         try
         {
-            byte[] bytes;
-            if (url.StartsWith("file:///", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(url, UriKind.Absolute, out var fileUri))
-            {
-                if (!File.Exists(fileUri.LocalPath)) return null;
-                bytes = await File.ReadAllBytesAsync(fileUri.LocalPath).ConfigureAwait(false);
-            }
-            else
-            {
-                using var resp = await Http.GetAsync(url).ConfigureAwait(false);
-                if (!resp.IsSuccessStatusCode) return null;
-                bytes = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-            }
+            var bytes = await Downloads.GetOrAdd(url, key => new Lazy<Task<byte[]>>(
+                () => ReadSourceAsync(key))).Value.ConfigureAwait(false);
             if (bytes.Length < 64) return null;
 
             using var ms = new MemoryStream(bytes);

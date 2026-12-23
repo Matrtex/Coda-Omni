@@ -187,6 +187,8 @@ public partial class NowPlayingPageView : UserControl
             Dispatcher.BeginInvoke(() =>
             {
                 CommentsScrollViewer?.ScrollToVerticalOffset(0);
+                if (_activeRightMode == "comments" && IsVisible && Vm is not null)
+                    _ = Vm.LoadCommentsForCurrentSongAsync();
                 ClearManualLyricsBrowse(recenter: false);
             });
         }

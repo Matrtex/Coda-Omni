@@ -23,7 +23,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     private string _bridgeUrl = "http://127.0.0.1:4318";
     private string _lxScriptInput = string.Empty;
     private bool _bridgeOnline;
-    private bool _isLoadingHome;
+    private bool _isLoadingHome = true;
+    private int _initializationVersion;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -56,21 +57,28 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     public ObservableCollection<SongItem> PlayQueue { get; } = new();
     public ObservableCollection<ListeningRecordItem> RecentRecords { get; } = new();
 
-    public IEnumerable<SongItem> FeaturedTracks => RecommendTracks.Take(12);
+    private IEnumerable<SongItem> HomeTracks => RecommendTracks.Count > 0 ? RecommendTracks : RecentLocalTracks;
 
-    public IEnumerable<SongItem> PickTracks => RecommendTracks.Count > 6
-        ? RecommendTracks.Skip(4).Take(12)
-        : RecommendTracks.Take(12);
+    private readonly ObservableCollection<SongItem> _featured = new();
+    private readonly ObservableCollection<SongItem> _picks = new();
+    private readonly ObservableCollection<SongItem> _recentAlbums = new();
 
-    public IEnumerable<SongItem> RecentAlbumTracks
+    // 复用每个货架的集合实例，已显示的卡片不会因后续平台返回而被整体替换。
+    private static IEnumerable<T> VisibleRows<T>(
+        ObservableCollection<T> visible, IEnumerable<T> tracks) where T : class
     {
-        get
-        {
-            if (RecommendTracks.Count > 14) return RecommendTracks.Skip(14).Take(16);
-            if (LocalTracks.Count >= 5) return LocalTracks.Take(16);
-            return RecommendTracks.Concat(LocalTracks).Take(16);
-        }
+        ReconcileRows(visible, tracks.ToArray());
+        return visible;
     }
+
+    public IEnumerable<SongItem> FeaturedTracks => VisibleRows(_featured, HomeTracks.Take(12));
+
+    public IEnumerable<SongItem> PickTracks => VisibleRows(_picks,
+        RecommendTracks.Count > 6 ? RecommendTracks.Skip(4).Take(12) : HomeTracks.Take(12));
+
+    public IEnumerable<SongItem> RecentAlbumTracks => VisibleRows(_recentAlbums,
+        RecommendTracks.Count > 14 ? RecommendTracks.Skip(14).Take(16) :
+        LocalTracks.Count >= 5 ? RecentLocalTracks : RecommendTracks.Concat(RecentLocalTracks).Take(16));
 
     public Visibility HasRecommendPlaylistsVisibility =>
         RecommendPlaylists.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -157,12 +165,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             {
                 OnPropertyChanged(nameof(LoadingHomeVisibility));
                 OnPropertyChanged(nameof(EmptyHomeVisibility));
+                OnPropertyChanged(nameof(EmptyHomeNeedPluginsVisibility));
+                OnPropertyChanged(nameof(EmptyHomeOfflineVisibility));
             }
         }
     }
 
     public Visibility LoadingHomeVisibility =>
-        (IsLoadingHome && RecommendTracks.Count == 0 && LocalTracks.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
+        IsLoadingHome && !HasAnyHomeFeed && UserPlaylists.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public string BridgeUrl
     {
@@ -203,30 +213,35 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
     public async Task InitializeAsync()
     {
-        IsLoadingHome = true;
-        try
-        {
-            _bridge.BaseUrl = BridgeUrl;
-            BridgeOnline = await _bridge.CheckHealthAsync();
-            if (BridgeOnline)
-            {
-                await Task.WhenAll(
-                    LoadProxyConfigAsync(),
-                    RefreshPlatformAccountsAsync(),
-                    RefreshPluginsAsync(),
-                    RefreshRecommendAsync());
-                _ = RefreshHotSearchKeywordsAsync(SearchPlatformId);
-                StatusMessage = string.Empty;
-            }
-            else
-            {
-                StatusMessage = "离线本地模式 · 可拖入本地无损音乐播放";
-            }
-        }
-        finally
+        NotifyHomeContentChanged();
+        var version = ++_initializationVersion;
+        _bridge.BaseUrl = BridgeUrl;
+        var online = await _bridge.CheckHealthAsync();
+        if (version != _initializationVersion) return;
+        BridgeOnline = online;
+        if (!online)
         {
             IsLoadingHome = false;
+            StatusMessage = "离线本地模式 · 可拖入本地无损音乐播放";
             NotifyHomeContentChanged();
+            return;
+        }
+        StatusMessage = string.Empty;
+        try
+        {
+            // 各区域独立回显，等待全部刷新仅用于截图脱敏等需要完整快照的调用方。
+            await Task.WhenAll(
+                RefreshRecommendAsync(),
+                RefreshPlatformAccountsAsync(),
+                RefreshPluginsAsync(),
+                LoadProxyConfigAsync(),
+                RefreshHotSearchKeywordsAsync(SearchPlatformId));
+        }
+        catch (Exception ex)
+        {
+            if (version == _initializationVersion && string.IsNullOrEmpty(StatusMessage))
+                StatusMessage = "部分在线内容暂时不可用，可稍后刷新";
+            System.Diagnostics.Trace.TraceWarning("首页刷新失败 {0}", ex.GetType().Name);
         }
     }
 
