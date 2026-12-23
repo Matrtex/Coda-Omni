@@ -442,13 +442,19 @@ finally
     AssertTrue(brightPalette.IsBrightBackdrop && brightPalette.InkPrimary.Color.R == 0x3A && brightPalette.InkPrimary.Color.G == 0x3A, "高亮度偏白背景自动微调为柔和高级 Apple 灰前景");
     AssertTrue(nowPlayingXaml.Contains("services:AdaptiveContrast.BackdropLuminance") && nowPlayingXaml.Contains("AdaptiveInkPrimaryBrush"), "正在播放页评论/队列/输入框全量接入统一 AdaptiveContrast 组件");
 
-    // 17. Apple Music 风格单源搜索 + 「新发现」解耦回归（零重复搜索框、Ctrl+K 全局聚焦、状态切换）
+    // 17. Apple Music 风格左侧「搜索」导航 + 右侧独立搜索工作区（类别浏览 + 全部声源/资料库双域切换 + Ctrl+K 聚焦）
     var searchXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "SearchPageView.xaml"));
+    var searchHubXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "SearchHubView.xaml"));
     var mainCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "MainWindow.xaml.cs"));
-    AssertTrue(sidebarXaml.Contains("Text=\"新发现\"") && !sidebarXaml.Contains("Text=\"搜索发现\""), "侧栏导航统一更名为「新发现」与搜索框解耦");
-    AssertTrue(sidebarXaml.Contains("OnClearSidebarSearchClick") && sidebarCs.Contains("ApplyNav(BtnSearch, IconSearch, \"explore\""), "侧栏唯一搜索框具备一键清空且新发现采用指南针图标");
-    AssertTrue(!searchXaml.Contains("SearchInputBox") && searchXaml.Contains("DiscoverPageTitle") && searchXaml.Contains("返回新发现"), "右侧页面彻底移除重复搜索框并启用双态 Apple Music 大标题页头");
-    AssertTrue(mainCs.Contains("e.Key == Key.K") && mainCs.Contains("SidebarControl.FocusSearchBox()"), "全局 Ctrl+K 快捷键直达聚焦侧栏唯一搜索框");
+    AssertTrue(sidebarXaml.Contains("Text=\"搜索\"") && sidebarXaml.Contains("Text=\"新发现\"") && !sidebarXaml.Contains("SidebarSearchBox"), "侧栏移除内嵌输入框，改为 Apple Music 风格「搜索」导航项与「新发现」并行");
+    AssertTrue(sidebarCs.Contains("ApplyNav(BtnSearchNav, IconSearchNav, \"search\"") && sidebarCs.Contains("ApplyNav(BtnSearch, IconSearch, \"explore\""), "侧栏搜索采用放大镜图标且新发现采用指南针图标");
+    AssertTrue(searchHubXaml.Contains("SearchHubInputBox") && searchHubXaml.Contains("InfiniteAlbumWall") && searchHubXaml.Contains("OnShuffleBrowseAlbumsClick") && searchHubXaml.Contains("你的资料库"), "右侧独立搜索区具备顶部居中胶囊搜索栏、全平台/资料库分段切换与无限二维自由拖拽无圆角专辑墙");
+    var chunkTiles = CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.BuildChunkLayout(0, 0, 0);
+    var coveredCells = chunkTiles.Sum(t => t.ColSpan * t.RowSpan);
+    AssertEqual(coveredCells, 36, "无限二维专辑墙 6×6 区块零空洞 100% 拼满且零重叠");
+    AssertTrue(chunkTiles.Any(t => t.ColSpan == 2 || t.RowSpan == 2), "无限二维专辑墙混排不规则矩形拼接块");
+    AssertTrue(!searchXaml.Contains("SearchInputBox") && searchXaml.Contains("DiscoverPageTitle") && searchXaml.Contains("返回新发现"), "新发现页保持清爽大标题页头无重复搜索框");
+    AssertTrue(mainCs.Contains("e.Key == Key.K") && mainCs.Contains("SearchHubPage.FocusSearchInput()"), "全局 Ctrl+K 快捷键直达右侧搜索工作区并聚焦居中搜索栏");
 
     var exploreIcon = CodaIconFactory.Get("explore", CodaIconTone.Active);
     AssertTrue(exploreIcon is not null && exploreIcon.IsFrozen, "explore 指南针矢量图标已正确注册并冻结");
@@ -507,11 +513,51 @@ finally
     AssertEqual(vm.IsShowingSearchResults, true, "提交搜索后进入搜索结果态");
     AssertEqual(vm.HasHotSearchKeywordsVisibility, System.Windows.Visibility.Collapsed, "搜索结果态自动隐藏无关随机热词带");
     AssertEqual(vm.DiscoverPageTitle, "搜索「方大同」", "搜索态页头精准展示当前检索词");
+    vm.OpenSearchHubView();
+    AssertEqual(vm.ActivePage, "search", "点击侧栏搜索进入独立搜索工作区");
+    vm.LikedSongs.Add(new SongItem { Id = "lib-1", SourceId = "local", Title = "特别的人 __coda_lib_probe__", ArtistText = "方大同", AlbumName = "危险世界", CoverUrl = "https://example.invalid/cover.jpg" });
+    await vm.SetSearchScopeAsync("library");
+    AssertTrue(vm.SearchBrowseAlbums.Count >= 1, "资料库浏览态自动聚合展示真实 1:1 随机专辑封面墙");
+    vm.SearchKeyword = "__coda_lib_probe__";
+    await vm.SearchAsync();
+    AssertEqual(vm.LibrarySearchTracks.Count, 1, "切换你的资料库搜索域后零延迟匹配本地与收藏曲目");
+    vm.ClearSearchHub();
+    AssertEqual(vm.IsShowingSearchResults, false, "清空搜索后无缝回到专辑浏览态");
+    await vm.SetSearchScopeAsync("all");
+
     vm.OpenDiscoverView();
+    AssertEqual(vm.ActivePage, "discover", "点击侧栏新发现进入独立新发现页");
     AssertEqual(vm.IsShowingSearchResults, false, "点击侧栏新发现立即退出搜索结果回归探索态");
     AssertEqual(vm.HasHotSearchKeywordsVisibility, System.Windows.Visibility.Visible, "回归新发现浏览态后恢复展示热门词带");
-    AssertEqual(vm.SearchKeyword, string.Empty, "回归新发现后同步清空侧栏搜索框");
+    AssertEqual(vm.SearchKeyword, string.Empty, "回归新发现后同步清空搜索框");
     AssertEqual(vm.DiscoverPageTitle, "新发现", "回归后页头恢复为新发现");
+
+    // 无限二维无圆角专辑墙：分块零空洞拼贴与严格点击/拖拽分离校验
+    var chunkTiles = CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.BuildChunkLayout(0, 0, 0);
+    AssertEqual(chunkTiles.Sum(t => t.ColSpan * t.RowSpan), 36, "无限二维专辑墙单块 6×6 单元格 100% 零空洞覆盖");
+    AssertTrue(chunkTiles.Any(t => t.ColSpan > 1 || t.RowSpan > 1), "无限二维专辑墙混排大小矩形拼贴");
+    AssertTrue(
+        CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ShouldTreatAsClick(
+            wasDragging: false, stoppedFastGlide: false, totalDragDistance: 2.0,
+            new System.Windows.Point(100, 100), new System.Windows.Point(102, 101)),
+        "静止微动点击正常进入专辑");
+    AssertTrue(
+        !CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ShouldTreatAsClick(
+            wasDragging: true, stoppedFastGlide: false, totalDragDistance: 42.0,
+            new System.Windows.Point(100, 100), new System.Windows.Point(140, 112)),
+        "左键拖动松手绝不误触进入专辑");
+    AssertTrue(
+        !CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ShouldTreatAsClick(
+            wasDragging: false, stoppedFastGlide: false, totalDragDistance: 18.0,
+            new System.Windows.Point(100, 100), new System.Windows.Point(100, 100)),
+        "来回拖回原点松手也不误判为点击");
+    AssertTrue(
+        !CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ShouldTreatAsClick(
+            wasDragging: false, stoppedFastGlide: true, totalDragDistance: 0.0,
+            new System.Windows.Point(100, 100), new System.Windows.Point(100, 100)),
+        "高速惯性滑行时轻点急停不误进专辑");
+    var (ddx, ddy) = CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ComputeDriftDirection(300, 400, 1, 0);
+    AssertTrue(Math.Abs(ddx - 0.6) < 0.001 && Math.Abs(ddy - 0.8) < 0.001, "自动缓慢滚动顺应最新拖拽方向归一化");
 }
 
 passed += await CodaOmni.Windows.Tests.StreamingExperienceTests.RunAsync(repoRoot);

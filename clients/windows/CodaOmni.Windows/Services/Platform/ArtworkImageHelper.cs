@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace CodaOmni.Windows.Services;
@@ -43,11 +44,21 @@ public static class ArtworkImageHelper
         typeof(ArtworkImageHelper),
         new PropertyMetadata(320));
 
+    /// 切歌加载新封面期间保留上一张有效封面，杜绝大屏主封面闪回占位底色或触发透明窗局部脏区灰块。
+    public static readonly DependencyProperty KeepPreviousWhileLoadingProperty = DependencyProperty.RegisterAttached(
+        "KeepPreviousWhileLoading",
+        typeof(bool),
+        typeof(ArtworkImageHelper),
+        new PropertyMetadata(false));
+
     public static string? GetCoverUrl(DependencyObject obj) => (string?)obj.GetValue(CoverUrlProperty);
     public static void SetCoverUrl(DependencyObject obj, string? value) => obj.SetValue(CoverUrlProperty, value);
 
     public static int GetDecodeWidth(DependencyObject obj) => (int)obj.GetValue(DecodeWidthProperty);
     public static void SetDecodeWidth(DependencyObject obj, int value) => obj.SetValue(DecodeWidthProperty, value);
+
+    public static bool GetKeepPreviousWhileLoading(DependencyObject obj) => (bool)obj.GetValue(KeepPreviousWhileLoadingProperty);
+    public static void SetKeepPreviousWhileLoading(DependencyObject obj, bool value) => obj.SetValue(KeepPreviousWhileLoadingProperty, value);
 
     private static HttpClient CreateClient()
     {
@@ -143,9 +154,13 @@ public static class ArtworkImageHelper
             return;
         }
 
-        img.Source = null;
+        var keepPrevious = GetKeepPreviousWhileLoading(img);
+        if (!keepPrevious)
+        {
+            img.Source = null;
+        }
         var bitmap = await FetchBitmapAsync(resolved, decodeWidth, cacheKey);
-        if (bitmap is not null && string.Equals(GetCoverUrl(img), rawUrl, StringComparison.Ordinal))
+        if (string.Equals(GetCoverUrl(img), rawUrl, StringComparison.Ordinal))
         {
             img.Source = bitmap;
         }
@@ -223,12 +238,124 @@ public static class ArtworkImageHelper
     /// 异步计算专辑封面全画幅综合感知亮度（0=极暗，1=极亮），由统一 AdaptiveContrast 组件驱动前景文字动态微调。
     public static async Task<double> EstimateStageLuminanceAsync(string? rawUrl)
     {
+        var (_, lum) = await LoadStageBackdropAsync(rawUrl).ConfigureAwait(false);
+        return lum;
+    }
+
+    /// 原子生成正在播放大屏的预模糊 GPU 光幕纹理与感知亮度，避免 AllowsTransparency+BitmapCache 局部脏区灰块闪烁。
+    public static async Task<(BitmapSource? Bokeh, double Luminance)> LoadStageBackdropAsync(string? rawUrl)
+    {
         var resolved = ResolveImageUrl(rawUrl);
-        if (string.IsNullOrEmpty(resolved)) return 0.16;
-        var cacheKey = $"64|{resolved}";
+        if (string.IsNullOrEmpty(resolved)) return (null, 0.16);
+        var cacheKey = $"96|{resolved}";
         var bmp = TryGetCached(cacheKey, out var cached)
             ? cached
-            : await FetchBitmapAsync(resolved, 64, cacheKey).ConfigureAwait(false);
-        return AdaptiveContrast.EstimateBitmapLuminance(bmp, fallback: 0.16);
+            : await FetchBitmapAsync(resolved, 96, cacheKey).ConfigureAwait(false);
+        if (bmp is null) return (null, 0.16);
+        return await Task.Run(() =>
+        {
+            var lum = AdaptiveContrast.EstimateBitmapLuminance(bmp, fallback: 0.16);
+            var bokeh = BuildStageBokehBitmap(bmp);
+            return ((BitmapSource?)bokeh, lum);
+        }).ConfigureAwait(false);
+    }
+
+    /// 在后台线程用三遍可分离盒式模糊（等效大半径高斯）生成 128×96 冻结光幕位图，零 GPU BlurEffect 与 BitmapCache 开销。
+    public static BitmapSource? BuildStageBokehBitmap(BitmapSource? source)
+    {
+        if (source is null || source.PixelWidth <= 0 || source.PixelHeight <= 0) return null;
+        try
+        {
+            const int targetW = 128;
+            const int targetH = 96;
+            var scaled = new TransformedBitmap(
+                source,
+                new ScaleTransform(targetW / (double)source.PixelWidth, targetH / (double)source.PixelHeight));
+            var fmt = new FormatConvertedBitmap(scaled, PixelFormats.Bgra32, null, 0);
+            var w = fmt.PixelWidth;
+            var h = fmt.PixelHeight;
+            if (w <= 0 || h <= 0) return null;
+
+            var stride = w * 4;
+            var pixels = new byte[h * stride];
+            fmt.CopyPixels(pixels, stride, 0);
+
+            var r = new float[w * h];
+            var g = new float[w * h];
+            var b = new float[w * h];
+            for (var i = 0; i < w * h; i++)
+            {
+                var p = i * 4;
+                b[i] = pixels[p];
+                g[i] = pixels[p + 1];
+                r[i] = pixels[p + 2];
+            }
+
+            var tmp = new float[w * h];
+            for (var pass = 0; pass < 3; pass++)
+            {
+                BoxBlurChannel(r, tmp, w, h, radius: 13);
+                BoxBlurChannel(g, tmp, w, h, radius: 13);
+                BoxBlurChannel(b, tmp, w, h, radius: 13);
+            }
+
+            for (var i = 0; i < w * h; i++)
+            {
+                // 温和提升 1.16x 色彩饱和度，还原 Apple Music 沉浸光幕的温润氛围层次
+                var gray = 0.2126f * r[i] + 0.7152f * g[i] + 0.0722f * b[i];
+                var sr = Math.Clamp(gray + (r[i] - gray) * 1.16f, 0f, 255f);
+                var sg = Math.Clamp(gray + (g[i] - gray) * 1.16f, 0f, 255f);
+                var sb = Math.Clamp(gray + (b[i] - gray) * 1.16f, 0f, 255f);
+                var p = i * 4;
+                pixels[p] = (byte)sb;
+                pixels[p + 1] = (byte)sg;
+                pixels[p + 2] = (byte)sr;
+                pixels[p + 3] = 255;
+            }
+
+            var wb = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
+            wb.Freeze();
+            return wb;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void BoxBlurChannel(float[] data, float[] temp, int w, int h, int radius)
+    {
+        var inv = 1f / (radius * 2 + 1);
+        for (var y = 0; y < h; y++)
+        {
+            var row = y * w;
+            float sum = 0f;
+            for (var k = -radius; k <= radius; k++)
+            {
+                sum += data[row + Math.Clamp(k, 0, w - 1)];
+            }
+            for (var x = 0; x < w; x++)
+            {
+                temp[row + x] = sum * inv;
+                var addIdx = Math.Clamp(x + radius + 1, 0, w - 1);
+                var remIdx = Math.Clamp(x - radius, 0, w - 1);
+                sum += data[row + addIdx] - data[row + remIdx];
+            }
+        }
+        for (var x = 0; x < w; x++)
+        {
+            float sum = 0f;
+            for (var k = -radius; k <= radius; k++)
+            {
+                sum += temp[Math.Clamp(k, 0, h - 1) * w + x];
+            }
+            for (var y = 0; y < h; y++)
+            {
+                data[y * w + x] = sum * inv;
+                var addIdx = Math.Clamp(y + radius + 1, 0, h - 1);
+                var remIdx = Math.Clamp(y - radius, 0, h - 1);
+                sum += temp[addIdx * w + x] - temp[remIdx * w + x];
+            }
+        }
     }
 }

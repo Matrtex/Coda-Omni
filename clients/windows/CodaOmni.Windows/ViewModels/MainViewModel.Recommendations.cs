@@ -49,6 +49,7 @@ public sealed partial class MainViewModel
                 albums.Concat(previous.Albums.Where(s => Keep(s.SourceId))).ToList());
             _displayedSource = selected;
             IsLoadingHome = false;
+            RefreshSearchBrowseShelves();
             NotifyHomeContentChanged();
         }
 

@@ -143,6 +143,12 @@ public partial class LiquidGlassSurface : UserControl
         });
     }
 
+    private double ResolveEffectiveBlurRadius(LiquidGlassOpticalSpec spec) =>
+        Variant == LiquidGlassVariant.Panel ? Math.Max(spec.BackdropBlurRadius, 26.0) : spec.BackdropBlurRadius;
+
+    private double ResolveEffectiveBlurBleed(LiquidGlassOpticalSpec spec) =>
+        Variant == LiquidGlassVariant.Panel ? Math.Max(spec.BlurBleedPx, 36.0) : spec.BlurBleedPx;
+
     /// 精确同步实时背景取景框与浅色 GPU 光学折射参数（供外部滚动/窗口缩放时实时刷新）。
     public void SyncBackdrop(FrameworkElement backdropSource)
     {
@@ -156,7 +162,7 @@ public partial class LiquidGlassSurface : UserControl
         if (PresentationSource.FromVisual(this) is null || PresentationSource.FromVisual(backdropSource) is null) return;
 
         var spec = LiquidGlassMaterial.GetSpec(IsLightTheme);
-        var bleed = spec.BlurBleedPx;
+        var bleed = ResolveEffectiveBlurBleed(spec);
         var switchedToLive = !_lastLensHasBackdrop;
         EnsureLiveLensConfigured(spec, hasLiveBackdrop: true);
         if (switchedToLive)
@@ -253,11 +259,13 @@ public partial class LiquidGlassSurface : UserControl
         if (!_lastLensHasBackdrop || _lastLensLight != spec.IsLight)
         {
             LiveLensHost.Visibility = Visibility.Visible;
-            var targetMargin = new Thickness(-spec.BlurBleedPx);
+            var bleed = ResolveEffectiveBlurBleed(spec);
+            var blur = ResolveEffectiveBlurRadius(spec);
+            var targetMargin = new Thickness(-bleed);
             if (FrostedBackdropRect.Margin != targetMargin) FrostedBackdropRect.Margin = targetMargin;
-            if (Math.Abs(FrostedBackdropBlur.Radius - spec.BackdropBlurRadius) > 0.01)
+            if (Math.Abs(FrostedBackdropBlur.Radius - blur) > 0.01)
             {
-                FrostedBackdropBlur.Radius = spec.BackdropBlurRadius;
+                FrostedBackdropBlur.Radius = blur;
             }
 
             if (spec.UsesLightLensShader)

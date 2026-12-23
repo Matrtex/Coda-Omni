@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CodaOmni.Windows.Models;
 using CodaOmni.Windows.Services;
@@ -170,6 +171,7 @@ public partial class NowPlayingPageView : UserControl
             _boundVm.ActiveLyricIndexChanged += OnActiveLyricIndexChanged;
             _boundVm.LyricLines.CollectionChanged += OnLyricLinesChanged;
             SyncContinuousLyricsHostFlag();
+            ApplyStageBokehBitmap(_boundVm.StageBokehBitmap, animate: false);
             ApplyStageContrastPolarity(_boundVm.IsStageBrightBackdrop);
             UpdateCommentSortVisuals();
             UpdateLoopModeVisuals();
@@ -187,7 +189,11 @@ public partial class NowPlayingPageView : UserControl
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (_boundVm is null) return;
-        if (e.PropertyName is nameof(MainViewModel.IsStageBrightBackdrop) or nameof(MainViewModel.StageBackdropLuminance))
+        if (e.PropertyName == nameof(MainViewModel.StageBokehBitmap))
+        {
+            Dispatcher.BeginInvoke(() => ApplyStageBokehBitmap(_boundVm.StageBokehBitmap, animate: IsVisible));
+        }
+        else if (e.PropertyName is nameof(MainViewModel.IsStageBrightBackdrop) or nameof(MainViewModel.StageBackdropLuminance))
         {
             Dispatcher.BeginInvoke(() => ApplyStageContrastPolarity(_boundVm.IsStageBrightBackdrop));
         }
@@ -217,6 +223,40 @@ public partial class NowPlayingPageView : UserControl
         {
             Dispatcher.BeginInvoke(() => ClearManualLyricsBrowse(recenter: true));
         }
+    }
+
+    /// 平滑双层交叉淡入大屏预模糊光幕，杜绝切歌空帧灰块与透明窗局部脏区撕裂。
+    private void ApplyStageBokehBitmap(BitmapSource? nextBokeh, bool animate)
+    {
+        if (ReferenceEquals(StageBokehFront.Source, nextBokeh)) return;
+        StageBokehFront.BeginAnimation(OpacityProperty, null);
+        if (!animate || !IsVisible)
+        {
+            StageBokehBack.Source = nextBokeh;
+            StageBokehFront.Source = nextBokeh;
+            StageBokehFront.Opacity = nextBokeh is null ? 0.0 : 0.94;
+            return;
+        }
+        StageBokehBack.Source = StageBokehFront.Source;
+        StageBokehFront.Source = nextBokeh;
+        StageBokehFront.Opacity = 0.0;
+        if (nextBokeh is null)
+        {
+            StageBokehBack.Source = null;
+            return;
+        }
+        var fade = new DoubleAnimation(0.0, 0.94, TimeSpan.FromMilliseconds(320))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        fade.Completed += (_, _) =>
+        {
+            if (ReferenceEquals(StageBokehFront.Source, nextBokeh))
+            {
+                StageBokehBack.Source = nextBokeh;
+            }
+        };
+        StageBokehFront.BeginAnimation(OpacityProperty, fade);
     }
 
     /// 复用统一 AdaptiveContrast 动态对比度组件刷新舞台所有白/墨自适应文本、评论、队列、输入框与光幕层次。

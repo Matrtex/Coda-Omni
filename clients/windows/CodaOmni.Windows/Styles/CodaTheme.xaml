@@ -38,20 +38,6 @@
     <SolidColorBrush x:Key="PrimaryCtaBgBrush" Color="#F4F5F8" />
     <SolidColorBrush x:Key="PrimaryCtaFgBrush" Color="#0E0F12" />
 
-    <!-- 极克制中性铂银空气景深微光（零蓝偏、零红偏，保持纯黑曜石高级静谧感） -->
-    <RadialGradientBrush x:Key="AmbientGlow1Brush">
-        <GradientStop Color="#0DFFFFFF" Offset="0.0" />
-        <GradientStop Color="#000B0B0D" Offset="1.0" />
-    </RadialGradientBrush>
-    <RadialGradientBrush x:Key="AmbientGlow2Brush">
-        <GradientStop Color="#0AE2E4EA" Offset="0.0" />
-        <GradientStop Color="#000B0B0D" Offset="1.0" />
-    </RadialGradientBrush>
-    <RadialGradientBrush x:Key="AmbientGlow3Brush">
-        <GradientStop Color="#08D4D6DC" Offset="0.0" />
-        <GradientStop Color="#000B0B0D" Offset="1.0" />
-    </RadialGradientBrush>
-
     <!-- 滚动顶部渐隐雾幕：页面上滚时在右上角窗口图标下方柔和消融内容，杜绝标题/封面与系统图标重叠 -->
     <LinearGradientBrush x:Key="TopScrollFadeBrush" StartPoint="0,0" EndPoint="0,1">
         <GradientStop Color="#FF0B0B0D" Offset="0.00" />

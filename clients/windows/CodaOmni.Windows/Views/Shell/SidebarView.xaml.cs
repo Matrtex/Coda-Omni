@@ -17,6 +17,7 @@ public partial class SidebarView : UserControl
 {
     public event EventHandler? ImportAudioRequested;
     public event EventHandler? ToggleDesktopLyricsRequested;
+    public event EventHandler? SearchNavRequested;
     public event EventHandler<PlatformAccountItem>? PlatformLoginRequested;
 
     private MainViewModel? Vm => DataContext as MainViewModel;
@@ -64,9 +65,9 @@ public partial class SidebarView : UserControl
             icon.Source = CodaIconFactory.Get(iconKey, selected ? activeTone : neutralTone);
         }
 
-        var discoverSelected = activePage == "search" && !(Vm?.IsShowingSearchResults ?? false);
+        ApplyNav(BtnSearchNav, IconSearchNav, "search", activePage == "search");
         ApplyNav(BtnHome, IconHome, "home", activePage == "home");
-        ApplyNav(BtnSearch, IconSearch, "explore", discoverSelected);
+        ApplyNav(BtnSearch, IconSearch, "explore", activePage == "discover");
         ApplyNav(BtnCoverFlow, IconCoverFlow, "coverFlow", activePage == "coverflow");
         ApplyNav(BtnLyrics, IconLyrics, "nowPlaying", activePage == "lyrics");
         ApplyNav(BtnLiked, IconLiked, "liked", activePage == "liked");
@@ -78,7 +79,6 @@ public partial class SidebarView : UserControl
         UpdateSyncHintCardVisuals(isLightTheme);
         FilmGrainHelper.ApplyPosterCanvas(SidebarPosterGrainLayer, isLightTheme, isSidebar: true);
 
-        IconSearchInput.Source = CodaIconFactory.Get("search", neutralTone);
         IconLocalMusic.Source = CodaIconFactory.Get("localMusic", neutralTone);
         IconDesktopLyrics.Source = CodaIconFactory.Get("desktopLyrics", neutralTone);
     }
@@ -307,6 +307,13 @@ public partial class SidebarView : UserControl
         }
         if (page == "search")
         {
+            Vm.OpenSearchHubView();
+            UpdateActiveHighlight(Vm.ActivePage, Vm.SelectedPlatformId, Vm.IsLightTheme);
+            SearchNavRequested?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+        if (page == "discover")
+        {
             Vm.OpenDiscoverView();
             UpdateActiveHighlight(Vm.ActivePage, Vm.SelectedPlatformId, Vm.IsLightTheme);
             return;
@@ -317,34 +324,6 @@ public partial class SidebarView : UserControl
             return;
         }
         Vm.ActivePage = page;
-    }
-
-    public void FocusSearchBox()
-    {
-        SidebarSearchBox.Focus();
-        SidebarSearchBox.SelectAll();
-    }
-
-    private async void OnSidebarSearchKeyDown(object sender, KeyEventArgs e)
-    {
-        if (Vm is null) return;
-        if (e.Key == Key.Enter)
-        {
-            Vm.ActivePage = "search";
-            await Vm.SearchAsync();
-            return;
-        }
-        if (e.Key == Key.Escape && (!string.IsNullOrEmpty(Vm.SearchKeyword) || Vm.IsShowingSearchResults))
-        {
-            Vm.ClearSearch();
-            e.Handled = true;
-        }
-    }
-
-    private void OnClearSidebarSearchClick(object sender, RoutedEventArgs e)
-    {
-        Vm?.ClearSearch();
-        SidebarSearchBox.Focus();
     }
 
     private async void OnSelectPlatformClick(object sender, RoutedEventArgs e)

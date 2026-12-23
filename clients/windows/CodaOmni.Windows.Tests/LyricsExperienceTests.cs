@@ -308,6 +308,20 @@ internal static class LyricsExperienceTests
         AssertTrue(glassCs.Contains("SuspendBackdropSync") && sidebarCs.Contains("SourcePopoverGlass.SuspendBackdropSync = true"), "声源浮层展开弹性动画期间锁定实景折射取景框杜绝展开后闪烁");
         AssertTrue(nowPlayingXaml.Contains("Effect=\"{Binding LineBlurEffect}\"") && nowPlayingXaml.Contains("TextOptions.TextRenderingMode=\"Grayscale\""), "歌词行绑定动态 BlurEffect 并锁定 Grayscale 渲染消除 ClearType 跳闪");
 
+        // 19. 移除圆斑微光背景、修复切歌大屏脏区灰块闪烁、虚拟化真磨砂播放列表抽屉回归
+        var queueDrawerCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "PlayQueueDrawer.xaml.cs"));
+        var themeDarkXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Styles", "CodaTheme.xaml"));
+        AssertTrue(!mainXaml.Contains("AmbientGlow") && !sidebarXaml.Contains("AmbientGlow") && !themeDarkXaml.Contains("AmbientGlow1Brush"), "已彻底移除全应用圆斑微光背景并保留纯银盐胶片微颗粒");
+        AssertTrue(nowPlayingXaml.Contains("StageBokehBack") && nowPlayingXaml.Contains("StageBokehFront") && !nowPlayingXaml.Contains("RenderAtScale=\"0.25\"") && nowPlayingXaml.Contains("KeepPreviousWhileLoading=\"True\""), "大屏采用预模糊双层交叉淡入光幕与 KeepPreviousWhileLoading 消除切歌局部脏区灰块闪烁");
+        var probePixels = new byte[16 * 16 * 4];
+        for (var i = 0; i < probePixels.Length; i += 4) { probePixels[i] = 40; probePixels[i + 1] = 120; probePixels[i + 2] = 220; probePixels[i + 3] = 255; }
+        var sampleBmp = System.Windows.Media.Imaging.BitmapSource.Create(16, 16, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, probePixels, 16 * 4);
+        sampleBmp.Freeze();
+        var bakedBokeh = ArtworkImageHelper.BuildStageBokehBitmap(sampleBmp);
+        AssertTrue(bakedBokeh is not null && bakedBokeh.IsFrozen && bakedBokeh.PixelWidth == 128 && bakedBokeh.PixelHeight == 96, "大屏预模糊光幕位图在后台零开销烘焙并冻结");
+        AssertTrue(queueDrawerXaml.Contains("VirtualizedOverlayListBoxStyle") && queueDrawerXaml.Contains("DrawerContentHost") && queueDrawerCs.Contains("DrawerGlass.CacheMode = DrawerSlideCache"), "播放列表抽屉升级为 UI 虚拟化百首零卡顿与世界坐标锁死 26px 真磨砂");
+        AssertTrue(glassCs.Contains("LiquidGlassVariant.Panel ? Math.Max(spec.BackdropBlurRadius, 26.0)"), "Panel 级浮层启用 26px 深度实时真磨砂避免背景文字锐利透穿");
+
         return count;
     }
 }

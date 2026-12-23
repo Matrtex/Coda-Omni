@@ -230,7 +230,7 @@ public partial class MainWindow
         {
             foreach (var item in _vm.RecommendTracks.Take(8)) _vm.AddToPlayQueue(item);
             CenterToastHost.HideImmediate();
-            PlayQueueDrawerHost.Open(isLight: true, instant: true);
+            PlayQueueDrawerHost.Open(isLight: true, instant: true, backdropSource: WorkspaceBackdropSource);
             await CaptureVisualAsync(Path.Combine(liveOut, "win-live-queue-drawer-light.png"), includeShadow: true);
             PlayQueueDrawerHost.Close(instant: true);
         }

@@ -46,33 +46,18 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- 克制空气感环境景深光 -->
-                    <Grid Grid.ColumnSpan="2" IsHitTestVisible="False">
-                        <Ellipse Width="760" Height="760" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-260,-280,0,0"
-                                 Fill="{DynamicResource AmbientGlow1Brush}" />
-                        <Ellipse Width="720" Height="720" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-220,-240"
-                                 Fill="{DynamicResource AmbientGlow2Brush}" />
-                        <Ellipse Width="560" Height="560" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="160,-100,0,0"
-                                 Fill="{DynamicResource AmbientGlow3Brush}" />
-                    </Grid>
-
-                    <!-- Apple Music / Coda 侧边导航栏 -->
+                    <!-- Apple Music / Coda 侧边导航栏（纯净底色无微光圆斑） -->
                     <shell:SidebarView x:Name="SidebarControl" Grid.Column="0"
                                        ImportAudioRequested="OnImportAudioRequested"
                                        ToggleDesktopLyricsRequested="OnToggleDesktopLyricsRequested"
+                                       SearchNavRequested="OnSearchNavRequested"
                                        PlatformLoginRequested="OnPlatformLoginRequested" />
 
-                    <!-- 右侧主内容工作区：通顶全高可取景背景容器（零 36px 横向色差断层）+ 底部全透液态磨砂玻璃播控 -->
+                    <!-- 右侧主内容工作区：通顶全高纯净背景容器（已移除圆斑微光，保留纯银盐胶片微颗粒）+ 底部全透液态磨砂玻璃播控 -->
                     <Grid x:Name="WorkspaceHostGrid" Grid.Column="1">
                         <Grid x:Name="WorkspaceBackdropSource" Background="{DynamicResource AppBgBrush}">
                             <Grid IsHitTestVisible="False">
-                                <Ellipse Width="700" Height="700" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-200,-260,0,0"
-                                         Fill="{DynamicResource AmbientGlow1Brush}" />
-                                <Ellipse Width="640" Height="640" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-180,-200"
-                                         Fill="{DynamicResource AmbientGlow2Brush}" />
-                                <Ellipse Width="520" Height="520" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="80,-80,0,0"
-                                         Fill="{DynamicResource AmbientGlow3Brush}" />
-                                <!-- 全局极克制复古海报银盐胶片微颗粒层（纯颗粒无柔光，保留纯净黑白通透感） -->
+                                <!-- 全局极克制复古海报银盐胶片微颗粒层（纯净底色 + 细腻颗粒，无柔光圆斑） -->
                                 <Rectangle x:Name="WorkspacePosterGrainLayer"
                                            Fill="{x:Static services:FilmGrainHelper.SubtleGrainBrush}"
                                            Opacity="0.068" />
@@ -85,7 +70,7 @@
                                     <pages:HomePageView Visibility="{Binding HomeVisibility}"
                                                         ImportAudioRequested="OnImportAudioRequested"
                                                         RefreshBridgeRequested="OnRefreshBridgeRequested" />
-                                    <pages:SearchPageView Visibility="{Binding SearchVisibility}" />
+                                    <pages:SearchPageView Visibility="{Binding DiscoverVisibility}" />
                                     <pages:AlbumDetailPageView Visibility="{Binding AlbumDetailVisibility}" />
                                     <pages:CollectionPageView Visibility="{Binding CollectionVisibility}" />
                                     <pages:LibraryPageView Visibility="{Binding LikedVisibility}" />
@@ -111,6 +96,11 @@
                                           ScrollChanged="OnWorkspaceVisualChanged">
                                 <pages:ArtistDetailPageView />
                             </ScrollViewer>
+
+                            <!-- Apple Music 风格独立全幅搜索工作区（浏览态通顶通边无限二维自由拖拽无圆角专辑墙 + 搜索态结果列表） -->
+                            <pages:SearchHubView x:Name="SearchHubPage"
+                                                 Visibility="{Binding SearchVisibility}"
+                                                 BackdropVisualChanged="OnWorkspaceVisualChanged" />
 
                             <!-- 3D Cover Flow 封面流直接占满右侧整个核心区域（通顶通边、零浮动框、自然渐变羽化） -->
                             <pages:CoverFlowPageView x:Name="CoverFlowPage" Visibility="{Binding CoverFlowVisibility}" />

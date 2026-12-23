@@ -73,6 +73,7 @@ public sealed partial class MainViewModel
             ReconcileRows(HotSearchKeywords, fetched);
         }
         OnPropertyChanged(nameof(HasHotSearchKeywordsVisibility));
+        OnPropertyChanged(nameof(HasSearchHubHotKeywordsVisibility));
     }
 
     /// 新发现页未输入关键词时，从平台实时热搜随机抽取主题拉取单曲/歌手/专辑，杜绝固定死数据或空屏。

@@ -155,9 +155,16 @@ public sealed partial class MainViewModel
                 OnPropertyChanged(nameof(SearchClearBtnVisibility));
                 if (string.IsNullOrWhiteSpace(value) && IsShowingSearchResults)
                 {
-                    CancelActiveSearch();
-                    ActiveSearchQuery = string.Empty;
-                    _ = LoadRandomSearchDiscoveryAsync(forceRefresh: true);
+                    if (ActivePage == "search")
+                    {
+                        ClearSearchHub();
+                    }
+                    else
+                    {
+                        CancelActiveSearch();
+                        ActiveSearchQuery = string.Empty;
+                        _ = LoadRandomSearchDiscoveryAsync(forceRefresh: true);
+                    }
                 }
             }
         }
@@ -169,11 +176,11 @@ public sealed partial class MainViewModel
     public Visibility SearchClearBtnVisibility =>
         string.IsNullOrEmpty(SearchKeyword) ? Visibility.Collapsed : Visibility.Visible;
 
-    /// 侧栏点击「新发现」导航：若当前处于搜索结果态则退出搜索回归随机探索，确保「新发现」与「搜索框」职责独立。
+    /// 侧栏点击「新发现」导航：切至随机探索页，若当前处于搜索结果态则退出搜索回归新发现，确保「搜索」与「新发现」职责清晰独立。
     public void OpenDiscoverView()
     {
         var wasSearching = IsShowingSearchResults || !string.IsNullOrWhiteSpace(SearchKeyword);
-        ActivePage = "search";
+        ActivePage = "discover";
         if (wasSearching)
         {
             ClearSearch();
@@ -214,13 +221,28 @@ public sealed partial class MainViewModel
         var kw = SearchKeyword.Trim();
         if (string.IsNullOrEmpty(kw))
         {
-            ActiveSearchQuery = string.Empty;
-            await LoadRandomSearchDiscoveryAsync(forceRefresh: true);
+            if (ActivePage == "search")
+            {
+                ClearSearchHub();
+            }
+            else
+            {
+                ActiveSearchQuery = string.Empty;
+                await LoadRandomSearchDiscoveryAsync(forceRefresh: true);
+            }
             return;
         }
         CancelActiveSearch();
         SearchDiscoveryTopic = string.Empty;
         ActiveSearchQuery = kw;
+        RecordRecentSearch(kw);
+        ExecuteLibrarySearch(kw);
+        if (IsLibrarySearchScope)
+        {
+            StatusMessage = $"在你的资料库中找到 {LibrarySearchTracks.Count} 首曲目、{LibrarySearchPlaylists.Count} 个歌单";
+            NotifySearchHubChanged();
+            return;
+        }
         await ExecuteSearchQueryAsync(kw, includeLocalMatches: true, shuffleResults: false);
     }
 
@@ -508,6 +530,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(DiscoverRefreshActionVisibility));
         OnPropertyChanged(nameof(HasSearchDiscoveryBannerVisibility));
         OnPropertyChanged(nameof(HasHotSearchKeywordsVisibility));
+        NotifySearchHubChanged();
     }
 
     private void NotifySearchResultsChanged()
@@ -521,5 +544,6 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasSearchAlbumsVisibility));
         OnPropertyChanged(nameof(SearchClearBtnVisibility));
         OnPropertyChanged(nameof(HasSearchDiscoveryBannerVisibility));
+        NotifySearchHubChanged();
     }
 }
