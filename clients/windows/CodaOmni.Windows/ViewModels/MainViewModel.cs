@@ -42,7 +42,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     public ObservableCollection<ArtistItem> SearchArtists { get; } = new();
     public ObservableCollection<AlbumItem> SearchAlbums { get; } = new();
     public ObservableCollection<string> HotSearchKeywords { get; } = new();
-    public ObservableCollection<SearchCategoryItem> SearchCategories { get; } = new();
     public ObservableCollection<AlbumItem> SearchBrowseAlbums { get; } = new();
     public ObservableCollection<UserPlaylistItem> SearchBrowsePlaylists { get; } = new();
     public ObservableCollection<string> RecentSearchKeywords { get; } = new();
@@ -212,7 +211,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     public MainViewModel()
     {
         LoadPersistedSettings();
-        InitializeSearchCategories();
         foreach (var s in _library.LoadLikedSongs()) LikedSongs.Add(s);
         LoadLocalPlaylistsInitial();
         History = _library.LoadHistory();

@@ -448,8 +448,11 @@ finally
     var mainCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "MainWindow.xaml.cs"));
     AssertTrue(sidebarXaml.Contains("Text=\"搜索\"") && sidebarXaml.Contains("Text=\"新发现\"") && !sidebarXaml.Contains("SidebarSearchBox"), "侧栏移除内嵌输入框，改为 Apple Music 风格「搜索」导航项与「新发现」并行");
     AssertTrue(sidebarCs.Contains("ApplyNav(BtnSearchNav, IconSearchNav, \"search\"") && sidebarCs.Contains("ApplyNav(BtnSearch, IconSearch, \"explore\""), "侧栏搜索采用放大镜图标且新发现采用指南针图标");
-    var searchCatGridXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "SearchCategoryGrid.xaml"));
-    AssertTrue(searchHubXaml.Contains("SearchHubInputBox") && searchHubXaml.Contains("SearchCategoryGrid") && searchCatGridXaml.Contains("VinylDisc") && searchCatGridXaml.Contains("类别浏览") && searchHubXaml.Contains("你的资料库"), "右侧独立搜索区具备顶部居中胶囊搜索栏、全平台/资料库分段切换与黑胶唱片封套类别浏览墙");
+    AssertTrue(searchHubXaml.Contains("SearchHubInputBox") && searchHubXaml.Contains("InfiniteAlbumWall") && searchHubXaml.Contains("OnShuffleBrowseAlbumsClick") && searchHubXaml.Contains("你的资料库"), "右侧独立搜索区具备顶部居中胶囊搜索栏、全平台/资料库分段切换与无限二维自由拖拽无圆角专辑墙");
+    var chunkTiles = CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.BuildChunkLayout(0, 0, 0);
+    var coveredCells = chunkTiles.Sum(t => t.ColSpan * t.RowSpan);
+    AssertEqual(coveredCells, 36, "无限二维专辑墙 6×6 区块零空洞 100% 拼满且零重叠");
+    AssertTrue(chunkTiles.Any(t => t.ColSpan == 2 || t.RowSpan == 2), "无限二维专辑墙混排不规则矩形拼接块");
     AssertTrue(!searchXaml.Contains("SearchInputBox") && searchXaml.Contains("DiscoverPageTitle") && searchXaml.Contains("返回新发现"), "新发现页保持清爽大标题页头无重复搜索框");
     AssertTrue(mainCs.Contains("e.Key == Key.K") && mainCs.Contains("SearchHubPage.FocusSearchInput()"), "全局 Ctrl+K 快捷键直达右侧搜索工作区并聚焦居中搜索栏");
 
@@ -512,10 +515,9 @@ finally
     AssertEqual(vm.DiscoverPageTitle, "搜索「方大同」", "搜索态页头精准展示当前检索词");
     vm.OpenSearchHubView();
     AssertEqual(vm.ActivePage, "search", "点击侧栏搜索进入独立搜索工作区");
-    AssertTrue(vm.SearchCategories.Count == 16, "搜索工作区预置 16 组哑光黑胶唱片封套类别浏览卡");
     vm.LikedSongs.Add(new SongItem { Id = "lib-1", SourceId = "local", Title = "特别的人 __coda_lib_probe__", ArtistText = "方大同", AlbumName = "危险世界", CoverUrl = "https://example.invalid/cover.jpg" });
     await vm.SetSearchScopeAsync("library");
-    AssertTrue(vm.SearchBrowseAlbums.Count >= 1, "资料库浏览态自动聚合展示真实 1:1 专辑封面墙");
+    AssertTrue(vm.SearchBrowseAlbums.Count >= 1, "资料库浏览态自动聚合展示真实 1:1 随机专辑封面墙");
     vm.SearchKeyword = "__coda_lib_probe__";
     await vm.SearchAsync();
     AssertEqual(vm.LibrarySearchTracks.Count, 1, "切换你的资料库搜索域后零延迟匹配本地与收藏曲目");
@@ -529,6 +531,31 @@ finally
     AssertEqual(vm.HasHotSearchKeywordsVisibility, System.Windows.Visibility.Visible, "回归新发现浏览态后恢复展示热门词带");
     AssertEqual(vm.SearchKeyword, string.Empty, "回归新发现后同步清空搜索框");
     AssertEqual(vm.DiscoverPageTitle, "新发现", "回归后页头恢复为新发现");
+
+    // 无限二维无圆角专辑墙：分块零空洞拼贴与严格点击/拖拽分离校验
+    var chunkTiles = CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.BuildChunkLayout(0, 0, 0);
+    AssertEqual(chunkTiles.Sum(t => t.ColSpan * t.RowSpan), 36, "无限二维专辑墙单块 6×6 单元格 100% 零空洞覆盖");
+    AssertTrue(chunkTiles.Any(t => t.ColSpan > 1 || t.RowSpan > 1), "无限二维专辑墙混排大小矩形拼贴");
+    AssertTrue(
+        CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ShouldTreatAsClick(
+            wasDragging: false, stoppedFastGlide: false, totalDragDistance: 2.0,
+            new System.Windows.Point(100, 100), new System.Windows.Point(102, 101)),
+        "静止微动点击正常进入专辑");
+    AssertTrue(
+        !CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ShouldTreatAsClick(
+            wasDragging: true, stoppedFastGlide: false, totalDragDistance: 42.0,
+            new System.Windows.Point(100, 100), new System.Windows.Point(140, 112)),
+        "左键拖动松手绝不误触进入专辑");
+    AssertTrue(
+        !CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ShouldTreatAsClick(
+            wasDragging: false, stoppedFastGlide: false, totalDragDistance: 18.0,
+            new System.Windows.Point(100, 100), new System.Windows.Point(100, 100)),
+        "来回拖回原点松手也不误判为点击");
+    AssertTrue(
+        !CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ShouldTreatAsClick(
+            wasDragging: false, stoppedFastGlide: true, totalDragDistance: 0.0,
+            new System.Windows.Point(100, 100), new System.Windows.Point(100, 100)),
+        "高速惯性滑行时轻点急停不误进专辑");
 }
 
 passed += await CodaOmni.Windows.Tests.StreamingExperienceTests.RunAsync(repoRoot);

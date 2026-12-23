@@ -1,4 +1,4 @@
-// Windows Apple Music 风格独立搜索工作区后台逻辑：胶囊聚焦环、全平台/资料库分段切换、类别浏览点击与流式搜索结果交互。
+// Windows Apple Music 风格独立搜索工作区后台逻辑：全幅无限二维无圆角专辑墙交互、胶囊聚焦环与在线/资料库搜索。
 
 using System.ComponentModel;
 using System.Windows;
@@ -15,11 +15,19 @@ public partial class SearchHubView : UserControl
 {
     private static readonly SolidColorBrush FocusRingDark = CreateFrozenBrush(0xCC, 0x2F, 0x7C, 0xF6);
     private static readonly SolidColorBrush FocusRingLight = CreateFrozenBrush(0xD8, 0x0A, 0x84, 0xFF);
-    private static readonly SolidColorBrush SegActiveDark = CreateFrozenBrush(0x28, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush SegActiveDark = CreateFrozenBrush(0x2E, 0xFF, 0xFF, 0xFF);
     private static readonly SolidColorBrush SegActiveLight = CreateFrozenBrush(0xFF, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush PillBgDark = CreateFrozenBrush(0xD8, 0x12, 0x13, 0x18);
+    private static readonly SolidColorBrush PillBgLight = CreateFrozenBrush(0xE8, 0xFF, 0xFF, 0xFF);
+    private static readonly SolidColorBrush ScopeTrackDark = CreateFrozenBrush(0xCC, 0x12, 0x13, 0x18);
+    private static readonly SolidColorBrush ScopeTrackLight = CreateFrozenBrush(0xDC, 0xEE, 0xF0, 0xF5);
+    private static readonly LinearGradientBrush TopFadeDark = CreateTopFade(0x0B, 0x0B, 0x0D);
+    private static readonly LinearGradientBrush TopFadeLight = CreateTopFade(0xFA, 0xFA, 0xFB);
 
     private MainViewModel? _boundVm;
     private MainViewModel? Vm => DataContext as MainViewModel;
+
+    public event RoutedEventHandler? BackdropVisualChanged;
 
     public SearchHubView()
     {
@@ -34,6 +42,7 @@ public partial class SearchHubView : UserControl
                 UpdateScopeVisuals();
                 UpdateFilterHighlights();
                 SyncPlaceholderVisibility();
+                ResultsScrollViewer?.ScrollToVerticalOffset(0);
             }
         };
         Loaded += (_, _) =>
@@ -97,22 +106,22 @@ public partial class SearchHubView : UserControl
     private void UpdateResponsiveLayout(double width)
     {
         if (width <= 1.0) return;
-        // 宽屏保持 Apple Music 死居中胶囊搜索栏，窄屏平滑收窄杜绝与右上角分段胶囊碰撞
-        if (width >= 840.0)
+        var innerW = Math.Max(320.0, width - 72.0);
+        if (innerW >= 840.0)
         {
             LeftSpacerCol.Width = new GridLength(1, GridUnitType.Star);
-            SearchPillContainer.Width = Math.Clamp(width - 420.0, 380.0, 520.0);
+            SearchPillContainer.Width = Math.Clamp(innerW - 420.0, 380.0, 520.0);
         }
         else
         {
             LeftSpacerCol.Width = new GridLength(0);
-            SearchPillContainer.Width = Math.Clamp(width - 210.0, 260.0, 420.0);
+            SearchPillContainer.Width = Math.Clamp(innerW - 210.0, 260.0, 420.0);
         }
 
         if (Vm is null) return;
-        var songCols = Services.ResponsiveGridHelper.ComputeColumns(width + 18.0, 340.0, 2, 4);
-        var artistCols = Services.ResponsiveGridHelper.ComputeColumns(width + 14.0, 148.0, 5, 10);
-        var albumCols = Services.ResponsiveGridHelper.ComputeColumns(width + 18.0, 202.0, 4, 8);
+        var songCols = Services.ResponsiveGridHelper.ComputeColumns(innerW + 18.0, 340.0, 2, 4);
+        var artistCols = Services.ResponsiveGridHelper.ComputeColumns(innerW + 14.0, 148.0, 5, 10);
+        var albumCols = Services.ResponsiveGridHelper.ComputeColumns(innerW + 18.0, 202.0, 4, 8);
         Vm.UpdateSearchResponsiveColumns(songCols, artistCols, albumCols);
     }
 
@@ -120,6 +129,9 @@ public partial class SearchHubView : UserControl
     {
         if (Vm is null) return;
         var light = Vm.IsLightTheme;
+        TopWallFadeScrim.Background = light ? TopFadeLight : TopFadeDark;
+        SearchPillBorder.Background = light ? PillBgLight : PillBgDark;
+        ScopeSwitchBorder.Background = light ? ScopeTrackLight : ScopeTrackDark;
         var activeBg = light ? SegActiveLight : SegActiveDark;
         ApplySegmentState(BtnScopeAll, Vm.IsAllSourcesSearchScope, activeBg);
         ApplySegmentState(BtnScopeLibrary, Vm.IsLibrarySearchScope, activeBg);
@@ -191,6 +203,7 @@ public partial class SearchHubView : UserControl
         if (e.Key == Key.Enter)
         {
             await Vm.SearchAsync();
+            ResultsScrollViewer?.ScrollToVerticalOffset(0);
             e.Handled = true;
             return;
         }
@@ -207,8 +220,6 @@ public partial class SearchHubView : UserControl
         FocusSearchInput();
     }
 
-    private void OnClearRecentClick(object sender, RoutedEventArgs e) => Vm?.ClearRecentSearches();
-
     private async void OnScopeSegmentClick(object sender, RoutedEventArgs e)
     {
         if (Vm is null || sender is not Button { Tag: string scope }) return;
@@ -216,15 +227,14 @@ public partial class SearchHubView : UserControl
         UpdateScopeVisuals();
     }
 
-    private async void OnCategoryItemClicked(object? sender, SearchCategoryItem cat)
+    private async void OnShuffleBrowseAlbumsClick(object sender, RoutedEventArgs e)
     {
-        if (Vm is null) return;
-        await Vm.OpenSearchWithKeywordAsync(cat.Query);
+        if (Vm is not null) await Vm.ShuffleSearchBrowseAlbumsAsync();
     }
 
-    private async void OnBrowseAlbumClick(object sender, MouseButtonEventArgs e)
+    private async void OnWallAlbumClicked(object? sender, AlbumItem album)
     {
-        if (Vm is null || sender is not FrameworkElement { DataContext: AlbumItem album }) return;
+        if (Vm is null) return;
         if (!string.IsNullOrWhiteSpace(album.Id) && !string.Equals(album.SourceId, "local", StringComparison.OrdinalIgnoreCase))
         {
             await Vm.OpenAlbumDetailAsync(album.SourceId, album.Id, album.Name, album.ArtistName);
@@ -235,13 +245,13 @@ public partial class SearchHubView : UserControl
         }
     }
 
-    private async void OnBrowsePlaylistClick(object sender, MouseButtonEventArgs e)
+    private void OnWallExploreMoreRequested(object? sender, EventArgs e)
     {
-        if (Vm is not null && sender is FrameworkElement { DataContext: UserPlaylistItem pl })
-        {
-            await Vm.OpenPlaylistAsync(pl);
-        }
+        if (Vm is not null) _ = Vm.LoadMoreSearchBrowseAlbumsAsync();
     }
+
+    private void OnResultsScrollChanged(object sender, ScrollChangedEventArgs e) =>
+        BackdropVisualChanged?.Invoke(sender, e);
 
     private async void OnQuickKeywordClick(object sender, RoutedEventArgs e)
     {
@@ -336,5 +346,15 @@ public partial class SearchHubView : UserControl
         var bsh = new SolidColorBrush(Color.FromArgb(a, r, g, b));
         bsh.Freeze();
         return bsh;
+    }
+
+    private static LinearGradientBrush CreateTopFade(byte r, byte g, byte b)
+    {
+        var grad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xEE, r, g, b), 0.00));
+        grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xBC, r, g, b), 0.56));
+        grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, r, g, b), 1.00));
+        grad.Freeze();
+        return grad;
     }
 }
