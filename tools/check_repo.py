@@ -29,6 +29,7 @@ ALLOWED_TOP_DIRS = {
 
 ALLOWED_TOP_FILES = {
     '.editorconfig',
+    '.git',
     '.gitattributes',
     '.gitignore',
     '.prettierignore',

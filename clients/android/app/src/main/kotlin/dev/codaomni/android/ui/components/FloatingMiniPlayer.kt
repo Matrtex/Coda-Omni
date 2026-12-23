@@ -470,7 +470,6 @@ fun FloatingMiniPlayer(
                             contentDescription = "播放暂停",
                             tint = if (song != null) spec.foregroundInk else spec.mutedInk,
                             size = 19.dp,
-                            modifier = Modifier.offset(x = if (isPlaying && song != null) 0.dp else 1.dp),
                         )
                     }
                 }
