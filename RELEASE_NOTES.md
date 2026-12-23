@@ -1,3 +1,21 @@
+## v0.1.10 (2026-12-23)
+
+### 简体中文
+
+- **Android 首页**　切换音乐平台时，按钮展开和滚动对齐同步完成。连续点按其他平台时，动画从当前位置继续，减少切换结束时的跳动。
+- **插件授权**　Windows、Android 手机与平板、iOS、iPadOS、macOS 和 Web 可以打开外部插件提供的授权页。插件运营方需先配置服务并发布兼容版本。授权范围由服务提供方决定。
+- **登录验证**　每次授权请求仅在五分钟内有效，回调只能使用一次。取消、超时或验证失败时，应用不会保存本次登录结果。
+- **Windows 离线安装**　首次安装请下载 `Coda-Omni-0.1.10-Windows-x64-Full-Setup.exe`。本地播放可离线使用。可选的网页授权需要联网和系统中的 Microsoft Edge WebView2 Runtime。
+
+### English
+
+- **Android Home**　Source buttons expand and scroll into position together. Tapping another source mid-animation resumes from the current position to avoid a final jump.
+- **Plugin authorization**　Windows, Android phones and tablets, iOS, iPadOS, macOS and the web app can open an authorization page provided by an external plugin. The operator must configure the service and publish a compatible plugin. The provider determines the permissions available.
+- **Sign-in checks**　Each request expires after five minutes and accepts one callback. The app discards the new sign-in result on cancellation, timeout or failed validation.
+- **Windows offline installation**　For a new installation, download `Coda-Omni-0.1.10-Windows-x64-Full-Setup.exe`. Local playback works offline. Optional web authorization requires internet access and the Microsoft Edge WebView2 Runtime on your system.
+
+---
+
 ## v0.1.9 (2026-12-23)
 
 ### 简体中文
