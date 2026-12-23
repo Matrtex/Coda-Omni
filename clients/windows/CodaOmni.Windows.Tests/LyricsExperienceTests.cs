@@ -281,6 +281,13 @@ internal static class LyricsExperienceTests
         AssertTrue(coverFlowCs.Contains("FloorY - sc * CoverFlowTextureBuilder.VisibleBottomLocalY") && coverFlowCs.Contains("CoverFlowTextureBuilder.VisibleBottomLocalY"), "全部 3D 唱片底边统一锁死在同一水平地平面且倒影零断缝相接");
         AssertTrue(coverTexCs.Contains("SharedReflectionBlur") && coverTexCs.Contains("SharedContactShadowBrush") && coverFlowXaml.Contains("Position=\"0,0.32,8.75\""), "3D 封面流启用轻俯视台面机位、预烘焙磨砂玻璃倒影模糊与接触暗影");
 
+        // 17. 零布局重排动画管线（进度条 GPU 裁剪、音量胶囊 ScaleX、秒级时间节流）回归
+        var progCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "LiquidProgressBar.xaml.cs"));
+        var playbackVmCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "ViewModels", "MainViewModel.Playback.cs"));
+        AssertTrue(progCs.Contains("SetFillVisualWidth") && progCs.Contains("_fillClip.Rect"), "进度条播放推进使用 GPU RectangleGeometry 裁剪实现零 Measure/Arrange 重排");
+        AssertTrue(floatingXaml.Contains("VolumeExpandedScale") && floatingCs.Contains("ScaleTransform.ScaleXProperty"), "音量胶囊展开收起使用 GPU ScaleTransform 替代 Width 布局动画");
+        AssertTrue(playbackVmCs.Contains("value / 1000 != prevSec"), "播放时间文字按整秒节流通知避免 60fps 字符串重组");
+
         return count;
     }
 }

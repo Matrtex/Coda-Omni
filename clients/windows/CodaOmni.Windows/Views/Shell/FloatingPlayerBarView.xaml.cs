@@ -17,8 +17,6 @@ public partial class FloatingPlayerBarView : UserControl
     public const double GoldenWidthRatio = 0.618;
     public const double MinPillWidth = 540.0;
     public const double MaxPillWidth = 720.0;
-    private const double VolumeCollapsedWidth = 32.0;
-    private const double VolumeExpandedWidth = 156.0;
 
     public event EventHandler? VisualLayoutChanged;
     public event EventHandler? QueueDrawerToggleRequested;
@@ -131,20 +129,20 @@ public partial class FloatingPlayerBarView : UserControl
 
             if (instant)
             {
-                VolumeExpandedPill.BeginAnimation(WidthProperty, null);
+                VolumeExpandedScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                 VolumeExpandedPill.BeginAnimation(OpacityProperty, null);
                 RightIdleTools.BeginAnimation(OpacityProperty, null);
-                VolumeExpandedPill.Width = VolumeExpandedWidth;
+                VolumeExpandedScale.ScaleX = 1.0;
                 VolumeExpandedPill.Opacity = 1.0;
                 RightIdleTools.Opacity = 0.0;
                 return;
             }
 
-            var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.22 };
+            var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.18 };
             var fade = new CubicEase { EasingMode = EasingMode.EaseOut };
-            VolumeExpandedPill.BeginAnimation(WidthProperty, new DoubleAnimation(VolumeExpandedWidth, TimeSpan.FromMilliseconds(240)) { EasingFunction = spring });
-            VolumeExpandedPill.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150)) { BeginTime = TimeSpan.FromMilliseconds(35), EasingFunction = fade });
-            RightIdleTools.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(95)) { EasingFunction = fade });
+            VolumeExpandedScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = spring });
+            VolumeExpandedPill.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(145)) { BeginTime = TimeSpan.FromMilliseconds(25), EasingFunction = fade });
+            RightIdleTools.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(90)) { EasingFunction = fade });
         }
         else
         {
@@ -153,10 +151,10 @@ public partial class FloatingPlayerBarView : UserControl
 
             if (instant)
             {
-                VolumeExpandedPill.BeginAnimation(WidthProperty, null);
+                VolumeExpandedScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                 VolumeExpandedPill.BeginAnimation(OpacityProperty, null);
                 RightIdleTools.BeginAnimation(OpacityProperty, null);
-                VolumeExpandedPill.Width = VolumeCollapsedWidth;
+                VolumeExpandedScale.ScaleX = 0.24;
                 VolumeExpandedPill.Opacity = 0.0;
                 VolumeExpandedPill.Visibility = Visibility.Collapsed;
                 RightIdleTools.Opacity = 1.0;
@@ -164,7 +162,7 @@ public partial class FloatingPlayerBarView : UserControl
             }
 
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var collapseAnim = new DoubleAnimation(VolumeCollapsedWidth, TimeSpan.FromMilliseconds(185)) { EasingFunction = ease };
+            var collapseAnim = new DoubleAnimation(0.24, TimeSpan.FromMilliseconds(175)) { EasingFunction = ease };
             collapseAnim.Completed += (_, _) =>
             {
                 if (_volumeAnimGen == gen && !_isVolumeExpanded)
@@ -172,10 +170,10 @@ public partial class FloatingPlayerBarView : UserControl
                     VolumeExpandedPill.Visibility = Visibility.Collapsed;
                 }
             };
-            // 错峰淡出音量条再淡入右侧图标，彻底消除收起瞬间的重影叠加
-            VolumeExpandedPill.BeginAnimation(WidthProperty, collapseAnim);
-            VolumeExpandedPill.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(110)) { EasingFunction = ease });
-            RightIdleTools.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(155)) { BeginTime = TimeSpan.FromMilliseconds(75), EasingFunction = ease });
+            // 错峰淡出音量条再淡入右侧图标，纯 GPU ScaleTransform 零布局重排
+            VolumeExpandedScale.BeginAnimation(ScaleTransform.ScaleXProperty, collapseAnim);
+            VolumeExpandedPill.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(105)) { EasingFunction = ease });
+            RightIdleTools.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150)) { BeginTime = TimeSpan.FromMilliseconds(75), EasingFunction = ease });
         }
     }
 

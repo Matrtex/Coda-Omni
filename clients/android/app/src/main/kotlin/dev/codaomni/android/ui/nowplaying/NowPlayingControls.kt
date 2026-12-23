@@ -89,6 +89,7 @@ import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.MusicFormatters
 import kotlin.math.roundToInt
 
+
 /** 正在播放页实时光学背景舞台：将多彩流光背景录制至 GPU Layer，供底栏歌词球、音质胶囊、输出胶囊与水状黏性球实时折射。 */
 @Composable
 internal fun NowPlayingBackdropStage(
@@ -130,13 +131,13 @@ internal fun NowPlayingBackdrop(
     fluidColors: FluidColors,
 ) {
     val drift = rememberInfiniteTransition(label = "bokehDrift")
-    val swirlAngle by drift.animateFloat(
+    val swirlAngleState = drift.animateFloat(
         initialValue = -22f,
         targetValue = -10f,
         animationSpec = infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Reverse),
         label = "swirlAngle",
     )
-    val swirlShift by drift.animateFloat(
+    val swirlShiftState = drift.animateFloat(
         initialValue = -1f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(26_000, easing = LinearEasing), RepeatMode.Reverse),
@@ -173,11 +174,12 @@ internal fun NowPlayingBackdrop(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        val shift = swirlShiftState.value
                         scaleX = 1.65f
                         scaleY = 1.55f
-                        rotationZ = swirlAngle
-                        translationX = 48f + swirlShift * 42f
-                        translationY = -36f - swirlShift * 34f
+                        rotationZ = swirlAngleState.value
+                        translationX = 48f + shift * 42f
+                        translationY = -36f - shift * 34f
                         alpha = 0.48f
                     }
                     .blur(56.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
@@ -188,8 +190,9 @@ internal fun NowPlayingBackdrop(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val dx = swirlShift * w * 0.08f
-            val dy = swirlShift * h * 0.05f
+            val shift = swirlShiftState.value
+            val dx = shift * w * 0.08f
+            val dy = shift * h * 0.05f
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(fluidColors.primary.copy(alpha = 0.48f), Color.Transparent),
@@ -395,16 +398,18 @@ internal fun QualityPillTrigger(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val chevronAngle by animateFloatAsState(
+    val chevronAngleState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        visibilityThreshold = 0.2f,
         label = "qualityChevron",
     )
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val pressGlow by animateFloatAsState(
+    val pressGlowState = animateFloatAsState(
         targetValue = if (pressed) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+        visibilityThreshold = 0.001f,
         label = "qualityPressGlow",
     )
     Row(
@@ -414,7 +419,7 @@ internal fun QualityPillTrigger(
                 tintAlpha = if (expanded) 0.42f else 0.24f,
                 elevation = 4.dp,
                 isLight = false,
-                pressGlow = pressGlow,
+                pressGlowProvider = { pressGlowState.value },
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(start = 11.dp, end = 7.dp, top = 4.dp, bottom = 4.dp),
@@ -435,7 +440,7 @@ internal fun QualityPillTrigger(
             contentDescription = "切换播放音质",
             tint = Color.White.copy(alpha = 0.84f),
             size = 11.dp,
-            modifier = Modifier.graphicsLayer { rotationZ = chevronAngle },
+            modifier = Modifier.graphicsLayer { rotationZ = chevronAngleState.value },
         )
     }
 }
@@ -524,71 +529,6 @@ internal fun QualityPickerDropdown(
                         softWrap = false,
                     )
                 }
-            }
-        }
-    }
-}
-
-/** 正在播放页底栏面板切换图标按钮（OriginOS 7 真实折射液态玻璃球 + 点触弥散光，零白边，与右侧水状球严格 42dp 对称）。 */
-@Composable
-internal fun PanelIconButton(
-    glyph: CodaSfGlyph,
-    active: Boolean,
-    badge: String = "",
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 1.07f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
-        label = "panelOrbScale",
-    )
-    val pressGlow by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
-        label = "panelOrbGlow",
-    )
-    Box(contentAlignment = Alignment.Center) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .graphicsLayer(scaleX = scale, scaleY = scale)
-                .then(
-                    if (active) {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.90f))
-                    } else {
-                        Modifier.iosLiquidGlass(
-                            cornerRadius = 99.dp,
-                            tintAlpha = 0.22f,
-                            elevation = 6.dp,
-                            isLight = false,
-                            pressGlow = pressGlow,
-                        )
-                    },
-                )
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            CodaSfIcon(
-                glyph = glyph,
-                tint = if (active) Color(0xFF14151B) else Color.White.copy(alpha = 0.90f),
-                size = 18.dp,
-            )
-        }
-        if (badge.isNotEmpty()) {
-            val badgeShape = IosSquircleShape(99.dp)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 5.dp, y = (-3).dp)
-                    .clip(badgeShape)
-                    .background(Color(0xE0181A22))
-                    .padding(horizontal = 4.5.dp, vertical = 1.dp),
-            ) {
-                Text(text = badge, color = Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, lineHeight = 10.sp, maxLines = 1, softWrap = false)
             }
         }
     }

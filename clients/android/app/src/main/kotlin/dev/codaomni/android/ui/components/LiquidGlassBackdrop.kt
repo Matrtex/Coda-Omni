@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -212,33 +213,37 @@ internal fun DrawScope.drawLiveOriginLiquidGlass(
     blurLayer: GraphicsLayer,
     lensLayer: GraphicsLayer,
     glassShader: RuntimeShader?,
+    blurCacheKey: MutableState<String>? = null,
 ): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
     val w = size.width.roundToInt()
     val h = size.height.roundToInt()
     if (w < 2 || h < 2 || backdrop.sizePx.width < 2 || backdrop.sizePx.height < 2) return false
 
-    @Suppress("UNUSED_VARIABLE")
     val rev = backdrop.revision
 
     val relX = myOriginInRoot.x - backdrop.originInRoot.x
     val relY = myOriginInRoot.y - backdrop.originInRoot.y
 
-    // OriginOS 7 轻透空间模糊（10~12dp 柔和去噪但保留底层色彩与形体清晰度，告别死灰泥浆感）
+    // OriginOS 7 轻透空间模糊（仅在底层页面滚动或几何变动时重录模糊层，按压/动画帧直接复用缓存零重糊）
     val blurRadiusPx = (if (spec.isLight) 10.dp else 11.5.dp).toPx()
     val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(14)
     val blurW = w + bleedPx * 2
     val blurH = h + bleedPx * 2
 
-    blurLayer.renderEffect = RenderEffect.createBlurEffect(
-        blurRadiusPx,
-        blurRadiusPx,
-        Shader.TileMode.CLAMP,
-    ).asComposeRenderEffect()
-    blurLayer.record(size = IntSize(blurW, blurH)) {
-        drawRect(color = spec.pageCanvas)
-        translate(left = bleedPx - relX, top = bleedPx - relY) {
-            drawLayer(backdrop.layer)
+    val nextBlurKey = "$rev:${backdrop.sizePx.width}x${backdrop.sizePx.height}:${w}x${h}:${relX.roundToInt()},${relY.roundToInt()}:${spec.isLight}"
+    if (blurCacheKey == null || blurCacheKey.value != nextBlurKey) {
+        blurCacheKey?.value = nextBlurKey
+        blurLayer.renderEffect = RenderEffect.createBlurEffect(
+            blurRadiusPx,
+            blurRadiusPx,
+            Shader.TileMode.CLAMP,
+        ).asComposeRenderEffect()
+        blurLayer.record(size = IntSize(blurW, blurH)) {
+            drawRect(color = spec.pageCanvas)
+            translate(left = bleedPx - relX, top = bleedPx - relY) {
+                drawLayer(backdrop.layer)
+            }
         }
     }
 

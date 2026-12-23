@@ -191,32 +191,31 @@ internal fun LiquidViscousActionDock(
     var myOriginInRoot by remember { mutableStateOf(Offset.Unspecified) }
     val anchorInteraction = remember { MutableInteractionSource() }
     val anchorPressed by anchorInteraction.collectIsPressedAsState()
-    val pressGlow by animateFloatAsState(
+    val pressGlowState = animateFloatAsState(
         targetValue = if (anchorPressed) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+        visibilityThreshold = 0.001f,
         label = "viscousPressGlow",
     )
-    val anchorScale by animateFloatAsState(
+    val anchorScaleState = animateFloatAsState(
         targetValue = if (anchorPressed) 1.07f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        visibilityThreshold = 0.0005f,
         label = "viscousAnchorScale",
     )
 
-    val expandProgress by animateFloatAsState(
+    val expandState = animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.66f, stiffness = 250f),
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 270f),
+        visibilityThreshold = 0.0005f,
         label = "viscousDockExpand",
     )
-    val secondDropletProgress by animateFloatAsState(
+    val secondDropletState = animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 205f),
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = 215f),
+        visibilityThreshold = 0.0005f,
         label = "viscousSecondDroplet",
     )
-
-    val p1 = expandProgress.coerceIn(0f, 1.15f)
-    val p2 = secondDropletProgress.coerceIn(0f, 1.15f)
-    val clampedP1 = p1.coerceIn(0f, 1f)
-    val clampedP2 = p2.coerceIn(0f, 1f)
 
     val containerWidthDp = 172.dp
     val containerHeightDp = 54.dp
@@ -229,18 +228,11 @@ internal fun LiquidViscousActionDock(
     val stepPx = with(density) { stepDp.toPx() }
     val anchorCx = widthPx - orbRadiusPx - with(density) { 4.dp.toPx() }
     val cy = heightPx * 0.5f
-
-    val c1x = anchorCx - stepPx * p1
-    val c2x = anchorCx - stepPx * 2f * p2
-    val pullTension = sin((clampedP1 * PI).toFloat()).coerceAtLeast(0f)
-    val r0 = orbRadiusPx * anchorScale * (1f - 0.045f * pullTension)
-    // 关键修复：收起态（clampedP = 0）子液滴半径归零且平滑因子归零，杜绝 smin 叠加导致主球膨胀变形
-    val r1 = if (clampedP1 > 0.02f) orbRadiusPx * (0.28f + 0.72f * clampedP1) else 0f
-    val r2 = if (clampedP2 > 0.02f) orbRadiusPx * (0.24f + 0.76f * clampedP2) else 0f
-    val smoothK = with(density) { (24f * pullTension).dp.toPx() }
+    val badgeTopOffsetPx = with(density) { 4.dp.toPx() }
 
     val blurLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) rememberGraphicsLayer() else null
     val lensLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) rememberGraphicsLayer() else null
+    var lastBlurKey by remember { mutableStateOf("") }
     val refractShader = remember(backdrop != null) {
         if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { RuntimeShader(LIQUID_METABALL_REFRACT_AGSL) }.getOrNull()
@@ -262,6 +254,18 @@ internal fun LiquidViscousActionDock(
             .height(containerHeightDp)
             .onGloballyPositioned { coords -> myOriginInRoot = coords.positionInRoot() }
             .drawBehind {
+                val p1 = expandState.value.coerceIn(0f, 1.10f)
+                val p2 = secondDropletState.value.coerceIn(0f, 1.10f)
+                val clampedP1 = p1.coerceIn(0f, 1f)
+                val clampedP2 = p2.coerceIn(0f, 1f)
+                val c1x = anchorCx - stepPx * p1
+                val c2x = anchorCx - stepPx * 2f * p2
+                val pullTension = sin((clampedP1 * PI).toFloat()).coerceAtLeast(0f)
+                val r0 = orbRadiusPx * anchorScaleState.value * (1f - 0.045f * pullTension)
+                val r1 = if (clampedP1 > 0.015f) orbRadiusPx * (0.28f + 0.72f * clampedP1) else 0f
+                val r2 = if (clampedP2 > 0.015f) orbRadiusPx * (0.24f + 0.76f * clampedP2) else 0f
+                val smoothK = (24f * pullTension).dp.toPx()
+
                 val w = size.width.roundToInt()
                 val h = size.height.roundToInt()
                 if (
@@ -275,22 +279,25 @@ internal fun LiquidViscousActionDock(
                     w >= 2 &&
                     h >= 2
                 ) {
-                    @Suppress("UNUSED_VARIABLE")
                     val rev = backdrop.revision
                     val relX = myOriginInRoot.x - backdrop.originInRoot.x
                     val relY = myOriginInRoot.y - backdrop.originInRoot.y
                     val blurRadiusPx = 10.dp.toPx()
                     val bleedPx = ceil(blurRadiusPx * 1.6f).toInt().coerceAtLeast(14)
 
-                    blurLayer.renderEffect = RenderEffect.createBlurEffect(
-                        blurRadiusPx,
-                        blurRadiusPx,
-                        Shader.TileMode.CLAMP,
-                    ).asComposeRenderEffect()
-                    blurLayer.record(size = IntSize(w + bleedPx * 2, h + bleedPx * 2)) {
-                        drawRect(color = Color(0xFF10121A))
-                        translate(left = bleedPx - relX, top = bleedPx - relY) {
-                            drawLayer(backdrop.layer)
+                    val blurKey = "$rev:${backdrop.sizePx.width}x${backdrop.sizePx.height}:${w}x${h}:${relX.roundToInt()},${relY.roundToInt()}"
+                    if (lastBlurKey != blurKey) {
+                        lastBlurKey = blurKey
+                        blurLayer.renderEffect = RenderEffect.createBlurEffect(
+                            blurRadiusPx,
+                            blurRadiusPx,
+                            Shader.TileMode.CLAMP,
+                        ).asComposeRenderEffect()
+                        blurLayer.record(size = IntSize(w + bleedPx * 2, h + bleedPx * 2)) {
+                            drawRect(color = Color(0xFF10121A))
+                            translate(left = bleedPx - relX, top = bleedPx - relY) {
+                                drawLayer(backdrop.layer)
+                            }
                         }
                     }
 
@@ -306,7 +313,7 @@ internal fun LiquidViscousActionDock(
                     refractShader.setFloatUniform("uPxPerDp", this.density)
                     refractShader.setFloatUniform("uBevelPx", 7.0.dp.toPx())
                     refractShader.setFloatUniform("uRefractPx", 6.0.dp.toPx())
-                    refractShader.setFloatUniform("uPressGlow", pressGlow)
+                    refractShader.setFloatUniform("uPressGlow", pressGlowState.value)
 
                     lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(
                         refractShader,
@@ -341,102 +348,105 @@ internal fun LiquidViscousActionDock(
                 }
             },
     ) {
-        if (clampedP2 > 0.08f) {
-            val iconScale = (0.55f + 0.45f * clampedP2).coerceIn(0f, 1.08f)
+        Box(
+            modifier = Modifier
+                .offset {
+                    val p2 = secondDropletState.value.coerceIn(0f, 1.10f)
+                    IntOffset(
+                        x = (anchorCx - stepPx * 2f * p2 - orbRadiusPx).roundToInt(),
+                        y = (cy - orbRadiusPx).roundToInt(),
+                    )
+                }
+                .size(orbSizeDp)
+                .graphicsLayer {
+                    val cp2 = secondDropletState.value.coerceIn(0f, 1f)
+                    val s = (0.55f + 0.45f * cp2).coerceIn(0f, 1.08f)
+                    alpha = ((cp2 - 0.12f) / 0.88f).coerceIn(0f, 1f)
+                    scaleX = s
+                    scaleY = s
+                }
+                .clip(CircleShape)
+                .background(if (commentsActive) Color.White.copy(alpha = 0.88f) else Color.Transparent)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = expanded,
+                    onClick = onOpenComments,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            CodaSfIcon(
+                glyph = CodaSfGlyph.Comments,
+                contentDescription = "歌曲评论",
+                tint = if (commentsActive) Color(0xFF14151B) else Color.White.copy(alpha = 0.90f),
+                size = 18.dp,
+            )
+        }
+
+        if (commentBadge.isNotEmpty()) {
+            val badgeShape = IosSquircleShape(99.dp)
             Box(
                 modifier = Modifier
                     .offset {
+                        val p2 = secondDropletState.value.coerceIn(0f, 1.10f)
                         IntOffset(
-                            x = (c2x - orbRadiusPx).roundToInt(),
-                            y = (cy - orbRadiusPx).roundToInt(),
+                            x = (anchorCx - stepPx * 2f * p2 + orbRadiusPx * 0.22f).roundToInt(),
+                            y = (cy - orbRadiusPx - badgeTopOffsetPx).roundToInt(),
                         )
                     }
-                    .size(orbSizeDp)
                     .graphicsLayer {
-                        alpha = ((clampedP2 - 0.12f) / 0.88f).coerceIn(0f, 1f)
-                        scaleX = iconScale
-                        scaleY = iconScale
+                        val cp2 = secondDropletState.value.coerceIn(0f, 1f)
+                        alpha = ((cp2 - 0.45f) / 0.55f).coerceIn(0f, 1f)
                     }
-                    .clip(CircleShape)
-                    .background(if (commentsActive) Color.White.copy(alpha = 0.88f) else Color.Transparent)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        enabled = expanded,
-                        onClick = onOpenComments,
-                    ),
-                contentAlignment = Alignment.Center,
+                    .clip(badgeShape)
+                    .background(Color(0xE0181A22))
+                    .padding(horizontal = 4.5.dp, vertical = 1.dp),
             ) {
-                CodaSfIcon(
-                    glyph = CodaSfGlyph.Comments,
-                    contentDescription = "歌曲评论",
-                    tint = if (commentsActive) Color(0xFF14151B) else Color.White.copy(alpha = 0.90f),
-                    size = 18.dp,
+                Text(
+                    text = commentBadge,
+                    color = Color.White,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 10.sp,
+                    maxLines = 1,
+                    softWrap = false,
                 )
-            }
-
-            if (commentBadge.isNotEmpty() && clampedP2 > 0.45f) {
-                val badgeAlpha = ((clampedP2 - 0.45f) / 0.55f).coerceIn(0f, 1f)
-                val badgeShape = IosSquircleShape(99.dp)
-                Box(
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                x = (c2x + orbRadiusPx * 0.22f).roundToInt(),
-                                y = (cy - orbRadiusPx - with(density) { 4.dp.toPx() }).roundToInt(),
-                            )
-                        }
-                        .graphicsLayer { alpha = badgeAlpha }
-                        .clip(badgeShape)
-                        .background(Color(0xE0181A22))
-                        .padding(horizontal = 4.5.dp, vertical = 1.dp),
-                ) {
-                    Text(
-                        text = commentBadge,
-                        color = Color.White,
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 10.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
             }
         }
 
-        if (clampedP1 > 0.08f) {
-            val iconScale = (0.55f + 0.45f * clampedP1).coerceIn(0f, 1.08f)
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            x = (c1x - orbRadiusPx).roundToInt(),
-                            y = (cy - orbRadiusPx).roundToInt(),
-                        )
-                    }
-                    .size(orbSizeDp)
-                    .graphicsLayer {
-                        alpha = ((clampedP1 - 0.10f) / 0.90f).coerceIn(0f, 1f)
-                        scaleX = iconScale
-                        scaleY = iconScale
-                    }
-                    .clip(CircleShape)
-                    .background(if (queueActive) Color.White.copy(alpha = 0.88f) else Color.Transparent)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        enabled = expanded,
-                        onClick = onOpenQueue,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                CodaSfIcon(
-                    glyph = CodaSfGlyph.Queue,
-                    contentDescription = "待播队列",
-                    tint = if (queueActive) Color(0xFF14151B) else Color.White.copy(alpha = 0.90f),
-                    size = 18.dp,
-                )
-            }
+        Box(
+            modifier = Modifier
+                .offset {
+                    val p1 = expandState.value.coerceIn(0f, 1.10f)
+                    IntOffset(
+                        x = (anchorCx - stepPx * p1 - orbRadiusPx).roundToInt(),
+                        y = (cy - orbRadiusPx).roundToInt(),
+                    )
+                }
+                .size(orbSizeDp)
+                .graphicsLayer {
+                    val cp1 = expandState.value.coerceIn(0f, 1f)
+                    val s = (0.55f + 0.45f * cp1).coerceIn(0f, 1.08f)
+                    alpha = ((cp1 - 0.10f) / 0.90f).coerceIn(0f, 1f)
+                    scaleX = s
+                    scaleY = s
+                }
+                .clip(CircleShape)
+                .background(if (queueActive) Color.White.copy(alpha = 0.88f) else Color.Transparent)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = expanded,
+                    onClick = onOpenQueue,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            CodaSfIcon(
+                glyph = CodaSfGlyph.Queue,
+                contentDescription = "待播队列",
+                tint = if (queueActive) Color(0xFF14151B) else Color.White.copy(alpha = 0.90f),
+                size = 18.dp,
+            )
         }
 
         Box(
@@ -456,29 +466,28 @@ internal fun LiquidViscousActionDock(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (clampedP1 < 0.5f) {
-                CodaSfIcon(
-                    glyph = CodaSfGlyph.More,
-                    contentDescription = "展开播放功能菜单",
-                    tint = Color.White.copy(alpha = 0.90f),
-                    size = 18.dp,
-                    modifier = Modifier.graphicsLayer {
-                        rotationZ = clampedP1 * 90f
-                        alpha = (1f - clampedP1 * 2f).coerceIn(0f, 1f)
-                    },
-                )
-            } else {
-                CodaSfIcon(
-                    glyph = CodaSfGlyph.Close,
-                    contentDescription = "收起播放功能菜单",
-                    tint = Color.White.copy(alpha = 0.92f),
-                    size = 15.dp,
-                    modifier = Modifier.graphicsLayer {
-                        rotationZ = (clampedP1 - 1f) * 90f
-                        alpha = ((clampedP1 - 0.5f) * 2f).coerceIn(0f, 1f)
-                    },
-                )
-            }
+            CodaSfIcon(
+                glyph = CodaSfGlyph.More,
+                contentDescription = "展开播放功能菜单",
+                tint = Color.White.copy(alpha = 0.90f),
+                size = 18.dp,
+                modifier = Modifier.graphicsLayer {
+                    val cp1 = expandState.value.coerceIn(0f, 1f)
+                    rotationZ = cp1 * 90f
+                    alpha = (1f - cp1 * 2f).coerceIn(0f, 1f)
+                },
+            )
+            CodaSfIcon(
+                glyph = CodaSfGlyph.Close,
+                contentDescription = "收起播放功能菜单",
+                tint = Color.White.copy(alpha = 0.92f),
+                size = 15.dp,
+                modifier = Modifier.graphicsLayer {
+                    val cp1 = expandState.value.coerceIn(0f, 1f)
+                    rotationZ = (cp1 - 1f) * 90f
+                    alpha = ((cp1 - 0.5f) * 2f).coerceIn(0f, 1f)
+                },
+            )
         }
     }
 }

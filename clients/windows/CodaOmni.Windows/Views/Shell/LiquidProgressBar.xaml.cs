@@ -60,6 +60,7 @@ public partial class LiquidProgressBar : UserControl
     private double _lastMouseX;
     private double _targetThumbW = RestBeadWidth;
     private double _targetThumbH = RestBeadHeight;
+    private readonly RectangleGeometry _fillClip = new(new Rect(0, 0, 0, 4), 2, 2);
 
     public double Minimum { get => (double)GetValue(MinimumProperty); set => SetValue(MinimumProperty, value); }
     public double Maximum { get => (double)GetValue(MaximumProperty); set => SetValue(MaximumProperty, value); }
@@ -73,6 +74,7 @@ public partial class LiquidProgressBar : UserControl
     public LiquidProgressBar()
     {
         InitializeComponent();
+        FillBar.Clip = _fillClip;
         ApplyBackdropPolarity(false);
         IsVisibleChanged += (_, _) =>
         {
@@ -177,6 +179,16 @@ public partial class LiquidProgressBar : UserControl
     }
 
     /// 供自动化视觉验收强制展示悬停或按住拖拽态（SlimIdleMode 下悬停呈现 Apple Music 圆润胶囊厚轨）。
+    private void SetFillVisualWidth(double fillW)
+    {
+        var h = Math.Max(1.0, FillBar.Height);
+        var w = Math.Max(0.0, fillW);
+        var r = h * 0.5;
+        _fillClip.Rect = new Rect(0, 0, w, h);
+        _fillClip.RadiusX = r;
+        _fillClip.RadiusY = r;
+    }
+
     public void SetPreviewScrubVisual(bool active, double previewRatio = 0.36)
     {
         if (active)
@@ -192,7 +204,7 @@ public partial class LiquidProgressBar : UserControl
                 FillScale.ScaleY = 2.15;
                 var width = Math.Max(1.0, RootTrackGrid.ActualWidth);
                 var (_, fillW) = ComputeThumbGeometry(width, previewRatio, RestBeadWidth, thumbVisible: false);
-                FillBar.Width = fillW;
+                SetFillVisualWidth(fillW);
             }
             else
             {
@@ -205,7 +217,7 @@ public partial class LiquidProgressBar : UserControl
                 FillScale.ScaleY = 1.48;
                 var width = Math.Max(1.0, RootTrackGrid.ActualWidth);
                 var (left, fillW) = ComputeThumbGeometry(width, previewRatio, DragCapsuleWidth, thumbVisible: true);
-                FillBar.Width = fillW;
+                SetFillVisualWidth(fillW);
                 DropletTranslate.X = left;
             }
         }
@@ -229,14 +241,14 @@ public partial class LiquidProgressBar : UserControl
         var span = Maximum - Minimum;
         if (span <= 0.0001)
         {
-            FillBar.Width = 0;
+            SetFillVisualWidth(0);
             DropletTranslate.X = 0;
             return;
         }
         var current = _isDragging ? _dragValue : Value;
         var ratio = Math.Clamp((current - Minimum) / span, 0.0, 1.0);
         var (thumbLeft, fillW) = ComputeThumbGeometry(width, ratio, _targetThumbW, IsThumbVisuallyShown);
-        FillBar.Width = fillW;
+        SetFillVisualWidth(fillW);
         DropletTranslate.BeginAnimation(TranslateTransform.XProperty, null);
         DropletTranslate.X = thumbLeft;
     }
@@ -318,7 +330,7 @@ public partial class LiquidProgressBar : UserControl
         var current = _isDragging ? _dragValue : Value;
         var ratio = Math.Clamp((current - Minimum) / span, 0.0, 1.0);
         var (thumbLeft, fillW) = ComputeThumbGeometry(width, ratio, _targetThumbW, IsThumbVisuallyShown);
-        FillBar.Width = fillW;
+        SetFillVisualWidth(fillW);
 
         var dur = TimeSpan.FromMilliseconds(spring ? 220 : 180);
         IEasingFunction ease = spring
