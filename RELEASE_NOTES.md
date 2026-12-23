@@ -1,3 +1,21 @@
+## v0.1.12 (2026-12-23)
+
+### 简体中文
+
+- **Windows Apple Music 风格独立搜索中心与 120fps 无限二维专辑墙（#35）**：侧栏顶部新增独立「搜索」导航（支持 `Ctrl+K` 快速聚焦），右侧工作区通顶通边呈现纯直角不规则矩形拼接无限专辑墙；支持上下左右与斜向自由拖拽、惯性滑行及顺应手势方向的自动缓慢漂移巡航（悬停挑专辑时平滑缓停，移出或静置自动恢复，最小化/切页零后台耗电），配合顶部悬浮居中胶囊搜索栏、「全部声源 / 你的资料库」分段切换与零延迟本地检索。
+- **Windows 视觉纯净度与大屏切歌稳定化（#35）**：全端移除微光圆斑背景并保留克制纯银盐胶片微颗粒底纹；重构播放大屏散景为离线预烘焙双图交叉淡入并在切歌时保留上一张主封面，彻底消除透明窗口切歌脏区灰块闪现。
+- **Windows 播放列表抽屉真磨砂与虚拟化重构（#35）**：改用回收虚拟化列表大幅降低展开延迟，保持外层实时高斯磨砂容器世界坐标静止不拖影，仅平滑滑入内层内容。
+- **Windows 离线安装**：首次安装请下载 `Coda-Omni-0.1.12-Windows-x64-Full-Setup.exe`，本地无损播放可离线使用。
+
+### English
+
+- **Windows Apple Music-Style Search Hub & 120fps Infinite 2D Album Wall (#35)**: Added a dedicated "Search" navigation item at the top of the sidebar (`Ctrl+K` quick focus) paired with a full-bleed infinite sharp-edged irregular-tile album wall. Supports free 2D dragging (panning in any direction including diagonals), inertial glide, and gesture-aligned slow auto-drift cruising (smoothly decelerates on hover to inspect an album, resumes on exit or idle, and uses zero background power when minimized or on other pages), along with a floating centered capsule search bar, "All Sources / Your Library" segmented toggle, and zero-latency local search.
+- **Windows Visual Purity & Now Playing Track-Switch Stability (#35)**: Removed glowing background bokeh blobs across all platforms while retaining subtle pure silver-halide film grain texture; rebuilt the Now Playing backdrop bokeh as offline pre-baked dual-image crossfade and retained the previous main artwork during track changes, completely eliminating dirty-region gray block flashes on transparent windows.
+- **Windows Playlist Drawer True Frost & Virtualization Refactor (#35)**: Switched to a recycled virtualized list to sharply reduce open latency, keeping the outer live Gaussian-frosted container stationary in world coordinates without smearing while smoothly sliding in the inner content.
+- **Windows Offline Installation**: For a new installation, download `Coda-Omni-0.1.12-Windows-x64-Full-Setup.exe`. Local lossless playback works offline.
+
+---
+
 ## v0.1.11 (2026-12-23)
 
 ### 简体中文

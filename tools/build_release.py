@@ -45,7 +45,7 @@ def main() -> int:
     parser.add_argument('--bootstrap-repo', default='', help='可选：发布期注入的默认云端音乐平台目录 URL')
     args = parser.parse_args()
 
-    version = str(json.loads((ROOT / 'package.json').read_text(encoding='utf-8')).get('version', '0.1.11'))
+    version = str(json.loads((ROOT / 'package.json').read_text(encoding='utf-8')).get('version', '0.1.12'))
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
