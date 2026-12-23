@@ -42,6 +42,8 @@ public partial class SidebarView : UserControl
                     UpdateActiveHighlight(Vm.ActivePage, Vm.SelectedPlatformId, Vm.IsLightTheme));
             }
         };
+        Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Loaded, SyncLiquidGlassBackdrops);
+        BtnSourcePicker.SizeChanged += (_, _) => SyncLiquidGlassBackdrops();
     }
 
     public void UpdateActiveHighlight(string activePage, string selectedPlatformId, bool isLightTheme)
@@ -102,7 +104,10 @@ public partial class SidebarView : UserControl
         SourcePopoverTitle.Foreground = spec.SecondaryInkBrush;
         SyncLiquidGlassBackdrops();
 
-        ApplyUnifiedGlassState(BtnPopoverAll, isAll, isLightTheme);
+        var selectedRowBrush = CreateFrozenBrush(
+            isLightTheme ? Color.FromArgb(0x16, 0x0F, 0x17, 0x2A) : Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
+
+        ApplyPopoverRowSelection(BtnPopoverAll, isAll, selectedRowBrush);
         BtnPopoverAll.Foreground = isAll ? activeFg : inactiveFg;
         BtnPopoverAll.FontWeight = isAll ? FontWeights.SemiBold : FontWeights.Medium;
         IconPopoverAll.Source = CodaIconFactory.Get("allPlatforms", isAll ? activeTone : neutralTone);
@@ -117,7 +122,7 @@ public partial class SidebarView : UserControl
             var item = SourcePopoverList.Items[i] as PlatformAccountItem;
             var selected = item is not null &&
                            string.Equals(item.SourceId, selectedPlatformId, StringComparison.OrdinalIgnoreCase);
-            ApplyUnifiedGlassState(btn, selected, isLightTheme);
+            ApplyPopoverRowSelection(btn, selected, selectedRowBrush);
             btn.Foreground = selected ? activeFg : inactiveFg;
             btn.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Medium;
             if (FindVisualChildByName<Path>(btn, "RowCheck") is { } check)
@@ -125,6 +130,15 @@ public partial class SidebarView : UserControl
                 check.Stroke = activeFg;
                 check.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
             }
+        }
+    }
+
+    private static void ApplyPopoverRowSelection(Button btn, bool selected, Brush selectedBrush)
+    {
+        btn.ApplyTemplate();
+        if (btn.Template?.FindName("RowSelectedBg", btn) is Border bg)
+        {
+            bg.Background = selected ? selectedBrush : Brushes.Transparent;
         }
     }
 
@@ -182,22 +196,33 @@ public partial class SidebarView : UserControl
             var bottomLeft = BtnSourcePicker.TranslatePoint(new Point(0, BtnSourcePicker.ActualHeight + 6), SidebarRootGrid);
             SourcePopoverCard.Margin = new Thickness(12, Math.Max(90, bottomLeft.Y), 12, 0);
         }
+        // 首次展开前先完成一次静态布局测量并立即绑定实时 GPU 折射背景，彻底杜绝首帧残留旧灰底或取景错位
+        SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        SourcePopoverTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+        SourcePopoverCard.BeginAnimation(OpacityProperty, null);
+        SourcePopoverScale.ScaleX = 1.0;
+        SourcePopoverScale.ScaleY = 1.0;
+        SourcePopoverTranslate.Y = 0.0;
+        SourcePopoverCard.Opacity = 0.0;
+
         SourcePopoverOverlay.Visibility = Visibility.Visible;
+        SourcePopoverOverlay.UpdateLayout();
         if (Vm is not null) UpdateSourceSelectorVisuals(Vm.SelectedPlatformId, Vm.IsLightTheme);
+        SyncLiquidGlassBackdrops();
 
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            if (Vm is not null) UpdateSourceSelectorVisuals(Vm.SelectedPlatformId, Vm.IsLightTheme);
-            SyncLiquidGlassBackdrops();
-        });
-
-        var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.28 };
+        var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.24 };
         var fade = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var dur = TimeSpan.FromMilliseconds(240);
-        SourcePopoverCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = fade });
-        SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.92, 1.0, dur) { EasingFunction = spring });
-        SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.92, 1.0, dur) { EasingFunction = spring });
-        SourcePopoverTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-8.0, 0.0, dur) { EasingFunction = spring });
+        var dur = TimeSpan.FromMilliseconds(220);
+        var fadeIn = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = fade };
+        fadeIn.Completed += (_, _) =>
+        {
+            if (IsSourcePopoverOpen) SyncLiquidGlassBackdrops();
+        };
+        SourcePopoverCard.BeginAnimation(OpacityProperty, fadeIn);
+        SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1.0, dur) { EasingFunction = spring });
+        SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1.0, dur) { EasingFunction = spring });
+        SourcePopoverTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-6.0, 0.0, dur) { EasingFunction = spring });
     }
 
     private void OnSourceOverlayBackdropMouseDown(object sender, MouseButtonEventArgs e)

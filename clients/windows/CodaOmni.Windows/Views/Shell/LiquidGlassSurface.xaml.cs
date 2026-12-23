@@ -154,7 +154,18 @@ public partial class LiquidGlassSurface : UserControl
 
         var spec = LiquidGlassMaterial.GetSpec(IsLightTheme);
         var bleed = spec.BlurBleedPx;
+        var switchedToLive = !_lastLensHasBackdrop;
         EnsureLiveLensConfigured(spec, hasLiveBackdrop: true);
+        if (switchedToLive)
+        {
+            var light = IsLightTheme;
+            var variant = Variant;
+            GlassFaceRect.Fill = LiquidGlassMaterial.CreateFaceBrush(light, variant, hasLiveBackdrop: true);
+            SheenRect.Fill = LiquidGlassMaterial.CreateSheenBrush(light, variant, hasLiveBackdrop: true);
+            StandalonePressGlowRect.Opacity = 0.0;
+            GlassEdge.BorderBrush = LiquidGlassMaterial.CreateEdgeBrush(light, variant, hasLiveBackdrop: true);
+            GlassEdge.BorderThickness = LiquidGlassMaterial.ResolveEdgeThickness(light, variant, hasLiveBackdrop: true);
+        }
         UpdateClipAndShadowForSize();
 
         try

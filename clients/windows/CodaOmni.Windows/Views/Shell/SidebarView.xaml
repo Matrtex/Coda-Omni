@@ -16,10 +16,10 @@
                              Fill="{DynamicResource AmbientGlow1Brush}" />
                     <Rectangle x:Name="SidebarPosterToneLayer"
                                Fill="{x:Static services:FilmGrainHelper.PosterDarkToneBrush}"
-                               Opacity="0.24" />
+                               Opacity="0.10" />
                     <Rectangle x:Name="SidebarPosterGrainLayer"
                                Fill="{x:Static services:FilmGrainHelper.PosterDarkGrainBrush}"
-                               Opacity="0.28" />
+                               Opacity="0.14" />
                 </Grid>
                 <DockPanel LastChildFill="True" Margin="14,16,14,14">
             <!-- 1. 顶部纯净品牌标识（原设计 Coda-Omni 声波图标） -->
@@ -378,8 +378,12 @@
                         </TransformGroup>
                     </Grid.RenderTransform>
 
-                    <!-- 唯一复用液态玻璃本体（Variant="Pill" + SyncBackdrop 实时 GPU 折射，与底部悬浮播放胶囊 100% 同款） -->
-                    <shell:LiquidGlassSurface x:Name="SourcePopoverGlass" CornerRadius="20" Variant="Pill" IsGlassActive="True" />
+                    <!-- 唯一复用液态玻璃本体（Variant="Pill" + BackdropSource 绑定实时 GPU 折射，首次展开首帧即与播放胶囊 100% 同款） -->
+                    <shell:LiquidGlassSurface x:Name="SourcePopoverGlass"
+                                              CornerRadius="20"
+                                              Variant="Pill"
+                                              IsGlassActive="True"
+                                              BackdropSource="{Binding ElementName=SidebarBackdropSource}" />
                     <!-- 全圆角内命中护盾：杜绝鼠标穿透到底层导航项与歌单封面 -->
                     <Border CornerRadius="20" Background="Transparent" />
 
@@ -392,7 +396,7 @@
                                        Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
                         </DockPanel>
 
-                        <!-- 全部声源聚合选项（整行 100% 可点击命中区域） -->
+                        <!-- 全部声源聚合选项（Apple 原生透明毛玻璃菜单选中态，整行 100% 可点击命中区域） -->
                         <Button x:Name="BtnPopoverAll"
                                 Height="35"
                                 Cursor="Hand"
@@ -406,8 +410,8 @@
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
                                     <Grid Background="Transparent">
-                                        <shell:LiquidGlassSurface x:Name="GlassBg" CornerRadius="12" Variant="Chip" IsGlassActive="False" />
-                                        <Border x:Name="RowHover" CornerRadius="12" Background="Transparent" />
+                                        <Border x:Name="RowSelectedBg" CornerRadius="11" Background="Transparent" />
+                                        <Border x:Name="RowHover" CornerRadius="11" Background="Transparent" />
                                         <ContentPresenter Margin="10,0,10,0" VerticalAlignment="Center" HorizontalAlignment="Stretch" />
                                     </Grid>
                                     <ControlTemplate.Triggers>
@@ -433,7 +437,7 @@
 
                         <Border Height="0.7" Background="{DynamicResource DividerBrush}" Margin="8,4,8,4" />
 
-                        <!-- 全量已启用音乐声源纵向清晰列表（每行 100% 宽度全高可点击命中区域） -->
+                        <!-- 全量已启用音乐声源纵向清晰列表（无嵌套不透明胶囊残留，每行 100% 宽度全高可点击） -->
                         <ItemsControl x:Name="SourcePopoverList" ItemsSource="{Binding EnabledPlatforms}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
@@ -450,8 +454,8 @@
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
                                                 <Grid Background="Transparent">
-                                                    <shell:LiquidGlassSurface x:Name="GlassBg" CornerRadius="12" Variant="Chip" IsGlassActive="False" />
-                                                    <Border x:Name="RowHover" CornerRadius="12" Background="Transparent" />
+                                                    <Border x:Name="RowSelectedBg" CornerRadius="11" Background="Transparent" />
+                                                    <Border x:Name="RowHover" CornerRadius="11" Background="Transparent" />
                                                     <ContentPresenter Margin="10,0,10,0" VerticalAlignment="Center" HorizontalAlignment="Stretch" />
                                                 </Grid>
                                                 <ControlTemplate.Triggers>
