@@ -31,12 +31,8 @@
                                      BorderThickness="0.8"
                                      ClipContent="True">
                 <Grid x:Name="DialogClipHost">
-                    <!-- 空气感环境景深柔光与微颗粒 -->
+                    <!-- 纯净银盐微颗粒底纹（无多余圆斑微光） -->
                     <Grid IsHitTestVisible="False">
-                        <Ellipse Width="340" Height="340" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-140,-150,0,0"
-                                 Fill="{DynamicResource AmbientGlow1Brush}" />
-                        <Ellipse Width="300" Height="300" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-120,-130"
-                                 Fill="{DynamicResource AmbientGlow2Brush}" />
                         <Rectangle Fill="{x:Static services:FilmGrainHelper.SubtleGrainBrush}" Opacity="0.018" />
                     </Grid>
 

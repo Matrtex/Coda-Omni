@@ -137,8 +137,7 @@ public partial class SearchPageView : UserControl
     private async void OnQuickKeywordClick(object sender, RoutedEventArgs e)
     {
         if (Vm is null || sender is not Button { Content: string kw }) return;
-        Vm.SearchKeyword = kw;
-        await Vm.SearchAsync();
+        await Vm.OpenSearchWithKeywordAsync(kw);
     }
 
     private async void OnFilterSearchPlatformClick(object sender, RoutedEventArgs e)

@@ -4,21 +4,21 @@
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell"
              Visibility="Collapsed">
-    <!-- 全局悬浮液态玻璃右侧播放列表抽屉：点击外侧透明幕布收起，支持切歌、移除单首、切换循环与一键清空 -->
+    <!-- 全局悬浮真磨砂右侧播放列表抽屉：世界坐标锁死实时磨砂 + UI 虚拟化百首零卡顿 + 内层轻盈滑入 -->
     <Grid>
         <Border x:Name="BackdropScrim" Background="#01000000" MouseLeftButtonDown="OnScrimMouseDown" />
 
         <Grid x:Name="DrawerPanel" Width="376" HorizontalAlignment="Right" VerticalAlignment="Stretch"
-              Margin="0,48,14,88" Opacity="0" RenderTransformOrigin="1,0.5">
-            <Grid.RenderTransform>
-                <TranslateTransform x:Name="DrawerTranslate" X="34" />
-            </Grid.RenderTransform>
-
-            <!-- 复用全应用统一液态磨砂玻璃表面组件（与悬浮播放胶囊 100% 一致） -->
+              Margin="0,48,14,88" Opacity="0">
+            <!-- 真实世界坐标对齐的实时磨砂玻璃底面：面板自身保持 X=0 绝不拖拽背景图侧移，深度 26px 高斯模糊实时透色 -->
             <shell:LiquidGlassSurface x:Name="DrawerGlass" CornerRadius="22" Variant="Panel" IsGlassActive="True" />
 
-            <shell:IosSquircleBorder CornerRadius="22" Background="Transparent" ClipContent="True">
-                <Grid>
+            <!-- 自适应高可读磨砂薄纱 + 内容区轻盈位移动效 -->
+            <shell:IosSquircleBorder x:Name="DrawerSurfaceShell" CornerRadius="22" Background="Transparent" ClipContent="True">
+                <Grid x:Name="DrawerContentHost">
+                    <Grid.RenderTransform>
+                        <TranslateTransform x:Name="DrawerTranslate" X="18" />
+                    </Grid.RenderTransform>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
@@ -71,83 +71,83 @@
                                 HorizontalAlignment="Center" Padding="18,7.5" FontSize="12.5" />
                     </StackPanel>
 
-                    <!-- 歌曲队列自动隐藏悬浮滚动清单 -->
-                    <ScrollViewer Grid.Row="1" Visibility="{Binding HasPlayQueueVisibility}"
-                                  Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
-                                  services:OverlayScrollBarHelper.TrackMargin="0,8,2,10"
-                                  Padding="10,8,10,12">
-                        <ItemsControl ItemsSource="{Binding PlayQueue}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,0,2"
-                                                    Cursor="Hand" MouseLeftButtonUp="OnQueueRowClick">
-                                        <Grid Height="54" Background="Transparent" Margin="4,0">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="48" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <Border Grid.ColumnSpan="3" CornerRadius="9" Margin="-5,2,-5,2" IsHitTestVisible="False">
-                                                <Border.Style>
-                                                    <Style TargetType="Border">
-                                                        <Setter Property="Background" Value="Transparent" />
+                    <!-- 歌曲队列 UI 虚拟化悬浮滚动清单（百首/千首均仅实例化可见 12 行，120fps 瞬时展开） -->
+                    <ListBox x:Name="QueueListBox" Grid.Row="1"
+                             Visibility="{Binding HasPlayQueueVisibility}"
+                             ItemsSource="{Binding PlayQueue}"
+                             Style="{StaticResource VirtualizedOverlayListBoxStyle}"
+                             services:OverlayScrollBarHelper.TrackMargin="0,8,2,10"
+                             Padding="10,8,10,12">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,0,2"
+                                                Cursor="Hand" MouseLeftButtonUp="OnQueueRowClick">
+                                    <Grid Height="54" Background="Transparent" Margin="4,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="48" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.ColumnSpan="3" CornerRadius="9" Margin="-5,2,-5,2" IsHitTestVisible="False">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="Transparent" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsCurrentTrack}" Value="True">
+                                                            <Setter Property="Background" Value="{DynamicResource HoverBgBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                        </Border>
+                                        <shell:IosSquircleBorder Width="40" Height="40" CornerRadius="8" HorizontalAlignment="Left"
+                                                                 Background="{DynamicResource InputBgBrush}" ClipContent="True">
+                                            <Grid>
+                                                <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                                       services:ArtworkImageHelper.DecodeWidth="96"
+                                                       Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                <Grid Background="#6A000000" Visibility="{Binding CurrentTrackVisibility}"
+                                                      IsHitTestVisible="False">
+                                                    <shell:NowPlayingWaveIndicator IsActive="{Binding IsNowPlaying}"
+                                                                                   Tint="#FFFFFFFF"
+                                                                                   HorizontalAlignment="Center"
+                                                                                   VerticalAlignment="Center" />
+                                                </Grid>
+                                            </Grid>
+                                        </shell:IosSquircleBorder>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="2,0,8,0">
+                                            <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsCurrentTrack}" Value="True">
-                                                                <Setter Property="Background" Value="{DynamicResource HoverBgBrush}" />
+                                                                <Setter Property="Foreground" Value="#FA2D48" />
+                                                                <Setter Property="FontWeight" Value="Bold" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
-                                                </Border.Style>
-                                            </Border>
-                                            <shell:IosSquircleBorder Width="40" Height="40" CornerRadius="8" HorizontalAlignment="Left"
-                                                                     Background="{DynamicResource InputBgBrush}" ClipContent="True">
-                                                <Grid>
-                                                    <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
-                                                           services:ArtworkImageHelper.DecodeWidth="96"
-                                                           Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
-                                                    <Grid Background="#6A000000" Visibility="{Binding CurrentTrackVisibility}"
-                                                          IsHitTestVisible="False">
-                                                        <shell:NowPlayingWaveIndicator IsActive="{Binding IsNowPlaying}"
-                                                                                       Tint="#FFFFFFFF"
-                                                                                       HorizontalAlignment="Center"
-                                                                                       VerticalAlignment="Center" />
-                                                    </Grid>
-                                                </Grid>
-                                            </shell:IosSquircleBorder>
-                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="2,0,8,0">
-                                                <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
-                                                           TextTrimming="CharacterEllipsis">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding IsCurrentTrack}" Value="True">
-                                                                    <Setter Property="Foreground" Value="#FA2D48" />
-                                                                    <Setter Property="FontWeight" Value="Bold" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                                <TextBlock Text="{Binding SubtitleLine}" FontSize="11"
-                                                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"
-                                                           TextTrimming="CharacterEllipsis" />
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding DurationLabel}" FontSize="11"
-                                                           Foreground="{DynamicResource TextTertiaryBrush}"
-                                                           VerticalAlignment="Center" Margin="0,0,4,0" />
-                                                <Button Style="{StaticResource IconCircleButtonStyle}" Width="24" Height="24"
-                                                        Click="OnRemoveQueueItemClick" ToolTip="从播放列表移除">
-                                                    <shell:CodaGlyphIcon Icon="close" Tint="{DynamicResource TextTertiaryBrush}" Width="9.5" Height="9.5" />
-                                                </Button>
-                                            </StackPanel>
-                                        </Grid>
-                                    </ContentControl>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding SubtitleLine}" FontSize="11"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding DurationLabel}" FontSize="11"
+                                                       Foreground="{DynamicResource TextTertiaryBrush}"
+                                                       VerticalAlignment="Center" Margin="0,0,4,0" />
+                                            <Button Style="{StaticResource IconCircleButtonStyle}" Width="24" Height="24"
+                                                    Click="OnRemoveQueueItemClick" ToolTip="从播放列表移除">
+                                                <shell:CodaGlyphIcon Icon="close" Tint="{DynamicResource TextTertiaryBrush}" Width="9.5" Height="9.5" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                </ContentControl>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
                 </Grid>
             </shell:IosSquircleBorder>
         </Grid>

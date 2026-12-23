@@ -8,12 +8,10 @@
             Background="{DynamicResource SidebarBgBrush}"
             BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0.8,0">
         <Grid x:Name="SidebarRootGrid">
-            <!-- 底层实景取景源：承载侧栏底色、微光景深与全部内容，供声源胶囊与下拉面板实时 GPU 折射取样 -->
+            <!-- 底层实景取景源：承载纯色侧栏底色、银盐微颗粒与全部内容，供声源胶囊与下拉面板实时 GPU 折射取样 -->
             <Grid x:Name="SidebarBackdropSource" Background="{DynamicResource SidebarBgBrush}">
-                <!-- 专供声源触发胶囊取样的背景层（纯银盐胶片微颗粒，无柔光发灰） -->
+                <!-- 专供声源触发胶囊取样的纯净背景层（仅保留纯银盐胶片微颗粒，已移除圆斑微光） -->
                 <Grid x:Name="SidebarSurfaceBg" Background="{DynamicResource SidebarBgBrush}" IsHitTestVisible="False">
-                    <Ellipse Width="280" Height="280" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-90,-90,0,0"
-                             Fill="{DynamicResource AmbientGlow1Brush}" />
                     <Rectangle x:Name="SidebarPosterGrainLayer"
                                Fill="{x:Static services:FilmGrainHelper.SubtleGrainBrush}"
                                Opacity="0.056" />
@@ -33,27 +31,7 @@
                            Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
             </Grid>
 
-            <!-- 2. 全应用唯一侧栏全局搜索框（支持 Ctrl+K 快速聚焦、回车跨平台检索与一键清空） -->
-            <Grid DockPanel.Dock="Top" Margin="2,0,2,12" Height="34">
-                <TextBox x:Name="SidebarSearchBox"
-                         Text="{Binding SearchKeyword, UpdateSourceTrigger=PropertyChanged}"
-                         Tag="搜索歌曲、歌手..."
-                         Style="{StaticResource GlassTextBoxStyle}"
-                         Padding="30,5,30,5" FontSize="12.5" Height="34"
-                         KeyDown="OnSidebarSearchKeyDown" />
-                <Image x:Name="IconSearchInput" Width="14.5" Height="14.5"
-                       HorizontalAlignment="Left" VerticalAlignment="Center" Margin="11,0,0,0"
-                       IsHitTestVisible="False" />
-                <Button Click="OnClearSidebarSearchClick"
-                        Visibility="{Binding SearchClearBtnVisibility}"
-                        Style="{StaticResource IconCircleButtonStyle}" Width="22" Height="22"
-                        HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0"
-                        ToolTip="清空搜索">
-                    <shell:CodaGlyphIcon Icon="close" Tint="{DynamicResource TextSecondaryBrush}" Width="10" Height="10" />
-                </Button>
-            </Grid>
-
-            <!-- 3. Apple 极简声源选择器：与底部悬浮播放胶囊 100% 同款 Variant="Pill" 液态玻璃材质 + 全区域可点击命中护盾 -->
+            <!-- 2. Apple 极简声源选择器：与底部悬浮播放胶囊 100% 同款 Variant="Pill" 液态玻璃材质 + 全区域可点击命中护盾 -->
             <StackPanel DockPanel.Dock="Top" Visibility="{Binding HasPlatformsVisibility}" Margin="2,0,2,12">
                 <DockPanel Margin="4,0,2,6">
                     <Button DockPanel.Dock="Right" Content="管理" Click="OnNavClick" Tag="plugins"
@@ -167,13 +145,19 @@
                           ScrollChanged="OnSidebarNavScrollChanged"
                           Margin="-4,0,-4,0">
                 <StackPanel x:Name="SidebarNavPanel" Margin="4,2,4,2">
+                    <Button x:Name="BtnSearchNav" Style="{StaticResource NavItemButtonStyle}" Click="OnNavClick" Tag="search">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Image x:Name="IconSearchNav" Width="17.5" Height="17.5" Margin="0,0,10,0" />
+                            <TextBlock Text="搜索" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="BtnHome" Style="{StaticResource NavItemButtonStyle}" Click="OnNavClick" Tag="home">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Image x:Name="IconHome" Width="17.5" Height="17.5" Margin="0,0,10,0" />
                             <TextBlock Text="主页" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="BtnSearch" Style="{StaticResource NavItemButtonStyle}" Click="OnNavClick" Tag="search">
+                    <Button x:Name="BtnSearch" Style="{StaticResource NavItemButtonStyle}" Click="OnNavClick" Tag="discover">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Image x:Name="IconSearch" Width="17.5" Height="17.5" Margin="0,0,10,0" />
                             <TextBlock Text="新发现" VerticalAlignment="Center" />

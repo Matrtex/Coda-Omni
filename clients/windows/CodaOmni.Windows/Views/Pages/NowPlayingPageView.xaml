@@ -7,37 +7,14 @@
     <Grid x:Name="StageRoot" Background="#12131A" ClipToBounds="True"
           services:AdaptiveContrast.BackdropLuminance="{Binding StageBackdropLuminance}"
           PreviewMouseLeftButtonDown="OnStagePreviewMouseDown">
-        <!-- 底层朦胧光幕整体开启 0.25x GPU BitmapCache：展开/收起与滚动歌词全程零重复高斯模糊计算 -->
-        <Grid x:Name="StageBokehCacheHost" IsHitTestVisible="False">
-            <Grid.CacheMode>
-                <BitmapCache RenderAtScale="0.25" EnableClearType="False" SnapsToDevicePixels="False" />
-            </Grid.CacheMode>
-            <!-- 第一层：放大专辑封面基础朦胧弥散层 -->
-            <Image services:ArtworkImageHelper.CoverUrl="{Binding CurrentSong.CoverUrl}"
-                   services:ArtworkImageHelper.DecodeWidth="96"
-                   Stretch="UniformToFill" Opacity="0.88" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
-                <Image.RenderTransform>
-                    <ScaleTransform ScaleX="1.42" ScaleY="1.42" />
-                </Image.RenderTransform>
-                <Image.Effect>
-                    <BlurEffect Radius="52" RenderingBias="Performance" />
-                </Image.Effect>
-            </Image>
-            <!-- 第二层：大幅放大错位流光云团层（完全覆盖画布四角零接缝，塑造如画般朦胧色彩氛围） -->
-            <Image services:ArtworkImageHelper.CoverUrl="{Binding CurrentSong.CoverUrl}"
-                   services:ArtworkImageHelper.DecodeWidth="96"
-                   Stretch="UniformToFill" Opacity="0.54" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
-                <Image.RenderTransform>
-                    <TransformGroup>
-                        <ScaleTransform ScaleX="2.45" ScaleY="2.45" />
-                        <RotateTransform Angle="-16" />
-                        <TranslateTransform X="24" Y="-18" />
-                    </TransformGroup>
-                </Image.RenderTransform>
-                <Image.Effect>
-                    <BlurEffect Radius="68" RenderingBias="Performance" />
-                </Image.Effect>
-            </Image>
+        <!-- 底层预模糊双层交叉淡入光幕：零全屏 GPU BlurEffect、零 BitmapCache 透明窗局部脏区灰块闪烁，切歌平滑过渡 -->
+        <Grid x:Name="StageBokehCacheHost" Background="#12131A" IsHitTestVisible="False">
+            <Image x:Name="StageBokehBack"
+                   Stretch="UniformToFill" Opacity="0.94"
+                   RenderOptions.BitmapScalingMode="LowQuality" IsHitTestVisible="False" />
+            <Image x:Name="StageBokehFront"
+                   Stretch="UniformToFill" Opacity="0.94"
+                   RenderOptions.BitmapScalingMode="LowQuality" IsHitTestVisible="False" />
         </Grid>
         <!-- 第三层：通透朦胧大气柔光幕（保留专辑色彩层次，同时保证深浅封面对比可读性） -->
         <Border x:Name="StageBackdropScrim" IsHitTestVisible="False">
@@ -115,6 +92,7 @@
                                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 <Image services:ArtworkImageHelper.CoverUrl="{Binding CurrentSong.CoverUrl}"
                                        services:ArtworkImageHelper.DecodeWidth="640"
+                                       services:ArtworkImageHelper.KeepPreviousWhileLoading="True"
                                        Stretch="UniformToFill"
                                        RenderOptions.BitmapScalingMode="HighQuality" />
                             </Grid>
@@ -527,55 +505,55 @@
                                        Foreground="{DynamicResource AdaptiveInkMutedBrush}" TextAlignment="Center" Margin="0,6,0,0" />
                         </StackPanel>
 
-                        <ScrollViewer Visibility="{Binding HasPlayQueueVisibility}"
-                                      Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
-                                      services:OverlayScrollBarHelper.TrackMargin="0,4,2,12">
-                            <ItemsControl ItemsSource="{Binding PlayQueue}" Padding="0,0,4,16">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,0,2"
-                                                        Cursor="Hand" MouseLeftButtonUp="OnQueueRowClick">
-                                            <Grid Height="52" Background="Transparent" Margin="4,0">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="48" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <shell:IosSquircleBorder Width="38" Height="38" CornerRadius="8" HorizontalAlignment="Left"
-                                                                         Background="{DynamicResource AdaptiveSurfaceBrush}" ClipContent="True">
-                                                    <Grid>
-                                                        <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
-                                                               services:ArtworkImageHelper.DecodeWidth="96"
-                                                               Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
-                                                        <Grid Background="#6A000000" Visibility="{Binding CurrentTrackVisibility}"
-                                                              IsHitTestVisible="False">
-                                                            <shell:NowPlayingWaveIndicator IsActive="{Binding IsNowPlaying}"
-                                                                                           Tint="#FFFFFFFF"
-                                                                                           HorizontalAlignment="Center"
-                                                                                           VerticalAlignment="Center" />
-                                                        </Grid>
+                        <ListBox Visibility="{Binding HasPlayQueueVisibility}"
+                                 ItemsSource="{Binding PlayQueue}"
+                                 Style="{StaticResource VirtualizedOverlayListBoxStyle}"
+                                 services:OverlayScrollBarHelper.TrackMargin="0,4,2,12"
+                                 Padding="0,0,4,16">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,0,2"
+                                                    Cursor="Hand" MouseLeftButtonUp="OnQueueRowClick">
+                                        <Grid Height="52" Background="Transparent" Margin="4,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="48" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <shell:IosSquircleBorder Width="38" Height="38" CornerRadius="8" HorizontalAlignment="Left"
+                                                                     Background="{DynamicResource AdaptiveSurfaceBrush}" ClipContent="True">
+                                                <Grid>
+                                                    <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                                           services:ArtworkImageHelper.DecodeWidth="96"
+                                                           Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                    <Grid Background="#6A000000" Visibility="{Binding CurrentTrackVisibility}"
+                                                          IsHitTestVisible="False">
+                                                        <shell:NowPlayingWaveIndicator IsActive="{Binding IsNowPlaying}"
+                                                                                       Tint="#FFFFFFFF"
+                                                                                       HorizontalAlignment="Center"
+                                                                                       VerticalAlignment="Center" />
                                                     </Grid>
-                                                </shell:IosSquircleBorder>
-                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
-                                                    <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource AdaptiveInkPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding SubtitleLine}" FontSize="11.5"
-                                                               Foreground="{DynamicResource AdaptiveInkSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding DurationLabel}" FontSize="11.5"
-                                                               Foreground="{DynamicResource AdaptiveInkMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                                    <Button Style="{StaticResource IconCircleButtonStyle}" Width="24" Height="24"
-                                                            Click="OnStageRemoveQueueItemClick" ToolTip="移除">
-                                                        <shell:CodaGlyphIcon Icon="close" Tint="{DynamicResource AdaptiveInkMutedBrush}" Width="9.5" Height="9.5" />
-                                                    </Button>
-                                                </StackPanel>
-                                            </Grid>
-                                        </ContentControl>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
+                                                </Grid>
+                                            </shell:IosSquircleBorder>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource AdaptiveInkPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding SubtitleLine}" FontSize="11.5"
+                                                           Foreground="{DynamicResource AdaptiveInkSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding DurationLabel}" FontSize="11.5"
+                                                           Foreground="{DynamicResource AdaptiveInkMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                                <Button Style="{StaticResource IconCircleButtonStyle}" Width="24" Height="24"
+                                                        Click="OnStageRemoveQueueItemClick" ToolTip="移除">
+                                                    <shell:CodaGlyphIcon Icon="close" Tint="{DynamicResource AdaptiveInkMutedBrush}" Width="9.5" Height="9.5" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Grid>
+                                    </ContentControl>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
                     </Grid>
                 </Grid>
             </Grid>

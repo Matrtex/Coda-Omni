@@ -34,19 +34,6 @@
     <SolidColorBrush x:Key="PrimaryCtaBgBrush" Color="#141518" />
     <SolidColorBrush x:Key="PrimaryCtaFgBrush" Color="#FFFFFF" />
 
-    <RadialGradientBrush x:Key="AmbientGlow1Brush">
-        <GradientStop Color="#12D6D8E0" Offset="0.0" />
-        <GradientStop Color="#00FAFAFB" Offset="1.0" />
-    </RadialGradientBrush>
-    <RadialGradientBrush x:Key="AmbientGlow2Brush">
-        <GradientStop Color="#10DCDEE4" Offset="0.0" />
-        <GradientStop Color="#00FAFAFB" Offset="1.0" />
-    </RadialGradientBrush>
-    <RadialGradientBrush x:Key="AmbientGlow3Brush">
-        <GradientStop Color="#0CD0D2D8" Offset="0.0" />
-        <GradientStop Color="#00FAFAFB" Offset="1.0" />
-    </RadialGradientBrush>
-
     <!-- 浅色模式滚动顶部渐隐雾幕：页面上滚时柔和消融顶栏区域内容，彻底消除与右上角图标的重叠 -->
     <LinearGradientBrush x:Key="TopScrollFadeBrush" StartPoint="0,0" EndPoint="0,1">
         <GradientStop Color="#FFFAFAFB" Offset="0.00" />

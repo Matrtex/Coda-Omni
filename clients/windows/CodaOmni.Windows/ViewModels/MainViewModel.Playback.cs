@@ -1,6 +1,7 @@
 // Windows 主视图模型播放域：队列播控、音源与逐字歌词加载、音量/循环/睡眠定时及听歌历史落盘。
 
 using System.IO;
+using System.Windows.Media.Imaging;
 using CodaOmni.Windows.Models;
 using CodaOmni.Windows.Services;
 
@@ -23,6 +24,7 @@ public sealed partial class MainViewModel
     private bool _isScrubbing;
     private bool _isStageBrightBackdrop;
     private double _stageBackdropLuminance = 0.16;
+    private BitmapSource? _stageBokehBitmap;
     private int _activeLyricIndex = -1;
     private int? _manualLyricFocusIndex;
     private List<LyricLineItem> _lyrics = new();
@@ -393,10 +395,18 @@ public sealed partial class MainViewModel
         if (prev is not null) await LoadAndPlayAsync(prev);
     }
 
+    /// 预模糊大屏背景光幕冻结位图：与感知亮度在同一帧原子更新，彻底消除切歌时的透明窗局部脏区灰块闪烁。
+    public BitmapSource? StageBokehBitmap
+    {
+        get => _stageBokehBitmap;
+        private set => SetField(ref _stageBokehBitmap, value);
+    }
+
     private async Task UpdateStageLuminanceAsync(string? coverUrl, long gen)
     {
-        var lum = await ArtworkImageHelper.EstimateStageLuminanceAsync(coverUrl);
+        var (bokeh, lum) = await ArtworkImageHelper.LoadStageBackdropAsync(coverUrl);
         if (gen != _loadGeneration) return;
+        StageBokehBitmap = bokeh;
         StageBackdropLuminance = lum;
         IsStageBrightBackdrop = AdaptiveContrast.IsBright(lum);
     }

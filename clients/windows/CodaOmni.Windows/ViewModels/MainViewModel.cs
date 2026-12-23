@@ -42,6 +42,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     public ObservableCollection<ArtistItem> SearchArtists { get; } = new();
     public ObservableCollection<AlbumItem> SearchAlbums { get; } = new();
     public ObservableCollection<string> HotSearchKeywords { get; } = new();
+    public ObservableCollection<SearchCategoryItem> SearchCategories { get; } = new();
+    public ObservableCollection<string> RecentSearchKeywords { get; } = new();
+    public ObservableCollection<SongItem> LibrarySearchTracks { get; } = new();
+    public ObservableCollection<UserPlaylistItem> LibrarySearchPlaylists { get; } = new();
     public ObservableCollection<SongItem> ArtistHotSongs { get; } = new();
     public ObservableCollection<AlbumItem> ArtistAlbums { get; } = new();
     public ObservableCollection<SongItem> AlbumTracks { get; } = new();
@@ -119,6 +123,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             {
                 OnPropertyChanged(nameof(HomeVisibility));
                 OnPropertyChanged(nameof(SearchVisibility));
+                OnPropertyChanged(nameof(DiscoverVisibility));
                 OnPropertyChanged(nameof(CoverFlowVisibility));
                 OnPropertyChanged(nameof(LikedVisibility));
                 OnPropertyChanged(nameof(LyricsVisibility));
@@ -144,6 +149,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
     public Visibility HomeVisibility => ActivePage == "home" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility SearchVisibility => ActivePage == "search" ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility DiscoverVisibility => ActivePage == "discover" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility CoverFlowVisibility => ActivePage == "coverflow" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LikedVisibility => ActivePage is "liked" or "playlist" ? Visibility.Visible : Visibility.Collapsed;
     public Visibility LyricsVisibility => ActivePage == "lyrics" ? Visibility.Visible : Visibility.Collapsed;
@@ -204,6 +210,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     public MainViewModel()
     {
         LoadPersistedSettings();
+        InitializeSearchCategories();
         foreach (var s in _library.LoadLikedSongs()) LikedSongs.Add(s);
         LoadLocalPlaylistsInitial();
         History = _library.LoadHistory();

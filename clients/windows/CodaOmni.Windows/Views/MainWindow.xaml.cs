@@ -62,7 +62,7 @@ public partial class MainWindow : Window
                 if (e.PropertyName == nameof(MainViewModel.ActivePage))
                 {
                     SyncNowPlayingStageTransition(_vm.ActivePage == "lyrics", instant: false);
-                    if (_vm.ActivePage is "collection" or "album" or "playlist")
+                    if (_vm.ActivePage is "collection" or "album" or "playlist" or "search" or "discover")
                     {
                         MainContentScroll.ScrollToVerticalOffset(0);
                     }
@@ -395,10 +395,13 @@ public partial class MainWindow : Window
         SyncLiquidGlassBackdrop();
     }
     private void OnFloatingBarVisualChanged(object? sender, EventArgs e) => SyncLiquidGlassBackdrop();
+    private void OnSearchNavRequested(object? sender, EventArgs e) => SearchHubPage.FocusSearchInput();
     private void OnToggleQueueDrawerRequested(object? sender, EventArgs e)
     {
-        PlayQueueDrawerHost.Toggle(_vm.IsLightTheme);
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, SyncLiquidGlassBackdrop);
+        var overlaySource = _vm.ActivePage == "lyrics" && NowPlayingStage is not null
+            ? NowPlayingStage.StageBackdropElement
+            : WorkspaceBackdropSource;
+        PlayQueueDrawerHost.Toggle(_vm.IsLightTheme, overlaySource);
     }
     private void OnTitleBarSettingsClick(object? sender, EventArgs e) => _vm.ActivePage = _vm.ActivePage == "settings" ? "home" : "settings";
     private async void OnTitleBarThemeToggleClick(object? sender, EventArgs e) => await ToggleThemeWithWaveAsync();
@@ -480,11 +483,12 @@ public partial class MainWindow : Window
 
     private async void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        // Ctrl+K 全局快速聚焦唯一侧栏搜索框（对标 Apple Music / 桌面端效率习惯）
+        // Ctrl+K 全局直达 Apple Music 风格搜索页并聚焦右侧居中胶囊搜索栏
         if (e.Key == Key.K && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
             if (_vm.ActivePage == "lyrics") _vm.CloseNowPlaying();
-            SidebarControl.FocusSearchBox();
+            _vm.OpenSearchHubView();
+            SearchHubPage.FocusSearchInput();
             e.Handled = true;
             return;
         }
