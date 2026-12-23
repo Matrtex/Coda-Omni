@@ -132,7 +132,7 @@ jobs:
 
       - name: 运行共享单测并编译 Android & Wear OS Debug 包
         working-directory: clients/android
-        run: gradle :shared:testDebugUnitTest :app:assembleDebug :wear:assembleDebug
+        run: gradle :shared:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :wear:assembleDebug
 
   apple-native:
     name: Apple 全端原生工程 (iOS 15+ / iPod touch / macOS / watchOS)

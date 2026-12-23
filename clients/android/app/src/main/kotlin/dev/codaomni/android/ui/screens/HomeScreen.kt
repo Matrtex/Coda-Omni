@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -37,7 +38,6 @@ import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
-import dev.codaomni.android.ui.components.rememberPersistentLazyListState
 import dev.codaomni.shared.AlbumDetailModel
 import dev.codaomni.shared.AlbumItemModel
 import dev.codaomni.shared.ArtistDetailModel
@@ -85,7 +85,6 @@ fun HomeScreen(
     var detailLoading by remember { mutableStateOf(false) }
     var pendingPlayJob by remember { mutableStateOf<Job?>(null) }
 
-    val railState = rememberPersistentLazyListState("home:rail")
     val scope = rememberCoroutineScope()
     SyncLiquidGlassScroll(homeListState)
     val scrollPadding = rememberPageScrollPadding()
@@ -218,35 +217,31 @@ fun HomeScreen(
         contentPadding = scrollPadding,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // 无数据和刷新时仍保留同一个选择条，进度线只占用标签下方原有的间距。
+        if (railSpecs.size > 1) {
+            item(key = "platform-rail") {
+                Box(Modifier.fillMaxWidth().height(36.dp)) {
+                    HomePlatformRail(
+                        railSpecs = railSpecs,
+                        selectedSourceId = selectedSourceId,
+                        spec = spec,
+                        onSelect = onSelectSource,
+                    )
+                    if (feedState.homeRefreshing) {
+                        LinearProgressIndicator(
+                            color = spec.foregroundInk.copy(alpha = 0.72f),
+                            trackColor = spec.surfaceCardBg,
+                            modifier = Modifier.fillMaxWidth().offset(y = 40.dp).height(2.dp).clip(IosSquircleShape(99.dp)),
+                        )
+                    }
+                }
+            }
+        }
         if (loadingFeed && !hasAnyContent) {
             item(key = "home-loading") {
                 HomeFeedSkeleton(isLight = isLight)
             }
         } else {
-            if (railSpecs.size > 1) {
-                item(key = "platform-rail") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HomePlatformRail(
-                            railState = railState,
-                            railSpecs = railSpecs,
-                            selectedSourceId = selectedSourceId,
-                            spec = spec,
-                            onSelect = { idx, id ->
-                                onSelectSource(id)
-                                scope.launch { railState.animateScrollToItem(idx) }
-                            },
-                        )
-                        if (feedState.homeRefreshing) {
-                            LinearProgressIndicator(
-                                color = spec.foregroundInk.copy(alpha = 0.72f),
-                                trackColor = spec.surfaceCardBg,
-                                modifier = Modifier.fillMaxWidth().height(2.dp).clip(IosSquircleShape(99.dp)),
-                            )
-                        }
-                    }
-                }
-            }
-
             if (!hasAnyContent) {
                 item(key = "home-empty") {
                     HomeEmptyStateCard(

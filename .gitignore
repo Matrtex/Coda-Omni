@@ -6,6 +6,7 @@ bin/
 obj/
 target/
 .gradle/
+.kotlin/
 .turbo/
 .vite/
 *.tsbuildinfo
