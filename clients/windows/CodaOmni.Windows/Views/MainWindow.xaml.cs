@@ -277,13 +277,7 @@ public partial class MainWindow : Window
         CenterToastHost.ApplyTheme(light);
         PlayQueueDrawerHost.ApplyTheme(light);
         SidebarControl.UpdateActiveHighlight(_vm.ActivePage, _vm.SelectedPlatformId, _vm.IsLightTheme);
-        if (WorkspacePosterGrainLayer is not null)
-        {
-            WorkspacePosterGrainLayer.Fill = light
-                ? FilmGrainHelper.LightBackdropGrainBrush
-                : FilmGrainHelper.SubtleGrainBrush;
-            WorkspacePosterGrainLayer.Opacity = light ? 0.024 : 0.034;
-        }
+        FilmGrainHelper.ApplyPosterCanvas(WorkspacePosterGrainLayer, WorkspacePosterToneLayer, light);
         UpdateCaptionButtonsForStage();
         UpdateTopBarToolIcons();
         SyncLiquidGlassBackdrop();

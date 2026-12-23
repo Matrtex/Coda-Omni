@@ -73,13 +73,7 @@ public partial class SidebarView : UserControl
         UpdateSourceSelectorVisuals(selectedPlatformId, isLightTheme);
         UpdatePlaylistItemHighlights(activePage, isLightTheme, activeFg, inactiveFg);
         UpdateSyncHintCardVisuals(isLightTheme);
-        if (SidebarPosterGrainLayer is not null)
-        {
-            SidebarPosterGrainLayer.Fill = isLightTheme
-                ? FilmGrainHelper.LightBackdropGrainBrush
-                : FilmGrainHelper.SubtleGrainBrush;
-            SidebarPosterGrainLayer.Opacity = isLightTheme ? 0.022 : 0.030;
-        }
+        FilmGrainHelper.ApplyPosterCanvas(SidebarPosterGrainLayer, SidebarPosterToneLayer, isLightTheme, isSidebar: true);
 
         IconSearchInput.Source = CodaIconFactory.Get("search", neutralTone);
         IconLocalMusic.Source = CodaIconFactory.Get("localMusic", neutralTone);

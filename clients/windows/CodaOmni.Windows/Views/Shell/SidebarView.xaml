@@ -10,13 +10,16 @@
         <Grid x:Name="SidebarRootGrid">
             <!-- 底层实景取景源：承载侧栏底色、微光景深与全部内容，供声源胶囊与下拉面板实时 GPU 折射取样 -->
             <Grid x:Name="SidebarBackdropSource" Background="{DynamicResource SidebarBgBrush}">
-                <!-- 专供声源触发胶囊取样的背景层（避免自引用循环，同时叠加与主工作区一致的微弱海报银盐颗粒） -->
+                <!-- 专供声源触发胶囊取样的背景层（避免自引用循环，同时叠加与主工作区统一的海报暗房柔光与银盐胶片微粒） -->
                 <Grid x:Name="SidebarSurfaceBg" Background="{DynamicResource SidebarBgBrush}" IsHitTestVisible="False">
                     <Ellipse Width="280" Height="280" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-90,-90,0,0"
                              Fill="{DynamicResource AmbientGlow1Brush}" />
+                    <Rectangle x:Name="SidebarPosterToneLayer"
+                               Fill="{x:Static services:FilmGrainHelper.PosterDarkToneBrush}"
+                               Opacity="0.68" />
                     <Rectangle x:Name="SidebarPosterGrainLayer"
-                               Fill="{x:Static services:FilmGrainHelper.SubtleGrainBrush}"
-                               Opacity="0.030" />
+                               Fill="{x:Static services:FilmGrainHelper.PosterDarkGrainBrush}"
+                               Opacity="0.80" />
                 </Grid>
                 <DockPanel LastChildFill="True" Margin="14,16,14,14">
             <!-- 1. 顶部纯净品牌标识（原设计 Coda-Omni 声波图标） -->
