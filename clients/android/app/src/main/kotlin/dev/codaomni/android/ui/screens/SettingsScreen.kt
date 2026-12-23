@@ -25,12 +25,16 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,9 +73,21 @@ fun SettingsScreen(
     val spec = LiquidGlassSpec.of(isLight)
     val oemProfile = remember { OemMediaCompat.detectOemProfile() }
     val abiText = remember { OemMediaCompat.deviceAbiSummary() }
-    val audioOut = remember { OemMediaCompat.currentAudioOutputLabel(context) }
-    val notifGranted = OemMediaCompat.hasNotificationPermission(context)
-    val batteryOk = OemMediaCompat.isIgnoringBatteryOptimizations(context)
+    var audioOut by remember { mutableStateOf(OemMediaCompat.currentAudioOutputLabel(context)) }
+    var notifGranted by remember { mutableStateOf(OemMediaCompat.hasNotificationPermission(context)) }
+    var batteryOk by remember { mutableStateOf(OemMediaCompat.isIgnoringBatteryOptimizations(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                audioOut = OemMediaCompat.currentAudioOutputLabel(context)
+                notifGranted = OemMediaCompat.hasNotificationPermission(context)
+                batteryOk = OemMediaCompat.isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val installedVersion = remember { AppUpdateInstaller.readInstalledVersionName(context, "0.1.7") }
     var checking by remember { mutableStateOf(false) }

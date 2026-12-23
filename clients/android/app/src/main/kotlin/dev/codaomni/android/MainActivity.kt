@@ -209,13 +209,17 @@ private fun CodaOmniAndroidApp(
             forceRefresh = forceRefresh,
             onSnapshotReady = { localStore.saveHomeSnapshot(it) },
         )
-        // 后台低优先级预热社区目录与云端喜欢曲目，不阻塞首屏交互
+        // 后台低优先级预热社区目录并同步最新平台权重，不阻塞首屏交互
         scope.launch {
             if (!feedState.hubCatalogInitialized) {
                 val cat = runCatching { bridge.fetchBootstrap() }.getOrNull()
                 if (cat != null) {
                     feedState.hubCatalog = cat
                     feedState.hubCatalogInitialized = true
+                    val synced = bridge.fetchAuthSummary()
+                    if (synced.map { it.sourceId to it.order } != authPlatforms.map { it.sourceId to it.order }) {
+                        authPlatforms = synced
+                    }
                 }
             }
             if (likedTracks.isEmpty()) {

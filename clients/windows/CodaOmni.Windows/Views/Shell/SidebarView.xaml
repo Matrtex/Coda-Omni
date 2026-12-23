@@ -42,86 +42,157 @@
                 </Button>
             </Grid>
 
-            <!-- 3. 横向左右羽化渐隐声源切换轨道（支持鼠标滚轮惯性横滑与点击居中回弹，零图标黑边） -->
-            <StackPanel DockPanel.Dock="Top" Visibility="{Binding HasPlatformsVisibility}" Margin="0,0,0,10">
-                <DockPanel Margin="6,0,4,4">
+            <!-- 3. Apple 极简声源选择器：单枚纯净液态玻璃胶囊 + 弹性液态玻璃声源面板（零彩色贴纸横轨、零截断） -->
+            <StackPanel DockPanel.Dock="Top" Visibility="{Binding HasPlatformsVisibility}" Margin="2,0,2,12">
+                <DockPanel Margin="4,0,2,5">
                     <Button DockPanel.Dock="Right" Content="管理" Click="OnNavClick" Tag="plugins"
                             Style="{StaticResource TextLinkButtonStyle}"
                             FontSize="10.5" Padding="6,1.5" />
                     <TextBlock Text="音乐声源" FontSize="10.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
                 </DockPanel>
-                <Grid Height="48" Margin="-6,-2,-6,-2">
-                    <Grid.OpacityMask>
-                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                            <GradientStop Color="#00000000" Offset="0.00" />
-                            <GradientStop Color="#FF000000" Offset="0.09" />
-                            <GradientStop Color="#FF000000" Offset="0.91" />
-                            <GradientStop Color="#00000000" Offset="1.00" />
-                        </LinearGradientBrush>
-                    </Grid.OpacityMask>
-                    <ScrollViewer x:Name="PlatformRailScroll"
-                                  HorizontalScrollBarVisibility="Hidden"
-                                  VerticalScrollBarVisibility="Disabled"
-                                  PreviewMouseWheel="OnPlatformRailMouseWheel"
-                                  PanningMode="HorizontalOnly">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,14,0">
-                            <!-- 全部平台聚合入口 -->
-                            <Button x:Name="BtnRailAll" Style="{StaticResource PlatformRailButtonStyle}"
-                                    Click="OnSelectPlatformClick" Tag="aggregate" ToolTip="全部平台聚合推荐">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Image x:Name="IconAllPlatforms" Width="17" Height="17" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="TxtRailAll" Text="全部" FontSize="12" FontWeight="SemiBold"
-                                               Margin="6,0,2,0" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
 
-                            <!-- 各音乐平台真实官方 Logo 横向平滑流（原生矢量圆角裁剪，浅深色零黑边） -->
-                            <ItemsControl x:Name="PlatformRailList" ItemsSource="{Binding EnabledPlatforms}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <StackPanel Orientation="Horizontal" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button Style="{StaticResource PlatformRailButtonStyle}"
-                                                Click="OnSelectPlatformClick" Tag="{Binding SourceId}"
-                                                ToolTip="{Binding Name}">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Grid Width="22" Height="22">
-                                                    <shell:IosSquircleBorder CornerRadius="6" ClipContent="True">
-                                                        <Grid>
-                                                            <Border Background="{Binding BrandSoftBrush}"
-                                                                    Visibility="{Binding FallbackGlyphVisibility}">
-                                                                <TextBlock Text="{Binding Glyph}" FontSize="11" FontWeight="Bold"
-                                                                           Foreground="{Binding BrandBrush}"
-                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                            </Border>
-                                                            <Image services:ArtworkImageHelper.CoverUrl="{Binding IconUrl}"
-                                                                   services:ArtworkImageHelper.DecodeWidth="64"
-                                                                   Visibility="{Binding LogoVisibility}"
-                                                                   Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
-                                                        </Grid>
-                                                    </shell:IosSquircleBorder>
-                                                    <Ellipse Width="6" Height="6" Fill="#22C55E"
-                                                             Stroke="{DynamicResource SidebarBgBrush}" StrokeThickness="1.2"
-                                                             HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                                                             Margin="0,0,-1.5,-1.5"
-                                                             Visibility="{Binding LogoutBtnVisibility}" />
-                                                </Grid>
-                                                <TextBlock x:Name="RailLabel" Text="{Binding ShortName}"
-                                                           FontSize="12" FontWeight="SemiBold"
-                                                           Margin="6,0,2,0" VerticalAlignment="Center"
-                                                           Visibility="Collapsed" />
-                                            </StackPanel>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
+                <Button x:Name="BtnSourcePicker"
+                        Height="36"
+                        Cursor="Hand"
+                        Click="OnToggleSourcePopoverClick"
+                        HorizontalContentAlignment="Stretch"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Padding="0"
+                        ToolTip="切换音乐声源">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Grid>
+                                <shell:LiquidGlassSurface x:Name="GlassBg" CornerRadius="11" Variant="Chip" IsGlassActive="True" />
+                                <Border x:Name="HoverVeil" CornerRadius="11" Background="Transparent" IsHitTestVisible="False" />
+                                <ContentPresenter Margin="11,0,10,0" VerticalAlignment="Center" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="HoverVeil" Property="Background" Value="{DynamicResource HoverBgBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                    <DockPanel LastChildFill="True">
+                        <!-- 右侧：状态微标 + Apple 风格上下双箭头 ⌃⌄ -->
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                            <TextBlock Text="{Binding SelectedSourceSelectorBadge}"
+                                       FontSize="10.5" FontWeight="Medium"
+                                       Foreground="{DynamicResource TextTertiaryBrush}"
+                                       VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <Path Data="M 1,4.2 L 4,1.2 L 7,4.2 M 1,6.8 L 4,9.8 L 7,6.8"
+                                  Stroke="{DynamicResource TextTertiaryBrush}"
+                                  StrokeThickness="1.35"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  Width="8" Height="11" Stretch="Uniform" VerticalAlignment="Center" />
                         </StackPanel>
-                    </ScrollViewer>
-                </Grid>
+
+                        <!-- 左侧：单色聚合微标或 6.5px 极简声源状态圆点 + 清晰当前声源名 -->
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Image x:Name="IconAllPlatforms" Width="14.5" Height="14.5" Margin="0,0,8,0"
+                                   VerticalAlignment="Center"
+                                   Visibility="{Binding SelectedSourceAllGlyphVisibility}" />
+                            <Ellipse Width="6.5" Height="6.5" Margin="2,0,9,0" VerticalAlignment="Center"
+                                     Fill="{Binding SelectedSourceDotBrush}"
+                                     Visibility="{Binding SelectedSourceDotVisibility}" />
+                            <TextBlock Text="{Binding SelectedSourceSelectorName}"
+                                       FontSize="12.6" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </DockPanel>
+                </Button>
+
+                <!-- 弹出式 Apple 液态玻璃声源面板（单列纵排全览全部已安装声源，深浅参数完全对齐播放胶囊） -->
+                <Popup x:Name="SourcePickerPopup"
+                       PlacementTarget="{Binding ElementName=BtnSourcePicker}"
+                       Placement="Bottom"
+                       VerticalOffset="6"
+                       HorizontalOffset="-4"
+                       AllowsTransparency="True"
+                       StaysOpen="False"
+                       PopupAnimation="None"
+                       Opened="OnSourcePopupOpened"
+                       Closed="OnSourcePopupClosed">
+                    <Grid x:Name="SourcePopoverHost" Margin="8,4,8,14">
+                        <Grid x:Name="SourcePopoverCard" Width="222" Opacity="0" RenderTransformOrigin="0.5,0">
+                            <Grid.RenderTransform>
+                                <TransformGroup>
+                                    <ScaleTransform x:Name="SourcePopoverScale" ScaleX="0.92" ScaleY="0.92" />
+                                    <TranslateTransform x:Name="SourcePopoverTranslate" Y="-8" />
+                                </TransformGroup>
+                            </Grid.RenderTransform>
+                            <Grid.Effect>
+                                <DropShadowEffect BlurRadius="24" ShadowDepth="8" Opacity="0.34" Color="#000000" />
+                            </Grid.Effect>
+
+                            <shell:LiquidGlassSurface x:Name="SourcePopoverGlass" CornerRadius="16" Variant="Panel" IsGlassActive="True" />
+
+                            <StackPanel Margin="7,7">
+                                <DockPanel Margin="9,2,6,6">
+                                    <Button DockPanel.Dock="Right" Content="管理" Click="OnSourcePopoverManageClick"
+                                            Style="{StaticResource TextLinkButtonStyle}" FontSize="10.5" Padding="5,1" />
+                                    <TextBlock x:Name="SourcePopoverTitle" Text="切换音乐声源"
+                                               FontSize="10.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center" />
+                                </DockPanel>
+
+                                <!-- 全部声源聚合选项 -->
+                                <Button x:Name="BtnPopoverAll" Style="{StaticResource NavItemButtonStyle}"
+                                        Height="34" Padding="9,0" Click="OnSelectPlatformClick" Tag="aggregate">
+                                    <DockPanel LastChildFill="True">
+                                        <Path x:Name="ChkPopoverAll" DockPanel.Dock="Right"
+                                              Data="M 1,5.2 L 4.1,8.3 L 10.2,1.8"
+                                              Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="1.7"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                              Width="11" Height="10" Stretch="Uniform" VerticalAlignment="Center"
+                                              Margin="6,0,2,0" Visibility="Collapsed" />
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Image x:Name="IconPopoverAll" Width="14.5" Height="14.5" Margin="0,0,9,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="全部声源" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+
+                                <Border Height="0.7" Background="{DynamicResource DividerBrush}" Margin="8,4,8,4" />
+
+                                <!-- 全量已启用音乐声源纵向清晰列表（极简 6.5px 主题圆点 + 全称 + 登录态 + 选中勾） -->
+                                <ItemsControl x:Name="SourcePopoverList" ItemsSource="{Binding EnabledPlatforms}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource NavItemButtonStyle}"
+                                                    Height="33" Padding="9,0"
+                                                    Click="OnSelectPlatformClick" Tag="{Binding SourceId}">
+                                                <DockPanel LastChildFill="True">
+                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,2,0">
+                                                        <TextBlock Text="已登录" FontSize="10" FontWeight="Medium"
+                                                                   Foreground="#22C55E" VerticalAlignment="Center" Margin="0,0,6,0"
+                                                                   Visibility="{Binding LogoutBtnVisibility}" />
+                                                        <Path x:Name="RowCheck"
+                                                              Data="M 1,5.2 L 4.1,8.3 L 10.2,1.8"
+                                                              Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="1.7"
+                                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                              Width="11" Height="10" Stretch="Uniform" VerticalAlignment="Center"
+                                                              Visibility="Collapsed" />
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Ellipse Width="6.5" Height="6.5" Fill="{Binding BrandBrush}"
+                                                                 Margin="3,0,10,0" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding Name}" FontSize="12.5"
+                                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+                </Popup>
             </StackPanel>
 
             <!-- 4. 底部极简快捷工具栏 -->

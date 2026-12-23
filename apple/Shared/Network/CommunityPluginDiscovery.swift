@@ -6,9 +6,9 @@ public enum CommunityPluginDiscovery {
     public static let communityTopic = "coda-omni-plugin"
     public static let defaultDiscoveryApi =
         "https://api.github.com/search/repositories?q=topic:coda-omni-plugin&sort=stars&order=desc&per_page=10"
-    private static let cacheKey = "coda_community_catalog_cache_v1"
+    private static let cacheKey = "coda_community_catalog_cache_v2"
     private static let disclaimerKey = "coda_community_disclaimer_v1"
-    private static let cacheTtlMs: Int64 = 24 * 60 * 60 * 1000
+    private static let cacheTtlMs: Int64 = 10 * 60 * 1000
 
     public static func isDisclaimerAccepted(_ storage: PluginLocalStorage) -> Bool {
         storage.getString(disclaimerKey) == "1"
@@ -114,12 +114,18 @@ public enum CommunityPluginDiscovery {
             let branch = jsonStr(row, "default_branch").isEmpty ? "main" : jsonStr(row, "default_branch")
             repoCount += 1
 
-            let candidates = [
+            let headSha = await resolveBranchHeadSha(fullName: fullName, branch: branch)
+            var candidates: [String] = []
+            if let headSha {
+                candidates.append("https://cdn.jsdelivr.net/gh/\(fullName)@\(headSha)/dist/catalog.json")
+                candidates.append("https://raw.githubusercontent.com/\(fullName)/\(headSha)/dist/catalog.json")
+            }
+            candidates.append(contentsOf: [
                 "https://cdn.jsdelivr.net/gh/\(fullName)@\(branch)/dist/catalog.json",
                 "https://cdn.jsdelivr.net/gh/\(fullName)@\(branch)/catalog.json",
                 "https://raw.githubusercontent.com/\(fullName)/\(branch)/dist/catalog.json",
                 "https://raw.githubusercontent.com/\(fullName)/\(branch)/catalog.json",
-            ]
+            ])
             for url in candidates {
                 if let cat = try? await PluginZipInstaller.fetchHubCatalog(storage, rawRepoUrl: url), !cat.items.isEmpty {
                     if primaryName == "社区扩展目录" && !cat.catalogName.isEmpty {
@@ -133,6 +139,8 @@ public enum CommunityPluginDiscovery {
             }
         }
 
+        merged.sort { $0.order != $1.order ? $0.order < $1.order : $0.id < $1.id }
+        syncInstalledOrders(storage, items: merged)
         return BootstrapCatalogResult(
             configured: !merged.isEmpty,
             repoUrl: "",
@@ -141,6 +149,41 @@ public enum CommunityPluginDiscovery {
             discoveryMode: "community",
             disclaimerAccepted: disclaimer
         )
+    }
+
+    private static func resolveBranchHeadSha(fullName: String, branch: String) async -> String? {
+        guard let resp = await DirectHttp.get(
+            "https://api.github.com/repos/\(fullName)/commits/\(branch)",
+            headers: [
+                "Accept": "application/vnd.github.sha",
+                "User-Agent": "Coda-Omni-Extension-Discovery/1.0",
+            ],
+            timeout: 5
+        ), (200...299).contains(resp.statusCode), let text = String(data: resp.data, encoding: .utf8) else {
+            return nil
+        }
+        let sha = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isHex = sha.count == 40 && sha.allSatisfy { $0.isHexDigit }
+        return isHex ? sha : nil
+    }
+
+    /// 将远端目录的最新 order 权重同步至本地已安装插件索引（免重装即生效）。
+    public static func syncInstalledOrders(_ storage: PluginLocalStorage, items: [PluginRepoEntry]) {
+        guard !items.isEmpty else { return }
+        let orderMap = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.order) })
+        let installed = PluginZipInstaller.loadInstalledPlugins(storage)
+        guard !installed.isEmpty else { return }
+        var changed = false
+        let updated = installed.map { rec -> InstalledLocalPlugin in
+            if let nextOrder = orderMap[rec.id], rec.order != nextOrder {
+                changed = true
+                return rec.withMode(rec.mode, order: nextOrder)
+            }
+            return rec
+        }
+        if changed {
+            PluginZipInstaller.saveInstalledPlugins(storage, updated)
+        }
     }
 
     private static func saveCache(_ storage: PluginLocalStorage, _ result: BootstrapCatalogResult) {
@@ -157,6 +200,7 @@ public enum CommunityPluginDiscovery {
                 "authBadges": item.authBadges,
                 "url": item.url,
                 "sha256": item.sha256 ?? "",
+                "order": item.order,
             ]
         }
         let payload: [String: Any] = [
@@ -198,9 +242,10 @@ public enum CommunityPluginDiscovery {
                 iconUrl: icon.isEmpty ? nil : icon,
                 authBadges: (row["authBadges"] as? [String]) ?? [],
                 url: url,
-                sha256: sha.isEmpty ? nil : sha
+                sha256: sha.isEmpty ? nil : sha,
+                order: jsonInt(row, "order", fallback: 100)
             )
-        }
+        }.sorted { $0.order != $1.order ? $0.order < $1.order : $0.id < $1.id }
         let res = BootstrapCatalogResult(
             configured: !items.isEmpty,
             repoUrl: "",
@@ -217,6 +262,7 @@ public enum CommunityPluginDiscovery {
         _ result: BootstrapCatalogResult,
         disclaimer: Bool
     ) -> BootstrapCatalogResult {
+        syncInstalledOrders(storage, items: result.items)
         let installedMap = Dictionary(uniqueKeysWithValues: PluginZipInstaller.loadInstalledPlugins(storage).map { ($0.id, $0) })
         let items = result.items.map { item -> PluginRepoEntry in
             let inst = installedMap[item.id]
@@ -233,6 +279,7 @@ public enum CommunityPluginDiscovery {
                 authBadges: item.authBadges,
                 url: item.url,
                 sha256: item.sha256,
+                order: item.order,
                 installed: inst != nil,
                 updateAvailable: inst != nil && PluginZipInstaller.compareSemver(item.version, inst?.version ?? "0.0.0") > 0,
                 enabled: inst?.enabled ?? false

@@ -2,28 +2,18 @@
 
 package dev.codaomni.android.playback
 
-import android.content.ComponentName
-import android.content.Context
 import android.net.Uri
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.Player
 import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
 import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.FluidColors
@@ -58,6 +48,7 @@ class PlaybackCoordinator(
 
     var mediaController by mutableStateOf<MediaController?>(null)
         internal set
+    internal var controllerProvider: (suspend () -> MediaController?)? = null
     var currentSong by mutableStateOf<SongModel?>(null)
         private set
     var isResolvingTrack by mutableStateOf(false)
@@ -160,6 +151,15 @@ class PlaybackCoordinator(
         commentSort = "hot"
         commentsLoading = false
         sessionStartedMs = System.currentTimeMillis()
+        OemPlaybackBridge.isTransitioningTrack = true
+        OemPlaybackBridge.currentTrackMeta = OemTrackMetaSnapshot(
+            mediaId = song.songKey,
+            title = song.title,
+            artist = song.artistText,
+            album = song.albumName.ifBlank { song.artistText },
+            durationMs = song.durationMs,
+            coverUrl = song.coverUrl,
+        )
         syncOemBrowsableQueue()
 
         artworkJob?.cancel()
@@ -211,11 +211,13 @@ class PlaybackCoordinator(
                 if (currentSong?.songKey != song.songKey) return@launch
                 val item = buildMediaItem(song, playUri)
                 OemPlaybackBridge.lastPlayedItem = item
-                mediaController?.apply {
+                val ctrl = ensureMediaController()
+                ctrl?.apply {
                     setMediaItem(item)
                     prepare()
                     play()
                 }
+                OemPlaybackBridge.isTransitioningTrack = false
                 // 评论在开播后低优先级异步拉取，绝不阻塞切歌与音轨起播
                 commentJob = scope.launch {
                     delay(450L)
@@ -231,6 +233,7 @@ class PlaybackCoordinator(
             } finally {
                 if (currentSong?.songKey == song.songKey) {
                     isResolvingTrack = false
+                    OemPlaybackBridge.isTransitioningTrack = false
                 }
             }
         }
@@ -449,11 +452,19 @@ class PlaybackCoordinator(
         currentQueueIndex = queue.currentIndex
     }
 
+    private suspend fun ensureMediaController(): MediaController? {
+        val current = mediaController
+        if (current != null && current.isConnected) return current
+        return controllerProvider?.invoke()?.also { mediaController = it }
+    }
+
     private fun stopAndResetState() {
         loadJob?.cancel()
         qualityJob?.cancel()
         commentJob?.cancel()
         artworkJob?.cancel()
+        OemPlaybackBridge.isTransitioningTrack = false
+        OemPlaybackBridge.currentTrackMeta = null
         OemPlaybackBridge.currentAudioHeaders = emptyMap()
         mediaController?.apply {
             stop()
@@ -517,65 +528,4 @@ class PlaybackCoordinator(
             .setMediaMetadata(metaBuilder.build())
             .build()
     }
-}
-
-@Composable
-fun rememberPlaybackCoordinator(
-    context: Context,
-    bridge: BridgeApiClient,
-    localStore: AndroidLocalStore? = null,
-): PlaybackCoordinator {
-    val scope = rememberCoroutineScope()
-    val coordinator = remember(bridge) { PlaybackCoordinator(bridge, scope, localStore) }
-
-    DisposableEffect(coordinator.mediaController) {
-        val ctrl = coordinator.mediaController
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) {
-                    coordinator.playNext(manual = false)
-                }
-            }
-        }
-        ctrl?.addListener(listener)
-        onDispose { ctrl?.removeListener(listener) }
-    }
-
-    DisposableEffect(coordinator) {
-        OemPlaybackBridge.onSkipNext = { coordinator.playNext(manual = true) }
-        OemPlaybackBridge.onSkipPrevious = { coordinator.playPrevious() }
-        onDispose {
-            OemPlaybackBridge.onSkipNext = null
-            OemPlaybackBridge.onSkipPrevious = null
-        }
-    }
-
-    DisposableEffect(context) {
-        val token = SessionToken(context, ComponentName(context, CodaPlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
-        future.addListener(
-            {
-                coordinator.mediaController = runCatching { future.get() }.getOrNull()
-            },
-            ContextCompat.getMainExecutor(context),
-        )
-        onDispose {
-            coordinator.mediaController = null
-            MediaController.releaseFuture(future)
-        }
-    }
-
-    LaunchedEffect(coordinator.mediaController) {
-        while (true) {
-            val playing = coordinator.mediaController?.let { ctrl ->
-                coordinator.isPlaying = ctrl.isPlaying
-                coordinator.positionMs = ctrl.currentPosition.coerceAtLeast(0L)
-                if (ctrl.duration > 0L) coordinator.durationMs = ctrl.duration
-                ctrl.isPlaying
-            } ?: false
-            delay(if (playing) 50L else 220L)
-        }
-    }
-
-    return coordinator
 }

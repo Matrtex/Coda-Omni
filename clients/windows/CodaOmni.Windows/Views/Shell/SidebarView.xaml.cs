@@ -1,11 +1,11 @@
-// Windows 侧边导航栏控件后台逻辑：横向羽化声源滚轮惯性滑动与居中动画、羽化液态玻璃导航高亮、歌单新建与即时搜索。
+// Windows 侧边导航栏控件后台逻辑：Apple 极简声源选择器与液态玻璃浮层菜单、统一液态玻璃导航高亮、歌单新建与即时搜索。
 
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using CodaOmni.Windows.Models;
 using CodaOmni.Windows.Services;
@@ -21,22 +21,16 @@ public partial class SidebarView : UserControl
 
     private MainViewModel? Vm => DataContext as MainViewModel;
 
-    private double _railAnimFrom;
-    private double _railAnimTarget;
-    private double _railAnimDurationMs = 340.0;
-    private long _railAnimStartTicks;
-    private bool _railAnimActive;
-
     public SidebarView()
     {
         InitializeComponent();
         AdaptiveContrast.ApplyToHost(PlaylistSyncHintCard, isBrightBackdrop: false);
-        PlatformRailList.ItemContainerGenerator.StatusChanged += (_, _) =>
+        SourcePopoverList.ItemContainerGenerator.StatusChanged += (_, _) =>
         {
-            if (PlatformRailList.ItemContainerGenerator.Status == System.Windows.Controls.Primitives.GeneratorStatus.ContainersGenerated && Vm is not null)
+            if (SourcePopoverList.ItemContainerGenerator.Status == System.Windows.Controls.Primitives.GeneratorStatus.ContainersGenerated && Vm is not null)
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-                    UpdateActiveHighlight(Vm.ActivePage, Vm.SelectedPlatformId, Vm.IsLightTheme));
+                    UpdateSourceSelectorVisuals(Vm.SelectedPlatformId, Vm.IsLightTheme));
             }
         };
         SidebarPlaylistGroupsList.ItemContainerGenerator.StatusChanged += (_, _) =>
@@ -47,7 +41,6 @@ public partial class SidebarView : UserControl
                     UpdateActiveHighlight(Vm.ActivePage, Vm.SelectedPlatformId, Vm.IsLightTheme));
             }
         };
-        Unloaded += (_, _) => StopRailAnimation();
     }
 
     public void UpdateActiveHighlight(string activePage, string selectedPlatformId, bool isLightTheme)
@@ -76,7 +69,7 @@ public partial class SidebarView : UserControl
         ApplyNav(BtnReport, IconReport, "report", activePage == "report");
         ApplyNav(BtnPlatforms, IconPlatforms, "platforms", activePage == "plugins");
 
-        UpdatePlatformRailVisuals(selectedPlatformId, isLightTheme, activeFg, inactiveFg, activeTone, neutralTone);
+        UpdateSourceSelectorVisuals(selectedPlatformId, isLightTheme);
         UpdatePlaylistItemHighlights(activePage, isLightTheme, activeFg, inactiveFg);
         UpdateSyncHintCardVisuals(isLightTheme);
 
@@ -89,51 +82,86 @@ public partial class SidebarView : UserControl
     private void UpdateSyncHintCardVisuals(bool isLightTheme) =>
         AdaptiveContrast.ApplyToHost(PlaylistSyncHintCard, isLightTheme);
 
-    private void UpdatePlatformRailVisuals(
-        string selectedPlatformId,
-        bool isLightTheme,
-        Brush activeFg,
-        Brush inactiveFg,
-        CodaIconTone activeTone,
-        CodaIconTone neutralTone)
+    private void UpdateSourceSelectorVisuals(string selectedPlatformId, bool isLightTheme)
     {
+        var spec = LiquidGlassMaterial.GetSpec(isLightTheme);
+        var activeFg = spec.ForegroundInkBrush;
+        var inactiveFg = CreateFrozenBrush(
+            isLightTheme ? Color.FromArgb(0xB4, 0x1D, 0x24, 0x33) : Color.FromArgb(0xAA, 0xFF, 0xFF, 0xFF));
+        var activeTone = isLightTheme ? CodaIconTone.ActiveLight : CodaIconTone.Active;
+        var neutralTone = isLightTheme ? CodaIconTone.InactiveLight : CodaIconTone.InactiveDark;
         var isAll = string.IsNullOrEmpty(selectedPlatformId) ||
                     string.Equals(selectedPlatformId, "aggregate", StringComparison.OrdinalIgnoreCase);
 
-        ApplyUnifiedGlassState(BtnRailAll, isAll, isLightTheme);
-        BtnRailAll.Foreground = isAll ? activeFg : inactiveFg;
-        BtnRailAll.Padding = isAll ? new Thickness(10, 0, 11, 0) : new Thickness(7, 0, 7, 0);
-        BtnRailAll.Opacity = isAll ? 1.0 : 0.72;
-        TxtRailAll.Visibility = isAll ? Visibility.Visible : Visibility.Collapsed;
-        IconAllPlatforms.Source = CodaIconFactory.Get("allPlatforms", isAll ? activeTone : neutralTone);
+        ApplyUnifiedGlassState(BtnSourcePicker, active: true, isLightTheme);
+        IconAllPlatforms.Source = CodaIconFactory.Get("allPlatforms", activeTone);
 
-        Button? activeBtn = isAll ? BtnRailAll : null;
-        if (PlatformRailList is not null)
+        SourcePopoverGlass.IsLightTheme = isLightTheme;
+        SourcePopoverTitle.Foreground = spec.SecondaryInkBrush;
+
+        ApplyUnifiedGlassState(BtnPopoverAll, isAll, isLightTheme);
+        BtnPopoverAll.Foreground = isAll ? activeFg : inactiveFg;
+        BtnPopoverAll.FontWeight = isAll ? FontWeights.SemiBold : FontWeights.Medium;
+        IconPopoverAll.Source = CodaIconFactory.Get("allPlatforms", isAll ? activeTone : neutralTone);
+        ChkPopoverAll.Stroke = activeFg;
+        ChkPopoverAll.Visibility = isAll ? Visibility.Visible : Visibility.Collapsed;
+
+        if (SourcePopoverList is null) return;
+        for (var i = 0; i < SourcePopoverList.Items.Count; i++)
         {
-            for (var i = 0; i < PlatformRailList.Items.Count; i++)
+            if (SourcePopoverList.ItemContainerGenerator.ContainerFromIndex(i) is not ContentPresenter cp) continue;
+            if (VisualTreeHelper.GetChildrenCount(cp) == 0 || VisualTreeHelper.GetChild(cp, 0) is not Button btn) continue;
+            var item = SourcePopoverList.Items[i] as PlatformAccountItem;
+            var selected = item is not null &&
+                           string.Equals(item.SourceId, selectedPlatformId, StringComparison.OrdinalIgnoreCase);
+            ApplyUnifiedGlassState(btn, selected, isLightTheme);
+            btn.Foreground = selected ? activeFg : inactiveFg;
+            btn.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Medium;
+            if (FindVisualChildByName<Path>(btn, "RowCheck") is { } check)
             {
-                if (PlatformRailList.ItemContainerGenerator.ContainerFromIndex(i) is not ContentPresenter cp) continue;
-                if (VisualTreeHelper.GetChildrenCount(cp) == 0 || VisualTreeHelper.GetChild(cp, 0) is not Button btn) continue;
-                var item = PlatformRailList.Items[i] as PlatformAccountItem;
-                var selected = item is not null &&
-                               string.Equals(item.SourceId, selectedPlatformId, StringComparison.OrdinalIgnoreCase);
-                ApplyUnifiedGlassState(btn, selected, isLightTheme);
-                btn.Foreground = selected ? activeFg : inactiveFg;
-                btn.Padding = selected ? new Thickness(8, 0, 10, 0) : new Thickness(6, 0, 6, 0);
-                btn.Opacity = selected ? 1.0 : 0.80;
-                if (FindVisualChildByName<TextBlock>(btn, "RailLabel") is { } label)
-                {
-                    label.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
-                }
-                if (selected) activeBtn = btn;
+                check.Stroke = activeFg;
+                check.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
             }
         }
+    }
 
-        if (activeBtn is not null)
+    private void OnToggleSourcePopoverClick(object sender, RoutedEventArgs e)
+    {
+        if (SourcePickerPopup.IsOpen)
         {
-            var targetBtn = activeBtn;
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => CenterRailButton(targetBtn));
+            SourcePickerPopup.IsOpen = false;
+            return;
         }
+        if (Vm is not null) UpdateSourceSelectorVisuals(Vm.SelectedPlatformId, Vm.IsLightTheme);
+        SourcePickerPopup.IsOpen = true;
+    }
+
+    private void OnSourcePopupOpened(object? sender, EventArgs e)
+    {
+        if (Vm is not null)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+                UpdateSourceSelectorVisuals(Vm.SelectedPlatformId, Vm.IsLightTheme));
+        }
+        var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.28 };
+        var fade = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(240);
+        SourcePopoverCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = fade });
+        SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.92, 1.0, dur) { EasingFunction = spring });
+        SourcePopoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.92, 1.0, dur) { EasingFunction = spring });
+        SourcePopoverTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-8.0, 0.0, dur) { EasingFunction = spring });
+    }
+
+    private void OnSourcePopupClosed(object? sender, EventArgs e)
+    {
+        SourcePopoverCard.BeginAnimation(OpacityProperty, null);
+        SourcePopoverCard.Opacity = 0.0;
+    }
+
+    private void OnSourcePopoverManageClick(object sender, RoutedEventArgs e)
+    {
+        SourcePickerPopup.IsOpen = false;
+        if (Vm is not null) Vm.ActivePage = "plugins";
     }
 
     private void UpdatePlaylistItemHighlights(
@@ -163,80 +191,6 @@ public partial class SidebarView : UserControl
             var child = VisualTreeHelper.GetChild(root, i);
             if (child is T typed) yield return typed;
             foreach (var sub in EnumerateVisualDescendants<T>(child)) yield return sub;
-        }
-    }
-
-    private void OnPlatformRailMouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        if (PlatformRailScroll is null || PlatformRailScroll.ScrollableWidth <= 0.5) return;
-        e.Handled = true;
-        var currentTarget = _railAnimActive ? _railAnimTarget : PlatformRailScroll.HorizontalOffset;
-        var step = -Math.Sign(e.Delta) * 76.0;
-        var next = Math.Clamp(currentTarget + step, 0.0, PlatformRailScroll.ScrollableWidth);
-        StartRailScrollAnimation(next, durationMs: 260.0);
-    }
-
-    private void CenterRailButton(Button btn)
-    {
-        if (PlatformRailScroll is null || PlatformRailScroll.ScrollableWidth <= 0.5 || !btn.IsLoaded) return;
-        try
-        {
-            var pos = btn.TransformToAncestor(PlatformRailScroll).Transform(new Point(0, 0));
-            var itemCenterInContent = PlatformRailScroll.HorizontalOffset + pos.X + btn.ActualWidth * 0.5;
-            var desired = Math.Clamp(
-                itemCenterInContent - PlatformRailScroll.ViewportWidth * 0.5,
-                0.0,
-                PlatformRailScroll.ScrollableWidth
-            );
-            if (Math.Abs(desired - PlatformRailScroll.HorizontalOffset) > 1.5)
-            {
-                StartRailScrollAnimation(desired, durationMs: 360.0);
-            }
-        }
-        catch
-        {
-            // 忽略控件卸载或布局切换瞬间的坐标转换异常
-        }
-    }
-
-    private void StartRailScrollAnimation(double targetOffset, double durationMs)
-    {
-        if (PlatformRailScroll is null) return;
-        _railAnimFrom = PlatformRailScroll.HorizontalOffset;
-        _railAnimTarget = targetOffset;
-        _railAnimDurationMs = Math.Max(120.0, durationMs);
-        _railAnimStartTicks = Stopwatch.GetTimestamp();
-        if (!_railAnimActive)
-        {
-            _railAnimActive = true;
-            CompositionTarget.Rendering += OnRailAnimationFrame;
-        }
-    }
-
-    private void StopRailAnimation()
-    {
-        if (!_railAnimActive) return;
-        _railAnimActive = false;
-        CompositionTarget.Rendering -= OnRailAnimationFrame;
-    }
-
-    private void OnRailAnimationFrame(object? sender, EventArgs e)
-    {
-        if (PlatformRailScroll is null)
-        {
-            StopRailAnimation();
-            return;
-        }
-        var elapsedMs = (Stopwatch.GetTimestamp() - _railAnimStartTicks) * 1000.0 / Stopwatch.Frequency;
-        var t = Math.Clamp(elapsedMs / _railAnimDurationMs, 0.0, 1.0);
-        // iOS 惯性减速曲线（EaseOutQuart）
-        var eased = 1.0 - Math.Pow(1.0 - t, 4.0);
-        var offset = _railAnimFrom + (_railAnimTarget - _railAnimFrom) * eased;
-        PlatformRailScroll.ScrollToHorizontalOffset(offset);
-        if (t >= 1.0)
-        {
-            PlatformRailScroll.ScrollToHorizontalOffset(_railAnimTarget);
-            StopRailAnimation();
         }
     }
 
@@ -298,9 +252,9 @@ public partial class SidebarView : UserControl
 
     private async void OnSelectPlatformClick(object sender, RoutedEventArgs e)
     {
-        if (Vm is not null && sender is Button { Tag: string sourceId } btn)
+        SourcePickerPopup.IsOpen = false;
+        if (Vm is not null && sender is Button { Tag: string sourceId })
         {
-            CenterRailButton(btn);
             await Vm.SelectPlatformFilterAsync(sourceId);
         }
     }

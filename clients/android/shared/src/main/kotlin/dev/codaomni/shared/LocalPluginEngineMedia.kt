@@ -95,12 +95,12 @@ suspend fun LocalPluginEngine.fetchRecommendBundle(pluginId: String? = null): Re
 
     val trackBuckets = perSource.map { it.first }.filter { it.isNotEmpty() }
     val personalPlaylists = perSource.flatMap { it.second.first }
-    val publicPlaylists = perSource.flatMap { it.second.second }
+    val publicPlaylistBuckets = perSource.map { it.second.second.shuffled() }.filter { it.isNotEmpty() }
     val albumBuckets = perSource.map { it.third }.filter { it.isNotEmpty() }
 
     RecommendBundleModel(
         tracks = interleaveBuckets(trackBuckets).take(48),
-        playlists = (personalPlaylists + publicPlaylists.shuffled()).take(30),
+        playlists = (personalPlaylists + interleaveBuckets(publicPlaylistBuckets)).take(30),
         albums = interleaveBuckets(albumBuckets).take(24),
     )
 }

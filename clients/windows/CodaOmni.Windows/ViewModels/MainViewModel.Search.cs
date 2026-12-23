@@ -356,10 +356,37 @@ public sealed partial class MainViewModel
                 var seenArtists = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var seenAlbums = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                // 优先采用 NDJSON 流式增量并发协议：谁先回来谁立刻上屏（首屏 ~150ms），并自动按单源切片写缓存供秒切
+                // 优先采用 NDJSON 流式增量并发协议：谁先回来谁立刻上屏，同时按平台 order 权重稳定交错，高权重源（如 Apple Music）实时升至前排
                 var streamed = false;
                 try
                 {
+                    var orderLookup = PlatformAccounts
+                        .Select((p, idx) => (Id: p.SourceId, Rank: p.Order * 1000 + idx))
+                        .GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(g => g.Key, g => g.First().Rank, StringComparer.OrdinalIgnoreCase);
+                    var songBuckets = new Dictionary<string, List<SongItem>>(StringComparer.OrdinalIgnoreCase);
+                    var artistBuckets = new Dictionary<string, List<ArtistItem>>(StringComparer.OrdinalIgnoreCase);
+                    var albumBuckets = new Dictionary<string, List<AlbumItem>>(StringComparer.OrdinalIgnoreCase);
+
+                    List<T> InterleaveOrdered<T>(Dictionary<string, List<T>> map)
+                    {
+                        var ordered = map
+                            .OrderBy(kv => orderLookup.TryGetValue(kv.Key, out var r) ? r : 100_000)
+                            .Select(kv => kv.Value)
+                            .Where(list => list.Count > 0)
+                            .ToList();
+                        var maxLen = ordered.Count == 0 ? 0 : ordered.Max(l => l.Count);
+                        var merged = new List<T>();
+                        for (var idx = 0; idx < maxLen; idx++)
+                        {
+                            foreach (var bucket in ordered)
+                            {
+                                if (idx < bucket.Count) merged.Add(bucket[idx]);
+                            }
+                        }
+                        return merged;
+                    }
+
                     streamed = await _bridge.StreamAggregateSearchBundleAsync(
                         kw,
                         srcFilter,
@@ -375,36 +402,23 @@ public sealed partial class MainViewModel
                                 ShuffleList(bucketAlbums);
                             }
 
-                            var changed = false;
-                            foreach (var s in bucketSongs)
-                            {
-                                allSongs.Add(s);
-                                SearchResults.Add(s);
-                                changed = true;
-                            }
-                            foreach (var a in bucketArtists)
-                            {
-                                if (allArtists.Count < 28 && seenArtists.Add($"{a.SourceId}:{a.Id}:{a.Name}"))
-                                {
-                                    allArtists.Add(a);
-                                    SearchArtists.Add(a);
-                                    changed = true;
-                                }
-                            }
-                            foreach (var al in bucketAlbums)
-                            {
-                                if (allAlbums.Count < 30 && seenAlbums.Add($"{al.SourceId}:{al.Id}"))
-                                {
-                                    allAlbums.Add(al);
-                                    SearchAlbums.Add(al);
-                                    changed = true;
-                                }
-                            }
-                            if (changed)
-                            {
-                                NotifySearchResultsChanged();
-                                NotifyDiscoverHeaderChanged();
-                            }
+                            if (bucketSongs.Count > 0) songBuckets[bucketSrcId] = bucketSongs;
+                            if (bucketArtists.Count > 0) artistBuckets[bucketSrcId] = bucketArtists;
+                            if (bucketAlbums.Count > 0) albumBuckets[bucketSrcId] = bucketAlbums;
+
+                            allSongs = InterleaveOrdered(songBuckets);
+                            seenArtists.Clear();
+                            allArtists = InterleaveOrdered(artistBuckets)
+                                .Where(a => seenArtists.Add($"{a.SourceId}:{a.Id}:{a.Name}"))
+                                .Take(28)
+                                .ToList();
+                            seenAlbums.Clear();
+                            allAlbums = InterleaveOrdered(albumBuckets)
+                                .Where(al => seenAlbums.Add($"{al.SourceId}:{al.Id}"))
+                                .Take(30)
+                                .ToList();
+
+                            ApplySearchResultLists(localHits.Concat(allSongs), allArtists, allAlbums);
                         },
                         ct);
                 }

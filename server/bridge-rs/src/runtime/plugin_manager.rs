@@ -135,33 +135,39 @@ impl PluginManager {
         self.records.read().map(|m| m.values().cloned().collect()).unwrap_or_default()
     }
 
+    /// 按远端最新目录的 order 权重同步已安装插件排序（不重置用户账号态或重新下载，冷启动/刷新即生效）。
+    pub fn sync_orders_from_catalog(&self, order_map: &HashMap<String, i32>) -> Vec<(PathBuf, i32)> {
+        let mut changed_dirs = Vec::new();
+        if let Ok(mut records) = self.records.write() {
+            for (pid, rec) in records.iter_mut() {
+                let Some(&next) = order_map.get(pid) else { continue };
+                if rec.manifest.get("order").and_then(|v| v.as_i64()).unwrap_or(100) as i32 != next {
+                    if let Some(obj) = rec.manifest.as_object_mut() { obj.insert("order".to_string(), Value::from(next)); }
+                    for reg in &mut rec.registered_sources { reg.order = next; }
+                    changed_dirs.push((PathBuf::from(&rec.directory), next));
+                }
+            }
+        }
+        if let Ok(mut sources) = self.sources.write() {
+            for s in sources.values_mut() {
+                if let Some(&next) = order_map.get(&s.plugin_id).or_else(|| order_map.get(&s.source_id)) { s.order = next; }
+            }
+        }
+        changed_dirs
+    }
+
     /// 列出全部非停用态音源，按 manifest.order 稳定排序。
     pub fn list_sources(&self) -> Vec<ActiveSourceSummary> {
         let (Ok(records), Ok(sources)) = (self.records.read(), self.sources.read()) else { return Vec::new() };
-        let mut out: Vec<ActiveSourceSummary> = sources
-            .values()
-            .filter_map(|s| {
-                let mode = records.get(&s.plugin_id).map(|r| r.mode).unwrap_or(PluginEnableMode::Disabled);
-                if mode == PluginEnableMode::Disabled {
-                    return None;
-                }
-                Some(ActiveSourceSummary {
-                    id: s.source_id.clone(),
-                    plugin_id: s.plugin_id.clone(),
-                    name: s.name.clone(),
-                    short_name: s.short_name.clone(),
-                    mode,
-                    capabilities: s.capabilities.clone(),
-                    palette: s.palette.clone(),
-                    glyph: s.glyph.clone(),
-                    icon_url: s.icon_url.clone(),
-                    brand_color: s.brand_color.clone(),
-                    description: (!s.description.is_empty()).then(|| s.description.clone()),
-                    order: s.order,
-                    format: s.format,
-                })
+        let mut out: Vec<ActiveSourceSummary> = sources.values().filter_map(|s| {
+            let mode = records.get(&s.plugin_id).map(|r| r.mode).unwrap_or(PluginEnableMode::Disabled);
+            (mode != PluginEnableMode::Disabled).then(|| ActiveSourceSummary {
+                id: s.source_id.clone(), plugin_id: s.plugin_id.clone(), name: s.name.clone(), short_name: s.short_name.clone(),
+                mode, capabilities: s.capabilities.clone(), palette: s.palette.clone(), glyph: s.glyph.clone(),
+                icon_url: s.icon_url.clone(), brand_color: s.brand_color.clone(),
+                description: (!s.description.is_empty()).then(|| s.description.clone()), order: s.order, format: s.format,
             })
-            .collect();
+        }).collect();
         sort_summaries(&mut out);
         out
     }

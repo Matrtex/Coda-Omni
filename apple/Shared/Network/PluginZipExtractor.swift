@@ -103,24 +103,13 @@ public struct InstalledLocalPlugin: Codable, Equatable, Sendable {
         return URL(fileURLWithPath: iconPath).absoluteString
     }
 
-    public func withMode(_ nextMode: String) -> InstalledLocalPlugin {
+    public func withMode(_ nextMode: String, order nextOrder: Int? = nil) -> InstalledLocalPlugin {
         InstalledLocalPlugin(
-            id: id,
-            name: name,
-            shortName: shortName,
-            version: version,
-            description: description,
-            entry: entry,
-            sourceId: sourceId,
-            brandColor: brandColor,
-            glyph: glyph,
-            iconPath: iconPath,
-            overseas: overseas,
-            order: order,
-            sha256: sha256,
-            mode: nextMode,
-            dirPath: dirPath,
-            localesJson: localesJson
+            id: id, name: name, shortName: shortName, version: version,
+            description: description, entry: entry, sourceId: sourceId,
+            brandColor: brandColor, glyph: glyph, iconPath: iconPath,
+            overseas: overseas, order: nextOrder ?? order, sha256: sha256,
+            mode: nextMode, dirPath: dirPath, localesJson: localesJson
         )
     }
 }
@@ -358,11 +347,13 @@ public enum PluginZipInstaller {
                 authBadges: badges,
                 url: dl,
                 sha256: jsonStr(row, "sha256").isEmpty ? nil : jsonStr(row, "sha256"),
+                order: jsonInt(row, "order", fallback: 100),
                 installed: inst != nil,
                 updateAvailable: inst != nil && compareSemver(ver, inst?.version ?? "0.0.0") > 0,
                 enabled: inst?.enabled ?? false
             )
-        }
+        }.sorted { $0.order != $1.order ? $0.order < $1.order : $0.id < $1.id }
+        CommunityPluginDiscovery.syncInstalledOrders(storage, items: items)
         return BootstrapCatalogResult(
             configured: true,
             repoUrl: normalized,

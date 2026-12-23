@@ -76,6 +76,7 @@ data class PluginRepoEntryModel(
     val authBadges: List<String> = emptyList(),
     val url: String,
     val sha256: String? = null,
+    val order: Int = 100,
     val installed: Boolean = false,
     val updateAvailable: Boolean = false,
     val enabled: Boolean = false,

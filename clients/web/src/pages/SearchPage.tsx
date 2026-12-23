@@ -164,29 +164,38 @@ export const SearchPage: React.FC = () => {
     }
   };
 
+  const interleaveBuckets = <T,>(buckets: AggregateSearchBucket<T>[]): Array<{ sourceId: string; item: T }> => {
+    const maxLen = buckets.reduce((m, b) => Math.max(m, b.items.length), 0);
+    const out: Array<{ sourceId: string; item: T }> = [];
+    for (let i = 0; i < maxLen; i += 1) {
+      for (const b of buckets) {
+        if (i < b.items.length) out.push({ sourceId: b.sourceId, item: b.items[i]! });
+      }
+    }
+    return out;
+  };
+
   const mergedSongs = useMemo(() => {
     const list: Song[] = [...localMatches];
-    for (const b of songBuckets) {
-      for (const item of b.items) list.push({ ...item, sourceId: item.sourceId || b.sourceId });
+    for (const { sourceId, item } of interleaveBuckets(songBuckets)) {
+      list.push({ ...item, sourceId: item.sourceId || sourceId });
     }
     return list;
   }, [songBuckets, localMatches]);
 
   const mergedArtists = useMemo(() => {
     const list: Artist[] = [];
-    for (const b of artistBuckets) {
-      for (const item of b.items) list.push({ ...item, sourceId: item.sourceId || b.sourceId });
+    for (const { sourceId, item } of interleaveBuckets(artistBuckets)) {
+      list.push({ ...item, sourceId: item.sourceId || sourceId });
     }
     return list;
   }, [artistBuckets]);
 
   const mergedAlbums = useMemo(() => {
     const list: Album[] = [];
-    for (const b of albumBuckets) {
-      for (const item of b.items) {
-        const raw = item as Album & { name?: string };
-        list.push({ ...raw, title: raw.title || raw.name || '未知专辑', sourceId: raw.sourceId || b.sourceId });
-      }
+    for (const { sourceId, item } of interleaveBuckets(albumBuckets)) {
+      const raw = item as Album & { name?: string };
+      list.push({ ...raw, title: raw.title || raw.name || '未知专辑', sourceId: raw.sourceId || sourceId });
     }
     return list;
   }, [albumBuckets]);

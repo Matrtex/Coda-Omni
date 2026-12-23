@@ -47,18 +47,20 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
     if (targets.isEmpty()) return@coroutineScope SearchBundleResult()
 
     val mergeLock = Mutex()
-    val songBuckets = LinkedHashMap<String, List<SongModel>>()
-    val artistBuckets = LinkedHashMap<String, List<ArtistItemModel>>()
-    val albumBuckets = LinkedHashMap<String, List<AlbumItemModel>>()
+    val orderedIds = targets.map { it.first.sourceId }
+    val songBuckets = HashMap<String, List<SongModel>>()
+    val artistBuckets = HashMap<String, List<ArtistItemModel>>()
+    val albumBuckets = HashMap<String, List<AlbumItemModel>>()
 
     fun buildSnapshot(): SearchBundleResult {
-        val songs = interleaveSearchBuckets(songBuckets.values.toList())
+        // 严格按插件 manifest.order 权重交错合并，防止响应慢的海外高质量声源（如 Apple Music）被挤到队尾
+        val songs = interleaveSearchBuckets(orderedIds.mapNotNull { songBuckets[it] })
         val seenAr = HashSet<String>()
-        val artists = interleaveSearchBuckets(artistBuckets.values.toList())
+        val artists = interleaveSearchBuckets(orderedIds.mapNotNull { artistBuckets[it] })
             .filter { seenAr.add("${it.sourceId}:${it.id}:${it.name.lowercase()}") }
             .take(28)
         val seenAl = HashSet<String>()
-        val albums = interleaveSearchBuckets(albumBuckets.values.toList())
+        val albums = interleaveSearchBuckets(orderedIds.mapNotNull { albumBuckets[it] })
             .filter { seenAl.add("${it.sourceId}:${it.id}") }
             .take(30)
         return SearchBundleResult(songs = songs, artists = artists, albums = albums)

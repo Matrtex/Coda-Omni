@@ -78,7 +78,7 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** OriginOS 7 / iOS 26 恒定高度单胶囊实时背景折射着色器（全程无 smin 叠加膨胀、零高度跳变、深浅统一）。 */
+/** OriginOS 7 / iOS 26 流体水珠双质点实时背景折射着色器：体积守恒液腰收缩、弯月面张力形变、流动色散光波与零裁切弹性回弹。 */
 private const val MINI_PLAYER_CAPSULE_AGSL = """
 uniform shader uInput;
 uniform float2 uSize;
@@ -86,6 +86,8 @@ uniform float2 uPillCenter;
 uniform float2 uPillHalf;
 uniform float uPillR;
 uniform float uExpand;
+uniform float uTension;
+uniform float uBounce;
 uniform float uIsLight;
 uniform float uTintAlpha;
 uniform float uSaturation;
@@ -95,31 +97,53 @@ uniform float uRefractPx;
 uniform float uDispersionPx;
 uniform float uPressGlow;
 
-float roundBoxSdf(float2 p, float2 b, float r) {
-    float2 q = abs(p) - max(b - float2(r), float2(0.0));
-    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+float dropletSdf(float2 p, float2 b, float r) {
+    // 沿水平轴计算 0..1 归一化位置：展开时左缘冲出、中间液腰向内微收；收起时右侧收束成珠
+    float halfW = max(b.x, 1.0);
+    float normX = clamp((p.x + halfW) / (2.0 * halfW), 0.0, 1.0);
+    float absT = clamp(abs(uTension), 0.0, 0.55);
+    float motion = smoothstep(0.005, 0.28, absT);
+
+    // 1. 泊松体积守恒液腰收缩（纯向内收缩，绝不向外撑破高度上限）
+    float bell = sin(normX * 3.1415926);
+    float waistPinch = (bell * bell) * absT * 13.5 * uPxPerDp * smoothstep(0.08, 0.45, uExpand);
+
+    // 2. 水滴前端饱满、尾端微倾的液面张力非对称曲线（展开向左膨、收起向右聚）
+    float flowBias = clamp(uTension * 2.4, -1.0, 1.0);
+    float meniscus = flowBias * (0.5 - normX) * 3.0 * uPxPerDp * motion;
+
+    // 3. 落位弹性微呼吸（控制在上下 4dp 安全余量内，灵动如水珠落定且无高度跳变）
+    float bounceDy = clamp(-uBounce * 11.0, -2.4, 2.4) * uPxPerDp;
+
+    float localHalfH = clamp(b.y - waistPinch + meniscus + bounceDy, b.y * 0.62, b.y + 2.8 * uPxPerDp);
+    float localR = min(r, localHalfH);
+    float2 q = abs(p) - max(float2(b.x, localHalfH) - float2(localR), float2(0.0));
+    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - localR;
 }
 
 half4 main(float2 fragCoord) {
     float2 localP = fragCoord - uPillCenter;
-    float d = roundBoxSdf(localP, uPillHalf, uPillR);
+    float d = dropletSdf(localP, uPillHalf, uPillR);
     float bodyAlpha = smoothstep(1.05, -0.95, d);
     if (bodyAlpha <= 0.002) {
         return half4(0.0);
     }
 
     float eps = 1.05;
-    float gx = roundBoxSdf(localP + float2(eps, 0.0), uPillHalf, uPillR) - roundBoxSdf(localP - float2(eps, 0.0), uPillHalf, uPillR);
-    float gy = roundBoxSdf(localP + float2(0.0, eps), uPillHalf, uPillR) - roundBoxSdf(localP - float2(0.0, eps), uPillHalf, uPillR);
+    float gx = dropletSdf(localP + float2(eps, 0.0), uPillHalf, uPillR) - dropletSdf(localP - float2(eps, 0.0), uPillHalf, uPillR);
+    float gy = dropletSdf(localP + float2(0.0, eps), uPillHalf, uPillR) - dropletSdf(localP - float2(0.0, eps), uPillHalf, uPillR);
     float2 g = float2(gx, gy);
     float gLen = length(g);
     float2 n = (gLen > 0.0001) ? (g / gLen) : float2(0.0, -1.0);
 
+    float motionWave = clamp(abs(uTension) * 3.4, 0.0, 1.0);
     float edgeDistPx = max(-d, 0.0);
     float inset = clamp(edgeDistPx / max(uBevelPx, 1.0), 0.0, 1.0);
-    float bevelSlope = pow(1.0 - inset, 2.8);
-    float2 samplePos = fragCoord - n * (bevelSlope * uRefractPx);
-    float2 disp = n * (bevelSlope * uDispersionPx);
+    float bevelSlope = pow(1.0 - inset, 2.5);
+    float dynRefract = uRefractPx + 4.2 * uPxPerDp * motionWave;
+    float dynDisp = uDispersionPx + 1.05 * uPxPerDp * motionWave;
+    float2 samplePos = fragCoord - n * (bevelSlope * dynRefract);
+    float2 disp = n * (bevelSlope * dynDisp);
     float2 maxC = max(uSize - float2(1.0), float2(0.0));
 
     float rCh = uInput.eval(clamp(samplePos - disp, float2(0.0), maxC)).r;
@@ -142,14 +166,18 @@ half4 main(float2 fragCoord) {
         rgb += float3(0.018, 0.022, 0.030) * (1.0 - bevelSlope * 0.5);
     }
 
-    float crispRim = smoothstep(1.30 * uPxPerDp, 0.45 * uPxPerDp, edgeDistPx) * smoothstep(0.0, 0.35 * uPxPerDp, edgeDistPx);
+    float crispRim = smoothstep(1.35 * uPxPerDp, 0.45 * uPxPerDp, edgeDistPx) * smoothstep(0.0, 0.35 * uPxPerDp, edgeDistPx);
     float2 lightDir = normalize(float2(-0.74, -0.67));
-    float specularMask = 0.12 + pow(max(dot(n, lightDir), 0.0), 5.0) * 0.88 + pow(max(dot(n, -lightDir), 0.0), 6.0) * 0.48;
+    float specularMask = 0.14 + pow(max(dot(n, lightDir), 0.0), 4.6) * 0.88 + pow(max(dot(n, -lightDir), 0.0), 5.6) * 0.52;
     float3 envLight = mix(float3(0.92, 0.95, 1.0), clamp(rgb * 1.45 + 0.22, 0.0, 1.0), 0.55);
-    float rimPower = (uIsLight > 0.5) ? 0.36 : 0.22;
+    float rimPower = ((uIsLight > 0.5) ? 0.36 : 0.23) + 0.14 * motionWave;
     rgb += envLight * (crispRim * specularMask * rimPower);
 
-    float sheenSweep = sin(clamp(uExpand, 0.0, 1.0) * 3.14159) * bevelSlope * 0.04;
+    // 随水流方向掠过的液面焦散高光波（展开向左涌动、收起向右回聚）
+    float normX = clamp((localP.x + max(uPillHalf.x, 1.0)) / max(2.0 * uPillHalf.x, 1.0), 0.0, 1.0);
+    float waveFront = (uTension >= 0.0) ? (1.0 - clamp(uExpand, 0.0, 1.0)) : clamp(uExpand, 0.0, 1.0);
+    float causticBand = exp(-pow((normX - waveFront) * 4.2, 2.0)) * motionWave;
+    float sheenSweep = (bevelSlope * 0.08 + causticBand * 0.13) * motionWave;
     float pressBoost = uPressGlow * (1.0 - bevelSlope * 0.5) * ((uIsLight > 0.5) ? 0.14 : 0.11);
     rgb = clamp(rgb + float3(sheenSweep + pressBoost), 0.0, 1.0);
 
@@ -190,13 +218,20 @@ fun FloatingMiniPlayer(
         label = "miniCapsulePressScale",
     )
 
-    // 临界阻尼平滑弹簧：右缘锚定、左缘单向流畅延展，彻底消除过冲回弹与高度抖动
-    val rawProgress by animateFloatAsState(
+    // 双质点流体水珠耦合弹簧：前沿轻快灵动弹射 + 尾端黏性表面张力拖尾，兼具水滴拉扯灵动感与零高度跳变
+    val leadRaw by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
-        label = "miniCapsuleMorph",
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 310f),
+        label = "miniCapsuleLead",
     )
-    val p = rawProgress.coerceIn(0f, 1f)
+    val trailRaw by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 185f),
+        label = "miniCapsuleTrail",
+    )
+    val p = leadRaw.coerceIn(0f, 1f)
+    val liquidTension = (leadRaw - trailRaw).coerceIn(-0.55f, 0.55f)
+    val liquidBounce = (leadRaw - p).coerceIn(-0.18f, 0.18f)
 
     // 收起态旋转黑胶角度，展开时归零自然回正为方形专辑封面
     val spinTransition = rememberInfiniteTransition(label = "miniVinylSpin")
@@ -215,9 +250,9 @@ fun FloatingMiniPlayer(
     }
     val shownCoverRotation = if (p < 0.05f) rawVinylAngle else rawVinylAngle * (1f - ((p - 0.05f) / 0.35f).coerceIn(0f, 1f))
 
-    // 固定 58dp 几何胶囊高度 + 上下各 1dp 抗锯齿余量（总容器 60dp，展开/收起全程像素高度零变动）
-    val containerHeightDp = 60.dp
-    val capsuleHeightDp = 58.dp
+    // 56dp 几何胶囊主体 + 上下各 4dp 水珠呼吸安全余量（总容器 64dp，弹性微呼吸零裁切零跳变）
+    val containerHeightDp = 64.dp
+    val capsuleHeightDp = 56.dp
     val blurLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) rememberGraphicsLayer() else null
     val lensLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) rememberGraphicsLayer() else null
     val capsuleShader = remember(backdrop != null) {
@@ -281,6 +316,8 @@ fun FloatingMiniPlayer(
                     capsuleShader.setFloatUniform("uPillHalf", pillHalfW, pillHalfH)
                     capsuleShader.setFloatUniform("uPillR", pillHalfH)
                     capsuleShader.setFloatUniform("uExpand", p)
+                    capsuleShader.setFloatUniform("uTension", liquidTension)
+                    capsuleShader.setFloatUniform("uBounce", liquidBounce)
                     capsuleShader.setFloatUniform("uIsLight", if (isLight) 1f else 0f)
                     capsuleShader.setFloatUniform("uTintAlpha", if (isLight) 0.26f else 0.24f)
                     capsuleShader.setFloatUniform("uSaturation", if (isLight) 1.32f else 1.38f)
@@ -313,19 +350,23 @@ fun FloatingMiniPlayer(
         contentAlignment = Alignment.CenterEnd,
     ) {
         val animatedWidthDp = lerp(capsuleHeightDp, maxWidth, p)
-        val detailsAlpha = ((p - 0.34f) / 0.66f).coerceIn(0f, 1f)
+        val detailsAlpha = ((p - 0.30f) / 0.70f).coerceIn(0f, 1f)
+        val detailsSlidePx = with(density) { (1f - detailsAlpha) * 14.dp.toPx() }
         val vinylHoleAlpha = (1f - p * 3.2f).coerceIn(0f, 1f)
         val coverCornerDp = lerp(20.dp, 10.dp, p)
-        val coverStartPad = lerp(9.dp, 10.dp, p)
+        val coverStartPad = lerp(8.dp, 10.dp, p)
+        val dropletStretch = kotlin.math.abs(liquidTension).coerceIn(0f, 0.45f)
+        val contentScaleX = pressScale * (1f + dropletStretch * 0.08f)
+        val contentScaleY = pressScale * (1f - dropletStretch * 0.055f - liquidBounce * 0.14f)
 
-        // 严格裁切在当前动态胶囊宽度内的统一内容槽：收起态仅拦截右侧 58dp 球体热区，左侧 100% 透传给底层页面
+        // 严格裁切在当前动态胶囊宽度内的统一内容槽：收起态仅拦截右侧 56dp 水珠热区，左侧 100% 透传给底层页面
         Box(
             modifier = Modifier
                 .width(animatedWidthDp)
                 .height(capsuleHeightDp)
                 .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
+                    scaleX = contentScaleX
+                    scaleY = contentScaleY
                 }
                 .clip(RoundedCornerShape(99.dp))
                 .semantics {
@@ -411,7 +452,10 @@ fun FloatingMiniPlayer(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .graphicsLayer { alpha = detailsAlpha },
+                            .graphicsLayer {
+                                alpha = detailsAlpha
+                                translationX = detailsSlidePx
+                            },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Spacer(modifier = Modifier.width(10.dp))

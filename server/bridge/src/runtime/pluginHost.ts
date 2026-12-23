@@ -117,6 +117,7 @@ export class PluginHostManager {
     return Array.from(this.sources.values())
       .map((s) => {
         const rec = this.records.get(s.pluginId);
+        const order = typeof rec?.manifest.order === 'number' ? rec.manifest.order : 100;
         return {
           id: s.sourceId,
           pluginId: s.pluginId,
@@ -126,9 +127,11 @@ export class PluginHostManager {
           capabilities: Object.keys(s.capabilities),
           palette: s.palette,
           glyph: s.glyph,
+          order,
         };
       })
-      .filter((s) => s.mode !== 'disabled');
+      .filter((s) => s.mode !== 'disabled')
+      .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
 
   public listAllSources() {
@@ -137,6 +140,7 @@ export class PluginHostManager {
     const out = [...active];
     for (const rec of this.records.values()) {
       if (rec.mode !== 'disabled') continue;
+      const order = typeof rec.manifest.order === 'number' ? rec.manifest.order : 100;
       for (const s of rec.manifest.sources ?? []) {
         if (seen.has(s.id)) continue;
         const name = typeof s.name === 'string' ? s.name : (s.name['zh-Hans'] || s.name.en || s.id);
@@ -150,10 +154,43 @@ export class PluginHostManager {
           capabilities: [],
           palette: s.mark?.palette,
           glyph: s.mark?.glyph,
+          order,
         });
       }
     }
-    return out;
+    return out.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  }
+
+  /** 按远端目录最新 order 权重同步已安装插件排序（内存与本地清单同步持久化，免重装即生效）。 */
+  public syncOrdersFromCatalog(plugins: Array<Record<string, unknown>>): boolean {
+    const orderMap = new Map<string, number>();
+    for (const item of plugins) {
+      const id = String(item.id || '');
+      const ord = Number(item.order);
+      if (id && Number.isFinite(ord)) orderMap.set(id, Math.trunc(ord));
+    }
+    if (orderMap.size === 0) return false;
+    let changed = false;
+    for (const rec of this.records.values()) {
+      const nextOrder = orderMap.get(rec.id);
+      if (nextOrder === undefined) continue;
+      const curOrder = typeof rec.manifest.order === 'number' ? rec.manifest.order : 100;
+      if (curOrder !== nextOrder) {
+        rec.manifest.order = nextOrder;
+        changed = true;
+        const manifestPath = path.join(rec.directory, 'plugin.json');
+        try {
+          if (fs.existsSync(manifestPath)) {
+            const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+            raw.order = nextOrder;
+            fs.writeFileSync(manifestPath, JSON.stringify(raw, null, 2), 'utf8');
+          }
+        } catch {
+          // 忽略只读或损坏清单写入异常
+        }
+      }
+    }
+    return changed;
   }
 
   public readPluginIcon(idOrSource: string): { bytes: Buffer; mime: string } | null {
