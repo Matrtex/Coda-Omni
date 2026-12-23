@@ -62,6 +62,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
+import dev.codaomni.shared.PluginWebAuthorization
 import dev.codaomni.shared.cancelQrLogin
 import dev.codaomni.shared.cookieLogin
 import dev.codaomni.shared.createQrLogin
@@ -94,7 +95,7 @@ fun PlatformAuthDialog(
     val scope = rememberCoroutineScope()
     val spec = LiquidGlassSpec.of(isLight)
 
-    val modeOptions = remember(platform.sourceId) {
+    val modeOptions = remember(platform) {
         buildList {
             if (platform.supportsQr) add(AuthModeOption("qr", "扫码/快捷"))
             if (platform.supportsSms) add(AuthModeOption("sms", "手机号"))
@@ -108,7 +109,10 @@ fun PlatformAuthDialog(
         }.ifEmpty { listOf(AuthModeOption("cookie", "Cookie")) }
     }
 
-    var mode by remember(platform.sourceId) { mutableStateOf(modeOptions.first().id) }
+    var mode by remember(platform) {
+        mutableStateOf(if (platform.webLoginAuthorizeUrl != null && platform.supportsWebLogin) "web" else modeOptions.first().id)
+    }
+    var authorization by remember(platform) { mutableStateOf<PluginWebAuthorization?>(null) }
     var selectedChannel by remember(platform.sourceId) { mutableStateOf(platform.qrChannels.firstOrNull()?.id.orEmpty()) }
     var qrKey by remember { mutableStateOf("") }
     var qrReloadToken by remember { mutableIntStateOf(0) }
@@ -125,6 +129,29 @@ fun PlatformAuthDialog(
     var busy by remember { mutableStateOf(false) }
     var noticeMsg by remember { mutableStateOf("") }
     var noticeIsError by remember { mutableStateOf(false) }
+
+    fun verifyCredential(credential: String, request: PluginWebAuthorization? = null) {
+        if (busy) return
+        busy = true
+        noticeMsg = ""
+        scope.launch {
+            try {
+                val nick = bridge.cookieLogin(platform.sourceId, credential, request)
+                if (nick != null) onLoggedIn(nick)
+                else {
+                    noticeMsg = "凭据校验未通过，请重新登录"
+                    noticeIsError = true
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                noticeMsg = "无法验证登录，请检查网络和插件状态"
+                noticeIsError = true
+            } finally {
+                busy = false
+            }
+        }
+    }
 
     LaunchedEffect(smsCooldown) {
         if (smsCooldown > 0) {
@@ -257,7 +284,7 @@ fun PlatformAuthDialog(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "凭据仅加密存于本机沙盒，同步个人歌单与权限内音质",
+                            text = if (bridge.remoteBridgeOnline) "凭据将交给当前连接的 Bridge 验证" else "凭据由本机插件验证，用于同步个人歌单",
                             color = spec.secondaryInk,
                             fontSize = 11.5.sp,
                             maxLines = 1,
@@ -471,31 +498,22 @@ fun PlatformAuthDialog(
                         fieldColors = fieldColors,
                         onQuickJump = {
                             val targetUrl = platform.webLoginUrl
-                            if (!targetUrl.isNullOrBlank()) {
-                                uriHandler.openUri(targetUrl)
-                            } else {
-                                noticeMsg = "当前平台插件未提供官方登录页地址"
+                            if (targetUrl == null || PluginWebAuthorization.originOf(targetUrl) == null ||
+                                runCatching { uriHandler.openUri(targetUrl) }.isFailure
+                            ) {
+                                noticeMsg = "无法打开插件提供的登录页，请检查网页地址或浏览器"
                                 noticeIsError = true
                             }
                         },
-                        onOpenOfficialWeb = {
-                            platform.webLoginUrl?.let { uriHandler.openUri(it) }
+                        onAuthorize = {
+                            authorization = PluginWebAuthorization.open(bridge, platform)
+                            noticeIsError = authorization == null
+                            noticeMsg = if (noticeIsError) "授权地址无效，请检查插件配置" else ""
                         },
                         onPasteClipboard = {
                             clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let { cookieInput = it }
                         },
-                        onSubmitCookie = {
-                            scope.launch {
-                                busy = true
-                                val nick = bridge.cookieLogin(platform.sourceId, cookieInput)
-                                busy = false
-                                if (nick != null) onLoggedIn(nick)
-                                else {
-                                    noticeMsg = "凭据校验未通过，请确认令牌或 Cookie 未过期"
-                                    noticeIsError = true
-                                }
-                            }
-                        },
+                        onSubmitCookie = { verifyCredential(cookieInput) },
                     )
                 }
 
@@ -516,6 +534,16 @@ fun PlatformAuthDialog(
                     )
                 }
             }
+        }
+    }
+
+    authorization?.let { session ->
+        PluginWebAuthDialog(session) { credential, error ->
+            if (authorization !== session) return@PluginWebAuthDialog
+            authorization = null
+            noticeIsError = error != null
+            noticeMsg = error.orEmpty()
+            if (credential != null) verifyCredential(credential, session)
         }
     }
 }

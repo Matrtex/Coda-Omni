@@ -484,10 +484,14 @@ class BridgeApiClient(
         jsonBody: String? = null,
         connectTimeoutMs: Int = 8_000,
         readTimeoutMs: Int = 12_000,
+        expectedBaseUrl: String? = null,
     ): JSONObject {
-        if (normalizedBase.isBlank()) throw IllegalStateException("未配置远程 Bridge")
-        val conn = (URL("$normalizedBase$path").openConnection() as HttpURLConnection).apply {
+        val endpoint = normalizedBase
+        if (endpoint.isBlank()) throw IllegalStateException("未配置远程 Bridge")
+        if (expectedBaseUrl != null && expectedBaseUrl != endpoint) throw IllegalStateException("Bridge 地址已变化")
+        val conn = (URL("$endpoint$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
+            if (expectedBaseUrl != null) instanceFollowRedirects = false
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
             if (jsonBody != null) {

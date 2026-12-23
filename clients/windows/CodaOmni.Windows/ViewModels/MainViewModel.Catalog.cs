@@ -180,6 +180,8 @@ public sealed partial class MainViewModel
                 SupportsLocalQuick = p.SupportsLocalQuick,
                 SupportsCookie = p.SupportsCookie,
                 SupportsWebLogin = p.SupportsWebLogin,
+                AuthorizationBridgeUrl = p.AuthorizationBridgeUrl,
+                WebLoginAuthorizeUrl = p.WebLoginAuthorizeUrl,
                 WebLoginUrl = p.WebLoginUrl,
                 WebLoginTitle = p.WebLoginTitle,
                 WebLoginHint = p.WebLoginHint,

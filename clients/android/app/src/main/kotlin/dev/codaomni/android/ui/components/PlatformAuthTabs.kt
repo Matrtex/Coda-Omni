@@ -27,6 +27,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,8 +44,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.PlatformAccountModel
+import dev.codaomni.shared.PluginWebAuthorization
 
 internal data class AuthModeOption(val id: String, val label: String)
+
+private val unsupportedLoginHint = Regex(
+    """F\s*12|控制台|开发者工具|执行命令|提取命令|脚本|console|devtools|document\s*\.\s*cookie|javascript:""",
+    RegexOption.IGNORE_CASE,
+)
 
 @Composable
 internal fun SmsLoginTabContent(
@@ -198,38 +208,56 @@ internal fun WebOrCookieLoginTabContent(
     spec: LiquidGlassSpec,
     fieldColors: TextFieldColors,
     onQuickJump: () -> Unit,
-    onOpenOfficialWeb: () -> Unit,
+    onAuthorize: () -> Unit,
     onPasteClipboard: () -> Unit,
     onSubmitCookie: () -> Unit,
 ) {
+    val authorizationUrl = platform.webLoginAuthorizeUrl.takeIf { isWebMode }
+    val origin = remember(authorizationUrl) { PluginWebAuthorization.originOf(authorizationUrl) }
+    val manualHint = remember(platform, isWebMode) {
+        platform.webLoginHint?.trim()?.takeIf { isWebMode && it.isNotEmpty() && !unsupportedLoginHint.containsMatchIn(it) }
+    }
+    var manual by remember(platform, authorizationUrl) { mutableStateOf(authorizationUrl == null) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (isWebMode) {
+        if (authorizationUrl != null) {
             Text(
-                text = platform.webLoginHint?.takeIf { it.isNotBlank() }
-                    ?: "在系统浏览器打开「${platform.name}」官方页面完成登录，然后粘贴返回的登录凭据同步个人歌单与权限内音质。",
+                text = if (origin == null) "插件授权地址无效，请检查插件配置" else
+                    "请确认信任插件的授权页 $origin。完成登录并同意授权后，窗口将自动关闭并验证账号。",
                 color = spec.secondaryInk,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
             )
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PrimaryAuthActionPill(
-                    text = PlatformAuthHelpers.quickJumpButtonLabel(platform, hasQrUrl = false),
-                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                    enabled = !platform.webLoginUrl.isNullOrBlank(),
-                    spec = spec,
-                    modifier = Modifier.weight(1f),
-                    onClick = onQuickJump,
-                )
-            }
-        } else {
+            PrimaryAuthActionPill(
+                text = if (busy) "验证中…" else platform.loginButtonLabel ?: "授权登录 ${platform.name}",
+                enabled = origin != null && !busy,
+                spec = spec,
+                onClick = onAuthorize,
+            )
+            SecondaryAuthActionPill(
+                text = if (manual) "收起手动登录" else "已有凭据？手动登录",
+                spec = spec,
+                enabled = !busy,
+                onClick = { manual = !manual },
+            )
+            if (!manual) return@Column
+        }
+        if (authorizationUrl == null || manualHint != null) {
             Text(
-                text = "可从浏览器开发者工具复制该平台的完整 Cookie 字符串并粘贴导入：",
+                text = manualHint ?: "如已获得登录凭据，可在下方粘贴并验证。请仅向信任的插件授权。",
                 color = spec.secondaryInk,
                 fontSize = 12.sp,
+                lineHeight = 18.sp,
             )
         }
-
+        if (isWebMode && PluginWebAuthorization.originOf(platform.webLoginUrl) != null) {
+            SecondaryAuthActionPill(
+                text = PlatformAuthHelpers.quickJumpButtonLabel(platform, hasQrUrl = false),
+                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                enabled = !busy,
+                spec = spec,
+                onClick = onQuickJump,
+            )
+        }
         val tokenPlaceholder = platform.webLoginTokenLabel?.takeIf { it.isNotBlank() }?.let { "粘贴 $it…" }
             ?: "粘贴完整 Cookie 或令牌凭据…"
         OutlinedTextField(
@@ -245,7 +273,7 @@ internal fun WebOrCookieLoginTabContent(
             SecondaryAuthActionPill(
                 text = "粘贴剪贴板",
                 icon = Icons.Rounded.ContentPaste,
-                enabled = true,
+                enabled = !busy,
                 spec = spec,
                 onClick = onPasteClipboard,
             )

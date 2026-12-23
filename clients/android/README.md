@@ -12,6 +12,12 @@
   - Media3 `MediaSessionService` 后台播放与 8 大国产/海外厂商通知栏及灵动岛媒体适配（`OemMediaCompat`）。
 - `:wear`：Wear OS 安卓手表原生客户端（圆形表盘自适应、`ScalingLazyColumn` 表冠播控与微型同步歌词）。
 
+## 插件授权登录
+
+手机和平板只在已启用的插件提供 `auth@1.webLoginAuthorizeUrl` 时显示直接授权入口。确认页面域名后，在独立窗口中完成官方验证。回调有效期为 5 分钟，应用只接收授权页主动返回的一次性结果。插件校验通过后才会显示登录成功。使用远端 Bridge 时，凭据交给该 Bridge 验证，请只连接可信服务。
+
+授权窗口通过系统网页组件的多配置文件功能隔离会话，关闭后清理临时配置。系统组件不支持该功能时，可升级系统网页组件或使用已有凭据手动登录。仅声明 `webLoginUrl` 的旧插件继续使用系统浏览器和手动入口。
+
 ## 构建说明（Android Studio / JDK 17 + Android SDK 35）
 
 ```bash

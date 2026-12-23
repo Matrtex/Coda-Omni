@@ -339,6 +339,60 @@ final class CodaOmniCoreTests: XCTestCase {
         XCTAssertEqual(comments.first?.timeLabel, "2026年12月18日")
     }
 
+    func testAuthorizationBoundToOriginalBridge() async throws {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockBridgeProtocol.self]
+        let session = URLSession(configuration: cfg)
+        let client = BridgeClient(baseUrl: "https://mock.bridge.invalid", session: session, storage: MemoryPluginStorage())
+        let alternate = BridgeClient(baseUrl: "https://other.bridge.invalid", session: session, storage: MemoryPluginStorage())
+        let endpoint = "https://auth.example.invalid/authorize"
+        var activePlugin = "mock-plugin"
+        var requests = 0
+        var accept = true
+        defer { MockBridgeProtocol.handler = nil }
+        MockBridgeProtocol.handler = { req in
+            let payload: [String: Any]
+            switch req.url?.path {
+            case "/api/health":
+                payload = ["ok": true]
+            case "/api/auth/summary":
+                let source = ["id": "mock", "pluginId": activePlugin]
+                let auth: [String: Any] = ["supported": true, "enabled": true, "webLoginAuthorizeUrl": endpoint]
+                payload = ["platforms": [["source": source, "auth": auth]]]
+            case "/api/sources/mock/auth/cookie":
+                requests += 1
+                XCTAssertEqual(req.httpMethod, "POST")
+                XCTAssertNil(req.url?.query)
+                XCTAssertNil(req.url?.fragment)
+                payload = ["ok": accept, "loggedIn": accept, "profile": ["nickname": "模拟听友"]]
+            default:
+                XCTFail("授权触发了意外请求")
+                payload = [:]
+            }
+            let response = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, try JSONSerialization.data(withJSONObject: payload))
+        }
+        _ = await client.checkHealth()
+        _ = await alternate.checkHealth()
+        let summaries = await client.fetchAuthSummary()
+        let platform = try XCTUnwrap(summaries.first)
+        XCTAssertTrue(platform.supportsWebLogin)
+        XCTAssertEqual(platform.webLoginAuthorizeUrl, endpoint)
+        let switched = await alternate.cookieLogin(sourceId: "mock", cookie: "value", authorization: platform)
+        XCTAssertNil(switched)
+        activePlugin = "replacement"
+        let replaced = await client.cookieLogin(sourceId: "mock", cookie: "value", authorization: platform)
+        XCTAssertNil(replaced)
+        XCTAssertEqual(requests, 0)
+        activePlugin = "mock-plugin"
+        let result = await client.cookieLogin(sourceId: "mock", cookie: "value", authorization: platform)
+        XCTAssertEqual(result, "模拟听友")
+        accept = false
+        let rejected = await client.cookieLogin(sourceId: "mock", cookie: "value", authorization: platform)
+        XCTAssertNil(rejected)
+        XCTAssertEqual(requests, 2)
+    }
+
     func testCommunityDiscoveryAndRealPluginContract() async throws {
         let jsd = "https://cdn.jsdelivr.net/gh/demo-org/demo-pack@main/dist/packages/sample.codaplugin"
         let raw = "https://raw.githubusercontent.com/demo-org/demo-pack/main/dist/packages/sample.codaplugin"

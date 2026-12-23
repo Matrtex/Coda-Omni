@@ -177,6 +177,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
         "localQuick": inspect.get("localQuick").and_then(|v| v.as_bool()).unwrap_or(false),
         "cookie": inspect.get("cookie").and_then(|v| v.as_bool()).unwrap_or(false),
         "webLogin": inspect.get("webLogin").and_then(|v| v.as_bool()).unwrap_or(false),
+        "webLoginAuthorizeUrl": inspect.get("webLoginAuthorizeUrl").and_then(Value::as_str),
         "webLoginUrl": inspect.get("webLoginUrl").cloned().unwrap_or(Value::Null),
         "webLoginTitle": inspect.get("webLoginTitle").cloned().unwrap_or(Value::Null),
         "webLoginHint": inspect.get("webLoginHint").cloned().unwrap_or(Value::Null),
@@ -522,17 +523,21 @@ pub(crate) async fn cookie_login(
     let inspect = st.plugin_manager.inspect_auth(&id).await;
     let creds_val = serde_json::to_value(&creds).unwrap_or_else(|_| json!({}));
 
-    if inspect.get("hasValidate").and_then(|v| v.as_bool()).unwrap_or(false) {
+    // 区分旧插件确实没有校验方法与探测失败，后者不可跳过校验写入会话。
+    let Some(has_validate) = inspect.get("hasValidate").and_then(Value::as_bool) else {
+        return err_resp(StatusCode::BAD_REQUEST, "无法读取插件认证能力，请稍后再试");
+    };
+    if inspect["webLoginAuthorizeUrl"].is_string() && (!has_validate || inspect["hasRestoreSession"] != true) {
+        return err_resp(StatusCode::BAD_REQUEST, "插件缺少网页授权校验或会话恢复方法");
+    }
+    if has_validate {
         match st
             .plugin_manager
             .invoke_capability(&id, "auth@1", "validate", std::slice::from_ref(&creds_val))
             .await
         {
-            Ok(valid) if valid.as_bool() == Some(false) => {
-                return err_resp(StatusCode::UNAUTHORIZED, "凭据校验未通过或已失效");
-            }
-            Err(err) => return err_resp(StatusCode::UNAUTHORIZED, err),
-            _ => {}
+            Ok(Value::Bool(true)) => {}
+            _ => return err_resp(StatusCode::UNAUTHORIZED, "凭据校验未通过或已失效"),
         }
     }
 
@@ -545,12 +550,13 @@ pub(crate) async fn cookie_login(
             .await;
     }
 
-    if let Err(err) = st
+    match st
         .plugin_manager
         .invoke_capability(&id, "auth@1", "restoreSession", &[creds_val])
         .await
     {
-        return err_resp(StatusCode::BAD_REQUEST, format!("恢复凭据失败: {err}"));
+        Ok(value) if value != false && value["ok"] != false => {}
+        _ => return err_resp(StatusCode::UNAUTHORIZED, "恢复登录会话失败"),
     }
 
     let (mut profile, membership) = fetch_profile_and_membership(&st, &id, &creds).await;

@@ -18,3 +18,28 @@
 ## 3. 插件包结构校验
 - 必须包含有效 `plugin.json`（`coda: 1`、合规 `id`、`version`、安全的相对 `.js` 入口 `main`、非空 `sources`）。
 - 上传或 URL 安装时自动校验 ZIP 路径安全（阻断路径穿越）并计算/比对 SHA-256 摘要。
+
+## 4. 可选的插件账号授权
+
+Windows、Android 手机与平板、iOS、iPadOS、macOS 和 Web 支持在外部插件的 `auth@1` 中声明 `webLoginAuthorizeUrl`。仅在已配置官方授权服务时提供该字段。入口必须是绝对 HTTPS 地址，不含用户名、密码或片段。`webLoginUrl` 继续表示旧版手动入口。不要通过插件下发在登录页执行的提取脚本。
+
+```js
+// 示例只规定接口形状，开发者在插件中实现服务方的授权校验和会话恢复。
+const auth = {
+  webLoginAuthorizeUrl: 'https://auth.example.org/consent',
+  webLoginTitle: '授权访问歌单',
+  async validate({ cookie }) {
+    return (await verifyWithProvider(cookie)) === true;
+  },
+  restoreSession({ cookie }) {
+    setCurrentGrant(cookie);
+  },
+};
+```
+
+1. 客户端生成 16 个随机字节，编码为 32 位小写十六进制 `state`，有效期 5 分钟。原生授权入口的片段为 `#state=…&client=native`。Web 使用 `#state=…&client=web&origin=…`，其中 `origin` 用 `URLSearchParams` 编码。
+2. 授权页校验参数并移除片段，再由用户操作打开服务提供方的官方授权流程。平台特定 SDK、开发者身份、授权服务与权限范围全部由外部插件运营方负责，主仓不包含任何服务方的登录实现。
+3. 原生授权页在顶层发起 `codaomni-auth://complete#state=…&credential=…`，取消时用 `error=cancelled` 替换 `credential`。字段用 `URLSearchParams` 编码。Windows、Android 在授权窗口内拦截，Apple 使用系统授权会话。不要注册全局协议处理器或将凭据写入查询参数、日志、剪贴板。
+4. Web 授权页先按运营方预设的精确来源列表校验 `origin`，再调用 `window.opener.postMessage({ type: 'codaomni-auth', state, credential }, origin)`。取消时使用 `error: 'cancelled'` 替换凭据字段。宿主验证来源、窗口引用和状态后关闭弹窗，禁止通配目标来源。
+5. 结果仅消费一次。`credential` 是至多 8192 字节的 UTF-8 字符串，不含控制字符、首尾空白。沿用现有 `auth/cookie` 接口的 `cookie` 字段传递不透明授权结果，插件必须实现 `validate` 和 `restoreSession`。校验须明确返回布尔值 `true`。验证失败或恢复异常时不保存登录状态。
+6. 在验证身份、同步资料库与播放时分别检查服务权限。某个平台只有网页登录页或不允许内嵌认证时，继续使用它支持的官方扫码、系统认证或手动方式，不应通过登录页提取用户会话。

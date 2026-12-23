@@ -63,6 +63,7 @@ module.exports.activate = function (coda) {
     id: 'mock-auth-coda',
     capabilities: {
       'auth@1': {
+        webLoginAuthorizeUrl: 'https://auth.example.com/grant',
         qrChannels: [
           { id: 'app', label: '官方 App 扫码' },
           { id: 'wechat', label: '微信扫码' }
@@ -150,6 +151,9 @@ module.exports.activate = function (coda) {
     assert_eq!(auth["qr"], Value::Bool(true));
     assert_eq!(auth["sms"], Value::Bool(true));
     assert_eq!(auth["cookie"], Value::Bool(true));
+    assert_eq!(auth["webLogin"], true);
+    assert_eq!(auth["webLoginAuthorizeUrl"], "https://auth.example.com/grant");
+    assert!(auth["webLoginUrl"].is_null());
     assert_eq!(auth["qrChannels"].as_array().unwrap().len(), 2);
 
     // 2. 创建二维码 -> 自动生成有效 PNG 与 SVG
@@ -238,6 +242,17 @@ module.exports.activate = function (coda) {
         .await
         .unwrap();
     assert_eq!(ck_ok["loggedIn"], Value::Bool(true));
+    let state: Value = client
+        .get(format!("{base}/api/sources/mock-auth-coda/auth/state"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(state["webLoginAuthorizeUrl"], auth["webLoginAuthorizeUrl"]);
+    assert_eq!(state["loggedIn"], true);
+    assert!(!state.to_string().contains("demo_token_123"));
 
     let out: Value = client
         .post(format!("{base}/api/sources/mock-auth-coda/auth/logout"))
@@ -249,6 +264,57 @@ module.exports.activate = function (coda) {
         .unwrap();
     assert_eq!(out["loggedIn"], Value::Bool(false));
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn incomplete_web_authorization_cannot_create_a_session() {
+    let (base, dir) = start_test_bridge("incomplete-grant").await;
+    let client = reqwest::Client::new();
+    let manifest = json!({
+        "coda": 1,
+        "id": "incomplete",
+        "name": "校验缺失",
+        "version": "1.0.0",
+        "main": "index.js",
+        "permissions": ["storage"],
+        "sources": [{ "id": "incomplete", "name": "校验缺失" }]
+    })
+    .to_string();
+    let script = r#"
+module.exports.activate = function (coda) {
+  coda.sources.register({
+    id: 'incomplete',
+    capabilities: {
+      'auth@1': { webLoginAuthorizeUrl: 'https://auth.example.com/grant', restoreSession() {} }
+    }
+  });
+};
+"#;
+    let zip = build_zip(&[("plugin.json", &manifest), ("index.js", script)]);
+    let install = client
+        .post(format!("{base}/api/plugins/install-zip"))
+        .body(zip)
+        .send()
+        .await
+        .unwrap();
+    assert!(install.status().is_success());
+    let login = client
+        .post(format!("{base}/api/sources/incomplete/auth/cookie"))
+        .json(&json!({ "cookie": "fixture" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(login.status().as_u16(), 400);
+    let state: Value = client
+        .get(format!("{base}/api/sources/incomplete/auth/state"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(state["loggedIn"], false);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

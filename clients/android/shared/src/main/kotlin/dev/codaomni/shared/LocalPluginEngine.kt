@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -252,6 +254,8 @@ class LocalPluginEngine(
                     supportsPassword = inspect.optBoolean("password", false),
                     supportsCookie = inspect.optBoolean("cookie", false),
                     supportsWebLogin = inspect.optBoolean("webLogin", false),
+                    webLoginAuthorizeUrl = inspect.optCleanStringOrNull("webLoginAuthorizeUrl"),
+                    localPluginSha256 = rec.sha256,
                     webLoginUrl = inspect.optCleanStringOrNull("webLoginUrl"),
                     webLoginTitle = inspect.optCleanStringOrNull("webLoginTitle"),
                     webLoginHint = inspect.optCleanStringOrNull("webLoginHint"),
@@ -348,26 +352,33 @@ class LocalPluginEngine(
         }.getOrElse { AuthActionResult(false, message = it.message ?: "密码登录失败") }
     }
 
-    suspend fun cookieLogin(sourceId: String, cookie: String): String? {
+    suspend fun cookieLogin(sourceId: String, cookie: String, expected: PlatformAccountModel? = null): String? {
         val (rec, host) = findHostForSource(sourceId) ?: return null
         val clean = cookie.trim()
         if (clean.isEmpty()) return null
+        if (expected != null && (expected.pluginId != rec.id || expected.sourceId != rec.sourceId ||
+            expected.authorizationBridgeUrl != null || expected.localPluginSha256 != rec.sha256)
+        ) return null
         return runCatching {
             val inspect = host.inspectAuth(rec.sourceId)
+            val address = inspect.optCleanStringOrNull("webLoginAuthorizeUrl")
+            val hasValidate = inspect.getBoolean("hasValidate")
+            val hasRestore = inspect.getBoolean("hasRestoreSession")
+            if (!inspect.optBoolean("cookie") || (expected != null && address != expected.webLoginAuthorizeUrl)) return@runCatching null
+            if (address != null && (!hasValidate || !hasRestore)) return@runCatching null
             val credsObj = JSONObject().put("cookie", clean)
-            if (inspect.optBoolean("hasValidate", false)) {
+            currentCoroutineContext().ensureActive()
+            if (hasValidate) {
                 val valid = host.invoke(rec.sourceId, "auth@1", "validate", JSONArray().put(credsObj))
-                if (valid == false || (valid is JSONObject && !valid.optBoolean("valid", true))) {
-                    return@runCatching null
-                }
+                if (valid != true) return@runCatching null
             }
-            val res = runCatching {
-                host.invoke(rec.sourceId, "auth@1", "credentialLogin", JSONArray().put(clean)) as? JSONObject
-            }.getOrNull()
-            runCatching {
-                host.invoke(rec.sourceId, "auth@1", "restoreSession", JSONArray().put(credsObj))
-            }
-            val finalRes = finalizeCredentialLogin(host, rec.sourceId, res, fallbackCredential = clean)
+            currentCoroutineContext().ensureActive()
+            val res = if (inspect.optBoolean("hasCredentialLogin")) {
+                val reply = host.invoke(rec.sourceId, "auth@1", "credentialLogin", JSONArray().put(clean))
+                if (reply == false || (reply is JSONObject && reply.opt("ok") == false)) return@runCatching null
+                reply as? JSONObject
+            } else null
+            val finalRes = finalizeCredentialLogin(host, rec.sourceId, res, clean, hasRestore)
             if (finalRes.ok) finalRes.nickname else null
         }.getOrNull()
     }
@@ -387,15 +398,26 @@ class LocalPluginEngine(
         sourceId: String,
         res: JSONObject?,
         fallbackCredential: String = "",
+        requireRestore: Boolean = false,
     ): AuthActionResult {
         val cred = extractCookieCredential(res).ifBlank { fallbackCredential }
         if (cred.isBlank()) return AuthActionResult(false, message = res?.optString("message").orEmpty().ifBlank { "未返回有效登录凭据" })
-        runCatching {
+        currentCoroutineContext().ensureActive()
+        val restored = runCatching {
             host.invoke(sourceId, "auth@1", "restoreSession", JSONArray().put(JSONObject().put("cookie", cred)))
+        }
+        val reply = restored.getOrNull()
+        if (requireRestore && (restored.isFailure || reply == false || (reply is JSONObject && reply.opt("ok") == false))) {
+            return AuthActionResult(false)
         }
         val profile = fetchProfileSafe(host, sourceId, cred) ?: res?.optJSONObject("profile")
         val membership = fetchMembershipSafe(host, sourceId, cred) ?: res?.optJSONObject("membership")
-        saveAuthSession(sourceId, cred, profile, membership)
+        // 等待网络验证期间插件可能已被卸载、替换或停用，旧实例不能写回授权。
+        hostMutex.withLock {
+            currentCoroutineContext().ensureActive()
+            if (hosts[host.plugin.id] !== host) return AuthActionResult(false)
+            saveAuthSession(sourceId, cred, profile, membership)
+        }
         val nick = profile?.optString("nickname")?.ifBlank { res?.optString("nickname").orEmpty() }
             .orEmpty().ifBlank { "已认证听友" }
         return AuthActionResult(true, nickname = nick, message = "登录成功")

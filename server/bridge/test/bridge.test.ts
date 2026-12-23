@@ -298,3 +298,101 @@ test('3. SSRF 安全拦截与跨端同步快照 /api/sync 读写验证', async (
     ctx.cleanup();
   }
 });
+
+test('4. 独立网页登录授权与手动登录兼容，校验失败保持沙盒和持久会话不变', async () => {
+  const ctx = createTempBridge();
+  const { bridge, baseUrl } = await ctx.boot();
+  const authorizeUrl = 'https://auth.example.invalid/grant';
+  const authPath = `${baseUrl}/api/sources/grant/auth`;
+  const getState = async () =>
+    (await (await fetch(`${authPath}/state`)).json()) as {
+      pluginId: string;
+      webLoginAuthorizeUrl: string;
+      loggedIn: boolean;
+    };
+  const login = (sourceId: string, cookie: string) =>
+    fetch(`${baseUrl}/api/sources/${sourceId}/auth/cookie`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cookie }),
+    });
+  try {
+    const manifest = {
+      coda: 1,
+      id: 'mock-auth',
+      name: '授权测试',
+      version: '1.0.0',
+      main: 'index.js',
+      sources: [
+        { id: 'grant', name: '直接授权', requires: ['auth@1'] },
+        { id: 'manual', name: '手动授权', requires: ['auth@1'] },
+        { id: 'incomplete', name: '校验缺失', requires: ['auth@1'] },
+      ],
+    };
+    const script = `
+      module.exports.activate = function (coda) {
+        let restored = false;
+        coda.sources.register({
+          id: 'grant',
+          capabilities: {
+            'auth@1': {
+              webLoginAuthorizeUrl: '${authorizeUrl}',
+              async validate(creds) {
+                if (restored) throw new Error('重复恢复');
+                if (creds.cookie === 'throw') throw new Error('模拟校验失败');
+                if (creds.cookie === 'null') return null;
+                return creds.cookie === 'opaque+/=' || creds.cookie === 'restore-rejected';
+              },
+              restoreSession(creds) {
+                if (creds.cookie === 'restore-rejected') return { ok: false };
+                restored = true;
+              },
+              getProfile() { return restored ? { nickname: '已授权' } : null; }
+            }
+          }
+        });
+        coda.sources.register({
+          id: 'manual',
+          capabilities: { 'auth@1': { webLoginUrl: 'https://example.invalid/login', restoreSession() {} } }
+        });
+        coda.sources.register({
+          id: 'incomplete',
+          capabilities: { 'auth@1': { webLoginAuthorizeUrl: '${authorizeUrl}', restoreSession() {} } }
+        });
+      };
+    `;
+    const zip = createZipBuffer([
+      { name: 'plugin.json', data: JSON.stringify(manifest) },
+      { name: 'index.js', data: script },
+    ]);
+    const install = await fetch(`${baseUrl}/api/plugins/install-zip`, { method: 'POST', body: new Uint8Array(zip) });
+    assert.equal(install.status, 200, await install.text());
+    const { platforms } = (await (await fetch(`${baseUrl}/api/auth/summary`)).json()) as {
+      platforms: { auth: { sourceId: string; webLogin: boolean; webLoginAuthorizeUrl: string | null } }[];
+    };
+    const direct = platforms.find(({ auth }) => auth.sourceId === 'grant')?.auth;
+    const manual = platforms.find(({ auth }) => auth.sourceId === 'manual')?.auth;
+    assert.equal(direct?.webLogin, true);
+    assert.equal(direct?.webLoginAuthorizeUrl, authorizeUrl);
+    assert.equal(manual?.webLogin, true);
+    assert.equal(manual?.webLoginAuthorizeUrl, null);
+    const initial = await getState();
+    assert.equal(initial.pluginId, 'mock-auth');
+    assert.equal(initial.webLoginAuthorizeUrl, authorizeUrl);
+    assert.equal((await login('incomplete', 'fixture')).status, 400);
+    for (const cookie of ['throw', 'false', 'null', 'restore-rejected']) {
+      assert.equal((await login('grant', cookie)).status, 401);
+      assert.equal((await getState()).loggedIn, false);
+    }
+    const response = await login('grant', 'opaque+/=');
+    assert.equal(response.status, 200);
+    assert.equal(((await response.json()) as { profile: { nickname: string } }).profile.nickname, '已授权');
+    const state = await getState();
+    assert.equal(state.loggedIn, true);
+    assert.ok(!JSON.stringify(state).includes('opaque+/='));
+    assert.equal((await login('manual', 'fixture')).status, 200);
+  } finally {
+    await bridge.close();
+    ctx.cleanup();
+  }
+});

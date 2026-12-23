@@ -1,6 +1,5 @@
-// Windows 原生平台账号登录弹窗后台逻辑：零 WebView，支持官方扫码、手机验证码倒计时、密码直连、本机 QQ/微信检测与官方页登录。
+// Windows 平台登录对话框，按插件能力展示账号验证方式。
 
-using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -33,6 +32,7 @@ public partial class PlatformAuthDialog : Window
     {
         _client = client;
         _platform = platform;
+        _dialogBridge = platform.AuthorizationBridgeUrl ?? client.BaseUrl;
         InitializeComponent();
 
         ConfigureHeaderAndTabs(platform);
@@ -50,6 +50,8 @@ public partial class PlatformAuthDialog : Window
         SourceInitialized += (_, _) => DwmGlassHelper.ApplyNativeBackdrop(this, darkMode: !lightTheme);
         Closed += async (_, _) =>
         {
+            _binding.Cancel();
+            _binding.Dispose();
             _pollTimer.Stop();
             _smsCooldownTimer.Stop();
             if (!string.IsNullOrEmpty(_activeQrKey))
@@ -71,9 +73,9 @@ public partial class PlatformAuthDialog : Window
     {
         TitleText.Text = $"登录 {p.Name}";
         Title = $"登录 {p.Name} · Coda-Omni";
-        SubtitleText.Text = !string.IsNullOrWhiteSpace(p.AuthMethodsSummary)
-            ? $"支持 {p.AuthMethodsSummary}（凭据仅存本地）"
-            : "凭据仅存储在本地 Bridge 沙盒中";
+        SubtitleText.Text = Uri.TryCreate(_dialogBridge, UriKind.Absolute, out var bridge) && !bridge.IsLoopback
+            ? $"账号凭据将由远程 Bridge（{bridge.IdnHost}）验证并保存"
+            : "凭据由本机 Bridge 中的对应插件验证并保存";
 
         BrandLogoImage.Visibility = Visibility.Collapsed;
         BrandFallbackBox.Visibility = Visibility.Visible;
@@ -89,7 +91,7 @@ public partial class PlatformAuthDialog : Window
         BtnTabSms.Visibility = p.SupportsSms ? Visibility.Visible : Visibility.Collapsed;
         BtnTabPassword.Visibility = p.SupportsPassword ? Visibility.Visible : Visibility.Collapsed;
         BtnTabWebLogin.Visibility = p.SupportsWebLogin ? Visibility.Visible : Visibility.Collapsed;
-        BtnTabCookie.Visibility = p.SupportsCookie || (!p.SupportsQr && !p.SupportsSms && !p.SupportsPassword && !p.SupportsWebLogin)
+        BtnTabCookie.Visibility = !p.SupportsWebLogin && (p.SupportsCookie || (!p.SupportsQr && !p.SupportsSms && !p.SupportsPassword))
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
@@ -105,23 +107,9 @@ public partial class PlatformAuthDialog : Window
         }
     }
 
-    private void ConfigureWebLoginCopy(PlatformAccountItem p)
-    {
-        var title = string.IsNullOrWhiteSpace(p.WebLoginTitle) ? "官方登录页" : p.WebLoginTitle;
-        var tokenLabel = string.IsNullOrWhiteSpace(p.WebLoginTokenLabel) ? "登录 Cookie 或凭据" : p.WebLoginTokenLabel;
-        BtnTabWebLogin.Content = title;
-        WebLoginStep1Text.Text = $"1. 在系统浏览器中打开 {p.Name} 官方页面完成登录";
-        WebLoginStep1Desc.Text = !string.IsNullOrWhiteSpace(p.WebLoginHint)
-            ? p.WebLoginHint
-            : "支持手机号、通行密钥、扫码与系统浏览器已保存账号的一键快捷授权。";
-        BtnOpenOfficialLogin.Content = $"打开 {p.Name} 官方登录页";
-        WebLoginStep2Text.Text = $"2. 登录后在浏览器控制台运行提取命令，将 {tokenLabel} 粘贴到下方";
-        TxtWebToken.Tag = $"粘贴 {tokenLabel}...";
-        BtnVerifyWebLogin.Content = $"验证并绑定 {p.Name} 账号";
-    }
-
     private static string ChooseInitialTab(PlatformAccountItem p)
     {
+        if (p.SupportsWebLogin && PluginAuthorization.Https(p.WebLoginAuthorizeUrl) != null) return "web";
         if (p.SupportsQr) return "qr";
         if (p.SupportsSms) return "sms";
         if (p.SupportsWebLogin) return "web";
@@ -470,66 +458,6 @@ public partial class PlatformAuthDialog : Window
         }
     }
 
-    private void OnOpenOfficialLoginClick(object sender, RoutedEventArgs e)
-    {
-        ErrorText.Text = string.Empty;
-        var target = _platform.WebLoginUrl;
-        if (string.IsNullOrWhiteSpace(target))
-        {
-            ErrorText.Text = "当前平台插件未提供官方登录页地址";
-            return;
-        }
-        try
-        {
-            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            ErrorText.Text = $"打开浏览器失败：{ex.Message}";
-        }
-    }
-
-    private void OnCopyWebSnippetClick(object sender, RoutedEventArgs e)
-    {
-        var snippet = !string.IsNullOrWhiteSpace(_platform.WebLoginExtractScript)
-            ? _platform.WebLoginExtractScript
-            : "copy(document.cookie)";
-        try
-        {
-            Clipboard.SetText(snippet);
-            BtnCopyWebSnippet.Content = "已复制命令";
-        }
-        catch (Exception ex)
-        {
-            ErrorText.Text = $"复制失败：{ex.Message}";
-        }
-    }
-
-    private async void OnVerifyWebLoginClick(object sender, RoutedEventArgs e)
-    {
-        ErrorText.Text = string.Empty;
-        var token = TxtWebToken.Text.Trim();
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            ErrorText.Text = "请先在官方页面完成登录并将凭据粘贴到上方输入框";
-            return;
-        }
-        try
-        {
-            BtnVerifyWebLogin.IsEnabled = false;
-            BtnVerifyWebLogin.Content = "正在验证账号凭据…";
-            LoggedInNickname = await _client.CookieLoginAsync(_platform.SourceId, token);
-            DialogResult = true;
-            Close();
-        }
-        catch (Exception ex)
-        {
-            ErrorText.Text = ex.Message;
-            BtnVerifyWebLogin.IsEnabled = true;
-            ConfigureWebLoginCopy(_platform);
-        }
-    }
-
     private void OnPasteCookieClick(object sender, RoutedEventArgs e)
     {
         try
@@ -544,17 +472,9 @@ public partial class PlatformAuthDialog : Window
 
     private async void OnCookieLoginClick(object sender, RoutedEventArgs e)
     {
-        ErrorText.Text = string.Empty;
-        try
-        {
-            LoggedInNickname = await _client.CookieLoginAsync(_platform.SourceId, TxtCookie.Text.Trim());
-            DialogResult = true;
-            Close();
-        }
-        catch (Exception ex)
-        {
-            ErrorText.Text = ex.Message;
-        }
+        var value = TxtCookie.Text.Trim();
+        TxtCookie.Clear();
+        await BindCredentialAsync(value, false);
     }
 
     public void PreviewSelectTab(string tab) => SwitchTab(tab);

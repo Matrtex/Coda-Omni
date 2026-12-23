@@ -4,6 +4,7 @@ package dev.codaomni.shared
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -161,6 +162,8 @@ class SharedCoreTests {
             assertEquals(1, platforms.size)
             assertEquals("demo-hub", platforms[0].sourceId)
             assertTrue(platforms[0].supportsQr && platforms[0].supportsWebLogin && platforms[0].hasLibrary)
+            assertNull(platforms[0].webLoginAuthorizeUrl)
+            assertNull(PluginWebAuthorization.open(client, platforms[0]))
             assertNotNull(platforms[0].iconUrl)
 
             val rec = client.fetchRecommendBundle()
@@ -196,6 +199,8 @@ class SharedCoreTests {
         val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         val syncedJson = AtomicReference("{\"snapshot\":null}")
         val lastCommentReq = AtomicReference("")
+        val loginReply = AtomicReference("""{"ok":false,"loggedIn":true}""")
+        val authUrl = AtomicReference("https://auth.example.invalid/authorize")
         val worker = thread(isDaemon = true) {
             while (!serverSocket.isClosed) {
                 val sock = runCatching { serverSocket.accept() }.getOrNull() ?: break
@@ -204,6 +209,9 @@ class SharedCoreTests {
                     val (method, path, reqBody) = parsed
                     val respJson = when {
                         path == "/api/health" -> "{\"ok\":true,\"pluginOnlyMode\":true}"
+                        path == "/api/auth/summary" ->
+                            """{"platforms":[{"source":{"id":"demo-a","pluginId":"demo-plugin"},"auth":{"supported":true,"webLoginAuthorizeUrl":"${authUrl.get()}"}}]}"""
+                        path == "/api/sources/demo-a/auth/cookie" && method == "POST" -> loginReply.get()
                         path == "/api/recommend" -> "{\"tracks\":[{\"id\":\"r1\",\"sourceId\":\"demo-a\",\"title\":\"推荐曲\",\"artists\":[{\"name\":\"测试歌手\"}]}],\"playlists\":[{\"id\":\"pl1\",\"sourceId\":\"demo-a\",\"sourceName\":\"演示平台\",\"name\":\"每日推荐歌单\",\"coverUrl\":\"http://example.com/pl.jpg\",\"trackCount\":30,\"isPersonalized\":true}],\"albums\":[{\"id\":\"al1\",\"sourceId\":\"demo-a\",\"name\":\"示例专辑\",\"artistName\":\"测试歌手\",\"coverUrl\":\"http://example.com/al.jpg\",\"publishDate\":\"2026-01-01\",\"trackCount\":10}]}"
                         path == "/api/sources/demo-a/library" -> "{\"playlists\":[{\"id\":\"u1\",\"sourceId\":\"demo-a\",\"sourceName\":\"演示平台\",\"name\":\"我的红心歌单\",\"trackCount\":42,\"isCloud\":true}]}"
                         path == "/api/detail" -> "{\"detail\":{\"tracks\":[{\"id\":\"d1\",\"sourceId\":\"demo-a\",\"title\":\"歌单首曲\",\"artists\":[{\"name\":\"测试歌手\"}]}]}}"
@@ -226,6 +234,17 @@ class SharedCoreTests {
         try {
             val client = BridgeApiClient("http://127.0.0.1:${serverSocket.localPort}")
             assertTrue(client.checkHealth())
+            val platform = client.fetchAuthSummary().single()
+            assertTrue(platform.supportsWebLogin)
+            assertEquals(authUrl.get(), platform.webLoginAuthorizeUrl)
+            assertNull(client.cookieLogin("demo-a", "test"))
+            loginReply.set("""{"ok":true,"loggedIn":false}""")
+            assertNull(client.cookieLogin("demo-a", "test"))
+            loginReply.set("""{"ok":true,"loggedIn":true,"profile":{"nickname":"远端听友"}}""")
+            val auth = requireNotNull(PluginWebAuthorization.open(client, platform))
+            assertEquals("远端听友", client.cookieLogin("demo-a", "test", auth))
+            authUrl.set("https://other.example.invalid/authorize")
+            assertNull(client.cookieLogin("demo-a", "test", auth))
             val rec = client.fetchRecommend()
             assertEquals("推荐曲", rec.firstOrNull()?.title)
             val bundle = client.fetchRecommendBundle("demo-a")
@@ -241,6 +260,9 @@ class SharedCoreTests {
             assertTrue(lastCommentReq.get().contains("\"sort\":\"latest\""))
             assertTrue(client.pushSyncSnapshot(rec))
             assertEquals("推荐曲", client.pullSyncLikedSongs().firstOrNull()?.title)
+            client.baseUrl = ""
+            assertNull(client.cookieLogin("demo-a", "test", auth))
+            assertNull(PluginWebAuthorization.open(client, platform))
         } finally {
             serverSocket.close()
             worker.join(1000)
@@ -334,11 +356,22 @@ class SharedCoreTests {
                       }
                     },
                     'auth@1': {
+                      webLoginAuthorizeUrl: 'https://auth.example.invalid/grant',
+                      validate: function (creds) {
+                        if (creds.cookie === 'error') throw new Error('校验失败');
+                        if (creds.cookie === 'empty') return null;
+                        if (creds.cookie === 'object') return { valid: true };
+                        return creds.cookie === 'confirmed' || creds.cookie === 'restore-error' || creds.cookie === 'restore-denied';
+                      },
                       createQr: async function (ch) { return { key: 'qr-' + (ch || 'default'), url: 'https://example.invalid/qr' }; },
                       checkLogin: async function (key) {
                         return { status: 'confirmed', nickname: '扫码听友', credentials: { cookie: 'SID=' + key } };
                       },
-                      restoreSession: function (creds) { savedCookie = (creds && creds.cookie) || ''; },
+                      restoreSession: function (creds) {
+                        if (creds.cookie === 'restore-denied') return { ok: false };
+                        if (creds.cookie === 'restore-error') throw new Error('无法恢复会话');
+                        savedCookie = (creds && creds.cookie) || '';
+                      },
                       getProfile: async function (creds) {
                         var ck = (creds && creds.cookie) || savedCookie;
                         return ck ? { id: 'u9', nickname: '用户:' + ck } : null;
@@ -381,14 +414,45 @@ class SharedCoreTests {
         val plSongs = engine.fetchPlaylistDetail("real-contract", "pl-99")
         assertEquals("歌单曲:pl-99", plSongs.firstOrNull()?.title)
 
+        val account = engine.listPlatformAccounts().single()
+        assertTrue(account.supportsWebLogin)
+        assertNull(account.webLoginUrl)
+        assertEquals("https://auth.example.invalid/grant", account.webLoginAuthorizeUrl)
+        for (value in listOf("wrong", "error", "empty", "object", "restore-error", "restore-denied")) {
+            assertNull(engine.cookieLogin(rec.sourceId, value, account))
+            assertFalse(engine.listPlatformAccounts().single().loggedIn)
+        }
+        assertNull(engine.cookieLogin(rec.sourceId, "confirmed", account.copy(localPluginSha256 = "changed")))
+        assertNull(engine.cookieLogin(rec.sourceId, "confirmed", account.copy(webLoginAuthorizeUrl = "https://other.invalid")))
+        assertEquals("用户:confirmed", engine.cookieLogin(rec.sourceId, "confirmed", account))
+        assertTrue(engine.listPlatformAccounts().single().loggedIn)
+        assertNull(engine.cookieLogin(rec.sourceId, "error", account))
+        assertEquals("用户:confirmed", engine.listPlatformAccounts().single().nickname)
+
         val qr = engine.createQrLogin("real-contract", "wx")
         assertEquals("qr-wx", qr?.key)
         val poll = engine.pollQrLogin("real-contract", "qr-wx")
         assertEquals("confirmed", poll?.status)
         assertEquals("用户:SID=qr-wx", poll?.nickname)
+        assertTrue(engine.uninstallPlugin(rec.id))
+        assertNull(engine.cookieLogin(rec.sourceId, "confirmed", account))
     }
 
-    private fun buildMockPluginZip(): ByteArray {
+    @Test
+    fun directLoginRejectsIncompleteCapability() = runBlocking {
+        for (method in listOf("restoreSession: function () {},", "validate: function () { return true; },")) {
+            val engine = LocalPluginEngine(MemoryDirectStorage())
+            val source = engine.installPluginZipBytes(
+                buildMockPluginZip("webLoginAuthorizeUrl: 'https://login.example.invalid/grant', $method"),
+            )
+            val platform = engine.listPlatformAccounts().single()
+            assertNull(engine.cookieLogin(source.sourceId, "test", platform))
+            assertFalse(engine.listPlatformAccounts().single().loggedIn)
+            assertTrue(engine.uninstallPlugin(source.id))
+        }
+    }
+
+    private fun buildMockPluginZip(extraAuth: String = ""): ByteArray {
         val manifest = """{"id":"demo-hub","name":{"zh-Hans":"演示云音乐"},"shortName":"演示","version":"1.0.0","entry":"main.js","icon":"assets/icon.png","brandColor":"#FA2D48","glyph":"D","order":10,"sources":[{"id":"demo-hub","name":"演示云音乐","shortName":"演示"}]}"""
         val mainJs = """
             exports.activate = function (coda) {
@@ -412,6 +476,7 @@ class SharedCoreTests {
                   'auth@1': {
                     webLoginUrl: 'https://example.invalid/login',
                     webLoginTitle: '官方网页登录',
+                    $extraAuth
                     createQr: async function () { return { key: 'demo-qr-key', url: 'https://example.invalid/qr/1', prompt: '请扫码' }; },
                     checkLogin: async function () { return { status: 'waiting' }; },
                     credentialLogin: async function (p) { return { credential: p.cookie, profile: { nickname: '沙盒听友' } }; },

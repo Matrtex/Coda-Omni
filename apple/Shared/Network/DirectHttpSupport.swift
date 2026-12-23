@@ -20,7 +20,7 @@ public struct DirectHttpResponse: Sendable {
     }
 }
 
-private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate {
+final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,

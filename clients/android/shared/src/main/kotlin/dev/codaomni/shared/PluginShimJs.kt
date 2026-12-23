@@ -496,6 +496,7 @@ internal object PluginShimJs {
       return JSON.stringify({ ok: { supported: false } });
     }
     var auth = src.capabilities['auth@1'];
+    var authorizeUrl = typeof auth.webLoginAuthorizeUrl === 'string' ? auth.webLoginAuthorizeUrl.trim() : '';
     return JSON.stringify({
       ok: {
         supported: true,
@@ -504,7 +505,8 @@ internal object PluginShimJs {
         password: typeof auth.passwordLogin === 'function',
         localQuick: typeof auth.detectLocalAccounts === 'function' && typeof auth.localQuickLogin === 'function',
         cookie: typeof auth.restoreSession === 'function' || typeof auth.credentialLogin === 'function',
-        webLogin: !!(auth.webLoginUrl),
+        webLogin: !!(authorizeUrl || auth.webLoginUrl),
+        webLoginAuthorizeUrl: authorizeUrl || null,
         webLoginUrl: auth.webLoginUrl || null,
         webLoginTitle: auth.webLoginTitle || null,
         webLoginHint: auth.webLoginHint || null,
@@ -515,6 +517,8 @@ internal object PluginShimJs {
         hasProfile: typeof auth.getProfile === 'function',
         hasMembership: typeof auth.getMembership === 'function',
         hasValidate: typeof auth.validate === 'function',
+        hasRestoreSession: typeof auth.restoreSession === 'function',
+        hasCredentialLogin: typeof auth.credentialLogin === 'function',
         hasLogout: typeof auth.logout === 'function',
         hasRevoke: typeof auth.revoke === 'function',
         hasLibrary: !!(src.capabilities['library@1'])

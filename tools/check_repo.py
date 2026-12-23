@@ -70,6 +70,17 @@ FORBIDDEN_WEBVIEW_PATTERNS = [
     (re.compile(r'\bWeb\s*\(\s*\{'), '鸿蒙 ArkUI Web 套壳组件'),
 ]
 
+# 只有两个隔离的授权弹窗可以使用对应控件，继续禁止注入脚本、提取 Cookie 和开放原生对象。
+AUTH_DIALOGS = {
+    'clients/windows/CodaOmni.Windows/Views/Dialogs/PluginWebAuthWindow.cs': 'WebView2 套壳控件',
+    'clients/android/app/src/main/kotlin/dev/codaomni/android/ui/components/PluginWebAuthDialog.kt':
+        'Android WebView 套壳控件',
+}
+AUTH_UNSAFE_ACCESS = re.compile(
+    r'\b(?:ExecuteScriptAsync|AddScriptToExecuteOnDocumentCreatedAsync|AddHostObjectToScript|'
+    r'GetCookiesAsync|getCookie|evaluateJavascript|addJavascriptInterface|loadDataWithBaseURL)\s*\('
+)
+
 # 主仓库严禁内置任何商业音乐平台接口域名（所有商业平台适配器须拆至外部独立插件包按需下载）
 FORBIDDEN_COMMERCIAL_HOSTS = (
     'music.163.com',
@@ -289,8 +300,11 @@ def check_source_files(errors: list[str]) -> int:
                     stripped = line.strip()
                     if not stripped or is_comment_line(stripped):
                         continue
+                    allowed_control = AUTH_DIALOGS.get(rel)
+                    if allowed_control and AUTH_UNSAFE_ACCESS.search(stripped):
+                        errors.append(f'授权弹窗禁止脚本注入、读取 Cookie 或开放原生对象: {rel}:{idx}')
                     for pattern, label in FORBIDDEN_WEBVIEW_PATTERNS:
-                        if pattern.search(stripped):
+                        if label != allowed_control and pattern.search(stripped):
                             errors.append(f'检测到违规 WebView 套壳（{label}）: {rel}:{idx}')
 
     return checked

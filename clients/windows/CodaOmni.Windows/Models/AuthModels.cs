@@ -33,6 +33,8 @@ public sealed class PlatformAccountItem
     public bool SupportsLocalQuick { get; init; }
     public bool SupportsCookie { get; init; }
     public bool SupportsWebLogin { get; init; }
+    internal string? AuthorizationBridgeUrl { get; init; }
+    public string? WebLoginAuthorizeUrl { get; init; }
     public string? WebLoginUrl { get; init; }
     public string? WebLoginTitle { get; init; }
     public string? WebLoginHint { get; init; }

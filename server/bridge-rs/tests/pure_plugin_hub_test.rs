@@ -100,9 +100,13 @@ module.exports.activate = function (coda) {
         },
         async validate(creds) {
           if (!creds || !creds.cookie || creds.cookie.length < 8) throw new Error('令牌无效');
+          if (creds.cookie === 'invalid-token') return false;
+          if (creds.cookie === 'null-token') return null;
           return true;
         },
-        restoreSession() {},
+        restoreSession(creds) {
+          if (creds.cookie === 'restore-rejected') return { ok: false };
+        },
         getProfile(creds) { return creds && creds.cookie ? { id: 'u1', nickname: '校验听友' } : null; }
       }
     }
@@ -148,16 +152,30 @@ module.exports.activate = function (coda) {
     assert_eq!(p0["auth"]["password"], Value::Bool(true));
     assert_eq!(p0["auth"]["localQuick"], Value::Bool(true));
     assert_eq!(p0["auth"]["webLogin"], Value::Bool(true));
+    assert!(p0["auth"]["webLoginAuthorizeUrl"].is_null());
+    assert_eq!(p0["auth"]["webLoginUrl"], "https://auth.example.com/login");
     assert_eq!(p0["source"]["iconUrl"], "/api/plugins/demo-ext/icon");
 
-    // 非法短令牌被插件 validate 严格拒绝
-    let bad_tok = client
-        .post(format!("{base}/api/sources/demo-ext/auth/cookie"))
-        .json(&json!({ "cookie": "short" }))
+    // 校验异常、明确拒绝与空结果都不能创建会话。
+    for cookie in ["short", "invalid-token", "null-token", "restore-rejected"] {
+        let bad_tok = client
+            .post(format!("{base}/api/sources/demo-ext/auth/cookie"))
+            .json(&json!({ "cookie": cookie }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_tok.status().as_u16(), 401);
+    }
+    let auth: Value = client
+        .get(format!("{base}/api/sources/demo-ext/auth/state"))
         .send()
         .await
+        .unwrap()
+        .json()
+        .await
         .unwrap();
-    assert_eq!(bad_tok.status().as_u16(), 401);
+    assert_eq!(auth["loggedIn"], false);
+    assert_eq!(auth["webLoginUrl"], p0["auth"]["webLoginUrl"]);
 
     // 密码登录与本机快捷检测均走插件沙盒
     let pwd_ok: Value = client
