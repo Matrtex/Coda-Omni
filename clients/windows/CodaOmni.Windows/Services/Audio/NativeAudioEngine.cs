@@ -1,4 +1,4 @@
-// Windows 原生双轨 WPF MediaPlayer 播放与队列状态机（支持高精亚帧时钟插值、循环/随机与平滑音量过渡）。
+// Windows 播放队列与设备控制，优先使用 Rust 解码及 WASAPI 输出，兼容回退到系统播放器。
 
 using System.Diagnostics;
 using System.Windows.Media;
@@ -9,7 +9,10 @@ namespace CodaOmni.Windows.Services;
 
 public sealed class NativeAudioEngine
 {
-    private readonly MediaPlayer _player = new();
+    private MediaPlayer? _player;
+    private RustAudioSession? _native;
+    private Uri? _source;
+    private long _pendingPosition;
     private readonly DispatcherTimer _timer;
     private List<SongItem> _queue = new();
     private int _cursor = -1;
@@ -35,58 +38,98 @@ public sealed class NativeAudioEngine
         get => _targetVolume;
         set
         {
+            if (!double.IsFinite(value)) return;
             _targetVolume = Math.Clamp(value, 0.0, 1.0);
+            _native?.ChangeVolume(_targetVolume);
             ApplyVolumeToPlayer(forceResync: false);
         }
     }
 
     public NativeAudioEngine()
     {
-        ApplyVolumeToPlayer(forceResync: false);
-        _player.MediaOpened += (_, _) =>
+        _timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+        _timer.Tick += (_, _) => UpdateProgress();
+    }
+
+    private void OpenSystemPlayer(Uri source, long positionMs)
+    {
+        var player = new MediaPlayer();
+        _player = player;
+        _pendingPosition = positionMs;
+        player.MediaOpened += (_, _) =>
         {
+            if (_player != player) return;
             _mediaOpened = true;
-            // WPF MediaPlayer 在 Close/Open 新流后底层会话会重置为默认音量，必须在 MediaOpened 强制重同步目标音量
             ApplyVolumeToPlayer(forceResync: true);
-            var posMs = (long)_player.Position.TotalMilliseconds;
-            var durMs = _player.NaturalDuration.HasTimeSpan
-                ? (long)_player.NaturalDuration.TimeSpan.TotalMilliseconds
+            if (_pendingPosition > 0) player.Position = TimeSpan.FromMilliseconds(_pendingPosition);
+            var posMs = (long)player.Position.TotalMilliseconds;
+            var durMs = player.NaturalDuration.HasTimeSpan
+                ? (long)player.NaturalDuration.TimeSpan.TotalMilliseconds
                 : CurrentSong?.DurationMs ?? 0;
             ResetClockAnchor(posMs);
             ProgressUpdated?.Invoke(posMs, durMs);
-            if (IsPlaying) _player.Play();
+            if (IsPlaying && _player == player) player.Play();
         };
-        _player.MediaFailed += (_, e) =>
+        player.MediaFailed += (_, e) =>
         {
-            _mediaOpened = false;
-            IsPlaying = false;
-            ResetClockAnchor(0);
-            PlayStateChanged?.Invoke(false);
-            var msg = e.ErrorException?.Message ?? "音频流解码失败";
-            PlaybackFailed?.Invoke(msg);
+            if (_player != player) return;
+            CompletePlayback(e.ErrorException?.Message ?? "音频流解码失败");
         };
-        _player.MediaEnded += (_, _) =>
+        player.MediaEnded += (_, _) =>
         {
-            if (!_mediaOpened) return;
-            _mediaOpened = false;
-            IsPlaying = false;
-            ResetClockAnchor(0);
-            PlayStateChanged?.Invoke(false);
-            TrackEnded?.Invoke();
+            if (_player == player && _mediaOpened) CompletePlayback();
         };
+        try
+        {
+            player.Open(source);
+            ApplyVolumeToPlayer(forceResync: true);
+        }
+        catch (Exception ex)
+        {
+            CompletePlayback(ex.Message);
+        }
+    }
 
-        _timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
-        _timer.Tick += (_, _) =>
+    private void UpdateProgress()
+    {
+        if (!IsPlaying) return;
+        if (_native is not null)
         {
-            if (!IsPlaying || !_mediaOpened) return;
-            var rawPosMs = (long)_player.Position.TotalMilliseconds;
-            var durMs = _player.NaturalDuration.HasTimeSpan
-                ? (long)_player.NaturalDuration.TimeSpan.TotalMilliseconds
-                : CurrentSong?.DurationMs ?? 0;
-            var smoothPosMs = SampleInterpolatedPositionMs(rawPosMs, durMs);
-            ProgressUpdated?.Invoke(smoothPosMs, durMs);
-        };
-        _timer.Start();
+            var status = _native.Status;
+            switch (status.State)
+            {
+                case RustAudioSession.PlaybackState.Opening:
+                    return;
+                case RustAudioSession.PlaybackState.Ready:
+                    var duration = status.DurationMs > 0 ? status.DurationMs : CurrentSong?.DurationMs ?? 0;
+                    ProgressUpdated?.Invoke(status.PositionMs, duration);
+                    return;
+                case RustAudioSession.PlaybackState.Ended:
+                    CompletePlayback();
+                    return;
+                default:
+                    _native.Dispose();
+                    _native = null;
+                    if (_source is not null) OpenSystemPlayer(_source, status.PositionMs);
+                    else CompletePlayback("无效的音频源");
+                    return;
+            }
+        }
+        if (!_mediaOpened || _player is null) return;
+        var position = (long)_player.Position.TotalMilliseconds;
+        var total = _player.NaturalDuration.HasTimeSpan
+            ? (long)_player.NaturalDuration.TimeSpan.TotalMilliseconds
+            : CurrentSong?.DurationMs ?? 0;
+        ProgressUpdated?.Invoke(SampleInterpolatedPositionMs(position, total), total);
+    }
+
+    private void CompletePlayback(string? error = null)
+    {
+        ReleaseSource();
+        IsPlaying = false;
+        PlayStateChanged?.Invoke(false);
+        if (error is null) TrackEnded?.Invoke();
+        else PlaybackFailed?.Invoke(error);
     }
 
     private void ResetClockAnchor(long posMs)
@@ -188,16 +231,28 @@ public sealed class NativeAudioEngine
 
     private void StopAndReset()
     {
-        _mediaOpened = false;
-        _lastRawPosMs = -1;
-        ResetClockAnchor(0);
-        try { _player.Stop(); _player.Close(); } catch { }
+        ReleaseSource();
+        _source = null;
         IsPlaying = false;
         PlayStateChanged?.Invoke(false);
     }
 
+    private void ReleaseSource()
+    {
+        _timer.Stop();
+        _mediaOpened = false;
+        _pendingPosition = 0;
+        ResetClockAnchor(0);
+        _native?.Dispose();
+        _native = null;
+        var player = _player;
+        _player = null;
+        player?.Close();
+    }
+
     private void ApplyVolumeToPlayer(bool forceResync)
     {
+        if (_player is null) return;
         var vol = Math.Clamp(_targetVolume, 0.0, 1.0);
         if (forceResync)
         {
@@ -211,33 +266,34 @@ public sealed class NativeAudioEngine
 
     public void PlayUri(Uri sourceUri)
     {
-        _mediaOpened = false;
-        _lastRawPosMs = -1;
-        ResetClockAnchor(0);
-        try { _player.Stop(); _player.Close(); } catch { }
-        _player.Open(sourceUri);
-        ApplyVolumeToPlayer(forceResync: true);
-        _player.Play();
+        ReleaseSource();
+        _source = sourceUri;
+        _native = RustAudioSession.TryOpen(sourceUri, _targetVolume);
         IsPlaying = true;
+        _timer.Start();
         PlayStateChanged?.Invoke(true);
+        if (_native is null) OpenSystemPlayer(sourceUri, 0);
     }
 
     public void TogglePlayPause()
     {
-        if (CurrentSong is null) return;
-        if (IsPlaying)
+        if (CurrentSong is null || _source is null) return;
+        if (_native is null && _player is null)
         {
-            _player.Pause();
-            IsPlaying = false;
-            ResetClockAnchor((long)_player.Position.TotalMilliseconds);
+            PlayUri(_source);
+            return;
         }
-        else
+        IsPlaying = !IsPlaying;
+        _native?.Pause(!IsPlaying);
+        if (_player is not null && _mediaOpened)
         {
             ApplyVolumeToPlayer(forceResync: false);
             ResetClockAnchor((long)_player.Position.TotalMilliseconds);
-            _player.Play();
-            IsPlaying = true;
+            if (IsPlaying) _player.Play();
+            else _player.Pause();
         }
+        if (IsPlaying) _timer.Start();
+        else _timer.Stop();
         PlayStateChanged?.Invoke(IsPlaying);
     }
 
@@ -245,7 +301,9 @@ public sealed class NativeAudioEngine
     {
         if (CurrentSong is null) return;
         var clamped = Math.Max(0, ms);
-        _player.Position = TimeSpan.FromMilliseconds(clamped);
+        _native?.Seek(clamped);
+        _pendingPosition = clamped;
+        if (_player is not null && _mediaOpened) _player.Position = TimeSpan.FromMilliseconds(clamped);
         ResetClockAnchor(clamped);
     }
 

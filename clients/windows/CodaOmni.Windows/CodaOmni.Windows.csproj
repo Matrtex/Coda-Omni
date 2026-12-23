@@ -12,15 +12,19 @@
     <Company>Coda-Omni Contributors (Noncommercial)</Company>
     <Product>Coda-Omni Windows Native</Product>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <EmbeddedBridgeBinaryPath Condition="'$(EmbeddedBridgeBinaryPath)' == ''">$(MSBuildThisFileDirectory)..\..\..\server\bridge-rs\target\release\coda-bridge.exe</EmbeddedBridgeBinaryPath>
+    <NativeRelease Condition="'$(NativeRelease)' == ''">release</NativeRelease>
+    <EmbeddedBridgeBinaryPath Condition="'$(EmbeddedBridgeBinaryPath)' == ''">$(MSBuildThisFileDirectory)..\..\..\server\bridge-rs\target\$(NativeRelease)\coda-bridge.exe</EmbeddedBridgeBinaryPath>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\*.png" />
     <Resource Include="Assets\Shaders\*.ps" />
-    <EmbeddedResource Include="$(EmbeddedBridgeBinaryPath)"
-                      LogicalName="CodaOmni.EmbeddedBridge.exe"
-                      Condition="Exists('$(EmbeddedBridgeBinaryPath)')" />
+    <None Include="..\..\..\core\native\target\$(NativeRelease)\coda_native.dll"
+          Link="coda_native.dll" CopyToOutputDirectory="PreserveNewest"
+          Condition="Exists('..\..\..\core\native\target\$(NativeRelease)\coda_native.dll')" />
+    <None Include="..\..\..\core\library\target\$(NativeRelease)\coda_library.dll"
+          Link="coda_library.dll" CopyToOutputDirectory="PreserveNewest"
+          Condition="Exists('..\..\..\core\library\target\$(NativeRelease)\coda_library.dll')" />
     <None Include="$(EmbeddedBridgeBinaryPath)"
           Link="coda-bridge.exe"
           CopyToOutputDirectory="PreserveNewest"

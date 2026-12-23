@@ -1,6 +1,7 @@
 // Windows 主视图模型资料库域：本地音频导入、红心收藏、云端与本地歌单、听歌报告与跨端快照。
 
 using System.Windows;
+using System.Windows.Threading;
 using CodaOmni.Windows.Models;
 using CodaOmni.Windows.Services;
 
@@ -130,21 +131,15 @@ public sealed partial class MainViewModel
 
     private void RebuildUserPlaylists()
     {
-        UserPlaylists.Clear();
         var isAggregate = string.IsNullOrEmpty(SelectedPlatformId)
             || string.Equals(SelectedPlatformId, "aggregate", StringComparison.OrdinalIgnoreCase);
-
-        foreach (var pl in _cloudPlaylists)
-        {
-            if (isAggregate || string.Equals(pl.SourceId, SelectedPlatformId, StringComparison.OrdinalIgnoreCase))
-            {
-                UserPlaylists.Add(pl);
-            }
-        }
-        if (isAggregate)
-        {
-            foreach (var pl in _localPlaylists) UserPlaylists.Add(pl);
-        }
+        var visible = _cloudPlaylists
+            .Where(p => isAggregate || string.Equals(p.SourceId, SelectedPlatformId, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => ResolvePlatformSortRank(p.SourceId))
+            .ThenBy(p => p.SourceId, StringComparer.Ordinal)
+            .ToList();
+        if (isAggregate) visible.AddRange(_localPlaylists);
+        ReconcileRows(UserPlaylists, visible);
 
         RebuildGroupedUserPlaylists(isAggregate);
         if (ActivePage == "collection" && _activeCollectionKind == "grouped-playlists")
@@ -155,6 +150,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HomeQuickPlaylists));
         OnPropertyChanged(nameof(UserPlaylistsCountText));
         OnPropertyChanged(nameof(HasUserPlaylistsVisibility));
+        OnPropertyChanged(nameof(LoadingHomeVisibility));
         OnPropertyChanged(nameof(ShowPlaylistSyncHintVisibility));
         OnPropertyChanged(nameof(HasCloudLibraryLoginVisibility));
         OnPropertyChanged(nameof(PlaylistSyncHintTitle));
@@ -164,7 +160,6 @@ public sealed partial class MainViewModel
 
     private void RebuildGroupedUserPlaylists(bool isAggregate)
     {
-        GroupedUserPlaylists.Clear();
         var buckets = new Dictionary<string, PlaylistGroupItem>(StringComparer.OrdinalIgnoreCase);
         foreach (var pl in UserPlaylists)
         {
@@ -196,10 +191,15 @@ public sealed partial class MainViewModel
             group.Playlists.Add(pl);
         }
 
-        foreach (var group in buckets.Values.OrderBy(g => g.SortOrder).ThenBy(g => g.DisplayTitle, StringComparer.Ordinal))
+        foreach (var old in GroupedUserPlaylists)
         {
-            GroupedUserPlaylists.Add(group);
+            if (buckets.TryGetValue(old.GroupKey, out var current)
+                && old.SortOrder == current.SortOrder && old.DisplayTitle == current.DisplayTitle
+                && old.IconUrl == current.IconUrl && old.Playlists.SequenceEqual(current.Playlists))
+                buckets[old.GroupKey] = old;
         }
+        ReconcileRows(GroupedUserPlaylists,
+            buckets.Values.OrderBy(g => g.SortOrder).ThenBy(g => g.DisplayTitle, StringComparer.Ordinal).ToArray());
     }
 
     public void TogglePlaylistGroupExpanded(PlaylistGroupItem group)
@@ -218,30 +218,18 @@ public sealed partial class MainViewModel
 
     private void MergeCloudPlaylists(string sourceId, IEnumerable<UserPlaylistItem> items)
     {
-        _cloudPlaylists.RemoveAll(p => string.Equals(p.SourceId, sourceId, StringComparison.OrdinalIgnoreCase));
-        _cloudPlaylists.AddRange(items);
-        RebuildUserPlaylists();
-    }
-
-    public async Task RefreshCloudPlaylistsAsync()
-    {
-        var loggedLibrarySources = PlatformAccounts
-            .Where(p => p.Enabled && p.LoggedIn && p.HasLibrary)
-            .Select(p => p.SourceId)
-            .ToList();
-        _cloudPlaylists.RemoveAll(p => !loggedLibrarySources.Contains(p.SourceId, StringComparer.OrdinalIgnoreCase));
-        foreach (var srcId in loggedLibrarySources)
+        bool FromSource(UserPlaylistItem row) => string.Equals(row.SourceId, sourceId, StringComparison.OrdinalIgnoreCase);
+        var previous = _cloudPlaylists.Where(FromSource).ToLookup(p => p.Id);
+        _cloudPlaylists.RemoveAll(FromSource);
+        foreach (var next in items)
         {
-            try
-            {
-                var (playlists, _) = await _bridge.Auth.FetchLibraryAsync(srcId);
-                _cloudPlaylists.RemoveAll(p => string.Equals(p.SourceId, srcId, StringComparison.OrdinalIgnoreCase));
-                _cloudPlaylists.AddRange(playlists);
-            }
-            catch
-            {
-                // 忽略单平台云端歌单刷新超时，保留本地体验
-            }
+            var row = previous[next.Id].FirstOrDefault(old =>
+                old.Name == next.Name && old.CoverUrl == next.CoverUrl && old.TrackCount == next.TrackCount
+                && old.GroupId == next.GroupId && old.GroupName == next.GroupName && old.GroupOrder == next.GroupOrder
+                && old.SourceName == next.SourceName && old.CreatorName == next.CreatorName
+                && old.IsSubscribed == next.IsSubscribed) ?? next;
+            row.IsNowPlaying = IsPlaying && row.PlaylistKey == _playingPlaylistKey;
+            _cloudPlaylists.Add(row);
         }
         RebuildUserPlaylists();
     }
@@ -336,12 +324,118 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(LikedCountBadgeText));
     }
 
-    public void ImportFiles(IEnumerable<string> paths)
+    private readonly Dictionary<string, int> _localPositions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<int> _recentImports = new();
+    private Task? _localLibraryLoad;
+
+    private IEnumerable<SongItem> RecentLocalTracks => _recentImports.Reverse()
+        .Select(index => LocalTracks[index]).Concat(LocalTracks).DistinctBy(song => song.SongKey).Take(16);
+
+    public Task InitializeLocalLibraryAsync() => _localLibraryLoad ??= RestoreLocalLibraryAsync();
+
+    private async Task<List<SongItem>> SearchLocalTracksAsync(string query, CancellationToken token)
     {
-        var imported = LocalLibraryService.ImportAudioFiles(paths);
-        foreach (var item in imported) LocalTracks.Insert(0, item);
-        NotifyHomeContentChanged();
-        StatusMessage = imported.Count > 0 ? $"已导入 {imported.Count} 首本地音频" : "未识别到支持的音频文件";
+        if (_localLibraryLoad is not null)
+        {
+            try
+            {
+                return await _library.Tracks.SearchAsync(query, token);
+            }
+            catch (Exception ex) when (ex is System.IO.InvalidDataException or System.Text.Json.JsonException)
+            {
+                // 索引暂不可读时与未启动曲库的演示模式共用内存检索。
+            }
+        }
+        var snapshot = LocalTracks.ToArray();
+        return await Task.Run(() => LocalTrackIndex.SearchSnapshot(snapshot, query), token);
+    }
+
+    private async Task RestoreLocalLibraryAsync()
+    {
+        try
+        {
+            var legacy = LikedSongs.Concat(_localPlaylists.SelectMany(p => p.Songs))
+                .Concat(History.Select(record => record.Song)).Where(s => s.SourceId == "local").ToArray();
+            await foreach (var batch in _library.Tracks.LoadAsync(legacy))
+            {
+                ApplyLocalTracks(batch.Tracks, imported: false);
+                if (SynchronizationContext.Current is DispatcherSynchronizationContext)
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+            }
+            _ = RefreshLocalFilesAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"本地曲库恢复失败：{ex.Message}";
+        }
+    }
+
+    private async Task RefreshLocalFilesAsync()
+    {
+        try
+        {
+            await foreach (var batch in _library.Tracks.RefreshAsync())
+            {
+                ApplyLocalTracks(batch.Tracks, imported: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"本地曲库暂未更新，仍可使用缓存：{ex.Message}";
+        }
+    }
+
+    public async Task ImportFilesAsync(IEnumerable<string> paths)
+    {
+        await InitializeLocalLibraryAsync();
+        var changed = 0;
+        var unchanged = 0;
+        try
+        {
+            StatusMessage = "正在导入本地音频…";
+            await foreach (var batch in _library.Tracks.ImportAsync(paths))
+            {
+                ApplyLocalTracks(batch.Tracks, imported: true);
+                changed += batch.Tracks.Count;
+                unchanged += batch.Unchanged;
+                if (SynchronizationContext.Current is DispatcherSynchronizationContext)
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+            }
+            StatusMessage = changed > 0 ? $"已导入或更新 {changed} 首本地音频"
+                : unchanged > 0 ? $"{unchanged} 首本地音频已在曲库中" : "未识别到支持的音频文件";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"本地音频导入中断，已处理 {changed} 首：{ex.Message}";
+        }
+    }
+
+    private void ApplyLocalTracks(List<SongItem> tracks, bool imported)
+    {
+        if (tracks.Count == 0) return;
+        var refreshHome = LocalTracks.Count < 16 || imported;
+        SyncTrackListPlayingStates(tracks);
+        foreach (var song in tracks)
+        {
+            if (song.LocalPath is not { } path) continue;
+            if (_localPositions.TryGetValue(path, out var index))
+            {
+                LocalTracks[index] = song;
+                refreshHome |= index < 16 || _recentImports.Contains(index);
+            }
+            else
+            {
+                index = LocalTracks.Count;
+                _localPositions.Add(path, index);
+                LocalTracks.Add(song);
+            }
+            if (imported)
+            {
+                _recentImports.Enqueue(index);
+                if (_recentImports.Count > 16) _recentImports.Dequeue();
+            }
+        }
+        if (refreshHome) NotifyHomeContentChanged();
     }
 
     public void ToggleLikeCurrent()
@@ -395,6 +489,8 @@ public sealed partial class MainViewModel
         IList<CommentItem> comments,
         IList<PluginSummary> plugins)
     {
+        _localPositions.Clear();
+        _recentImports.Clear();
         LocalTracks.Clear();
         RecommendTracks.Clear();
         LikedSongs.Clear();

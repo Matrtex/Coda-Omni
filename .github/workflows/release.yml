@@ -117,22 +117,24 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: 编译内嵌 Rust 引擎并打包 Windows 正式安装包 Setup.exe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 读取上版清单并构建 Windows Full 离线安装包
         shell: pwsh
         env:
-          VERSION: ${{ needs.prepare.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
           CODA_BOOTSTRAP_REPO_URL: ${{ needs.prepare.outputs.bootstrap_repo }}
         run: |
-          cargo test --manifest-path server/bridge-rs/Cargo.toml
-          cargo build --release --manifest-path server/bridge-rs/Cargo.toml
-          dotnet run --project clients/windows/CodaOmni.Windows.Tests/CodaOmni.Windows.Tests.csproj -c Release
-          dotnet publish clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:DebugType=none -p:DebugSymbols=false -p:EmbeddedBridgeBinaryPath=__NONE__ -o out-win-app
-          Copy-Item server/bridge-rs/target/release/coda-bridge.exe out-win-app/coda-bridge.exe
-          Compress-Archive -Path out-win-app/* -DestinationPath out-win-payload.zip -Force
-          $payloadAbs = (Resolve-Path out-win-payload.zip).Path
-          dotnet publish clients/windows/CodaOmni.Setup/CodaOmni.Setup.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false "-p:PayloadZipPath=$payloadAbs" -o out-win-setup
-          New-Item -ItemType Directory -Force out-pkg | Out-Null
-          Copy-Item out-win-setup/CodaOmniSetup.exe "out-pkg/Coda-Omni-${env:VERSION}-Windows-x64-Setup.exe"
+          $previous = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.assets[] | select(.name | endswith("-Windows-x64-manifest.json")) | .id'
+          $extra = @()
+          if ($previous) {
+            gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/$previous" -H "Accept: application/octet-stream" > previous.json
+            if ($LASTEXITCODE -ne 0) { throw "无法读取增量基线" }
+            $extra = @("--previous-manifest", "previous.json")
+          }
+          python tools/build_windows.py --test --out-dir out-pkg @extra
 
       - uses: actions/upload-artifact@v4
         with:

@@ -41,7 +41,7 @@ http = "1"
 qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["full", "test-util"] }
 
 [profile.release]
 opt-level = "z"

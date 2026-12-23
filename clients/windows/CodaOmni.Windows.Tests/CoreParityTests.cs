@@ -257,9 +257,9 @@ finally
 }
 
 // 6. 实机 Rust Bridge 纯插件启动冒烟（验证零内置商业平台 + 可按需连接外部插件中心）
-var repoRoot = FindRepoRoot(AppContext.BaseDirectory);
-var bridgeExe = repoRoot is null ? null : Path.Combine(repoRoot, "server", "bridge-rs", "target", "release", "coda-bridge.exe");
-if (!string.IsNullOrEmpty(bridgeExe) && File.Exists(bridgeExe))
+var repoRoot = FindRepoRoot(AppContext.BaseDirectory) ?? throw new DirectoryNotFoundException("未找到仓库根目录");
+var bridgeExe = Path.Combine(AppContext.BaseDirectory, "coda-bridge.exe");
+if (File.Exists(bridgeExe))
 {
     var liveProbe = new TcpListener(IPAddress.Loopback, 0);
     liveProbe.Start();
@@ -268,31 +268,27 @@ if (!string.IsNullOrEmpty(bridgeExe) && File.Exists(bridgeExe))
     var tempData = Path.Combine(Path.GetTempPath(), $"coda-win-live-test-{Guid.NewGuid():N}");
     Directory.CreateDirectory(tempData);
 
-    var psi = new ProcessStartInfo(bridgeExe) { UseShellExecute = false, CreateNoWindow = true };
-    psi.Environment["CODA_BRIDGE_PORT"] = livePort.ToString();
-    psi.Environment["CODA_DATA_DIR"] = tempData;
-    using var proc = Process.Start(psi);
     try
     {
-        var liveClient = new BridgeClient($"http://127.0.0.1:{livePort}");
-        var ready = false;
-        for (var i = 0; i < 30; i++)
-        {
-            if (await liveClient.CheckHealthAsync()) { ready = true; break; }
-            await Task.Delay(150);
-        }
-        AssertTrue(ready, "实机纯插件 Rust Bridge 启动健康检查");
+        var endpoint = $"http://127.0.0.1:{livePort}";
+        using var host = new BridgeProcessHost(tempData);
+        var startup = Stopwatch.StartNew();
+        AssertTrue(await host.EnsureStartedAsync(endpoint), "客户端等待桥接就绪并复核能力");
+        Console.WriteLine($"[LIVE] 本机启动至健康检查通过 {startup.Elapsed.TotalMilliseconds:F1} ms");
+        using var second = new BridgeProcessHost(tempData);
+        AssertTrue(await second.EnsureStartedAsync(endpoint), "复用已就绪桥接进程");
+        var liveClient = new BridgeClient(endpoint);
         var livePlatforms = await liveClient.Auth.GetAuthSummaryAsync();
         AssertEqual(livePlatforms.Count, 0, "实机冷启动零内置商业音乐平台");
         var liveBootstrap = await liveClient.Plugins.GetBootstrapAsync();
-        AssertEqual(liveBootstrap.DiscoveryMode, "community", "未配置自定义源时自动启用开放社区标签发现");
-        AssertEqual(liveBootstrap.RepoUrl, string.Empty, "默认无硬编码商业插件源地址");
+        var bootstrapUrl = Environment.GetEnvironmentVariable("CODA_BOOTSTRAP_REPO_URL")?.Trim() ?? string.Empty;
+        AssertEqual(liveBootstrap.DiscoveryMode, bootstrapUrl.Length == 0 ? "community" : "custom", "按发行配置选择插件发现模式");
+        AssertEqual(liveBootstrap.RepoUrl, bootstrapUrl, "只允许使用明确配置的自定义源");
         AssertEqual(liveBootstrap.DisclaimerAccepted, false, "首次下载前社区扩展免责声明默认为未确认态");
         Console.WriteLine("[LIVE] 实机纯插件 Rust Bridge 零内置合规启动与去中心化社区发现验证通过。");
     }
     finally
     {
-        try { if (proc is { HasExited: false }) proc.Kill(true); } catch { }
         try { Directory.Delete(tempData, true); } catch { }
     }
 }
@@ -374,7 +370,6 @@ finally
     try { Directory.Delete(settingsTempDir, true); } catch { }
 }
 
-if (repoRoot is not null)
 {
     var themeXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Styles", "CodaTheme.xaml"));
     var buttonsXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Styles", "CodaButtons.xaml"));
@@ -519,6 +514,10 @@ if (repoRoot is not null)
     AssertEqual(vm.DiscoverPageTitle, "新发现", "回归后页头恢复为新发现");
 }
 
+passed += await CodaOmni.Windows.Tests.StreamingExperienceTests.RunAsync(repoRoot);
+passed += await CodaOmni.Windows.Tests.LibrarySummaryTests.RunAsync();
+passed += await CodaOmni.Windows.Tests.LocalLibraryIndexTests.RunAllAsync();
+passed += await CodaOmni.Windows.Tests.DiscoveryTests.RunAsync();
 passed += CodaOmni.Windows.Tests.ProxyAndGroupingTests.RunAll(repoRoot);
 passed += CodaOmni.Windows.Tests.LyricsExperienceTests.RunAll(repoRoot);
 

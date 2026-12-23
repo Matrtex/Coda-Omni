@@ -20,16 +20,22 @@ public sealed class BridgeAuthClient
         _transport = transport ?? new BridgeHttpTransport();
     }
 
-    public async Task<List<PlatformAccountItem>> GetAuthSummaryAsync()
+    public async Task<List<PlatformAccountItem>> GetAuthSummaryAsync() =>
+        (await FetchAccountSnapshotAsync()).Accounts;
+
+    internal async Task<(List<PlatformAccountItem> Accounts, Dictionary<string, string> Owners)> FetchAccountSnapshotAsync()
     {
         var result = new List<PlatformAccountItem>();
+        var owners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             using var doc = await _transport.GetJsonAsync("/api/auth/summary");
-            if (doc is null || !doc.RootElement.TryGetProperty("platforms", out var list)) return result;
+            if (doc is null || !doc.RootElement.TryGetProperty("platforms", out var list))
+                throw new JsonException("缺少平台账号列表");
             foreach (var item in list.EnumerateArray())
             {
                 var src = item.GetProperty("source");
+                var sourceId = src.GetProperty("id").GetString() ?? string.Empty;
                 var auth = item.GetProperty("auth");
                 var channels = new List<QrChannelItem>();
                 if (auth.TryGetProperty("qrChannels", out var chArr) && chArr.ValueKind == JsonValueKind.Array)
@@ -49,6 +55,9 @@ public sealed class BridgeAuthClient
                 string? avatarUrl = null;
                 if (auth.TryGetProperty("profile", out var prof) && prof.ValueKind == JsonValueKind.Object)
                 {
+                    if (prof.TryGetProperty("id", out var userId) && userId.ValueKind is JsonValueKind.String or JsonValueKind.Number
+                        && userId.ToString() is not ("" or "0"))
+                        owners[sourceId] = "id:" + userId;
                     if (prof.TryGetProperty("nickname", out var nk)) nickname = nk.GetString() ?? string.Empty;
                     if (prof.TryGetProperty("avatarUrl", out var av) && av.ValueKind == JsonValueKind.String)
                     {
@@ -63,6 +72,9 @@ public sealed class BridgeAuthClient
                         avatarUrl = "https://" + avatarUrl[7..];
                     }
                 }
+                if (!owners.ContainsKey(sourceId) && auth.TryGetProperty("updatedAt", out var updated)
+                    && updated.ValueKind == JsonValueKind.Number)
+                    owners[sourceId] = "session:" + updated;
                 var memberLabel = string.Empty;
                 if (auth.TryGetProperty("membership", out var mem) && mem.ValueKind == JsonValueKind.Object)
                 {
@@ -92,7 +104,7 @@ public sealed class BridgeAuthClient
                     : 100;
                 result.Add(new PlatformAccountItem
                 {
-                    SourceId = src.GetProperty("id").GetString() ?? string.Empty,
+                    SourceId = sourceId,
                     PluginId = pluginId,
                     Name = src.GetProperty("name").GetString() ?? string.Empty,
                     ShortName = src.TryGetProperty("shortName", out var sn) ? sn.GetString() ?? string.Empty : string.Empty,
@@ -137,11 +149,11 @@ public sealed class BridgeAuthClient
                 });
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // 忽略离线异常
+            throw new InvalidOperationException("暂时无法刷新平台账号", ex);
         }
-        return result;
+        return (result, owners);
     }
 
     public async Task<QrSessionPayload> CreateQrAsync(string sourceId, string? channel = null)
@@ -272,12 +284,17 @@ public sealed class BridgeAuthClient
         await _transport.PostJsonAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/logout", new { });
     }
 
-    public async Task<(List<UserPlaylistItem> Playlists, List<SongItem> LikedSongs)> FetchLibraryAsync(string sourceId)
+    public async Task<(List<UserPlaylistItem> Playlists, List<SongItem> LikedSongs)> FetchLibraryAsync(
+        string sourceId, bool summary = false, CancellationToken cancellationToken = default)
     {
         var playlists = new List<UserPlaylistItem>();
         var songs = new List<SongItem>();
-        using var doc = await _transport.GetJsonAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/library");
-        if (doc is null) return (playlists, songs);
+        var path = $"/api/sources/{Uri.EscapeDataString(sourceId)}/library" + (summary ? "?summary=true" : "");
+        using var response = await _transport.Http.GetAsync(_transport.BuildUrl(path), cancellationToken)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (doc.RootElement.TryGetProperty("playlists", out var plArr) && plArr.ValueKind == JsonValueKind.Array)
         {
@@ -320,9 +337,16 @@ public sealed class BridgeAuthClient
                     CreatorName = creatorName,
                 });
             }
+            if (summary && plArr.GetArrayLength() != 0 && playlists.Count == 0)
+                throw new JsonException("歌单摘要内容无效");
+        }
+        else if (summary)
+        {
+            throw new JsonException("歌单摘要缺少列表");
         }
 
-        if (doc.RootElement.TryGetProperty("likedSongs", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        // 兼容尚未识别 summary 参数的旧版引擎，避免为侧栏构建整份红心曲目。
+        if (!summary && doc.RootElement.TryGetProperty("likedSongs", out var arr) && arr.ValueKind == JsonValueKind.Array)
         {
             foreach (var el in arr.EnumerateArray())
             {

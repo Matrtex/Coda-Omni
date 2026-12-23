@@ -248,9 +248,9 @@ public sealed partial class MainViewModel
     public Visibility HasHomeContentVisibility => HasAnyHomeFeed ? Visibility.Visible : Visibility.Collapsed;
     public Visibility EmptyHomeVisibility => (!IsLoadingHome && !HasAnyHomeFeed) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility EmptyHomeNeedPluginsVisibility =>
-        (!IsLoadingHome && !HasAnyHomeFeed && PlatformAccounts.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
+        (!IsLoadingHome && !HasAnyHomeFeed && BridgeOnline && PlatformAccounts.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility EmptyHomeOfflineVisibility =>
-        (!IsLoadingHome && !HasAnyHomeFeed && PlatformAccounts.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
+        (!IsLoadingHome && !HasAnyHomeFeed && (!BridgeOnline || PlatformAccounts.Count > 0)) ? Visibility.Visible : Visibility.Collapsed;
     public string EmptyHomeOfflineTitle => IsSingleSourceEmpty ? $"{SelectedSourceSelectorName} 暂时无法拉取推荐" : "当前处于离线状态";
     public string EmptyHomeOfflineDesc => IsSingleSourceEmpty
         ? "该音乐声源当前网络请求超时或暂未返回推荐数据，请稍后重试，或切换回全部声源浏览。"
@@ -315,26 +315,6 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(PlaylistSyncHintTitle));
         OnPropertyChanged(nameof(PlaylistSyncHintDesc));
         OnPropertyChanged(nameof(PlaylistSyncHintButtonLabel));
-    }
-
-    public async Task RefreshPluginsAsync()
-    {
-        Plugins.Clear();
-        foreach (var p in await _bridge.ListPluginsAsync()) Plugins.Add(p);
-    }
-
-    public async Task RefreshRecommendAsync()
-    {
-        var filter = SelectedPlatformId == "aggregate" ? null : SelectedPlatformId;
-        var (tracks, playlists, albums) = await _bridge.FetchRecommendBundleAsync(filter);
-        RecommendTracks.Clear();
-        foreach (var t in tracks) RecommendTracks.Add(t);
-        RecommendPlaylists.Clear();
-        foreach (var p in playlists) RecommendPlaylists.Add(p);
-        RecommendAlbums.Clear();
-        foreach (var a in albums) RecommendAlbums.Add(a);
-        RefreshCardPlayingStates();
-        NotifyHomeContentChanged();
     }
 
     public async Task TogglePlatformAsync(PlatformAccountItem platform)
@@ -440,25 +420,9 @@ public sealed partial class MainViewModel
         }
     }
 
-    public async Task RefreshPlatformAccountsAsync()
-    {
-        // 先同步远端目录权重（如 Apple Music 置顶），再读取已安装平台列表确保首屏即为最新顺序
-        var snap = await _bridge.Plugins.GetBootstrapAsync();
-        PlatformAccounts.Clear();
-        foreach (var item in await _bridge.Auth.GetAuthSummaryAsync())
-        {
-            PlatformAccounts.Add(item);
-        }
-
-        ApplyBootstrapSnapshot(snap);
-        await RefreshCloudPlaylistsAsync();
-        OnPropertyChanged(nameof(LoggedInSummaryBadge));
-        OnPropertyChanged(nameof(DesktopClientStatusText));
-        NotifyCatalogStateChanged();
-    }
-
     private void ApplyBootstrapSnapshot(BridgePluginClient.BootstrapSnapshot snap)
     {
+        _catalogVersion++;
         CatalogConfigured = snap.Configured;
         DiscoveryMode = snap.DiscoveryMode;
         DisclaimerAccepted = snap.DisclaimerAccepted;
@@ -471,16 +435,8 @@ public sealed partial class MainViewModel
             RepoUrlInput = string.Empty;
         }
         CatalogName = string.IsNullOrWhiteSpace(snap.CatalogName) ? "社区扩展目录" : snap.CatalogName;
-        RepoFeedItems.Clear();
-        AvailableRepoItems.Clear();
-        foreach (var item in snap.Platforms)
-        {
-            RepoFeedItems.Add(item);
-            if (!item.Installed || item.UpdateAvailable)
-            {
-                AvailableRepoItems.Add(item);
-            }
-        }
+        ReconcileRows(RepoFeedItems, snap.Platforms);
+        ReconcileRows(AvailableRepoItems, snap.Platforms.Where(p => !p.Installed || p.UpdateAvailable).ToArray());
         OnPropertyChanged(nameof(AllCatalogInstalledVisibility));
         OnPropertyChanged(nameof(AllCatalogInstalledSummary));
     }
@@ -542,7 +498,9 @@ public sealed partial class MainViewModel
     {
         try
         {
+            var version = _accountVersion;
             var (playlists, liked) = await _bridge.Auth.FetchLibraryAsync(platform.SourceId);
+            if (version != _accountVersion) return;
             MergeCloudPlaylists(platform.SourceId, playlists);
             var added = 0;
             foreach (var song in liked)
@@ -578,15 +536,6 @@ public sealed partial class MainViewModel
     {
         SelectedPlatformId = sourceId;
         ActivePage = "home";
-        IsLoadingHome = true;
-        try
-        {
-            await RefreshRecommendAsync();
-        }
-        finally
-        {
-            IsLoadingHome = false;
-            NotifyHomeContentChanged();
-        }
+        await RefreshRecommendAsync();
     }
 }

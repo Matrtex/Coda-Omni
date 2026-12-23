@@ -1,5 +1,6 @@
 // Windows 主视图模型搜索与新发现域：单源全局搜索、随机热词探索、平台筛选与 Apple Music 风格双态页头。
 
+using System.Collections.ObjectModel;
 using System.Windows;
 using CodaOmni.Windows.Models;
 
@@ -16,19 +17,24 @@ public sealed partial class MainViewModel
     private string _activeSearchQuery = string.Empty;
     private string _searchPlatformId = "aggregate";
     private string _searchDiscoveryTopic = string.Empty;
-    private bool _isLoadingSearchDiscovery;
     private bool _isSearching;
     private int _searchRequestGen;
     private int _searchSongCols = 3;
     private int _searchArtistCols = 7;
     private int _searchAlbumCols = 5;
 
-    public IEnumerable<SongItem> SearchDisplayedSongs =>
-        _expandAllSearchSongs ? SearchResults : SearchResults.Take(Math.Clamp(_searchSongCols, 2, 4) * 4);
+    private readonly ObservableCollection<SongItem> _searchRows = new();
+    private readonly ObservableCollection<ArtistItem> _artistRows = new();
+    private readonly ObservableCollection<AlbumItem> _albumRows = new();
 
-    public IEnumerable<ArtistItem> SearchDisplayedArtists => SearchArtists.Take(Math.Clamp(_searchArtistCols, 5, 10));
+    public IEnumerable<SongItem> SearchDisplayedSongs => _expandAllSearchSongs ? SearchResults :
+        VisibleRows(_searchRows, SearchResults.Take(Math.Clamp(_searchSongCols, 2, 4) * 4));
 
-    public IEnumerable<AlbumItem> SearchDisplayedAlbums => SearchAlbums.Take(Math.Clamp(_searchAlbumCols, 4, 8) * 2);
+    public IEnumerable<ArtistItem> SearchDisplayedArtists =>
+        VisibleRows(_artistRows, SearchArtists.Take(Math.Clamp(_searchArtistCols, 5, 10)));
+
+    public IEnumerable<AlbumItem> SearchDisplayedAlbums =>
+        VisibleRows(_albumRows, SearchAlbums.Take(Math.Clamp(_searchAlbumCols, 4, 8) * 2));
 
     public void UpdateSearchResponsiveColumns(int songCols, int artistCols, int albumCols)
     {
@@ -149,6 +155,7 @@ public sealed partial class MainViewModel
                 OnPropertyChanged(nameof(SearchClearBtnVisibility));
                 if (string.IsNullOrWhiteSpace(value) && IsShowingSearchResults)
                 {
+                    CancelActiveSearch();
                     ActiveSearchQuery = string.Empty;
                     _ = LoadRandomSearchDiscoveryAsync(forceRefresh: true);
                 }
@@ -156,60 +163,11 @@ public sealed partial class MainViewModel
         }
     }
 
-    public string SearchPlatformId
-    {
-        get => _searchPlatformId;
-        set => SetField(ref _searchPlatformId, value);
-    }
-
     public Visibility HasSearchSongsVisibility => SearchResults.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasSearchArtistsVisibility => SearchArtists.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasSearchAlbumsVisibility => SearchAlbums.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility SearchClearBtnVisibility =>
         string.IsNullOrEmpty(SearchKeyword) ? Visibility.Collapsed : Visibility.Visible;
-
-    /// 拉取指定平台实时热搜词（带 3 分钟内存缓存避免页面切换/换一批反复等待）；离线时退回本地/推荐曲目提取的随机候选词。
-    public async Task RefreshHotSearchKeywordsAsync(string? sourceId = null, bool forceNetwork = false)
-    {
-        var sid = string.IsNullOrWhiteSpace(sourceId) ? SearchPlatformId : sourceId;
-        var cacheKey = string.IsNullOrWhiteSpace(sid) ? "aggregate" : sid.Trim();
-        List<string> fetched;
-        if (!forceNetwork &&
-            _hotKeywordsCache.TryGetValue(cacheKey, out var cached) &&
-            cached.ExpiresAt > DateTimeOffset.UtcNow &&
-            cached.Keywords.Count > 0)
-        {
-            fetched = cached.Keywords.ToList();
-            ShuffleList(fetched);
-        }
-        else
-        {
-            fetched = BridgeOnline
-                ? await _bridge.FetchHotSearchKeywordsAsync(cacheKey)
-                : new List<string>();
-            if (fetched.Count > 0)
-            {
-                _hotKeywordsCache[cacheKey] = (DateTimeOffset.UtcNow.AddMinutes(3), fetched.ToList());
-            }
-        }
-        if (fetched.Count == 0)
-        {
-            var pool = RecommendTracks.Concat(LocalTracks)
-                .SelectMany(s => new[] { s.PrimaryArtistName, s.Title })
-                .Select(s => s?.Trim() ?? string.Empty)
-                .Where(s => !string.IsNullOrEmpty(s) && s != "未知歌手" && s.Length <= 14)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            ShuffleList(pool);
-            fetched = pool.Take(16).ToList();
-        }
-        if (fetched.Count > 0)
-        {
-            HotSearchKeywords.Clear();
-            foreach (var kw in fetched) HotSearchKeywords.Add(kw);
-        }
-        OnPropertyChanged(nameof(HasHotSearchKeywordsVisibility));
-    }
 
     /// 侧栏点击「新发现」导航：若当前处于搜索结果态则退出搜索回归随机探索，确保「新发现」与「搜索框」职责独立。
     public void OpenDiscoverView()
@@ -226,8 +184,18 @@ public sealed partial class MainViewModel
         }
     }
 
+    private void CancelActiveSearch()
+    {
+        _searchRequestGen++;
+        _discoveryVersion++;
+        _isLoadingSearchDiscovery = false;
+        _searchCts?.Cancel();
+        _isSearching = false;
+    }
+
     public void ClearSearch()
     {
+        CancelActiveSearch();
         _searchKeyword = string.Empty;
         _activeSearchQuery = string.Empty;
         OnPropertyChanged(nameof(SearchKeyword));
@@ -241,35 +209,6 @@ public sealed partial class MainViewModel
         _ = LoadRandomSearchDiscoveryAsync(forceRefresh: true);
     }
 
-    /// 新发现页未输入关键词时，从平台实时热搜随机抽取主题拉取单曲/歌手/专辑，杜绝固定死数据或空屏。
-    public async Task LoadRandomSearchDiscoveryAsync(bool forceRefresh = false)
-    {
-        if (IsShowingSearchResults || !string.IsNullOrWhiteSpace(SearchKeyword)) return;
-        if (!forceRefresh && SearchResults.Count > 0 && !string.IsNullOrWhiteSpace(SearchDiscoveryTopic)) return;
-        if (_isLoadingSearchDiscovery) return;
-        _isLoadingSearchDiscovery = true;
-        try
-        {
-            if (HotSearchKeywords.Count == 0)
-            {
-                await RefreshHotSearchKeywordsAsync(SearchPlatformId);
-            }
-            var candidates = HotSearchKeywords
-                .Where(k => !string.IsNullOrWhiteSpace(k) && !string.Equals(k, _searchDiscoveryTopic, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (candidates.Count == 0) candidates = HotSearchKeywords.ToList();
-            if (candidates.Count == 0) return;
-
-            var picked = candidates[Random.Shared.Next(candidates.Count)];
-            SearchDiscoveryTopic = picked;
-            await ExecuteSearchQueryAsync(picked, includeLocalMatches: false, shuffleResults: true);
-        }
-        finally
-        {
-            _isLoadingSearchDiscovery = false;
-        }
-    }
-
     public async Task SearchAsync()
     {
         var kw = SearchKeyword.Trim();
@@ -279,6 +218,7 @@ public sealed partial class MainViewModel
             await LoadRandomSearchDiscoveryAsync(forceRefresh: true);
             return;
         }
+        CancelActiveSearch();
         SearchDiscoveryTopic = string.Empty;
         ActiveSearchQuery = kw;
         await ExecuteSearchQueryAsync(kw, includeLocalMatches: true, shuffleResults: false);
@@ -312,18 +252,27 @@ public sealed partial class MainViewModel
         var gen = ++_searchRequestGen;
         _searchCts?.Cancel();
         _searchCts?.Dispose();
-        _searchCts = new CancellationTokenSource();
+        _searchCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var ct = _searchCts.Token;
 
         var platformKey = string.IsNullOrWhiteSpace(SearchPlatformId) ? "aggregate" : SearchPlatformId.Trim();
         var isAggregate = string.Equals(platformKey, "aggregate", StringComparison.OrdinalIgnoreCase);
 
         _expandAllSearchSongs = false;
-        var localHits = includeLocalMatches
-            ? LocalTracks.Where(s =>
-                s.Title.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
-                s.ArtistText.Contains(kw, StringComparison.OrdinalIgnoreCase)).ToList()
-            : new List<SongItem>();
+        var localHits = new List<SongItem>();
+        if (includeLocalMatches || !BridgeOnline)
+        {
+            try
+            {
+                localHits = await SearchLocalTracksAsync(kw, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            if (_searchRequestGen != gen || ct.IsCancellationRequested) return;
+            SyncTrackListPlayingStates(localHits);
+        }
 
         // 命中本地 120s 内存缓存（含「综合」自动回填到各单平台的切片）时 0ms 秒切，彻底消除「一直在搜索中」
         if (!shuffleResults
@@ -338,11 +287,9 @@ public sealed partial class MainViewModel
         }
 
         _isSearching = true;
-        SearchResults.Clear();
-        SearchArtists.Clear();
-        SearchAlbums.Clear();
-        foreach (var local in localHits) SearchResults.Add(local);
-        NotifySearchResultsChanged();
+        // 同平台“换一批”保留当前行，首个有内容的响应到达后再替换。
+        var retainDiscovery = shuffleResults && BridgeOnline && SearchDiscoveryTopic.Length != 0;
+        if (!retainDiscovery) ApplySearchResultLists(localHits, [], []);
         NotifyDiscoverHeaderChanged();
 
         try
@@ -393,6 +340,8 @@ public sealed partial class MainViewModel
                         (bucketSrcId, bucketSongs, bucketArtists, bucketAlbums) =>
                         {
                             if (_searchRequestGen != gen || ct.IsCancellationRequested) return;
+                            if (bucketSongs.Count + bucketArtists.Count + bucketAlbums.Count == 0) return;
+                            if (shuffleResults) SearchDiscoveryTopic = kw;
                             CacheSearchSlice(bucketSrcId, kw, bucketSongs, bucketArtists, bucketAlbums);
 
                             if (shuffleResults)
@@ -450,7 +399,16 @@ public sealed partial class MainViewModel
                         ShuffleList(allArtists);
                         ShuffleList(allAlbums);
                     }
-                    ApplySearchResultLists(localHits.Concat(allSongs), allArtists, allAlbums);
+                    if (!retainDiscovery || allSongs.Count + allArtists.Count + allAlbums.Count > 0)
+                    {
+                        if (shuffleResults) SearchDiscoveryTopic = kw;
+                        ApplySearchResultLists(localHits.Concat(allSongs), allArtists, allAlbums);
+                    }
+                }
+                if (retainDiscovery && allSongs.Count + allArtists.Count + allAlbums.Count == 0)
+                {
+                    StatusMessage = "没有新的探索结果，已保留上次内容";
+                    return;
                 }
 
                 if (!shuffleResults)
@@ -462,6 +420,10 @@ public sealed partial class MainViewModel
             {
                 StatusMessage = $"搜索“{kw}”找到 {SearchResults.Count} 首单曲、{SearchArtists.Count} 位歌手、{SearchAlbums.Count} 张专辑";
             }
+        }
+        catch (Exception ex) when (IsRefreshFailure(ex))
+        {
+            if (_searchRequestGen == gen) StatusMessage = "部分平台暂时无法返回搜索结果";
         }
         finally
         {
@@ -495,36 +457,36 @@ public sealed partial class MainViewModel
             return (null, string.IsNullOrWhiteSpace(sourceName) ? sourceId : sourceName, "#8E8E93");
         }
 
-        SearchResults.Clear();
-        SearchArtists.Clear();
-        SearchAlbums.Clear();
-        foreach (var s in songs)
+        var newSongs = songs.ToList();
+        var newArtists = artists.ToList();
+        var newAlbums = albums.ToList();
+        foreach (var s in newSongs)
         {
             var b = ResolveBadge(s.SourceId, s.SourceName);
             s.SourceIconUrl = b.Icon;
             s.SourceShortName = b.ShortName;
             s.SourceBrandColor = b.Brand;
             s.ShowSourceBadge = showBadge;
-            SearchResults.Add(s);
         }
-        foreach (var a in artists)
+        foreach (var a in newArtists)
         {
             var b = ResolveBadge(a.SourceId, a.SourceName);
             a.SourceIconUrl = b.Icon;
             a.SourceShortName = b.ShortName;
             a.SourceBrandColor = b.Brand;
             a.ShowSourceBadge = showBadge;
-            SearchArtists.Add(a);
         }
-        foreach (var al in albums)
+        foreach (var al in newAlbums)
         {
             var b = ResolveBadge(al.SourceId, al.SourceName);
             al.SourceIconUrl = b.Icon;
             al.SourceShortName = b.ShortName;
             al.SourceBrandColor = b.Brand;
             al.ShowSourceBadge = showBadge;
-            SearchAlbums.Add(al);
         }
+        ReconcileRows(SearchResults, newSongs);
+        ReconcileRows(SearchArtists, newArtists);
+        ReconcileRows(SearchAlbums, newAlbums);
         NotifySearchResultsChanged();
     }
 

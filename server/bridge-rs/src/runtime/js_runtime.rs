@@ -1,6 +1,6 @@
 // QuickJS 独立隔离沙盒执行器：为每个插件或洛雪脚本启动独立轻量 Actor，支持异步 Promise 与超时保护。
 
-use crate::runtime::host_net::handle_async_op;
+use crate::runtime::host_net::{coda_fetch, handle_async_op};
 use crate::runtime::host_ops::{handle_sync_op, SandboxState};
 use crate::runtime::shims::{BASE_POLYFILL_JS, CODA_SHIM_JS, LX_SHIM_JS, QPLUG_SHIM_JS};
 use rquickjs::function::Async;
@@ -208,6 +208,9 @@ pub async fn spawn_sandbox_actor(
 
                         match kind {
                             SandboxKind::Coda => {
+                                let fetch = coda_fetch(ctx.clone(), state.clone())
+                                    .map_err(|e| format_js_error(&ctx, e))?;
+                                globals.set("__host_fetch", fetch).map_err(|e| format_js_error(&ctx, e))?;
                                 ctx.eval::<(), _>(CODA_SHIM_JS)
                                     .map_err(|e| format_js_error(&ctx, e))?;
                                 let boot_fn: Function = globals
@@ -262,6 +265,9 @@ pub async fn spawn_sandbox_actor(
                             args_json,
                             reply,
                         } => {
+                            if reply.is_closed() {
+                                continue;
+                            }
                             let res: Result<Value, String> = js_ctx
                                 .async_with(async |ctx| {
                                     let globals = ctx.globals();

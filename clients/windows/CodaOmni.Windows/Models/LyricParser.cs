@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using CodaOmni.Windows.Services;
 
 namespace CodaOmni.Windows.Models;
 
@@ -469,13 +470,26 @@ public static partial class LyricParser
 
     private static void MergeAuxLines(List<LyricLineItem> lines, List<LyricLineItem> auxLines, bool isTranslation)
     {
+        if (auxLines.Count == 0) return;
+        // 主副时间轴均已排序，双指针向前匹配，距离相同时保留最先出现的行。
+        var current = 0;
+        var next = 1;
         foreach (var line in lines)
         {
-            // 放宽至 650ms 容差，确保网易云 YRC 逐字行与 LRC 翻译行间的轻微起点差仍能精准匹配
-            var best = auxLines
-                .OrderBy(t => Math.Abs(t.StartMs - line.StartMs))
-                .FirstOrDefault(t => Math.Abs(t.StartMs - line.StartMs) <= 650);
-            if (best is null || string.IsNullOrWhiteSpace(best.Text) || best.Text == "//") continue;
+            while (next < auxLines.Count)
+            {
+                if (auxLines[next].StartMs == auxLines[current].StartMs)
+                {
+                    next++;
+                    continue;
+                }
+                if (Math.Abs(auxLines[next].StartMs - line.StartMs) >= Math.Abs(auxLines[current].StartMs - line.StartMs))
+                    break;
+                current = next++;
+            }
+            var best = auxLines[current];
+            if (Math.Abs(best.StartMs - line.StartMs) > 650 || string.IsNullOrWhiteSpace(best.Text) || best.Text == "//")
+                continue;
             if (isTranslation) line.Translation = best.Text;
             else line.Romanization = best.Text;
         }
@@ -483,8 +497,9 @@ public static partial class LyricParser
 
     private static List<LyricLineItem> ParseRawLrcLines(string text)
     {
-        var timeline = new List<(long StartMs, string Content)>();
         if (string.IsNullOrWhiteSpace(text)) return new List<LyricLineItem>();
+        if (RustAudioSession.TryParseLrc(text) is { } parsed) return parsed;
+        var timeline = new List<(long StartMs, string Content)>();
 
         foreach (var raw in text.Split('\n'))
         {

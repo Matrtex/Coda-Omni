@@ -14,6 +14,8 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
 
+mod assets;
+
 const DEFAULT_UPDATE_REPO: &str = "Matrtex/Coda-Omni";
 
 #[derive(Clone, Serialize)]
@@ -47,12 +49,14 @@ impl Default for UpdateDownloadStatus {
 }
 
 pub struct UpdateManager {
+    downloads: RwLock<Vec<assets::Asset>>,
     pub status: RwLock<UpdateDownloadStatus>,
 }
 
 impl Default for UpdateManager {
     fn default() -> Self {
         Self {
+            downloads: RwLock::new(Vec::new()),
             status: RwLock::new(UpdateDownloadStatus::default()),
         }
     }
@@ -63,6 +67,8 @@ impl Default for UpdateManager {
 pub(crate) struct CheckUpdateQuery {
     platform: Option<String>,
     current_version: Option<String>,
+    #[serde(default)]
+    delta: bool,
 }
 
 #[derive(Deserialize)]
@@ -128,19 +134,6 @@ fn pick_platform_asset(assets: &[Value], platform: &str) -> Option<(String, Stri
         }
     }
     None
-}
-
-fn is_trusted_update_url(raw: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(raw) else {
-        return false;
-    };
-    if parsed.scheme() != "https" {
-        return false;
-    }
-    let host = parsed.host_str().unwrap_or("").to_lowercase();
-    host == "github.com"
-        || host == "api.github.com"
-        || host.ends_with(".githubusercontent.com")
 }
 
 /// 检查 GitHub Releases 最新发行版与对应平台安装包信息。
@@ -256,9 +249,25 @@ pub(crate) async fn check_update(
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    let (asset_name, asset_url, asset_size) =
+    let (mut asset_name, mut asset_url, mut asset_size) =
         pick_platform_asset(&assets, &platform).unwrap_or_default();
-
+    let verified = assets::verified(&assets, &repo, tag);
+    if has_update && q.delta && platform == "windows" {
+        let available = verified.clone();
+        let from = current.clone();
+        let to = latest.clone();
+        let patch = tokio::task::spawn_blocking(move || {
+            let exe = std::env::current_exe().ok()?;
+            assets::select_delta(exe.parent()?, &available, &from, &to, asset_size)
+        }).await.ok().flatten();
+        if let Some(patch) = patch {
+            (asset_name, asset_url, asset_size) = (patch.name, patch.url, patch.size);
+        }
+    }
+    let digest = verified.iter().find(|a| a.name == asset_name).map(|a| a.digest.clone());
+    if let Ok(mut downloads) = st.update_manager.downloads.write() {
+        *downloads = verified;
+    }
     let message = if has_update {
         format!("发现新版本 v{latest}（当前 v{current}），支持一键热更新")
     } else {
@@ -279,6 +288,7 @@ pub(crate) async fn check_update(
         "assetName": asset_name,
         "assetUrl": asset_url,
         "assetSize": asset_size,
+        "assetSha256": digest,
         "hotUpdateSupported": true,
         "message": message
     }))
@@ -289,27 +299,27 @@ pub(crate) async fn download_update(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<DownloadUpdateBody>,
 ) -> Response {
-    if !is_trusted_update_url(&body.url) {
-        return err_resp(StatusCode::FORBIDDEN, "仅允许从受信任的官方 GitHub Release 源下载更新包");
-    }
-    let clean_name: String = body
-        .asset_name
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-        .collect();
-    if clean_name.is_empty() {
-        return err_resp(StatusCode::BAD_REQUEST, "更新文件名无效");
-    }
-
+    let Some(asset) = st.update_manager.downloads.read().ok().and_then(|entries| {
+        entries.iter().find(|a| a.url == body.url && a.name == body.asset_name).cloned()
+    }) else {
+        return err_resp(StatusCode::FORBIDDEN, "更新包不在已校验的发行清单中，请重新检查更新");
+    };
+    let clean_name = asset.name;
     let version = body.version.unwrap_or_else(|| BRIDGE_VERSION.to_string());
     let updates_dir = st.data_dir.join("updates");
     if let Err(e) = std::fs::create_dir_all(&updates_dir) {
         return err_resp(StatusCode::INTERNAL_SERVER_ERROR, format!("创建更新目录失败: {e}"));
     }
-    let target_path: PathBuf = updates_dir.join(&clean_name);
+    let mut target_path: PathBuf = updates_dir.join(&clean_name);
+    if clean_name.ends_with(".codadelta") {
+        target_path.set_extension("exe");
+    }
 
     {
         if let Ok(mut guard) = st.update_manager.status.write() {
+            if guard.state == "downloading" {
+                return err_resp(StatusCode::CONFLICT, "已有下载正在进行");
+            }
             *guard = UpdateDownloadStatus {
                 state: "downloading".to_string(),
                 version: version.clone(),
@@ -352,7 +362,7 @@ pub(crate) async fn download_update(
             return;
         }
 
-        let total = res.content_length().unwrap_or(0);
+        let total = asset.size;
         let temp_path = target_bg.with_extension("part");
         let Ok(mut file) = tokio::fs::File::create(&temp_path).await else {
             if let Ok(mut guard) = st_bg.update_manager.status.write() {
@@ -364,8 +374,14 @@ pub(crate) async fn download_update(
 
         let mut hasher = Sha256::new();
         let mut downloaded: u64 = 0;
-        while let Ok(Some(chunk)) = res.chunk().await {
+        let complete = loop {
+            let chunk = match res.chunk().await {
+                Ok(Some(chunk)) if downloaded + chunk.len() as u64 <= total => chunk,
+                Ok(None) => break downloaded == total,
+                _ => break false,
+            };
             if file.write_all(&chunk).await.is_err() {
+                drop(file);
                 let _ = tokio::fs::remove_file(&temp_path).await;
                 if let Ok(mut guard) = st_bg.update_manager.status.write() {
                     guard.state = "error".to_string();
@@ -384,14 +400,20 @@ pub(crate) async fn download_update(
                     0.0
                 };
             }
-        }
-        let _ = file.flush().await;
+        };
+        let flushed = file.flush().await.is_ok();
         drop(file);
-        if tokio::fs::rename(&temp_path, &target_bg).await.is_err() {
-            let _ = tokio::fs::copy(&temp_path, &target_bg).await;
-            let _ = tokio::fs::remove_file(&temp_path).await;
-        }
         let digest = hex::encode(hasher.finalize());
+        if !complete || !flushed || digest != asset.digest
+            || tokio::fs::rename(&temp_path, &target_bg).await.is_err()
+        {
+            let _ = tokio::fs::remove_file(&temp_path).await;
+            if let Ok(mut guard) = st_bg.update_manager.status.write() {
+                guard.state = "error".to_string();
+                guard.message = "更新下载不完整、摘要不一致或写入失败，请重新下载".to_string();
+            }
+            return;
+        }
         if let Ok(mut guard) = st_bg.update_manager.status.write() {
             guard.state = "ready".to_string();
             guard.downloaded_bytes = downloaded;

@@ -31,10 +31,6 @@ public partial class SearchPageView : UserControl
             if (IsVisible && Vm is not null)
             {
                 UpdateResponsiveLayout(ActualWidth);
-                if (Vm.HotSearchKeywords.Count == 0)
-                {
-                    await Vm.RefreshHotSearchKeywordsAsync(Vm.SearchPlatformId);
-                }
                 UpdateHotSearchEdgeFade();
                 if (!Vm.IsShowingSearchResults && string.IsNullOrWhiteSpace(Vm.SearchKeyword))
                 {
@@ -157,7 +153,6 @@ public partial class SearchPageView : UserControl
         }
         else
         {
-            await Vm.RefreshHotSearchKeywordsAsync(sourceId);
             await Vm.LoadRandomSearchDiscoveryAsync(forceRefresh: true);
         }
     }

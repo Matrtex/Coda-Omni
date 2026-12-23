@@ -125,7 +125,7 @@
 | --- | --- | --- | --- |
 | 核心引擎 & 桥接服务 | `core/`、`server/` | TypeScript / Rust (QuickJS) / Node.js | ✅ 已发布 |
 | **Web / PWA** | `clients/web/` | React 19 + Vite + WebGL2 | ✅ 已发布 |
-| **Windows** | `clients/windows/` | .NET 10 WPF + HLSL | ✅ 已发布 |
+| **Windows** | `clients/windows/` | WPF + Rust 音频、曲库与离线安装器 | ✅ 已发布 |
 | **Linux** | `clients/linux/` | GTK4 + Libadwaita + GStreamer | ✅ 已发布 |
 | **Android & Wear OS** | `clients/android/` | Kotlin + Jetpack Compose + Media3 | ✅ 已发布 |
 | **Apple 全端** | `apple/` | SwiftUI (iOS 15+ / iPadOS / macOS / watchOS) | ✅ 已发布 |

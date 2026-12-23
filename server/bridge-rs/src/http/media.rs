@@ -2,7 +2,7 @@
 
 use super::{err_resp, ok, BridgeState};
 use crate::domain::models::{extract_artist_text, PluginEnableMode};
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::Json;
@@ -12,7 +12,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const RECOMMEND_SOURCE_TIMEOUT_MS: u64 = 10_000;
 const DETAIL_SOURCE_TIMEOUT_MS: u64 = 5_000;
 const DETAIL_CACHE_TTL_SECS: u64 = 300;
 
@@ -37,22 +36,6 @@ pub(super) fn shuffle_slice<T>(items: &mut [T]) {
         let j = (state as usize) % (i + 1);
         items.swap(i, j);
     }
-}
-
-fn interleave_buckets(buckets: Vec<Vec<Value>>) -> Vec<Value> {
-    if buckets.len() <= 1 {
-        return buckets.into_iter().next().unwrap_or_default();
-    }
-    let max_len = buckets.iter().map(|b| b.len()).max().unwrap_or(0);
-    let mut merged = Vec::new();
-    for idx in 0..max_len {
-        for b in &buckets {
-            if let Some(item) = b.get(idx) {
-                merged.push(item.clone());
-            }
-        }
-    }
-    merged
 }
 
 /// 若插件返回了带 coverReferer 的封面地址，自动转为本地防盗链图片代理路径。
@@ -89,129 +72,6 @@ fn rewrite_detail_covers(detail: &mut Value) {
             }
         }
     }
-}
-
-#[derive(Deserialize)]
-pub(crate) struct RecommendQuery {
-    #[serde(rename = "pluginId")]
-    plugin_id: Option<String>,
-}
-
-/// 并发聚合全部已启用插件的推荐曲目、精选/每日歌单与新碟专辑（个人推荐置顶、其余随机洗牌并跨源交错）。
-pub(crate) async fn aggregate_recommend(
-    State(st): State<Arc<BridgeState>>,
-    Query(q): Query<RecommendQuery>,
-) -> Response {
-    let filter_id = q.plugin_id.unwrap_or_default();
-    let targets: Vec<_> = st
-        .plugin_manager
-        .list_sources()
-        .into_iter()
-        .filter(|s| s.mode == PluginEnableMode::Enabled)
-        .filter(|s| {
-            filter_id.is_empty()
-                || filter_id.eq_ignore_ascii_case("aggregate")
-                || s.id == filter_id
-                || s.plugin_id == filter_id
-        })
-        .collect();
-
-    let mut handles = Vec::with_capacity(targets.len());
-    for src in targets {
-        let st_cl = st.clone();
-        handles.push(tokio::spawn(async move {
-            let mut s_tracks: Vec<Value> = Vec::new();
-            let mut s_pls: Vec<Value> = Vec::new();
-            let mut s_albs: Vec<Value> = Vec::new();
-
-            let tag = |mut v: Value, sid: &str, sname: &str| -> Value {
-                if let Some(obj) = v.as_object_mut() {
-                    obj.entry("sourceId").or_insert_with(|| Value::String(sid.to_string()));
-                    obj.entry("sourceName").or_insert_with(|| Value::String(sname.to_string()));
-                }
-                rewrite_item_cover_proxy(&mut v);
-                v
-            };
-
-            if src.capabilities.iter().any(|c| c == "recommendations@1") {
-                let rec_res = tokio::time::timeout(
-                    Duration::from_millis(RECOMMEND_SOURCE_TIMEOUT_MS),
-                    st_cl
-                        .plugin_manager
-                        .invoke_capability(&src.id, "recommendations@1", "getRecommendations", &[]),
-                )
-                .await;
-                if let Ok(Ok(payload)) = rec_res {
-                    if let Some(arr) = payload.get("songs").or_else(|| payload.get("tracks")).and_then(|v| v.as_array()) {
-                        s_tracks.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
-                    }
-                    if let Some(arr) = payload.get("playlists").and_then(|v| v.as_array()) {
-                        s_pls.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
-                    }
-                    if let Some(arr) = payload.get("albums").and_then(|v| v.as_array()) {
-                        s_albs.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
-                    }
-                } else {
-                    if let Ok(Ok(Value::Array(arr))) = tokio::time::timeout(
-                        Duration::from_millis(RECOMMEND_SOURCE_TIMEOUT_MS),
-                        st_cl.plugin_manager.invoke_capability(&src.id, "recommendations@1", "getRecommendedSongs", &[]),
-                    )
-                    .await
-                    {
-                        s_tracks.extend(arr.into_iter().map(|x| tag(x, &src.id, &src.name)));
-                    }
-                    if let Ok(Ok(Value::Array(arr))) = tokio::time::timeout(
-                        Duration::from_millis(RECOMMEND_SOURCE_TIMEOUT_MS),
-                        st_cl.plugin_manager.invoke_capability(&src.id, "recommendations@1", "getRecommendedPlaylists", &[]),
-                    )
-                    .await
-                    {
-                        s_pls.extend(arr.into_iter().map(|x| tag(x, &src.id, &src.name)));
-                    }
-                }
-            } else if src.capabilities.iter().any(|c| c == "recommend@1") {
-                if let Ok(Ok(payload)) = tokio::time::timeout(
-                    Duration::from_millis(RECOMMEND_SOURCE_TIMEOUT_MS),
-                    st_cl.plugin_manager.invoke_capability(&src.id, "recommend@1", "getHome", &[]),
-                )
-                .await
-                {
-                    if let Some(arr) = payload.get("songs").or_else(|| payload.get("tracks")).and_then(|v| v.as_array()) {
-                        s_tracks.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
-                    }
-                    if let Some(arr) = payload.get("playlists").and_then(|v| v.as_array()) {
-                        s_pls.extend(arr.iter().cloned().map(|x| tag(x, &src.id, &src.name)));
-                    }
-                }
-            }
-
-            shuffle_slice(&mut s_tracks);
-            let (mut personal, mut general): (Vec<Value>, Vec<Value>) = s_pls
-                .into_iter()
-                .partition(|p| p.get("isPersonalized").and_then(|v| v.as_bool()).unwrap_or(false));
-            shuffle_slice(&mut general);
-            personal.extend(general);
-            shuffle_slice(&mut s_albs);
-            (s_tracks, personal, s_albs)
-        }));
-    }
-
-    let mut track_buckets = Vec::new();
-    let mut pl_buckets = Vec::new();
-    let mut alb_buckets = Vec::new();
-    for h in handles {
-        if let Ok((t, p, a)) = h.await {
-            if !t.is_empty() { track_buckets.push(t); }
-            if !p.is_empty() { pl_buckets.push(p); }
-            if !a.is_empty() { alb_buckets.push(a); }
-        }
-    }
-
-    ok(json!({
-        "tracks": interleave_buckets(track_buckets),
-        "playlists": interleave_buckets(pl_buckets),
-        "albums": interleave_buckets(alb_buckets),
-    }))
 }
 
 #[derive(Deserialize)]

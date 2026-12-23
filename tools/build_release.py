@@ -6,14 +6,13 @@ import argparse
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 import zipfile
 from pathlib import Path
 
 from build_linux_deb import build_linux_deb
+from build_windows import build_windows
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -56,88 +55,27 @@ def main() -> int:
         env['CODA_BOOTSTRAP_REPO_URL'] = bootstrap_url
         print(f'[INFO] 已注入发布期云端默认平台目录: {bootstrap_url}')
     else:
-        print('[INFO] 构建 Coda-Omni 全平台原生安装包（内置 7 大合规音乐平台与热更新支持）')
+        print('[INFO] 构建 Coda-Omni 全平台原生安装包（纯插件模式与热更新支持）')
 
-    # 1. 构建单文件 Rust 轻量音源引擎
-    run_cmd(['cargo', 'build', '--release', '--manifest-path', 'server/bridge-rs/Cargo.toml'], env=env)
-    bridge_exe = ROOT / 'server' / 'bridge-rs' / 'target' / 'release' / 'coda-bridge.exe'
+    # 1. Windows 仅发离线完整版，依赖运行时随应用分发一次。
+    win_artifacts = build_windows(out_dir, build_env=env)
 
-    # 2. Windows 正式安装包 Setup.exe（含图形向导、开始菜单/桌面快捷方式、应用和功能卸载注册及 /SILENT 热更新）
-    with tempfile.TemporaryDirectory(prefix='coda-win-setup-') as tmp:
-        tmp_path = Path(tmp)
-        app_stage = tmp_path / 'app'
-        setup_stage = tmp_path / 'setup'
-        payload_zip = tmp_path / 'CodaOmniPayload.zip'
-
-        run_cmd(
-            [
-                'dotnet',
-                'publish',
-                'clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj',
-                '-c',
-                'Release',
-                '-r',
-                'win-x64',
-                '--self-contained',
-                'true',
-                '-p:PublishSingleFile=false',
-                '-p:DebugType=none',
-                '-p:DebugSymbols=false',
-                '-p:EmbeddedBridgeBinaryPath=__NONE__',
-                '-o',
-                str(app_stage),
-                '-v',
-                'quiet',
-            ],
-            env=env,
-        )
-        if bridge_exe.exists():
-            shutil.copy2(bridge_exe, app_stage / 'coda-bridge.exe')
-        zip_dir(app_stage, payload_zip, compresslevel=7)
-
-        run_cmd(
-            [
-                'dotnet',
-                'publish',
-                'clients/windows/CodaOmni.Setup/CodaOmni.Setup.csproj',
-                '-c',
-                'Release',
-                '-r',
-                'win-x64',
-                '--self-contained',
-                'true',
-                '-p:PublishSingleFile=true',
-                '-p:EnableCompressionInSingleFile=true',
-                '-p:IncludeNativeLibrariesForSelfExtract=true',
-                '-p:DebugType=none',
-                '-p:DebugSymbols=false',
-                f'-p:PayloadZipPath={payload_zip}',
-                '-o',
-                str(setup_stage),
-                '-v',
-                'quiet',
-            ],
-            env=env,
-        )
-        win_setup = out_dir / f'Coda-Omni-{version}-Windows-x64-Setup.exe'
-        shutil.copy2(setup_stage / 'CodaOmniSetup.exe', win_setup)
-
-    # 3. Linux 标准 Debian/Ubuntu (.deb) 原生安装包
+    # 2. Linux 标准 Debian/Ubuntu (.deb) 原生安装包
     linux_deb = build_linux_deb(version, out_dir / f'Coda-Omni-{version}-Linux-amd64.deb')
 
-    # 4. Web / PWA 生产安装包
+    # 3. Web / PWA 生产安装包
     npm_bin = 'npm.cmd' if os.name == 'nt' else 'npm'
     run_cmd([npm_bin, 'run', 'build:web'], env=env)
     web_zip = out_dir / f'Coda-Omni-{version}-Web.zip'
     zip_dir(ROOT / 'clients' / 'web' / 'dist', web_zip)
 
-    # 5. 全平台小程序与轻应用成品包
+    # 4. 全平台小程序与轻应用成品包
     run_cmd([sys.executable, 'tools/build_miniapp_targets.py'], env=env)
     mini_zip = out_dir / f'Coda-Omni-{version}-Miniapps.zip'
     zip_dir(ROOT / 'miniapps', mini_zip)
 
-    # 6. 生成 SHA-256 校验清单
-    artifacts = [win_setup, linux_deb, web_zip, mini_zip]
+    # 5. 生成 SHA-256 校验清单
+    artifacts = [*win_artifacts, linux_deb, web_zip, mini_zip]
     lines = [f'{sha256_file(p)}  {p.name}' for p in artifacts]
     (out_dir / 'SHA256SUMS.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 

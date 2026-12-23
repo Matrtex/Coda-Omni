@@ -175,7 +175,6 @@ def check_workspace_versions(errors: list[str], expected_version: str | None = N
     regex_targets = [
         ('apple/project.yml', r'MARKETING_VERSION:\s*"([^"]+)"'),
         ('clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj', r'<Version>([^<]+)</Version>'),
-        ('clients/windows/CodaOmni.Setup/CodaOmni.Setup.csproj', r'<Version>([^<]+)</Version>'),
         ('clients/linux/pyproject.toml', r'version\s*=\s*"([^"]+)"'),
         ('clients/linux/src/coda_omni_linux/__init__.py', r"__version__\s*=\s*'([^']+)'"),
         ('clients/android/app/build.gradle.kts', r'versionName\s*=\s*"([^"]+)"'),

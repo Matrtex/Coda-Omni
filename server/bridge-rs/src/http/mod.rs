@@ -3,8 +3,10 @@
 pub mod auth;
 pub mod bootstrap;
 pub mod discovery;
+mod image_cache;
 mod media;
 mod media_playback;
+mod media_recommend;
 mod media_search;
 pub mod network;
 mod plugins;
@@ -192,7 +194,8 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
             get(network::get_proxy_config).put(network::update_proxy_config),
         )
         .route("/api/network/proxy/test", post(network::test_proxy_connectivity))
-        .route("/api/recommend", get(media::aggregate_recommend))
+        .route("/api/recommend", get(media_recommend::aggregate_recommend))
+        .route("/api/recommend/stream", get(media_recommend::recommend_stream))
         .route("/api/comments", post(media::resolve_comments))
         .route("/api/detail", post(media::resolve_detail))
         .route("/api/search/hot", get(media_playback::hot_search_keywords))
@@ -232,6 +235,7 @@ async fn health(State(st): State<Arc<BridgeState>>) -> Response {
         "alwaysProxyAudio": true,
         "catalogDetail": true,
         "recommendShelves": true,
+        "recommendStream": true,
         "commentTotals": true,
         "hotSearch": true,
         "networkProxy": true,
@@ -239,6 +243,7 @@ async fn health(State(st): State<Arc<BridgeState>>) -> Response {
         "playlistGrouping": true,
         "builtinPlatformCount": 0,
         "pluginCount": st.plugin_manager.list_plugins().len(),
+        "residentPluginCount": st.plugin_manager.resident_plugin_count(),
         "sourceCount": source_count,
         "lxSourceCount": st.lx_manager.list().len(),
     }))

@@ -1,25 +1,33 @@
-# Coda-Omni Windows 纯原生桌面端
+# Coda-Omni Windows x64
 
-基于 **.NET 10 WPF + 自定义 HLSL 液态玻璃折射着色器 + Win11 原生 DWM 材质 + 内嵌单文件 Rust 桥接引擎** 构建（零 WebView2 / Electron 套壳）。
+Windows 只发布 Full 离线安装包。安装向导使用 Rust 和 Win32，播放器随附一套 .NET 10 Desktop Runtime。WPF 负责界面和 HLSL 动效。首次安装即可离线播放本地文件，在线音源由用户从独立插件源按需安装。
 
-## 旗舰特性
-- **统一深浅双套液态玻璃与动态对比度引擎**：深色烟熏黑曜石 / 浅色 iPadOS 26 双区折光唯一参数基准（`LiquidGlassMaterial` + `LiquidGlassSurface`），搭配 `AdaptiveContrast` 动态背景亮度检测组件，自动适配亮色封面与浅色界面杜绝白底白字。
-- **开箱即用内置多平台合规适配与离线无损**：内置网易云音乐、QQ 音乐（支持 QQ 互联 OAuth2 + 微信双通道扫码登录）、哔哩哔哩音乐、酷狗音乐、Apple 音乐发现五大公开适配器，直接拖放本地 `MP3 / FLAC / M4A / WAV / OGG` 与同名 `.lrc / .ttml` 即刻播放；完整保留 `.codaplugin` / `.qplug` / 洛雪脚本扩展实验室。
-- **Apple Music 级同步歌词与沉浸播放舞台**：120fps GPU 离屏缓存展开动效、手势下拉缩放收起、逐字/逐行进度柔焦变色歌词、对称景深模糊、滚轮阅读聚焦、正下方 6 档音质弹性切换、真实评论总数角标、鼠标悬停音量滚轮微调。
-- **纯原生 3D Cover Flow 封面流与全站细节体验**：硬件加速 WPF `Viewport3D` 立体封面流舞台（支持滚轮/左右键/点击切换、镜像倒影地板与点击居中封面翻转查看曲目）、动态随机音乐热搜探索与全量单曲/歌手/专辑浏览页、全站零 Win32 蓝框悬停与深浅圆角玻璃右键菜单。
-- **原生托盘玻璃菜单与无底框水波桌面歌词**：对标网易云 / QQ 音乐的液态玻璃系统托盘右键菜单（播控、滚轮调音、四态模式、桌面歌词与鼠标穿透锁定）以及无底框 60fps 液态水波覆色桌面悬浮歌词。
-- **一键独立安装与自动热更新**：内置纯原生 `CodaOmni.Setup` 安装向导与 GitHub Release 版本检测 / 静默热更新。
+## 安装、更新与卸载
 
-## 编译与运行（Windows 10/11 + .NET 10 SDK + Rust）
+- 双击发行页中的 `Windows-x64-Full-Setup.exe`，选择安装目录和快捷方式。若已有安装记录，升级到原目录。手动升级前请退出托盘中的应用。
+- 安装器先核验压缩载荷和文件摘要，再替换程序文件。遇到可捕获的写入错误时会尝试回滚。从没有文件清单的旧版升级时，安装成功后会移除与官方 SHA-256 一致的旧卸载器。其余被替换的旧文件会保留备份，保存在安装目录的 `.coda-legacy-*` 下，检查后可自行清理。
+- 新版卸载器只保留原生程序自身，按安装清单移除应用，保留已修改文件、个人曲库和用户配置。可从 Windows 已安装应用页卸载。
+- 首个 Full 版本使用完整包更新。后续更新根据已安装清单和文件摘要选择差异数据，基线不符时下载完整包。差异数据用于同一个 Full 版本的升级，无需用户另选发行渠道。
+- 静默升级支持 `/SILENT /RESTART /DIR="安装目录"`。卸载支持 `/UNINSTALL /SILENT`。仅验证可使用 `/VERIFY="已有空目录"`，增量验证另传 `/BASE="旧版程序目录"`。
+
+## 运行架构
+
+- `core/native` 提供 Rust 共享库和 C 接口。Symphonia 解码，CPAL 通过 WASAPI 输出。支持本地文件和本机桥接票据的 Range 音频流。格式、设备或网络流不兼容时回退到系统播放器。标准 LRC 通过共享核心解析，其他歌词格式继续由 Windows 解析器处理。
+- `core/library` 使用 SQLite 索引已导入文件，后台分批读取标签和歌词。重新导入目录可发现新文件，暂时离线的磁盘保留已有记录。本地查询一次最多返回 200 条。
+- `server/bridge-rs` 运行独立的 Rust + QuickJS 插件沙盒。客户端先展示本地内容，主页推荐和搜索按平台逐步返回。云端歌单先取摘要，手动同步时获取完整资料库。首次安装、缓存失效和会话恢复可能需要立即启动插件。
+- Windows 只对可复用的公开封面使用桥接缓存。并发的不同解码尺寸共享一次原图读取。切歌取消旧请求，打开评论面板时再读取评论。
+
+## 开发和验证
+
+依赖要求见 [构建说明](../../docs/BUILD.md)。在仓库根目录运行以下命令。
 
 ```powershell
-# 1. 编译内嵌 Rust 桥接引擎
-cargo build --release --manifest-path server/bridge-rs/Cargo.toml
+python tools/build_windows.py --test --out-dir "$env:TEMP/coda-release"
+dotnet run --project clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj -c Release -p:NativeRelease=x86_64-pc-windows-msvc/release
+```
 
-# 2. 编译并启动 Windows 原生客户端
-dotnet build clients/windows/CodaOmni.Windows.sln -c Release
-dotnet run --project clients/windows/CodaOmni.Windows\CodaOmni.Windows.csproj
+普通开发构建默认查找各 Rust 工程的 `target/release`。正式打包固定使用 Windows x64 MSVC 目标并静态链接 VC 运行库。真实设备的音频输出测试需要可用的默认音频设备，可在本机单独执行。
 
-# 3. 运行 131 项行为回归与实机端到端自检
-dotnet run --project clients/windows/CodaOmni.Windows.Tests\CodaOmni.Windows.Tests.csproj -c Release --no-build
+```powershell
+cargo test --locked --manifest-path core/native/Cargo.toml -- --include-ignored
 ```

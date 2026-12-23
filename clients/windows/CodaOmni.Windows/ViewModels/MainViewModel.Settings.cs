@@ -3,6 +3,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Windows;
 using CodaOmni.Windows.Models;
 using CodaOmni.Windows.Services;
@@ -20,6 +21,7 @@ public sealed partial class MainViewModel
     private string _releaseNotesText = "Coda-Omni 是一款跨全平台纯净原生音乐客户端，采用 PolyForm Noncommercial 1.0.0 开源协议，坚持零 WebView、高性能与液态玻璃美学。";
     private string _releaseUrl = "https://github.com/Matrtex/Coda-Omni/releases";
     private string _updateAssetName = string.Empty;
+    private string? _updateDigest;
     private string _updateAssetUrl = string.Empty;
     private bool _hasUpdateAvailable;
     private bool _isCheckingUpdate;
@@ -216,7 +218,7 @@ public sealed partial class MainViewModel
 
     public async Task CheckForUpdatesAsync()
     {
-        if (IsCheckingUpdate) return;
+        if (IsCheckingUpdate || IsDownloadingUpdate) return;
         IsCheckingUpdate = true;
         UpdateStatusText = "正在连接官方发行通道检查最新版本…";
         try
@@ -230,6 +232,7 @@ public sealed partial class MainViewModel
             }
             _updateAssetName = res.AssetName;
             _updateAssetUrl = res.AssetUrl;
+            _updateDigest = res.Digest;
             HasUpdateAvailable = res.HasUpdate;
             UpdateStatusText = res.Message;
             StatusMessage = res.Message;
@@ -252,8 +255,9 @@ public sealed partial class MainViewModel
 
     public async Task ApplyHotUpdateAsync()
     {
-        if (IsDownloadingUpdate) return;
-        if (string.IsNullOrWhiteSpace(_updateAssetUrl) || string.IsNullOrWhiteSpace(_updateAssetName))
+        if (IsDownloadingUpdate || IsCheckingUpdate) return;
+        if (string.IsNullOrWhiteSpace(_updateAssetUrl) || string.IsNullOrWhiteSpace(_updateAssetName)
+            || _updateDigest?.Length != 64 || !Uri.TryCreate(BridgeUrl, UriKind.Absolute, out var url) || !url.IsLoopback)
         {
             OpenReleasePage();
             return;
@@ -264,49 +268,72 @@ public sealed partial class MainViewModel
         UpdateStatusText = $"正在下载热更新安装包 {_updateAssetName}…";
         try
         {
-            var started = await _bridge.Update.StartDownloadAsync(
-                _updateAssetUrl,
-                _updateAssetName,
-                LatestVersionLabel.TrimStart('v', 'V')
-            );
-            if (!started)
-            {
-                UpdateStatusText = "启动热更新下载失败，请稍后重试或点击「发行页面」手动下载。";
-                return;
-            }
-
-            for (var i = 0; i < 600; i++)
-            {
-                await Task.Delay(350);
-                var st = await _bridge.Update.GetDownloadStatusAsync();
-                if (st is null) continue;
-                UpdateDownloadPercent = Math.Max(4, st.Percent);
-                UpdateStatusText = st.State == "downloading"
-                    ? $"正在下载 {_updateAssetName}（{st.Percent:F0}%）…"
-                    : st.Message;
-
-                if (st.State == "error") return;
-                if (st.State == "ready" && !string.IsNullOrWhiteSpace(st.FilePath) && File.Exists(st.FilePath))
-                {
-                    UpdateDownloadPercent = 100;
-                    UpdateStatusText = "更新包校验通过，正在静默热更新并重启 Coda-Omni…";
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = st.FilePath,
-                        Arguments = $"/SILENT /RESTART /DIR=\"{InstallDirectoryLabel}\"",
-                        UseShellExecute = true
-                    };
-                    Process.Start(psi);
-                    await Task.Delay(450);
-                    Application.Current.Shutdown(0);
-                    return;
-                }
-            }
+            var version = LatestVersionLabel.TrimStart('v', 'V');
+            if (await DownloadAndLaunchAsync(_updateAssetName, _updateAssetUrl, version, _updateDigest)) return;
+            if (!_updateAssetName.EndsWith(".codadelta", StringComparison.OrdinalIgnoreCase)) return;
+            UpdateStatusText = "增量更新不可用，正在获取完整安装包…";
+            var full = await _bridge.Update.CheckUpdateAsync("windows", AppVersionLabel, delta: false);
+            if (full.HasUpdate && full.Digest?.Length == 64 && full.LatestVersion == version)
+                await DownloadAndLaunchAsync(full.AssetName, full.AssetUrl, version, full.Digest);
+            else
+                UpdateStatusText = "请重新检查更新，或从发行页面下载完整安装包";
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusText = $"自动更新未完成：{ex.Message}";
         }
         finally
         {
             IsDownloadingUpdate = false;
         }
+    }
+
+    private async Task<bool> DownloadAndLaunchAsync(string name, string url, string version, string digest)
+    {
+        var prefix = $"Coda-Omni-{version}-Windows-x64-";
+        var isDelta = name.EndsWith(".codadelta", StringComparison.Ordinal);
+        if (!name.StartsWith(prefix, StringComparison.Ordinal) || Path.GetFileName(name) != name ||
+            (!isDelta && !name.EndsWith("Setup.exe", StringComparison.Ordinal)) ||
+            url != $"https://github.com/Matrtex/Coda-Omni/releases/download/v{version}/{name}" ||
+            !await _bridge.Update.StartDownloadAsync(url, name, version))
+        {
+            UpdateStatusText = "未能确认官方更新包，请重新检查更新";
+            return false;
+        }
+
+        for (var i = 0; i < 900; i++)
+        {
+            await Task.Delay(350);
+            var st = await _bridge.Update.GetDownloadStatusAsync();
+            if (st is null) continue;
+            if (st.AssetName != name || st.Version != version) break;
+            UpdateDownloadPercent = Math.Max(4, st.Percent);
+            UpdateStatusText = st.State == "downloading"
+                ? $"正在下载{(isDelta ? "增量更新" : "完整安装包")}（{st.Percent:F0}%）…"
+                : st.Message;
+            if (st.State == "error") return false;
+            if (st.State != "ready" || string.IsNullOrWhiteSpace(st.FilePath)) continue;
+
+            var expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "CodaOmni", "bridge-data", "updates", Path.ChangeExtension(name, ".exe"));
+            if (!string.Equals(expected, Path.GetFullPath(st.FilePath), StringComparison.OrdinalIgnoreCase)) break;
+            await using var source = new FileStream(expected, FileMode.Open, FileAccess.Read, FileShare.Read,
+                65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var hash = Convert.ToHexString(await SHA256.HashDataAsync(source));
+            if (!hash.Equals(digest, StringComparison.OrdinalIgnoreCase)) break;
+            UpdateDownloadPercent = 100;
+            UpdateStatusText = "更新包已校验，正在安装并重启…";
+            var psi = new ProcessStartInfo(expected) { UseShellExecute = false };
+            psi.ArgumentList.Add("/SILENT");
+            psi.ArgumentList.Add("/RESTART");
+            psi.ArgumentList.Add($"/DIR={InstallDirectoryLabel}");
+            using var installer = Process.Start(psi);
+            if (installer is null) break;
+            Application.Current.Shutdown(0);
+            return true;
+        }
+        UpdateStatusText = "下载超时或更新包校验失败，请重新检查更新";
+        return false;
     }
 
     public void OpenReleasePage()

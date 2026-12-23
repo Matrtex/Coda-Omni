@@ -351,6 +351,7 @@ public partial class MainWindow : Window
         UpdateWindowChromeGeometry();
         if (await TryHandleScreenshotArgsAsync()) return;
         EnsureTrayAttached();
+        _ = _vm.InitializeLocalLibraryAsync();
         await _bridgeHost.EnsureStartedAsync(_vm.BridgeUrl);
         await _vm.InitializeAsync();
     }
@@ -414,18 +415,18 @@ public partial class MainWindow : Window
         _lyricsWindow.Show();
     }
 
-    private void OnImportAudioRequested(object? sender, EventArgs e)
+    private async void OnImportAudioRequested(object? sender, EventArgs e)
     {
         var dlg = new OpenFileDialog
         {
             Title = "选择本地音频文件",
             Multiselect = true,
-            Filter = "音频文件|*.mp3;*.flac;*.m4a;*.wav;*.aac;*.ogg|所有文件|*.*"
+            Filter = "音频文件|*.mp3;*.flac;*.m4a;*.wav;*.aac;*.ogg;*.wma|所有文件|*.*"
         };
         if (dlg.ShowDialog() == true)
         {
-            _vm.ImportFiles(dlg.FileNames);
             _vm.ActivePage = "home";
+            await _vm.ImportFilesAsync(dlg.FileNames);
         }
     }
 
@@ -586,8 +587,8 @@ public partial class MainWindow : Window
         }
         if (audioFiles.Count > 0)
         {
-            _vm.ImportFiles(audioFiles);
             _vm.ActivePage = "home";
+            await _vm.ImportFilesAsync(audioFiles);
         }
     }
 }

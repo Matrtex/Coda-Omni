@@ -9,7 +9,7 @@ using CodaOmni.Windows.Models;
 
 namespace CodaOmni.Windows.Services;
 
-public sealed class BridgeMediaClient
+public sealed partial class BridgeMediaClient
 {
     private readonly BridgeHttpTransport _transport;
 
@@ -25,11 +25,11 @@ public sealed class BridgeMediaClient
     }
 
     /// 按平台拉取实时公开热门搜索词（服务端自动随机洗牌返回）。
-    public async Task<List<string>> FetchHotSearchKeywordsAsync(string? sourceId = null)
+    public async Task<List<string>> FetchHotSearchKeywordsAsync(string? sourceId = null, CancellationToken ct = default)
     {
         var list = new List<string>();
         var sid = string.IsNullOrWhiteSpace(sourceId) ? "aggregate" : sourceId.Trim();
-        using var doc = await _transport.GetJsonAsync($"/api/search/hot?sourceId={Uri.EscapeDataString(sid)}");
+        using var doc = await _transport.GetJsonAsync($"/api/search/hot?sourceId={Uri.EscapeDataString(sid)}", ct);
         if (doc is null || !doc.RootElement.TryGetProperty("keywords", out var arr) || arr.ValueKind != JsonValueKind.Array)
         {
             return list;
@@ -43,88 +43,6 @@ public sealed class BridgeMediaClient
             }
         }
         return list;
-    }
-
-    public async Task<(List<SongItem> Tracks, List<UserPlaylistItem> Playlists, List<AlbumItem> Albums)> FetchRecommendBundleAsync(
-        string? pluginId = null)
-    {
-        var tracks = new List<SongItem>();
-        var playlists = new List<UserPlaylistItem>();
-        var albums = new List<AlbumItem>();
-        var path = string.IsNullOrWhiteSpace(pluginId)
-            ? "/api/recommend"
-            : $"/api/recommend?pluginId={Uri.EscapeDataString(pluginId)}";
-        using var doc = await _transport.GetJsonAsync(path);
-        if (doc is null) return (tracks, playlists, albums);
-
-        if (doc.RootElement.TryGetProperty("tracks", out var arr) && arr.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var s in arr.EnumerateArray())
-            {
-                tracks.Add(BridgeHttpTransport.ParseSongElement(s, "plugin"));
-            }
-        }
-
-        if (doc.RootElement.TryGetProperty("playlists", out var plArr) && plArr.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var p in plArr.EnumerateArray())
-            {
-                var id = p.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? string.Empty : string.Empty;
-                var name = p.TryGetProperty("name", out var nEl) ? nEl.GetString()
-                    : (p.TryGetProperty("title", out var tEl) ? tEl.GetString() : string.Empty);
-                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name)) continue;
-                var srcId = p.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? "plugin" : "plugin";
-                var srcName = p.TryGetProperty("sourceName", out var snEl) ? snEl.GetString() ?? srcId : srcId;
-                var cover = p.TryGetProperty("coverUrl", out var cEl) ? cEl.GetString() : null;
-                var copywriter = p.TryGetProperty("copywriter", out var cwEl) ? cwEl.GetString() ?? string.Empty : string.Empty;
-                var playCount = p.TryGetProperty("playCount", out var pcEl) && pcEl.ValueKind == JsonValueKind.Number
-                    ? (long)pcEl.GetDouble()
-                    : 0;
-                var trackCount = p.TryGetProperty("trackCount", out var tcEl) && tcEl.ValueKind == JsonValueKind.Number
-                    ? tcEl.GetInt32()
-                    : 0;
-                var personalized = p.TryGetProperty("isPersonalized", out var ipEl) && ipEl.ValueKind == JsonValueKind.True;
-                playlists.Add(new UserPlaylistItem
-                {
-                    Id = id,
-                    SourceId = srcId,
-                    SourceName = srcName,
-                    Name = name,
-                    CoverUrl = string.IsNullOrWhiteSpace(cover) ? null : cover,
-                    Copywriter = copywriter,
-                    PlayCount = playCount,
-                    TrackCount = trackCount,
-                    IsCloud = true,
-                    IsPersonalized = personalized,
-                });
-            }
-        }
-
-        if (doc.RootElement.TryGetProperty("albums", out var alArr) && alArr.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var a in alArr.EnumerateArray())
-            {
-                var id = a.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? string.Empty : string.Empty;
-                var name = a.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? string.Empty : string.Empty;
-                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name)) continue;
-                var srcId = a.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? "plugin" : "plugin";
-                var srcName = a.TryGetProperty("sourceName", out var snEl) ? snEl.GetString() ?? srcId : srcId;
-                albums.Add(new AlbumItem
-                {
-                    Id = id,
-                    SourceId = srcId,
-                    SourceName = srcName,
-                    Name = name,
-                    ArtistId = a.TryGetProperty("artistId", out var aidEl) ? aidEl.GetString() : null,
-                    ArtistName = a.TryGetProperty("artistName", out var anEl) ? anEl.GetString() ?? "未知歌手" : "未知歌手",
-                    CoverUrl = a.TryGetProperty("coverUrl", out var cEl) ? cEl.GetString() : null,
-                    PublishDate = a.TryGetProperty("publishDate", out var pdEl) ? pdEl.GetString() ?? string.Empty : string.Empty,
-                    TrackCount = a.TryGetProperty("trackCount", out var tcEl) && tcEl.ValueKind == JsonValueKind.Number ? tcEl.GetInt32() : 0,
-                });
-            }
-        }
-
-        return (tracks, playlists, albums);
     }
 
     /// NDJSON 流式并发搜索：各平台在 Rust 桥接内并行检索并谁先回来立刻回调渲染，彻底消除切平台长等待与阻塞卡顿。
@@ -213,7 +131,7 @@ public sealed class BridgeMediaClient
         return list;
     }
 
-    public async Task<(string Url, string QualityLabel)?> ResolveAudioAsync(SongItem song, string quality = "lossless")
+    public async Task<(string Url, string QualityLabel)?> ResolveAudioAsync(SongItem song, string quality = "lossless", CancellationToken ct = default)
     {
         using var doc = await _transport.PostJsonAsync("/api/playback/resolve", new
         {
@@ -227,7 +145,7 @@ public sealed class BridgeMediaClient
                 data = song.ExtraData
             },
             quality
-        });
+        }, ct);
         if (doc is null || !doc.RootElement.TryGetProperty("audio", out var audio)) return null;
         var proxied = audio.TryGetProperty("proxiedUrl", out var pEl) ? pEl.GetString() : null;
         var rawUrl = audio.TryGetProperty("url", out var uEl) ? uEl.GetString() : null;
@@ -255,13 +173,13 @@ public sealed class BridgeMediaClient
         return (url, label);
     }
 
-    public async Task<(string? Lrc, string? Translation, string? Romanization)> ResolveLyricsAsync(SongItem song)
+    public async Task<(string? Lrc, string? Translation, string? Romanization)> ResolveLyricsAsync(SongItem song, CancellationToken ct = default)
     {
         using var doc = await _transport.PostJsonAsync("/api/lyrics/resolve", new
         {
             song = new { id = song.Id, sourceId = song.SourceId, title = song.Title, artists = song.ArtistText, durationMs = song.DurationMs },
             allowCommunityFallback = true
-        });
+        }, ct);
         if (doc is null || !doc.RootElement.TryGetProperty("lyrics", out var lyr) || lyr.ValueKind != JsonValueKind.Object)
         {
             return (null, null, null);
@@ -283,7 +201,7 @@ public sealed class BridgeMediaClient
         return items;
     }
 
-    public async Task<(List<CommentItem> Items, long Total)> FetchCommentsWithTotalAsync(SongItem song, string sort = "hot")
+    public async Task<(List<CommentItem> Items, long Total)> FetchCommentsWithTotalAsync(SongItem song, string sort = "hot", CancellationToken ct = default)
     {
         var list = new List<CommentItem>();
         long total = 0;
@@ -293,7 +211,7 @@ public sealed class BridgeMediaClient
             sort,
             limit = 25,
             offset = 0
-        });
+        }, ct);
         if (doc is null || !doc.RootElement.TryGetProperty("items", out var arr)) return (list, 0);
         if (doc.RootElement.TryGetProperty("total", out var totEl) && totEl.ValueKind == JsonValueKind.Number)
         {

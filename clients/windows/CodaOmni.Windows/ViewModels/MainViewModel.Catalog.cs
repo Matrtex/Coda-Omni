@@ -223,6 +223,9 @@ public sealed partial class MainViewModel
         ScrubPlaylists(_cloudPlaylists);
         ScrubPlaylists(_localPlaylists);
         ScrubPlaylists(RecommendPlaylists);
+        // 截图脱敏修改的是同一个对象，强制重建可见卡片，避免残留旧昵称。
+        System.Windows.Data.CollectionViewSource.GetDefaultView(RecommendPlaylists).Refresh();
+        GroupedUserPlaylists.Clear();
         RebuildUserPlaylists();
         NotifyCatalogStateChanged();
         NotifyHomeContentChanged();
