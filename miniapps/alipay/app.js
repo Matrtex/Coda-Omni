@@ -5,7 +5,7 @@ const api = require('./utils/api');
 
 App({
   globalData: {
-    version: '0.1.9',
+    version: '0.1.10',
     bridgeUrl: ''
   },
 
