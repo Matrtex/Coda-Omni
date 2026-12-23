@@ -15,7 +15,7 @@ type SearchTab = 'all' | 'songs' | 'albums' | 'artists' | 'playlists';
 const HISTORY_KEY = 'coda-omni:search-history';
 
 export const SearchPage: React.FC = () => {
-  const { activeSources, localTracks, likedSongs, openDetail, notify } = useApp();
+  const { activeSources, authPlatforms, localTracks, likedSongs, openDetail, notify } = useApp();
   const [keyword, setKeyword] = useState('');
   const [searchType, setSearchType] = useState<SearchTab>('all');
   const [selectedSource, setSelectedSource] = useState<string>('all');
@@ -200,6 +200,17 @@ export const SearchPage: React.FC = () => {
     return list;
   }, [albumBuckets]);
 
+  const resolveSourceBadge = (sourceId: string) => {
+    if (selectedSource !== 'all') return undefined;
+    const item = authPlatforms.find((p) => p.source.id === sourceId);
+    const src = item?.source || activeSources.find((s) => s.id === sourceId);
+    return {
+      label: src?.shortName || src?.name || sourceId,
+      iconUrl: item?.auth.iconUrl || undefined,
+      brandColor: item?.auth.brandColor || undefined,
+    };
+  };
+
   return (
     <div className="page-container">
       <div className="page-header">
@@ -366,7 +377,7 @@ export const SearchPage: React.FC = () => {
               </div>
               <TrackList
                 songs={searchType === 'all' ? mergedSongs.slice(0, 12) : mergedSongs}
-                showSourceTag
+                showSourceTag={selectedSource === 'all'}
                 emptyText={`未找到与“${searchedKeyword || discoveryTopic}”相关的歌曲`}
               />
             </section>
@@ -385,16 +396,20 @@ export const SearchPage: React.FC = () => {
                 </button>
               </div>
               <div className="card-grid">
-                {(searchType === 'all' ? mergedArtists.slice(0, 7) : mergedArtists).map((artist) => (
-                  <MediaCard
-                    key={`${artist.sourceId}-${artist.id}`}
-                    title={artist.name}
-                    subtitle={activeSources.find((s) => s.id === artist.sourceId)?.name || artist.sourceId}
-                    coverUrl={artist.coverUrl}
-                    rounded
-                    onClick={() => openDetail({ kind: 'artist', artist })}
-                  />
-                ))}
+                {(searchType === 'all' ? mergedArtists.slice(0, 7) : mergedArtists).map((artist) => {
+                  const badgeInfo = resolveSourceBadge(artist.sourceId);
+                  return (
+                    <MediaCard
+                      key={`${artist.sourceId}-${artist.id}`}
+                      title={artist.name}
+                      subtitle={badgeInfo ? badgeInfo.label : undefined}
+                      coverUrl={artist.coverUrl}
+                      rounded
+                      sourceBadge={badgeInfo}
+                      onClick={() => openDetail({ kind: 'artist', artist })}
+                    />
+                  );
+                })}
               </div>
             </section>
           )}
@@ -418,6 +433,7 @@ export const SearchPage: React.FC = () => {
                     title={album.title}
                     subtitle={formatArtists(album.artists)}
                     coverUrl={album.coverUrl}
+                    sourceBadge={resolveSourceBadge(album.sourceId)}
                     onClick={() => openDetail({ kind: 'album', album })}
                   />
                 ))}

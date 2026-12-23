@@ -251,6 +251,23 @@
                                            Visibility="{Binding AvatarVisibility}"
                                            Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
                                 </Grid>
+                                <Border Width="28" Height="28" CornerRadius="9" Padding="2.5"
+                                        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,1,1"
+                                        Background="{DynamicResource WindowBgBrush}"
+                                        BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.6"
+                                        Visibility="{Binding SourceBadgeVisibility}" IsHitTestVisible="False">
+                                    <shell:IosSquircleBorder CornerRadius="6.5" ClipContent="True"
+                                                             Background="{DynamicResource InputBgBrush}">
+                                        <Grid>
+                                            <Ellipse Width="8" Height="8" Fill="{Binding SourceBadgeBrandBrush}"
+                                                     Visibility="{Binding SourceBadgeDotVisibility}" />
+                                            <Image services:ArtworkImageHelper.CoverUrl="{Binding SourceIconUrl}"
+                                                   services:ArtworkImageHelper.DecodeWidth="64"
+                                                   Visibility="{Binding SourceBadgeIconVisibility}"
+                                                   Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                        </Grid>
+                                    </shell:IosSquircleBorder>
+                                </Border>
                             </Grid>
                             <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
@@ -280,9 +297,31 @@
                         <StackPanel>
                             <shell:IosSquircleBorder Width="172" Height="172" CornerRadius="14"
                                                      Background="{DynamicResource InputBgBrush}" ClipContent="True">
-                                <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
-                                       services:ArtworkImageHelper.DecodeWidth="340"
-                                       Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                <Grid>
+                                    <Image services:ArtworkImageHelper.CoverUrl="{Binding CoverUrl}"
+                                           services:ArtworkImageHelper.DecodeWidth="340"
+                                           Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    <Border Visibility="{Binding SourceBadgeVisibility}"
+                                            HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                            Margin="0,0,8,8" Padding="5,2.5,6.5,2.5" CornerRadius="8"
+                                            Background="#940B0D14" BorderBrush="#26FFFFFF" BorderThickness="0.6"
+                                            IsHitTestVisible="False">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <shell:IosSquircleBorder Width="13" Height="13" CornerRadius="3.5" Margin="0,0,4,0" ClipContent="True">
+                                                <Grid>
+                                                    <Ellipse Width="6" Height="6" Fill="{Binding SourceBadgeBrandBrush}"
+                                                             Visibility="{Binding SourceBadgeDotVisibility}" />
+                                                    <Image services:ArtworkImageHelper.CoverUrl="{Binding SourceIconUrl}"
+                                                           services:ArtworkImageHelper.DecodeWidth="48"
+                                                           Visibility="{Binding SourceBadgeIconVisibility}"
+                                                           Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                </Grid>
+                                            </shell:IosSquircleBorder>
+                                            <TextBlock Text="{Binding SourceShortName}" FontSize="10" FontWeight="SemiBold"
+                                                       Foreground="#F4FFFFFF" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
                             </shell:IosSquircleBorder>
                             <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}"

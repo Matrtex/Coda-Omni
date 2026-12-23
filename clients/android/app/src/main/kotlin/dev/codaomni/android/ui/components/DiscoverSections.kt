@@ -4,6 +4,7 @@ package dev.codaomni.android.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -207,7 +209,7 @@ fun PlatformFilterChipRow(
     }
 }
 
-/** 圆形歌手肖像横向精选带（1:1 对齐 Windows 新发现页「歌手 >」区域，点击进入完整歌手主页）。 */
+/** 圆形歌手肖像横向精选带（1:1 对齐 Windows 新发现页「歌手 >」区域，聚合态右下角叠加 iOS 平台微角标）。 */
 @Composable
 fun HorizontalArtistShelf(
     artists: List<ArtistItemModel>,
@@ -215,9 +217,12 @@ fun HorizontalArtistShelf(
     onOpenArtist: (ArtistItemModel) -> Unit,
     modifier: Modifier = Modifier,
     persistKey: String? = null,
+    platformLookup: Map<String, PlatformAccountModel> = emptyMap(),
+    showSourceBadge: Boolean = false,
 ) {
     if (artists.isEmpty()) return
     val spec = LiquidGlassSpec.of(isLight)
+    val badgeCutout = if (isLight) Color(0xFFF5F5F7) else Color(0xFF0E0F12)
     val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
         state = rowState,
@@ -229,33 +234,60 @@ fun HorizontalArtistShelf(
     ) {
         itemsIndexed(artists, key = { idx, ar -> "${ar.artistKey}-$idx" }) { _, artist ->
             val avatarBmp = rememberCachedArtwork(artist.avatarUrl, "artist-card-${artist.artistKey}")
+            val pf = platformLookup[artist.sourceId]
+            val badgeLabel = pf?.shortName?.ifBlank { pf.name } ?: artist.sourceName.ifBlank { artist.sourceId }
             Column(
                 modifier = Modifier
                     .width(84.dp)
                     .iosTactileClickable(pressedScale = 0.93f) { onOpenArtist(artist) },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(78.dp)
-                        .clip(CircleShape)
-                        .background(spec.inputBg),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (avatarBmp != null) {
-                        Image(
-                            bitmap = avatarBmp!!,
-                            contentDescription = artist.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Text(
-                            text = artist.name.trim().take(1).uppercase().ifEmpty { "♪" },
-                            color = spec.secondaryInk,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
+                Box(modifier = Modifier.size(78.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(spec.inputBg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (avatarBmp != null) {
+                            Image(
+                                bitmap = avatarBmp!!,
+                                contentDescription = artist.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text(
+                                text = artist.name.trim().take(1).uppercase().ifEmpty { "♪" },
+                                color = spec.secondaryInk,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    if (showSourceBadge && badgeLabel.isNotBlank()) {
+                        val badgeShape = IosSquircleShape(7.dp)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(22.dp)
+                                .clip(badgeShape)
+                                .background(badgeCutout)
+                                .border(0.6.dp, spec.surfaceBorder, badgeShape)
+                                .padding(2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PlatformLogoIcon(
+                                sourceId = artist.sourceId,
+                                name = badgeLabel,
+                                size = 18.dp,
+                                radius = 5.dp,
+                                iconUrl = pf?.iconUrl,
+                                brandColorHex = pf?.brandColor,
+                                glyph = pf?.glyph,
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(7.dp))
@@ -269,6 +301,17 @@ fun HorizontalArtistShelf(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (showSourceBadge && badgeLabel.isNotBlank()) {
+                    Text(
+                        text = badgeLabel,
+                        color = spec.mutedInk,
+                        fontSize = 10.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().padding(top = 1.dp),
+                    )
+                }
             }
         }
     }

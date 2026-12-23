@@ -268,6 +268,8 @@ fun SearchScreen(
                 modifier = Modifier.padding(top = 18.dp, start = 4.dp),
             )
         } else {
+            val isAggregate = selectedSourceId == "aggregate"
+            val platformMap = remember(authPlatforms) { authPlatforms.associateBy { it.sourceId } }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -285,6 +287,8 @@ fun SearchScreen(
                                 isLight = isLight,
                                 onOpenArtist = { ar -> openArtistDetail(ar.sourceId, ar.id, ar.name) },
                                 persistKey = "search:shelf:artists",
+                                platformLookup = platformMap,
+                                showSourceBadge = isAggregate,
                             )
                         }
                     }
@@ -313,6 +317,8 @@ fun SearchScreen(
                                     }
                                 },
                                 persistKey = "search:shelf:albums",
+                                platformLookup = platformMap,
+                                showSourceBadge = isAggregate,
                             )
                         }
                     }
@@ -333,6 +339,8 @@ fun SearchScreen(
                                 openArtistDetail(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim())
                             },
                             showDivider = idx + 1 < results.size,
+                            sourceBadge = platformMap[song.sourceId],
+                            showSourceBadge = isAggregate,
                         )
                     }
                 }

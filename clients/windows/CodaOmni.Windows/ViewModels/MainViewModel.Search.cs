@@ -476,12 +476,55 @@ public sealed partial class MainViewModel
 
     private void ApplySearchResultLists(IEnumerable<SongItem> songs, IEnumerable<ArtistItem> artists, IEnumerable<AlbumItem> albums)
     {
+        var showBadge = string.Equals(SearchPlatformId, "aggregate", StringComparison.OrdinalIgnoreCase);
+        var pfMap = PlatformAccounts
+            .GroupBy(p => p.SourceId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        (string? Icon, string ShortName, string Brand) ResolveBadge(string sourceId, string sourceName)
+        {
+            if (string.Equals(sourceId, "local", StringComparison.OrdinalIgnoreCase))
+            {
+                return (null, "本地", "#8E8E93");
+            }
+            if (pfMap.TryGetValue(sourceId, out var pf))
+            {
+                var label = string.IsNullOrWhiteSpace(pf.ShortName) ? pf.Name : pf.ShortName;
+                return (pf.IconUrl, label, pf.BrandColor);
+            }
+            return (null, string.IsNullOrWhiteSpace(sourceName) ? sourceId : sourceName, "#8E8E93");
+        }
+
         SearchResults.Clear();
         SearchArtists.Clear();
         SearchAlbums.Clear();
-        foreach (var s in songs) SearchResults.Add(s);
-        foreach (var a in artists) SearchArtists.Add(a);
-        foreach (var al in albums) SearchAlbums.Add(al);
+        foreach (var s in songs)
+        {
+            var b = ResolveBadge(s.SourceId, s.SourceName);
+            s.SourceIconUrl = b.Icon;
+            s.SourceShortName = b.ShortName;
+            s.SourceBrandColor = b.Brand;
+            s.ShowSourceBadge = showBadge;
+            SearchResults.Add(s);
+        }
+        foreach (var a in artists)
+        {
+            var b = ResolveBadge(a.SourceId, a.SourceName);
+            a.SourceIconUrl = b.Icon;
+            a.SourceShortName = b.ShortName;
+            a.SourceBrandColor = b.Brand;
+            a.ShowSourceBadge = showBadge;
+            SearchArtists.Add(a);
+        }
+        foreach (var al in albums)
+        {
+            var b = ResolveBadge(al.SourceId, al.SourceName);
+            al.SourceIconUrl = b.Icon;
+            al.SourceShortName = b.ShortName;
+            al.SourceBrandColor = b.Brand;
+            al.ShowSourceBadge = showBadge;
+            SearchAlbums.Add(al);
+        }
         NotifySearchResultsChanged();
     }
 

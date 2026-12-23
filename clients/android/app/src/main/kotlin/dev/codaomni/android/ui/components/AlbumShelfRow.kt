@@ -25,12 +25,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.AlbumItemModel
+import dev.codaomni.shared.PlatformAccountModel
 
 @Composable
 fun HorizontalAlbumRow(
@@ -41,6 +43,8 @@ fun HorizontalAlbumRow(
     onOpenAlbum: (AlbumItemModel) -> Unit,
     onPlayAlbum: (AlbumItemModel) -> Unit,
     persistKey: String? = null,
+    platformLookup: Map<String, PlatformAccountModel> = emptyMap(),
+    showSourceBadge: Boolean = false,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val rowState = rememberPersistentLazyListState(persistKey)
@@ -54,6 +58,8 @@ fun HorizontalAlbumRow(
     ) {
         itemsIndexed(albums, key = { idx, al -> "${al.albumKey}-$idx" }) { _, album ->
             val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey)
+            val pf = platformLookup[album.sourceId]
+            val badgeLabel = pf?.shortName?.ifBlank { pf.name } ?: album.sourceId
             val shape = IosSquircleShape(14.dp)
             Column(
                 modifier = Modifier
@@ -81,6 +87,38 @@ fun HorizontalAlbumRow(
                             tint = spec.mutedInk,
                             size = 30.dp,
                         )
+                    }
+                    if (showSourceBadge && badgeLabel.isNotBlank()) {
+                        val pillShape = IosSquircleShape(8.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(7.dp)
+                                .clip(pillShape)
+                                .background(Color(0x9A0B0D14))
+                                .border(0.5.dp, Color.White.copy(alpha = 0.16f), pillShape)
+                                .padding(horizontal = 5.5.dp, vertical = 2.5.dp),
+                        ) {
+                            PlatformLogoIcon(
+                                sourceId = album.sourceId,
+                                name = badgeLabel,
+                                size = 12.dp,
+                                radius = 3.dp,
+                                iconUrl = pf?.iconUrl,
+                                brandColorHex = pf?.brandColor,
+                                glyph = pf?.glyph,
+                            )
+                            Text(
+                                text = badgeLabel,
+                                color = Color.White.copy(alpha = 0.94f),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                     CardPlayOrbButton(
                         isPlayingActive = activeAlbumKey == album.albumKey && isPlaying,

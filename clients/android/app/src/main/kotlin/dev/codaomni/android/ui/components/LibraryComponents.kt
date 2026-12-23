@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.MusicFormatters
+import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.SongModel
 
@@ -418,6 +419,8 @@ fun TrackItemRow(
     onEnqueueNext: (() -> Unit)? = null,
     onOpenArtist: (() -> Unit)? = null,
     showDivider: Boolean = false,
+    sourceBadge: PlatformAccountModel? = null,
+    showSourceBadge: Boolean = false,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val thumb = rememberCachedArtwork(song.coverUrl, song.songKey)
@@ -490,6 +493,37 @@ fun TrackItemRow(
                         Modifier
                     },
                 )
+            }
+            if (showSourceBadge) {
+                val badgeLabel = if (song.sourceId == "local") {
+                    "本地"
+                } else {
+                    sourceBadge?.shortName?.ifBlank { sourceBadge.name } ?: song.sourceId
+                }
+                if (badgeLabel.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clip(IosSquircleShape(6.dp))
+                            .background(spec.surfaceCardBg)
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                    ) {
+                        if (song.sourceId != "local") {
+                            PlatformLogoIcon(
+                                sourceId = song.sourceId,
+                                name = badgeLabel,
+                                size = 11.dp,
+                                radius = 2.5.dp,
+                                iconUrl = sourceBadge?.iconUrl,
+                                brandColorHex = sourceBadge?.brandColor,
+                                glyph = sourceBadge?.glyph,
+                            )
+                        }
+                        Text(text = badgeLabel, color = spec.secondaryInk, fontSize = 9.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                    }
+                }
             }
             if (song.durationMs > 0L) {
                 Text(

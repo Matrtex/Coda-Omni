@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
+using System.Windows.Media;
 
 namespace CodaOmni.Windows.Models;
 
@@ -123,6 +124,33 @@ public sealed class SongItem : INotifyPropertyChanged
 
     [JsonIgnore]
     public string PrimaryArtistName => ArtistText.Split('/', StringSplitOptions.TrimEntries).FirstOrDefault() ?? ArtistText;
+
+    [JsonIgnore]
+    public string? SourceIconUrl { get; set; }
+
+    [JsonIgnore]
+    public string SourceShortName { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public string SourceBrandColor { get; set; } = "#8E8E93";
+
+    [JsonIgnore]
+    public bool ShowSourceBadge { get; set; }
+
+    [JsonIgnore]
+    public Visibility SourceBadgeVisibility =>
+        ShowSourceBadge && !string.IsNullOrWhiteSpace(SourceShortName) ? Visibility.Visible : Visibility.Collapsed;
+
+    [JsonIgnore]
+    public Visibility SourceBadgeIconVisibility =>
+        !string.IsNullOrWhiteSpace(SourceIconUrl) ? Visibility.Visible : Visibility.Collapsed;
+
+    [JsonIgnore]
+    public Visibility SourceBadgeDotVisibility =>
+        string.IsNullOrWhiteSpace(SourceIconUrl) ? Visibility.Visible : Visibility.Collapsed;
+
+    [JsonIgnore]
+    public Brush SourceBadgeBrandBrush => PlatformAccountItem.ParseBrandBrush(SourceBrandColor, 0xFF, Brushes.Gray);
 }
 
 public sealed class ArtistItem
@@ -158,6 +186,18 @@ public sealed class ArtistItem
         string.IsNullOrWhiteSpace(AvatarUrl) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
     public System.Windows.Visibility FallbackVisibility =>
         string.IsNullOrWhiteSpace(AvatarUrl) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+
+    public string? SourceIconUrl { get; set; }
+    public string SourceShortName { get; set; } = string.Empty;
+    public string SourceBrandColor { get; set; } = "#8E8E93";
+    public bool ShowSourceBadge { get; set; }
+    public Visibility SourceBadgeVisibility =>
+        ShowSourceBadge && !string.IsNullOrWhiteSpace(SourceShortName) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SourceBadgeIconVisibility =>
+        !string.IsNullOrWhiteSpace(SourceIconUrl) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SourceBadgeDotVisibility =>
+        string.IsNullOrWhiteSpace(SourceIconUrl) ? Visibility.Visible : Visibility.Collapsed;
+    public Brush SourceBadgeBrandBrush => PlatformAccountItem.ParseBrandBrush(SourceBrandColor, 0xFF, Brushes.Gray);
 }
 
 public sealed class AlbumItem
@@ -193,6 +233,18 @@ public sealed class AlbumItem
     public string SubtitleLine => string.IsNullOrWhiteSpace(PublishDate)
         ? ArtistName
         : $"{ArtistName} · {PublishDate[..Math.Min(4, PublishDate.Length)]}";
+
+    public string? SourceIconUrl { get; set; }
+    public string SourceShortName { get; set; } = string.Empty;
+    public string SourceBrandColor { get; set; } = "#8E8E93";
+    public bool ShowSourceBadge { get; set; }
+    public Visibility SourceBadgeVisibility =>
+        ShowSourceBadge && !string.IsNullOrWhiteSpace(SourceShortName) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SourceBadgeIconVisibility =>
+        !string.IsNullOrWhiteSpace(SourceIconUrl) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SourceBadgeDotVisibility =>
+        string.IsNullOrWhiteSpace(SourceIconUrl) ? Visibility.Visible : Visibility.Collapsed;
+    public Brush SourceBadgeBrandBrush => PlatformAccountItem.ParseBrandBrush(SourceBrandColor, 0xFF, Brushes.Gray);
 }
 
 public sealed class UserPlaylistItem : INotifyPropertyChanged

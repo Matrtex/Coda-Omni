@@ -8,7 +8,7 @@ use crate::runtime::js_runtime::{spawn_sandbox_actor, PluginActorHandle, Sandbox
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -248,6 +248,7 @@ impl LxSourceManager {
             registered_sources: Mutex::new(Vec::new()),
             lx_platforms: Mutex::new(Vec::new()),
             logs: self.logs.clone(),
+            recent_bodies: Mutex::new(VecDeque::new()),
             network: self.network.clone(),
             overseas: false,
             device_id: meta.id.clone(),

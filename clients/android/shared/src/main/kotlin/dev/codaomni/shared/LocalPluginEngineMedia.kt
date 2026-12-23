@@ -11,7 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 
-private const val ENGINE_FEED_TIMEOUT_MS = 6_500L
+private const val ENGINE_FEED_TIMEOUT_MS = 10_000L
 private const val ENGINE_FALLBACK_TIMEOUT_MS = 5_000L
 
 suspend fun LocalPluginEngine.fetchHotSearchKeywords(sourceId: String = "aggregate"): List<String> = coroutineScope {

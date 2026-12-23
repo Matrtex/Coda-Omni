@@ -261,6 +261,8 @@ fun DiscoverScreen(
                 }
             }
         } else {
+            val isAggregate = feedState.discoverSourceId == "aggregate"
+            val platformMap = authPlatforms.associateBy { it.sourceId }
             // 1. 单曲 >（默认展示 6 首让歌手与专辑轻松同屏可达，点击可展开全部）
             if (songs.isNotEmpty()) {
                 val displayed = if (expandAllSongs) songs else songs.take(6)
@@ -299,6 +301,8 @@ fun DiscoverScreen(
                             openArtistDetail(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim())
                         },
                         showDivider = idx + 1 < displayed.size,
+                        sourceBadge = platformMap[song.sourceId],
+                        showSourceBadge = isAggregate,
                     )
                 }
 
@@ -325,6 +329,8 @@ fun DiscoverScreen(
                             isLight = isLight,
                             onOpenArtist = { ar -> openArtistDetail(ar.sourceId, ar.id, ar.name) },
                             persistKey = "discover:shelf:artists",
+                            platformLookup = platformMap,
+                            showSourceBadge = isAggregate,
                         )
                     }
                 }
@@ -345,6 +351,8 @@ fun DiscoverScreen(
                             onOpenAlbum = { openAlbumDetail(it) },
                             onPlayAlbum = { playAlbumDirectly(it) },
                             persistKey = "discover:shelf:albums",
+                            platformLookup = platformMap,
+                            showSourceBadge = isAggregate,
                         )
                     }
                 }
