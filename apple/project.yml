@@ -25,6 +25,8 @@ targets:
       path: Config/Info-iOS.plist
       properties:
         CFBundleDisplayName: Coda-Omni
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleURLTypes:
           - CFBundleURLName: dev.codaomni.deeplink
             CFBundleURLSchemes:
@@ -64,6 +66,8 @@ targets:
       path: Config/Info-macOS.plist
       properties:
         CFBundleDisplayName: Coda-Omni
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleURLTypes:
           - CFBundleURLName: dev.codaomni.deeplink
             CFBundleURLSchemes:
