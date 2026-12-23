@@ -8,7 +8,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>CodaOmniSetup</AssemblyName>
     <RootNamespace>CodaOmni.Setup</RootNamespace>
-    <Version>0.1.4</Version>
+    <Version>0.1.5</Version>
     <Company>Coda-Omni Contributors (Noncommercial)</Company>
     <Product>Coda-Omni Windows 安装程序</Product>
     <ApplicationIcon>..\CodaOmni.Windows\Assets\app.ico</ApplicationIcon>

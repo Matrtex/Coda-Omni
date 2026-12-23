@@ -1,3 +1,17 @@
+## v0.1.5 (2026-12-23)
+
+### 简体中文
+- **Android & Wear OS 永久发布签名（#17）**：Release CI 正式接入永久 4096 位发布签名证书（并经 `apksigner` 验签），从此版本起所有后续版本支持原位覆盖升级零数据丢失（从旧临时签名版升级需先卸载旧版一次）。
+- **Android 应用内直下安装更新（#17）**：新增 `AppUpdateInstaller` + `FileProvider` + 未知来源安装引导，支持带实时进度条的应用内下载并拉起系统安装器（保留浏览器回退按钮，并修复设置页标题显示当前真实版本号）。
+- **歌单分组视觉清理与锁屏媒体通知强化（#17）**：移除歌单分组标签多余蓝色回退方标并修复 `PlatformLogoIcon` 小尺寸字号溢出；升级 `CodaPlaybackService` 媒体通知通道为 `IMPORTANCE_DEFAULT`（静音公开 + `FLAG_ONGOING_EVENT`）并补齐高清封面热刷新与曲目时长元数据，改善 OriginOS 等国产系统锁屏与控制中心识别。
+
+### English
+- **Permanent Release Signing for Android & Wear OS (#17)**: Wired a permanent 4096-bit release signing keystore into Release CI (verified with `apksigner`). Starting with this release, future upgrades install cleanly in place without data loss (users upgrading from an older ephemeral-signed build need to uninstall it once).
+- **Android In-App APK Updater (#17)**: Added `AppUpdateInstaller`, `FileProvider`, and unknown-sources install permission guidance for in-app downloads with real-time progress and automatic system installer handoff (retaining a browser fallback button and fixing the Settings header to show the real installed version).
+- **Playlist Tab Visual Cleanup & Lockscreen Media Notification (#17)**: Removed redundant blue fallback square badges on playlist group tabs and fixed `PlatformLogoIcon` font overflow at small sizes; upgraded the `CodaPlaybackService` media notification channel to `IMPORTANCE_DEFAULT` (silent, public, `FLAG_ONGOING_EVENT`) with hot-refreshed HD artwork and duration metadata for better lockscreen and control-center recognition on OriginOS and other Chinese Android ROMs.
+
+---
+
 ## v0.1.4 (2026-12-23)
 
 ### 简体中文
