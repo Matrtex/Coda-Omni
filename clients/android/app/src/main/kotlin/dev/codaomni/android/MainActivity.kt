@@ -64,6 +64,7 @@ import dev.codaomni.android.ui.components.LocalImmersiveHeroSetter
 import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
 import dev.codaomni.android.ui.components.LocalScrollPositionRegistry
 import dev.codaomni.android.ui.components.MainHeaderBar
+import dev.codaomni.android.ui.components.ProfileSubpage
 import dev.codaomni.android.ui.components.ThemeWaveTransitionOverlay
 import dev.codaomni.android.ui.components.rememberThemeWaveController
 import dev.codaomni.android.ui.screens.DiscoverScreen
@@ -129,6 +130,7 @@ private fun CodaOmniAndroidApp(
     val playback = rememberPlaybackCoordinator(context, bridge, localStore)
 
     var activeTab by remember { mutableStateOf("home") }
+    var profileSubpage by remember { mutableStateOf(ProfileSubpage.NONE) }
     var nowPlayingOpen by remember { mutableStateOf(false) }
     var queueSheetOpen by remember { mutableStateOf(false) }
     var miniPlayerExpanded by remember { mutableStateOf(true) }
@@ -169,6 +171,7 @@ private fun CodaOmniAndroidApp(
 
     LaunchedEffect(activeTab) {
         immersiveHeroActive = false
+        if (activeTab != "plugins") profileSubpage = ProfileSubpage.NONE
     }
 
     // 同步状态栏与导航栏明暗图标（正在播放页与通顶歌手大屏时状态栏自动切换亮色图标）
@@ -416,11 +419,12 @@ private fun CodaOmniAndroidApp(
                     bridge = bridge,
                     feedState = feedState,
                     initialPlatforms = authPlatforms,
+                    activeSubpage = profileSubpage,
+                    onChangeSubpage = { profileSubpage = it },
                     bridgeUrlInput = bridgeUrlInput,
                     onBridgeUrlChange = { bridgeUrlInput = it },
                     onConnectBridge = {
-                        bridge.baseUrl = bridgeUrlInput
-                        localStore.saveBridgeUrl(bridgeUrlInput)
+                        bridge.baseUrl = bridgeUrlInput; localStore.saveBridgeUrl(bridgeUrlInput)
                         scope.launch {
                             refreshEngineData(forceRefresh = true)
                             playback.showToast(if (bridgeOnline) "已连接自托管 Bridge" else "已切换回端上直连模式")
@@ -429,6 +433,7 @@ private fun CodaOmniAndroidApp(
                     plugins = plugins,
                     localTracks = localTracks,
                     likedTracks = likedTracks,
+                    recentTracks = remember(playback.records.size) { playback.records.map { it.song }.distinctBy { it.songKey } },
                     activeSongKey = playback.currentSong?.songKey,
                     activePlaylistKey = playback.activePlaylistKey,
                     isPlaying = playback.isPlaying,
@@ -440,10 +445,7 @@ private fun CodaOmniAndroidApp(
                     onTogglePlayPause = { playback.togglePlayPause() },
                     onEnqueueNext = { song -> playback.enqueueNext(song) },
                     onAddToQueue = { song -> playback.addToQueue(song) },
-                    onStatusMessage = { msg ->
-                        syncStatus = msg
-                        playback.showToast(msg)
-                    },
+                    onStatusMessage = { msg -> syncStatus = msg; playback.showToast(msg) },
                     onAuthChanged = { scope.launch { refreshEngineData(forceRefresh = true) } },
                     onImportLikedSongs = { incoming ->
                         val existing = likedTracks.map { it.songKey }.toSet()
@@ -454,8 +456,7 @@ private fun CodaOmniAndroidApp(
                     onRefreshAll = { scope.launch { refreshEngineData(forceRefresh = true) } },
                     onPushSync = {
                         scope.launch {
-                            val msg = if (bridge.pushSyncSnapshot(likedTracks)) "已推送 ${likedTracks.size} 首喜爱曲目"
-                            else "需先连接自托管 Bridge 服务才可跨端同步"
+                            val msg = if (bridge.pushSyncSnapshot(likedTracks)) "已推送 ${likedTracks.size} 首喜爱曲目" else "需先连接自托管 Bridge 服务才可跨端同步"
                             syncStatus = msg; playback.showToast(msg)
                         }
                     },
@@ -463,18 +464,14 @@ private fun CodaOmniAndroidApp(
                         scope.launch {
                             val existing = likedTracks.map { it.songKey }.toSet()
                             val added = bridge.pullSyncLikedSongs().filter { it.songKey !in existing }
-                            likedTracks.addAll(0, added)
-                            localStore.saveLikedSongs(likedTracks)
-                            val msg = "已从云端合并 ${added.size} 首喜爱曲目"
-                            syncStatus = msg; playback.showToast(msg)
+                            likedTracks.addAll(0, added); localStore.saveLikedSongs(likedTracks)
+                            val msg = "已从云端合并 ${added.size} 首喜爱曲目"; syncStatus = msg; playback.showToast(msg)
                         }
                     },
                     onInstallPluginUrl = { url -> scope.launch { if (bridge.installPluginFromUrl(url)) refreshEngineData(forceRefresh = true) } },
                     onInstallLxScript = { code ->
                         scope.launch {
-                            if (bridge.installLxScript(code)) {
-                                syncStatus = "已安装洛雪自定义音源"; playback.showToast("已安装洛雪自定义音源")
-                            }
+                            if (bridge.installLxScript(code)) { syncStatus = "已安装洛雪自定义音源"; playback.showToast("已安装洛雪自定义音源") }
                         }
                     },
                     onTogglePluginMode = { p ->
@@ -502,7 +499,7 @@ private fun CodaOmniAndroidApp(
                     onEnqueueNext = { song -> playback.enqueueNext(song) },
                     onAddToQueue = { song -> playback.addToQueue(song) },
                     onShowToast = { msg -> playback.showToast(msg) },
-                    onOpenPlatforms = { activeTab = "plugins" },
+                    onOpenPlatforms = { activeTab = "plugins"; profileSubpage = ProfileSubpage.PLATFORM_MANAGER },
                     onImportLocalAudio = { audioPicker.launch(arrayOf("audio/*")) },
                 )
             }
@@ -511,12 +508,15 @@ private fun CodaOmniAndroidApp(
             }
 
             CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdropHost) {
-                if (!immersiveHeroActive) {
+                val showMainHeader = !immersiveHeroActive && !(activeTab == "plugins" && profileSubpage != ProfileSubpage.NONE)
+                if (showMainHeader) {
                     MainHeaderBar(
                         activeTab = activeTab,
                         isDarkTheme = isDarkTheme,
                         isLight = isLight,
                         onThemeButtonPositioned = { themeBtnCenter = it },
+                        onOpenPlatformManager = { profileSubpage = ProfileSubpage.PLATFORM_MANAGER },
+                        onOpenSettings = { profileSubpage = ProfileSubpage.SETTINGS },
                         onToggleTheme = {
                             val nextDark = !isDarkTheme
                             scope.launch {
@@ -525,8 +525,7 @@ private fun CodaOmniAndroidApp(
                                     origin = themeBtnCenter,
                                     toLight = !nextDark,
                                 ) {
-                                    isDarkTheme = nextDark
-                                    localStore.saveDarkTheme(nextDark)
+                                    isDarkTheme = nextDark; localStore.saveDarkTheme(nextDark)
                                 }
                             }
                         },

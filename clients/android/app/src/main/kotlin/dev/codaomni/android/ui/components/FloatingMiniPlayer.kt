@@ -1,4 +1,4 @@
-// Android 悬浮液态玻璃黏性水珠可展开/收起播放胶囊：收起为右侧 58dp 旋转黑胶液滴球，点击或滑动沿 AGSL Metaball SDF 黏性拉丝展开为完整播放条。
+// Android 悬浮液态玻璃可展开/收起播放胶囊：恒定高度单 SDF 实景折射延展、封面圆-方共享形变与零跳动灵动岛级丝滑过渡。
 
 package dev.codaomni.android.ui.components
 
@@ -20,11 +20,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -52,9 +54,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -70,25 +70,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.SongModel
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** OriginOS 7 / iOS 26 实时背景折射 Metaball 黏性水珠播放胶囊着色器（深浅双模式统一光学基准，零白边、零黑边）。 */
-private const val MINI_PLAYER_VISCOUS_AGSL = """
+/** OriginOS 7 / iOS 26 恒定高度单胶囊实时背景折射着色器（全程无 smin 叠加膨胀、零高度跳变、深浅统一）。 */
+private const val MINI_PLAYER_CAPSULE_AGSL = """
 uniform shader uInput;
 uniform float2 uSize;
-uniform float2 uAnchorCenter;
-uniform float uAnchorR;
-uniform float2 uBodyCenter;
-uniform float2 uBodyHalf;
-uniform float uBodyR;
-uniform float uSmooth;
+uniform float2 uPillCenter;
+uniform float2 uPillHalf;
+uniform float uPillR;
 uniform float uExpand;
 uniform float uIsLight;
 uniform float uTintAlpha;
@@ -99,36 +95,22 @@ uniform float uRefractPx;
 uniform float uDispersionPx;
 uniform float uPressGlow;
 
-float smin(float a, float b, float k) {
-    if (k <= 0.05) return min(a, b);
-    float h = max(k - abs(a - b), 0.0) / k;
-    return min(a, b) - h * h * k * 0.25;
-}
-
 float roundBoxSdf(float2 p, float2 b, float r) {
     float2 q = abs(p) - max(b - float2(r), float2(0.0));
     return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
-float sceneSdf(float2 p) {
-    float d0 = length(p - uAnchorCenter) - uAnchorR;
-    if (uBodyHalf.x > 0.5 && uBodyHalf.y > 0.5) {
-        float d1 = roundBoxSdf(p - uBodyCenter, uBodyHalf, uBodyR);
-        return smin(d0, d1, uSmooth);
-    }
-    return d0;
-}
-
 half4 main(float2 fragCoord) {
-    float d = sceneSdf(fragCoord);
-    float bodyAlpha = smoothstep(1.15, -1.05, d);
+    float2 localP = fragCoord - uPillCenter;
+    float d = roundBoxSdf(localP, uPillHalf, uPillR);
+    float bodyAlpha = smoothstep(1.05, -0.95, d);
     if (bodyAlpha <= 0.002) {
         return half4(0.0);
     }
 
-    float eps = 1.15;
-    float gx = sceneSdf(fragCoord + float2(eps, 0.0)) - sceneSdf(fragCoord - float2(eps, 0.0));
-    float gy = sceneSdf(fragCoord + float2(0.0, eps)) - sceneSdf(fragCoord - float2(0.0, eps));
+    float eps = 1.05;
+    float gx = roundBoxSdf(localP + float2(eps, 0.0), uPillHalf, uPillR) - roundBoxSdf(localP - float2(eps, 0.0), uPillHalf, uPillR);
+    float gy = roundBoxSdf(localP + float2(0.0, eps), uPillHalf, uPillR) - roundBoxSdf(localP - float2(0.0, eps), uPillHalf, uPillR);
     float2 g = float2(gx, gy);
     float gLen = length(g);
     float2 n = (gLen > 0.0001) ? (g / gLen) : float2(0.0, -1.0);
@@ -152,7 +134,7 @@ half4 main(float2 fragCoord) {
     if (uIsLight > 0.5) {
         float adaptiveVeil = clamp(uTintAlpha + 0.22 * (1.0 - luma), 0.16, 0.46);
         rgb = mix(rgb, float3(0.968, 0.974, 0.986), adaptiveVeil);
-        float rimShade = smoothstep(1.4 * uPxPerDp, 0.0, edgeDistPx) * 0.05;
+        float rimShade = smoothstep(1.3 * uPxPerDp, 0.0, edgeDistPx) * 0.045;
         rgb -= float3(rimShade);
     } else {
         float adaptiveShade = clamp(uTintAlpha + 0.24 * smoothstep(0.32, 0.88, luma), 0.16, 0.46);
@@ -160,16 +142,16 @@ half4 main(float2 fragCoord) {
         rgb += float3(0.018, 0.022, 0.030) * (1.0 - bevelSlope * 0.5);
     }
 
-    float crispRim = smoothstep(1.35 * uPxPerDp, 0.45 * uPxPerDp, edgeDistPx) * smoothstep(0.0, 0.35 * uPxPerDp, edgeDistPx);
+    float crispRim = smoothstep(1.30 * uPxPerDp, 0.45 * uPxPerDp, edgeDistPx) * smoothstep(0.0, 0.35 * uPxPerDp, edgeDistPx);
     float2 lightDir = normalize(float2(-0.74, -0.67));
     float specularMask = 0.12 + pow(max(dot(n, lightDir), 0.0), 5.0) * 0.88 + pow(max(dot(n, -lightDir), 0.0), 6.0) * 0.48;
     float3 envLight = mix(float3(0.92, 0.95, 1.0), clamp(rgb * 1.45 + 0.22, 0.0, 1.0), 0.55);
     float rimPower = (uIsLight > 0.5) ? 0.36 : 0.22;
     rgb += envLight * (crispRim * specularMask * rimPower);
 
-    float tensionGlow = sin(clamp(uExpand, 0.0, 1.0) * 3.14159) * bevelSlope * 0.055;
-    float pressBoost = uPressGlow * (1.0 - bevelSlope * 0.5) * ((uIsLight > 0.5) ? 0.16 : 0.13);
-    rgb = clamp(rgb + float3(tensionGlow + pressBoost), 0.0, 1.0);
+    float sheenSweep = sin(clamp(uExpand, 0.0, 1.0) * 3.14159) * bevelSlope * 0.04;
+    float pressBoost = uPressGlow * (1.0 - bevelSlope * 0.5) * ((uIsLight > 0.5) ? 0.14 : 0.11);
+    rgb = clamp(rgb + float3(sheenSweep + pressBoost), 0.0, 1.0);
 
     return half4(half3(rgb * bodyAlpha), half(bodyAlpha));
 }
@@ -194,60 +176,53 @@ fun FloatingMiniPlayer(
     val backdrop = LocalLiquidGlassBackdrop.current
     var myOriginInRoot by remember { mutableStateOf(Offset.Unspecified) }
 
-    val orbInteraction = remember { MutableInteractionSource() }
-    val orbPressed by orbInteraction.collectIsPressedAsState()
+    val capsuleInteraction = remember { MutableInteractionSource() }
+    val capsulePressed by capsuleInteraction.collectIsPressedAsState()
     val pressGlow by animateFloatAsState(
-        targetValue = if (orbPressed) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
-        label = "miniOrbGlow",
+        targetValue = if (capsulePressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 440f),
+        label = "miniCapsuleGlow",
     )
-    val orbScale by animateFloatAsState(
-        targetValue = if (orbPressed && !expanded) 1.07f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
-        label = "miniOrbScale",
+    // 仅轻微向内压缩反馈（绝不放大撑破容器边界或造成高度跳变）
+    val pressScale by animateFloatAsState(
+        targetValue = if (capsulePressed && !expanded) 0.955f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+        label = "miniCapsulePressScale",
     )
 
-    // 双相弹性弹簧：与正在播放页 LiquidViscousActionDock 同款拉丝水珠张力节拍
-    val leadProgress by animateFloatAsState(
+    // 临界阻尼平滑弹簧：右缘锚定、左缘单向流畅延展，彻底消除过冲回弹与高度抖动
+    val rawProgress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 245f),
-        label = "miniViscousLead",
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+        label = "miniCapsuleMorph",
     )
-    val bodyProgress by animateFloatAsState(
-        targetValue = if (expanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.63f, stiffness = 195f),
-        label = "miniViscousBody",
-    )
+    val p = rawProgress.coerceIn(0f, 1f)
 
-    val p1 = leadProgress.coerceIn(0f, 1.08f)
-    val p2 = bodyProgress.coerceIn(0f, 1.08f)
-    val clampedP1 = p1.coerceIn(0f, 1f)
-    val clampedP2 = p2.coerceIn(0f, 1f)
-    val pullTension = sin((clampedP1 * PI).toFloat()).coerceAtLeast(0f)
-
-    // 收起态水珠内旋转唱片角度（仅在播且收起态转动，省电零空转）
+    // 收起态旋转黑胶角度，展开时归零自然回正为方形专辑封面
     val spinTransition = rememberInfiniteTransition(label = "miniVinylSpin")
     val vinylAngle by spinTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(14_000, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(16_000, easing = LinearEasing), RepeatMode.Restart),
         label = "miniVinylAngle",
     )
     var frozenVinylAngle by remember { mutableFloatStateOf(0f) }
-    val activeVinylAngle = if (isPlaying && song != null && clampedP1 < 0.75f) {
+    val rawVinylAngle = if (isPlaying && song != null && p < 0.35f) {
         frozenVinylAngle = vinylAngle
         vinylAngle
     } else {
         frozenVinylAngle
     }
+    val shownCoverRotation = if (p < 0.05f) rawVinylAngle else rawVinylAngle * (1f - ((p - 0.05f) / 0.35f).coerceIn(0f, 1f))
 
-    val barHeightDp = 60.dp
-    val orbSizeDp = 58.dp
+    // 固定 58dp 几何胶囊高度 + 上下各 1dp 抗锯齿余量（总容器 60dp，展开/收起全程像素高度零变动）
+    val containerHeightDp = 60.dp
+    val capsuleHeightDp = 58.dp
     val blurLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) rememberGraphicsLayer() else null
     val lensLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) rememberGraphicsLayer() else null
-    val viscousShader = remember(backdrop != null) {
+    val capsuleShader = remember(backdrop != null) {
         if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(MINI_PLAYER_VISCOUS_AGSL) }.getOrNull()
+            runCatching { RuntimeShader(MINI_PLAYER_CAPSULE_AGSL) }.getOrNull()
         } else {
             null
         }
@@ -256,37 +231,29 @@ fun FloatingMiniPlayer(
     val swipeCollapseThresholdPx = with(density) { 42.dp.toPx() }
     val swipeExpandThresholdPx = with(density) { 24.dp.toPx() }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(barHeightDp)
+            .height(containerHeightDp)
             .onGloballyPositioned { coords -> myOriginInRoot = coords.positionInRoot() }
             .drawBehind {
                 val w = size.width
                 val h = size.height
                 if (w < 2f || h < 2f) return@drawBehind
 
-                val orbR = (orbSizeDp.toPx() * 0.5f).coerceAtMost(h * 0.5f)
-                val anchorCx = w - orbR
+                val pillHalfH = (capsuleHeightDp.toPx() * 0.5f * pressScale).coerceAtMost(h * 0.5f - 0.5f)
+                val minWidthPx = (capsuleHeightDp.toPx() * pressScale).coerceAtMost(w)
+                val pillW = minWidthPx + (w - minWidthPx) * p
+                val pillHalfW = (pillW * 0.5f).coerceAtLeast(pillHalfH)
+                val pillCx = w - pillHalfW
                 val cy = h * 0.5f
-                val anchorR = orbR * orbScale * (1f - 0.045f * pullTension)
-
-                // 展开体从右侧水珠拉丝分离并向左延展为整条 60dp 胶囊；完全收起时尺寸与融合系数归零防膨胀
-                val showBody = clampedP2 > 0.015f
-                val bodyHalfH = if (showBody) (orbR * (0.78f + 0.22f * clampedP2)).coerceAtMost(h * 0.5f) else 0f
-                val bodyTargetLeft = 0f
-                val bodyCurrentLeft = (anchorCx - orbR) * (1f - p2) + bodyTargetLeft * p2
-                val bodyCurrentRight = w
-                val bodyHalfW = if (showBody) ((bodyCurrentRight - bodyCurrentLeft) * 0.5f).coerceAtLeast(bodyHalfH) else 0f
-                val bodyCx = bodyCurrentRight - bodyHalfW
-                val smoothK = if (showBody) (28.dp.toPx() * pullTension) else 0f
 
                 if (
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     backdrop != null &&
                     blurLayer != null &&
                     lensLayer != null &&
-                    viscousShader != null &&
+                    capsuleShader != null &&
                     myOriginInRoot != Offset.Unspecified &&
                     backdrop.sizePx.width >= 2
                 ) {
@@ -309,25 +276,22 @@ fun FloatingMiniPlayer(
                         }
                     }
 
-                    viscousShader.setFloatUniform("uSize", w, h)
-                    viscousShader.setFloatUniform("uAnchorCenter", anchorCx, cy)
-                    viscousShader.setFloatUniform("uAnchorR", anchorR)
-                    viscousShader.setFloatUniform("uBodyCenter", bodyCx, cy)
-                    viscousShader.setFloatUniform("uBodyHalf", bodyHalfW, bodyHalfH)
-                    viscousShader.setFloatUniform("uBodyR", bodyHalfH)
-                    viscousShader.setFloatUniform("uSmooth", smoothK)
-                    viscousShader.setFloatUniform("uExpand", clampedP1)
-                    viscousShader.setFloatUniform("uIsLight", if (isLight) 1f else 0f)
-                    viscousShader.setFloatUniform("uTintAlpha", if (isLight) 0.26f else 0.24f)
-                    viscousShader.setFloatUniform("uSaturation", if (isLight) 1.32f else 1.38f)
-                    viscousShader.setFloatUniform("uPxPerDp", this.density)
-                    viscousShader.setFloatUniform("uBevelPx", 7.5.dp.toPx())
-                    viscousShader.setFloatUniform("uRefractPx", 6.5.dp.toPx())
-                    viscousShader.setFloatUniform("uDispersionPx", 0.75.dp.toPx())
-                    viscousShader.setFloatUniform("uPressGlow", pressGlow)
+                    capsuleShader.setFloatUniform("uSize", w, h)
+                    capsuleShader.setFloatUniform("uPillCenter", pillCx, cy)
+                    capsuleShader.setFloatUniform("uPillHalf", pillHalfW, pillHalfH)
+                    capsuleShader.setFloatUniform("uPillR", pillHalfH)
+                    capsuleShader.setFloatUniform("uExpand", p)
+                    capsuleShader.setFloatUniform("uIsLight", if (isLight) 1f else 0f)
+                    capsuleShader.setFloatUniform("uTintAlpha", if (isLight) 0.26f else 0.24f)
+                    capsuleShader.setFloatUniform("uSaturation", if (isLight) 1.32f else 1.38f)
+                    capsuleShader.setFloatUniform("uPxPerDp", this.density)
+                    capsuleShader.setFloatUniform("uBevelPx", 7.5.dp.toPx())
+                    capsuleShader.setFloatUniform("uRefractPx", 6.5.dp.toPx())
+                    capsuleShader.setFloatUniform("uDispersionPx", 0.75.dp.toPx())
+                    capsuleShader.setFloatUniform("uPressGlow", pressGlow)
 
                     lensLayer.renderEffect = RenderEffect.createRuntimeShaderEffect(
-                        viscousShader,
+                        capsuleShader,
                         "uInput",
                     ).asComposeRenderEffect()
                     lensLayer.record(size = IntSize(w.roundToInt(), h.roundToInt())) {
@@ -337,254 +301,181 @@ fun FloatingMiniPlayer(
                     }
                     drawLayer(lensLayer)
                 } else {
-                    drawFallbackViscousMiniBar(
-                        spec = spec,
-                        anchorCx = anchorCx,
-                        cy = cy,
-                        anchorR = anchorR,
-                        bodyCx = bodyCx,
-                        bodyHalfW = bodyHalfW,
-                        bodyHalfH = bodyHalfH,
-                        showBody = showBody,
-                        tension = pullTension,
+                    val fillBrush = Brush.verticalGradient(listOf(spec.fallbackFillTop, spec.fallbackFillBottom))
+                    drawRoundRect(
+                        brush = fillBrush,
+                        topLeft = Offset(pillCx - pillHalfW, cy - pillHalfH),
+                        size = Size(pillHalfW * 2f, pillHalfH * 2f),
+                        cornerRadius = CornerRadius(pillHalfH, pillHalfH),
                     )
                 }
             },
         contentAlignment = Alignment.CenterEnd,
     ) {
-        // 展开态完整悬浮播放胶囊内容（仅在展开或过渡中渲染，完全收起后左侧区域 100% 透传点击不遮挡页面）
-        if (clampedP2 > 0.14f) {
-            val contentAlpha = ((clampedP2 - 0.18f) / 0.82f).coerceIn(0f, 1f)
+        val animatedWidthDp = lerp(capsuleHeightDp, maxWidth, p)
+        val detailsAlpha = ((p - 0.34f) / 0.66f).coerceIn(0f, 1f)
+        val vinylHoleAlpha = (1f - p * 3.2f).coerceIn(0f, 1f)
+        val coverCornerDp = lerp(20.dp, 10.dp, p)
+        val coverStartPad = lerp(9.dp, 10.dp, p)
+
+        // 严格裁切在当前动态胶囊宽度内的统一内容槽：收起态仅拦截右侧 58dp 球体热区，左侧 100% 透传给底层页面
+        Box(
+            modifier = Modifier
+                .width(animatedWidthDp)
+                .height(capsuleHeightDp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .clip(RoundedCornerShape(99.dp))
+                .semantics {
+                    contentDescription = if (expanded) (song?.title ?: "未在播放") else "展开播放胶囊"
+                }
+                .pointerInput(expanded, swipeCollapseThresholdPx, swipeExpandThresholdPx) {
+                    var dxSum = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { dxSum = 0f },
+                        onHorizontalDrag = { _, dragAmount -> dxSum += dragAmount },
+                        onDragEnd = {
+                            if (expanded && dxSum > swipeCollapseThresholdPx) onToggleExpanded()
+                            else if (!expanded && dxSum < -swipeExpandThresholdPx) onToggleExpanded()
+                        },
+                    )
+                }
+                .clickable(
+                    interactionSource = capsuleInteraction,
+                    indication = null,
+                    onClick = { if (expanded) onOpenNowPlaying() else onToggleExpanded() },
+                ),
+            contentAlignment = Alignment.CenterStart,
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = contentAlpha
-                        translationX = (1f - clampedP2) * with(density) { 26.dp.toPx() }
-                    }
-                    .then(
-                        if (expanded) {
-                            Modifier
-                                .pointerInput(swipeCollapseThresholdPx) {
-                                    var dxSum = 0f
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { dxSum = 0f },
-                                        onHorizontalDrag = { _, dragAmount -> dxSum += dragAmount },
-                                        onDragEnd = { if (dxSum > swipeCollapseThresholdPx) onToggleExpanded() },
-                                    )
-                                }
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = onOpenNowPlaying,
-                                )
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .padding(start = 10.dp, end = 6.dp),
+                    .padding(start = coverStartPad, end = if (p > 0.25f) 6.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // 共享专辑封面：随胶囊左缘平滑横移并从圆形黑胶自然形变为连续圆角方封
                 Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(IosSquircleShape(10.dp))
-                        .background(if (isLight) Color(0xFFEAEBF0) else Color(0xFF1A1B20)),
+                    modifier = Modifier.size(40.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (artwork != null && song != null) {
-                        Image(
-                            bitmap = artwork,
-                            contentDescription = song.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        CodaSfIcon(
-                            glyph = CodaSfGlyph.MusicNote,
-                            tint = spec.mutedInk,
-                            size = 18.dp,
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = song?.title ?: "未在播放",
-                        color = if (song != null) spec.foregroundInk else spec.secondaryInk,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = song?.artistText ?: "轻点主页曲目开始聆听",
-                        color = spec.mutedInk,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = onTogglePlay, enabled = expanded, modifier = Modifier.size(36.dp)) {
-                    if (isLoading && song != null) {
-                        CircularProgressIndicator(
-                            color = spec.foregroundInk,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    } else {
-                        CodaSfIcon(
-                            glyph = if (isPlaying && song != null) CodaSfGlyph.Pause else CodaSfGlyph.Play,
-                            contentDescription = "播放暂停",
-                            tint = if (song != null) spec.foregroundInk else spec.mutedInk,
-                            size = 19.dp,
-                            modifier = Modifier.offset(x = if (isPlaying && song != null) 0.dp else 1.dp),
-                        )
-                    }
-                }
-                IconButton(onClick = onNext, enabled = expanded, modifier = Modifier.size(34.dp)) {
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.Forward,
-                        contentDescription = "下一首",
-                        tint = if (song != null) spec.foregroundInk else spec.mutedInk,
-                        size = 19.dp,
-                    )
-                }
-                IconButton(onClick = onOpenQueue, enabled = expanded, modifier = Modifier.size(32.dp)) {
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.Queue,
-                        contentDescription = "播放列表",
-                        tint = spec.secondaryInk,
-                        size = 17.dp,
-                    )
-                }
-                IconButton(onClick = onToggleExpanded, enabled = expanded, modifier = Modifier.size(30.dp)) {
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.ChevronRight,
-                        contentDescription = "收起播放胶囊",
-                        tint = spec.mutedInk,
-                        size = 14.dp,
-                    )
-                }
-            }
-        }
-
-        // 收起态右侧 58dp 悬浮水珠球（1:1 垂直对齐底栏右侧搜索球，支持轻点或左滑黏性拉丝展开）
-        if (clampedP1 < 0.82f) {
-            val orbAlpha = ((0.78f - clampedP1) / 0.78f).coerceIn(0f, 1f)
-            Box(
-                modifier = Modifier
-                    .size(orbSizeDp)
-                    .graphicsLayer {
-                        alpha = orbAlpha
-                        scaleX = orbScale * (0.86f + 0.14f * orbAlpha)
-                        scaleY = orbScale * (0.86f + 0.14f * orbAlpha)
-                    }
-                    .clip(CircleShape)
-                    .semantics { contentDescription = "展开播放胶囊" }
-                    .then(
-                        if (!expanded) {
-                            Modifier
-                                .pointerInput(swipeExpandThresholdPx) {
-                                    var dxSum = 0f
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { dxSum = 0f },
-                                        onHorizontalDrag = { _, dragAmount -> dxSum += dragAmount },
-                                        onDragEnd = { if (dxSum < -swipeExpandThresholdPx) onToggleExpanded() },
-                                    )
-                                }
-                                .clickable(
-                                    interactionSource = orbInteraction,
-                                    indication = null,
-                                    onClick = onToggleExpanded,
-                                )
-                        } else {
-                            Modifier
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (artwork != null && song != null) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .graphicsLayer { rotationZ = activeVinylAngle }
-                            .clip(CircleShape)
+                            .fillMaxSize()
+                            .graphicsLayer { rotationZ = shownCoverRotation }
+                            .clip(IosSquircleShape(coverCornerDp))
                             .background(if (isLight) Color(0xFFEAEBF0) else Color(0xFF1A1B20)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Image(
-                            bitmap = artwork,
-                            contentDescription = song.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        if (artwork != null && song != null) {
+                            Image(
+                                bitmap = artwork,
+                                contentDescription = song.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            if (vinylHoleAlpha > 0.02f) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .graphicsLayer { alpha = vinylHoleAlpha }
+                                        .clip(CircleShape)
+                                        .background(if (isLight) Color(0xE6F7F8FC) else Color(0xD812141B)),
+                                )
+                            }
+                        } else {
+                            CodaSfIcon(
+                                glyph = CodaSfGlyph.MusicNote,
+                                tint = if (expanded) spec.mutedInk else spec.foregroundInk,
+                                size = 19.dp,
+                            )
+                        }
+                    }
+
+                    if (isPlaying && song != null && vinylHoleAlpha > 0.05f) {
                         Box(
                             modifier = Modifier
-                                .size(9.dp)
+                                .align(Alignment.TopEnd)
+                                .offset(x = 2.dp, y = (-2).dp)
+                                .graphicsLayer { alpha = vinylHoleAlpha }
+                                .size(7.dp)
                                 .clip(CircleShape)
-                                .background(if (isLight) Color(0xE6F7F8FC) else Color(0xD812141B)),
+                                .background(Color(0xFFFA2D48)),
                         )
                     }
-                } else {
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.MusicNote,
-                        tint = spec.foregroundInk,
-                        size = 20.dp,
-                    )
                 }
 
-                if (isPlaying && song != null) {
-                    Box(
+                if (detailsAlpha > 0.01f) {
+                    Row(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 8.dp, end = 8.dp)
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFFA2D48)),
-                    )
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .graphicsLayer { alpha = detailsAlpha },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = song?.title ?: "未在播放",
+                                color = if (song != null) spec.foregroundInk else spec.secondaryInk,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = song?.artistText ?: "轻点主页曲目开始聆听",
+                                color = spec.mutedInk,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = onTogglePlay, enabled = expanded, modifier = Modifier.size(36.dp)) {
+                            if (isLoading && song != null) {
+                                CircularProgressIndicator(
+                                    color = spec.foregroundInk,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            } else {
+                                CodaSfIcon(
+                                    glyph = if (isPlaying && song != null) CodaSfGlyph.Pause else CodaSfGlyph.Play,
+                                    contentDescription = "播放暂停",
+                                    tint = if (song != null) spec.foregroundInk else spec.mutedInk,
+                                    size = 19.dp,
+                                    modifier = Modifier.offset(x = if (isPlaying && song != null) 0.dp else 1.dp),
+                                )
+                            }
+                        }
+                        IconButton(onClick = onNext, enabled = expanded, modifier = Modifier.size(34.dp)) {
+                            CodaSfIcon(
+                                glyph = CodaSfGlyph.Forward,
+                                contentDescription = "下一首",
+                                tint = if (song != null) spec.foregroundInk else spec.mutedInk,
+                                size = 19.dp,
+                            )
+                        }
+                        IconButton(onClick = onOpenQueue, enabled = expanded, modifier = Modifier.size(32.dp)) {
+                            CodaSfIcon(
+                                glyph = CodaSfGlyph.Queue,
+                                contentDescription = "播放列表",
+                                tint = spec.secondaryInk,
+                                size = 17.dp,
+                            )
+                        }
+                        IconButton(onClick = onToggleExpanded, enabled = expanded, modifier = Modifier.size(30.dp)) {
+                            CodaSfIcon(
+                                glyph = CodaSfGlyph.ChevronRight,
+                                contentDescription = "收起播放胶囊",
+                                tint = spec.mutedInk,
+                                size = 14.dp,
+                            )
+                        }
+                    }
                 }
             }
         }
     }
-}
-
-private fun DrawScope.drawFallbackViscousMiniBar(
-    spec: LiquidGlassSpec,
-    anchorCx: Float,
-    cy: Float,
-    anchorR: Float,
-    bodyCx: Float,
-    bodyHalfW: Float,
-    bodyHalfH: Float,
-    showBody: Boolean,
-    tension: Float,
-) {
-    val fillBrush = Brush.verticalGradient(listOf(spec.fallbackFillTop, spec.fallbackFillBottom))
-    if (showBody) {
-        val left = bodyCx - bodyHalfW
-        val top = cy - bodyHalfH
-        drawRoundRect(
-            brush = fillBrush,
-            topLeft = Offset(left, top),
-            size = Size(bodyHalfW * 2f, bodyHalfH * 2f),
-            cornerRadius = CornerRadius(bodyHalfH, bodyHalfH),
-        )
-        val bodyLeftEdge = left + bodyHalfH
-        val dist = abs(anchorCx - bodyLeftEdge)
-        if (tension > 0.05f && dist > 2f && dist < anchorR * 2.4f) {
-            val neck = (anchorR * 0.42f * tension).coerceAtLeast(2f)
-            val midX = (anchorCx + bodyLeftEdge) * 0.5f
-            val angle = (PI / 4.2).toFloat()
-            val bridge = Path().apply {
-                moveTo(bodyLeftEdge + bodyHalfH * cos(angle), cy - bodyHalfH * sin(angle))
-                quadraticTo(midX, cy - neck, anchorCx - anchorR * cos(angle), cy - anchorR * sin(angle))
-                lineTo(anchorCx - anchorR * cos(angle), cy + anchorR * sin(angle))
-                quadraticTo(midX, cy + neck, bodyLeftEdge + bodyHalfH * cos(angle), cy + bodyHalfH * sin(angle))
-                close()
-            }
-            drawPath(bridge, brush = fillBrush)
-        }
-    }
-    drawCircle(brush = fillBrush, radius = anchorR, center = Offset(anchorCx, cy))
 }

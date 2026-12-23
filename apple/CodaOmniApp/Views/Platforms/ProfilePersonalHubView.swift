@@ -1,4 +1,4 @@
-// Apple 移动端「我的」页个人音乐资产入口卡片与二级曲目子页（听歌统计、我喜欢的音乐、最近播放、本地无损）。
+// Apple 移动端「我的」页极简个人音乐资产三宫格入口（我喜欢的 / 最近播放 / 本地音乐）与二级曲目跳转页。
 
 import SwiftUI
 
@@ -7,6 +7,7 @@ enum MobileProfileSubpage: Equatable {
     case liked
     case recent
     case local
+    case platforms
     case settings
 }
 
@@ -17,61 +18,32 @@ struct ProfilePersonalAssetsCardView: View {
     let onOpenSubpage: (MobileProfileSubpage) -> Void
 
     var body: some View {
-        let report = audio.report
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                compactStat(value: "\(report.totalPlays)", label: "播放次")
-                compactStat(value: "\(report.totalMinutes)", label: "分钟")
-                compactStat(value: report.topArtist, label: "常听")
+        HStack(spacing: 10) {
+            assetTile(
+                title: "我喜欢的",
+                subtitle: "\(audio.favorites.count) 首",
+                icon: .liked,
+                tint: spec.isDark ? Color(red: 0.98, green: 0.44, blue: 0.52) : Color(red: 0.88, green: 0.11, blue: 0.28)
+            ) {
+                onOpenSubpage(.liked)
             }
-
-            HStack(spacing: 8) {
-                assetTile(
-                    title: "我喜欢的",
-                    subtitle: "\(audio.favorites.count) 首",
-                    icon: .liked,
-                    tint: spec.isDark ? Color(red: 0.98, green: 0.44, blue: 0.52) : Color(red: 0.88, green: 0.11, blue: 0.28)
-                ) {
-                    onOpenSubpage(.liked)
-                }
-                assetTile(
-                    title: "最近播放",
-                    subtitle: "\(audio.history.count) 首",
-                    icon: .report,
-                    tint: spec.isDark ? Color(red: 0.38, green: 0.65, blue: 0.98) : Color(red: 0.15, green: 0.39, blue: 0.92)
-                ) {
-                    onOpenSubpage(.recent)
-                }
-                assetTile(
-                    title: "本地无损",
-                    subtitle: "\(localTracksCount) 首",
-                    icon: .localMusic,
-                    tint: spec.isDark ? Color(red: 0.20, green: 0.83, blue: 0.60) : Color(red: 0.02, green: 0.59, blue: 0.41)
-                ) {
-                    onOpenSubpage(.local)
-                }
+            assetTile(
+                title: "最近播放",
+                subtitle: "\(audio.history.count) 首",
+                icon: .report,
+                tint: spec.isDark ? Color(red: 0.38, green: 0.65, blue: 0.98) : Color(red: 0.15, green: 0.39, blue: 0.92)
+            ) {
+                onOpenSubpage(.recent)
+            }
+            assetTile(
+                title: "本地音乐",
+                subtitle: "\(localTracksCount) 首",
+                icon: .localMusic,
+                tint: spec.isDark ? Color(red: 0.20, green: 0.83, blue: 0.60) : Color(red: 0.02, green: 0.59, blue: 0.41)
+            ) {
+                onOpenSubpage(.local)
             }
         }
-        .padding(14)
-        .background(spec.cardBg, in: IosSquircleShape(radius: 18))
-        .overlay(IosSquircleShape(radius: 18).strokeBorder(spec.hairline, lineWidth: 0.7))
-    }
-
-    private func compactStat(value: String, label: String) -> some View {
-        VStack(spacing: 2) {
-            Text(value.isEmpty ? "—" : value)
-                .font(.system(size: 14.5, weight: .bold))
-                .foregroundColor(spec.primaryInk)
-                .lineLimit(1)
-            Text(label)
-                .font(.system(size: 10.5))
-                .foregroundColor(spec.secondaryInk)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .padding(.horizontal, 6)
-        .background(spec.chipBg, in: IosSquircleShape(radius: 12))
     }
 
     private func assetTile(
@@ -82,25 +54,26 @@ struct ProfilePersonalAssetsCardView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 CodaIconView(kind: icon, color: tint, size: 15)
                     .frame(width: 28, height: 28)
-                    .background(tint.opacity(0.16), in: IosSquircleShape(radius: 8))
+                    .background(tint.opacity(0.15), in: IosSquircleShape(radius: 9))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundColor(spec.primaryInk)
                         .lineLimit(1)
                     Text(subtitle)
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundColor(spec.secondaryInk)
                         .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 10)
-            .background(spec.chipBg, in: IosSquircleShape(radius: 13))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+            .background(spec.cardBg, in: IosSquircleShape(radius: 16))
+            .overlay(IosSquircleShape(radius: 16).strokeBorder(spec.hairline, lineWidth: 0.6))
         }
         .buttonStyle(LiquidGlassButtonStyle())
     }

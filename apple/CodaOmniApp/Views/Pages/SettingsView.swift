@@ -1,4 +1,4 @@
-// Apple 全端设置与关于页面：提供版本号、GitHub 直连更新检测、系统媒体播放器识别状态与配置刷新。
+// Apple 全端极简分组列表风格设置与关于页：清爽版本检测、单行音频路由状态与可折叠系统播控说明。
 
 import SwiftUI
 
@@ -10,11 +10,12 @@ struct SettingsView: View {
     let spec: CodaLiquidGlassSpec
     let onRefreshBridge: () async -> Void
 
-    @State private var updateStatus = "当前版本 v0.1.6 · 点击「检查更新」通过官方发行通道检测最新版本"
-    @State private var latestVersion = "v0.1.6"
+    @State private var updateStatus = ""
+    @State private var latestVersion = "0.1.6"
     @State private var releaseUrl = "https://github.com/Matrtex/Coda-Omni/releases"
     @State private var hasUpdate = false
     @State private var checking = false
+    @State private var showEngineNotes = false
 
     private var currentPlatformKey: String {
         #if os(macOS)
@@ -26,112 +27,173 @@ struct SettingsView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("设置与关于")
-                    .font(.system(size: isWide ? 32 : 28, weight: .bold))
-                    .foregroundColor(spec.primaryInk)
-                    .padding(.trailing, isWide ? 44 : 122)
+            VStack(alignment: .leading, spacing: 18) {
+                if isWide {
+                    Text("设置与关于")
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundColor(spec.primaryInk)
+                        .padding(.trailing, 44)
+                }
 
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 12) {
-                        CodaIconView(kind: .settings, color: spec.accentColor, size: 26, isActive: true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 8) {
-                                Text("Coda-Omni")
-                                    .font(.headline)
-                                    .foregroundColor(spec.primaryInk)
-                                Text(latestVersion)
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(spec.chipBg, in: Capsule())
-                                    .foregroundColor(spec.primaryInk)
-                            }
-                            Text("Apple 原生 SwiftUI 架构 · 本机 JavaScriptCore 插件沙盒 · 零 WebView · PolyForm Noncommercial 1.0.0")
-                                .font(.caption)
-                                .foregroundColor(spec.secondaryInk)
+                // 精简品牌标识行
+                HStack(spacing: 12) {
+                    CodaIconView(kind: .library, color: spec.primaryInk, size: 22, isActive: true)
+                        .frame(width: 44, height: 44)
+                        .background(spec.cardBg, in: IosSquircleShape(radius: 13))
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
+                            Text("Coda-Omni")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundColor(spec.primaryInk)
+                            Text(hasUpdate ? "新版本 v\(latestVersion)" : "v0.1.6")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(hasUpdate ? Color.green.opacity(0.18) : spec.chipBg, in: Capsule())
+                                .foregroundColor(hasUpdate ? .green : spec.secondaryInk)
                         }
+                        Text(updateStatus.isEmpty ? "跨平台纯净无损音乐播放器" : updateStatus)
+                            .font(.caption)
+                            .foregroundColor(spec.secondaryInk)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                // 分组 1：更新与数据
+                sectionGroup(title: "更新与数据") {
+                    actionRow(
+                        label: "检查软件更新",
+                        value: checking ? "检查中…" : (hasUpdate ? "v\(latestVersion) 可用" : "v0.1.6"),
+                        valueColor: hasUpdate ? .green : spec.secondaryInk
+                    ) {
+                        Task { await performCheckUpdate() }
                     }
 
-                    Text(updateStatus)
-                        .font(.subheadline)
-                        .foregroundColor(spec.primaryInk)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(spec.inputBg, in: IosSquircleShape(radius: 12))
-
-                    HStack(spacing: 10) {
-                        Button(action: { Task { await performCheckUpdate() } }) {
-                            Text(checking ? "检查中…" : "检查更新")
+                    if hasUpdate, let url = URL(string: releaseUrl) {
+                        Link(destination: url) {
+                            Text("前往下载 v\(latestVersion)")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundColor(spec.accentForegroundInk)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 9)
-                                .background(spec.accentColor, in: Capsule())
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(Color.green, in: IosSquircleShape(radius: 12))
                         }
-                        .buttonStyle(LiquidGlassButtonStyle())
-                        .disabled(checking)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 12)
+                    }
 
-                        Button(action: { Task { await performHotRefresh() } }) {
-                            Text("刷新声源状态")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundColor(spec.primaryInk)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
-                                .codaLiquidGlass(in: Capsule(), interactive: true)
-                        }
-                        .buttonStyle(LiquidGlassButtonStyle())
-
-                        if let url = URL(string: releaseUrl) {
-                            Link(hasUpdate ? "下载新安装包" : "发行页面", destination: url)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundColor(spec.primaryInk)
-                                .padding(.horizontal, 10)
-                        }
+                    rowDivider
+                    actionRow(label: "刷新歌单与推荐缓存", value: "立即刷新") {
+                        Task { await performHotRefresh() }
                     }
                 }
-                .padding(18)
-                .codaLiquidGlass(in: IosSquircleShape(radius: 20), interactive: false)
 
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("系统音乐播放器识别与音频输出")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(spec.primaryInk)
-                    Text("当前音频路由：\(audio.audioOutputDeviceName)")
-                        .font(.caption.weight(.medium))
-                        .foregroundColor(spec.primaryInk)
-                    Text("已注册 AVAudioSession (.playback / .longFormAudio)、MPNowPlayingInfoCenter 锁屏与灵动岛媒体卡片、MPRemoteCommandCenter 耳机/CarPlay 线控，以及系统音频文件关联（public.audio / MP3 / FLAC / M4A）。")
-                        .font(.caption)
-                        .foregroundColor(spec.secondaryInk)
-                    Text(bridge.remoteBridgeOnline ? "运行引擎：可选 Bridge 协同模式" : "运行引擎：本机 JavaScriptCore 纯插件沙盒模式（零内置商业平台）")
-                        .font(.caption)
-                        .foregroundColor(spec.secondaryInk)
+                // 分组 2：播放与音频
+                sectionGroup(title: "播放与音频") {
+                    infoRow(label: "当前音频输出", value: audio.audioOutputDeviceName)
+                    rowDivider
+                    infoRow(label: "运行引擎", value: bridge.remoteBridgeOnline ? "Bridge 协同" : "本机沙盒")
                 }
-                .padding(18)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(spec.cardBg, in: IosSquircleShape(radius: 18))
-                .overlay(
-                    IosSquircleShape(radius: 18)
-                        .strokeBorder(spec.hairline, lineWidth: 0.7)
-                )
+
+                // 分组 3：关于
+                sectionGroup(title: "关于") {
+                    infoRow(label: "开源许可", value: "PolyForm Noncommercial")
+                    rowDivider
+                    actionRow(label: "系统播控与架构说明", value: showEngineNotes ? "收起" : "展开") {
+                        withAnimation(.easeInOut(duration: 0.2)) { showEngineNotes.toggle() }
+                    }
+                    if showEngineNotes {
+                        Text("原生 SwiftUI + AVAudioSession (.playback / .longFormAudio)、MPNowPlayingInfoCenter 锁屏与灵动岛媒体卡片、MPRemoteCommandCenter 线控与 CarPlay 联动，本机 JavaScriptCore 隔离沙盒运行扩展。")
+                            .font(.caption)
+                            .foregroundColor(spec.secondaryInk)
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 12)
+                    }
+                }
             }
             .padding(.horizontal, pagePadding)
-            .padding(.top, isWide ? 18 : 14)
+            .padding(.top, isWide ? 18 : 8)
             .padding(.bottom, 146)
         }
     }
 
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(spec.hairline)
+            .frame(height: 0.5)
+            .padding(.leading, 14)
+    }
+
+    private func sectionGroup<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundColor(spec.secondaryInk)
+                .padding(.horizontal, 6)
+            VStack(spacing: 0, content: content)
+                .background(spec.cardBg, in: IosSquircleShape(radius: 16))
+                .overlay(IosSquircleShape(radius: 16).strokeBorder(spec.hairline, lineWidth: 0.6))
+        }
+    }
+
+    private func actionRow(
+        label: String,
+        value: String,
+        valueColor: Color? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text(label)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(spec.primaryInk)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(value)
+                    .font(.caption)
+                    .foregroundColor(valueColor ?? spec.secondaryInk)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(spec.secondaryInk.opacity(0.7))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func infoRow(label: String, value: String) -> some View {
+        HStack(spacing: 10) {
+            Text(label)
+                .font(.subheadline.weight(.medium))
+                .foregroundColor(spec.primaryInk)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.caption)
+                .foregroundColor(spec.secondaryInk)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+    }
+
     private func performCheckUpdate() async {
+        guard !checking else { return }
         checking = true
-        updateStatus = "正在连接官方发行通道检查最新版本…"
+        updateStatus = "正在检查最新版本…"
         defer { checking = false }
         if let info = await bridge.checkAppUpdate(currentVersion: "0.1.6", platform: currentPlatformKey) {
-            latestVersion = "v\(info.latestVersion)"
+            latestVersion = info.latestVersion.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
             hasUpdate = info.hasUpdate
             releaseUrl = info.assetUrl.isEmpty ? info.releaseUrl : info.assetUrl
-            updateStatus = info.message
+            updateStatus = info.hasUpdate ? "发现新版本 v\(latestVersion)" : "当前已是最新版本 v0.1.6"
         } else {
-            updateStatus = "暂时无法连接 GitHub 发行通道，可稍后重试或点击「发行页面」查看最新版本。"
+            updateStatus = "暂时无法连接更新服务，请稍后重试"
         }
     }
 
@@ -144,10 +206,10 @@ struct SettingsView: View {
                let msg = obj["message"] as? String {
                 updateStatus = msg
             } else {
-                updateStatus = "已完成配置与声源规则热刷新"
+                updateStatus = "已刷新推荐与歌单数据"
             }
         } else {
-            updateStatus = "已刷新本机已下载平台插件的推荐与登录态"
+            updateStatus = "已刷新本机平台推荐与歌单"
         }
         await onRefreshBridge()
     }

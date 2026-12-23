@@ -1,19 +1,20 @@
-// Android「我的」二级深入管理页：集中承载音乐平台扩展下载、账号登录/卸载与高级跨端同步，与日常歌单听歌彻底解耦。
+// Android「我的」二级音乐平台与账号管理页：采用清爽单顶栏与分组列表承载平台扩展下载、账号登录与折叠高级选项。
 
 package dev.codaomni.android.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
@@ -30,33 +31,13 @@ import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.PlatformsAdvancedSection
 import dev.codaomni.android.ui.components.PluginHubCatalogCard
+import dev.codaomni.android.ui.components.ProfileSubpageHeader
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
-import dev.codaomni.android.ui.components.rememberPageScrollPadding
-import dev.codaomni.android.ui.components.rememberPageTopInset
+import dev.codaomni.android.ui.components.rememberPageBottomInset
 import dev.codaomni.shared.BootstrapCatalogModel
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginRepoEntryModel
 import dev.codaomni.shared.PluginSummaryModel
-
-@Composable
-internal fun ProfileSubpageBackPill(
-    title: String,
-    spec: LiquidGlassSpec,
-    onBack: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .clip(IosSquircleShape(99.dp))
-            .background(spec.surfaceCardBg)
-            .clickable(onClick = onBack)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        CodaSfIcon(glyph = CodaSfGlyph.ChevronLeft, tint = spec.foregroundInk, size = 14.dp, contentDescription = "返回我的")
-        Text(title, color = spec.foregroundInk, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
 
 @Composable
 internal fun PlatformManagerSubpage(
@@ -98,16 +79,17 @@ internal fun PlatformManagerSubpage(
     onInstallLxScript: (String) -> Unit,
     onTogglePluginMode: (PluginSummaryModel) -> Unit,
 ) {
-    val topInset = rememberPageTopInset()
     val listState = rememberLazyListState()
     SyncLiquidGlassScroll(listState)
-    val bottomPad = rememberPageScrollPadding().calculateBottomPadding()
+    val bottomPad = rememberPageBottomInset()
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(top = topInset),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ProfileSubpageBackPill(title = "音乐平台与账号管理", spec = spec, onBack = onBack)
+    Column(modifier = Modifier.fillMaxSize()) {
+        ProfileSubpageHeader(
+            title = "音乐平台与账号",
+            isLight = isLight,
+            spec = spec,
+            onBack = onBack,
+        )
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -138,12 +120,31 @@ internal fun PlatformManagerSubpage(
             }
 
             item(key = "advanced-toggle") {
-                Button(
-                    onClick = onToggleAdvanced,
-                    shape = IosSquircleShape(99.dp),
-                    colors = secondaryBtnColors,
+                val shape = IosSquircleShape(14.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(spec.surfaceCardBg)
+                        .then(if (!spec.isLight) Modifier.border(0.7.dp, spec.surfaceBorder, shape) else Modifier)
+                        .clickable(onClick = onToggleAdvanced)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(if (showAdvanced) "收起高级扩展与跨端同步 ▴" else "高级扩展与跨端同步（可选） ▾", fontSize = 12.sp)
+                    Text(
+                        text = "高级扩展与跨端同步",
+                        color = spec.secondaryInk,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    CodaSfIcon(
+                        glyph = if (showAdvanced) CodaSfGlyph.ChevronDown else CodaSfGlyph.ChevronRight,
+                        tint = spec.mutedInk,
+                        size = 12.dp,
+                    )
                 }
             }
 

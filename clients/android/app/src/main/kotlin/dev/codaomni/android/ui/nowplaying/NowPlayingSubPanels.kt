@@ -78,13 +78,14 @@ private fun shouldDefaultCenterLyrics(lyrics: List<LyricLineModel>): Boolean {
     return count > 0 && (sum / count) <= 17.5f
 }
 
-/** Apple Music 风格大字滚动歌词舞台：短句自动居中饱满排版（消除右侧大面积留白）、长句左对齐、支持一键切换对齐与悬浮偏移微调。 */
+/** Apple Music 风格大字滚动歌词舞台：短句自动居中饱满排版（消除右侧大面积留白）、长句左对齐、纯净模式下自动隐藏角标工具钮。 */
 @Composable
 internal fun NowPlayingLyricsPanel(
     lyrics: List<LyricLineModel>,
     cursor: LyricCursorModel,
     isPlaying: Boolean,
     lyricOffsetMs: Long,
+    showTools: Boolean = true,
     onAdjustLyricOffset: (Long) -> Unit,
     onSeek: (Long) -> Unit,
 ) {
@@ -318,15 +319,21 @@ internal fun NowPlayingLyricsPanel(
             }
         }
 
-        // 歌词视口底部悬浮角标：左翻译开关 + 右侧对齐切换 & 折叠偏移调节
-        Row(
+        // 歌词视口底部悬浮角标：仅在播控展开态浮现，纯净专注歌词模式下完全隐退不遮挡歌词
+        AnimatedVisibility(
+            visible = showTools,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
             if (hasAnyTranslation) {
                 Box(
                     modifier = Modifier
@@ -433,6 +440,7 @@ internal fun NowPlayingLyricsPanel(
                         size = 15.dp,
                     )
                 }
+            }
             }
         }
     }

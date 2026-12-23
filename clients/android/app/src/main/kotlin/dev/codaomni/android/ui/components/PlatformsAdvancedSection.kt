@@ -6,6 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.shared.PluginSummaryModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlatformsAdvancedSection(
     bridgeUrlInput: String,
@@ -63,7 +67,9 @@ fun PlatformsAdvancedSection(
                 onClick = onConnectBridge,
                 shape = IosSquircleShape(99.dp),
                 colors = primaryBtnColors,
-            ) { Text("连接", fontWeight = FontWeight.SemiBold) }
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                modifier = Modifier.height(36.dp),
+            ) { Text("连接", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, softWrap = false) }
         }
 
         Column(
@@ -82,17 +88,24 @@ fun PlatformsAdvancedSection(
                 Text(syncStatus, color = spec.secondaryInk, fontSize = 11.5.sp)
             }
             Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Button(
                     onClick = onPushSync,
                     shape = IosSquircleShape(99.dp),
                     colors = primaryBtnColors,
-                ) { Text("推送喜欢 ($likedCount)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp),
+                ) { Text("推送喜欢 ($likedCount)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
                 Button(
                     onClick = onPullSync,
                     shape = IosSquircleShape(99.dp),
                     colors = secondaryBtnColors,
-                ) { Text("拉取合并快照", fontSize = 12.sp) }
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp),
+                ) { Text("拉取合并快照", fontSize = 12.sp, maxLines = 1, softWrap = false) }
             }
         }
 
@@ -115,7 +128,9 @@ fun PlatformsAdvancedSection(
                 },
                 shape = IosSquircleShape(99.dp),
                 colors = secondaryBtnColors,
-            ) { Text("装包", fontSize = 12.sp) }
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                modifier = Modifier.height(36.dp),
+            ) { Text("装包", fontSize = 12.sp, maxLines = 1, softWrap = false) }
         }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -137,7 +152,9 @@ fun PlatformsAdvancedSection(
                 },
                 shape = IosSquircleShape(99.dp),
                 colors = secondaryBtnColors,
-            ) { Text("导入LX", fontSize = 12.sp) }
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                modifier = Modifier.height(36.dp),
+            ) { Text("导入LX", fontSize = 12.sp, maxLines = 1, softWrap = false) }
         }
 
         plugins.forEach { p ->
@@ -160,8 +177,10 @@ fun PlatformsAdvancedSection(
                     onClick = { onTogglePluginMode(p) },
                     shape = IosSquircleShape(99.dp),
                     colors = secondaryBtnColors,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp),
                 ) {
-                    Text(if (p.mode == "enabled") "仅换源" else "全启用", fontSize = 11.5.sp)
+                    Text(if (p.mode == "enabled") "仅换源" else "全启用", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                 }
             }
         }

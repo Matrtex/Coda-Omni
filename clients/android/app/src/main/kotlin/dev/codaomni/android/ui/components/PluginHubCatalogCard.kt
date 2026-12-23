@@ -137,39 +137,24 @@ fun PluginHubCatalogCard(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .iosLiquidGlass(
-                cornerRadius = 20.dp,
-                tintAlpha = if (isLight) 0.82f else 0.38f,
-                elevation = if (isLight) 10.dp else 8.dp,
-                isLight = isLight,
-            )
-            .padding(14.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "音乐平台与扩展 (${unifiedItems.size})",
-                    color = spec.foregroundInk,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                )
-                Text(
-                    text = if (isCustom) {
-                        "自定义扩展源 · 下载后即可免登录播控或绑定账号同步歌单"
-                    } else {
-                        "按需下载社区平台扩展，已装平台可直接登录账号或卸载"
-                    },
-                    color = spec.secondaryInk,
-                    fontSize = 11.5.sp,
-                )
-            }
+            Text(
+                text = if (isCustom) "自定义平台源 (${unifiedItems.size})" else "社区平台 (${unifiedItems.size})",
+                color = spec.secondaryInk,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onRefreshDiscovery,
@@ -177,7 +162,7 @@ fun PluginHubCatalogCard(
                     shape = IosSquircleShape(99.dp),
                     colors = secondaryBtnColors,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier.height(34.dp),
+                    modifier = Modifier.height(32.dp),
                 ) {
                     Text(if (busyPluginId == "__refresh__") "刷新中" else "刷新", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                 }
@@ -188,7 +173,7 @@ fun PluginHubCatalogCard(
                         shape = IosSquircleShape(99.dp),
                         colors = primaryBtnColors,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        modifier = Modifier.height(34.dp),
+                        modifier = Modifier.height(32.dp),
                     ) {
                         Text(
                             text = if (busyPluginId == "__all__") "下载中…" else "全部下载",
