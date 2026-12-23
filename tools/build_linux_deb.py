@@ -125,7 +125,7 @@ def main() -> int:
     import argparse
 
     parser = argparse.ArgumentParser(description='构建 Coda-Omni Linux .deb 原生安装包')
-    parser.add_argument('--version', default='0.1.10', help='安装包版本号')
+    parser.add_argument('--version', default='0.1.11', help='安装包版本号')
     parser.add_argument('--out', required=True, help='输出 .deb 文件路径')
     args = parser.parse_args()
     out_path = build_linux_deb(args.version, Path(args.out).resolve())
