@@ -45,6 +45,7 @@ export interface PluginManifest {
   version: string;
   author?: string;
   description?: LocalizedText;
+  order?: number;
   main: string;
   host?: string;
   locales?: string;

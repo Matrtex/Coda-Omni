@@ -9,11 +9,7 @@ import SwiftUI
 public struct CodaToastPayload: Equatable {
     public let id: UUID
     public let message: String
-
-    public init(id: UUID = UUID(), message: String) {
-        self.id = id
-        self.message = message
-    }
+    public init(id: UUID = UUID(), message: String) { self.id = id; self.message = message }
 }
 
 @MainActor
@@ -50,6 +46,7 @@ public final class NativeAudioPlayer: ObservableObject {
     private let libraryStore = LocalLibraryStore()
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var statusObservation: NSKeyValueObservation?
     private var currentArtwork: MPMediaItemArtwork?
     private var lastPublishedDurationMs = 0
     private var loadTask: Task<Void, Never>?
@@ -105,6 +102,13 @@ public final class NativeAudioPlayer: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.playNext(manual: false)
+            }
+        }
+
+        statusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.currentSong != nil else { return }
+                self.publishNowPlaying()
             }
         }
     }

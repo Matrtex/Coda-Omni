@@ -31,6 +31,8 @@ export const TrackList: React.FC<TrackListProps> = ({
     localPlaylists,
     addSongToLocalPlaylist,
     createLocalPlaylist,
+    activeSources,
+    authPlatforms,
   } = useApp();
 
   const [pickerSong, setPickerSong] = useState<Song | null>(null);
@@ -59,6 +61,11 @@ export const TrackList: React.FC<TrackListProps> = ({
             generateCoverDataUri(song.title, formatArtists(song.artists));
           const albumName = formatAlbumName(song.album);
 
+          const platformItem = authPlatforms.find((p) => p.source.id === song.sourceId);
+          const sourceMeta = platformItem?.source || activeSources.find((s) => s.id === song.sourceId);
+          const sourceLabel = song.sourceId === 'local' ? '本地' : (sourceMeta?.shortName || sourceMeta?.name || song.sourceId);
+          const sourceIconUrl = platformItem?.auth.iconUrl ? buildProxiedImageUrl(platformItem.auth.iconUrl) : undefined;
+
           return (
             <div
               key={`${key}-${idx}`}
@@ -75,7 +82,21 @@ export const TrackList: React.FC<TrackListProps> = ({
                 <div className="track-title">
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{song.title}</span>
                   {song.fee === 1 && <span className="track-tag">VIP</span>}
-                  {showSourceTag && <span className="track-tag">{song.sourceId === 'local' ? '本地' : song.sourceId}</span>}
+                  {showSourceTag && (
+                    <span
+                      className="track-tag"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 6px' }}
+                    >
+                      {sourceIconUrl && (
+                        <img
+                          src={sourceIconUrl}
+                          alt=""
+                          style={{ width: 11, height: 11, borderRadius: 2.5, objectFit: 'cover' }}
+                        />
+                      )}
+                      {sourceLabel}
+                    </span>
+                  )}
                 </div>
                 <div className="track-artist">
                   {formatArtists(song.artists)}

@@ -8,7 +8,7 @@ use crate::runtime::host_ops::SandboxState;
 use base64::{engine::general_purpose::STANDARD as B64_STD, Engine};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -107,6 +107,7 @@ pub fn build_plugin_sandbox_state(
         registered_sources: Mutex::new(Vec::new()),
         lx_platforms: Mutex::new(Vec::new()),
         logs,
+        recent_bodies: Mutex::new(VecDeque::new()),
         network,
         overseas: parsed.overseas,
         device_id,
@@ -283,6 +284,7 @@ async fn run_coda_fetch(state: Arc<SandboxState>, args: Value) -> Result<Value, 
 
     let bytes = res.bytes().await.map_err(|e| ("network", e.to_string()))?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
+    let body_id = state.stash_http_body(bytes.to_vec());
     Ok(json!({
         "status": status,
         "statusText": status_text,
@@ -291,7 +293,7 @@ async fn run_coda_fetch(state: Arc<SandboxState>, args: Value) -> Result<Value, 
         "headers": out_headers,
         "setCookies": set_cookies,
         "text": text,
-        "bodyBase64": B64_STD.encode(&bytes),
+        "bodyId": body_id,
     }))
 }
 

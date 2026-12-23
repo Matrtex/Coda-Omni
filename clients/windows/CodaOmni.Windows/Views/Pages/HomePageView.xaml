@@ -133,20 +133,23 @@
             </StackPanel>
         </shell:IosSquircleBorder>
 
-        <!-- 离线回退卡片（已安装平台但网络不可达） -->
+        <!-- 离线 / 单平台暂时不可达回退卡片 -->
         <shell:IosSquircleBorder Visibility="{Binding EmptyHomeOfflineVisibility}" CornerRadius="18"
                                  Background="{DynamicResource WaterCardBgBrush}"
                                  BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75"
                                  Padding="30" Margin="0,8,0,24" ClipContent="False">
             <StackPanel MaxWidth="520" HorizontalAlignment="Center">
-                <TextBlock Text="当前处于离线状态" FontSize="20" FontWeight="Bold"
+                <TextBlock Text="{Binding EmptyHomeOfflineTitle}" FontSize="20" FontWeight="Bold"
                            Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Center" />
-                <TextBlock Text="暂时无法拉取在线音乐平台推荐，请检查网络连接后点击刷新，或直接导入本地无损音频聆听。"
+                <TextBlock Text="{Binding EmptyHomeOfflineDesc}"
                            FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}"
                            TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,18" LineHeight="20" />
                 <WrapPanel HorizontalAlignment="Center">
                     <Button Style="{StaticResource PrimaryPillButtonStyle}" Content="重新连接刷新"
                             Click="OnRefreshBridgeClick" Margin="0,0,10,0" />
+                    <Button Style="{StaticResource GlassPillButtonStyle}" Content="返回全部声源"
+                            Click="OnSelectPlatformClick" Tag="aggregate" Margin="0,0,10,0"
+                            Visibility="{Binding EmptyHomeBackAllVisibility}" />
                     <Button Style="{StaticResource GlassPillButtonStyle}" Content="导入本地无损音乐"
                             Click="OnImportAudioClick" />
                 </WrapPanel>

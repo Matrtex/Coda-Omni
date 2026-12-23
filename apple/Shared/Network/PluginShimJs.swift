@@ -278,8 +278,14 @@ enum PluginShimJs {
             payload.bodyBase64 = rpc.bytesToB64(opts.body);
           }
           return rpc.asyncCall('coda_fetch', payload).then(function (res) {
-            var rawBytes = rpc.b64ToBytes(res.bodyBase64 || '');
             var hdrs = new Headers(res.headers || {});
+            var rawBytesCache = null;
+            function ensureBytes() {
+              if (rawBytesCache !== null) return rawBytesCache;
+              var b64 = res.bodyBase64 || (res.bodyId ? rpc.syncCall('net_read_body_b64', { bodyId: res.bodyId }) : '');
+              rawBytesCache = b64 ? rpc.b64ToBytes(b64) : new Uint8Array(0);
+              return rawBytesCache;
+            }
             return {
               status: res.status,
               statusText: res.statusText || '',
@@ -288,8 +294,8 @@ enum PluginShimJs {
               redirected: !!res.redirected,
               headers: hdrs,
               setCookies: Array.isArray(res.setCookies) ? res.setCookies : [],
-              bytes: function () { return Promise.resolve(rawBytes); },
-              arrayBuffer: function () { return Promise.resolve(rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength)); },
+              bytes: function () { return Promise.resolve(ensureBytes()); },
+              arrayBuffer: function () { var b = ensureBytes(); return Promise.resolve(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); },
               text: function () { return Promise.resolve(res.text || ''); },
               json: function () { return Promise.resolve(JSON.parse(res.text || 'null')); }
             };

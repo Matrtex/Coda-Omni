@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
-const MEMORY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
+const MEMORY_LIMIT_BYTES: usize = 128 * 1024 * 1024;
 const DEFAULT_CALL_TIMEOUT_SECS: u64 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

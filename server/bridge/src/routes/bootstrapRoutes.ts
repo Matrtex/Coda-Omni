@@ -242,6 +242,7 @@ function enrichPlatforms(
   pluginManager: PluginHostManager,
   plugins: Array<Record<string, unknown>>
 ): Array<Record<string, unknown> & { id: string; url: string; installed: boolean; updateAvailable: boolean; sha256?: string }> {
+  pluginManager.syncOrdersFromCatalog(plugins);
   const installedMap = new Map(
     pluginManager.listPlugins().map((p) => [
       p.id,
@@ -262,12 +263,14 @@ function enrichPlatforms(
         id,
         url: String(item.url || item.downloadUrl),
         sha256: item.sha256 ? String(item.sha256) : undefined,
+        order: Number.isFinite(Number(item.order)) ? Number(item.order) : 100,
         installed,
         enabled: info ? info.enabled : installed,
         updateAvailable,
         installedVersion: info?.version,
       };
-    });
+    })
+    .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 }
 
 export async function tryHandleBootstrapRoutes(

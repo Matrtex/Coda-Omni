@@ -42,7 +42,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 class CodaPlaybackService : MediaLibraryService() {
     companion object {
         private const val LEGACY_PLAYBACK_CHANNEL_ID = "coda_omni_media_playback"
-        private const val PLAYBACK_CHANNEL_ID = "coda_omni_media_playback_v2"
+        private const val PLAYBACK_CHANNEL_ID = OemPlaybackBridge.PLAYBACK_CHANNEL_ID
         private const val ROOT_ID = "coda_omni_root"
         private const val RECENT_FOLDER_ID = "coda_omni_recent"
         private const val DEFAULT_AUDIO_UA =
@@ -64,6 +64,21 @@ class CodaPlaybackService : MediaLibraryService() {
             .setChannelId(PLAYBACK_CHANNEL_ID)
             .build()
             .apply { setSmallIcon(R.drawable.ic_stat_coda_music) }
+
+        fun enforceLockscreenFlags(notif: MediaNotification, session: MediaSession): MediaNotification {
+            val player = session.player
+            val activePlay = (player.playWhenReady &&
+                player.playbackState != Player.STATE_IDLE &&
+                player.playbackState != Player.STATE_ENDED) ||
+                OemPlaybackBridge.isTransitioningTrack
+            notif.notification.visibility = Notification.VISIBILITY_PUBLIC
+            notif.notification.category = NotificationCompat.CATEGORY_TRANSPORT
+            if (activePlay) {
+                notif.notification.flags = notif.notification.flags or Notification.FLAG_ONGOING_EVENT
+            }
+            return notif
+        }
+
         val notifProvider = object : MediaNotification.Provider {
             override fun createNotification(
                 mediaSession: MediaSession,
@@ -71,18 +86,17 @@ class CodaPlaybackService : MediaLibraryService() {
                 actionFactory: MediaNotification.ActionFactory,
                 onNotificationChangedCallback: MediaNotification.Provider.Callback,
             ): MediaNotification {
+                // 同时包裹异步封面回调，防止 DefaultMediaNotificationProvider 异步回写时抹掉 VISIBILITY_PUBLIC 与 FLAG_ONGOING_EVENT
+                val wrappedCallback = MediaNotification.Provider.Callback { updated ->
+                    onNotificationChangedCallback.onNotificationChanged(enforceLockscreenFlags(updated, mediaSession))
+                }
                 val base = defaultProvider.createNotification(
                     mediaSession,
                     customLayout,
                     actionFactory,
-                    onNotificationChangedCallback,
+                    wrappedCallback,
                 )
-                base.notification.visibility = Notification.VISIBILITY_PUBLIC
-                base.notification.category = NotificationCompat.CATEGORY_TRANSPORT
-                if (mediaSession.player.isPlaying) {
-                    base.notification.flags = base.notification.flags or Notification.FLAG_ONGOING_EVENT
-                }
-                return base
+                return enforceLockscreenFlags(base, mediaSession)
             }
 
             override fun handleCustomCommand(session: MediaSession, action: String, extras: Bundle): Boolean {
@@ -90,6 +104,11 @@ class CodaPlaybackService : MediaLibraryService() {
             }
         }
         setMediaNotificationProvider(notifProvider)
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                // Android 14/15 后台拉起前台服务受限时静默兜底，避免服务崩溃导致会话注销
+            }
+        })
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -123,6 +142,9 @@ class CodaPlaybackService : MediaLibraryService() {
         exoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 emitStateBroadcast(exoPlayer, metaChanged = false)
+                mediaSession?.let { s ->
+                    runCatching { onUpdateNotification(s, isPlaying || exoPlayer.playWhenReady) }
+                }
             }
 
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
@@ -133,13 +155,20 @@ class CodaPlaybackService : MediaLibraryService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && OemPlaybackBridge.hasQueue) {
+                    OemPlaybackBridge.isTransitioningTrack = true
+                }
                 if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
                     emitStateBroadcast(exoPlayer, metaChanged = false)
+                }
+                if (playbackState == Player.STATE_READY && exoPlayer.playWhenReady) {
+                    OemPlaybackBridge.isTransitioningTrack = false
+                    mediaSession?.let { s -> runCatching { onUpdateNotification(s, true) } }
                 }
             }
         })
 
-        // 通过 ForwardingPlayer 显式暴露切歌能力与动态封面字节热更新（零音频卡顿推送封面至全厂商灵动岛与锁屏）
+        // 通过 ForwardingPlayer 守护规范元数据（防 ID3 覆盖）、显式暴露切歌能力并零中断热更新封面至系统锁屏与灵动岛
         val compatPlayer = object : ForwardingPlayer(exoPlayer) {
             override fun addListener(listener: Player.Listener) {
                 sessionListeners.addIfAbsent(listener)
@@ -154,13 +183,31 @@ class CodaPlaybackService : MediaLibraryService() {
             override fun getMediaMetadata(): MediaMetadata {
                 val base = super.getMediaMetadata()
                 val curId = currentMediaItem?.mediaId.orEmpty()
-                val art = liveArtworkBytes
-                if (base.artworkData == null && art != null && curId.isNotEmpty() && curId == liveArtworkMediaId) {
-                    return base.buildUpon()
-                        .setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                        .build()
+                val snap = OemPlaybackBridge.currentTrackMeta?.takeIf { curId.isNotEmpty() && it.mediaId == curId }
+                val art = liveArtworkBytes?.takeIf { curId.isNotEmpty() && curId == liveArtworkMediaId }
+                if (snap == null && art == null) return base
+                val builder = base.buildUpon()
+                if (snap != null) {
+                    if (snap.title.isNotBlank()) {
+                        builder.setTitle(snap.title).setDisplayTitle(snap.title)
+                    }
+                    if (snap.artist.isNotBlank()) {
+                        builder.setArtist(snap.artist).setSubtitle(snap.artist)
+                    }
+                    if (snap.album.isNotBlank()) {
+                        builder.setAlbumTitle(snap.album)
+                    }
+                    if (snap.durationMs > 0L && (base.durationMs == null || base.durationMs == 0L)) {
+                        builder.setDurationMs(snap.durationMs)
+                    }
+                    if (!snap.coverUrl.isNullOrBlank() && base.artworkUri == null) {
+                        builder.setArtworkUri(android.net.Uri.parse(snap.coverUrl))
+                    }
                 }
-                return base
+                if (art != null) {
+                    builder.setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
+                return builder.build()
             }
 
             override fun getAvailableCommands(): Player.Commands {
@@ -181,11 +228,13 @@ class CodaPlaybackService : MediaLibraryService() {
 
             override fun isCommandAvailable(command: Int): Boolean {
                 return when (command) {
+                    Player.COMMAND_PLAY_PAUSE,
+                    Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
                     Player.COMMAND_SEEK_TO_NEXT,
                     Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                     Player.COMMAND_SEEK_TO_PREVIOUS,
                     Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-                    -> OemPlaybackBridge.hasQueue || super.isCommandAvailable(command)
+                    -> currentMediaItem != null || OemPlaybackBridge.hasQueue || super.isCommandAvailable(command)
                     else -> super.isCommandAvailable(command)
                 }
             }
@@ -215,15 +264,22 @@ class CodaPlaybackService : MediaLibraryService() {
             }
         }
 
-        // 封面异步下载完成后，零中断热推送高清字节封面至系统 MediaSession / 锁屏 / 通知栏 / 蓝牙车机并主动刷新媒体通知
+        // 封面异步下载完成后，零中断原位更新当前 MediaItem 元数据并推送高清封面至系统 MediaSession / 锁屏 / 通知栏
         OemPlaybackBridge.onUpdateArtwork = { mediaId, bytes ->
             mainHandler.post {
                 liveArtworkMediaId = mediaId
                 liveArtworkBytes = bytes
+                val curItem = exoPlayer.currentMediaItem
+                if (curItem != null && curItem.mediaId == mediaId && exoPlayer.mediaItemCount > 0) {
+                    val idx = exoPlayer.currentMediaItemIndex.coerceIn(0, exoPlayer.mediaItemCount - 1)
+                    val mergedMeta = compatPlayer.mediaMetadata
+                    val refreshedItem = curItem.buildUpon().setMediaMetadata(mergedMeta).build()
+                    runCatching { exoPlayer.replaceMediaItem(idx, refreshedItem) }
+                }
                 val updated = compatPlayer.mediaMetadata
                 sessionListeners.forEach { l -> runCatching { l.onMediaMetadataChanged(updated) } }
                 mediaSession?.let { s ->
-                    runCatching { onUpdateNotification(s, s.player.playWhenReady) }
+                    runCatching { onUpdateNotification(s, s.player.playWhenReady || OemPlaybackBridge.isTransitioningTrack) }
                 }
             }
         }
@@ -312,6 +368,11 @@ class CodaPlaybackService : MediaLibraryService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
+
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        // 息屏自动切歌解析音源期间维持前台服务态，防止 Android 14/15 与 OriginOS 在曲间降级后台导致锁屏卡片消失
+        super.onUpdateNotification(session, startInForegroundRequired || OemPlaybackBridge.isTransitioningTrack)
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player

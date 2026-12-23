@@ -142,6 +142,7 @@ public struct PluginRepoEntry: Identifiable, Sendable {
     public let authBadges: [String]
     public let url: String
     public let sha256: String?
+    public let order: Int
     public let installed: Bool
     public let updateAvailable: Bool
     public let enabled: Bool
@@ -159,6 +160,7 @@ public struct PluginRepoEntry: Identifiable, Sendable {
         authBadges: [String] = [],
         url: String,
         sha256: String? = nil,
+        order: Int = 100,
         installed: Bool = false,
         updateAvailable: Bool = false,
         enabled: Bool = false
@@ -175,6 +177,7 @@ public struct PluginRepoEntry: Identifiable, Sendable {
         self.authBadges = authBadges
         self.url = url
         self.sha256 = sha256
+        self.order = order
         self.installed = installed
         self.updateAvailable = updateAvailable
         self.enabled = enabled

@@ -314,13 +314,15 @@ internal object PluginZipInstaller {
                         authBadges = badges,
                         url = dl,
                         sha256 = row.optString("sha256").ifBlank { null },
+                        order = row.optInt("order", 100),
                         installed = inst != null,
                         updateAvailable = inst != null && compareSemver(ver, inst.version) > 0,
                         enabled = inst?.enabled ?: false,
                     ),
                 )
             }
-        }
+        }.sortedWith(compareBy({ it.order }, { it.id }))
+        syncInstalledOrders(storage, items)
         return BootstrapCatalogModel(
             configured = true,
             repoUrl = normalized,
@@ -329,6 +331,28 @@ internal object PluginZipInstaller {
             discoveryMode = "custom",
             disclaimerAccepted = CommunityPluginDiscovery.isDisclaimerAccepted(storage),
         )
+    }
+
+    /** 将远端扩展目录的最新 order 权重同步至本地已安装插件索引（无需重装即可即时生效）。 */
+    fun syncInstalledOrders(storage: DirectStorage, items: List<PluginRepoEntryModel>): Boolean {
+        if (items.isEmpty()) return false
+        val orderMap = items.associate { it.id to it.order }
+        val installed = loadInstalledPlugins(storage)
+        if (installed.isEmpty()) return false
+        var changed = false
+        val updated = installed.map { rec ->
+            val nextOrder = orderMap[rec.id]
+            if (nextOrder != null && rec.order != nextOrder) {
+                changed = true
+                rec.copy(order = nextOrder)
+            } else {
+                rec
+            }
+        }
+        if (changed) {
+            saveInstalledPlugins(storage, updated)
+        }
+        return changed
     }
 
     fun compareSemver(a: String, b: String): Int {

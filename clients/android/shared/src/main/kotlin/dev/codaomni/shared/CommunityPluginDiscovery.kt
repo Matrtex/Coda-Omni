@@ -11,9 +11,9 @@ internal object CommunityPluginDiscovery {
     const val COMMUNITY_TOPIC = "coda-omni-plugin"
     const val DEFAULT_DISCOVERY_API =
         "https://api.github.com/search/repositories?q=topic:coda-omni-plugin&sort=stars&order=desc&per_page=10"
-    private const val CACHE_KEY = "coda_community_catalog_cache_v1"
+    private const val CACHE_KEY = "coda_community_catalog_cache_v2"
     private const val DISCLAIMER_KEY = "coda_community_disclaimer_v1"
-    private const val CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+    private const val CACHE_TTL_MS = 10L * 60L * 1000L
 
     fun isDisclaimerAccepted(storage: DirectStorage): Boolean =
         storage.getString(DISCLAIMER_KEY) == "1"
@@ -131,12 +131,17 @@ internal object CommunityPluginDiscovery {
             val branch = repo.optString("default_branch").trim().ifEmpty { "main" }
             repoCount++
 
-            val candidates = listOf(
-                "https://cdn.jsdelivr.net/gh/$fullName@$branch/dist/catalog.json",
-                "https://cdn.jsdelivr.net/gh/$fullName@$branch/catalog.json",
-                "https://raw.githubusercontent.com/$fullName/$branch/dist/catalog.json",
-                "https://raw.githubusercontent.com/$fullName/$branch/catalog.json",
-            )
+            val headSha = resolveBranchHeadSha(fullName, branch)
+            val candidates = buildList {
+                if (headSha != null) {
+                    add("https://cdn.jsdelivr.net/gh/$fullName@$headSha/dist/catalog.json")
+                    add("https://raw.githubusercontent.com/$fullName/$headSha/dist/catalog.json")
+                }
+                add("https://cdn.jsdelivr.net/gh/$fullName@$branch/dist/catalog.json")
+                add("https://cdn.jsdelivr.net/gh/$fullName@$branch/catalog.json")
+                add("https://raw.githubusercontent.com/$fullName/$branch/dist/catalog.json")
+                add("https://raw.githubusercontent.com/$fullName/$branch/catalog.json")
+            }
             for (url in candidates) {
                 val cat = runCatching { PluginZipInstaller.fetchHubCatalog(storage, url) }.getOrNull()
                 if (cat != null && cat.items.isNotEmpty()) {
@@ -151,6 +156,8 @@ internal object CommunityPluginDiscovery {
             }
         }
 
+        merged.sortWith(compareBy({ it.order }, { it.id }))
+        PluginZipInstaller.syncInstalledOrders(storage, merged)
         return BootstrapCatalogModel(
             configured = merged.isNotEmpty(),
             repoUrl = "",
@@ -159,6 +166,21 @@ internal object CommunityPluginDiscovery {
             discoveryMode = "community",
             disclaimerAccepted = disclaimer,
         )
+    }
+
+    private fun resolveBranchHeadSha(fullName: String, branch: String): String? {
+        val resp = DirectHttp.get(
+            "https://api.github.com/repos/$fullName/commits/$branch",
+            headers = mapOf(
+                "Accept" to "application/vnd.github.sha",
+                "User-Agent" to "Coda-Omni-Extension-Discovery/1.0",
+            ),
+            connectTimeoutMs = 4_000,
+            readTimeoutMs = 5_000,
+        ) ?: return null
+        if (resp.code !in 200..299) return null
+        val sha = resp.text.trim()
+        return if (sha.length == 40 && sha.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) sha else null
     }
 
     private fun saveCache(storage: DirectStorage, model: BootstrapCatalogModel) {
@@ -176,7 +198,8 @@ internal object CommunityPluginDiscovery {
                     .put("iconUrl", it.iconUrl ?: "")
                     .put("authBadges", JSONArray(it.authBadges))
                     .put("url", it.url)
-                    .put("sha256", it.sha256 ?: ""),
+                    .put("sha256", it.sha256 ?: "")
+                    .put("order", it.order),
             )
         }
         val payload = JSONObject()
@@ -223,10 +246,11 @@ internal object CommunityPluginDiscovery {
                             authBadges = badges,
                             url = url,
                             sha256 = o.optString("sha256").ifBlank { null },
+                            order = o.optInt("order", 100),
                         ),
                     )
                 }
-            }
+            }.sortedWith(compareBy({ it.order }, { it.id }))
             fresh to BootstrapCatalogModel(
                 configured = items.isNotEmpty(),
                 repoUrl = "",
@@ -239,6 +263,7 @@ internal object CommunityPluginDiscovery {
     }
 
     private fun enrichInstalledState(storage: DirectStorage, model: BootstrapCatalogModel): BootstrapCatalogModel {
+        PluginZipInstaller.syncInstalledOrders(storage, model.items)
         val installedMap = PluginZipInstaller.loadInstalledPlugins(storage).associateBy { it.id }
         val updated = model.items.map { item ->
             val inst = installedMap[item.id]

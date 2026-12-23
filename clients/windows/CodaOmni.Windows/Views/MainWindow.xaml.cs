@@ -90,6 +90,21 @@ public partial class MainWindow : Window
             _bridgeHost.Dispose();
         };
         PreviewKeyDown += OnWindowPreviewKeyDown;
+        PreviewMouseDown += OnWindowPreviewMouseDown;
+    }
+
+    private void OnWindowPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (SidebarControl is { IsSourcePopoverOpen: true } && e.OriginalSource is DependencyObject dep)
+        {
+            DependencyObject? cur = dep;
+            while (cur is not null)
+            {
+                if (ReferenceEquals(cur, SidebarControl)) return;
+                cur = VisualTreeHelper.GetParent(cur);
+            }
+            SidebarControl.CloseSourcePopover();
+        }
     }
 
     private void UpdateWindowChromeGeometry()
@@ -262,6 +277,7 @@ public partial class MainWindow : Window
         CenterToastHost.ApplyTheme(light);
         PlayQueueDrawerHost.ApplyTheme(light);
         SidebarControl.UpdateActiveHighlight(_vm.ActivePage, _vm.SelectedPlatformId, _vm.IsLightTheme);
+        FilmGrainHelper.ApplyPosterCanvas(WorkspacePosterGrainLayer, light);
         UpdateCaptionButtonsForStage();
         UpdateTopBarToolIcons();
         SyncLiquidGlassBackdrop();
@@ -355,6 +371,7 @@ public partial class MainWindow : Window
             PlayQueueDrawerHost.SyncBackdrop(overlaySource);
         }
         TopBarControls?.SyncBackdrop(overlaySource);
+        SidebarControl?.SyncLiquidGlassBackdrops();
     }
 
     private void OnWorkspaceVisualChanged(object sender, RoutedEventArgs e)
@@ -482,7 +499,12 @@ public partial class MainWindow : Window
         switch (e.Key)
         {
             case Key.Escape:
-                if (PlayQueueDrawerHost.IsOpen)
+                if (SidebarControl is { IsSourcePopoverOpen: true })
+                {
+                    SidebarControl.CloseSourcePopover();
+                    e.Handled = true;
+                }
+                else if (PlayQueueDrawerHost.IsOpen)
                 {
                     PlayQueueDrawerHost.Close();
                     e.Handled = true;

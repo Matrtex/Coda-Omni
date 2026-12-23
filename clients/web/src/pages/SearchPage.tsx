@@ -15,7 +15,7 @@ type SearchTab = 'all' | 'songs' | 'albums' | 'artists' | 'playlists';
 const HISTORY_KEY = 'coda-omni:search-history';
 
 export const SearchPage: React.FC = () => {
-  const { activeSources, localTracks, likedSongs, openDetail, notify } = useApp();
+  const { activeSources, authPlatforms, localTracks, likedSongs, openDetail, notify } = useApp();
   const [keyword, setKeyword] = useState('');
   const [searchType, setSearchType] = useState<SearchTab>('all');
   const [selectedSource, setSelectedSource] = useState<string>('all');
@@ -164,32 +164,52 @@ export const SearchPage: React.FC = () => {
     }
   };
 
+  const interleaveBuckets = <T,>(buckets: AggregateSearchBucket<T>[]): Array<{ sourceId: string; item: T }> => {
+    const maxLen = buckets.reduce((m, b) => Math.max(m, b.items.length), 0);
+    const out: Array<{ sourceId: string; item: T }> = [];
+    for (let i = 0; i < maxLen; i += 1) {
+      for (const b of buckets) {
+        if (i < b.items.length) out.push({ sourceId: b.sourceId, item: b.items[i]! });
+      }
+    }
+    return out;
+  };
+
   const mergedSongs = useMemo(() => {
     const list: Song[] = [...localMatches];
-    for (const b of songBuckets) {
-      for (const item of b.items) list.push({ ...item, sourceId: item.sourceId || b.sourceId });
+    for (const { sourceId, item } of interleaveBuckets(songBuckets)) {
+      list.push({ ...item, sourceId: item.sourceId || sourceId });
     }
     return list;
   }, [songBuckets, localMatches]);
 
   const mergedArtists = useMemo(() => {
     const list: Artist[] = [];
-    for (const b of artistBuckets) {
-      for (const item of b.items) list.push({ ...item, sourceId: item.sourceId || b.sourceId });
+    for (const { sourceId, item } of interleaveBuckets(artistBuckets)) {
+      list.push({ ...item, sourceId: item.sourceId || sourceId });
     }
     return list;
   }, [artistBuckets]);
 
   const mergedAlbums = useMemo(() => {
     const list: Album[] = [];
-    for (const b of albumBuckets) {
-      for (const item of b.items) {
-        const raw = item as Album & { name?: string };
-        list.push({ ...raw, title: raw.title || raw.name || '未知专辑', sourceId: raw.sourceId || b.sourceId });
-      }
+    for (const { sourceId, item } of interleaveBuckets(albumBuckets)) {
+      const raw = item as Album & { name?: string };
+      list.push({ ...raw, title: raw.title || raw.name || '未知专辑', sourceId: raw.sourceId || sourceId });
     }
     return list;
   }, [albumBuckets]);
+
+  const resolveSourceBadge = (sourceId: string) => {
+    if (selectedSource !== 'all') return undefined;
+    const item = authPlatforms.find((p) => p.source.id === sourceId);
+    const src = item?.source || activeSources.find((s) => s.id === sourceId);
+    return {
+      label: src?.shortName || src?.name || sourceId,
+      iconUrl: item?.auth.iconUrl || undefined,
+      brandColor: item?.auth.brandColor || undefined,
+    };
+  };
 
   return (
     <div className="page-container">
@@ -357,7 +377,7 @@ export const SearchPage: React.FC = () => {
               </div>
               <TrackList
                 songs={searchType === 'all' ? mergedSongs.slice(0, 12) : mergedSongs}
-                showSourceTag
+                showSourceTag={selectedSource === 'all'}
                 emptyText={`未找到与“${searchedKeyword || discoveryTopic}”相关的歌曲`}
               />
             </section>
@@ -376,16 +396,20 @@ export const SearchPage: React.FC = () => {
                 </button>
               </div>
               <div className="card-grid">
-                {(searchType === 'all' ? mergedArtists.slice(0, 7) : mergedArtists).map((artist) => (
-                  <MediaCard
-                    key={`${artist.sourceId}-${artist.id}`}
-                    title={artist.name}
-                    subtitle={activeSources.find((s) => s.id === artist.sourceId)?.name || artist.sourceId}
-                    coverUrl={artist.coverUrl}
-                    rounded
-                    onClick={() => openDetail({ kind: 'artist', artist })}
-                  />
-                ))}
+                {(searchType === 'all' ? mergedArtists.slice(0, 7) : mergedArtists).map((artist) => {
+                  const badgeInfo = resolveSourceBadge(artist.sourceId);
+                  return (
+                    <MediaCard
+                      key={`${artist.sourceId}-${artist.id}`}
+                      title={artist.name}
+                      subtitle={badgeInfo ? badgeInfo.label : undefined}
+                      coverUrl={artist.coverUrl}
+                      rounded
+                      sourceBadge={badgeInfo}
+                      onClick={() => openDetail({ kind: 'artist', artist })}
+                    />
+                  );
+                })}
               </div>
             </section>
           )}
@@ -409,6 +433,7 @@ export const SearchPage: React.FC = () => {
                     title={album.title}
                     subtitle={formatArtists(album.artists)}
                     coverUrl={album.coverUrl}
+                    sourceBadge={resolveSourceBadge(album.sourceId)}
                     onClick={() => openDetail({ kind: 'album', album })}
                   />
                 ))}

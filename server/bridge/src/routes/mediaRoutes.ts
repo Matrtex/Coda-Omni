@@ -52,9 +52,10 @@ async function handleRecommendAggregation(
     )
     .filter((s) => !filterPluginId || filterPluginId === 'aggregate' || s.id === filterPluginId || s.pluginId === filterPluginId);
 
-  const tracks: Record<string, unknown>[] = [];
-  const playlists: Record<string, unknown>[] = [];
-  const albums: Record<string, unknown>[] = [];
+  const trackBuckets: Record<string, unknown>[][] = [];
+  const playlistBuckets: Record<string, unknown>[][] = [];
+  const albumBuckets: Record<string, unknown>[][] = [];
+  const personalPlaylists: Record<string, unknown>[] = [];
 
   for (const src of targetSources) {
     try {
@@ -85,20 +86,36 @@ async function handleRecommendAggregation(
       } else {
         payload = (await pluginManager.invokeCapability(src.id, 'recommend@1', 'getHome', [])) as typeof payload;
       }
-      for (const s of payload?.songs ?? payload?.tracks ?? []) {
-        tracks.push({ ...s, sourceId: src.id, sourceName: src.name });
-      }
+      const sTracks = (payload?.songs ?? payload?.tracks ?? []).map((s) => ({ ...s, sourceId: src.id, sourceName: src.name }));
+      if (sTracks.length > 0) trackBuckets.push(sTracks);
+      const sPublicPls: Record<string, unknown>[] = [];
       for (const p of payload?.playlists ?? []) {
-        playlists.push({ ...p, sourceId: src.id, sourceName: src.name });
+        const tagged = { ...p, sourceId: src.id, sourceName: src.name };
+        if (p.isPersonalized) personalPlaylists.push(tagged);
+        else sPublicPls.push(tagged);
       }
-      for (const a of payload?.albums ?? []) {
-        albums.push({ ...a, sourceId: src.id, sourceName: src.name });
-      }
+      if (sPublicPls.length > 0) playlistBuckets.push(sPublicPls);
+      const sAlbums = (payload?.albums ?? []).map((a) => ({ ...a, sourceId: src.id, sourceName: src.name }));
+      if (sAlbums.length > 0) albumBuckets.push(sAlbums);
     } catch {
       // 单个插件推荐失败不影响其余音源返回
     }
   }
-  return { tracks, playlists, albums };
+  const interleave = (buckets: Record<string, unknown>[][]): Record<string, unknown>[] => {
+    const maxLen = buckets.reduce((m, b) => Math.max(m, b.length), 0);
+    const merged: Record<string, unknown>[] = [];
+    for (let i = 0; i < maxLen; i += 1) {
+      for (const b of buckets) {
+        if (i < b.length) merged.push(b[i]!);
+      }
+    }
+    return merged;
+  };
+  return {
+    tracks: interleave(trackBuckets),
+    playlists: [...personalPlaylists, ...interleave(playlistBuckets)],
+    albums: interleave(albumBuckets),
+  };
 }
 
 async function handleCommentsResolve(

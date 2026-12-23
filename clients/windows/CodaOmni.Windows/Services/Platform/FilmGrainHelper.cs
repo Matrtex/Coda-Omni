@@ -3,6 +3,7 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 
 namespace CodaOmni.Windows.Services;
 
@@ -16,6 +17,16 @@ public static class FilmGrainHelper
 
     /// 适用于极亮浅色封面背景的细腻微颗粒平铺画刷。
     public static ImageBrush LightBackdropGrainBrush { get; } = CreateStageGrainBrush(darkMode: false);
+
+    /// 统一刷新工作区或侧栏的纯银盐胶片微颗粒层（无柔光发灰，纯黑白底板叠加克制复古海报颗粒）。
+    public static void ApplyPosterCanvas(Shape? grainLayer, bool isLight, bool isSidebar = false)
+    {
+        if (grainLayer is null) return;
+        grainLayer.Fill = isLight ? LightBackdropGrainBrush : SubtleGrainBrush;
+        grainLayer.Opacity = isLight
+            ? (isSidebar ? 0.044 : 0.052)
+            : (isSidebar ? 0.056 : 0.068);
+    }
 
     /// 适用于深色主题浅色图标（亮白/亮银图形）的细腻银盐微颗粒覆盖画刷（与大屏噪点同源质感）。
     public static ImageBrush LightInkIconGrainBrush { get; } = CreateIconGrainBrush(lightInk: true);

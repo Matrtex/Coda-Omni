@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const RECOMMEND_SOURCE_TIMEOUT_MS: u64 = 6_000;
+const RECOMMEND_SOURCE_TIMEOUT_MS: u64 = 10_000;
 const DETAIL_SOURCE_TIMEOUT_MS: u64 = 5_000;
 const DETAIL_CACHE_TTL_SECS: u64 = 300;
 

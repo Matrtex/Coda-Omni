@@ -38,6 +38,8 @@ struct TrackListView: View {
     let primaryInk: Color
     let secondaryInk: Color
     let hairline: Color
+    var showSourceBadge: Bool = false
+    var authPlatforms: [PlatformAccountSummary] = []
     var onOpenArtist: ((SongModel) -> Void)? = nil
 
     var body: some View {
@@ -79,6 +81,32 @@ struct TrackListView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer()
+                                if showSourceBadge {
+                                    let pf = authPlatforms.first { $0.sourceId == song.sourceId }
+                                    let label = song.sourceId == "local" ? "本地" : (pf?.shortName.isEmpty == false ? pf!.shortName : (pf?.name.isEmpty == false ? pf!.name : song.sourceId))
+                                    if !label.isEmpty {
+                                        HStack(spacing: 4) {
+                                            if song.sourceId != "local" {
+                                                PlatformLogoView(
+                                                    sourceId: song.sourceId,
+                                                    name: label,
+                                                    iconUrl: pf?.iconUrl,
+                                                    brandColorHex: pf?.brandColor,
+                                                    glyph: pf?.glyph,
+                                                    size: 12,
+                                                    radius: 3
+                                                )
+                                            }
+                                            Text(label)
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundColor(secondaryInk)
+                                                .lineLimit(1)
+                                        }
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2.5)
+                                        .background(hairline.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    }
+                                }
                                 Text(MusicFormatters.formatDuration(ms: song.durationMs))
                                     .font(.system(size: 12).monospacedDigit())
                                     .foregroundColor(secondaryInk)

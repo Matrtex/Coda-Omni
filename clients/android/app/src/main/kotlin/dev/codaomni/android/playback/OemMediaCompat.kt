@@ -32,9 +32,26 @@ data class AudioOutputDeviceItem(
     val isActive: Boolean,
 )
 
+data class OemTrackMetaSnapshot(
+    val mediaId: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val coverUrl: String?,
+)
+
 object OemPlaybackBridge {
+    const val PLAYBACK_CHANNEL_ID = "coda_omni_media_playback_v2"
+
     @Volatile
     var hasQueue: Boolean = false
+
+    @Volatile
+    var isTransitioningTrack: Boolean = false
+
+    @Volatile
+    var currentTrackMeta: OemTrackMetaSnapshot? = null
 
     @Volatile
     var onSkipNext: (() -> Unit)? = null
@@ -279,11 +296,22 @@ object OemMediaCompat {
         runCatching { context.startActivity(intent) }
     }
 
-    /** Android 13+ 检查通知权限，缺失会导致各厂商灵动岛与控制中心无法抓取媒体胶囊。 */
+    /** Android 13+ 综合检查运行时通知权限、应用级总开关与播控通知通道开关（任一关闭都会导致锁屏与灵动岛无播控卡片）。 */
     fun hasNotificationPermission(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-        return context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
+        val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return true
+        if (!nm.areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = nm.getNotificationChannel(OemPlaybackBridge.PLAYBACK_CHANNEL_ID)
+            if (ch != null && ch.importance == android.app.NotificationManager.IMPORTANCE_NONE) {
+                return false
+            }
+        }
+        return true
     }
 
     /** 检查是否已加入系统电池优化白名单（防止息屏后台被杀导致播控消失）。 */
@@ -292,13 +320,30 @@ object OemMediaCompat {
         return pm.isIgnoringBatteryOptimizations(context.packageName)
     }
 
-    /** 一键跳转系统应用通知设置（开启通知栏与灵动岛/原子岛/流体云展示）。 */
+    /** 一键跳转播控通知通道设置页（通道已建时直达「音乐播放控制」锁屏显示开关，否则回退应用通知页）。 */
     fun openNotificationSettings(context: Context) {
-        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        val hasChannel = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            nm?.getNotificationChannel(OemPlaybackBridge.PLAYBACK_CHANNEL_ID) != null
+        val intent = if (hasChannel && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm?.areNotificationsEnabled() == true) {
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                putExtra(Settings.EXTRA_CHANNEL_ID, OemPlaybackBridge.PLAYBACK_CHANNEL_ID)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
-        runCatching { context.startActivity(intent) }
+        runCatching { context.startActivity(intent) }.onFailure {
+            val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(fallback) }
+        }
     }
 
     /** 一键跳转系统电池优化 / 后台保活设置。 */

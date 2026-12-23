@@ -24,6 +24,7 @@ final class JscPluginHost: @unchecked Sendable {
     private var kvMap: [String: Any] = [:]
     private var secretsMap: [String: String] = [:]
     private var pendingCallbacks: [String: JSValue] = [:]
+    private var recentBodies: [(id: String, data: Data)] = []
     private let deviceId: String
 
     init(plugin: InstalledLocalPlugin, storage: PluginLocalStorage) {
@@ -288,6 +289,9 @@ final class JscPluginHost: @unchecked Sendable {
                 secretsMap.removeValue(forKey: jsonStr(p, "slot"))
                 saveSecrets()
                 res = true
+            case "net_read_body_b64":
+                let bid = jsonStr(p, "bodyId")
+                res = recentBodies.last(where: { $0.id == bid })?.data.base64EncodedString() ?? ""
             default:
                 if let handled = try PluginCryptoOps.handleSyncOp(op: op, payload: p) {
                     res = handled
@@ -392,6 +396,11 @@ final class JscPluginHost: @unchecked Sendable {
             jscQueue.sync { ingestSetCookies(defaultHost: host, lines: resp.setCookieLines) }
         }
 
+        let bodyId = UUID().uuidString
+        jscQueue.sync {
+            if recentBodies.count >= 12 { recentBodies.removeFirst(recentBodies.count - 11) }
+            recentBodies.append((id: bodyId, data: resp.data))
+        }
         return [
             "status": resp.statusCode,
             "statusText": resp.statusText,
@@ -399,7 +408,7 @@ final class JscPluginHost: @unchecked Sendable {
             "redirected": resp.finalUrl != rawUrl,
             "headers": resp.headers,
             "setCookies": resp.setCookieLines,
-            "bodyBase64": resp.data.base64EncodedString(),
+            "bodyId": bodyId,
             "text": resp.text,
         ]
     }

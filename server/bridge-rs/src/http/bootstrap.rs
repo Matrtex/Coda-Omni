@@ -168,7 +168,33 @@ async fn resolve_effective_feed(
     }
 }
 
+fn sync_installed_orders_from_feed(st: &BridgeState, feed: &Value) {
+    let Some(arr) = feed.get("plugins").and_then(|v| v.as_array()) else { return };
+    let mut order_map: HashMap<String, i32> = HashMap::new();
+    for item in arr {
+        let Some(id) = item.get("id").and_then(|v| v.as_str()) else { continue };
+        if let Some(ord) = item.get("order").and_then(|v| v.as_i64()) {
+            order_map.insert(id.to_string(), ord as i32);
+        }
+    }
+    if order_map.is_empty() { return; }
+    for (dir, next_order) in st.plugin_manager.sync_orders_from_catalog(&order_map) {
+        let mpath = dir.join("plugin.json");
+        if let Ok(raw) = fs::read_to_string(&mpath) {
+            if let Ok(mut manifest_val) = serde_json::from_str::<Value>(&raw) {
+                if let Some(obj) = manifest_val.as_object_mut() {
+                    obj.insert("order".to_string(), Value::from(next_order));
+                    if let Ok(text) = serde_json::to_string_pretty(&manifest_val) {
+                        let _ = fs::write(&mpath, text);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn enrich_available_platforms(st: &BridgeState, feed: &Value) -> Vec<Value> {
+    sync_installed_orders_from_feed(st, feed);
     let installed_map: HashMap<String, (String, bool)> = st
         .plugin_manager
         .list_plugins()
@@ -197,7 +223,7 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value) -> Vec<Value> {
         .cloned()
         .unwrap_or_default();
 
-    raw_list
+    let mut sorted: Vec<Value> = raw_list
         .into_iter()
         .filter_map(|mut item| {
             let obj = item.as_object_mut()?;
@@ -233,7 +259,17 @@ fn enrich_available_platforms(st: &BridgeState, feed: &Value) -> Vec<Value> {
             }
             Some(item)
         })
-        .collect()
+        .collect();
+    sorted.sort_by(|a, b| {
+        let oa = a.get("order").and_then(|v| v.as_i64()).unwrap_or(100);
+        let ob = b.get("order").and_then(|v| v.as_i64()).unwrap_or(100);
+        oa.cmp(&ob).then_with(|| {
+            let ia = a.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let ib = b.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            ia.cmp(ib)
+        })
+    });
+    sorted
 }
 
 #[derive(Deserialize, Default)]

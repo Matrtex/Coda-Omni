@@ -205,7 +205,9 @@ struct SearchView: View {
                         accentColor: spec.accentColor,
                         primaryInk: spec.primaryInk,
                         secondaryInk: spec.secondaryInk,
-                        hairline: spec.hairline
+                        hairline: spec.hairline,
+                        showSourceBadge: selectedSourceId == "aggregate",
+                        authPlatforms: authPlatforms
                     )
                 }
             }

@@ -58,7 +58,13 @@ public final class SystemMediaSession {
 
     public func activateAudioSession() {
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
+        } catch {
+            try? session.setCategory(.playback, mode: .default)
+        }
+        try? session.setActive(true)
         #endif
     }
 
@@ -137,13 +143,18 @@ public final class SystemMediaSession {
     private func configureAudioSession(handlers: CommandHandlers) {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(
-            .playback,
-            mode: .default,
-            policy: .longFormAudio,
-            options: []
-        )
+        do {
+            try session.setCategory(
+                .playback,
+                mode: .default,
+                policy: .longFormAudio,
+                options: []
+            )
+        } catch {
+            try? session.setCategory(.playback, mode: .default)
+        }
         try? session.setActive(true)
+        UIApplication.shared.beginReceivingRemoteControlEvents()
 
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,

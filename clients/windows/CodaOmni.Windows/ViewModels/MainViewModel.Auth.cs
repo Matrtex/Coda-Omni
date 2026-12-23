@@ -41,10 +41,18 @@ public sealed partial class MainViewModel
             {
                 OnPropertyChanged(nameof(HomeHeaderTitle));
                 OnPropertyChanged(nameof(HomePlatformSubtitle));
+                OnPropertyChanged(nameof(SelectedSourceSelectorName));
+                OnPropertyChanged(nameof(SelectedSourceSelectorBadge));
+                OnPropertyChanged(nameof(SelectedSourceDotBrush));
+                OnPropertyChanged(nameof(SelectedSourceDotVisibility));
+                OnPropertyChanged(nameof(SelectedSourceAllGlyphVisibility));
                 OnPropertyChanged(nameof(ClearPlatformFilterVisibility));
                 OnPropertyChanged(nameof(ActiveAccountAvatarUrl));
                 OnPropertyChanged(nameof(HasActiveAccountAvatarVisibility));
                 OnPropertyChanged(nameof(NoActiveAccountAvatarVisibility));
+                OnPropertyChanged(nameof(EmptyHomeOfflineTitle));
+                OnPropertyChanged(nameof(EmptyHomeOfflineDesc));
+                OnPropertyChanged(nameof(EmptyHomeBackAllVisibility));
                 RebuildUserPlaylists();
                 SavePersistedSettings();
             }
@@ -58,6 +66,42 @@ public sealed partial class MainViewModel
     public string HomePlatformSubtitle => SelectedPlatformId == "aggregate"
         ? "全平台声源聚合推荐"
         : $"正在浏览 {HomeHeaderTitle} 音源";
+
+    public string SelectedSourceSelectorName => SelectedPlatformId == "aggregate"
+        ? "全部声源"
+        : (PlatformAccounts.FirstOrDefault(p => string.Equals(p.SourceId, SelectedPlatformId, StringComparison.OrdinalIgnoreCase))?.Name ?? "全部声源");
+
+    public string SelectedSourceSelectorBadge
+    {
+        get
+        {
+            if (SelectedPlatformId == "aggregate")
+            {
+                var count = PlatformAccounts.Count(p => p.Enabled);
+                return count > 0 ? $"{count} 源" : string.Empty;
+            }
+            var cur = PlatformAccounts.FirstOrDefault(p => string.Equals(p.SourceId, SelectedPlatformId, StringComparison.OrdinalIgnoreCase));
+            return cur is { LoggedIn: true } ? "已登录" : string.Empty;
+        }
+    }
+
+    public System.Windows.Media.Brush SelectedSourceDotBrush
+    {
+        get
+        {
+            var cur = PlatformAccounts.FirstOrDefault(p => string.Equals(p.SourceId, SelectedPlatformId, StringComparison.OrdinalIgnoreCase));
+            if (cur is not null) return cur.BrandBrush;
+            var fallback = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x9A, 0x9E, 0xA8));
+            fallback.Freeze();
+            return fallback;
+        }
+    }
+
+    public Visibility SelectedSourceDotVisibility =>
+        SelectedPlatformId != "aggregate" ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility SelectedSourceAllGlyphVisibility =>
+        SelectedPlatformId == "aggregate" ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility ClearPlatformFilterVisibility =>
         SelectedPlatformId != "aggregate" ? Visibility.Visible : Visibility.Collapsed;
@@ -196,18 +240,22 @@ public sealed partial class MainViewModel
     public string AllCatalogInstalledSummary =>
         $"全部 {RepoFeedItems.Count} 个社区平台已安装";
 
-    public Visibility HasHomeContentVisibility =>
-        (RecommendTracks.Count > 0 || LocalTracks.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility EmptyHomeVisibility =>
-        (!IsLoadingHome && RecommendTracks.Count == 0 && LocalTracks.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
+    private bool HasAnyHomeFeed =>
+        RecommendTracks.Count > 0 || RecommendPlaylists.Count > 0 || RecommendAlbums.Count > 0 || LocalTracks.Count > 0;
+    private bool IsSingleSourceEmpty =>
+        BridgeOnline && !string.Equals(SelectedPlatformId, "aggregate", StringComparison.OrdinalIgnoreCase);
+
+    public Visibility HasHomeContentVisibility => HasAnyHomeFeed ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility EmptyHomeVisibility => (!IsLoadingHome && !HasAnyHomeFeed) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility EmptyHomeNeedPluginsVisibility =>
-        (!IsLoadingHome && RecommendTracks.Count == 0 && LocalTracks.Count == 0 && PlatformAccounts.Count == 0)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        (!IsLoadingHome && !HasAnyHomeFeed && PlatformAccounts.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility EmptyHomeOfflineVisibility =>
-        (!IsLoadingHome && RecommendTracks.Count == 0 && LocalTracks.Count == 0 && PlatformAccounts.Count > 0)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        (!IsLoadingHome && !HasAnyHomeFeed && PlatformAccounts.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
+    public string EmptyHomeOfflineTitle => IsSingleSourceEmpty ? $"{SelectedSourceSelectorName} 暂时无法拉取推荐" : "当前处于离线状态";
+    public string EmptyHomeOfflineDesc => IsSingleSourceEmpty
+        ? "该音乐声源当前网络请求超时或暂未返回推荐数据，请稍后重试，或切换回全部声源浏览。"
+        : "暂时无法拉取在线音乐平台推荐，请检查网络连接后点击刷新，或直接导入本地无损音频聆听。";
+    public Visibility EmptyHomeBackAllVisibility => IsSingleSourceEmpty ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasPlatformsVisibility => PlatformAccounts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility NoPlatformsVisibility => PlatformAccounts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasRepoFeedVisibility => RepoFeedItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -234,6 +282,9 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(EmptyHomeVisibility));
         OnPropertyChanged(nameof(EmptyHomeNeedPluginsVisibility));
         OnPropertyChanged(nameof(EmptyHomeOfflineVisibility));
+        OnPropertyChanged(nameof(EmptyHomeOfflineTitle));
+        OnPropertyChanged(nameof(EmptyHomeOfflineDesc));
+        OnPropertyChanged(nameof(EmptyHomeBackAllVisibility));
         OnPropertyChanged(nameof(LoadingHomeVisibility));
     }
 
@@ -254,6 +305,11 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(NoActiveAccountAvatarVisibility));
         OnPropertyChanged(nameof(HomeHeaderTitle));
         OnPropertyChanged(nameof(HomePlatformSubtitle));
+        OnPropertyChanged(nameof(SelectedSourceSelectorName));
+        OnPropertyChanged(nameof(SelectedSourceSelectorBadge));
+        OnPropertyChanged(nameof(SelectedSourceDotBrush));
+        OnPropertyChanged(nameof(SelectedSourceDotVisibility));
+        OnPropertyChanged(nameof(SelectedSourceAllGlyphVisibility));
         OnPropertyChanged(nameof(ShowPlaylistSyncHintVisibility));
         OnPropertyChanged(nameof(HasCloudLibraryLoginVisibility));
         OnPropertyChanged(nameof(PlaylistSyncHintTitle));
@@ -386,13 +442,14 @@ public sealed partial class MainViewModel
 
     public async Task RefreshPlatformAccountsAsync()
     {
+        // 先同步远端目录权重（如 Apple Music 置顶），再读取已安装平台列表确保首屏即为最新顺序
+        var snap = await _bridge.Plugins.GetBootstrapAsync();
         PlatformAccounts.Clear();
         foreach (var item in await _bridge.Auth.GetAuthSummaryAsync())
         {
             PlatformAccounts.Add(item);
         }
 
-        var snap = await _bridge.Plugins.GetBootstrapAsync();
         ApplyBootstrapSnapshot(snap);
         await RefreshCloudPlaylistsAsync();
         OnPropertyChanged(nameof(LoggedInSummaryBadge));
