@@ -1,3 +1,23 @@
+## v0.1.13 (2026-12-24)
+
+### 简体中文
+
+- **平台能力档案驱动动态音质与严格单源播放（#37）**：在 `@coda-omni/core`、Node / Rust Bridge、Android 与 Apple 本地插件引擎全面引入 `SourceProfile` 与 `/api/playback/qualities` 协议；默认严格按原平台播放，禁用静默跨源替换为翻唱或 UGC 音频并透传结构化不可播原因；Windows / Web / Android / Apple 全端接入平台动态音质选择器与防抖单飞切音质（同 URL 自动短路无缝续播），并加固 `core/native` 音频解码线程释放与并发安全。
+- **全端原生 QRC 逐字歌词解析与邻域双轨对齐（#37）**：`core`、Apple、Android、Windows、Linux 及五大原生小程序/快应用/元服务同步支持 QRC 逐字歌词解析；修复 YRC 括号保留、LRC 空时间戳截断、KRC 前导文本与纯音乐识别，并升级两阶段邻域约束双轨翻译/罗马音对齐算法。
+- **Windows 端零画质损失内存与显存专项优化（#37）**：治理封面缓存分层与按需解码尺寸、完善音频流与页面控件生命周期回收、重构共享右键菜单与专辑墙离屏卡片回收池，大幅降低运行时 Private Commit、Working Set 与 GPU VRAM 占用。
+- **Android 图标视觉居中与 Windows / Android 无限唱片墙（#37）**：修正 Android 全端播放三角形图标视觉重心；Windows 与 Android 搜索浏览态统一升级为 1:1 纯直角零缝隙黄金比例错行无限唱片墙（静止纯封面、桌面端悬停浮现信息胶囊），新增严格真实专辑过滤与封面去重（`AlbumWallFilter`），并为 Windows 搜索热词带新增边缘羽化渐隐与滚轮/拖拽横向滑动。
+- **Windows 离线安装**：首次安装请下载 `Coda-Omni-0.1.13-Windows-x64-Full-Setup.exe`，本地无损播放可离线使用。
+
+### English
+
+- **Platform Capability Profiles, Dynamic Quality Picker & Strict Single-Source Playback (#37)**: Introduced `SourceProfile` and `/api/playback/qualities` across `@coda-omni/core`, Node/Rust Bridges, and Android/Apple local plugin engines. Enforced strict single-source playback by default to prevent silent cross-source fallback to covers or UGC audio while surfacing structured unavailable reasons; added platform-driven dynamic quality pickers and debounced single-flight quality switching (with same-URL short-circuit resume) across Windows, Web, Android, and Apple, and hardened `core/native` audio decoder cleanup and concurrency safety.
+- **Cross-Platform Native QRC Word-by-Word Lyrics & Neighborhood Dual-Track Alignment (#37)**: Added native QRC karaoke lyric parsing across `core`, Apple, Android, Windows, Linux, and all five native miniapp/quickapp/atomic targets; fixed YRC bracket preservation, empty-timestamp LRC truncation, KRC leading text, and instrumental detection, and upgraded dual-track translation/romanization alignment to a two-stage neighborhood-constrained algorithm.
+- **Windows Zero-Visual-Loss Memory & VRAM Optimization (#37)**: Added tiered artwork caching and decode-size caps, tightened audio stream and page lifecycle cleanup, shared context menus, and introduced an offscreen album-wall tile recycling pool to dramatically reduce Private Commit, Working Set, and GPU VRAM usage.
+- **Android Optical Play Icon Centering & Infinite Album Wall (#37)**: Optically centered Android play triangle icons across all playback controls; upgraded Windows and Android search browsing to a 1:1 sharp-corner zero-gap golden-ratio staggered pure-cover infinite album wall (pure artwork at rest with desktop hover caption pills), added strict real-album filtering and cover deduplication (`AlbumWallFilter`), and added edge fade plus wheel/drag horizontal scrolling to the Windows hot-keywords strip.
+- **Windows Offline Installation**: For a new installation, download `Coda-Omni-0.1.13-Windows-x64-Full-Setup.exe`. Local lossless playback works offline.
+
+---
+
 ## v0.1.12 (2026-12-23)
 
 ### 简体中文
