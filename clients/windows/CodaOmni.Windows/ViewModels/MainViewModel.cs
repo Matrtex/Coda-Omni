@@ -13,8 +13,9 @@ namespace CodaOmni.Windows.ViewModels;
 public sealed partial class MainViewModel : INotifyPropertyChanged
 {
     private readonly BridgeClient _bridge = new();
-    private readonly LocalLibraryService _library = new();
+    private readonly LocalLibraryService _library;
     private readonly NativeAudioEngine _audio = new();
+    private readonly Action<Uri> _playUri;
     private readonly DispatcherTimer _sleepTimer = new();
 
     private string _activePage = "home";
@@ -59,7 +60,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     public ObservableCollection<PluginSummary> Plugins { get; } = new();
     public ObservableCollection<LyricLineItem> LyricLines { get; } = new();
     public ObservableCollection<CommentItem> Comments { get; } = new();
-    public ObservableCollection<SongItem> PlayQueue { get; } = new();
+    public ObservableCollection<SongItem> PlayQueue { get; private set; } = new();
     public ObservableCollection<ListeningRecordItem> RecentRecords { get; } = new();
 
     private IEnumerable<SongItem> HomeTracks => RecommendTracks.Count > 0 ? RecommendTracks : RecentLocalTracks;
@@ -208,8 +209,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         set => SetField(ref _bridgeOnline, value);
     }
 
-    public MainViewModel()
+    public MainViewModel() : this(new LocalLibraryService()) { }
+
+    internal MainViewModel(LocalLibraryService library, Action<Uri>? playUri = null)
     {
+        _library = library;
+        _playUri = playUri ?? _audio.PlayUri;
         LoadPersistedSettings();
         foreach (var s in _library.LoadLikedSongs()) LikedSongs.Add(s);
         LoadLocalPlaylistsInitial();

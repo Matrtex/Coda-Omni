@@ -278,10 +278,8 @@ public sealed partial class MainViewModel
             NotifyEmptyTrackInteraction();
             return;
         }
-        PlayQueue.Clear();
-        foreach (var item in songs) PlayQueue.Add(item);
         _audio.SetQueue(songs, startIndex);
-        NotifyQueueStateChanged();
+        SyncPlayQueueCollection();
         if (_audio.CurrentSong is not null) await LoadAndPlayAsync(_audio.CurrentSong);
     }
 
@@ -291,7 +289,7 @@ public sealed partial class MainViewModel
         {
             if (PlayQueue.Count > 0)
             {
-                _ = PlaySongsAsync(PlayQueue.ToList(), 0);
+                _ = JumpToQueueSongAsync(PlayQueue[0]);
                 return;
             }
             NotifyEmptyTrackInteraction();

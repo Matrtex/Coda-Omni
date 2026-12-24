@@ -177,9 +177,19 @@ public sealed class NativeAudioEngine
         _cursor = _queue.Count == 0 ? -1 : Math.Clamp(startIndex, 0, _queue.Count - 1);
     }
 
+    internal int IndexOf(SongItem song) => _queue.FindIndex(s => s.Id == song.Id && s.SourceId == song.SourceId);
+
+    internal SongItem? MoveTo(SongItem song)
+    {
+        var index = IndexOf(song);
+        if (index < 0) return null;
+        _cursor = index;
+        return CurrentSong;
+    }
+
     public int Enqueue(SongItem song)
     {
-        var existing = _queue.FindIndex(s => s.SongKey == song.SongKey);
+        var existing = IndexOf(song);
         if (existing >= 0) return -1;
         _queue.Add(song);
         return _queue.Count - 1;
@@ -187,7 +197,7 @@ public sealed class NativeAudioEngine
 
     public int InsertNext(SongItem song)
     {
-        var existing = _queue.FindIndex(s => s.SongKey == song.SongKey);
+        var existing = IndexOf(song);
         if (existing >= 0 && existing != _cursor)
         {
             _queue.RemoveAt(existing);

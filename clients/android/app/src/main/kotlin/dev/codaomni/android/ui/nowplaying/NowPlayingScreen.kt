@@ -102,6 +102,7 @@ fun NowPlayingScreen(
     onCycleLoopMode: () -> Unit,
     onCycleSleepTimer: () -> Unit,
     onSelectQuality: (String) -> Unit,
+    onCommentsVisibilityChanged: (Boolean) -> Unit,
     onSwitchCommentSort: (String) -> Unit,
     onSubmitCommentNote: (String) -> Unit,
     onAdjustLyricOffset: (Long) -> Unit,
@@ -132,6 +133,12 @@ fun NowPlayingScreen(
     // 歌词模式底部功能区完全交由用户按钮显式展开/收起，彻底取消倒计时自动收起
     var lyricsControlsVisible by remember { mutableStateOf(true) }
     var overlaySheet by remember { mutableStateOf<PlayerOverlaySheet?>(null) }
+    if (overlaySheet == PlayerOverlaySheet.COMMENTS) {
+        DisposableEffect(onCommentsVisibilityChanged) {
+            onCommentsVisibilityChanged(true)
+            onDispose { onCommentsVisibilityChanged(false) }
+        }
+    }
     var actionDockExpanded by remember { mutableStateOf(false) }
     var isDraggingScrub by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }

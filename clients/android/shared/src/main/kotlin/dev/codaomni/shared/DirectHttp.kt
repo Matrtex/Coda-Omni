@@ -2,6 +2,10 @@
 
 package dev.codaomni.shared
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -19,6 +23,7 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
+import kotlin.coroutines.EmptyCoroutineContext
 
 interface DirectStorage {
     fun getString(key: String): String?
@@ -115,6 +120,7 @@ internal object DirectHttp {
         url: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Int = 1_800,
+        onOpen: ((HttpURLConnection) -> Unit)? = null,
     ): Triple<Int, String, Long>? = runCatching {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "HEAD"
@@ -125,6 +131,7 @@ internal object DirectHttp {
             headers.forEach { (k, v) -> if (v.isNotEmpty()) setRequestProperty(k, v) }
         }
         try {
+            onOpen?.invoke(conn)
             val code = conn.responseCode
             val ct = conn.contentType.orEmpty()
             val len = conn.contentLengthLong.coerceAtLeast(0L)
@@ -153,6 +160,35 @@ internal object DirectHttp {
         insecureLocalTls = insecureLocalTls,
     )
 
+    /** 系统的 disconnect 可能等待底层读锁。先唤醒宿主回调，再在后台关闭旧连接。 */
+    suspend fun <T> awaitPluginRequest(
+        signal: Job?,
+        send: (onOpen: ((HttpURLConnection) -> Unit)?) -> T,
+    ): T {
+        if (signal == null) return send(null)
+        signal.ensureActive()
+        return suspendCancellableCoroutine { pending ->
+            val listener = signal.invokeOnCompletion { cause ->
+                if (cause != null) pending.cancel(cause)
+            }
+            Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+                val result = runCatching {
+                    signal.ensureActive()
+                    send { connection ->
+                        pending.invokeOnCancellation {
+                            Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+                                runCatching { connection.disconnect() }
+                            }
+                        }
+                        signal.ensureActive()
+                    }
+                }
+                listener.dispose()
+                pending.resumeWith(result)
+            }
+        }
+    }
+
     fun send(
         method: String,
         url: String,
@@ -163,6 +199,7 @@ internal object DirectHttp {
         readTimeoutMs: Int = 15_000,
         followRedirects: Boolean = true,
         insecureLocalTls: Boolean = false,
+        onOpen: ((HttpURLConnection) -> Unit)? = null,
     ): DirectHttpResponse? = runCatching {
         val parsedUrl = URL(url)
         val conn = (parsedUrl.openConnection() as HttpURLConnection).apply {
@@ -186,6 +223,7 @@ internal object DirectHttp {
             if (bodyBytes != null) doOutput = true
         }
         try {
+            onOpen?.invoke(conn)
             if (bodyBytes != null) {
                 conn.outputStream.use { it.write(bodyBytes) }
             }

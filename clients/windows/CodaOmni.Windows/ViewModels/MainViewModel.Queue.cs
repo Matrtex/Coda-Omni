@@ -83,12 +83,12 @@ public sealed partial class MainViewModel
     public void SyncTrackListPlayingStates(IEnumerable<SongItem>? tracks)
     {
         if (tracks is null) return;
-        var currentKey = CurrentSong?.SongKey;
-        var playingKey = IsPlaying ? currentKey : null;
+        var current = CurrentSong;
         foreach (var s in tracks)
         {
-            s.IsCurrentTrack = currentKey is not null && s.SongKey == currentKey;
-            s.IsNowPlaying = playingKey is not null && s.SongKey == playingKey;
+            var selected = current is not null && s.Id == current.Id && s.SourceId == current.SourceId;
+            s.IsCurrentTrack = selected;
+            s.IsNowPlaying = selected && IsPlaying;
         }
     }
 
@@ -228,7 +228,7 @@ public sealed partial class MainViewModel
             {
                 var resumeMs = PositionMs;
                 var wasPlaying = IsPlaying;
-                _audio.PlayUri(new Uri(outcome.Url!));
+                _playUri(new Uri(outcome.Url!));
                 _currentAudioUrl = outcome.Url;
                 if (resumeMs > 500)
                 {
@@ -248,7 +248,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
-            ShowToast($"切换音质失败：{ex.Message}");
+            if (!ct.IsCancellationRequested && gen == _loadGeneration) ShowToast($"切换音质失败：{ex.Message}");
         }
         finally
         {
@@ -274,15 +274,12 @@ public sealed partial class MainViewModel
 
     public async Task JumpToQueueSongAsync(SongItem song)
     {
-        var idx = PlayQueue.ToList().FindIndex(s => s.SongKey == song.SongKey);
-        if (idx < 0) return;
-        _audio.SetQueue(PlayQueue.ToList(), idx);
-        if (_audio.CurrentSong is not null) await LoadAndPlayAsync(_audio.CurrentSong);
+        if (_audio.MoveTo(song) is { } selected) await LoadAndPlayAsync(selected);
     }
 
     public async Task RemoveFromPlayQueueAsync(SongItem song)
     {
-        var idx = PlayQueue.ToList().FindIndex(s => s.SongKey == song.SongKey);
+        var idx = _audio.IndexOf(song);
         if (idx < 0) return;
         if (!_audio.RemoveAt(idx, out var removedCurrent)) return;
         SyncPlayQueueCollection();
@@ -386,23 +383,27 @@ public sealed partial class MainViewModel
 
     private void SyncPlayQueueCollection()
     {
-        PlayQueue.Clear();
-        foreach (var item in _audio.Queue) PlayQueue.Add(item);
+        if (PlayQueue.SequenceEqual(_audio.Queue)) return;
+        // 长歌单一次替换绑定集合，避免切歌前向侧栏和舞台逐项发送通知。
+        PlayQueue = new(_audio.Queue);
+        OnPropertyChanged(nameof(PlayQueue));
         SyncTrackListPlayingStates(PlayQueue);
         NotifyQueueStateChanged();
     }
 
     private void ResetCurrentTrackState()
     {
+        _loadGeneration++;
         _trackRequest?.Cancel();
+        _metadataRequest?.Cancel();
         _commentRequest?.Cancel();
         ResetPlaybackQuality();
-        _loadGeneration++;
         _playingPlaylistKey = null;
         CurrentSong = null;
         PositionMs = 0;
         DurationMs = 0;
         CurrentLyricLineProgress = 0;
+        _lyrics.Clear();
         LyricLines.Clear();
         ActiveLyricIndex = -1;
         OnPropertyChanged(nameof(HasSyncedLyricsVisibility));

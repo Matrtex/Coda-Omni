@@ -3,6 +3,8 @@
 package dev.codaomni.shared
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -295,7 +297,7 @@ class BridgeApiClient(
         if (remoteBridgeOnline) {
             return@withContext runCatching {
                 val body = JSONObject().put("song", songToJson(song))
-                val root = request("POST", "/api/playback/qualities", body.toString())
+                val root = requestMedia("/api/playback/qualities", body).second
                 parseTrackQualitiesJson(root, song.sourceId)
             }.getOrDefault(TrackQualitiesModel(sourceId = song.sourceId))
         }
@@ -316,7 +318,7 @@ class BridgeApiClient(
                         .put("quality", quality)
                         .put("allowQualityDowngrade", allowQualityDowngrade)
                         .put("allowCrossSourceFallback", allowCrossSourceFallback)
-                    val (code, root) = requestRaw("POST", "/api/playback/resolve", body.toString())
+                    val (code, root) = requestMedia("/api/playback/resolve", body, acceptErrorBody = true)
                     val srcName = root.optString("sourceName", song.sourceId)
                     if (code !in 200..299 || root.optString("status") == "unavailable") {
                         return@runCatching ResolvedAudioModel(
@@ -371,7 +373,7 @@ class BridgeApiClient(
         if (remoteBridgeOnline) {
             return@withContext runCatching {
                 val body = JSONObject().put("song", songToJson(song)).put("allowCommunityFallback", true)
-                val lyr = request("POST", "/api/lyrics/resolve", body.toString()).optJSONObject("lyrics")
+                val lyr = requestMedia("/api/lyrics/resolve", body).second.optJSONObject("lyrics")
                     ?: return@runCatching Triple<String?, String?, String?>(null, null, null)
                 val lrc = lyr.optJSONObject("main")?.optString("text")?.ifBlank { null }
                     ?: lyr.optString("lrc").ifBlank { null }
@@ -393,7 +395,7 @@ class BridgeApiClient(
                         .put("sort", normalizedSort)
                         .put("limit", 25)
                         .put("offset", 0)
-                    val root = request("POST", "/api/comments", body.toString())
+                    val root = requestMedia("/api/comments", body).second
                     val arr = root.optJSONArray("items") ?: return@runCatching emptyList<CommentItemModel>() to 0L
                     val rawTotal = root.optLong("total", 0L).coerceAtLeast(0L)
                     val items = buildList {
@@ -518,6 +520,17 @@ class BridgeApiClient(
 
     private fun songToJson(song: SongModel): JSONObject = songToPluginJson(song)
 
+    // 切歌时主动断开旧的桥接请求，让远端插件也能释放当前调用。
+    private suspend fun requestMedia(
+        path: String,
+        body: JSONObject,
+        acceptErrorBody: Boolean = false,
+    ): Pair<Int, JSONObject> = DirectHttp.awaitPluginRequest(currentCoroutineContext()[Job]) { onOpen ->
+        val response = requestRaw("POST", path, body.toString(), onOpen = onOpen)
+        if (!acceptErrorBody && response.first !in 200..299) error("HTTP ${response.first}")
+        response
+    }
+
     internal fun requestRaw(
         method: String,
         path: String,
@@ -525,6 +538,7 @@ class BridgeApiClient(
         connectTimeoutMs: Int = 8_000,
         readTimeoutMs: Int = 12_000,
         expectedBaseUrl: String? = null,
+        onOpen: ((HttpURLConnection) -> Unit)? = null,
     ): Pair<Int, JSONObject> {
         val endpoint = normalizedBase
         if (endpoint.isBlank()) throw IllegalStateException("未配置远程 Bridge")
@@ -540,6 +554,7 @@ class BridgeApiClient(
             }
         }
         try {
+            onOpen?.invoke(conn)
             if (jsonBody != null) conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream

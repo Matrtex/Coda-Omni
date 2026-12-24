@@ -11,8 +11,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaController
 import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.ArtworkCache
@@ -27,11 +25,16 @@ import dev.codaomni.shared.QualityTierOption
 import dev.codaomni.shared.QueueController
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.TrackQualitiesModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Stable
 class PlaybackCoordinator(
@@ -41,12 +44,9 @@ class PlaybackCoordinator(
 ) {
     private val queue = QueueController()
     private var sleepJob: Job? = null
-    private var loadJob: Job? = null
-    private var lyricsJob: Job? = null
-    private var qualitiesJob: Job? = null
+    private val requests = TrackRequests(scope)
     private var qualityJob: Job? = null
-    private var commentJob: Job? = null
-    private var artworkJob: Job? = null
+    private var artworkBytes: ByteArray? = null
     private var sessionStartedMs: Long = 0L
     private var currentAudioUrl: String? = null
 
@@ -162,8 +162,12 @@ class PlaybackCoordinator(
         commentTotalCount = 0L
         commentSort = "hot"
         commentsLoading = false
-        sessionStartedMs = System.currentTimeMillis()
+        sessionStartedMs = 0L
         OemPlaybackBridge.isTransitioningTrack = true
+        mediaController?.stop()
+        isPlaying = false
+        OemPlaybackBridge.lastPlayedItem = null
+        OemPlaybackBridge.currentAudioHeaders = emptyMap()
         OemPlaybackBridge.currentTrackMeta = OemTrackMetaSnapshot(
             mediaId = song.songKey,
             title = song.title,
@@ -172,112 +176,110 @@ class PlaybackCoordinator(
             durationMs = song.durationMs,
             coverUrl = song.coverUrl,
         )
-        syncOemBrowsableQueue()
 
-        artworkJob?.cancel()
-        artworkJob = scope.launch {
-            val (bmp, colors) = ArtworkCache.loadBitmapAndPalette(song.coverUrl, song.songKey)
-            if (currentSong?.songKey == song.songKey) {
-                currentArtwork = bmp
-                fluidColors = colors
-                val liveBytes = OemMediaCompat.bitmapToArtworkBytes(ArtworkCache.getCachedBitmap(song.coverUrl))
-                if (liveBytes != null) {
-                    OemPlaybackBridge.pushArtwork(song.songKey, liveBytes)
-                }
-            }
-        }
-
-        qualitiesJob?.cancel()
         qualityJob?.cancel()
-        commentJob?.cancel()
-        lyricsJob?.cancel()
-        loadJob?.cancel()
+        artworkBytes = null
+        currentArtwork = null
         currentAudioUrl = null
-        isResolvingTrack = true
-
-        // 歌词与单曲音质能力目录并行加载
-        lyricsJob = scope.launch {
-            val (lrc, trans, roman) = runCatching { bridge.resolveLyrics(song) }.getOrDefault(Triple(null, null, null))
-            if (currentSong?.songKey == song.songKey) {
-                lyrics = if (!lrc.isNullOrBlank()) LyricParser.parseLrc(lrc, trans, roman) else emptyList()
-            }
-        }
         qualityInfo = null
         currentQualityId = ""
         resolvedQualityLabel = "加载中…"
         qualitySourceName = ""
-        if (song.localUri.isNullOrBlank()) {
-            qualitiesJob = scope.launch {
-                val qInfo = runCatching { bridge.fetchTrackQualities(song) }.getOrNull()
-                if (isActive && qInfo != null && currentSong?.songKey == song.songKey) {
-                    qualityInfo = qInfo
-                    if (qInfo.sourceName.isNotBlank()) qualitySourceName = qInfo.sourceName
+        isResolvingTrack = true
+        requests.start(
+            local = !song.localUri.isNullOrBlank(),
+            submit = {
+                try {
+                    submitTrack(song)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    resolvedQualityLabel = "暂不可播"
+                    showToast("加载歌曲失败，请稍后重试")
+                    false
                 }
-            }
-        }
-
-        loadJob = scope.launch {
-            try {
-                val playUri = if (!song.localUri.isNullOrBlank()) {
-                    OemPlaybackBridge.currentAudioHeaders = emptyMap()
-                    resolvedQualityLabel = "本地原声"
-                    currentAudioUrl = song.localUri
-                    Uri.parse(song.localUri)
-                } else {
-                    val resolved = bridge.resolveAudioFull(
-                        song = song,
-                        quality = preferredQuality,
-                        allowQualityDowngrade = true,
-                        allowCrossSourceFallback = false,
-                    )
-                    if (!isActive || currentSong?.songKey != song.songKey) return@launch
-                    if (resolved == null || resolved.unavailable || resolved.url.isBlank()) {
-                        resolvedQualityLabel = "暂不可播"
-                        mediaController?.pause()
-                        showToast(resolved?.unavailableMessage ?: "当前原平台暂不可播放该曲目")
-                        return@launch
-                    }
-                    OemPlaybackBridge.currentAudioHeaders = resolved.headers
-                    resolvedQualityLabel = resolved.qualityLabel
-                    currentAudioUrl = resolved.url
-                    currentQualityId = resolved.qualityId.ifBlank { preferredQuality }
-                    if (resolved.sourceName.isNotBlank() && qualitySourceName.isBlank()) {
-                        qualitySourceName = resolved.sourceName
-                    }
-                    if (resolved.isTrial) {
-                        showToast("当前曲目仅支持原平台试听片段")
-                    }
-                    Uri.parse(resolved.url)
-                }
-                if (currentSong?.songKey != song.songKey) return@launch
-                val item = buildMediaItem(song, playUri)
-                OemPlaybackBridge.lastPlayedItem = item
-                val ctrl = ensureMediaController()
-                if (!isActive || currentSong?.songKey != song.songKey) return@launch
-                ctrl?.apply {
-                    setMediaItem(item)
-                    prepare()
-                    play()
-                }
+            },
+            onResolved = {
+                isResolvingTrack = false
                 OemPlaybackBridge.isTransitioningTrack = false
-                // 评论在开播后低优先级异步拉取，绝不阻塞切歌与音轨起播
-                commentJob = scope.launch {
-                    delay(450L)
-                    if (currentSong?.songKey != song.songKey) return@launch
-                    val (fetchedComments, total) = runCatching {
-                        bridge.fetchCommentsWithTotal(song, commentSort)
-                    }.getOrDefault(emptyList<CommentItemModel>() to 0L)
-                    if (currentSong?.songKey == song.songKey) {
-                        comments = fetchedComments
-                        commentTotalCount = total
-                    }
-                }
-            } finally {
-                if (isActive && currentSong?.songKey == song.songKey) {
-                    isResolvingTrack = false
-                    OemPlaybackBridge.isTransitioningTrack = false
-                }
+            },
+            artwork = { loadArtwork(song) },
+            qualities = { loadQualities(song) },
+            lyrics = { loadLyrics(song) },
+            loadComments = { loadComments(song) },
+        )
+    }
+
+    private suspend fun submitTrack(song: SongModel): Boolean {
+        val uri = if (!song.localUri.isNullOrBlank()) {
+            OemPlaybackBridge.currentAudioHeaders = emptyMap()
+            resolvedQualityLabel = "本地原声"
+            currentAudioUrl = song.localUri
+            Uri.parse(song.localUri)
+        } else {
+            val resolved = bridge.resolveAudioFull(
+                song = song,
+                quality = preferredQuality,
+                allowQualityDowngrade = true,
+                allowCrossSourceFallback = false,
+            )
+            currentCoroutineContext().ensureActive()
+            if (resolved == null || resolved.unavailable || resolved.url.isBlank()) {
+                resolvedQualityLabel = "暂不可播"
+                showToast(resolved?.unavailableMessage ?: "当前原平台暂不可播放该曲目")
+                return false
             }
+            OemPlaybackBridge.currentAudioHeaders = resolved.headers
+            resolvedQualityLabel = resolved.qualityLabel
+            currentAudioUrl = resolved.url
+            currentQualityId = resolved.qualityId.ifBlank { preferredQuality }
+            qualitySourceName = resolved.sourceName
+            if (resolved.isTrial) showToast("当前曲目仅支持原平台试听片段")
+            Uri.parse(resolved.url)
+        }
+        val ctrl = ensureMediaController()
+        currentCoroutineContext().ensureActive()
+        if (ctrl == null) {
+            showToast("播放器连接失败，请稍后重试")
+            return false
+        }
+        val item = buildMediaItem(song, uri, artworkBytes)
+        OemPlaybackBridge.lastPlayedItem = item
+        ctrl.setMediaItem(item)
+        ctrl.prepare()
+        ctrl.play()
+        sessionStartedMs = System.currentTimeMillis()
+        return true
+    }
+
+    private suspend fun loadArtwork(song: SongModel) {
+        val (bmp, colors) = runCatching {
+            ArtworkCache.loadBitmapAndPalette(song.coverUrl, song.songKey)
+        }.getOrNull() ?: return
+        currentCoroutineContext().ensureActive()
+        currentArtwork = bmp
+        fluidColors = colors
+        // 压缩只做一次，切换音质复用已有封面，避免主线程反复编码。
+        val bytes = withContext(Dispatchers.Default) {
+            OemMediaCompat.bitmapToArtworkBytes(ArtworkCache.getCachedBitmap(song.coverUrl))
+        } ?: return
+        artworkBytes = bytes
+        OemPlaybackBridge.pushArtwork(song.songKey, bytes)
+    }
+
+    private suspend fun loadQualities(song: SongModel) {
+        val info = runCatching { bridge.fetchTrackQualities(song) }.getOrNull() ?: return
+        currentCoroutineContext().ensureActive()
+        qualityInfo = info
+        if (info.sourceName.isNotBlank()) qualitySourceName = info.sourceName
+    }
+
+    private suspend fun loadLyrics(song: SongModel) {
+        val (lrc, trans, roman) = runCatching { bridge.resolveLyrics(song) }.getOrNull() ?: return
+        if (lrc.isNullOrBlank()) return
+        lyrics = withContext(Dispatchers.Default) {
+            runCatching { LyricParser.parseLrc(lrc, trans, roman) }.getOrDefault(emptyList())
         }
     }
 
@@ -323,7 +325,7 @@ class PlaybackCoordinator(
             }
             currentAudioUrl = resolved.url
             OemPlaybackBridge.currentAudioHeaders = resolved.headers
-            val item = buildMediaItem(song, Uri.parse(resolved.url))
+            val item = buildMediaItem(song, Uri.parse(resolved.url), artworkBytes)
             OemPlaybackBridge.lastPlayedItem = item
             mediaController?.apply {
                 setMediaItem(item, resumePos)
@@ -334,21 +336,33 @@ class PlaybackCoordinator(
         }
     }
 
-    /** 切换评论排序（hot 热门 / latest 最新）并同步更新评论列表与总评论数。 */
+    fun showComments(visible: Boolean) {
+        requests.showComments(visible)
+        if (!visible) commentsLoading = false
+    }
+
     fun switchCommentSort(sort: String) {
-        val normalized = if (sort.equals("latest", ignoreCase = true)) "latest" else "hot"
-        if (commentSort == normalized && comments.isNotEmpty()) return
+        val normalized = if (sort.equals("latest", true)) "latest" else "hot"
+        if (commentSort == normalized && (commentsLoading || comments.isNotEmpty())) return
         commentSort = normalized
-        val song = currentSong ?: return
-        commentJob?.cancel()
+        requests.changeCommentSort()
+    }
+
+    private suspend fun loadComments(song: SongModel): Boolean {
         commentsLoading = true
-        commentJob = scope.launch {
-            val (fetched, total) = bridge.fetchCommentsWithTotal(song, normalized)
-            if (currentSong?.songKey == song.songKey) {
-                comments = fetched
-                if (total > 0L) commentTotalCount = total
-                commentsLoading = false
-            }
+        try {
+            val (fetched, total) = bridge.fetchCommentsWithTotal(song, commentSort)
+            currentCoroutineContext().ensureActive()
+            val notes = comments.filter { it.id.startsWith("local-") }
+            comments = notes + fetched
+            commentTotalCount = total + notes.size
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return false
+        } finally {
+            if (currentCoroutineContext().isActive) commentsLoading = false
         }
     }
 
@@ -377,7 +391,6 @@ class PlaybackCoordinator(
         }
         queue.enqueueNext(song)
         syncQueueSnapshot()
-        syncOemBrowsableQueue()
         showToast("已设为下一首播放：${song.title}")
     }
 
@@ -389,7 +402,6 @@ class PlaybackCoordinator(
         }
         queue.addToQueue(song)
         syncQueueSnapshot()
-        syncOemBrowsableQueue()
         showToast("已加入播放列表：${song.title}")
     }
 
@@ -398,7 +410,6 @@ class PlaybackCoordinator(
         val wasCurrent = index == queue.currentIndex
         val nextSong = queue.removeAt(index)
         syncQueueSnapshot()
-        syncOemBrowsableQueue()
         if (nextSong == null) {
             stopAndResetState()
             return
@@ -411,7 +422,6 @@ class PlaybackCoordinator(
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         if (queue.moveItem(fromIndex, toIndex)) {
             syncQueueSnapshot()
-            syncOemBrowsableQueue()
         }
     }
 
@@ -420,8 +430,6 @@ class PlaybackCoordinator(
         queue.clear()
         syncQueueSnapshot()
         activePlaylistKey = null
-        OemPlaybackBridge.hasQueue = false
-        OemPlaybackBridge.browsableItems = emptyList()
         stopAndResetState()
         showToast("已清空播放列表")
     }
@@ -431,6 +439,7 @@ class PlaybackCoordinator(
             showToast("当前播放列表为空，请先选择曲目")
             return
         }
+        if (isResolvingTrack || currentAudioUrl == null) return
         mediaController?.let { if (it.isPlaying) it.pause() else it.play() }
     }
 
@@ -503,7 +512,11 @@ class PlaybackCoordinator(
     }
 
     private fun syncQueueSnapshot() {
-        allQueueTracks = queue.allTracks
+        val tracks = queue.allTracks
+        if (allQueueTracks !== tracks) {
+            allQueueTracks = tracks
+            syncOemBrowsableQueue(tracks)
+        }
         currentQueueIndex = queue.currentIndex
     }
 
@@ -514,17 +527,16 @@ class PlaybackCoordinator(
     }
 
     private fun stopAndResetState() {
-        loadJob?.cancel()
-        qualitiesJob?.cancel()
+        requests.cancel()
         qualityJob?.cancel()
-        commentJob?.cancel()
-        artworkJob?.cancel()
+        artworkBytes = null
         currentAudioUrl = null
         qualityInfo = null
         isResolvingTrack = false
         qualitySourceName = ""
         OemPlaybackBridge.isTransitioningTrack = false
         OemPlaybackBridge.currentTrackMeta = null
+        OemPlaybackBridge.lastPlayedItem = null
         OemPlaybackBridge.currentAudioHeaders = emptyMap()
         mediaController?.apply {
             stop()
@@ -539,53 +551,5 @@ class PlaybackCoordinator(
         comments = emptyList()
         commentTotalCount = 0L
         commentsLoading = false
-    }
-
-    private fun syncOemBrowsableQueue() {
-        OemPlaybackBridge.hasQueue = queue.allTracks.size > 1
-        OemPlaybackBridge.browsableItems = queue.allTracks.take(30).map { track ->
-            MediaItem.Builder()
-                .setMediaId(track.songKey)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(track.title)
-                        .setDisplayTitle(track.title)
-                        .setSubtitle(track.artistText)
-                        .setArtist(track.artistText)
-                        .setAlbumTitle(track.albumName.ifBlank { track.artistText })
-                        .setIsPlayable(true)
-                        .setIsBrowsable(false)
-                        .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                        .build(),
-                )
-                .build()
-        }
-    }
-
-    private fun buildMediaItem(song: SongModel, playUri: Uri): MediaItem {
-        val coverBytes = OemMediaCompat.bitmapToArtworkBytes(ArtworkCache.getCachedBitmap(song.coverUrl))
-        val metaBuilder = MediaMetadata.Builder()
-            .setTitle(song.title)
-            .setDisplayTitle(song.title)
-            .setSubtitle(song.artistText)
-            .setArtist(song.artistText)
-            .setAlbumTitle(song.albumName.ifBlank { song.artistText })
-            .setIsPlayable(true)
-            .setIsBrowsable(false)
-            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-        if (song.durationMs > 0L) {
-            metaBuilder.setDurationMs(song.durationMs)
-        }
-        if (!song.coverUrl.isNullOrBlank()) {
-            metaBuilder.setArtworkUri(Uri.parse(song.coverUrl))
-        }
-        if (coverBytes != null) {
-            metaBuilder.setArtworkData(coverBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-        }
-        return MediaItem.Builder()
-            .setMediaId(song.songKey)
-            .setUri(playUri)
-            .setMediaMetadata(metaBuilder.build())
-            .build()
     }
 }

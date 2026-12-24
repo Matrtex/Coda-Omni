@@ -6,10 +6,15 @@ import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -28,7 +33,9 @@ internal class QuickJsPluginHost(
     private val storage: DirectStorage,
 ) {
     private val mutex = Mutex()
-    private var qjs: QuickJs? = null
+    // QuickJS 在自己的协程中执行宿主回调，不能依赖回调继承调用方的 Job。
+    @Volatile private var mediaRequest: Job? = null
+    @Volatile private var qjs: QuickJs? = null
     private val sources = linkedMapOf<String, RegisteredSourceMeta>()
     private val cookies = mutableListOf<JSONObject>()
     private val kvMap = linkedMapOf<String, Any?>()
@@ -48,8 +55,15 @@ internal class QuickJsPluginHost(
     fun hasCapability(sourceId: String, cap: String): Boolean =
         sources[sourceId]?.capabilities?.contains(cap) == true
 
-    suspend fun ensureBooted() = mutex.withLock {
+    suspend fun ensureBooted() {
+        // 已启动的宿主只在执行脚本时排队，避免查找和调用各自再等一次前序网络请求。
         if (qjs != null) return
+        mutex.withLock {
+            if (qjs == null) withContext(Dispatchers.IO) { boot() }
+        }
+    }
+
+    private suspend fun boot() {
         val entryFile = File(plugin.dirPath, plugin.entry)
         if (!entryFile.isFile) throw IllegalStateException("插件入口文件缺失：${plugin.entry}")
         val code = entryFile.readText(Charsets.UTF_8)
@@ -66,7 +80,7 @@ internal class QuickJsPluginHost(
         runtime.asyncFunction("__host_async") { args ->
             val op = args.getOrNull(0)?.toString().orEmpty()
             val payloadStr = args.getOrNull(1)?.toString().orEmpty()
-            handleHostAsync(op, payloadStr)
+            handleHostAsync(op, payloadStr, mediaRequest)
         }
 
         try {
@@ -85,17 +99,39 @@ internal class QuickJsPluginHost(
     }
 
     suspend fun invoke(sourceId: String, capability: String, method: String, args: JSONArray = JSONArray()): Any? {
+        currentCoroutineContext().ensureActive()
         ensureBooted()
         return mutex.withLock {
+            val caller = currentCoroutineContext()
+            caller.ensureActive()
             val runtime = qjs ?: throw IllegalStateException("插件沙盒未就绪")
             val expr = "globalThis.__codaInvoke(${JSONObject.quote(sourceId)}, ${JSONObject.quote(capability)}, ${JSONObject.quote(method)}, ${JSONObject.quote(args.toString())})"
-            val parsed = evalAsyncJson(runtime, expr, "${plugin.id}_invoke.js")
+            val signal = if (isMediaRead(capability, method)) Job(caller[Job]) else null
+            val parsed = try {
+                // 保持沙盒独占直到旧 Promise 处理完取消，登录和写操作不随媒体任务中断。
+                withContext(NonCancellable + Dispatchers.IO) {
+                    caller.ensureActive()
+                    mediaRequest = signal
+                    evalAsyncJson(runtime, expr, "${plugin.id}_invoke.js")
+                }
+            } finally {
+                mediaRequest = null
+                signal?.complete()
+                caller.ensureActive()
+            }
             if (parsed.has("__err")) {
                 throw IllegalStateException(parsed.optString("message", parsed.optString("__err")))
             }
             val ok = parsed.opt("ok")
             if (ok === JSONObject.NULL) null else ok
         }
+    }
+
+    private fun isMediaRead(capability: String, method: String): Boolean = when (capability) {
+        "lyrics@1" -> method == "getLyrics"
+        "playback.audio@1" -> method == "getTrackQualities" || method == "getAudioSource" || method == "resolve"
+        "coda.comments@1", "comments@1" -> method == "getComments" || method == "getSongComments"
+        else -> false
     }
 
     suspend fun inspectAuth(sourceId: String): JSONObject {
@@ -110,19 +146,21 @@ internal class QuickJsPluginHost(
 
     private suspend fun evalAsyncJson(runtime: QuickJs, promiseExpr: String, fileName: String): JSONObject {
         val runner = """
-            globalThis.__coda_res = null;
-            Promise.resolve($promiseExpr).then(
-              function (v) {
-                globalThis.__coda_res = typeof v === 'string' ? v : JSON.stringify({ ok: v === undefined ? null : v });
-              },
-              function (e) {
-                globalThis.__coda_res = JSON.stringify({ __err: (e && e.name) || 'Error', message: (e && e.message) || String(e) });
-              }
-            );
+            globalThis.__coda_res = { raw: null };
+            (function (slot) {
+              Promise.resolve($promiseExpr).then(
+                function (v) {
+                  slot.raw = typeof v === 'string' ? v : JSON.stringify({ ok: v === undefined ? null : v });
+                },
+                function (e) {
+                  slot.raw = JSON.stringify({ __err: (e && e.name) || 'Error', message: (e && e.message) || String(e) });
+                }
+              );
+            })(globalThis.__coda_res);
             undefined;
         """.trimIndent()
         runtime.evaluate<Any?>(runner, fileName)
-        val raw = runtime.evaluate<String?>("globalThis.__coda_res", "${fileName}_res.js")
+        val raw = runtime.evaluate<String?>("globalThis.__coda_res.raw", "${fileName}_res.js")
             ?: throw IllegalStateException("插件沙盒未返回结果")
         return JSONObject(raw)
     }
@@ -227,24 +265,32 @@ internal class QuickJsPluginHost(
         }
     }
 
-    private suspend fun handleHostAsync(op: String, payloadStr: String): String = withContext(Dispatchers.IO) {
+    private suspend fun handleHostAsync(op: String, payloadStr: String, signal: Job?): String = withContext(Dispatchers.IO) {
         try {
+            signal?.ensureActive()
             val p = if (payloadStr.isBlank()) JSONObject() else JSONObject(payloadStr)
             val res: Any = when (op) {
                 "sleep" -> {
-                    delay(p.optLong("ms", 0L).coerceIn(0L, 30_000L))
+                    val ms = p.optLong("ms", 0L).coerceIn(0L, 30_000L)
+                    // 取消后拒绝定时器，防止退避回调立即执行并反复重试。
+                    if (signal == null) delay(ms) else withTimeoutOrNull(ms) { signal.join() }
+                    signal?.ensureActive()
                     true
                 }
-                "coda_fetch" -> performPluginFetch(p)
+                "coda_fetch" -> performPluginFetch(p, signal)
                 else -> throw IllegalArgumentException("未知宿主异步操作: $op")
             }
             JSONObject().put("ok", res).toString()
         } catch (t: Throwable) {
-            JSONObject().put("__err", t.javaClass.simpleName).put("message", t.message ?: t.toString()).toString()
+            if (signal?.isCancelled == true) {
+                JSONObject().put("__err", "cancelled").put("code", "cancelled").put("message", "当前曲目请求已取消").toString()
+            } else {
+                JSONObject().put("__err", t.javaClass.simpleName).put("message", t.message ?: t.toString()).toString()
+            }
         }
     }
 
-    private fun performPluginFetch(p: JSONObject): JSONObject {
+    private suspend fun performPluginFetch(p: JSONObject, signal: Job?): JSONObject {
         var rawUrl = p.optString("url").trim()
         val queryObj = p.optJSONObject("query")
         if (queryObj != null && queryObj.length() > 0) {
@@ -321,17 +367,21 @@ internal class QuickJsPluginHost(
         val insecureLocalTls = p.optBoolean("insecureLocalTls", false)
         val timeout = p.optInt("timeout", 12_000).coerceIn(2_000, 15_000)
 
-        val resp = DirectHttp.send(
-            method = method,
-            url = rawUrl,
-            contentType = contentType,
-            bodyBytes = bodyBytes,
-            headers = headers,
-            connectTimeoutMs = minOf(timeout, 6_000),
-            readTimeoutMs = timeout,
-            followRedirects = followRedirects,
-            insecureLocalTls = insecureLocalTls,
-        ) ?: throw IllegalStateException("网络请求失败：$rawUrl")
+        val resp = DirectHttp.awaitPluginRequest(signal) { onOpen ->
+            DirectHttp.send(
+                method = method,
+                url = rawUrl,
+                contentType = contentType,
+                bodyBytes = bodyBytes,
+                headers = headers,
+                connectTimeoutMs = minOf(timeout, 6_000),
+                readTimeoutMs = timeout,
+                followRedirects = followRedirects,
+                insecureLocalTls = insecureLocalTls,
+                onOpen = onOpen,
+            )
+        } ?: throw IllegalStateException("网络请求失败：$rawUrl")
+        signal?.ensureActive()
 
         if (useCookies && host.isNotEmpty() && resp.setCookieLines.isNotEmpty()) {
             ingestSetCookies(host, resp.setCookieLines)

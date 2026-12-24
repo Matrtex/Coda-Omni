@@ -81,30 +81,20 @@ public static class PlaybackQualityTests
         }
         finally { data.Delete(recursive: true); }
 
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var ui = new Thread(() =>
-        {
-            try
-            {
-                var picker = new QualityPickerPopover();
-                var panel = (StackPanel)picker.FindName("OptionsPanel");
-                picker.Open("Studio", false, instant: true, options: dynamicList.Qualities);
-                var rows = panel.Children.Cast<Button>().ToList();
-                Check(picker.IsOpen && rows.Count == 3 && rows[0].IsEnabled, "按插件返回数显示菜单");
-                Check(!rows[1].IsEnabled && !rows[2].IsEnabled && (string)rows[2].ToolTip == "仅限设备播放",
-                    "禁用与只读档位保留原因");
-                picker.Open("fixed", true, instant: true, options: fallback.Qualities);
-                Check(panel.Children.Count == 1 && !panel.Children[0].IsEnabled, "展开期间收到新目录立即更新");
-                picker.Open("", false, instant: true, options: empty.Qualities);
-                Check(!picker.IsOpen && panel.Children.Count == 0 && picker.Visibility == Visibility.Collapsed,
-                    "插件不再提供目录时关闭菜单");
-                done.TrySetResult();
-            }
-            catch (Exception ex) { done.TrySetException(ex); }
-        }) { IsBackground = true };
-        ui.SetApartmentState(ApartmentState.STA);
-        ui.Start();
-        await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        // 复用 WindowsViewTests 已启动的 WPF 消息循环和主题资源。
+        Application.Current.Dispatcher.VerifyAccess();
+        var picker = new QualityPickerPopover();
+        var panel = (StackPanel)picker.FindName("OptionsPanel");
+        picker.Open("Studio", false, instant: true, options: dynamicList.Qualities);
+        var rows = panel.Children.Cast<Button>().ToList();
+        Check(picker.IsOpen && rows.Count == 3 && rows[0].IsEnabled, "按插件返回数显示菜单");
+        Check(!rows[1].IsEnabled && !rows[2].IsEnabled && (string)rows[2].ToolTip == "仅限设备播放",
+            "禁用与只读档位保留原因");
+        picker.Open("fixed", true, instant: true, options: fallback.Qualities);
+        Check(panel.Children.Count == 1 && !panel.Children[0].IsEnabled, "展开期间收到新目录立即更新");
+        picker.Open("", false, instant: true, options: empty.Qualities);
+        Check(!picker.IsOpen && panel.Children.Count == 0 && picker.Visibility == Visibility.Collapsed,
+            "插件不再提供目录时关闭菜单");
         return passed;
     }
 }

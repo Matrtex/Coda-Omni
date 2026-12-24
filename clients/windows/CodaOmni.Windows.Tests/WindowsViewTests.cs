@@ -1,4 +1,4 @@
-// 在隐藏的 WPF 窗口中验证搜索页、主题资源和音乐平台目录。
+// 在隔离的 WPF 调度器中验证播放请求、搜索页、主题资源和音乐平台目录。
 
 using System.Windows;
 using System.Windows.Controls;
@@ -25,7 +25,9 @@ internal static class WindowsViewTests
                     try
                     {
                         count = VerifySearchHub(app);
+                        count += await PlaybackQualityTests.RunAsync();
                         count += await PlatformCatalogTests.RunAsync();
+                        count += await TrackSchedulingTests.RunAsync();
                     }
                     catch (Exception ex) { result.TrySetException(ex); }
                     finally
