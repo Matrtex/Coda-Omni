@@ -502,22 +502,8 @@ public sealed partial class MainViewModel
             var (playlists, liked) = await _bridge.Auth.FetchLibraryAsync(platform.SourceId);
             if (version != _accountVersion) return;
             MergeCloudPlaylists(platform.SourceId, playlists);
-            var added = 0;
-            foreach (var song in liked)
-            {
-                if (!LikedSongs.Any(x => x.SongKey == song.SongKey))
-                {
-                    LikedSongs.Insert(0, song);
-                    added++;
-                }
-            }
-            if (added > 0)
-            {
-                _library.SaveLikedSongs(LikedSongs);
-                OnPropertyChanged(nameof(LikedCountLabel));
-                OnPropertyChanged(nameof(LikedCountBadgeText));
-            }
-            StatusMessage = $"已同步「{platform.Name}」{playlists.Count} 个歌单与 {added} 首红心曲目";
+            var added = MergeLikedSongs(liked);
+            StatusMessage = $"已同步「{platform.Name}」{playlists.Count} 个歌单，读取 {liked.Count} 首喜欢，新增 {added} 首";
         }
         catch (Exception ex)
         {

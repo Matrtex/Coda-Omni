@@ -72,7 +72,7 @@ export async function createBridgeServer(options: BridgeServerOptions = {}) {
       ) {
         return;
       }
-      if (await tryHandleAuthRoutes(method, pathname, req, res, pluginManager, authStore, readJson, sendJson)) return;
+      if (await tryHandleAuthRoutes(method, url, req, res, pluginManager, authStore, readJson, sendJson)) return;
       if (await tryHandleMediaRoutes(method, pathname, url, req, res, pluginManager, lxManager)) return;
       if (await tryHandleProxySyncRoutes(method, pathname, url, req, res, syncPath)) return;
       if (await tryHandleUpdateRoutes(method, pathname, url, res)) return;

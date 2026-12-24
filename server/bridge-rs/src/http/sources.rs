@@ -123,15 +123,18 @@ pub(crate) async fn get_source_library(
     };
     let src_name = rt.name.clone();
 
+    let valid_page = |val: &Value| {
+        val.is_array() || ["items", "songs", "playlists"].iter().any(|key| val[*key].is_array())
+    };
     let tag_items = |val: Value| -> Vec<Value> {
         let arr = match val {
             Value::Array(list) => list,
-            Value::Object(ref obj) => obj
-                .get("items")
-                .or_else(|| obj.get("songs"))
-                .or_else(|| obj.get("playlists"))
-                .and_then(|v| v.as_array())
-                .cloned()
+            Value::Object(mut obj) => ["items", "songs", "playlists"]
+                .iter()
+                .find_map(|key| match obj.remove(*key) {
+                    Some(Value::Array(rows)) => Some(rows),
+                    _ => None,
+                })
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
@@ -168,7 +171,11 @@ pub(crate) async fn get_source_library(
         .invoke_capability(&id, "library@1", "getUserLibrary", &[])
         .await
     {
-        if let Some(obj) = full.as_object() {
+        if let Some(obj) = full.as_object().filter(|obj| {
+            ["playlists", "likedSongs", "albums", "artists", "recentSongs"]
+                .iter()
+                .any(|key| obj.get(*key).is_some_and(valid_page))
+        }) {
             let playlists = obj
                 .get("playlists")
                 .cloned()
@@ -203,36 +210,23 @@ pub(crate) async fn get_source_library(
         }
     }
 
-    let playlists = st
-        .plugin_manager
-        .invoke_capability(&id, "library@1", "getUserPlaylists", &[])
-        .await
-        .map(&tag_items)
-        .unwrap_or_default();
-    let liked_songs = st
-        .plugin_manager
-        .invoke_capability(&id, "library@1", "getLikedSongs", &[])
-        .await
-        .map(&tag_items)
-        .unwrap_or_default();
-    let albums = st
-        .plugin_manager
-        .invoke_capability(&id, "library@1", "getUserAlbums", &[])
-        .await
-        .map(&tag_items)
-        .unwrap_or_default();
-    let artists = st
-        .plugin_manager
-        .invoke_capability(&id, "library@1", "getFollowedArtists", &[])
-        .await
-        .map(&tag_items)
-        .unwrap_or_default();
-    let recent_songs = st
-        .plugin_manager
-        .invoke_capability(&id, "library@1", "getRecentSongs", &[json!(50)])
-        .await
-        .map(&tag_items)
-        .unwrap_or_default();
+    // 旧插件允许仅实现单项接口，区分合法空列表与所有接口均失败。
+    let mut loaded = false;
+    let mut load = |result: Result<Value, String>| {
+        result.ok().filter(valid_page).map(|page| {
+            loaded = true;
+            tag_items(page)
+        }).unwrap_or_default()
+    };
+    let manager = &st.plugin_manager;
+    let playlists = load(manager.invoke_capability(&id, "library@1", "getUserPlaylists", &[]).await);
+    let liked_songs = load(manager.invoke_capability(&id, "library@1", "getLikedSongs", &[]).await);
+    let albums = load(manager.invoke_capability(&id, "library@1", "getUserAlbums", &[]).await);
+    let artists = load(manager.invoke_capability(&id, "library@1", "getFollowedArtists", &[]).await);
+    let recent_songs = load(manager.invoke_capability(&id, "library@1", "getRecentSongs", &[json!(50)]).await);
+    if !loaded {
+        return err_resp(StatusCode::BAD_GATEWAY, "暂时无法获取资料库");
+    }
     let groups = summarize_playlist_groups(&playlists);
 
     ok(json!({

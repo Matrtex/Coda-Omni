@@ -52,6 +52,19 @@ test('1. .codaplugin ZIP 安装、沙盒能力、推荐/搜索/音质降级/歌�
         coda.sources.register({
           id: 'mock-source',
           capabilities: {
+            'library@1': {
+              getUserPlaylists() {
+                return [{ id: 'pl-1', name: '测试歌单', tracks: [1], items: [2], songs: [3] }];
+              },
+              getUserLibrary() {
+                coda.storage.set('fullCalls', coda.storage.get('fullCalls', 0) + 1);
+                return {
+                  playlists: [{ id: 'pl-1', name: '测试歌单', trackCount: 506 }],
+                  likedSongs: Array.from({ length: 506 }, (_, i) => ({ id: String(i + 1), title: '模拟曲目' })),
+                  albums: [{ id: String(coda.storage.get('fullCalls')) }]
+                };
+              }
+            },
             'recommend@1': {
               async getHome() {
                 return {
@@ -115,6 +128,21 @@ test('1. .codaplugin ZIP 安装、沙盒能力、推荐/搜索/音质降级/歌�
     const installJson = (await installRes.json()) as { plugin: { id: string; active: boolean } };
     assert.equal(installJson.plugin.id, 'unit-test-mock');
     assert.equal(installJson.plugin.active, true);
+
+    const libraryUrl = `${baseUrl}/api/sources/mock-source/library`;
+    const summary = (await (await fetch(libraryUrl + '?summary=true')).json()) as Record<string, unknown>;
+    assert.equal('likedSongs' in summary, false);
+    const rows = summary.playlists as Record<string, unknown>[];
+    assert.equal(rows[0]?.id, 'pl-1');
+    assert.ok(['tracks', 'items', 'songs'].every((key) => !(key in rows[0]!)));
+    const library = (await (await fetch(libraryUrl)).json()) as {
+      likedSongs: Array<{ id: string; sourceId: string }>;
+      albums: Array<{ id: string }>;
+    };
+    assert.equal(library.albums[0]?.id, '1');
+    assert.equal(library.likedSongs.length, 506);
+    assert.equal(library.likedSongs[505]?.id, '506');
+    assert.equal(library.likedSongs[505]?.sourceId, 'mock-source');
 
     // 推荐聚合验证
     const recRes = await fetch(`${baseUrl}/api/recommend`);

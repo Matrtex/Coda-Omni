@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DETAIL_SOURCE_TIMEOUT_MS: u64 = 5_000;
+const PLAYLIST_SOURCE_TIMEOUT_MS: u64 = 12_000;
 const DETAIL_CACHE_TTL_SECS: u64 = 300;
 
 static SHUFFLE_NONCE: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
@@ -220,6 +221,12 @@ async fn invoke_detail_on_source(
         "artist" => ("artist@1", "getArtistDetail"),
         _ => return None,
     };
+    // 长歌单可能需要分批补齐曲目，独立放宽等待时间，保持专辑和歌手的快速回退。
+    let timeout = Duration::from_millis(if kind == "playlist" {
+        PLAYLIST_SOURCE_TIMEOUT_MS
+    } else {
+        DETAIL_SOURCE_TIMEOUT_MS
+    });
     let mut detail = if rt.capabilities.iter().any(|c| c == "catalog@1") {
         let entity = json!({
             "id": id,
@@ -228,7 +235,7 @@ async fn invoke_detail_on_source(
             "artist": artist.unwrap_or(""),
         });
         tokio::time::timeout(
-            Duration::from_millis(DETAIL_SOURCE_TIMEOUT_MS),
+            timeout,
             st.plugin_manager.invoke_capability(source_id, "catalog@1", method, &[entity]),
         )
         .await
@@ -236,7 +243,7 @@ async fn invoke_detail_on_source(
         .ok()?
     } else if rt.capabilities.iter().any(|c| c == legacy_cap) {
         tokio::time::timeout(
-            Duration::from_millis(DETAIL_SOURCE_TIMEOUT_MS),
+            timeout,
             st.plugin_manager.invoke_capability(source_id, legacy_cap, method, &[Value::String(id.to_string())]),
         )
         .await
@@ -250,6 +257,16 @@ async fn invoke_detail_on_source(
     }
     rewrite_detail_covers(&mut detail);
     Some(detail)
+}
+
+fn playlist_complete(detail: &Value) -> bool {
+    let expected = detail.get("trackCount").and_then(Value::as_u64).unwrap_or(0);
+    let loaded = ["tracks", "songs"]
+        .iter()
+        .filter_map(|key| detail.get(*key)?.as_array().map(Vec::len))
+        .max()
+        .unwrap_or(0);
+    loaded > 0 && loaded as u64 >= expected
 }
 
 /// 歌单/专辑/歌手详情路由：内存 TTL 缓存 + 优先原插件 + 跨平台并发抢答（首个有效详情立即返回，取消慢速候选）。
@@ -282,8 +299,11 @@ pub(crate) async fn resolve_detail(
     )
     .await
     {
-        st.media_cache
-            .insert(cache_key, detail.clone(), Duration::from_secs(DETAIL_CACHE_TTL_SECS));
+        // 缺页结果仍可展示，下次打开时允许插件重试。
+        if body.kind != "playlist" || playlist_complete(&detail) {
+            st.media_cache
+                .insert(cache_key, detail.clone(), Duration::from_secs(DETAIL_CACHE_TTL_SECS));
+        }
         return ok(json!({ "detail": detail }));
     }
 
@@ -315,4 +335,17 @@ pub(crate) async fn resolve_detail(
         }
     }
     ok(json!({ "detail": null }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_playlists_are_not_cached() {
+        assert!(!playlist_complete(&json!({ "trackCount": 506, "tracks": vec![1; 150] })));
+        assert!(!playlist_complete(&json!({ "tracks": [] })));
+        assert!(playlist_complete(&json!({ "trackCount": 506, "tracks": vec![1; 506] })));
+        assert!(playlist_complete(&json!({ "songs": [1, 2] })));
+    }
 }

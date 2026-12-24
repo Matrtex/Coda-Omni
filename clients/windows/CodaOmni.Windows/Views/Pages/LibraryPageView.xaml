@@ -73,6 +73,12 @@
                             <TextBlock Text="播放全部" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+                    <Grid Visibility="{Binding IsLikedHeaderVisibility}">
+                        <Button Style="{StaticResource GlassPillButtonStyle}" Margin="10,0,0,0" Padding="15,9"
+                                Visibility="{Binding HasCloudLibraryLoginVisibility}" IsEnabled="{Binding CanSyncLiked}"
+                                Click="OnSyncLikedClick" Content="{Binding SyncLikedLabel}"
+                                ToolTip="从所选音乐平台补充喜欢的曲目，保留已有收藏" />
+                    </Grid>
                 </StackPanel>
             </StackPanel>
         </Grid>

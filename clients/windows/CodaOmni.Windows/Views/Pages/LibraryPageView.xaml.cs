@@ -19,6 +19,11 @@ public partial class LibraryPageView : UserControl
 
     private void OnBackPlaylistClick(object sender, RoutedEventArgs e) => Vm?.CloseActivePlaylist();
 
+    private async void OnSyncLikedClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null) await Vm.SyncLikedSongsAsync();
+    }
+
     private async void OnPlayAllLikedClick(object sender, RoutedEventArgs e)
     {
         if (Vm is null) return;
