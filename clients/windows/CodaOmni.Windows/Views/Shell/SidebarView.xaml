@@ -18,18 +18,25 @@
                 </Grid>
                 <DockPanel LastChildFill="True" Margin="14,16,14,14">
             <!-- 1. 顶部纯净品牌标识（原设计 Coda-Omni 声波图标） -->
-            <Grid DockPanel.Dock="Top" Margin="6,0,2,12" Background="Transparent" MouseLeftButtonDown="OnBrandHeaderMouseDown">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <Image Grid.Column="0" Width="30" Height="30" Margin="0,0,9,0"
-                       Source="{DynamicResource BrandMarkSource}"
-                       Stretch="Uniform"
-                       RenderOptions.BitmapScalingMode="HighQuality" />
-                <TextBlock Grid.Column="1" Text="Coda-Omni" FontSize="15.5" FontWeight="Bold"
-                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-            </Grid>
+            <DockPanel DockPanel.Dock="Top" Margin="6,0,2,12">
+                <Button x:Name="PluginUpdatesButton" DockPanel.Dock="Right"
+                        Visibility="{Binding PluginUpdatesVisibility, FallbackValue=Collapsed}" Tag="plugins" Click="OnNavClick"
+                        ToolTip="{Binding PluginUpdateDetails}" AutomationProperties.Name="{Binding PluginUpdateSummary}"
+                        Style="{StaticResource GlassPillButtonStyle}" FontSize="11" FontWeight="SemiBold"
+                        Content="{Binding PluginUpdateBadge}" Padding="8,3" VerticalAlignment="Center" />
+                <Grid Background="Transparent" MouseLeftButtonDown="OnBrandHeaderMouseDown">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Image Grid.Column="0" Width="30" Height="30" Margin="0,0,9,0"
+                           Source="{DynamicResource BrandMarkSource}"
+                           Stretch="Uniform"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Grid.Column="1" Text="Coda-Omni" FontSize="15.5" FontWeight="Bold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                </Grid>
+            </DockPanel>
 
             <!-- 2. Apple 极简声源选择器：与底部悬浮播放胶囊 100% 同款 Variant="Pill" 液态玻璃材质 + 全区域可点击命中护盾 -->
             <StackPanel DockPanel.Dock="Top" Visibility="{Binding HasPlatformsVisibility}" Margin="2,0,2,12">

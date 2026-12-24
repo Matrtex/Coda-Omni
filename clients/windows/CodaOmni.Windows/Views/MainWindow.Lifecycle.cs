@@ -1,4 +1,4 @@
-// Windows 主窗口次级页面懒加载与离屏/后台内存裁剪部分类：零视觉损失释放非活动页面视觉树与后台闲置工作集。
+// Windows 主窗口启动、前台插件更新检查、次级页面懒加载与后台内存裁剪。
 
 using System.Diagnostics;
 using System.Runtime;
@@ -17,6 +17,37 @@ public partial class MainWindow
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, nint dwMinimumWorkingSetSize, nint dwMaximumWorkingSetSize);
+
+    private async void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        Loaded -= OnWindowLoaded;
+        UpdateWindowChromeGeometry();
+        if (await TryHandleScreenshotArgsAsync()) return;
+        EnsureTrayAttached();
+        _ = _vm.InitializeLocalLibraryAsync();
+        await _bridgeHost.EnsureStartedAsync(_vm.BridgeUrl);
+        await _vm.InitializeAsync();
+        if (IsLoaded) StartPluginUpdateChecks();
+    }
+
+    private void StartPluginUpdateChecks()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMinutes(5) };
+        void CheckIfDue() => _ = _vm.CheckPluginUpdatesIfDueAsync(DateTimeOffset.UtcNow);
+        void SyncTimer()
+        {
+            var visible = IsVisible && WindowState != WindowState.Minimized;
+            if (timer.IsEnabled == visible) return;
+            timer.IsEnabled = visible;
+            if (visible) CheckIfDue();
+        }
+
+        timer.Tick += (_, _) => CheckIfDue();
+        IsVisibleChanged += (_, _) => SyncTimer();
+        StateChanged += (_, _) => SyncTimer();
+        Closed += (_, _) => timer.Stop();
+        SyncTimer();
+    }
 
     /// 按当前活动页懒挂载对应次级页面并卸载离屏次级页面；进入正在播放大屏时保留底层页以免下滑露出空白。
     private void SyncLazySecondaryPages(string activePage)

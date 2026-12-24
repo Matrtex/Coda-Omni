@@ -240,7 +240,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             // 各区域独立回显，等待全部刷新仅用于截图脱敏等需要完整快照的调用方。
             await Task.WhenAll(
                 RefreshRecommendAsync(),
-                RefreshPlatformAccountsAsync(),
+                RefreshAccountRowsAsync(),
+                RefreshDirectoryAsync(refresh: true),
                 RefreshPluginsAsync(),
                 LoadProxyConfigAsync(),
                 RefreshHotSearchKeywordsAsync(SearchPlatformId));

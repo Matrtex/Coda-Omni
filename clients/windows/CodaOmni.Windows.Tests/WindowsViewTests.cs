@@ -60,6 +60,9 @@ internal static class WindowsViewTests
         var merged = app.Resources.MergedDictionaries;
         foreach (var name in new[] { "Theme", "Buttons", "ControlStyles", "Icons", "MotionStyles", "Templates" })
             merged.Add(Load(name));
+        // 测试宿主没有自带图标，显式从客户端程序集加载侧栏使用的品牌资源。
+        app.Resources["BrandMarkSource"] = new System.Windows.Media.Imaging.BitmapImage(
+            new Uri("pack://application:,,,/CodaOmni;component/Assets/logo-mark-dark.png"));
 
         var vm = new MainViewModel { SuppressSettingsSave = true };
         vm.HotSearchKeywords.Add("测试热词");

@@ -16,7 +16,15 @@
                         Style="{StaticResource PrimaryPillButtonStyle}" Padding="15,6" FontSize="12" />
             </StackPanel>
             <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                <TextBlock Text="音乐平台" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="音乐平台" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <Border Margin="12,4,0,0" CornerRadius="11" Padding="10,4" VerticalAlignment="Center"
+                            Background="{DynamicResource AccentSoftBrush}" Visibility="{Binding PluginUpdatesVisibility, FallbackValue=Collapsed}"
+                            ToolTip="{Binding PluginUpdateDetails}">
+                        <TextBlock x:Name="PluginUpdateSummaryText" Text="{Binding PluginUpdateSummary}"
+                                   FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    </Border>
+                </StackPanel>
                 <TextBlock Text="{Binding CatalogFeedback}" Visibility="{Binding HasCatalogFeedbackVisibility}"
                            FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
             </StackPanel>
