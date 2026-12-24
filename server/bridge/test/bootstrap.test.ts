@@ -1,4 +1,4 @@
-// 使用隔离的本机模拟目录验证更新提示、过期缓存、版本保护与资料库失败语义。
+// 使用隔离的本机模拟目录验证更新提示、过期缓存、版本保护与升级回执。
 
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -19,29 +19,18 @@ test('刷新失败保留目录并明确过期，强制重装仍须核对真实�
   const manifest = {
     coda: 1,
     id,
-    version: '1.0.0',
     name: { 'zh-Hans': '模拟插件' },
     main: 'index.js',
-    sources: ['single', 'offline'].map((key) => ({ id: key, name: { 'zh-Hans': key }, requires: ['library@1'] })),
+    sources: [{ id: 'single', name: { 'zh-Hans': '模拟音源' }, requires: ['search@1'] }],
   };
   const script = `
     module.exports.activate = function (coda) {
       coda.sources.register({ id: 'single', capabilities: {
-        'library@1': { getLikedSongs() { return { items: [] }; } }
-      } });
-      coda.sources.register({ id: 'offline', capabilities: {
-        'library@1': {
-          getUserLibrary() { throw new Error('模拟上游不可用'); },
-          getUserPlaylists() { return { error: '无效响应' }; },
-          getLikedSongs() { throw new Error('模拟上游不可用'); }
-        }
+        'search@1': { searchSongs() { return { items: [] }; } }
       } });
     };
   `;
-  const zip = createZipBuffer([
-    { name: 'plugin.json', data: JSON.stringify(manifest) },
-    { name: 'index.js', data: script },
-  ]);
+  let packageVersion = '1.0.0';
   let available = true;
   let version = '1.0.0';
   let downloads = 0;
@@ -51,7 +40,10 @@ test('刷新失败保留目录并明确过期，强制重装仍须核对真实�
       else res.end(JSON.stringify({ plugins: [{ id, version, url: 'mock.codaplugin' }] }));
     } else {
       downloads++;
-      res.end(zip);
+      res.end(createZipBuffer([
+        { name: 'plugin.json', data: JSON.stringify({ ...manifest, version: packageVersion }) },
+        { name: 'index.js', data: script },
+      ]));
     }
   });
   catalog.listen(0, '127.0.0.1');
@@ -110,10 +102,13 @@ test('刷新失败保留目录并明确过期，强制重装仍须核对真实�
     assert.deepEqual(mismatch.installed, []);
     assert.equal((await bootstrap()).availablePlatforms[0]?.installedVersion, '1.0.0');
 
-    const single = await fetch(`${base}/sources/single/library`);
-    assert.equal(single.status, 200);
-    assert.deepEqual(((await single.json()) as { likedSongs: unknown[] }).likedSongs, []);
-    assert.equal((await fetch(`${base}/sources/offline/library`)).status, 502);
+    packageVersion = version;
+    const upgraded = await bootstrap('/connect', { ids: [id], force: false });
+    assert.deepEqual(upgraded.installed, [id]);
+    assert.deepEqual(upgraded.failed, []);
+    const current = (await bootstrap()).availablePlatforms[0];
+    assert.equal(current?.installedVersion, '1.1.0');
+    assert.equal(current?.updateAvailable, false);
   } finally {
     catalog.close();
     await bridge.close();
