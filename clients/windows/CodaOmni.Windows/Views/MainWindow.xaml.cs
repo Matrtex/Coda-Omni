@@ -82,7 +82,7 @@ public partial class MainWindow : Window
             DwmGlassHelper.ApplyNativeBackdrop(this, darkMode: !_vm.IsLightTheme);
             DwmGlassHelper.AttachFramelessWindowHook(this, () => WindowOuterBorder);
         };
-        Loaded += async (_, _) => await OnWindowLoadedAsync();
+        Loaded += OnWindowLoaded;
         Closed += (_, _) =>
         {
             _tray.Dispose();
@@ -345,16 +345,6 @@ public partial class MainWindow : Window
         {
             _isThemeWaveRunning = false;
         }
-    }
-
-    private async Task OnWindowLoadedAsync()
-    {
-        UpdateWindowChromeGeometry();
-        if (await TryHandleScreenshotArgsAsync()) return;
-        EnsureTrayAttached();
-        _ = _vm.InitializeLocalLibraryAsync();
-        await _bridgeHost.EnsureStartedAsync(_vm.BridgeUrl);
-        await _vm.InitializeAsync();
     }
 
     private void SyncLiquidGlassBackdrop()

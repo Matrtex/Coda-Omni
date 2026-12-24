@@ -33,11 +33,38 @@ public sealed partial class MainViewModel
         private set => SetField(ref _canManageCatalog, value);
     }
 
+    private bool _catalogIsStale;
+    public int PluginUpdateCount { get; private set; }
+    public Visibility PluginUpdatesVisibility => PluginUpdateCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string PluginUpdateBadge => PluginUpdateCount > 99 ? "插件更新 99+" : $"插件更新 {PluginUpdateCount}";
+    public string PluginUpdateSummary => $"{PluginUpdateCount} 个插件可更新";
+    public string PluginUpdateDetails { get; private set; } = string.Empty;
+
+    private void UpdatePluginReminder()
+    {
+        // 以本机清单确认安装状态。多个账号或音源可能属于同一个插件。
+        var updates = RepoFeedItems
+            .Where(item => !_catalogIsStale && item.UpdateAvailable &&
+                Plugins.Any(plugin => plugin.Id == item.Id && !string.IsNullOrWhiteSpace(plugin.Version)))
+            .DistinctBy(item => item.Id)
+            .ToArray();
+        var details = string.Join(Environment.NewLine, updates.Select(item => $"{item.Name}  {item.VersionBadge}"));
+        if (PluginUpdateCount == updates.Length && PluginUpdateDetails == details) return;
+        PluginUpdateCount = updates.Length;
+        PluginUpdateDetails = details;
+        OnPropertyChanged(nameof(PluginUpdateCount));
+        OnPropertyChanged(nameof(PluginUpdatesVisibility));
+        OnPropertyChanged(nameof(PluginUpdateBadge));
+        OnPropertyChanged(nameof(PluginUpdateSummary));
+        OnPropertyChanged(nameof(PluginUpdateDetails));
+    }
+
     // 清单、目录和账号独立刷新，任一返回时都按插件 ID 重新关联，避免把声源 ID 当成插件 ID。
     private void UpdateCatalogRows()
     {
         foreach (var entry in RepoFeedItems)
             entry.ApplyManifestVersion(Plugins.FirstOrDefault(p => p.Id == entry.Id)?.Version);
+        UpdatePluginReminder();
         var linked = new HashSet<PluginRepoPluginItem>();
         foreach (var account in PlatformAccounts)
         {

@@ -426,26 +426,33 @@ public sealed partial class MainViewModel
         }
     }
 
-    private void ApplyBootstrapSnapshot(BridgePluginClient.BootstrapSnapshot snap)
+    private void ApplyBootstrapSnapshot(BridgePluginClient.BootstrapSnapshot snap, bool keepInput = false)
     {
         if (snap.HasError && !snap.Stale) throw new InvalidOperationException("无法获取插件目录");
         _catalogVersion++;
+        _catalogIsStale = snap.Stale;
         CatalogConfigured = snap.Configured;
         DiscoveryMode = snap.DiscoveryMode;
         DisclaimerAccepted = snap.DisclaimerAccepted;
-        if (!string.IsNullOrWhiteSpace(snap.RepoUrl))
+        if (!keepInput)
         {
-            RepoUrlInput = snap.RepoUrl;
-        }
-        else if (string.Equals(snap.DiscoveryMode, "community", StringComparison.OrdinalIgnoreCase))
-        {
-            RepoUrlInput = string.Empty;
+            if (!string.IsNullOrWhiteSpace(snap.RepoUrl)) RepoUrlInput = snap.RepoUrl;
+            else if (string.Equals(snap.DiscoveryMode, "community", StringComparison.OrdinalIgnoreCase))
+                RepoUrlInput = string.Empty;
         }
         CatalogName = string.IsNullOrWhiteSpace(snap.CatalogName) ? "社区扩展目录" : snap.CatalogName;
         ReconcileRows(RepoFeedItems, snap.Platforms);
         NotifyCatalogStateChanged();
         if (snap.Stale) CatalogFeedback = CachedCatalogNotice;
         else if (CatalogFeedback == CachedCatalogNotice) CatalogFeedback = string.Empty;
+    }
+
+    private string CatalogCheckSummary()
+    {
+        var available = RepoFeedItems.Count(p => !p.Installed);
+        return RepoFeedItems.Count == 0 ? "目录中没有可用插件，请检查插件源"
+            : PluginUpdateCount + available == 0 ? "当前目录中没有可用更新"
+            : $"已检查「{CatalogName}」 · {PluginUpdateCount} 个可更新 · {available} 个可获取";
     }
 
     public async Task RefreshCatalogDiscoveryAsync()
@@ -459,12 +466,7 @@ public sealed partial class MainViewModel
             var manifests = RefreshPluginsAsync();
             var fresh = await RefreshDirectoryAsync(refresh: true);
             await manifests;
-            if (!fresh) return;
-            var updates = RepoFeedItems.Count(p => p.UpdateAvailable);
-            var available = RepoFeedItems.Count(p => !p.Installed);
-            CatalogFeedback = RepoFeedItems.Count == 0 ? "目录中没有可用插件，请检查插件源"
-                : updates + available == 0 ? "当前目录中没有可用更新"
-                : $"已检查「{CatalogName}」 · {updates} 个可更新 · {available} 个可获取";
+            if (fresh) CatalogFeedback = CatalogCheckSummary();
         }
         finally
         {

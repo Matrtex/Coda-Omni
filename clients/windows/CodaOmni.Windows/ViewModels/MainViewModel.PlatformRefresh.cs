@@ -16,6 +16,9 @@ public sealed partial class MainViewModel
     private int _accountVersion;
     private int _catalogVersion;
     private bool _checkingCatalog;
+    private DateTimeOffset _nextPluginCheck;
+    private static readonly TimeSpan PluginCheckInterval = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan PluginRetryInterval = TimeSpan.FromMinutes(5);
 
     public async Task RefreshPluginsAsync()
     {
@@ -41,12 +44,14 @@ public sealed partial class MainViewModel
     private async Task<bool> RefreshDirectoryAsync(bool refresh = false)
     {
         if (!refresh && _checkingCatalog) return false;
+        if (refresh) _nextPluginCheck = DateTimeOffset.UtcNow + PluginRetryInterval;
         var version = ++_catalogVersion;
         try
         {
             var snapshot = await _bridge.Plugins.GetBootstrapAsync(refresh);
             if (version != _catalogVersion) return false;
             ApplyBootstrapSnapshot(snapshot);
+            if (refresh && !snapshot.Stale) _nextPluginCheck = DateTimeOffset.UtcNow + PluginCheckInterval;
             return !snapshot.Stale;
         }
         catch (Exception ex) when (IsRefreshFailure(ex))
@@ -56,6 +61,35 @@ public sealed partial class MainViewModel
                 ? "刷新目录失败，已保留上次结果，请稍后重试"
                 : "刷新目录失败，请检查网络和插件源后重试";
             return false;
+        }
+    }
+
+    // 自动检查只读取插件清单和目录。手动检查、换源或安装开始后，丢弃旧请求的迟到结果。
+    public async Task CheckPluginUpdatesIfDueAsync(DateTimeOffset now)
+    {
+        if (!BridgeOnline || !CanManageCatalog || now < _nextPluginCheck) return;
+        _nextPluginCheck = now + PluginRetryInterval;
+        var catalogVersion = _catalogVersion;
+        var pluginVersion = _pluginVersion;
+        var bridgeUrl = BridgeUrl;
+        try
+        {
+            var local = _bridge.ListPluginsAsync();
+            var remote = _bridge.Plugins.GetBootstrapAsync(refresh: true);
+            await Task.WhenAll(local, remote);
+            if (!BridgeOnline || !CanManageCatalog || bridgeUrl != BridgeUrl ||
+                catalogVersion != _catalogVersion || pluginVersion != _pluginVersion) return;
+            var snapshot = await remote;
+            if (snapshot.Stale || snapshot.HasError) return;
+            var showingSummary = CatalogFeedback == CatalogCheckSummary();
+            ReconcileRows(Plugins, await local);
+            ApplyBootstrapSnapshot(snapshot, keepInput: true);
+            if (showingSummary) CatalogFeedback = CatalogCheckSummary();
+            _nextPluginCheck = now + PluginCheckInterval;
+        }
+        catch (Exception ex) when (IsRefreshFailure(ex))
+        {
+            Trace.TraceWarning("自动检查插件更新失败 {0}", ex.GetType().Name);
         }
     }
 
