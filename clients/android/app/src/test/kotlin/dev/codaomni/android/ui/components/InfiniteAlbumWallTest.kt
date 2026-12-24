@@ -1,4 +1,4 @@
-// Android Sleeve 无限二维唱片墙错行排布、邻域无重映射、真实专辑准入过滤与点击/拖拽分离单元测试。
+// Android 无限二维唱片墙错行排布、邻域无重映射、真实专辑准入过滤与点击/拖拽分离单元测试。
 
 package dev.codaomni.android.ui.components
 
@@ -14,11 +14,11 @@ import kotlin.math.abs
 
 class InfiniteAlbumWallTest {
     @Test
-    fun sleeveRowOffsetStaggersAdjacentRowsAndSupportsNegativeRows() {
+    fun albumWallRowOffsetStaggersAdjacentRowsAndSupportsNegativeRows() {
         val tileSize = 150f
-        val off0 = computeSleeveRowOffsetPx(0, seed = 0, tileSizePx = tileSize)
-        val off1 = computeSleeveRowOffsetPx(1, seed = 0, tileSizePx = tileSize)
-        val offNeg = computeSleeveRowOffsetPx(-1, seed = 0, tileSizePx = tileSize)
+        val off0 = computeAlbumWallRowOffsetPx(0, seed = 0, tileSizePx = tileSize)
+        val off1 = computeAlbumWallRowOffsetPx(1, seed = 0, tileSizePx = tileSize)
+        val offNeg = computeAlbumWallRowOffsetPx(-1, seed = 0, tileSizePx = tileSize)
         assertTrue(off0 in 0f..tileSize)
         assertTrue(off1 in 0f..tileSize)
         assertTrue(offNeg in 0f..tileSize)
@@ -26,15 +26,15 @@ class InfiniteAlbumWallTest {
     }
 
     @Test
-    fun sleeveLatticeHasZeroAdjacentOrStaggeredDuplicates() {
+    fun albumWallLatticeHasZeroAdjacentOrStaggeredDuplicates() {
         val poolSize = 24
         for (r in -3..3) {
             for (c in -3..3) {
-                val cur = resolveSleeveAlbumIndex(r, c, seed = 2, itemCount = poolSize)
-                assertFalse(cur == resolveSleeveAlbumIndex(r, c + 1, seed = 2, itemCount = poolSize))
-                assertFalse(cur == resolveSleeveAlbumIndex(r + 1, c - 1, seed = 2, itemCount = poolSize))
-                assertFalse(cur == resolveSleeveAlbumIndex(r + 1, c, seed = 2, itemCount = poolSize))
-                assertFalse(cur == resolveSleeveAlbumIndex(r + 1, c + 1, seed = 2, itemCount = poolSize))
+                val cur = resolveAlbumWallIndex(r, c, seed = 2, itemCount = poolSize)
+                assertFalse(cur == resolveAlbumWallIndex(r, c + 1, seed = 2, itemCount = poolSize))
+                assertFalse(cur == resolveAlbumWallIndex(r + 1, c - 1, seed = 2, itemCount = poolSize))
+                assertFalse(cur == resolveAlbumWallIndex(r + 1, c, seed = 2, itemCount = poolSize))
+                assertFalse(cur == resolveAlbumWallIndex(r + 1, c + 1, seed = 2, itemCount = poolSize))
             }
         }
     }

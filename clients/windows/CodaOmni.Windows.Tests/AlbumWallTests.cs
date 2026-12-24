@@ -1,4 +1,4 @@
-// Windows Sleeve 无限二维唱片墙与真实音乐专辑准入过滤回归测试。
+// Windows 无限二维唱片墙与真实音乐专辑准入过滤回归测试。
 
 using CodaOmni.Windows.Models;
 using CodaOmni.Windows.Services;
@@ -25,11 +25,11 @@ internal static class AlbumWallTests
             passed++;
         }
 
-        // 1. Sleeve 黄金比例错行偏移
+        // 1. 黄金比例错行偏移
         var off0 = InfiniteAlbumWall.ComputeRowOffsetX(0, 0);
         var off1 = InfiniteAlbumWall.ComputeRowOffsetX(1, 0);
         var offNeg = InfiniteAlbumWall.ComputeRowOffsetX(-1, 0);
-        AssertTrue(off0 >= 0 && off1 > 10 && offNeg >= 0 && Math.Abs(off1 - off0) > 20, "Sleeve 专辑墙相邻行错缝偏移有效且支持负行号");
+        AssertTrue(off0 >= 0 && off1 > 10 && offNeg >= 0 && Math.Abs(off1 - off0) > 20, "无限唱片墙相邻行错缝偏移有效且支持负行号");
 
         // 2. 二维互质晶格相邻与错行零重复
         const int wallPool = 24;
@@ -38,15 +38,15 @@ internal static class AlbumWallTests
         {
             for (var c = -3; c <= 3; c++)
             {
-                var cur = InfiniteAlbumWall.ResolveSleeveAlbumIndex(r, c, 2, wallPool);
-                var right = InfiniteAlbumWall.ResolveSleeveAlbumIndex(r, c + 1, 2, wallPool);
-                var downLeft = InfiniteAlbumWall.ResolveSleeveAlbumIndex(r + 1, c - 1, 2, wallPool);
-                var down = InfiniteAlbumWall.ResolveSleeveAlbumIndex(r + 1, c, 2, wallPool);
-                var downRight = InfiniteAlbumWall.ResolveSleeveAlbumIndex(r + 1, c + 1, 2, wallPool);
+                var cur = InfiniteAlbumWall.ResolveAlbumWallIndex(r, c, 2, wallPool);
+                var right = InfiniteAlbumWall.ResolveAlbumWallIndex(r, c + 1, 2, wallPool);
+                var downLeft = InfiniteAlbumWall.ResolveAlbumWallIndex(r + 1, c - 1, 2, wallPool);
+                var down = InfiniteAlbumWall.ResolveAlbumWallIndex(r + 1, c, 2, wallPool);
+                var downRight = InfiniteAlbumWall.ResolveAlbumWallIndex(r + 1, c + 1, 2, wallPool);
                 if (cur == right || cur == downLeft || cur == down || cur == downRight) collisionFound = true;
             }
         }
-        AssertTrue(!collisionFound, "Sleeve 二维晶格排布保证相邻及错行接触封面零重复");
+        AssertTrue(!collisionFound, "无限唱片墙二维晶格排布保证相邻及错行接触封面零重复");
 
         // 3. 真实音乐专辑准入过滤：剔除个人歌单、UGC 合集、DJ 串烧、电台、缺专辑 ID 并按归一化封面去重
         var filteredWall = AlbumWallFilter.FilterRealAlbums([
