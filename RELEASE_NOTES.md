@@ -1,3 +1,25 @@
+## v0.1.14 (2026-12-24)
+
+### 简体中文
+
+- **Windows 插件更新（#43、#45）** 启动时检查已安装的插件，窗口可见时约每 30 分钟检查一次。侧栏显示可更新数量，悬停可查看版本差异，点击进入「音乐平台」选择更新。最小化或收入托盘后暂停定时检查，恢复窗口后按需补查。插件只在你确认后安装。
+- **Windows 静默托盘（#44）** 选择关闭到托盘后，播放器会静默隐藏，不再弹出 Windows 通知。仍可通过托盘图标恢复窗口。
+- **音质选择（#41）** Windows、Linux、Web、Android 和 Apple 客户端优先展示插件为当前歌曲提供的音质档位。没有单曲数据时，使用同一音源声明的档位。两者都没有时隐藏切换菜单。
+- **Windows 收藏与歌单（#42）** 「我喜欢」可从已登录且支持资料库的平台补充收藏，保留已有收藏并按来源和曲目去重。云歌单加载不完整时显示进度，重新打开或播放时可重试。
+- **搜索体验（#40）** Windows 搜索页跟随主题切换，空搜索框获得焦点时才显示热搜。Android 提高了搜索栏的文字对比度。
+- Windows 首次安装请下载 `Coda-Omni-0.1.14-Windows-x64-Full-Setup.exe`。手动升级前请先从托盘退出播放器。
+
+### English
+
+- **Plugin updates on Windows (#43, #45)** The app checks installed plugins at startup and about every 30 minutes while the window is visible. Hover over the sidebar count to compare versions, or click it to review and install updates in Music Platforms. Checks pause while minimized or in the tray and resume when due. Installation requires your confirmation.
+- **Quiet tray on Windows (#44)** Closing to the tray hides the player without a Windows notification. Click the tray icon to restore the window.
+- **Audio quality (#41)** Windows, Linux, Web, Android and Apple clients use the quality options the plugin reports for the current track. If unavailable, the menu uses options declared by the same source. The menu stays hidden when neither provides options.
+- **Favorites and playlists on Windows (#42)** Import favorites from signed-in platforms that support libraries. Existing favorites are preserved and duplicates are matched by source and track ID. Incomplete cloud playlists show progress and can retry when reopened or played.
+- **Search (#40)** Windows search follows the current theme and shows trending queries only when the empty search field has focus. Android search text is easier to read over album art.
+- For a first Windows installation, download `Coda-Omni-0.1.14-Windows-x64-Full-Setup.exe`. Quit the player from the tray before a manual upgrade.
+
+---
+
 ## v0.1.13 (2026-12-24)
 
 ### 简体中文
