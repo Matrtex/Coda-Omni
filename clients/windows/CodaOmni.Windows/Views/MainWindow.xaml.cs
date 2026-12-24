@@ -232,7 +232,6 @@ public partial class MainWindow : Window
         EnsureTrayAttached();
         Hide();
         HandleWindowVisibilityOrStateForMemory(isBackground: true);
-        _tray.ShowMinimizedBalloonOnce();
     }
 
     private void RestoreFromTray()
