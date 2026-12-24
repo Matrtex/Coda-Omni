@@ -96,6 +96,7 @@ public partial class MainWindow : Window
 
     private void OnWindowPreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        SearchHubPage.DismissSearchOnOutsideClick();
         if (SidebarControl is { IsSourcePopoverOpen: true } && e.OriginalSource is DependencyObject dep)
         {
             DependencyObject? cur = dep;
@@ -396,7 +397,6 @@ public partial class MainWindow : Window
         SyncLiquidGlassBackdrop();
     }
     private void OnFloatingBarVisualChanged(object? sender, EventArgs e) => SyncLiquidGlassBackdrop();
-    private void OnSearchNavRequested(object? sender, EventArgs e) => SearchHubPage.FocusSearchInput();
     private void OnToggleQueueDrawerRequested(object? sender, EventArgs e)
     {
         var overlaySource = _vm.ActivePage == "lyrics" && NowPlayingStage is not null

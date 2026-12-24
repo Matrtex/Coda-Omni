@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicTextField
@@ -35,12 +34,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.AppFeedState
@@ -60,7 +58,6 @@ import dev.codaomni.android.ui.components.PlatformFilterChipRow
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.TrackListSkeleton
-import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.android.ui.components.rememberPageBottomInset
 import dev.codaomni.android.ui.components.rememberPageTopInset
 import dev.codaomni.android.ui.components.rememberPersistentLazyListState
@@ -73,6 +70,108 @@ import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.SongModel
 import kotlinx.coroutines.launch
 import kotlin.random.Random
+
+internal fun LiquidGlassSpec.overAlbumWall(): LiquidGlassSpec {
+    val surface = pageCanvas.copy(alpha = 0.74f)
+    return copy(
+        inputBg = surface,
+        surfaceCardBg = surface,
+        mutedInk = foregroundInk.copy(alpha = 0.78f),
+        secondaryInk = foregroundInk.copy(alpha = 0.86f),
+    )
+}
+
+@Composable
+internal fun AlbumSearchBar(
+    keyword: String,
+    hasResults: Boolean,
+    showRefresh: Boolean,
+    spec: LiquidGlassSpec,
+    onKeywordChange: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onSearch: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    val inputShape = IosSquircleShape(18.dp)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(inputShape)
+                .background(spec.inputBg)
+                .border(0.75.dp, spec.inputBorder, inputShape),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicTextField(
+                value = keyword,
+                onValueChange = onKeywordChange,
+                singleLine = true,
+                textStyle = TextStyle(color = spec.foregroundInk, fontSize = 14.sp),
+                cursorBrush = SolidColor(spec.foregroundInk),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                modifier = Modifier.weight(1f).height(48.dp),
+                decorationBox = { innerTextField ->
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CodaIcon(kind = CodaIconKind.Search, tint = spec.mutedInk, size = 18.dp)
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (keyword.isEmpty()) {
+                                Text(
+                                    text = "搜索歌曲、歌手或专辑…",
+                                    color = spec.mutedInk,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    }
+                },
+            )
+            if (keyword.isNotEmpty() || hasResults) {
+                IconButton(onClick = onClearSearch) {
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.Close,
+                        tint = spec.mutedInk,
+                        size = 13.dp,
+                        contentDescription = "清空并返回唱片墙",
+                    )
+                }
+            } else if (showRefresh) {
+                IconButton(onClick = onRefresh) {
+                    CodaSfIcon(
+                        glyph = CodaSfGlyph.Refresh,
+                        contentDescription = "唱片墙换一批",
+                        tint = spec.secondaryInk,
+                        size = 17.dp,
+                    )
+                }
+            }
+        }
+        if (keyword.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .height(48.dp)
+                    .clip(inputShape)
+                    .background(spec.primaryCtaBg)
+                    .clickable(onClick = onSearch)
+                    .padding(horizontal = 18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = "搜索", color = spec.primaryCtaFg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
 
 @Composable
 fun SearchScreen(
@@ -102,7 +201,6 @@ fun SearchScreen(
     onShowToast: (String) -> Unit,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
-    val inputShape = IosSquircleShape(18.dp)
     val scope = rememberCoroutineScope()
     val listState = rememberPersistentLazyListState("search:main")
     SyncLiquidGlassScroll(listState)
@@ -212,18 +310,14 @@ fun SearchScreen(
         }
     }
 
-    val topOverlayScrim = remember(spec.pageCanvas) {
-        Brush.verticalGradient(
-            0.00f to spec.pageCanvas.copy(alpha = 0.94f),
-            0.68f to spec.pageCanvas.copy(alpha = 0.80f),
-            0.90f to spec.pageCanvas.copy(alpha = 0.28f),
-            1.00f to Color.Transparent,
-        )
+    val wallVisible = showWallBrowse && wallAlbums.isNotEmpty()
+    val controls = remember(spec, wallVisible) {
+        if (wallVisible) spec.overAlbumWall() else spec
     }
 
     // 底层全幅通顶通边无限唱片墙 + 悬浮顶栏搜索胶囊 + 结果与详情叠加层
     Box(modifier = Modifier.fillMaxSize()) {
-        if (showWallBrowse && wallAlbums.isNotEmpty()) {
+        if (wallVisible) {
             InfiniteAlbumWall(
                 albums = wallAlbums,
                 layoutSeed = feedState.searchWallSeed,
@@ -241,80 +335,33 @@ fun SearchScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // 悬浮搜索顶栏区（浏览态带顶部渐隐雾幕悬浮于彩色唱片墙上方，结果态干净贴合画布）
+            // 标题栏已有渐变，仅在输入框和标签内衬底，保留控件之间的封面。
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (showWallBrowse && wallAlbums.isNotEmpty()) Modifier.background(topOverlayScrim) else Modifier)
                     .padding(top = topInset, start = 18.dp, end = 18.dp, bottom = if (showWallBrowse) 16.dp else 8.dp),
             ) {
-                val inputBg = if (showWallBrowse && wallAlbums.isNotEmpty()) {
-                    if (isLight) Color(0xEBFFFFFF) else Color(0xDC121318)
-                } else {
-                    spec.inputBg
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                            .clip(inputShape)
-                            .background(inputBg)
-                            .border(0.75.dp, spec.inputBorder, inputShape)
-                            .padding(start = 14.dp, end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CodaIcon(kind = CodaIconKind.Search, tint = spec.mutedInk, size = 18.dp)
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            if (keyword.isEmpty()) {
-                                Text(text = "搜索歌曲、歌手或专辑…", color = spec.mutedInk, fontSize = 14.sp)
-                            }
-                            BasicTextField(
-                                value = keyword,
-                                onValueChange = onKeywordChange,
-                                singleLine = true,
-                                textStyle = TextStyle(color = spec.foregroundInk, fontSize = 14.sp),
-                                cursorBrush = SolidColor(spec.foregroundInk),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { onSearch(selectedSourceId) }),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                AlbumSearchBar(
+                    keyword = keyword,
+                    hasResults = hasResults,
+                    showRefresh = wallVisible && openedAlbum == null && openedArtistReq == null,
+                    spec = controls,
+                    onKeywordChange = onKeywordChange,
+                    onClearSearch = onClearSearch,
+                    onSearch = { onSearch(selectedSourceId) },
+                    onRefresh = {
+                        feedState.searchWallSeed += 1
+                        scope.launch {
+                            feedState.loadMoreSearchWallAlbums(bridge, selectedSourceId, hotKeywords, force = true)
                         }
-                        if (keyword.isNotEmpty() || hasResults) {
-                            IconButton(onClick = onClearSearch, modifier = Modifier.size(30.dp)) {
-                                CodaSfIcon(
-                                    glyph = CodaSfGlyph.Close,
-                                    tint = spec.mutedInk,
-                                    size = 13.dp,
-                                    contentDescription = "清空并返回唱片墙",
-                                )
-                            }
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .height(46.dp)
-                            .clip(inputShape)
-                            .background(spec.primaryCtaBg)
-                            .clickable { onSearch(selectedSourceId) }
-                            .padding(horizontal = 18.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(text = "搜索", color = spec.primaryCtaFg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
+                    },
+                )
 
                 if (keyword.isBlank() && hotKeywords.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     HotKeywordStrip(
                         keywords = hotKeywords,
-                        spec = spec,
+                        spec = controls,
                         onSelectKeyword = { kw ->
                             onKeywordChange(kw)
                             onSearch(selectedSourceId)
@@ -328,7 +375,7 @@ fun SearchScreen(
                 PlatformFilterChipRow(
                     authPlatforms = authPlatforms,
                     selectedSourceId = selectedSourceId,
-                    spec = spec,
+                    spec = controls,
                     onSelectSource = { sid ->
                         onSelectSourceId(sid)
                         if (keyword.isNotBlank()) onSearch(sid)
@@ -466,45 +513,6 @@ fun SearchScreen(
                         fontSize = 13.sp,
                     )
                 }
-            }
-        }
-
-        // 唱片墙右下角悬浮「换一批」液态玻璃胶囊（位于迷你播放器与底栏之上）
-        if (showWallBrowse && wallAlbums.isNotEmpty() && openedAlbum == null && openedArtistReq == null) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 18.dp, bottom = bottomInset + 6.dp)
-                    .iosLiquidGlass(
-                        cornerRadius = 99.dp,
-                        tintAlpha = if (isLight) 0.72f else 0.56f,
-                        elevation = 8.dp,
-                        isLight = isLight,
-                    )
-                    .clickable {
-                        feedState.searchWallSeed += 1
-                        scope.launch {
-                            feedState.loadMoreSearchWallAlbums(bridge, selectedSourceId, hotKeywords, force = true)
-                        }
-                    }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                CodaSfIcon(
-                    glyph = CodaSfGlyph.Refresh,
-                    contentDescription = "换一批",
-                    tint = spec.foregroundInk,
-                    size = 13.dp,
-                )
-                Text(
-                    text = "换一批",
-                    color = spec.foregroundInk,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                )
             }
         }
 

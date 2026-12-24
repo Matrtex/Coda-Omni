@@ -50,7 +50,6 @@
                     <shell:SidebarView x:Name="SidebarControl" Grid.Column="0"
                                        ImportAudioRequested="OnImportAudioRequested"
                                        ToggleDesktopLyricsRequested="OnToggleDesktopLyricsRequested"
-                                       SearchNavRequested="OnSearchNavRequested"
                                        PlatformLoginRequested="OnPlatformLoginRequested" />
 
                     <!-- 右侧主内容工作区：通顶全高纯净背景容器（已移除圆斑微光，保留纯银盐胶片微颗粒）+ 底部全透液态磨砂玻璃播控 -->
