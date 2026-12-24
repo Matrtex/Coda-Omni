@@ -4,7 +4,8 @@
 
 ## 功能特性
 - Libadwaita `Adw.NavigationSplitView` 原生磨砂侧边栏、统一烟熏黑曜石 / 瓷白双主题与水平轮播货架
-- GStreamer `playbin` 原生无损音频解码、四态播放模式队列状态机与 6 档音质切换
+- GStreamer `playbin` 原生音频解码与四态播放模式队列
+- 正在播放页通过 `/api/playback/qualities` 获取单曲音质，保留插件顺序、自定义标识与不可用原因。查询失败或没有有效档位时仅使用同一音源的 `profile.qualities`。未声明档位、禁止切换或播放本地文件时仅显示音质信息。
 - 标准 `org.mpris.MediaPlayer2` D-Bus 媒体集成（系统锁屏、顶栏与硬件媒体键控制）
 - 原生透明悬浮桌面歌词窗口、多格式逐字/双语歌词解析（LRC / YRC / TTML）与评论总数展示
 - 对接 `coda-bridge` 内置多平台合规适配与 `.codaplugin` / 洛雪脚本沙盒，支持本机离线音频播放与一键 `.deb` 打包

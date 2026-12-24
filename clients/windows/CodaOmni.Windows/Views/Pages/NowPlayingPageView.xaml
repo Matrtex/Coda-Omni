@@ -3,6 +3,9 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="QualityMenuVisibility" />
+    </UserControl.Resources>
     <!-- 全出血沉浸式双栏正在播放舞台：GPU 离屏纹理缓存多层朦胧光幕（锁定 120fps 零掉帧）+ 统一动态背景对比度自适应组件 -->
     <Grid x:Name="StageRoot" Background="#12131A" ClipToBounds="True"
           services:AdaptiveContrast.BackdropLuminance="{Binding StageBackdropLuminance}"
@@ -156,7 +159,8 @@
                                 <TextBlock x:Name="StagePositionText" Text="{Binding PositionLabel}" FontSize="11.5"
                                            Foreground="#A0FFFFFF" VerticalAlignment="Center" />
                                 <Border x:Name="StageQualityBadge" Grid.Column="1" CornerRadius="9" Background="#24FFFFFF"
-                                        Padding="10,3" Cursor="Hand" ToolTip="点击弹性切换播放音质"
+                                        Padding="10,3" Cursor="Hand" ToolTip="查看可用音质"
+                                        IsHitTestVisible="{Binding HasQualityMenu, FallbackValue=False}"
                                         RenderTransformOrigin="0.5,0.5"
                                         MouseEnter="OnQualityBadgeMouseEnter"
                                         MouseLeave="OnQualityBadgeMouseLeave"
@@ -168,6 +172,7 @@
                                         <TextBlock x:Name="StageQualityText" Text="{Binding QualityLabel}" FontSize="10.5"
                                                    FontWeight="SemiBold" Foreground="#F0FFFFFF" VerticalAlignment="Center" />
                                         <shell:CodaGlyphIcon x:Name="StageQualityChevron" Icon="chevronDown" Tint="#B8FFFFFF"
+                                                             Visibility="{Binding HasQualityMenu, Converter={StaticResource QualityMenuVisibility}, FallbackValue=Collapsed}"
                                                              Width="9.5" Height="9.5" Margin="4,1,0,0" VerticalAlignment="Center"
                                                              RenderTransformOrigin="0.5,0.5">
                                             <shell:CodaGlyphIcon.RenderTransform>
@@ -559,7 +564,7 @@
             </Grid>
         </Grid>
 
-        <!-- 顶层悬浮音质弹性切换浮层（置于全舞台顶层，紧贴音质胶囊正下方展开，6 档完整呈现绝不被底栏截断） -->
+        <!-- 展示当前插件为该曲目提供的音质档位。 -->
         <shell:QualityPickerPopover x:Name="QualityPicker"
                                     HorizontalAlignment="Left"
                                     VerticalAlignment="Top"

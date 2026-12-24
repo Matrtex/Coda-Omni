@@ -20,15 +20,6 @@ QUALITY_NAMES: dict[str, str] = {
     'jymaster': '超清母带',
 }
 
-QUALITY_TIERS: tuple[tuple[str, str, str], ...] = (
-    ('jymaster', '超清母带', 'Master'),
-    ('hires', 'Hi-Res', '24bit'),
-    ('lossless', '无损', 'FLAC'),
-    ('exhigh', '极高', '320k'),
-    ('higher', '较高', '192k'),
-    ('standard', '标准', '128k'),
-)
-
 LRC_TIME_RE = re.compile(r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]')
 YRC_LINE_RE = re.compile(r'^\[(\d+),(\d+)\](.*)$')
 HEADER_TAG_RE = re.compile(r'^\[[a-zA-Z]+:')
@@ -52,6 +43,7 @@ class Song:
     cover_url: str | None = None
     local_path: str | None = None
     local_lrc_path: str | None = None
+    data: object | None = field(default=None, repr=False, compare=False)
 
     @property
     def song_key(self) -> str:
@@ -114,23 +106,14 @@ def format_duration(ms: int) -> str:
     return f'{hours}:{minutes:02d}:{seconds:02d}' if hours > 0 else f'{minutes}:{seconds:02d}'
 
 
-def format_quality_label(quality: str, bitrate: float | None = None) -> str:
-    name = QUALITY_NAMES.get(quality.lower(), quality)
+def format_quality_label(quality: str, bitrate: float | None = None, label: str = '') -> str:
+    name = label or QUALITY_NAMES.get(quality, quality)
     if bitrate and bitrate > 0:
         kbps = bitrate / 1000.0 if bitrate > 10000 else bitrate
         rounded = round(kbps, 1)
         num = str(int(rounded)) if rounded.is_integer() else f'{rounded:.1f}'
         return f'{name} · {num} kbps'
     return name
-
-
-def normalize_quality(quality: str | None) -> str:
-    """归一化音质标识至 6 档标准键，兼容历史 high 别名。"""
-    q = (quality or 'lossless').strip().lower()
-    if q == 'high':
-        return 'exhigh'
-    valid = {tier[0] for tier in QUALITY_TIERS}
-    return q if q in valid else 'lossless'
 
 
 def format_comment_count_compact(total: int | None) -> str:

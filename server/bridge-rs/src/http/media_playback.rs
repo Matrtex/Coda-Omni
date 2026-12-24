@@ -149,7 +149,16 @@ async fn resolve_from_single_plugin(
     if !rt.capabilities.iter().any(|c| c == "playback.audio@1") {
         return Err(("unavailable", format!("{} 未提供音频播放能力", rt.name)));
     }
-    let tiers = build_platform_quality_tiers(rt.profile.as_ref(), requested, allow_downgrade);
+    let mut tiers = build_platform_quality_tiers(rt.profile.as_ref(), requested, allow_downgrade);
+    // 单曲可以声明平台静态目录之外的专属档位，显式切换时按单曲结果校验。
+    if tiers.is_empty() && !allow_downgrade {
+        let payload = super::media_quality::resolve_track_qualities_payload(st, source_id, song).await;
+        if payload["supportsQualitySwitch"] == true && payload["qualities"].as_array().is_some_and(|options| {
+            options.iter().any(|q| q["id"] == requested && q["available"] != false && q["selectable"] != false)
+        }) {
+            tiers.push(requested.to_owned());
+        }
+    }
     if tiers.is_empty() {
         return Err(("quality_unsupported", format!("{} 当前曲目不支持所选音质", rt.name)));
     }

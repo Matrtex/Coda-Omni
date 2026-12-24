@@ -1,6 +1,6 @@
 // 播放音质目录辅助工具：本地无损档位构造、档位可用性校验与提示文案归一化。
 
-import { QUALITY_DISPLAY_NAME, type Quality, type Song, type TrackQualityOption } from '@coda-omni/core';
+import { QUALITY_DISPLAY_NAME, type Quality, type Song, type TrackQualitiesResult, type TrackQualityOption } from '@coda-omni/core';
 
 export const STANDARD_QUALITY_KEYS = new Set<string>([
   'standard',
@@ -27,12 +27,24 @@ export function buildLocalTrackQualities(song: Song): TrackQualityOption[] {
   ];
 }
 
+/** 只有单曲查询失败时才采用播放响应的静态目录。成功返回空列表也应保持为空。 */
+export function qualityOptionsForTrack(
+  catalog?: TrackQualitiesResult,
+  fallback: TrackQualityOption[] = []
+): TrackQualityOption[] {
+  if (!catalog) return fallback;
+  const options = catalog.qualities ?? [];
+  return catalog.supportsQualitySwitch === false
+    ? options.map((option) => ({ ...option, selectable: false }))
+    : options;
+}
+
 export function findQualityOption(
   qualities: readonly TrackQualityOption[],
   qualityId: string
 ): TrackQualityOption | undefined {
-  const target = qualityId.trim().toLowerCase();
-  return qualities.find((item) => item.id.trim().toLowerCase() === target);
+  const target = qualityId.trim();
+  return qualities.find((item) => item.id.trim() === target);
 }
 
 export function resolveQualityDisplayLabel(

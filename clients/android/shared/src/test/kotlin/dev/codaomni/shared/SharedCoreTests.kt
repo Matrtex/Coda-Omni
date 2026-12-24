@@ -29,7 +29,7 @@ class SharedCoreTests {
         assertEquals("exhigh", MusicFormatters.normalizeQuality("high"))
         assertEquals("lossless", MusicFormatters.normalizeQuality(null))
         assertEquals("jymaster", MusicFormatters.normalizeQuality("JYMASTER"))
-        assertEquals(6, MusicFormatters.qualityTiers.size)
+        assertTrue(TrackQualitiesModel(sourceId = "undeclared").menuQualities.isEmpty())
     }
 
     @Test

@@ -440,6 +440,10 @@ test('5. 平台能力声明 profile、单曲音质查询 /api/playback/qualities
           capabilities: {
             'playback.audio@1': {
               async getTrackQualities(song) {
+                if (song.id === 'static') return [];
+                if (song.id === 'custom') return {
+                  items: [{ quality: 'StudioMix', title: '录音室' }, { id: 'guest', available: false }]
+                };
                 return [
                   { id: 'lossless', label: '无损 FLAC', badge: 'FLAC', available: song.id !== 'vip-only', reason: song.id === 'vip-only' ? '需会员' : undefined },
                   { id: 'exhigh', label: '极高 320k', badge: '320k', available: true }
@@ -492,20 +496,39 @@ test('5. 平台能力声明 profile、单曲音质查询 /api/playback/qualities
     assert.equal(alpha?.profile?.qualities?.length, 3);
 
     // 2) /api/playback/qualities 优先返回单曲动态档位
-    const qRes = await fetch(`${baseUrl}/api/playback/qualities`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ song: { id: 'vip-only', sourceId: 'src-alpha', title: '测试歌曲', artists: '测试歌手' } }),
-    });
-    assert.equal(qRes.status, 200);
-    const qJson = (await qRes.json()) as {
-      sourceName: string;
-      qualities: Array<{ id: string; available: boolean; reason?: string }>;
+    const catalog = async (sourceId: string, id: string) => {
+      const res = await fetch(`${baseUrl}/api/playback/qualities`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ song: { sourceId, id, title: '测试歌曲', artists: '测试歌手' } }),
+      });
+      assert.equal(res.status, 200);
+      return (await res.json()) as {
+        sourceName: string;
+        supportsQualitySwitch: boolean;
+        qualities: Array<{ id: string; label: string; available: boolean; reason?: string }>;
+      };
     };
+    const qJson = await catalog('src-alpha', 'vip-only');
     assert.equal(qJson.sourceName, '甲平台');
     assert.equal(qJson.qualities.length, 2);
     assert.equal(qJson.qualities[0]!.available, false);
     assert.equal(qJson.qualities[0]!.reason, '需会员');
+
+    const empty = await catalog('src-beta', 'no-profile');
+    assert.deepEqual(empty.qualities, []);
+    assert.equal(empty.supportsQualitySwitch, false);
+    assert.equal((await catalog('src-alpha', 'static')).qualities.length, 3);
+    const custom = await catalog('src-alpha', 'custom');
+    assert.deepEqual(custom.qualities.map((q) => q.label), ['录音室', 'guest']);
+    const exact = await fetch(`${baseUrl}/api/playback/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        song: { sourceId: 'src-alpha', id: 'custom' }, quality: 'StudioMix', allowQualityDowngrade: false,
+      }),
+    });
+    assert.equal(((await exact.json()) as { audio: { quality: string } }).audio.quality, 'StudioMix');
 
     // 3) 默认严格单源：绝不自动切换到 src-beta，而是返回结构化 404 unavailable
     const strictRes = await fetch(`${baseUrl}/api/playback/resolve`, {

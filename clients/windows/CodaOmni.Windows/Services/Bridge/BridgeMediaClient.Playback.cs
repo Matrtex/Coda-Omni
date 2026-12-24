@@ -10,12 +10,15 @@ public sealed partial class BridgeMediaClient
     private static List<TrackQualityOptionItem> ParseQualityArray(JsonElement parent, string propertyName)
     {
         var list = new List<TrackQualityOptionItem>();
-        if (!parent.TryGetProperty(propertyName, out var arr) || arr.ValueKind != JsonValueKind.Array) return list;
+        if (parent.ValueKind != JsonValueKind.Object || !parent.TryGetProperty(propertyName, out var arr)
+            || arr.ValueKind != JsonValueKind.Array) return list;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in arr.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object) continue;
-            var id = item.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
-            if (string.IsNullOrWhiteSpace(id)) continue;
+            var id = item.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String
+                ? idEl.GetString()?.Trim() : null;
+            if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) continue;
             list.Add(new TrackQualityOptionItem
             {
                 Id = id,
@@ -31,14 +34,17 @@ public sealed partial class BridgeMediaClient
         return list;
     }
 
-    public async Task<TrackQualitiesPayload> FetchTrackQualitiesAsync(SongItem song, CancellationToken ct = default)
-    {
-        var fallback = new TrackQualitiesPayload
+    public async Task<TrackQualitiesPayload> FetchTrackQualitiesAsync(SongItem song, CancellationToken ct = default) =>
+        await QueryTrackQualitiesAsync(song, ct) ?? new TrackQualitiesPayload
         {
             SourceId = song.SourceId,
             SourceName = string.IsNullOrWhiteSpace(song.SourceName) ? song.SourceId : song.SourceName,
             SupportsQualitySwitch = false,
         };
+
+    // 区分查询失败与插件明确撤回档位，刷新时只有前者可以沿用当前曲目已有的目录。
+    internal async Task<TrackQualitiesPayload?> QueryTrackQualitiesAsync(SongItem song, CancellationToken ct)
+    {
         try
         {
             using var doc = await _transport.PostJsonAsync("/api/playback/qualities", new
@@ -53,23 +59,33 @@ public sealed partial class BridgeMediaClient
                     data = song.ExtraData
                 }
             }, ct);
-            if (doc is null) return fallback;
+            if (doc is null) return null;
             var root = doc.RootElement;
+            var options = ParseQualityArray(root, "qualities");
+            root.TryGetProperty("profile", out var profile);
+            if (options.Count == 0) options = ParseQualityArray(profile, "qualities");
+            var hasPolicy = root.TryGetProperty("supportsQualitySwitch", out var sw)
+                || (profile.ValueKind == JsonValueKind.Object && profile.TryGetProperty("supportsQualitySwitch", out sw));
+            var canSwitch = hasPolicy ? sw.ValueKind != JsonValueKind.False : options.Any(q => q.Available && q.Selectable);
+            if (!canSwitch)
+            {
+                foreach (var option in options) option.Selectable = false;
+            }
             return new TrackQualitiesPayload
             {
                 SourceId = root.TryGetProperty("sourceId", out var sid) ? sid.GetString() ?? song.SourceId : song.SourceId,
                 SourceName = root.TryGetProperty("sourceName", out var sn) && !string.IsNullOrWhiteSpace(sn.GetString())
                     ? sn.GetString()!
-                    : fallback.SourceName,
-                SupportsQualitySwitch = root.TryGetProperty("supportsQualitySwitch", out var sw) && sw.ValueKind == JsonValueKind.True,
+                    : string.IsNullOrWhiteSpace(song.SourceName) ? song.SourceId : song.SourceName,
+                SupportsQualitySwitch = canSwitch,
                 DefaultQuality = root.TryGetProperty("defaultQuality", out var dq) && !string.IsNullOrWhiteSpace(dq.GetString())
                     ? dq.GetString()!
-                    : "standard",
-                Qualities = ParseQualityArray(root, "qualities"),
+                    : options.FirstOrDefault()?.Id ?? string.Empty,
+                Qualities = options,
             };
         }
-        catch (OperationCanceledException) { throw; }
-        catch { return fallback; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { return null; }
     }
 
     public async Task<AudioResolveOutcome> ResolveAudioDetailedAsync(
@@ -162,13 +178,26 @@ public sealed partial class BridgeMediaClient
                     AvailableQualities = qualities,
                 };
             }
-            var q = audio.TryGetProperty("quality", out var qEl) ? qEl.GetString() ?? quality : quality;
+            var q = audio.TryGetProperty("quality", out var qEl) && qEl.ValueKind == JsonValueKind.String
+                ? qEl.GetString()?.Trim() ?? string.Empty : string.Empty;
             double? br = audio.TryGetProperty("bitrate", out var bEl) && bEl.ValueKind == JsonValueKind.Number ? bEl.GetDouble() : null;
             var isTrial = status == "trial_only" || (audio.TryGetProperty("isTrial", out var tEl) && tEl.ValueKind == JsonValueKind.True);
-            var matchedOption = qualities.FirstOrDefault(x => string.Equals(x.Id, q, StringComparison.OrdinalIgnoreCase));
+            var matchedOption = qualities.FirstOrDefault(x => string.Equals(x.Id, q, StringComparison.Ordinal));
             var baseLabel = matchedOption is not null
                 ? (br is > 0 ? $"{matchedOption.Label} · {FormatHelpers.FormatQualityLabel(q, br).Split('·').Last().Trim()}" : matchedOption.Label)
-                : FormatHelpers.FormatQualityLabel(q, br);
+                : FormatHelpers.FormatQualityLabel(q.Length > 0 ? q : "音质未知", br);
+            // 手动切换要求平台确认目标档位，不让试听片段或自动降档的结果替换原流。
+            if (!allowQualityDowngrade && (isTrial || !string.Equals(q, quality, StringComparison.Ordinal)))
+            {
+                return new AudioResolveOutcome
+                {
+                    Status = "unavailable",
+                    Reason = isTrial ? "trial_only" : "quality_unsupported",
+                    Message = isTrial ? $"{sourceName} 仅返回试听片段" : $"{sourceName} 未提供所选音质，实际返回 {baseLabel}",
+                    SourceName = sourceName,
+                    AvailableQualities = qualities,
+                };
+            }
             var label = isTrial ? $"{sourceName} · 试听片段" : baseLabel;
             return new AudioResolveOutcome
             {

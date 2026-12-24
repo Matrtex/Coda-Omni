@@ -163,7 +163,7 @@ internal fun LandscapeFloatingControlDock(
     queueActive: Boolean,
     onScrubStartOrMove: (Float) -> Unit,
     onScrubEnd: (Float) -> Unit,
-    onToggleQualityMenu: () -> Unit,
+    onToggleQualityMenu: (() -> Unit)?,
     onToggleAudioOutput: () -> Unit,
     onCycleLoopMode: () -> Unit,
     onPrev: () -> Unit,

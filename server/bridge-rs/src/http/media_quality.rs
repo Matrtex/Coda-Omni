@@ -16,30 +16,25 @@ pub(crate) struct TrackQualitiesBody {
     song: Value,
 }
 
-/// 当旧版第三方插件未声明 profile.qualities 时提供的保守兜底音质目录。
-pub(crate) fn fallback_generic_qualities() -> Vec<Value> {
-    vec![
-        json!({ "id": "lossless", "label": "无损音质", "detail": "FLAC", "badge": "FLAC", "available": true, "selectable": true }),
-        json!({ "id": "exhigh", "label": "极高音质", "detail": "320 kbps", "badge": "320k", "available": true, "selectable": true }),
-        json!({ "id": "higher", "label": "较高音质", "detail": "192 kbps", "badge": "192k", "available": true, "selectable": true }),
-        json!({ "id": "standard", "label": "标准音质", "detail": "128 kbps", "badge": "128k", "available": true, "selectable": true }),
-    ]
-}
-
-/// 从平台 profile.qualities 规范化单曲可选音质数组。
-pub(crate) fn qualities_from_profile(profile: Option<&Value>) -> Vec<Value> {
-    let Some(arr) = profile.and_then(|p| p.get("qualities")).and_then(Value::as_array) else {
+/// 仅采用插件返回的档位，保留插件顺序、原始标识和不可用原因。
+fn normalize_qualities(raw: &Value) -> Vec<Value> {
+    let Some(arr) = raw.as_array()
+        .or_else(|| raw.get("qualities").and_then(Value::as_array))
+        .or_else(|| raw.get("items").and_then(Value::as_array))
+    else {
         return Vec::new();
     };
+    let mut seen = std::collections::HashSet::new();
     arr.iter()
         .filter_map(|item| {
             let obj = item.as_object()?;
-            let id = obj.get("id").and_then(Value::as_str)?.trim();
-            if id.is_empty() {
+            let id = obj.get("id").or_else(|| obj.get("quality")).and_then(Value::as_str)?.trim();
+            if id.is_empty() || !seen.insert(id) {
                 return None;
             }
             let label = obj
                 .get("label")
+                .or_else(|| obj.get("title"))
                 .and_then(Value::as_str)
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or(id);
@@ -53,20 +48,24 @@ pub(crate) fn qualities_from_profile(profile: Option<&Value>) -> Vec<Value> {
         .collect()
 }
 
+pub(crate) fn qualities_from_profile(profile: Option<&Value>) -> Vec<Value> {
+    profile.and_then(|p| p.get("qualities")).map(normalize_qualities).unwrap_or_default()
+}
+
 /// 根据平台 profile 与请求音质生成合法的降级尝试队列，避免向不支持该档位的平台发起无效请求。
 pub(crate) fn build_platform_quality_tiers(
     profile: Option<&Value>,
     requested: &str,
     allow_downgrade: bool,
 ) -> Vec<String> {
-    let req = requested.trim().to_ascii_lowercase();
+    let req = requested.trim().to_string();
     let declared: Vec<String> = qualities_from_profile(profile)
         .into_iter()
         .filter_map(|q| {
             if q.get("available").and_then(Value::as_bool) == Some(false) {
                 return None;
             }
-            q.get("id").and_then(Value::as_str).map(|s| s.to_ascii_lowercase())
+            q.get("id").and_then(Value::as_str).map(str::to_string)
         })
         .collect();
 
@@ -95,7 +94,7 @@ pub(crate) fn build_platform_quality_tiers(
             if let Some(def) = profile
                 .and_then(|p| p.get("defaultQuality"))
                 .and_then(Value::as_str)
-                .map(|s| s.to_ascii_lowercase())
+                .map(str::to_string)
                 .filter(|d| declared.iter().any(|x| x == d))
             {
                 tiers.push(def);
@@ -167,7 +166,7 @@ pub(crate) async fn resolve_track_qualities_payload(
         });
     };
 
-    let mut qualities = Vec::new();
+    let mut dynamic = Value::Null;
     if rt.capabilities.iter().any(|c| c == "playback.audio@1") {
         if let Ok(Ok(raw)) = tokio::time::timeout(
             Duration::from_millis(QUALITIES_TIMEOUT_MS),
@@ -180,60 +179,23 @@ pub(crate) async fn resolve_track_qualities_payload(
         )
         .await
         {
-            if let Some(arr) = raw.as_array() {
-                qualities = arr
-                    .iter()
-                    .filter_map(|item| {
-                        let obj = item.as_object()?;
-                        let id = obj.get("id").or_else(|| obj.get("quality")).and_then(Value::as_str)?.trim();
-                        if id.is_empty() {
-                            return None;
-                        }
-                        let label = obj
-                            .get("label")
-                            .or_else(|| obj.get("title"))
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.trim().is_empty())
-                            .unwrap_or(id);
-                        let mut next = obj.clone();
-                        next.insert("id".to_string(), Value::String(id.to_string()));
-                        next.insert("label".to_string(), Value::String(label.to_string()));
-                        next.entry("available".to_string()).or_insert(Value::Bool(true));
-                        next.entry("selectable".to_string()).or_insert(Value::Bool(true));
-                        Some(Value::Object(next))
-                    })
-                    .collect();
-            }
+            dynamic = raw;
         }
     }
 
+    let mut qualities = normalize_qualities(&dynamic);
+    let profile = rt.profile.as_ref();
     if qualities.is_empty() {
-        qualities = qualities_from_profile(rt.profile.as_ref());
+        qualities = qualities_from_profile(profile);
     }
-    if qualities.is_empty() {
-        qualities = fallback_generic_qualities();
-    }
-
-    let selectable_count = qualities
-        .iter()
-        .filter(|q| {
-            q.get("available").and_then(Value::as_bool).unwrap_or(true)
-                && q.get("selectable").and_then(Value::as_bool).unwrap_or(true)
-        })
-        .count();
-    let supports_switch = rt
-        .profile
-        .as_ref()
-        .and_then(|p| p.get("supportsQualitySwitch"))
+    let supports_switch = !qualities.is_empty() && dynamic.get("supportsQualitySwitch")
         .and_then(Value::as_bool)
-        .unwrap_or(selectable_count > 1);
-    let default_quality = rt
-        .profile
-        .as_ref()
-        .and_then(|p| p.get("defaultQuality"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .or_else(|| qualities.first().and_then(|q| q.get("id")).and_then(Value::as_str).map(str::to_string));
+        .or_else(|| profile?.get("supportsQualitySwitch")?.as_bool())
+        .unwrap_or(qualities.len() > 1);
+    let default_quality = dynamic.get("defaultQuality").and_then(Value::as_str)
+        .or_else(|| profile?.get("defaultQuality")?.as_str())
+        .filter(|id| qualities.iter().any(|q| q["id"].as_str() == Some(*id)))
+        .or_else(|| qualities.first()?.get("id")?.as_str());
 
     json!({
         "sourceId": rt.source_id,

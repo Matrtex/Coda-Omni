@@ -1,10 +1,8 @@
-"""Linux GTK4 正在播放与同步歌词页视图：6 档音质下拉、歌词偏移调节、逐行同步歌词与同心胶囊排序评论区。"""
+"""Linux GTK4 正在播放与同步歌词页视图：单曲音质、歌词偏移、同步歌词与评论区。"""
 
 from __future__ import annotations
 
 from typing import Any
-
-from ..player_helpers import build_quality_picker
 
 
 def build_lyrics_page(gtk: Any, app: Any) -> Any:
@@ -20,7 +18,7 @@ def build_lyrics_page(gtk: Any, app: Any) -> Any:
     close_btn.connect('clicked', lambda _b: app.close_now_playing())
     toolbar.append(close_btn)
 
-    toolbar.append(build_quality_picker(gtk, app))
+    toolbar.append(app.quality_picker.widget)
 
     app.offset_label = gtk.Label(label='歌词偏移：0.0s', xalign=0, hexpand=True)
     minus_btn = gtk.Button(label='-0.5s')

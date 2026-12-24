@@ -31,7 +31,7 @@ final class CodaOmniCoreTests: XCTestCase {
         XCTAssertEqual(MusicFormatters.formatQualityLabel(quality: "lossless", bitrate: 999_000), "无损 · 999 kbps")
         XCTAssertEqual(MusicFormatters.formatQualityLabel(quality: "hires"), "Hi-Res")
 
-        // 验证紧凑评论数格式化与 6 档统一音质定义
+        // 验证紧凑评论数格式化。
         XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 0), "")
         XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 42), "42")
         XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 999), "999")
@@ -39,11 +39,62 @@ final class CodaOmniCoreTests: XCTestCase {
         XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 10_000), "1万")
         XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 22_400), "2.2万")
         XCTAssertEqual(MusicFormatters.formatCommentCountCompact(total: 100_000), "10万+")
+    }
 
-        XCTAssertEqual(AudioQualityTier.allTiers.count, 6)
-        XCTAssertEqual(AudioQualityTier.allTiers.first?.id, "jymaster")
-        XCTAssertEqual(AudioQualityTier.allTiers.last?.id, "standard")
-        XCTAssertTrue(AudioQualityTier.allTiers.contains { $0.id == "lossless" && $0.badge == "FLAC" })
+    func testManualQualitySwitchRejectsTrialAndMismatchedQualityButAllowsLegacyResponses() {
+        let target = AudioQualityTier(id: "HQ-Plus", title: "录音室", badge: "")
+        func issue(_ id: String, trial: Bool = false) -> String? {
+            let result = ResolvedAudioResult(url: "mock", qualityLabel: "录音室", isTrial: trial, qualityId: id)
+            return result.qualitySwitchIssue(for: target)
+        }
+        XCTAssertNil(issue(""))
+        XCTAssertNil(issue("HQ-Plus"))
+        XCTAssertNotNil(issue("hq-plus"))
+        XCTAssertNotNil(issue("standard"))
+        XCTAssertNotNil(issue("HQ-Plus", trial: true))
+        XCTAssertEqual(resolvedQualityId(["quality": NSNull()], requested: target.id), target.id)
+        XCTAssertEqual(resolvedQualityId(["quality": " "], requested: target.id), target.id)
+        XCTAssertEqual(resolvedQualityId(["qualityId": "high"], requested: target.id), "high")
+        XCTAssertTrue(isTrialAudio(["trial": true]))
+        XCTAssertTrue(isTrialAudio(["isTrial": true]))
+        XCTAssertTrue(isTrialAudio(["status": "trial_only"]))
+        XCTAssertFalse(isTrialAudio([:]))
+    }
+
+    func testTrackQualityOverridesProfileAndRetainsLockedTiers() {
+        let items: [[String: Any]] = [
+            ["quality": "HQ-Plus", "title": "录音室", "available": false, "reason": "需要会员"],
+            ["id": "high", "label": "高清"],
+            ["id": "HQ-Plus", "label": "重复档位"],
+        ]
+        let profile: [String: Any] = [
+            "qualities": ["standard"], "defaultQuality": "standard", "supportsQualitySwitch": false,
+        ]
+        let result = parseTrackQualitiesDict([
+            "items": items,
+            "supportsQualitySwitch": true,
+            "profile": profile,
+        ], fallbackSourceId: "sample")
+        XCTAssertEqual(result.menuQualities.map(\.id), ["HQ-Plus", "high"])
+        XCTAssertEqual(result.menuQualities.first?.available, false)
+        XCTAssertEqual(result.menuQualities.first?.reason, "需要会员")
+        XCTAssertEqual(result.defaultQuality, "high")
+        XCTAssertEqual(result.currentLabel(id: "high", fallback: "high · 320 kbps"), "高清 · 320 kbps")
+        XCTAssertEqual(result.currentLabel(id: "high", fallback: "试听片段 · 30s"), "试听片段 · 30s")
+    }
+
+    func testOnlyDeclaredMultipleQualityTiersExpand() {
+        let rows: [[String: Any]] = [["id": "Custom-X", "label": "原声"], ["id": "B", "selectable": false]]
+        let profile: [String: Any] = ["qualities": rows]
+        let result = parseTrackQualitiesDict(["qualities": [String](), "profile": profile], fallbackSourceId: "sample")
+        XCTAssertEqual(result.menuQualities.count, 2)
+        XCTAssertEqual(result.menuQualities.last?.selectable, false)
+        XCTAssertEqual(result.defaultQuality, "Custom-X")
+        let locked = parseTrackQualitiesDict(["supportsQualitySwitch": false, "profile": profile], fallbackSourceId: "sample")
+        XCTAssertTrue(locked.menuQualities.isEmpty)
+        let single = parseTrackQualitiesDict(["qualities": ["X"], "profile": profile], fallbackSourceId: "sample")
+        XCTAssertTrue(single.menuQualities.isEmpty)
+        XCTAssertTrue(parseTrackQualitiesDict([:], fallbackSourceId: "sample").menuQualities.isEmpty)
     }
 
     func testLrcYrcAndTtmlWordTimedParsing() {
@@ -427,6 +478,9 @@ final class CodaOmniCoreTests: XCTestCase {
                   }
                 },
                 'playback.audio@1': {
+                  getTrackQualities: async function () {
+                    return ['HQ-Plus', { id: 'high', label: '高清' }];
+                  },
                   getAudioSource: async function (song, q) {
                     return { url: 'https://cdn.example.invalid/' + song.id + '.' + q + '.flac', quality: q, bitrate: 999000, isTrial: false };
                   }
@@ -470,6 +524,11 @@ final class CodaOmniCoreTests: XCTestCase {
 
         let found = await engine.searchSongs(keyword: "青花瓷", sourceId: "real-contract", limit: 20)
         XCTAssertEqual(found.first?.title, "青花瓷#20:0")
+
+        let qualities = await engine.getTrackQualities(song: found[0])
+        XCTAssertEqual(qualities.menuQualities.map(\.id), ["HQ-Plus", "high"])
+        let custom = await engine.resolveAudio(song: found[0], quality: "HQ-Plus", allowQualityDowngrade: false)
+        XCTAssertEqual(custom?.qualityId, "HQ-Plus")
 
         let audio = await engine.resolveAudio(song: found[0], quality: "lossless")
         XCTAssertEqual(audio?.url, "https://cdn.example.invalid/s200.lossless.flac")

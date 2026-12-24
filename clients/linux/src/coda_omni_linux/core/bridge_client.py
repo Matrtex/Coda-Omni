@@ -10,16 +10,19 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .models import CommentItem, Song, format_quality_label
+from .models import CommentItem, Song
+from .quality import ResolvedAudio, TrackQualities, parse_track_qualities
 
 
 class BridgeClient:
     def __init__(self, base_url: str = 'http://127.0.0.1:4318') -> None:
         self.base_url = base_url.rstrip('/')
+        self._profiles: dict[str, dict[str, Any]] = {}
 
     def set_base_url(self, base_url: str) -> str:
         clean = base_url.strip().rstrip('/')
         self.base_url = clean or 'http://127.0.0.1:4318'
+        self._profiles = {}
         return self.base_url
 
     def _request_json(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -38,9 +41,17 @@ class BridgeClient:
 
     def list_plugins(self) -> list[dict[str, Any]]:
         try:
-            return list(self._request_json('GET', '/api/plugins').get('plugins', []))
+            plugins = list(self._request_json('GET', '/api/plugins').get('plugins', []))
         except Exception:
-            return []
+            plugins = []
+        self._profiles = {
+            source['id']: source['profile']
+            for plugin in plugins
+            if plugin.get('mode') != 'disabled' and plugin.get('active') is not False
+            for source in (plugin.get('manifest') or {}).get('sources') or []
+            if isinstance(source, dict) and isinstance(source.get('id'), str) and isinstance(source.get('profile'), dict)
+        }
+        return plugins
 
     def set_plugin_mode(self, plugin_id: str, mode: str) -> bool:
         try:
@@ -100,6 +111,7 @@ class BridgeClient:
             artist_text=artist_text,
             duration_ms=int(item.get('durationMs') or 0),
             cover_url=item.get('coverUrl'),
+            data=item.get('data'),
         )
 
     def fetch_recommend(self) -> list[Song]:
@@ -122,23 +134,43 @@ class BridgeClient:
                 songs.append(self._parse_song(item, source_id))
         return songs
 
-    def resolve_audio(self, song: Song, quality: str = 'lossless') -> tuple[str, str] | None:
+    @staticmethod
+    def _song_payload(song: Song) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            'id': song.id,
+            'sourceId': song.source_id,
+            'title': song.title,
+            'artists': song.artist_text,
+            'durationMs': song.duration_ms,
+        }
+        if song.data is not None:
+            payload['data'] = song.data
+        return payload
+
+    def fetch_track_qualities(self, song: Song) -> TrackQualities:
         try:
-            res = self._request_json(
-                'POST',
-                '/api/playback/resolve',
-                {
-                    'song': {
-                        'id': song.id,
-                        'sourceId': song.source_id,
-                        'title': song.title,
-                        'artists': song.artist_text,
-                        'durationMs': song.duration_ms,
-                    },
-                    'quality': quality,
-                },
-            )
+            result = self._request_json('POST', '/api/playback/qualities', {'song': self._song_payload(song)})
+        except (OSError, ValueError):
+            result = {}
+        return parse_track_qualities(result, song.source_id, self._profiles.get(song.source_id))
+
+    def resolve_audio(
+        self, song: Song, quality: str | None = None, *, allow_downgrade: bool = True
+    ) -> ResolvedAudio | None:
+        try:
+            payload: dict[str, Any] = {
+                'song': self._song_payload(song),
+                'allowCrossSourceFallback': False,
+                'allowQualityDowngrade': allow_downgrade,
+            }
+            if quality:
+                payload['quality'] = quality
+            res = self._request_json('POST', '/api/playback/resolve', payload)
             audio = res.get('audio') or {}
+            if res.get('sourceId', song.source_id) != song.source_id or res.get('status') == 'unavailable':
+                return None
+            if not allow_downgrade and (res.get('status') == 'trial_only' or audio.get('isTrial')):
+                return None
             proxied = audio.get('proxiedUrl')
             if isinstance(proxied, str) and proxied:
                 url = proxied if proxied.startswith('http') else f'{self.base_url}{proxied}'
@@ -146,8 +178,9 @@ class BridgeClient:
                 url = audio.get('url')
             if not url:
                 return None
-            label = format_quality_label(str(audio.get('quality') or quality), audio.get('bitrate'))
-            return str(url), label
+            bitrate = audio.get('bitrate')
+            actual = str(audio.get('quality') or '').strip()
+            return ResolvedAudio(str(url), actual, bitrate if isinstance(bitrate, (float, int)) else None)
         except Exception:
             return None
 

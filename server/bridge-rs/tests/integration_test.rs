@@ -96,6 +96,13 @@ module.exports.activate = function (coda) {
         }
       },
       'playback.audio@1': {
+        async getTrackQualities(song) {
+          if (song.id === 'custom') return {
+            items: [{ quality: 'StudioMix', title: '录音室' }, { id: 'locked', available: false, reason: '未授权' }],
+            defaultQuality: 'StudioMix'
+          };
+          return [];
+        },
         async getAudioSource(song, quality) {
           if (quality === 'hires') throw coda.sources.error('no-stream', '无 Hi-Res');
           return {
@@ -150,6 +157,25 @@ module.exports.activate = function (coda) {
     let item = &search["results"][0]["items"][0];
     assert_eq!(item["title"], "极光 (Coda)");
     assert_eq!(item["data"]["hash"].as_str().unwrap().len(), 32);
+
+    // 单曲声明之外不应出现宿主预设的通用档位。
+    for id in ["empty", "custom"] {
+        let payload: Value = client
+            .post(format!("{base}/api/playback/qualities"))
+            .json(&json!({ "song": { "id": id, "sourceId": "mock-coda" } }))
+            .send().await.unwrap().json().await.unwrap();
+        if id == "empty" {
+            assert_eq!(payload["qualities"], json!([]));
+            assert_eq!(payload["supportsQualitySwitch"], false);
+            assert!(payload["defaultQuality"].is_null());
+        } else {
+            assert_eq!(payload["supportsQualitySwitch"], true);
+            assert_eq!(payload["defaultQuality"], "StudioMix");
+            assert_eq!(payload["qualities"][0]["label"], "录音室");
+            assert_eq!(payload["qualities"][1]["available"], false);
+            assert_eq!(payload["qualities"][1]["reason"], "未授权");
+        }
+    }
 
     // 3. 验证 /api/recommend 兼容标准 recommendations@1
     let rec: Value = client

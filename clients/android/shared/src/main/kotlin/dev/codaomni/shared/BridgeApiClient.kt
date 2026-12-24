@@ -338,9 +338,9 @@ class BridgeApiClient(
                         audio.optString("url")
                     }
                     if (url.isBlank()) return@runCatching null
-                    val q = audio.optString("quality", quality)
+                    val q = audio.resolvedQualityId(quality)
                     val br = if (audio.has("bitrate")) audio.optDouble("bitrate", 0.0) else null
-                    val isTrial = root.optString("status") == "trial_only" || audio.optBoolean("isTrial", false)
+                    val isTrial = root.isTrialAudio() || audio.isTrialAudio()
                     val label = if (isTrial) "试听片段 · 30s" else MusicFormatters.formatQualityLabel(q, br)
                     val hdrMap = linkedMapOf<String, String>()
                     audio.optJSONObject("headers")?.let { hObj ->

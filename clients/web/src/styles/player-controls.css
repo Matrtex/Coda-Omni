@@ -1,4 +1,4 @@
-/* 正在播放页弹性 6 档音质下拉浮层、评论总数角标与热门/最新同心胶囊排序样式。 */
+/* 正在播放页插件音质下拉浮层、评论总数角标与热门/最新同心胶囊排序样式。 */
 
 .np-quality-wrap {
   position: relative;
@@ -24,12 +24,16 @@
   transition-timing-function: linear(0, 0.52 22%, 1.06 54%, 0.99 80%, 1), ease, ease;
 }
 
-.np-quality-badge:hover {
+.np-quality-badge:disabled {
+  cursor: default;
+}
+
+.np-quality-badge:enabled:hover {
   background: rgba(255, 255, 255, 0.22);
   transform: scale(1.04);
 }
 
-.np-quality-badge:active {
+.np-quality-badge:enabled:active {
   transform: scale(0.95);
 }
 
@@ -48,6 +52,8 @@
   left: 50%;
   translate: -50% 0;
   width: 212px;
+  max-height: min(38vh, 310px);
+  overflow-y: auto;
   border-radius: 16px;
   padding: 6px;
   z-index: 40;
@@ -89,6 +95,7 @@
 }
 
 .np-quality-option {
+  flex-shrink: 0;
   width: 100%;
   height: 30px;
   padding: 0 10px;

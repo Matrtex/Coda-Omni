@@ -10,22 +10,80 @@ public sealed partial class MainViewModel
 {
     private CancellationTokenSource? _trackRequest;
     private CancellationTokenSource? _commentRequest;
+    private CancellationTokenSource? _qualityRequest;
     private CancellationTokenSource? _qualitySwitchCts;
     private readonly SemaphoreSlim _qualitySwitchLock = new(1, 1);
     private string? _currentAudioUrl;
-    private string _currentAudioQualityId = "lossless";
-    private string _currentQualitySourceName = string.Empty;
-    private List<TrackQualityOptionItem> _currentTrackQualities = new();
+    private bool _qualityQueryFailed;
+    private IReadOnlyList<TrackQualityOptionItem> _playbackProfile = [];
+    private string _currentAudioQualityId = string.Empty;
+    private IReadOnlyList<TrackQualityOptionItem> _currentTrackQualities = [];
 
-    public IReadOnlyList<TrackQualityOptionItem> CurrentTrackQualities => _currentTrackQualities;
-    public string CurrentQualitySourceName => _currentQualitySourceName;
-    public string CurrentAudioQualityId => _currentAudioQualityId;
+    public IReadOnlyList<TrackQualityOptionItem> CurrentTrackQualities
+    {
+        get => _currentTrackQualities;
+        private set
+        {
+            if (!SetField(ref _currentTrackQualities, value)) return;
+            OnPropertyChanged(nameof(HasQualityMenu));
+            OnPropertyChanged(nameof(PreferredQualityLabel));
+        }
+    }
+
+    public bool HasQualityMenu => CurrentTrackQualities.Count > 0;
+    public string CurrentQualitySourceName { get; private set; } = string.Empty;
+    public string CurrentAudioQualityId
+    {
+        get => _currentAudioQualityId;
+        private set => SetField(ref _currentAudioQualityId, value);
+    }
+
+    private void ResetPlaybackQuality()
+    {
+        _qualitySwitchCts?.Cancel();
+        _qualityRequest?.Cancel();
+        _qualityRequest = null;
+        _currentAudioUrl = null;
+        CurrentQualitySourceName = string.Empty;
+        _qualityQueryFailed = false;
+        _playbackProfile = [];
+        CurrentTrackQualities = [];
+        CurrentAudioQualityId = string.Empty;
+        QualityLabel = "音质未知";
+    }
+
+    // 查询目录独立于播放和歌词；重新进入舞台或展开菜单时可反映登录、插件更新后的档位。
+    public async Task RefreshTrackQualitiesAsync()
+    {
+        var song = CurrentSong;
+        if (song is null || !BridgeOnline || !string.IsNullOrWhiteSpace(song.LocalPath) || _qualityRequest != null) return;
+        using var request = new CancellationTokenSource();
+        _qualityRequest = request;
+        try
+        {
+            var result = await _bridge.Media.QueryTrackQualitiesAsync(song, request.Token);
+            if (request.IsCancellationRequested || !ReferenceEquals(CurrentSong, song)) return;
+            _qualityQueryFailed = result is null;
+            if (result is null)
+            {
+                if (CurrentTrackQualities.Count == 0) CurrentTrackQualities = _playbackProfile;
+                return;
+            }
+            _playbackProfile = [];
+            CurrentQualitySourceName = result.SourceName;
+            CurrentTrackQualities = result.Qualities;
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        finally
+        {
+            if (_qualityRequest == request) _qualityRequest = null;
+        }
+    }
 
     private async Task LoadAndPlayAsync(SongItem song)
     {
         _trackRequest?.Cancel();
         _commentRequest?.Cancel();
-        _qualitySwitchCts?.Cancel();
         using var request = new CancellationTokenSource();
         _trackRequest = request;
         try
@@ -47,10 +105,7 @@ public sealed partial class MainViewModel
     {
         FlushListeningRecord(false);
         _audio.StopForTrackSwitch();
-        _currentAudioUrl = null;
-        _currentAudioQualityId = PreferredQuality;
-        _currentQualitySourceName = string.IsNullOrWhiteSpace(song.SourceName) ? song.SourceId : song.SourceName;
-        _currentTrackQualities = new List<TrackQualityOptionItem>();
+        ResetPlaybackQuality();
         CurrentSong = song;
         PositionMs = 0;
         DurationMs = song.DurationMs;
@@ -68,14 +123,8 @@ public sealed partial class MainViewModel
 
         if (!string.IsNullOrWhiteSpace(song.LocalPath) && File.Exists(song.LocalPath))
         {
-            _currentQualitySourceName = "本地音乐";
-            _currentTrackQualities = new List<TrackQualityOptionItem>
-            {
-                new() { Id = "lossless", Label = "本地原始音频", Detail = "无损原文件直通", Badge = "LOCAL", Available = true, Selectable = false }
-            };
-            _currentAudioQualityId = "lossless";
             _currentAudioUrl = song.LocalPath;
-            QualityLabel = "无损 · 本地文件";
+            QualityLabel = "本地原文件";
             _audio.PlayUri(new Uri(song.LocalPath));
             _sessionStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             StatusMessage = $"正在播放：{song.Title} - {song.ArtistText}";
@@ -92,14 +141,17 @@ public sealed partial class MainViewModel
         {
             // 音频流、平台单曲音质目录与歌词真并发拉取，切歌后零串行等待
             var lyricsTask = _bridge.Media.ResolveLyricsAsync(song, ct);
-            var qualitiesTask = _bridge.Media.FetchTrackQualitiesAsync(song, ct);
+            _ = RefreshTrackQualitiesAsync();
             var outcome = await _bridge.Media.ResolveAudioDetailedAsync(song, PreferredQuality, allowQualityDowngrade: true, ct);
             if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
 
-            var qPayload = await qualitiesTask;
-            if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
-            _currentQualitySourceName = string.IsNullOrWhiteSpace(qPayload.SourceName) ? outcome.SourceName : qPayload.SourceName;
-            _currentTrackQualities = qPayload.Qualities.Count > 0 ? qPayload.Qualities : outcome.AvailableQualities;
+            // 仅在单曲查询失败后使用解析响应的静态声明，避免两次响应到达顺序改变可选档位。
+            if (string.IsNullOrEmpty(CurrentQualitySourceName)) CurrentQualitySourceName = outcome.SourceName;
+            if (_qualityRequest is not null || _qualityQueryFailed)
+            {
+                _playbackProfile = outcome.AvailableQualities;
+                if (_qualityQueryFailed) CurrentTrackQualities = _playbackProfile;
+            }
 
             if (!outcome.IsPlayable)
             {
@@ -113,7 +165,7 @@ public sealed partial class MainViewModel
             }
 
             _currentAudioUrl = outcome.Url;
-            _currentAudioQualityId = outcome.QualityId;
+            CurrentAudioQualityId = outcome.QualityId;
             QualityLabel = outcome.QualityLabel;
             _audio.PlayUri(new Uri(outcome.Url!));
             _sessionStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

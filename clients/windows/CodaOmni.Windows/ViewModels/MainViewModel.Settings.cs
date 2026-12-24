@@ -143,14 +143,17 @@ public sealed partial class MainViewModel
         }
     }
 
-    public string PreferredQualityLabel => _preferredQuality switch
+    public string PreferredQualityLabel => CurrentTrackQualities
+        .FirstOrDefault(option => option.Id.Equals(_preferredQuality, StringComparison.Ordinal))?.Label
+        ?? _preferredQuality switch
     {
         "jymaster" => "超清母带 Master",
         "hires" => "Hi-Res 24bit",
         "lossless" => "无损 FLAC（自动降级）",
         "exhigh" or "high" => "极高 320 kbps",
         "higher" => "较高 192 kbps",
-        _ => "标准 128 kbps"
+        "standard" => "标准 128 kbps",
+        _ => FormatHelpers.FormatQualityLabel(_preferredQuality)
     };
 
     public string UpdateStatusText

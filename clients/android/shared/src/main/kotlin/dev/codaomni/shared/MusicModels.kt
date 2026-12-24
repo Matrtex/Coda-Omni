@@ -36,7 +36,14 @@ data class ResolvedAudioModel(
     val unavailableReason: String? = null,
     val unavailableMessage: String? = null,
     val sourceName: String = "",
-)
+) {
+    /** 手动切换只接受所选档位的完整流，旧插件可省略实际档位。 */
+    fun qualitySwitchIssue(target: QualityTierOption): String? = when {
+        isTrial -> "仅返回试听片段，音质未切换"
+        qualityId.isNotBlank() && qualityId.trim() != target.id -> "返回的档位与所选音质不符，音质未切换"
+        else -> null
+    }
+}
 
 data class PlaylistItemModel(
     val id: String,
@@ -233,7 +240,20 @@ data class TrackQualitiesModel(
     val supportsQualitySwitch: Boolean = true,
     val defaultQuality: String? = null,
     val qualities: List<QualityTierOption> = emptyList(),
-)
+) {
+    val menuQualities: List<QualityTierOption>
+        get() = if (supportsQualitySwitch && qualities.size > 1) qualities else emptyList()
+
+    fun currentLabel(id: String, fallback: String): String {
+        val tier = qualities.firstOrNull { it.id == id } ?: return fallback
+        val name = MusicFormatters.formatQualityLabel(id)
+        return when {
+            fallback == name -> tier.label
+            fallback.startsWith("$name · ") -> tier.label + fallback.removePrefix(name)
+            else -> fallback
+        }
+    }
+}
 
 data class PluginSummaryModel(
     val id: String,
@@ -291,15 +311,6 @@ enum class LoopMode {
 }
 
 object MusicFormatters {
-    val qualityTiers: List<QualityTierOption> = listOf(
-        QualityTierOption("jymaster", "超清母带", "Master"),
-        QualityTierOption("hires", "Hi-Res 臻音", "24bit"),
-        QualityTierOption("lossless", "无损音质", "FLAC"),
-        QualityTierOption("exhigh", "极高音质", "320k"),
-        QualityTierOption("higher", "较高音质", "192k"),
-        QualityTierOption("standard", "标准音质", "128k"),
-    )
-
     private val qualityNames = mapOf(
         "standard" to "标准",
         "higher" to "较高",

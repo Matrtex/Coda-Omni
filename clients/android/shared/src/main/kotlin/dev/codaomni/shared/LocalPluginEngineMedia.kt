@@ -140,7 +140,7 @@ suspend fun LocalPluginEngine.resolveAudio(
     allowCrossSourceFallback: Boolean = false,
     allowQualityDowngrade: Boolean = true,
 ): ResolvedAudioModel? {
-    val normQ = MusicFormatters.normalizeQuality(quality)
+    val normQ = quality.trim().ifEmpty { "lossless" }
     var primaryResult: ResolvedAudioModel? = null
     val primaryPair = findHostForSource(song.sourceId)
     if (primaryPair == null) {
@@ -249,6 +249,7 @@ private suspend fun invokeResolveAudio(
         if (allowStandardFallback && quality != "standard") add("standard")
     }
     var res: JSONObject? = null
+    var resolvedTier = quality
     var lastUnavailable: ResolvedAudioModel? = null
     for (tier in tiers) {
         val cand = runCatching {
@@ -273,6 +274,7 @@ private suspend fun invokeResolveAudio(
             continue
         }
         if (cand != null && cand.optString("url").trim().isNotEmpty()) {
+            resolvedTier = tier
             res = cand
             break
         }
@@ -280,8 +282,8 @@ private suspend fun invokeResolveAudio(
     if (res == null) return lastUnavailable
     val url = res.optString("url").trim()
     if (url.isEmpty()) return lastUnavailable
-    val isTrial = res.optBoolean("isTrial", false)
-    val q = res.optString("quality", quality)
+    val isTrial = res.isTrialAudio()
+    val q = res.resolvedQualityId(resolvedTier)
     val br = if (res.has("bitrate")) res.optDouble("bitrate", 0.0) else null
     val label = if (isTrial) "试听片段 · 30s" else MusicFormatters.formatQualityLabel(q, br)
     val headers = linkedMapOf<String, String>()

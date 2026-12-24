@@ -18,7 +18,7 @@
 ## 3. 插件包结构校验
 - 必须包含有效 `plugin.json`（`coda: 1`、合规 `id`、`version`、安全的相对 `.js` 入口 `main`、非空 `sources`）。
 - 上传或 URL 安装时自动校验 ZIP 路径安全（阻断路径穿越）并计算/比对 SHA-256 摘要。
-- 各 `sources[]` 条目可声明 `profile`（`qualities`、`defaultQuality`、`supportsQualitySwitch`、`playback`、`lyrics`、`browse`），`playback.audio@1` 可选实现 `getTrackQualities(song)` 返回单曲可用音质列表；无法获取合法完整流时应返回或抛出带标准错误码的结构化错误，宿主默认严格保持原来源不自动换源。
+- 各 `sources[]` 条目可声明 `profile`（`qualities`、`defaultQuality`、`supportsQualitySwitch`、`playback`、`lyrics`、`browse`），`playback.audio@1` 可选实现 `getTrackQualities(song)` 返回单曲音质数组，也可用对象的 `qualities` 或 `items` 字段提供。宿主保留插件顺序、标识和不可用原因。查询失败或没有有效档位时仅使用当前音源的 `profile.qualities`，两者均为空时不生成切换菜单。无法获取合法完整流时应返回或抛出带标准错误码的结构化错误，宿主默认严格保持原来源不自动换源。
 
 ## 4. 可选的插件账号授权
 

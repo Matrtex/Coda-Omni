@@ -8,22 +8,12 @@ import type {
   PlaybackUnavailableReason,
   Quality,
   Song,
-  SourceProfile,
-  TrackQualityOption,
 } from '@coda-omni/core';
 import { formatArtists, QUALITY_ORDER } from '@coda-omni/core';
 import type { LxCustomSourceManager } from '../lx/lxRuntime.js';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
 import { readJson, sendJson } from '../http/requestUtils.js';
-
-function getProfileQualities(profile?: SourceProfile): TrackQualityOption[] {
-  if (!profile?.qualities?.length) return [];
-  return profile.qualities.map((q) => ({
-    ...q,
-    available: true,
-    selectable: q.selectable ?? true,
-  }));
-}
+import { normalizeQualities, trackQualityCatalog } from './mediaQuality.js';
 
 function classifyUnavailableError(
   raw: unknown,
@@ -316,55 +306,7 @@ export async function tryHandleMediaRoutes(
   if (method === 'POST' && pathname === '/api/playback/qualities') {
     const body = await readJson<{ song: Song }>(req);
     const song = body.song;
-    const rt = pluginManager.getSourceRuntime(song.sourceId);
-    if (!rt) {
-      sendJson(res, 200, {
-        sourceId: song.sourceId,
-        sourceName: song.sourceId,
-        supportsQualitySwitch: false,
-        qualities: [],
-      });
-      return true;
-    }
-    let qualities: TrackQualityOption[] = [];
-    if (rt.capabilities['playback.audio@1']?.getTrackQualities) {
-      try {
-        const raw = (await pluginManager.invokeCapability(
-          song.sourceId,
-          'playback.audio@1',
-          'getTrackQualities',
-          [song],
-          3000
-        )) as TrackQualityOption[];
-        if (Array.isArray(raw)) {
-          qualities = raw.map((q) => ({
-            ...q,
-            available: q.available ?? true,
-            selectable: q.selectable ?? true,
-          }));
-        }
-      } catch {
-        // 回退至平台静态 profile
-      }
-    }
-    if (qualities.length === 0) qualities = getProfileQualities(rt.profile);
-    if (qualities.length === 0) {
-      qualities = [
-        { id: 'lossless', label: '无损音质', detail: 'FLAC', badge: 'FLAC', available: true, selectable: true },
-        { id: 'exhigh', label: '极高音质', detail: '320 kbps', badge: '320k', available: true, selectable: true },
-        { id: 'higher', label: '较高音质', detail: '192 kbps', badge: '192k', available: true, selectable: true },
-        { id: 'standard', label: '标准音质', detail: '128 kbps', badge: '128k', available: true, selectable: true },
-      ];
-    }
-    const selectableCount = qualities.filter((q) => q.available && q.selectable !== false).length;
-    sendJson(res, 200, {
-      sourceId: rt.sourceId,
-      sourceName: rt.name,
-      supportsQualitySwitch: rt.profile?.supportsQualitySwitch ?? selectableCount > 1,
-      defaultQuality: rt.profile?.defaultQuality ?? qualities[0]?.id,
-      qualities,
-      profile: rt.profile,
-    });
+    sendJson(res, 200, await trackQualityCatalog(pluginManager, song));
     return true;
   }
 
@@ -382,13 +324,18 @@ export async function tryHandleMediaRoutes(
 
     const primaryRt = pluginManager.getSourceRuntime(song.sourceId);
     const sourceName = primaryRt?.name ?? song.sourceId;
-    const availableQualities = getProfileQualities(primaryRt?.profile);
+    let availableQualities = normalizeQualities(primaryRt?.profile?.qualities);
     let lastError: unknown;
     let structuredUnavailable: { reason: PlaybackUnavailableReason; message: string } | null = null;
     if (primaryRt && primaryRt.capabilities['playback.audio@1']) {
-      const declaredIds = availableQualities.filter((q) => q.available).map((q) => q.id);
+      // 平台目录未列出的自定义档位需要用单曲结果确认。
+      if (!allowDowngrade && availableQualities.length && !availableQualities.some((q) => q.id === requestedQuality)) {
+        const catalog = await trackQualityCatalog(pluginManager, song);
+        if (catalog.supportsQualitySwitch) availableQualities = catalog.qualities;
+      }
+      const declaredIds = availableQualities.filter((q) => q.available && (allowDowngrade || q.selectable)).map((q) => q.id);
       let tiersToTry: string[];
-      if (declaredIds.length > 0) {
+      if (availableQualities.length > 0) {
         if (declaredIds.includes(requestedQuality)) {
           tiersToTry = allowDowngrade
             ? [requestedQuality, ...declaredIds.filter((id) => id !== requestedQuality)].slice(0, 3)

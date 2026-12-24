@@ -130,6 +130,7 @@ public partial class NowPlayingPageView : UserControl
             return;
         }
         // 每次展开播放大屏均重置评论/队列面板，回归纯净同步歌词视图
+        if (Vm is not null) _ = Vm.RefreshTrackQualitiesAsync();
         if (_activeRightMode != "lyrics") SelectRightPanelMode("lyrics", animate: false);
         SyncContinuousLyricsHostFlag();
         UpdateLoopModeVisuals();
@@ -221,6 +222,7 @@ public partial class NowPlayingPageView : UserControl
         }
         else if (e.PropertyName == nameof(MainViewModel.CurrentSong))
         {
+            QualityPicker.Close(instant: true);
             Dispatcher.BeginInvoke(() =>
             {
                 CommentsScrollViewer?.ScrollToVerticalOffset(0);
@@ -228,6 +230,10 @@ public partial class NowPlayingPageView : UserControl
                     _ = Vm.LoadCommentsForCurrentSongAsync();
                 ClearManualLyricsBrowse(recenter: false);
             });
+        }
+        else if (e.PropertyName is nameof(MainViewModel.CurrentTrackQualities) or nameof(MainViewModel.CurrentAudioQualityId))
+        {
+            if (QualityPicker.IsOpen) SyncQualityPicker();
         }
         else if (e.PropertyName == nameof(MainViewModel.LoopModeKey))
         {

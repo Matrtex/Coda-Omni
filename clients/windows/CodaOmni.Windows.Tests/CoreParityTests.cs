@@ -536,6 +536,7 @@ finally
 }
 
 passed += await CodaOmni.Windows.Tests.StreamingExperienceTests.RunAsync(repoRoot);
+passed += await CodaOmni.Windows.Tests.PlaybackQualityTests.RunAsync();
 passed += await CodaOmni.Windows.Tests.LibrarySummaryTests.RunAsync();
 passed += await CodaOmni.Windows.Tests.LocalLibraryIndexTests.RunAllAsync();
 passed += await CodaOmni.Windows.Tests.PluginAuthorizationTests.RunAsync();
