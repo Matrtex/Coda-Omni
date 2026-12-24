@@ -17,7 +17,6 @@ public partial class SidebarView : UserControl
 {
     public event EventHandler? ImportAudioRequested;
     public event EventHandler? ToggleDesktopLyricsRequested;
-    public event EventHandler? SearchNavRequested;
     public event EventHandler<PlatformAccountItem>? PlatformLoginRequested;
 
     private MainViewModel? Vm => DataContext as MainViewModel;
@@ -309,7 +308,6 @@ public partial class SidebarView : UserControl
         {
             Vm.OpenSearchHubView();
             UpdateActiveHighlight(Vm.ActivePage, Vm.SelectedPlatformId, Vm.IsLightTheme);
-            SearchNavRequested?.Invoke(this, EventArgs.Empty);
             return;
         }
         if (page == "discover")

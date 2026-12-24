@@ -13,16 +13,6 @@ namespace CodaOmni.Windows.Views.Pages;
 
 public partial class SearchHubView : UserControl
 {
-    private static readonly SolidColorBrush FocusRingDark = CreateFrozenBrush(0xCC, 0x2F, 0x7C, 0xF6);
-    private static readonly SolidColorBrush FocusRingLight = CreateFrozenBrush(0xD8, 0x0A, 0x84, 0xFF);
-    private static readonly SolidColorBrush SegActiveDark = CreateFrozenBrush(0x2E, 0xFF, 0xFF, 0xFF);
-    private static readonly SolidColorBrush SegActiveLight = CreateFrozenBrush(0xFF, 0xFF, 0xFF, 0xFF);
-    private static readonly SolidColorBrush PillBgDark = CreateFrozenBrush(0xD8, 0x12, 0x13, 0x18);
-    private static readonly SolidColorBrush PillBgLight = CreateFrozenBrush(0xE8, 0xFF, 0xFF, 0xFF);
-    private static readonly SolidColorBrush ScopeTrackDark = CreateFrozenBrush(0xCC, 0x12, 0x13, 0x18);
-    private static readonly SolidColorBrush ScopeTrackLight = CreateFrozenBrush(0xDC, 0xEE, 0xF0, 0xF5);
-    private static readonly LinearGradientBrush TopFadeDark = CreateTopFade(0x0B, 0x0B, 0x0D);
-    private static readonly LinearGradientBrush TopFadeLight = CreateTopFade(0xFA, 0xFA, 0xFB);
     private static readonly LinearGradientBrush HotRightFadeMask = CreateHorizontalEdgeMask(leftFade: false, rightFade: true);
     private static readonly LinearGradientBrush HotBothFadeMask = CreateHorizontalEdgeMask(leftFade: true, rightFade: true);
     private static readonly LinearGradientBrush HotLeftFadeMask = CreateHorizontalEdgeMask(leftFade: true, rightFade: false);
@@ -73,14 +63,21 @@ public partial class SearchHubView : UserControl
         };
     }
 
-    /// 供侧栏点击「搜索」或按 Ctrl+K 时聚焦右侧居中胶囊搜索栏。
+    // 仅在 Ctrl+K 或主动清空输入时聚焦，侧栏进入搜索页保留专辑墙浏览态。
     public void FocusSearchInput()
     {
         Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
+            if (!IsVisible) return;
             SearchHubInputBox.Focus();
             SearchHubInputBox.SelectAll();
         });
+    }
+
+    public void DismissSearchOnOutsideClick()
+    {
+        if (!SearchHubInputBox.IsKeyboardFocused) return;
+        if (!SearchPillBorder.IsMouseOver && !HotKeywordsScrollViewer.IsMouseOver) Keyboard.ClearFocus();
     }
 
     private void RebindVm()
@@ -92,16 +89,9 @@ public partial class SearchHubView : UserControl
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.SearchPlatformId)
-            or nameof(MainViewModel.IsLightTheme)
-            or nameof(MainViewModel.EnabledPlatforms))
+        if (e.PropertyName is nameof(MainViewModel.SearchPlatformId) or nameof(MainViewModel.EnabledPlatforms))
         {
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-            {
-                UpdateScopeVisuals();
-                UpdateFilterHighlights();
-                UpdateSearchPillFocusVisual(SearchHubInputBox.IsKeyboardFocused);
-            });
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, UpdateFilterHighlights);
         }
         else if (e.PropertyName is nameof(MainViewModel.SearchScope))
         {
@@ -138,18 +128,14 @@ public partial class SearchHubView : UserControl
     private void UpdateScopeVisuals()
     {
         if (Vm is null) return;
-        var light = Vm.IsLightTheme;
-        TopWallFadeScrim.Background = light ? TopFadeLight : TopFadeDark;
-        SearchPillBorder.Background = light ? PillBgLight : PillBgDark;
-        ScopeSwitchBorder.Background = light ? ScopeTrackLight : ScopeTrackDark;
-        var activeBg = light ? SegActiveLight : SegActiveDark;
-        ApplySegmentState(BtnScopeAll, Vm.IsAllSourcesSearchScope, activeBg);
-        ApplySegmentState(BtnScopeLibrary, Vm.IsLibrarySearchScope, activeBg);
+        ApplySegmentState(BtnScopeAll, Vm.IsAllSourcesSearchScope);
+        ApplySegmentState(BtnScopeLibrary, Vm.IsLibrarySearchScope);
     }
 
-    private static void ApplySegmentState(Button btn, bool active, Brush activeBg)
+    private static void ApplySegmentState(Button btn, bool active)
     {
-        btn.Background = active ? activeBg : Brushes.Transparent;
+        if (active) btn.SetResourceReference(BackgroundProperty, "SearchHubSelectedScopeBrush");
+        else btn.Background = Brushes.Transparent;
         btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
         btn.SetResourceReference(ForegroundProperty, active ? "TextPrimaryBrush" : "TextSecondaryBrush");
     }
@@ -186,25 +172,9 @@ public partial class SearchHubView : UserControl
         }
     }
 
-    private void UpdateSearchPillFocusVisual(bool focused)
-    {
-        if (focused)
-        {
-            SearchPillBorder.BorderBrush = Vm?.IsLightTheme == true ? FocusRingLight : FocusRingDark;
-            SearchPillBorder.BorderThickness = 1.65;
-        }
-        else
-        {
-            SearchPillBorder.SetResourceReference(Shell.IosSquircleBorder.BorderBrushProperty, "SearchBarEdgeBrush");
-            SearchPillBorder.BorderThickness = 0.9;
-        }
-    }
-
     private void SyncPlaceholderVisibility() =>
         SearchPlaceholder.Visibility = string.IsNullOrEmpty(SearchHubInputBox.Text) ? Visibility.Visible : Visibility.Collapsed;
 
-    private void OnSearchInputGotFocus(object sender, KeyboardFocusChangedEventArgs e) => UpdateSearchPillFocusVisual(true);
-    private void OnSearchInputLostFocus(object sender, KeyboardFocusChangedEventArgs e) => UpdateSearchPillFocusVisual(false);
     private void OnSearchInputTextChanged(object sender, TextChangedEventArgs e) => SyncPlaceholderVisibility();
 
     private async void OnSearchInputKeyDown(object sender, KeyEventArgs e)
@@ -217,12 +187,15 @@ public partial class SearchHubView : UserControl
             e.Handled = true;
             return;
         }
-        if (e.Key == Key.Escape && (!string.IsNullOrEmpty(Vm.SearchKeyword) || Vm.IsShowingSearchResults))
+        if (e.Key == Key.Escape)
         {
-            Vm.ClearSearchHub();
+            if (!string.IsNullOrEmpty(Vm.SearchKeyword) || Vm.IsShowingSearchResults) Vm.ClearSearchHub();
+            else Keyboard.ClearFocus();
             e.Handled = true;
         }
     }
+
+    private void OnBackToWallClick(object sender, RoutedEventArgs e) => Vm?.ClearSearchHub();
 
     private void OnClearSearchClick(object sender, RoutedEventArgs e)
     {
@@ -444,23 +417,6 @@ public partial class SearchHubView : UserControl
     {
         if (Vm is null || sender is not MenuItem { DataContext: SongItem song }) return;
         await Vm.OpenAlbumFromSongAsync(song);
-    }
-
-    private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
-    {
-        var bsh = new SolidColorBrush(Color.FromArgb(a, r, g, b));
-        bsh.Freeze();
-        return bsh;
-    }
-
-    private static LinearGradientBrush CreateTopFade(byte r, byte g, byte b)
-    {
-        var grad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-        grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xEE, r, g, b), 0.00));
-        grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xBC, r, g, b), 0.56));
-        grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, r, g, b), 1.00));
-        grad.Freeze();
-        return grad;
     }
 
     private static LinearGradientBrush CreateHorizontalEdgeMask(bool leftFade, bool rightFade)

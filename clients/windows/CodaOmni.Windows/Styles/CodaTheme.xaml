@@ -132,6 +132,15 @@
     </LinearGradientBrush>
     <SolidColorBrush x:Key="SearchBarEdgeBrush" Color="#18FFFFFF" />
     <SolidColorBrush x:Key="SearchBarFocusEdgeBrush" Color="#3CFFFFFF" />
+    <LinearGradientBrush x:Key="SearchHubFadeBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#EE0B0B0D" Offset="0" />
+        <GradientStop Color="#BC0B0B0D" Offset="0.56" />
+        <GradientStop Color="#000B0B0D" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="SearchHubInputBrush" Color="#D8121318" />
+    <SolidColorBrush x:Key="SearchHubFocusBrush" Color="#CC2F7CF6" />
+    <SolidColorBrush x:Key="SearchHubScopeBrush" Color="#CC121318" />
+    <SolidColorBrush x:Key="SearchHubSelectedScopeBrush" Color="#2EFFFFFF" />
     <LinearGradientBrush x:Key="ChipGlassBgBrush" StartPoint="0,0" EndPoint="0,1">
         <GradientStop Color="#1BFFFFFF" Offset="0.0" />
         <GradientStop Color="#0EFFFFFF" Offset="0.52" />

@@ -453,6 +453,8 @@ finally
     AssertTrue(CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ComputeRowOffsetX(1, 0) > 10.0, "无限二维唱片墙具备黄金比例错行偏移");
     AssertTrue(!searchXaml.Contains("SearchInputBox") && searchXaml.Contains("DiscoverPageTitle") && searchXaml.Contains("返回新发现"), "新发现页保持清爽大标题页头无重复搜索框");
     AssertTrue(mainCs.Contains("e.Key == Key.K") && mainCs.Contains("SearchHubPage.FocusSearchInput()"), "全局 Ctrl+K 快捷键直达右侧搜索工作区并聚焦居中搜索栏");
+    AssertTrue(!mainXaml.Contains("SearchNavRequested") && !sidebarCs.Contains("FocusSearchInput"),
+        "侧栏进入搜索页时浏览唱片墙，不自动聚焦或弹出推荐");
 
     var exploreIcon = CodaIconFactory.Get("explore", CodaIconTone.Active);
     AssertTrue(exploreIcon is not null && exploreIcon.IsFrozen, "explore 指南针矢量图标已正确注册并冻结");
@@ -541,6 +543,7 @@ passed += await CodaOmni.Windows.Tests.DiscoveryTests.RunAsync();
 passed += CodaOmni.Windows.Tests.ProxyAndGroupingTests.RunAll(repoRoot);
 passed += CodaOmni.Windows.Tests.LyricsExperienceTests.RunAll(repoRoot);
 passed += await CodaOmni.Windows.Tests.MemoryOptimizationTests.RunAsync(repoRoot);
+passed += await CodaOmni.Windows.Tests.WindowsViewTests.RunAsync();
 
 Console.WriteLine($"[OK] CodaOmni.Windows 原生端全部 {passed} 项全功能回归与端到端实机联调测试通过。");
 

@@ -53,7 +53,7 @@
             <StackPanel Margin="36,104,36,104">
                 <!-- 结果摘要行 -->
                 <DockPanel Margin="0,0,0,14">
-                    <Button DockPanel.Dock="Right" Content="返回专辑墙" Click="OnClearSearchClick"
+                    <Button DockPanel.Dock="Right" Content="返回专辑墙" Click="OnBackToWallClick"
                             Style="{StaticResource GlassPillButtonStyle}" FontSize="12" Padding="12,5.5" />
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="{Binding ActiveSearchQuery, StringFormat=「{0}」}" FontSize="18" FontWeight="Bold"
@@ -393,14 +393,15 @@
                                Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" />
                     <TextBlock Text="可尝试更换关键词，或切换右上角「全部声源 / 你的资料库」继续检索" FontSize="12.5"
                                Foreground="{DynamicResource TextTertiaryBrush}" Margin="0,8,0,18" HorizontalAlignment="Center" />
-                    <Button Content="返回专辑墙" Click="OnClearSearchClick"
+                    <Button Content="返回专辑墙" Click="OnBackToWallClick"
                             Style="{StaticResource GlassPillButtonStyle}" HorizontalAlignment="Center" Padding="18,7" />
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
 
         <!-- 顶部柔雾渐隐幕（随深浅主题自动切换黑曜石/瓷白）：同时托起浏览态彩色专辑墙与结果态滚动内容 -->
-        <Border x:Name="TopWallFadeScrim" VerticalAlignment="Top" Height="142" Panel.ZIndex="20" IsHitTestVisible="False" />
+        <Border x:Name="TopWallFadeScrim" VerticalAlignment="Top" Height="142" Panel.ZIndex="20"
+                Background="{DynamicResource SearchHubFadeBrush}" IsHitTestVisible="False" />
 
         <!-- 3. 顶层悬浮 Apple Music 居中胶囊搜索栏 + 右上角「全部声源 / 你的资料库」分段切换 + 单行热搜快捷条 -->
         <StackPanel VerticalAlignment="Top" Margin="36,40,36,0" Panel.ZIndex="25">
@@ -414,10 +415,20 @@
                 <Grid x:Name="SearchPillContainer" Grid.Column="1" Width="460" Height="40" HorizontalAlignment="Center">
                     <shell:IosSquircleBorder x:Name="SearchPillBorder"
                                              CornerRadius="20"
-                                             Background="#D414151A"
-                                             BorderBrush="{DynamicResource SearchBarEdgeBrush}"
-                                             BorderThickness="0.9"
+                                             Background="{DynamicResource SearchHubInputBrush}"
                                              ClipContent="True">
+                        <shell:IosSquircleBorder.Style>
+                            <Style TargetType="shell:IosSquircleBorder">
+                                <Setter Property="BorderBrush" Value="{DynamicResource SearchBarEdgeBrush}" />
+                                <Setter Property="BorderThickness" Value="0.9" />
+                                <Style.Triggers>
+                                    <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SearchHubFocusBrush}" />
+                                        <Setter Property="BorderThickness" Value="1.65" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </shell:IosSquircleBorder.Style>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="40" />
@@ -445,8 +456,6 @@
                                          FontSize="13.5"
                                          VerticalContentAlignment="Center"
                                          Padding="0,0,4,0"
-                                         GotKeyboardFocus="OnSearchInputGotFocus"
-                                         LostKeyboardFocus="OnSearchInputLostFocus"
                                          TextChanged="OnSearchInputTextChanged"
                                          KeyDown="OnSearchInputKeyDown" />
                             </Grid>
@@ -471,7 +480,7 @@
                                          Height="34"
                                          CornerRadius="17"
                                          Padding="3"
-                                         Background="#C814151A"
+                                         Background="{DynamicResource SearchHubScopeBrush}"
                                          BorderBrush="{DynamicResource DividerBrush}"
                                          BorderThickness="0.7"
                                          ClipContent="True">
@@ -508,9 +517,9 @@
                 </shell:IosSquircleBorder>
             </Grid>
 
-            <!-- 单行轻盈热搜快捷带（边缘动态渐隐防截断 + 滚轮与左键拖拽横向平滑滑动，严格区分拖拽与点击） -->
+            <!-- 热搜与滚动容器不抢输入焦点，点击和横向拖动时保持整行可见。 -->
             <ScrollViewer x:Name="HotKeywordsScrollViewer"
-                          Visibility="{Binding HasSearchHubHotKeywordsVisibility}"
+                          Focusable="False"
                           Margin="0,12,0,0"
                           HorizontalScrollBarVisibility="Hidden"
                           VerticalScrollBarVisibility="Disabled"
@@ -522,6 +531,30 @@
                           LostMouseCapture="OnHotKeywordsLostMouseCapture"
                           ScrollChanged="OnHotKeywordsScrollChanged"
                           SizeChanged="OnHotKeywordsSizeChanged">
+                <ScrollViewer.Style>
+                    <Style TargetType="ScrollViewer" BasedOn="{StaticResource {x:Type ScrollViewer}}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsKeyboardFocused, ElementName=SearchHubInputBox}"
+                                               Value="True" />
+                                    <Condition Binding="{Binding Text, ElementName=SearchHubInputBox}" Value="" />
+                                    <Condition Binding="{Binding HasSearchHubHotKeywordsVisibility}" Value="Visible" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible" />
+                                <MultiDataTrigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0" To="1"
+                                                             Duration="0:0:0.14" FillBehavior="Stop" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </MultiDataTrigger.EnterActions>
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ScrollViewer.Style>
                 <ItemsControl ItemsSource="{Binding HotSearchKeywords}" Padding="0,0,22,0">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -531,6 +564,7 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <Button Style="{StaticResource PlatformChipButtonStyle}"
+                                    Focusable="False"
                                     Content="{Binding}"
                                     Click="OnQuickKeywordClick"
                                     Margin="0,0,8,0"
