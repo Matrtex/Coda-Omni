@@ -26,82 +26,85 @@ public sealed partial class MainViewModel
         return true;
     }
 
-    public async Task DownloadAllPendingRepoPluginsAsync()
+    private bool _canManageCatalog = true;
+    public bool CanManageCatalog
     {
-        var pending = RepoFeedItems.Where(x => !x.Installed || x.UpdateAvailable).ToList();
-        if (pending.Count == 0) return;
-        if (!ConfirmCommunityDisclaimerIfNeeded()) return;
+        get => _canManageCatalog;
+        private set => SetField(ref _canManageCatalog, value);
+    }
+
+    // 清单、目录和账号独立刷新，任一返回时都按插件 ID 重新关联，避免把声源 ID 当成插件 ID。
+    private void UpdateCatalogRows()
+    {
+        foreach (var entry in RepoFeedItems)
+            entry.ApplyManifestVersion(Plugins.FirstOrDefault(p => p.Id == entry.Id)?.Version);
+        var linked = new HashSet<PluginRepoPluginItem>();
+        foreach (var account in PlatformAccounts)
+        {
+            var id = account.EffectivePluginId;
+            var entry = RepoFeedItems.FirstOrDefault(p => p.Id == id);
+            var version = Plugins.FirstOrDefault(p => p.Id == id)?.Version;
+            if (string.IsNullOrWhiteSpace(version)) version = entry?.InstalledVersion;
+            var update = entry is { Installed: true, UpdateAvailable: true } ? entry : null;
+            account.SetInstalledPlugin(version, update);
+            if (update is not null) linked.Add(update);
+        }
+        // 停用或不提供账号入口的插件仍可在下方列表中更新。
+        ReconcileRows(AvailableRepoItems, RepoFeedItems.Where(p =>
+            !p.Installed || (p.UpdateAvailable && !linked.Contains(p))).ToArray());
+        OnPropertyChanged(nameof(HasDownloadableRepoItemsVisibility));
+        OnPropertyChanged(nameof(HasAdditionalPlatformsVisibility));
+        OnPropertyChanged(nameof(CatalogBatchLabel));
+        OnPropertyChanged(nameof(AllCatalogInstalledVisibility));
+        OnPropertyChanged(nameof(AllCatalogInstalledSummary));
+    }
+
+    public Task DownloadAllPendingRepoPluginsAsync() => InstallCatalogItemsAsync(RepoFeedItems);
+
+    public Task InstallSelectedRepoPluginsAsync() => InstallCatalogItemsAsync(RepoFeedItems.Where(p => p.Selected));
+
+    public Task ConnectSingleCatalogPlatformAsync(PluginRepoPluginItem item) => InstallCatalogItemsAsync([item]);
+
+    private async Task InstallCatalogItemsAsync(IEnumerable<PluginRepoPluginItem> items)
+    {
+        if (!CanManageCatalog) return;
+        var pending = items.Where(p => RepoFeedItems.Contains(p) && !p.IsDownloading &&
+            (!p.Installed || p.UpdateAvailable)).ToArray();
+        if (pending.Length == 0 || !ConfirmCommunityDisclaimerIfNeeded()) return;
+        var action = pending[0].UpdateAvailable ? "更新" : "安装";
+        CanManageCatalog = false;
         foreach (var p in pending) p.IsDownloading = true;
         try
         {
-            var hasUpdate = pending.Any(x => x.UpdateAvailable);
-            var count = await _bridge.Plugins.ConnectBootstrapPlatformsAsync(
-                pending.Select(x => x.Id),
-                force: hasUpdate,
-                acceptDisclaimer: true
-            );
-            await RefreshPluginsAsync();
-            await RefreshPlatformAccountsAsync();
-            await RefreshRecommendAsync();
-            _ = RefreshHotSearchKeywordsAsync(SearchPlatformId);
-            CatalogFeedback = $"已完成 {count} 个音乐平台插件的本地沙盒安装";
+            var result = await _bridge.Plugins.ConnectBootstrapPlatformsAsync(
+                pending.Select(p => p.Id), acceptDisclaimer: true);
+            if (result.Installed > 0)
+            {
+                await RefreshPluginsAsync();
+                await RefreshPlatformAccountsAsync();
+                await RefreshRecommendAsync();
+                _ = RefreshHotSearchKeywordsAsync(SearchPlatformId);
+            }
+            if (result.Error is not null)
+                CatalogFeedback = pending.Length == 1 ? $"「{pending[0].Name}」{action}失败，{result.Error}"
+                    : $"安装未全部成功，已确认 {result.Installed}/{result.Requested} 个插件，{result.Error}";
+            else if (pending.Any(p => p.UpdateAvailable || !p.Installed))
+                CatalogFeedback = "已收到安装回执，但本机尚未确认目标版本，请重新检查更新";
+            else if (pending.Length == 1)
+                CatalogFeedback = $"「{pending[0].Name}」{action}完成";
+            else
+                CatalogFeedback = $"已完成 {result.Installed} 个插件的安装或更新";
+            if (result.Stale) CatalogFeedback += "（本次使用缓存目录）";
             StatusMessage = CatalogFeedback;
         }
         catch (Exception ex)
         {
-            CatalogFeedback = $"批量下载失败：{ex.Message}";
+            CatalogFeedback = $"安装或更新插件失败，{ex.Message}";
         }
         finally
         {
             foreach (var p in pending) p.IsDownloading = false;
-        }
-    }
-
-    public async Task InstallSelectedRepoPluginsAsync()
-    {
-        var picked = RepoFeedItems.Where(x => x.Selected).Select(x => x.Id).ToList();
-        if (picked.Count == 0) return;
-        if (!ConfirmCommunityDisclaimerIfNeeded()) return;
-        try
-        {
-            var count = await _bridge.Plugins.ConnectBootstrapPlatformsAsync(picked, acceptDisclaimer: true);
-            await RefreshPluginsAsync();
-            await RefreshPlatformAccountsAsync();
-            await RefreshRecommendAsync();
-            CatalogFeedback = $"已下载并加载 {count} 项扩展";
-        }
-        catch (Exception ex)
-        {
-            CatalogFeedback = $"加载扩展失败：{ex.Message}";
-        }
-    }
-
-    public async Task ConnectSingleCatalogPlatformAsync(PluginRepoPluginItem item)
-    {
-        if (item.IsDownloading) return;
-        if (!ConfirmCommunityDisclaimerIfNeeded()) return;
-        item.IsDownloading = true;
-        try
-        {
-            await _bridge.Plugins.ConnectBootstrapPlatformsAsync(
-                new[] { item.Id },
-                force: item.UpdateAvailable,
-                acceptDisclaimer: true
-            );
-            await RefreshPluginsAsync();
-            await RefreshPlatformAccountsAsync();
-            await RefreshRecommendAsync();
-            _ = RefreshHotSearchKeywordsAsync(SearchPlatformId);
-            CatalogFeedback = $"「{item.Name}」已下载并在本地沙盒激活，完整功能已就绪";
-            StatusMessage = CatalogFeedback;
-        }
-        catch (Exception ex)
-        {
-            CatalogFeedback = $"下载「{item.Name}」失败：{ex.Message}";
-        }
-        finally
-        {
-            item.IsDownloading = false;
+            CanManageCatalog = true;
         }
     }
 

@@ -7,10 +7,11 @@
     <StackPanel MaxWidth="1280" HorizontalAlignment="Stretch">
         <!-- 顶部极简杂志页头 -->
         <DockPanel Margin="0,2,0,22">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Content="刷新" Click="OnRefreshCatalogClick"
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                        IsEnabled="{Binding CanManageCatalog}">
+                <Button Content="检查更新" Click="OnRefreshCatalogClick" ToolTip="刷新插件目录和本机版本"
                         Style="{StaticResource GlassPillButtonStyle}" Padding="14,6" FontSize="12" Margin="0,0,8,0" />
-                <Button Content="获取全部" Click="OnDownloadAllRepoClick"
+                <Button Content="{Binding CatalogBatchLabel}" Click="OnDownloadAllRepoClick"
                         Visibility="{Binding HasDownloadableRepoItemsVisibility}"
                         Style="{StaticResource PrimaryPillButtonStyle}" Padding="15,6" FontSize="12" />
             </StackPanel>
@@ -62,11 +63,23 @@
                                         </Grid>
                                     </shell:IosSquircleBorder>
 
-                                    <!-- 极简双行文字：名称 + 微点状态/头像昵称（彻底移除所有彩色药丸与长篇说明） -->
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock Text="{Binding Name}" FontSize="14.5" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,0">
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0"
+                                                ClipToBounds="True">
+                                        <Grid HorizontalAlignment="Left">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Name}" FontSize="14.5" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding PluginVersionLabel}"
+                                                       ToolTip="{Binding PluginVersionLabel}" MaxWidth="158"
+                                                       Margin="8,1,0,0" FontSize="11.5" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </Grid>
+                                        <DockPanel VerticalAlignment="Center" Margin="0,3,0,0">
                                             <Grid Width="15" Height="15" Margin="0,0,6,0"
                                                   Visibility="{Binding HasAvatarVisibility}"
                                                   services:RoundedClipHelper.CornerRadius="7.5">
@@ -80,11 +93,18 @@
                                             <TextBlock Text="{Binding CompactStatusLine}" FontSize="12"
                                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
+                                        </DockPanel>
                                     </StackPanel>
 
                                     <!-- 克制操作簇：仅留最核心 1 个主动作 + 轻文字辅助操作 -->
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button DataContext="{Binding AvailableUpdate}"
+                                                Content="{Binding CompactActionLabel}"
+                                                ToolTip="{Binding VersionBadge}" Click="OnDownloadCatalogPlatformClick"
+                                                Visibility="{Binding InstallBtnVisibility, FallbackValue=Collapsed}"
+                                                IsEnabled="{Binding CanDownload, FallbackValue=False}"
+                                                Style="{StaticResource GlassPillButtonStyle}"
+                                                FontSize="12" Padding="12,6" Margin="0,0,8,0" />
                                         <Button Content="浏览" Click="OnSelectPlatformClick" Tag="{Binding SourceId}"
                                                 Style="{StaticResource TextLinkButtonStyle}"
                                                 Foreground="{DynamicResource TextSecondaryBrush}"
@@ -131,7 +151,7 @@
         </StackPanel>
 
         <!-- 二、可获取 / 可更新平台：App Store 风格清爽双列矩阵（已装最新平台自动不再重复占位） -->
-        <StackPanel Visibility="{Binding HasDownloadableRepoItemsVisibility}" Margin="0,0,0,26">
+        <StackPanel Visibility="{Binding HasAdditionalPlatformsVisibility}" Margin="0,0,0,26">
             <DockPanel Margin="4,0,4,8">
                 <TextBlock Text="获取更多平台" FontSize="13" FontWeight="SemiBold"
                            Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
@@ -173,8 +193,19 @@
                                     </Grid>
                                 </shell:IosSquircleBorder>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
-                                    <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                    <Grid HorizontalAlignment="Left">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding VersionBadge}" FontSize="11.5"
+                                                   ToolTip="{Binding VersionBadge}" MaxWidth="116" Margin="7,1,0,0"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </Grid>
                                     <TextBlock Text="{Binding CompactSubtitle}" FontSize="11.5"
                                                Foreground="{DynamicResource TextSecondaryBrush}"
                                                Margin="0,2.5,0,0" TextTrimming="CharacterEllipsis" />
@@ -198,7 +229,8 @@
                                  BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.7"
                                  Padding="16,13" Margin="0,0,0,22" ClipContent="False">
             <DockPanel>
-                <Button DockPanel.Dock="Right" Content="重试" Click="OnRefreshCatalogClick"
+                <Button DockPanel.Dock="Right" Content="重试" IsEnabled="{Binding CanManageCatalog}"
+                        Click="OnRefreshCatalogClick"
                         Style="{StaticResource GlassPillButtonStyle}" Padding="14,5" FontSize="12" VerticalAlignment="Center" />
                 <TextBlock Text="暂未获取到社区平台目录，请检查网络代理或展开下方高级选项手动导入。"
                            FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}"

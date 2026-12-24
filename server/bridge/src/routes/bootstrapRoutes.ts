@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type http from 'node:http';
 import { URL } from 'node:url';
+import { isNewerSemver } from '../installer/pluginVersion.js';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
 import { type NodeAuthSessionStore, restoreNodeSavedSessions } from './authRoutes.js';
 
@@ -11,25 +12,6 @@ const COMMUNITY_PLUGIN_TOPIC = 'coda-omni-plugin';
 const COMMUNITY_DISCOVERY_API =
   'https://api.github.com/search/repositories?q=topic:coda-omni-plugin&sort=stars&order=desc&per_page=10';
 const CACHE_TTL_MS = 10 * 60 * 1000;
-
-function isNewerSemver(remote: string, local: string): boolean {
-  const parse = (v: string) =>
-    v
-      .trim()
-      .replace(/^[vV]/, '')
-      .split(/[-+]/)[0]!
-      .split('.')
-      .map((s) => Number.parseInt(s.trim(), 10) || 0);
-  const r = parse(remote);
-  const l = parse(local);
-  const maxLen = Math.max(r.length, l.length);
-  for (let i = 0; i < maxLen; i += 1) {
-    const rv = r[i] ?? 0;
-    const lv = l[i] ?? 0;
-    if (rv !== lv) return rv > lv;
-  }
-  return false;
-}
 
 async function resolveBranchHeadSha(fullName: string, branch: string): Promise<string | null> {
   try {
@@ -115,7 +97,8 @@ function readCache(dataDir: string, expectedMode: 'community' | 'custom', expect
     const cached = JSON.parse(fs.readFileSync(cachePath, 'utf-8')) as CachedFeed;
     const mode = cached.discoveryMode ?? 'custom';
     if (mode !== expectedMode) return null;
-    if (expectedUrl && cached.url && cached.url !== expectedUrl) return null;
+    if (expectedUrl && cached.url !== expectedUrl) return null;
+    if (!Array.isArray(cached.plugins)) return null;
     return cached;
   } catch {
     return null;
@@ -195,11 +178,11 @@ async function resolveEffectiveFeed(
   pluginManager: PluginHostManager,
   customUrl: string | null,
   forceRefresh: boolean
-): Promise<{ mode: 'community' | 'custom'; feed: CachedFeed }> {
+): Promise<{ mode: 'community' | 'custom'; feed: CachedFeed; stale: boolean }> {
   if (customUrl) {
     if (!forceRefresh) {
       const cached = readCache(dataDir, 'custom', customUrl);
-      if (cached && isCacheFresh(cached)) return { mode: 'custom', feed: cached };
+      if (cached && isCacheFresh(cached)) return { mode: 'custom', feed: cached, stale: false };
     }
     try {
       const raw = await pluginManager.fetchRepoFeed(customUrl);
@@ -211,38 +194,39 @@ async function resolveEffectiveFeed(
         fetchedAt: Date.now(),
       };
       saveCache(dataDir, feed);
-      return { mode: 'custom', feed };
+      return { mode: 'custom', feed, stale: false };
     } catch (err) {
       const stale = readCache(dataDir, 'custom', customUrl);
-      if (stale) return { mode: 'custom', feed: stale };
+      if (stale) return { mode: 'custom', feed: stale, stale: true };
       throw err;
     }
   }
 
   if (!forceRefresh) {
     const cached = readCache(dataDir, 'community');
-    if (cached && isCacheFresh(cached)) return { mode: 'community', feed: cached };
+    if (cached && isCacheFresh(cached)) return { mode: 'community', feed: cached, stale: false };
   }
   try {
     const feed = await discoverCommunityFeed(pluginManager);
     if (feed.plugins.length > 0) {
       saveCache(dataDir, feed);
-      return { mode: 'community', feed };
+      return { mode: 'community', feed, stale: false };
     }
     const stale = readCache(dataDir, 'community');
-    return { mode: 'community', feed: stale ?? feed };
+    return { mode: 'community', feed: stale ?? feed, stale: Boolean(stale) };
   } catch (err) {
     const stale = readCache(dataDir, 'community');
-    if (stale) return { mode: 'community', feed: stale };
+    if (stale) return { mode: 'community', feed: stale, stale: true };
     throw err;
   }
 }
 
 function enrichPlatforms(
   pluginManager: PluginHostManager,
-  plugins: Array<Record<string, unknown>>
+  plugins: Array<Record<string, unknown>>,
+  stale = false
 ): Array<Record<string, unknown> & { id: string; url: string; installed: boolean; updateAvailable: boolean; sha256?: string }> {
-  pluginManager.syncOrdersFromCatalog(plugins);
+  if (!stale) pluginManager.syncOrdersFromCatalog(plugins);
   const installedMap = new Map(
     pluginManager.listPlugins().map((p) => [
       p.id,
@@ -291,20 +275,22 @@ export async function tryHandleBootstrapRoutes(
     const repoUrl = resolveRepoUrl(dataDir, pluginManager);
     const connectedCount = pluginManager.listSources().length;
     try {
-      const { mode, feed } = await resolveEffectiveFeed(dataDir, pluginManager, repoUrl, forceRefresh);
+      const { mode, feed, stale } = await resolveEffectiveFeed(dataDir, pluginManager, repoUrl, forceRefresh);
       sendJson(res, 200, {
         configured: true,
+        stale,
         discoveryMode: mode,
         discoveryTopic: COMMUNITY_PLUGIN_TOPIC,
         repoUrl,
         catalogName: feed.name || '社区扩展目录',
         disclaimerAccepted: Boolean(cfg.disclaimerAccepted),
         connectedCount,
-        availablePlatforms: enrichPlatforms(pluginManager, feed.plugins),
+        availablePlatforms: enrichPlatforms(pluginManager, feed.plugins, stale),
       });
     } catch (err) {
       sendJson(res, 200, {
         configured: Boolean(repoUrl),
+        stale: false,
         discoveryMode: repoUrl ? 'custom' : 'community',
         discoveryTopic: COMMUNITY_PLUGIN_TOPIC,
         repoUrl,
@@ -336,16 +322,17 @@ export async function tryHandleBootstrapRoutes(
       for (const existing of pluginManager.listRepoUrls()) {
         pluginManager.removeRepoUrl(existing);
       }
-      const { mode, feed } = await resolveEffectiveFeed(dataDir, pluginManager, null, true);
+      const { mode, feed, stale } = await resolveEffectiveFeed(dataDir, pluginManager, null, true);
       sendJson(res, 200, {
         configured: true,
+        stale,
         discoveryMode: mode,
         discoveryTopic: COMMUNITY_PLUGIN_TOPIC,
         repoUrl: null,
         catalogName: feed.name || '社区扩展目录',
         disclaimerAccepted: Boolean(cfg.disclaimerAccepted),
         connectedCount: pluginManager.listSources().length,
-        availablePlatforms: enrichPlatforms(pluginManager, feed.plugins),
+        availablePlatforms: enrichPlatforms(pluginManager, feed.plugins, stale),
       });
       return true;
     }
@@ -365,6 +352,7 @@ export async function tryHandleBootstrapRoutes(
     pluginManager.addRepoUrl(repoUrl);
     sendJson(res, 200, {
       configured: true,
+      stale: false,
       discoveryMode: 'custom',
       discoveryTopic: COMMUNITY_PLUGIN_TOPIC,
       repoUrl,
@@ -386,28 +374,36 @@ export async function tryHandleBootstrapRoutes(
       }
     }
     const repoUrl = body.repoUrl?.trim() ? normalizeHubOrDeepLink(body.repoUrl) : resolveRepoUrl(dataDir, pluginManager);
-    const { feed } = await resolveEffectiveFeed(dataDir, pluginManager, repoUrl, true);
-    const list = enrichPlatforms(pluginManager, feed.plugins);
+    const { feed, stale } = await resolveEffectiveFeed(dataDir, pluginManager, repoUrl, true);
+    const list = enrichPlatforms(pluginManager, feed.plugins, stale);
     const wanted = new Set(body.ids ?? []);
+    const all = wanted.size === 0;
     const installed: string[] = [];
     const failed: Array<{ id: string; error: string }> = [];
 
     for (const item of list) {
       const id = String(item.id);
-      if (wanted.size > 0 && !wanted.has(id)) continue;
+      if (!all && !wanted.delete(id)) continue;
       if (item.installed && !item.updateAvailable && !body.force) {
         installed.push(id);
         continue;
       }
+      const version = typeof item.version === 'string' ? item.version : undefined;
+      if (version && item.installedVersion && isNewerSemver(String(item.installedVersion), version)) {
+        failed.push({ id, error: '目录版本低于已安装版本，已保留本机插件' });
+        continue;
+      }
       try {
-        const rec = await pluginManager.installFromUrl(item.url, item.sha256 ? String(item.sha256) : undefined);
+        const rec = await pluginManager.installFromUrl(item.url, item.sha256, { id, version });
+        if (!rec.active) throw new Error(rec.lastError || '插件激活失败');
         installed.push(rec.id);
       } catch (err) {
         failed.push({ id, error: err instanceof Error ? err.message : String(err) });
       }
     }
+    for (const id of wanted) failed.push({ id, error: '当前目录中找不到此插件' });
     await restoreNodeSavedSessions(pluginManager, authStore);
-    sendJson(res, 200, { ok: true, installed, failed, connectedCount: pluginManager.listSources().length });
+    sendJson(res, 200, { ok: !failed.length, stale, installed, failed, connectedCount: pluginManager.listSources().length });
     return true;
   }
 

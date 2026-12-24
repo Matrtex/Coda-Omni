@@ -236,9 +236,10 @@ public sealed partial class MainViewModel
         : "高级选项 · 自定义源与本地导入 ▾";
 
     public Visibility AllCatalogInstalledVisibility =>
-        RepoFeedItems.Count > 0 && AvailableRepoItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        RepoFeedItems.Count > 0 && RepoFeedItems.All(p => p.Installed && !p.UpdateAvailable)
+            ? Visibility.Visible : Visibility.Collapsed;
     public string AllCatalogInstalledSummary =>
-        $"全部 {RepoFeedItems.Count} 个社区平台已安装";
+        $"目录中的 {RepoFeedItems.Count} 个插件均已安装";
 
     private bool HasAnyHomeFeed =>
         RecommendTracks.Count > 0 || RecommendPlaylists.Count > 0 || RecommendAlbums.Count > 0 || LocalTracks.Count > 0;
@@ -262,6 +263,11 @@ public sealed partial class MainViewModel
     public Visibility NoRepoFeedVisibility => RepoFeedItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasDownloadableRepoItemsVisibility =>
         RepoFeedItems.Any(x => !x.Installed || x.UpdateAvailable) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility HasAdditionalPlatformsVisibility =>
+        AvailableRepoItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string CatalogBatchLabel => RepoFeedItems.Any(p => p.UpdateAvailable)
+        ? RepoFeedItems.Any(p => !p.Installed) ? "获取并更新全部" : "全部更新"
+        : "获取全部";
     public Visibility ShowDesktopClientBannerVisibility =>
         PlatformAccounts.Any(p => p.SupportsLocalQuick) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasCatalogFeedbackVisibility =>
@@ -290,12 +296,12 @@ public sealed partial class MainViewModel
 
     private void NotifyCatalogStateChanged()
     {
+        UpdateCatalogRows();
         OnPropertyChanged(nameof(EnabledPlatforms));
         OnPropertyChanged(nameof(HasPlatformsVisibility));
         OnPropertyChanged(nameof(NoPlatformsVisibility));
         OnPropertyChanged(nameof(HasRepoFeedVisibility));
         OnPropertyChanged(nameof(NoRepoFeedVisibility));
-        OnPropertyChanged(nameof(HasDownloadableRepoItemsVisibility));
         OnPropertyChanged(nameof(ShowDesktopClientBannerVisibility));
         OnPropertyChanged(nameof(EmptyHomeNeedPluginsVisibility));
         OnPropertyChanged(nameof(EmptyHomeOfflineVisibility));
@@ -422,6 +428,7 @@ public sealed partial class MainViewModel
 
     private void ApplyBootstrapSnapshot(BridgePluginClient.BootstrapSnapshot snap)
     {
+        if (snap.HasError && !snap.Stale) throw new InvalidOperationException("无法获取插件目录");
         _catalogVersion++;
         CatalogConfigured = snap.Configured;
         DiscoveryMode = snap.DiscoveryMode;
@@ -436,25 +443,33 @@ public sealed partial class MainViewModel
         }
         CatalogName = string.IsNullOrWhiteSpace(snap.CatalogName) ? "社区扩展目录" : snap.CatalogName;
         ReconcileRows(RepoFeedItems, snap.Platforms);
-        ReconcileRows(AvailableRepoItems, snap.Platforms.Where(p => !p.Installed || p.UpdateAvailable).ToArray());
-        OnPropertyChanged(nameof(AllCatalogInstalledVisibility));
-        OnPropertyChanged(nameof(AllCatalogInstalledSummary));
+        NotifyCatalogStateChanged();
+        if (snap.Stale) CatalogFeedback = CachedCatalogNotice;
+        else if (CatalogFeedback == CachedCatalogNotice) CatalogFeedback = string.Empty;
     }
 
     public async Task RefreshCatalogDiscoveryAsync()
     {
+        if (!CanManageCatalog) return;
+        _checkingCatalog = true;
+        CanManageCatalog = false;
+        CatalogFeedback = "正在检查插件更新…";
         try
         {
-            var snap = await _bridge.Plugins.GetBootstrapAsync(refresh: true);
-            ApplyBootstrapSnapshot(snap);
-            NotifyCatalogStateChanged();
-            CatalogFeedback = snap.Platforms.Count > 0
-                ? $"已刷新「{CatalogName}」，发现 {snap.Platforms.Count} 个可下载扩展"
-                : "暂未发现可用扩展，请检查网络或代理设置后重试";
+            var manifests = RefreshPluginsAsync();
+            var fresh = await RefreshDirectoryAsync(refresh: true);
+            await manifests;
+            if (!fresh) return;
+            var updates = RepoFeedItems.Count(p => p.UpdateAvailable);
+            var available = RepoFeedItems.Count(p => !p.Installed);
+            CatalogFeedback = RepoFeedItems.Count == 0 ? "目录中没有可用插件，请检查插件源"
+                : updates + available == 0 ? "当前目录中没有可用更新"
+                : $"已检查「{CatalogName}」 · {updates} 个可更新 · {available} 个可获取";
         }
-        catch (Exception ex)
+        finally
         {
-            CatalogFeedback = $"刷新目录失败：{ex.Message}";
+            _checkingCatalog = false;
+            CanManageCatalog = true;
         }
     }
 
@@ -464,8 +479,7 @@ public sealed partial class MainViewModel
         {
             var snap = await _bridge.Plugins.SetBootstrapConfigAsync(string.Empty, reset: true);
             ApplyBootstrapSnapshot(snap);
-            NotifyCatalogStateChanged();
-            CatalogFeedback = $"已恢复社区开放标签自动发现，共找到 {snap.Platforms.Count} 个扩展";
+            if (!snap.Stale) CatalogFeedback = $"已恢复社区自动发现，共找到 {snap.Platforms.Count} 个插件";
         }
         catch (Exception ex)
         {
@@ -485,8 +499,7 @@ public sealed partial class MainViewModel
         {
             var snap = await _bridge.Plugins.SetBootstrapConfigAsync(url);
             ApplyBootstrapSnapshot(snap);
-            NotifyCatalogStateChanged();
-            CatalogFeedback = $"已切换自定义扩展源「{CatalogName}」，发现 {snap.Platforms.Count} 个扩展";
+            if (!snap.Stale) CatalogFeedback = $"已切换至「{CatalogName}」，共找到 {snap.Platforms.Count} 个插件";
         }
         catch (Exception ex)
         {

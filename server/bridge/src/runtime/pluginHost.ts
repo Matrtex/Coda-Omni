@@ -12,6 +12,7 @@ import type {
   PluginRepoFeed,
 } from '@coda-omni/core';
 import { extractZipBuffer } from '../installer/zip.js';
+import { isNewerSemver } from '../installer/pluginVersion.js';
 import { activatePluginInSandbox, type RegisteredSourceRuntime } from './sandboxBuilder.js';
 
 interface PluginMetadataFile {
@@ -225,7 +226,11 @@ export class PluginHostManager {
     return rt;
   }
 
-  public async installFromZip(zipBuffer: Buffer, expectedSha256?: string): Promise<InstalledPluginRecord> {
+  public async installFromZip(
+    zipBuffer: Buffer,
+    expectedSha256?: string,
+    catalog?: { id: string; version?: string }
+  ): Promise<InstalledPluginRecord> {
     const sha256 = crypto.createHash('sha256').update(zipBuffer).digest('hex');
     if (expectedSha256 && expectedSha256.toLowerCase() !== sha256.toLowerCase()) {
       throw new Error(`插件包 SHA-256 校验失败：期望 ${expectedSha256}，实际 ${sha256}`);
@@ -253,6 +258,14 @@ export class PluginHostManager {
     }
 
     const manifest = validation.manifest;
+    // 目录可不提供摘要，覆盖前仍要核对实际下载的插件和版本。
+    if (catalog) {
+      if (catalog.id !== manifest.id || (catalog.version && isNewerSemver(catalog.version, manifest.version))) {
+        throw new Error('插件包标识或版本与目录不符，请刷新目录后重试');
+      }
+      const local = this.records.get(catalog.id)?.manifest.version;
+      if (local && isNewerSemver(local, manifest.version)) throw new Error('插件包版本低于已安装版本，已保留本机插件');
+    }
     const targetDir = path.join(this.pluginsDir, manifest.id);
     if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
     fs.mkdirSync(targetDir, { recursive: true });
@@ -281,7 +294,11 @@ export class PluginHostManager {
     return this.loadPluginFromEntry(entryMeta);
   }
 
-  public async installFromUrl(url: string, expectedSha256?: string): Promise<InstalledPluginRecord> {
+  public async installFromUrl(
+    url: string,
+    expectedSha256?: string,
+    catalog?: { id: string; version?: string }
+  ): Promise<InstalledPluginRecord> {
     const urls = [url.trim()];
     const jsdMatch = /^https:\/\/cdn\.jsdelivr\.net\/gh\/([^/]+)\/([^@]+)@([^/]+)\/(.+)$/.exec(urls[0]!);
     const rawMatch = /^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/.exec(urls[0]!);
@@ -299,7 +316,7 @@ export class PluginHostManager {
       try {
         const res = await fetch(target, { signal: AbortSignal.timeout(30_000) });
         if (!res.ok) throw new Error(`下载插件失败: HTTP ${res.status}`);
-        return await this.installFromZip(Buffer.from(await res.arrayBuffer()), expectedSha256);
+        return await this.installFromZip(Buffer.from(await res.arrayBuffer()), expectedSha256, catalog);
       } catch (err) {
         lastErr = err;
       }
@@ -388,7 +405,8 @@ export class PluginHostManager {
     const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`拉取插件源失败: HTTP ${res.status}`);
     const data = (await res.json()) as { name?: string; plugins?: Array<Record<string, unknown>> };
-    const plugins = (Array.isArray(data.plugins) ? data.plugins : []).map((item) => {
+    if (!Array.isArray(data.plugins)) throw new Error('插件目录缺少有效的 plugins 列表');
+    const plugins = data.plugins.map((item) => {
       const next = { ...item };
       const rawUrl = String(item.url || item.downloadUrl || '');
       if (rawUrl) {
