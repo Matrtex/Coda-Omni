@@ -1,4 +1,4 @@
-// Android Sleeve 风格无限二维 1:1 纯直角零缝隙错行专辑墙：120fps 全向惯性拖拽、自动缓慢巡航与纯封面美学。
+// Android 无限二维 1:1 纯直角零缝隙错行唱片墙：120fps 全向惯性拖拽、自动缓慢巡航与纯封面美学。
 
 package dev.codaomni.android.ui.components
 
@@ -42,10 +42,10 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-const val SLEEVE_ROW_STAGGER_RATIO = 0.38196601125
+const val ALBUM_WALL_ROW_STAGGER_RATIO = 0.38196601125
 private const val EXPLORE_REGION_SPAN = 4
 
-private data class VisibleSleeveTile(
+private data class VisibleAlbumWallTile(
     val key: String,
     val worldX: Float,
     val worldY: Float,
@@ -66,18 +66,18 @@ private class WallMotionState {
     var lastInteractEndNanos: Long = 0L
 }
 
-private val SLEEVE_SEAM_DARK = Color(0x16FFFFFF)
-private val SLEEVE_SEAM_LIGHT = Color(0x12000000)
+private val ALBUM_WALL_SEAM_DARK = Color(0x16FFFFFF)
+private val ALBUM_WALL_SEAM_LIGHT = Color(0x12000000)
 
-/** 计算第 row 行的确定性黄金比例水平错行偏移（px），还原 Sleeve 实体唱片墙有机错缝。 */
-fun computeSleeveRowOffsetPx(row: Int, seed: Int, tileSizePx: Float): Float {
-    val raw = row * SLEEVE_ROW_STAGGER_RATIO + seed * 0.2718281828
+/** 计算第 row 行的确定性黄金比例水平错行偏移（px），还原实体唱片墙有机错缝。 */
+fun computeAlbumWallRowOffsetPx(row: Int, seed: Int, tileSizePx: Float): Float {
+    val raw = row * ALBUM_WALL_ROW_STAGGER_RATIO + seed * 0.2718281828
     val frac = raw - floor(raw)
     return (frac * tileSizePx).toFloat()
 }
 
 /** 二维互质晶格映射：保证任意相邻水平与错行上下接触的 1:1 封面在池大小 ≥ 12 时零重复。 */
-fun resolveSleeveAlbumIndex(row: Int, col: Int, seed: Int, itemCount: Int): Int {
+fun resolveAlbumWallIndex(row: Int, col: Int, seed: Int, itemCount: Int): Int {
     if (itemCount <= 1) return 0
     val baseOffset = positiveMod(
         ((mixWallHash(seed, 0x51F2A9, 1, 7).toLong() and 0xFFFFFFFFL) % itemCount.toLong()).toInt().toLong(),
@@ -172,7 +172,7 @@ private fun mixWallHash(x: Int, y: Int, i: Int, seed: Int): Int {
     return h
 }
 
-/** 全幅通顶通边 Sleeve 风格无限二维 1:1 纯直角零缝隙错行唱片墙（纯封面零文字遮挡，轻点直达专辑详情）。 */
+/** 全幅通顶通边无限二维 1:1 纯直角零缝隙错行唱片墙（纯封面零文字遮挡，轻点直达专辑详情）。 */
 @Composable
 fun InfiniteAlbumWall(
     albums: List<AlbumItemModel>,
@@ -211,7 +211,7 @@ fun InfiniteAlbumWall(
         var visitedRegionCounter by remember(layoutSeed) { mutableIntStateOf(0) }
         var lastSyncX by remember(layoutSeed) { mutableFloatStateOf(Float.NaN) }
         var lastSyncY by remember(layoutSeed) { mutableFloatStateOf(Float.NaN) }
-        var visibleTiles by remember(layoutSeed) { mutableStateOf<List<VisibleSleeveTile>>(emptyList()) }
+        var visibleTiles by remember(layoutSeed) { mutableStateOf<List<VisibleAlbumWallTile>>(emptyList()) }
 
         fun syncVisibleTiles(force: Boolean) {
             val pool = latestAlbums
@@ -229,11 +229,11 @@ fun InfiniteAlbumWall(
 
             val minRow = floor((cyNow - overscanPx) / tilePx).toInt()
             val maxRow = floor((cyNow + viewportHeightPx + overscanPx) / tilePx).toInt()
-            val next = ArrayList<VisibleSleeveTile>(48)
+            val next = ArrayList<VisibleAlbumWallTile>(48)
             var newlyVisited = 0
 
             for (row in minRow..maxRow) {
-                val rowOffset = computeSleeveRowOffsetPx(row, layoutSeed, tilePx)
+                val rowOffset = computeAlbumWallRowOffsetPx(row, layoutSeed, tilePx)
                 val minCol = floor((cxNow - overscanPx - rowOffset) / tilePx).toInt()
                 val maxCol = floor((cxNow + viewportWidthPx + overscanPx - rowOffset) / tilePx).toInt()
                 val wy = row * tilePx
@@ -246,11 +246,11 @@ fun InfiniteAlbumWall(
                     val tileKey = "$row:$col"
                     val album = assignedAlbums.getOrPut(tileKey) {
                         if (assignedAlbums.size > 600) assignedAlbums.clear()
-                        val idx = resolveSleeveAlbumIndex(row, col, layoutSeed, pool.size)
+                        val idx = resolveAlbumWallIndex(row, col, layoutSeed, pool.size)
                         pool[idx]
                     }
                     next.add(
-                        VisibleSleeveTile(
+                        VisibleAlbumWallTile(
                             key = tileKey,
                             worldX = wx,
                             worldY = wy,
@@ -348,7 +348,7 @@ fun InfiniteAlbumWall(
         }
 
         val fallbackBg = if (isLight) Color(0xFFE9EBF0) else Color(0xFF14151A)
-        val seamColor = if (isLight) SLEEVE_SEAM_LIGHT else SLEEVE_SEAM_DARK
+        val seamColor = if (isLight) ALBUM_WALL_SEAM_LIGHT else ALBUM_WALL_SEAM_DARK
 
         Box(
             modifier = Modifier
@@ -463,7 +463,7 @@ fun InfiniteAlbumWall(
             ) {
                 for (tile in visibleTiles) {
                     key(tile.key) {
-                        SleeveAlbumTile(tile = tile, fallbackBg = fallbackBg, seamColor = seamColor)
+                        AlbumWallTile(tile = tile, fallbackBg = fallbackBg, seamColor = seamColor)
                     }
                 }
             }
@@ -472,8 +472,8 @@ fun InfiniteAlbumWall(
 }
 
 @Composable
-private fun SleeveAlbumTile(
-    tile: VisibleSleeveTile,
+private fun AlbumWallTile(
+    tile: VisibleAlbumWallTile,
     fallbackBg: Color,
     seamColor: Color,
 ) {

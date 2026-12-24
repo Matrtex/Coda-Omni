@@ -449,8 +449,8 @@ finally
     var mainCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "MainWindow.xaml.cs"));
     AssertTrue(sidebarXaml.Contains("Text=\"搜索\"") && sidebarXaml.Contains("Text=\"新发现\"") && !sidebarXaml.Contains("SidebarSearchBox"), "侧栏移除内嵌输入框，改为 Apple Music 风格「搜索」导航项与「新发现」并行");
     AssertTrue(sidebarCs.Contains("ApplyNav(BtnSearchNav, IconSearchNav, \"search\"") && sidebarCs.Contains("ApplyNav(BtnSearch, IconSearch, \"explore\""), "侧栏搜索采用放大镜图标且新发现采用指南针图标");
-    AssertTrue(searchHubXaml.Contains("SearchHubInputBox") && searchHubXaml.Contains("InfiniteAlbumWall") && searchHubXaml.Contains("OnShuffleBrowseAlbumsClick") && searchHubXaml.Contains("你的资料库") && searchHubXaml.Contains("HotKeywordsScrollViewer"), "右侧独立搜索区具备顶部居中胶囊搜索栏、全平台/资料库分段切换、热搜边缘羽化横滑带与 Sleeve 无限二维唱片墙");
-    AssertTrue(CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ComputeRowOffsetX(1, 0) > 10.0, "Sleeve 无限二维唱片墙具备黄金比例错行偏移");
+    AssertTrue(searchHubXaml.Contains("SearchHubInputBox") && searchHubXaml.Contains("InfiniteAlbumWall") && searchHubXaml.Contains("OnShuffleBrowseAlbumsClick") && searchHubXaml.Contains("你的资料库") && searchHubXaml.Contains("HotKeywordsScrollViewer"), "右侧独立搜索区具备顶部居中胶囊搜索栏、全平台/资料库分段切换、热搜边缘羽化横滑带与无限二维唱片墙");
+    AssertTrue(CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ComputeRowOffsetX(1, 0) > 10.0, "无限二维唱片墙具备黄金比例错行偏移");
     AssertTrue(!searchXaml.Contains("SearchInputBox") && searchXaml.Contains("DiscoverPageTitle") && searchXaml.Contains("返回新发现"), "新发现页保持清爽大标题页头无重复搜索框");
     AssertTrue(mainCs.Contains("e.Key == Key.K") && mainCs.Contains("SearchHubPage.FocusSearchInput()"), "全局 Ctrl+K 快捷键直达右侧搜索工作区并聚焦居中搜索栏");
 

@@ -1,4 +1,4 @@
-// Sleeve 风格无限二维 1:1 纯直角零缝隙错行专辑墙：VSync 对齐 120fps 惯性扒动、自动缓慢巡航与严格点击/拖拽分离交互层。
+// 无限二维 1:1 纯直角零缝隙错行唱片墙：VSync 对齐 120fps 惯性拖动、自动缓慢巡航与严格点击/拖拽分离交互层。
 
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;

@@ -1,4 +1,4 @@
-// Sleeve 风格无限 1:1 纯直角零缝隙错行专辑墙排布与渲染层：黄金比例错行、邻域无重晶格映射、纯封面磁贴池与悬停信息胶囊。
+// 无限 1:1 纯直角零缝隙错行唱片墙排布与渲染层：黄金比例错行、邻域无重晶格映射、纯封面磁贴池与悬停信息胶囊。
 
 using System.Collections.ObjectModel;
 using System.Windows;
@@ -19,7 +19,7 @@ public sealed partial class InfiniteAlbumWall
     private static readonly SolidColorBrush HoverSubInk = FreezeBrush(0xB8, 0xFF, 0xFF, 0xFF);
     private static readonly CubicEase HoverEase = CreateFrozenEase();
 
-    /// 计算第 row 行的确定性黄金比例水平错行偏移（px），使相邻行形成 Sleeve 实体唱片墙有机错缝。
+    /// 计算第 row 行的确定性黄金比例水平错行偏移（px），使相邻行形成实体唱片墙有机错缝。
     public static double ComputeRowOffsetX(int row, int seed, double tileSize = TileSizePx)
     {
         var raw = row * RowStaggerRatio + seed * 0.2718281828;
@@ -28,7 +28,7 @@ public sealed partial class InfiniteAlbumWall
     }
 
     /// 二维互质晶格映射：保证任意相邻水平与错行上下接触的 1:1 封面在池大小 ≥ 12 时零重复。
-    public static int ResolveSleeveAlbumIndex(int row, int col, int seed, int itemCount)
+    public static int ResolveAlbumWallIndex(int row, int col, int seed, int itemCount)
     {
         if (itemCount <= 1) return 0;
         var baseOffset = PositiveMod((int)(MixHash(seed, 0x51F2A9, 1, 7) % (uint)itemCount), itemCount);
@@ -128,7 +128,7 @@ public sealed partial class InfiniteAlbumWall
     private AlbumItem ResolveAlbumForTile(TileKey key, ObservableCollection<AlbumItem> items)
     {
         if (_assignedAlbums.TryGetValue(key, out var existing)) return existing;
-        var idx = ResolveSleeveAlbumIndex(key.Row, key.Col, LayoutSeed, items.Count);
+        var idx = ResolveAlbumWallIndex(key.Row, key.Col, LayoutSeed, items.Count);
         var picked = items[idx];
         if (_assignedAlbums.Count > 600) _assignedAlbums.Clear();
         _assignedAlbums[key] = picked;
@@ -149,7 +149,7 @@ public sealed partial class InfiniteAlbumWall
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
         ArtworkImageHelper.SetDecodeWidth(img, 280);
 
-        // Sleeve 极简纯唱片封面：零文字、零暗角渐变、零平台角标，仅留 0.5px 极细封套边线
+        // 极简纯唱片封面：零文字、零暗角渐变、零平台角标，仅留 0.5px 极细封套边线
         var inner = new Grid();
         inner.Children.Add(img);
         inner.Children.Add(new Border

@@ -1,4 +1,4 @@
-// Android 聚合搜索与 Sleeve 无限二维唱片墙页：空态全幅纯封面唱片墙 + 悬浮胶囊搜索 + 单曲/歌手/专辑结果与详情叠加层。
+// Android 聚合搜索与无限二维唱片墙页：空态全幅纯封面唱片墙 + 悬浮胶囊搜索 + 单曲/歌手/专辑结果与详情叠加层。
 
 package dev.codaomni.android.ui.screens
 
@@ -221,7 +221,7 @@ fun SearchScreen(
         )
     }
 
-    // 底层 Sleeve 全幅通顶通边唱片墙 + 悬浮顶栏搜索胶囊 + 结果与详情叠加层
+    // 底层全幅通顶通边无限唱片墙 + 悬浮顶栏搜索胶囊 + 结果与详情叠加层
     Box(modifier = Modifier.fillMaxSize()) {
         if (showWallBrowse && wallAlbums.isNotEmpty()) {
             InfiniteAlbumWall(
