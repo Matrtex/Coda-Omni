@@ -1,8 +1,8 @@
 {
   "package": "dev.codaomni.quickapp",
   "name": "Coda-Omni",
-  "versionName": "0.1.14",
-  "versionCode": 15,
+  "versionName": "0.1.15",
+  "versionCode": 16,
   "minPlatformVersion": 1100,
   "icon": "/common/logo.png",
   "features": [

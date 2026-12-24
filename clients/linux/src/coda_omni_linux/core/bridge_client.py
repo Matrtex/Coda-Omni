@@ -388,7 +388,7 @@ class BridgeClient:
         except Exception:
             return False
 
-    def check_update(self, platform: str = 'linux', current_version: str = '0.1.14') -> dict[str, Any]:
+    def check_update(self, platform: str = 'linux', current_version: str = '0.1.15') -> dict[str, Any]:
         try:
             q = urllib.parse.urlencode({'platform': platform, 'currentVersion': current_version})
             return self._request_json('GET', f'/api/update/check?{q}')

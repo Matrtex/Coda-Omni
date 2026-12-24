@@ -425,7 +425,7 @@ internal object PluginShimJs {
         openExternal: function () { return Promise.resolve(); },
         toast: function (t) { rpc.syncCall('log', { level: 'info', args: ['[Toast] ' + String(t)] }); }
       },
-      device: { platform: 'android', osVersion: 'Coda-Omni-Android/0.1.14', appVersion: '0.2.0', language: 'zh-Hans', deviceId: meta.deviceId },
+      device: { platform: 'android', osVersion: 'Coda-Omni-Android/0.1.15', appVersion: '0.2.0', language: 'zh-Hans', deviceId: meta.deviceId },
       i18n: {
         language: function () { return 'zh-Hans'; },
         text: function (key, values) {
