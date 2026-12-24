@@ -125,6 +125,48 @@ public static class LibrarySummaryTests
         SendPlaylist(fullRequest);
         Check((await full).LikedSongs.Single().Id == "liked", "完整同步仍有喜爱歌曲");
 
+        vm.LikedSongs.Clear();
+        foreach (var source in new[] { "src1", "src2" })
+            for (var i = 1; i <= 100; i++)
+                vm.LikedSongs.Add(new SongItem { SourceId = source, Id = i.ToString(), Title = $"旧曲目{i}" });
+        vm.LikedSongs.Add(new SongItem { SourceId = "local", Id = "7", Title = "本地喜欢" });
+        vm.SelectedPlatformId = "src1";
+        vm.OpenLikedView();
+        var songs = Enumerable.Range(1, 506).Select(i => new { id = i.ToString(), title = $"曲目{i}" }).ToArray();
+        var sync = vm.SyncLikedSongsAsync();
+        Check(!vm.CanSyncLiked, "同步中不重复发起请求");
+        await vm.SyncLikedSongsAsync();
+        var request = await NextAsync();
+        Check(Source(request) == "src1" && request.Request.Url!.Query == "", "按选择的平台读取完整红心");
+        Reply(request, new { likedSongs = songs.Append(songs[0]) });
+        await sync;
+        Check(vm.CanSyncLiked && vm.LikedCountBadgeText == "607", "合并 506 首，保留跨来源同号歌曲与本地红心");
+        Check(vm.CurrentLibraryTracks.Count() == 607 && vm.CurrentLibraryTracks.Last().SongKey == "local:7",
+            "完整列表末尾仍可访问本地收藏");
+        Check(vm.CurrentLibraryTracks.Take(506).Select(s => s.Id).SequenceEqual(songs.Select(s => s.id)),
+            "按云端顺序去重合并，不反转列表");
+        Check(vm.LibraryHeaderSubtitle.Contains("607"), "红心标题与侧栏同步");
+        var failedSync = vm.SyncLikedSongsAsync();
+        Reply(await NextAsync(), new { error = "模拟失败" }, 502);
+        await failedSync;
+        Check(vm.CanSyncLiked && vm.LikedSongs.Count == 607 && vm.StatusMessage.Contains("失败"),
+            "网络失败可重试，保留已加载收藏");
+
+        var playlist = new UserPlaylistItem { SourceId = "src1", Id = "long", TrackCount = 506, IsCloud = true };
+        var open = vm.OpenPlaylistAsync(playlist);
+        Reply(await NextAsync(), new { detail = new { tracks = songs.Take(150) } });
+        await open;
+        Check(!playlist.HasCompleteTracks && vm.LibraryHeaderSubtitle.Contains("已加载 150 首"), "标记不完整歌单");
+        var reload = vm.OpenPlaylistAsync(playlist);
+        Reply(await NextAsync(), new { detail = new { tracks = songs.Take(150), songs } });
+        await reload;
+        Check(playlist.HasCompleteTracks && vm.CurrentLibraryTracks.Count() == 506
+            && vm.CurrentLibraryTracks.Last().Id == "506", "重新打开补齐末页，兼容完整 songs 字段");
+        await vm.OpenPlaylistAsync(playlist).WaitAsync(TimeSpan.FromSeconds(1));
+        Check(!vm.IsLoadingPlaylist && vm.ActivePlaylistTracks.Count == 506, "完整缓存可直接复用");
+        vm.OpenLikedView();
+        vm.SelectedPlatformId = "aggregate";
+
         var switched = vm.RefreshPlatformAccountsAsync();
         foreach (var ctx in new[] { await NextAsync(), await NextAsync() })
         {

@@ -348,6 +348,9 @@ public sealed class UserPlaylistItem : INotifyPropertyChanged
     public int EffectiveCount => TrackCount > 0 ? TrackCount : Songs.Count;
 
     [JsonIgnore]
+    public bool HasCompleteTracks => Songs.Count > 0 && (!IsCloud || Songs.Count >= TrackCount);
+
+    [JsonIgnore]
     public string CountLabel => EffectiveCount > 0 ? EffectiveCount.ToString() : string.Empty;
 
     [JsonIgnore]

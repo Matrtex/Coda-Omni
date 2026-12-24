@@ -425,7 +425,11 @@ public sealed class BridgeAuthClient
         {
             return songs;
         }
-        if (detail.TryGetProperty("tracks", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        detail.TryGetProperty("tracks", out var arr);
+        if (detail.TryGetProperty("songs", out var alternate) && alternate.ValueKind == JsonValueKind.Array
+            && (arr.ValueKind != JsonValueKind.Array || alternate.GetArrayLength() > arr.GetArrayLength()))
+            arr = alternate;
+        if (arr.ValueKind == JsonValueKind.Array)
         {
             foreach (var el in arr.EnumerateArray())
             {

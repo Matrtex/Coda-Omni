@@ -422,17 +422,17 @@ public sealed partial class MainViewModel
     /// 供 3D Cover Flow 翻转查看曲目时按需解析云端歌单曲目。
     public async Task<List<SongItem>> ResolvePlaylistTracksAsync(UserPlaylistItem playlist)
     {
-        if (playlist.Songs.Count > 0) return playlist.Songs.ToList();
+        if (playlist.HasCompleteTracks) return playlist.Songs.ToList();
         if (!playlist.IsCloud) return new List<SongItem>();
         try
         {
             var tracks = await _bridge.Auth.FetchPlaylistTracksAsync(playlist.SourceId, playlist.Id);
-            playlist.Songs = tracks;
-            return tracks;
+            if (tracks.Count >= playlist.Songs.Count) playlist.Songs = tracks;
+            return playlist.Songs;
         }
-        catch
+        catch (Exception ex) when (IsRefreshFailure(ex))
         {
-            return new List<SongItem>();
+            return playlist.Songs.ToList();
         }
     }
 

@@ -34,10 +34,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     public ObservableCollection<SongItem> RecommendTracks { get; } = new();
     public ObservableCollection<UserPlaylistItem> RecommendPlaylists { get; } = new();
     public ObservableCollection<AlbumItem> RecommendAlbums { get; } = new();
-    public ObservableCollection<SongItem> LikedSongs { get; } = new();
+    public ObservableCollection<SongItem> LikedSongs { get; private set; } = new();
     public ObservableCollection<UserPlaylistItem> UserPlaylists { get; } = new();
     public ObservableCollection<PlaylistGroupItem> GroupedUserPlaylists { get; } = new();
-    public ObservableCollection<SongItem> ActivePlaylistTracks { get; } = new();
+    public ObservableCollection<SongItem> ActivePlaylistTracks { get; private set; } = new();
     public ObservableCollection<SongItem> SearchResults { get; } = new();
     public ObservableCollection<ArtistItem> SearchArtists { get; } = new();
     public ObservableCollection<AlbumItem> SearchAlbums { get; } = new();

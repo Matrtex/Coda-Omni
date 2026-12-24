@@ -147,11 +147,10 @@ public sealed partial class MainViewModel
         }
 
         var tracks = playlist.Songs;
-        if ((tracks is null || tracks.Count == 0) && playlist.IsCloud && BridgeOnline)
+        if (!playlist.HasCompleteTracks && playlist.IsCloud && BridgeOnline)
         {
             ShowToast($"正在加载歌单「{playlist.Name}」…");
-            tracks = await _bridge.Auth.FetchPlaylistTracksAsync(playlist.SourceId, playlist.Id);
-            playlist.Songs = tracks;
+            tracks = await ResolvePlaylistTracksAsync(playlist);
         }
 
         if (tracks is null || tracks.Count == 0)

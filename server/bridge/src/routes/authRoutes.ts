@@ -138,7 +138,7 @@ async function buildAuthState(
 
 export async function tryHandleAuthRoutes(
   method: string,
-  pathname: string,
+  url: URL,
   req: http.IncomingMessage,
   res: http.ServerResponse,
   pluginManager: PluginHostManager,
@@ -146,6 +146,7 @@ export async function tryHandleAuthRoutes(
   readJson: <T = Record<string, unknown>>(r: http.IncomingMessage) => Promise<T>,
   sendJson: (r: http.ServerResponse, status: number, payload: unknown) => void
 ): Promise<boolean> {
+  const { pathname } = url;
   if (method === 'GET' && pathname === '/api/auth/summary') {
     const sources = pluginManager.listAllSources();
     const platforms = await Promise.all(
@@ -365,14 +366,51 @@ export async function tryHandleAuthRoutes(
       (Array.isArray(v) ? v : []).map((x) =>
         x && typeof x === 'object' ? { ...(x as Record<string, unknown>), sourceId: id, sourceName: rt.name } : x
       );
-    const [playlists, likedSongs, albums, artists, recentSongs] = await Promise.all([
-      pluginManager.invokeCapability(id, 'library@1', 'getUserPlaylists', []).then(tag).catch(() => []),
-      pluginManager.invokeCapability(id, 'library@1', 'getLikedSongs', []).then(tag).catch(() => []),
-      pluginManager.invokeCapability(id, 'library@1', 'getUserAlbums', []).then(tag).catch(() => []),
-      pluginManager.invokeCapability(id, 'library@1', 'getFollowedArtists', []).then(tag).catch(() => []),
-      pluginManager.invokeCapability(id, 'library@1', 'getRecentSongs', [50]).then(tag).catch(() => []),
-    ]);
-    sendJson(res, 200, { sourceId: id, playlists, likedSongs, albums, artists, recentSongs });
+    const library = rt.capabilities['library@1'];
+    const summary = url.searchParams.get('summary') === 'true';
+    const canList = typeof library?.getUserPlaylists === 'function';
+    const full = typeof library?.getUserLibrary === 'function' && (!summary || !canList)
+      ? await pluginManager.invokeCapability(id, 'library@1', 'getUserLibrary', []).catch(() => null)
+      : null;
+    if (summary) {
+      // 首页只请求歌单摘要。旧插件只有完整接口时也不向客户端返回曲目。
+      const page = canList
+        ? await pluginManager.invokeCapability(id, 'library@1', 'getUserPlaylists', []).catch(() => null)
+        : full;
+      const data = page as { playlists?: unknown; items?: unknown } | null;
+      const rows = Array.isArray(page) ? page : data?.playlists ?? data?.items;
+      if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== 'object')) {
+        sendJson(res, 502, { error: '暂时无法获取歌单摘要' });
+        return true;
+      }
+      const playlists = tag(rows.map(({ tracks, songs, items, ...metadata }) => metadata));
+      sendJson(res, 200, { sourceId: id, playlists });
+      return true;
+    }
+    const pageRows = (value: unknown) => {
+      const page = value as Record<string, unknown> | null;
+      return [value, page?.items, page?.songs, page?.playlists].find(Array.isArray);
+    };
+    const fields = ['playlists', 'likedSongs', 'albums', 'artists', 'recentSongs'];
+    const data = full as Record<string, unknown> | null;
+    let pages = fields.map((field) => pageRows(data?.[field]));
+    if (!pages.some(Boolean)) {
+      // 兼容只实现单项接口的插件，真实的空列表也属于有效响应。
+      const methods = ['getUserPlaylists', 'getLikedSongs', 'getUserAlbums', 'getFollowedArtists', 'getRecentSongs'];
+      pages = await Promise.all(
+        methods.map((name) =>
+          pluginManager
+            .invokeCapability(id, 'library@1', name, name === 'getRecentSongs' ? [50] : [])
+            .then(pageRows)
+            .catch(() => undefined)
+        )
+      );
+    }
+    if (!pages.some(Boolean)) {
+      sendJson(res, 502, { error: '暂时无法获取资料库' });
+      return true;
+    }
+    sendJson(res, 200, { sourceId: id, ...Object.fromEntries(fields.map((field, i) => [field, tag(pages[i])])) });
     return true;
   }
 

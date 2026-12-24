@@ -10,7 +10,7 @@ async fn playlist_summary_is_lightweight_and_preserves_full_sync() {
     let state = BridgeState::new(dir.clone()).unwrap();
     let plugin = dir.join("fixture");
     std::fs::create_dir_all(&plugin).unwrap();
-    let sources = ["modern", "legacy", "broken", "empty", "invalid"];
+    let sources = ["modern", "legacy", "broken", "empty", "invalid", "offline", "single"];
     let manifest = json!({
         "coda": 1, "id": "summary-fixture", "name": "摘要测试", "version": "1.0.0", "main": "index.js",
         "sources": sources.map(|id| json!({"id": id, "name": id})),
@@ -35,6 +35,12 @@ module.exports.activate = function (coda) {
   register('broken', { getUserPlaylists() { throw new Error('上游临时不可用'); } });
   register('empty', { getUserPlaylists() { return []; } });
   register('invalid', { getUserPlaylists() { return { error: '上游响应异常' }; } });
+  register('offline', {
+    getUserLibrary() { throw new Error('上游临时不可用'); },
+    getUserPlaylists() { return { error: '歌单加载失败' }; },
+    getLikedSongs() { throw new Error('收藏加载失败'); }
+  });
+  register('single', { getUserLibrary: undefined, getLikedSongs() { return { items: [] }; } });
 };
 "#;
     std::fs::write(plugin.join("plugin.json"), manifest.to_string()).unwrap();
@@ -78,6 +84,11 @@ module.exports.activate = function (coda) {
         .unwrap();
     assert_eq!(full["playlists"][0]["tracks"], json!([1]));
     assert_eq!(full["likedSongs"][0]["id"], "liked");
+    let offline = http.get(format!("{base}/offline/library")).send().await.unwrap();
+    assert_eq!(offline.status().as_u16(), 502);
+    let single = http.get(format!("{base}/single/library")).send().await.unwrap();
+    assert!(single.status().is_success());
+    assert_eq!(single.json::<Value>().await.unwrap()["likedSongs"], json!([]));
     server.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
