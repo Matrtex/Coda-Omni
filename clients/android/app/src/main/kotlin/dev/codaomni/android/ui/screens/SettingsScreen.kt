@@ -89,7 +89,7 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val installedVersion = remember { AppUpdateInstaller.readInstalledVersionName(context, "0.1.12") }
+    val installedVersion = remember { AppUpdateInstaller.readInstalledVersionName(context, "0.1.13") }
     var checking by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(-1f) }
