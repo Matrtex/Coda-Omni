@@ -1,3 +1,21 @@
+## v0.1.15 (2026-12-24)
+
+### 简体中文
+
+- **Windows 和 Android 切歌（#47）** 点歌后优先请求播放地址。如果上一首还在加载，连续点按会合并为最后一次选择，播放器会取消旧歌的请求，减少等待。
+- **Windows 播放队列** 在长歌单里切歌时复用队列。打开播放页时按需查询音质，短时间内重复打开可复用当前歌曲的音质列表。
+- **Android 播放页** 封面压缩和歌词解析改在后台进行。打开评论面板后才加载评论和总数，减少切歌时同时发起的请求。
+- 本次优化随客户端更新提供。Android 手机请下载 `Coda-Omni-0.1.15-Android.apk`。Windows 首次安装请下载 `Coda-Omni-0.1.15-Windows-x64-Full-Setup.exe`，手动升级前请先从托盘退出播放器。
+
+### English
+
+- **Track switching on Windows and Android (#47)** The player requests the playback URL first. If the previous track is still loading, rapid taps are combined into one selection and the player cancels requests for skipped tracks.
+- **Windows queue** The player reuses the queue when you move through a long playlist. Opening Now Playing requests quality options on demand and can reuse the current track’s recent results.
+- **Android Now Playing** Cover compression and lyric parsing run in the background. Comments and their count load when you open the comments panel, reducing network requests during playback changes.
+- Update the app to get these changes. For Android phones, download `Coda-Omni-0.1.15-Android.apk`. For a first Windows installation, download `Coda-Omni-0.1.15-Windows-x64-Full-Setup.exe`. Quit the player from the tray before a manual upgrade.
+
+---
+
 ## v0.1.14 (2026-12-24)
 
 ### 简体中文
