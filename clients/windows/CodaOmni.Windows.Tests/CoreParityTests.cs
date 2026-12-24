@@ -5,6 +5,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
 using CodaOmni.Windows.Models;
 using CodaOmni.Windows.Services;
 using CodaOmni.Windows.ViewModels;
@@ -388,6 +389,8 @@ finally
     AssertTrue(progressBarCs.Contains("SetCurrentValue(ValueProperty, _dragValue)") && !progressBarCs.Contains("Value = _dragValue;"), "进度条拖拽后通过 SetCurrentValue 完整保留 OneWay 实时进度绑定");
 
     var trayMenuXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Dialogs", "TrayContextMenuWindow.xaml"));
+    var mainCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "MainWindow.xaml.cs"));
+    var trayCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Services", "Platform", "SystemTrayService.cs"));
     var deskLyricsXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Dialogs", "DesktopLyricsWindow.xaml"));
     var shelfCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "HorizontalCarouselShelf.xaml.cs"));
     var qualityXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "QualityPickerPopover.xaml"));
@@ -395,6 +398,16 @@ finally
     var cardPlayXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "CardPlayButton.xaml"));
     var cardPlayCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "CardPlayButton.xaml.cs"));
     AssertTrue(trayMenuXaml.Contains("LiquidGlassSurface") && trayMenuXaml.Contains("锁定桌面歌词"), "系统托盘菜单采用统一液态玻璃与完整播控/桌面歌词功能");
+    var minimize = Regex.Match(mainCs, @"private void MinimizeToTray\(\)\s*\{[^}]*\}").Value;
+    var restore = Regex.Match(mainCs, @"private void RestoreFromTray\(\)\s*\{[^}]*\}").Value;
+    AssertTrue(mainCs.Contains("MinimizeToTray();") && minimize.Contains("EnsureTrayAttached();") && minimize.Contains("Hide();")
+        && mainCs.Contains("_tray.RestoreRequested += (_, _) => Dispatcher.Invoke(RestoreFromTray)")
+        && restore.Contains("Show();") && restore.Contains("Activate();"),
+        "关闭到托盘后隐藏主窗口，点击托盘图标可重新显示并激活窗口");
+    var trayFlags = Regex.Matches(trayCs, @"data\.uFlags\s*=\s*([^;]+);").Select(match => match.Groups[1].Value);
+    AssertTrue(!minimize.Contains("_tray.") && !trayCs.Contains("data.szInfo")
+        && trayFlags.SequenceEqual(new[] { "NifMessage | NifIcon | NifTip", "NifTip" }),
+        "静默入托盘只注册图标、鼠标回调与悬浮文本，不发送系统通知");
     AssertTrue(!deskLyricsXaml.Contains("#CC161820") && deskLyricsXaml.Contains("LiquidWaveFillBrush"), "桌面歌词移除深色实底盒并启用液态水波进度覆盖");
     AssertTrue(shelfCs.Contains("NotifyVerticalPageScroll") && shelfCs.Contains("IsShelfComfortablyInViewport"), "横向歌单货架具备纵向滚动防误触锁与可见性校验");
     AssertTrue(qualityXaml.Contains("OptionsPanel") && qualityCs.Contains("RebuildOptions") && nowPlayingXaml.Contains("CommentsBadgeText"), "正在播放页具备动态平台音质切换与评论数量展示");
@@ -446,7 +459,6 @@ finally
     // 17. Apple Music 风格左侧「搜索」导航 + 右侧独立搜索工作区（类别浏览 + 全部声源/资料库双域切换 + Ctrl+K 聚焦）
     var searchXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "SearchPageView.xaml"));
     var searchHubXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "SearchHubView.xaml"));
-    var mainCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "MainWindow.xaml.cs"));
     AssertTrue(sidebarXaml.Contains("Text=\"搜索\"") && sidebarXaml.Contains("Text=\"新发现\"") && !sidebarXaml.Contains("SidebarSearchBox"), "侧栏移除内嵌输入框，改为 Apple Music 风格「搜索」导航项与「新发现」并行");
     AssertTrue(sidebarCs.Contains("ApplyNav(BtnSearchNav, IconSearchNav, \"search\"") && sidebarCs.Contains("ApplyNav(BtnSearch, IconSearch, \"explore\""), "侧栏搜索采用放大镜图标且新发现采用指南针图标");
     AssertTrue(searchHubXaml.Contains("SearchHubInputBox") && searchHubXaml.Contains("InfiniteAlbumWall") && searchHubXaml.Contains("OnShuffleBrowseAlbumsClick") && searchHubXaml.Contains("你的资料库") && searchHubXaml.Contains("HotKeywordsScrollViewer"), "右侧独立搜索区具备顶部居中胶囊搜索栏、全平台/资料库分段切换、热搜边缘羽化横滑带与无限二维唱片墙");

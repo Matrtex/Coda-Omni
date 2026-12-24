@@ -1,4 +1,4 @@
-// Windows 原生系统托盘后台常驻服务：基于 Win32 Shell_NotifyIconW 零依赖实现托盘图标、气泡提示、左键还原与右键播控菜单。
+// Windows 原生系统托盘服务，管理托盘图标、悬浮文本、左键还原与右键播控菜单。
 
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -21,8 +21,6 @@ public sealed class SystemTrayService : IDisposable
     private const uint NifMessage = 0x00000001;
     private const uint NifIcon = 0x00000002;
     private const uint NifTip = 0x00000004;
-    private const uint NifInfo = 0x00000010;
-    private const uint NiifInfo = 0x00000001;
 
     private const uint MfString = 0x00000000;
     private const uint MfSeparator = 0x00000800;
@@ -39,7 +37,6 @@ public sealed class SystemTrayService : IDisposable
     private nint _hwnd;
     private nint _hIcon;
     private bool _iconAdded;
-    private bool _balloonShown;
     private bool _disposed;
     private string _tooltip = "Coda-Omni · 正在运行";
     private Func<bool>? _isPlayingProvider;
@@ -76,18 +73,6 @@ public sealed class SystemTrayService : IDisposable
         var data = CreateBaseNotifyData();
         data.uFlags = NifTip;
         data.szTip = Truncate(_tooltip, 127);
-        Shell_NotifyIconW(NimModify, ref data);
-    }
-
-    public void ShowMinimizedBalloonOnce()
-    {
-        if (!_iconAdded || _disposed || _balloonShown) return;
-        _balloonShown = true;
-        var data = CreateBaseNotifyData();
-        data.uFlags = NifInfo;
-        data.szInfoTitle = "Coda-Omni 已最小化到系统托盘";
-        data.szInfo = "音乐将继续在后台运行，点击托盘图标即可随时还原主窗口。";
-        data.dwInfoFlags = NiifInfo;
         Shell_NotifyIconW(NimModify, ref data);
     }
 
