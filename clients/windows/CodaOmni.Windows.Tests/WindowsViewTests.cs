@@ -25,6 +25,7 @@ internal static class WindowsViewTests
                     try
                     {
                         count = VerifySearchHub(app);
+                        count += await PlaybackQualityTests.RunAsync();
                         count += await PlatformCatalogTests.RunAsync();
                         count += await TrackSchedulingTests.RunAsync();
                     }
