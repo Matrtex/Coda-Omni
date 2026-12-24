@@ -16,8 +16,8 @@ public sealed partial class MainViewModel
     private string _closeBehavior = "ask";
     private double? _desktopLyricsCenterX;
     private double? _desktopLyricsTop;
-    private string _updateStatusText = "当前版本 v0.1.13 · 点击「检查更新」获取最新发行版与热更新";
-    private string _latestVersionLabel = "v0.1.13";
+    private string _updateStatusText = "当前版本 v0.1.14 · 点击「检查更新」获取最新发行版与热更新";
+    private string _latestVersionLabel = "v0.1.14";
     private string _releaseNotesText = "Coda-Omni 是一款跨全平台纯净原生音乐客户端，采用 PolyForm Noncommercial 1.0.0 开源协议，坚持零 WebView、高性能与液态玻璃美学。";
     private string _releaseUrl = "https://github.com/Matrtex/Coda-Omni/releases";
     private string _updateAssetName = string.Empty;
@@ -103,7 +103,7 @@ public sealed partial class MainViewModel
         get
         {
             var ver = Assembly.GetExecutingAssembly().GetName().Version;
-            return ver is not null ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "0.1.13";
+            return ver is not null ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "0.1.14";
         }
     }
 

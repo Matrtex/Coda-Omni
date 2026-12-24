@@ -4,7 +4,7 @@ import type http from 'node:http';
 import { sendJson } from '../http/requestUtils.js';
 
 const DEFAULT_UPDATE_REPO = 'Matrtex/Coda-Omni';
-const CURRENT_VERSION = '0.1.13';
+const CURRENT_VERSION = '0.1.14';
 
 function parseSemver(ver: string): [number, number, number] {
   const clean = ver.trim().replace(/^[vV]/, '').split(/[-+]/)[0] || '0.0.0';
