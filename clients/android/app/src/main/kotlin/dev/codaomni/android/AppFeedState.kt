@@ -18,12 +18,45 @@ import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.RecommendBundleModel
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.aggregateSearchBundleStreaming
+import dev.codaomni.shared.fetchSourceLibrary
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
+
+// 仅在本次刷新复用首个登录平台的喜欢列表，null 表示本次没有读取该列表。
+internal data class HomeLibraries(
+    val playlists: List<PlaylistItemModel> = emptyList(),
+    val likedSongs: List<SongModel>? = null,
+)
+
+internal suspend fun fetchHomeLibraries(
+    sourceIds: List<String>,
+    likedSourceId: String?,
+    fetchPlaylists: suspend (String) -> List<PlaylistItemModel>,
+    fetchLocalLibrary: suspend (String) -> Pair<List<PlaylistItemModel>, List<SongModel>>,
+): HomeLibraries = coroutineScope {
+    val libraries = sourceIds.distinct().map { sourceId ->
+        async {
+            try {
+                if (sourceId == likedSourceId) {
+                    val (playlists, liked) = fetchLocalLibrary(sourceId)
+                    HomeLibraries(playlists, liked)
+                } else {
+                    HomeLibraries(fetchPlaylists(sourceId))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                HomeLibraries()
+            }
+        }
+    }.awaitAll()
+    HomeLibraries(libraries.flatMap { it.playlists }, libraries.firstNotNullOfOrNull { it.likedSongs })
+}
 
 @Stable
 class AppFeedState {
@@ -162,8 +195,9 @@ class AppFeedState {
         authPlatforms: List<PlatformAccountModel>,
         sourceId: String = homeSourceId,
         forceRefresh: Boolean = false,
+        likedSourceId: String? = null,
         onSnapshotReady: ((RecommendBundleModel) -> Unit)? = null,
-    ) {
+    ): List<SongModel>? {
         val validSource = if (sourceId == "aggregate" ||
             authPlatforms.any { it.enabled && it.sourceId.equals(sourceId, ignoreCase = true) }
         ) {
@@ -181,7 +215,7 @@ class AppFeedState {
             homeInitialized = true
             homeLoading = false
             homeRefreshing = false
-            return
+            return null
         }
 
         val hasVisibleData = homeBundle.tracks.isNotEmpty() || homeBundle.playlists.isNotEmpty() || homeUserPlaylists.isNotEmpty()
@@ -193,15 +227,20 @@ class AppFeedState {
                 (validSource == "aggregate" || pf.sourceId.equals(validSource, ignoreCase = true))
         }
 
-        val (fetchedBundle, fetchedPlaylists) = coroutineScope {
+        val (fetchedBundle, libraries) = coroutineScope {
             val bundleDeferred = async { runCatching { bridge.fetchRecommendBundle(filterId) }.getOrDefault(RecommendBundleModel()) }
-            val plDeferred = targetLibs.map { pf ->
-                async { runCatching { bridge.fetchSourcePlaylists(pf.sourceId) }.getOrDefault(emptyList()) }
+            val fetched = fetchHomeLibraries(
+                sourceIds = targetLibs.map { it.sourceId },
+                likedSourceId = if (bridge.remoteBridgeOnline) null else likedSourceId,
+                fetchPlaylists = bridge::fetchSourcePlaylists,
+            ) { source ->
+                withContext(Dispatchers.IO) { bridge.pluginEngine.fetchSourceLibrary(source) }
             }
-            bundleDeferred.await() to plDeferred.awaitAll().flatten()
+            bundleDeferred.await() to fetched
         }
 
-        if (homeReqSeq.get() != reqId) return
+        if (homeReqSeq.get() != reqId) return libraries.likedSongs
+        val fetchedPlaylists = libraries.playlists
         if (fetchedBundle.tracks.isNotEmpty() || fetchedBundle.playlists.isNotEmpty() || fetchedBundle.albums.isNotEmpty() || fetchedPlaylists.isNotEmpty()) {
             homeSourceCache[validSource] = fetchedBundle to fetchedPlaylists
         }
@@ -213,6 +252,7 @@ class AppFeedState {
         if (validSource == "aggregate") {
             onSnapshotReady?.invoke(fetchedBundle)
         }
+        return libraries.likedSongs
     }
 
     /** 流式并发拉取新发现页热词与单曲/歌手/专辑：最快平台约 300ms 率先呈现，旧请求自动失效不闪现。 */

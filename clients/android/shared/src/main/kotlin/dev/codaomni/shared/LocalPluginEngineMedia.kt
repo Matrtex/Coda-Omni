@@ -3,9 +3,12 @@
 package dev.codaomni.shared
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -108,11 +111,11 @@ suspend fun LocalPluginEngine.fetchRecommendBundle(pluginId: String? = null): Re
 suspend fun LocalPluginEngine.searchSongs(keyword: String, sourceId: String = "aggregate"): List<SongModel> = coroutineScope {
     val kw = keyword.trim()
     if (kw.isEmpty()) return@coroutineScope emptyList()
-    val hosts = enabledHosts()
     val targets = if (sourceId.isBlank() || sourceId.equals("aggregate", true)) {
-        hosts
+        enabledHosts()
     } else {
-        hosts.filter { it.first.sourceId.equals(sourceId, true) }
+        // 单源检索也用于评论回退，不要为每个候选重新等待全部沙盒。
+        listOfNotNull(findHostForSource(sourceId))
     }
     val buckets = targets.map { (rec, host) ->
         async(Dispatchers.IO) {
@@ -252,9 +255,11 @@ private suspend fun invokeResolveAudio(
     var resolvedTier = quality
     var lastUnavailable: ResolvedAudioModel? = null
     for (tier in tiers) {
+        currentCoroutineContext().ensureActive()
         val cand = runCatching {
             host.invoke(sourceId, "playback.audio@1", "getAudioSource", JSONArray().put(songObj).put(tier)) as? JSONObject
         }.getOrNull() ?: runCatching {
+            currentCoroutineContext().ensureActive()
             host.invoke(
                 sourceId,
                 "playback.audio@1",
@@ -304,6 +309,7 @@ private suspend fun invokeResolveAudio(
         sourceName = sourceName,
     )
     val effDur = if (targetDurationMs > 0L) targetDurationMs else song.durationMs
+    currentCoroutineContext().ensureActive()
     return validateResolvedAudioStream(rawModel, effDur) ?: lastUnavailable
 }
 
@@ -315,6 +321,7 @@ suspend fun LocalPluginEngine.resolveLyrics(song: SongModel): Triple<String?, St
             val res = runCatching {
                 host.invoke(rec.sourceId, "lyrics@1", "getLyrics", JSONArray().put(songToPluginJson(song))) as? JSONObject
             }.getOrNull()
+            currentCoroutineContext().ensureActive()
             if (res != null) {
                 val main = res.optJSONObject("main")?.optString("text")?.ifBlank { null }
                     ?: res.optString("lrc").ifBlank { null }
@@ -327,7 +334,17 @@ suspend fun LocalPluginEngine.resolveLyrics(song: SongModel): Triple<String?, St
     // 通用开源 LRCLIB 社区兜底歌词
     val qTitle = URLEncoder.encode(song.title, "UTF-8")
     val qArtist = URLEncoder.encode(song.artistText.substringBefore('/').trim(), "UTF-8")
-    val resp = DirectHttp.get("https://lrclib.net/api/get?track_name=$qTitle&artist_name=$qArtist")
+    currentCoroutineContext().ensureActive()
+    val resp = DirectHttp.awaitPluginRequest(currentCoroutineContext()[Job]) { onOpen ->
+        DirectHttp.send(
+            method = "GET",
+            url = "https://lrclib.net/api/get?track_name=$qTitle&artist_name=$qArtist",
+            contentType = null,
+            bodyBytes = null,
+            readTimeoutMs = 12_000,
+            onOpen = onOpen,
+        )
+    }
     val json = resp?.jsonOrNull()
     val synced = json?.optString("syncedLyrics")?.ifBlank { null } ?: json?.optString("plainLyrics")?.ifBlank { null }
     return Triple(synced, null, null)
@@ -343,6 +360,7 @@ suspend fun LocalPluginEngine.fetchCommentsWithTotal(song: SongModel, sort: Stri
             if (parsed != null && (parsed.first.isNotEmpty() || parsed.second > 0L)) return parsed
         }
     }
+    currentCoroutineContext().ensureActive()
     val query = "${song.title} ${song.artistText.substringBefore('/').trim()}".trim()
     val others = enabledHosts().filter { (rec, host) ->
         !rec.sourceId.equals(song.sourceId, true) &&

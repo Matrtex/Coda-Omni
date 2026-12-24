@@ -2,6 +2,8 @@
 
 package dev.codaomni.shared
 
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlin.math.abs
 
 private val COVER_MARKERS = listOf(
@@ -111,7 +113,7 @@ internal fun isSuspiciouslyShortAudioBytes(contentLength: Long, targetDurationMs
 }
 
 /** 轻量 HEAD 校验远端音频流，剔除版权语音提示短音频并准确标记未申报的试听片段。 */
-internal fun validateResolvedAudioStream(audio: ResolvedAudioModel, targetDurationMs: Long): ResolvedAudioModel? {
+internal suspend fun validateResolvedAudioStream(audio: ResolvedAudioModel, targetDurationMs: Long): ResolvedAudioModel? {
     if (audio.isTrial) return audio
     val lower = audio.url.lowercase()
     if (!lower.startsWith("http://") && !lower.startsWith("https://")) return audio
@@ -121,7 +123,9 @@ internal fun validateResolvedAudioStream(audio: ResolvedAudioModel, targetDurati
     ) {
         return audio
     }
-    val (code, ct, len) = DirectHttp.headAudioMeta(audio.url, audio.headers) ?: return audio
+    val (code, ct, len) = DirectHttp.awaitPluginRequest(currentCoroutineContext()[Job]) { onOpen ->
+        DirectHttp.headAudioMeta(audio.url, audio.headers, onOpen = onOpen)
+    } ?: return audio
     if (code == 403 || code == 404 || code == 410) return null
     if (code >= 400) return audio
     val ctLow = ct.lowercase()

@@ -1,4 +1,4 @@
-// 切歌立即取消旧曲目的网络与文件读取，评论仅在面板可见时按需请求。
+// 切歌优先解析音频，稳定后再加载歌词和当前面板需要的音质、评论。
 
 using System.IO;
 using CodaOmni.Windows.Models;
@@ -9,12 +9,16 @@ namespace CodaOmni.Windows.ViewModels;
 public sealed partial class MainViewModel
 {
     private CancellationTokenSource? _trackRequest;
+    private CancellationTokenSource? _metadataRequest;
+    private Task<bool> _metadataReady = Task.FromResult(true);
     private CancellationTokenSource? _commentRequest;
     private CancellationTokenSource? _qualityRequest;
+    private Task _qualityRefresh = Task.CompletedTask;
     private CancellationTokenSource? _qualitySwitchCts;
     private readonly SemaphoreSlim _qualitySwitchLock = new(1, 1);
     private string? _currentAudioUrl;
-    private bool _qualityQueryFailed;
+    private (int Plugins, int Accounts, string Bridge) _qualityContext;
+    private long _qualityRefreshAfter;
     private IReadOnlyList<TrackQualityOptionItem> _playbackProfile = [];
     private string _currentAudioQualityId = string.Empty;
     private IReadOnlyList<TrackQualityOptionItem> _currentTrackQualities = [];
@@ -43,32 +47,51 @@ public sealed partial class MainViewModel
         _qualitySwitchCts?.Cancel();
         _qualityRequest?.Cancel();
         _qualityRequest = null;
+        _qualityRefresh = Task.CompletedTask;
         _currentAudioUrl = null;
         CurrentQualitySourceName = string.Empty;
-        _qualityQueryFailed = false;
+        _qualityRefreshAfter = 0;
         _playbackProfile = [];
         CurrentTrackQualities = [];
         CurrentAudioQualityId = string.Empty;
         QualityLabel = "音质未知";
     }
 
-    // 查询目录独立于播放和歌词；重新进入舞台或展开菜单时可反映登录、插件更新后的档位。
+    // 仅复用当前歌曲最近一次成功的目录，刷新账号、插件或更换桥接后立即失效。
     public async Task RefreshTrackQualitiesAsync()
     {
         var song = CurrentSong;
-        if (song is null || !BridgeOnline || !string.IsNullOrWhiteSpace(song.LocalPath) || _qualityRequest != null) return;
+        var gen = _loadGeneration;
+        if (song is null || !string.IsNullOrWhiteSpace(song.LocalPath) || !await _metadataReady ||
+            !BridgeOnline || gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
+        var context = (_pluginVersion, _accountVersion, BridgeUrl);
+        if (_qualityContext == context && (!_qualityRefresh.IsCompleted || Environment.TickCount64 < _qualityRefreshAfter))
+        {
+            await _qualityRefresh;
+            return;
+        }
+        _qualityRequest?.Cancel();
+        _qualityContext = context;
+        _qualityRefreshAfter = 0;
+        _qualityRefresh = QueryTrackQualitiesAsync(song, gen, context);
+        await _qualityRefresh;
+    }
+
+    private async Task QueryTrackQualitiesAsync(SongItem song, long gen, (int, int, string) context)
+    {
         using var request = new CancellationTokenSource();
         _qualityRequest = request;
         try
         {
             var result = await _bridge.Media.QueryTrackQualitiesAsync(song, request.Token);
-            if (request.IsCancellationRequested || !ReferenceEquals(CurrentSong, song)) return;
-            _qualityQueryFailed = result is null;
+            if (request.IsCancellationRequested || gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)
+                || context != (_pluginVersion, _accountVersion, BridgeUrl)) return;
             if (result is null)
             {
                 if (CurrentTrackQualities.Count == 0) CurrentTrackQualities = _playbackProfile;
                 return;
             }
+            _qualityRefreshAfter = Environment.TickCount64 + 30_000;
             _playbackProfile = [];
             CurrentQualitySourceName = result.SourceName;
             CurrentTrackQualities = result.Qualities;
@@ -82,26 +105,36 @@ public sealed partial class MainViewModel
 
     private async Task LoadAndPlayAsync(SongItem song)
     {
+        var gen = ++_loadGeneration;
+        var superseding = _trackRequest is not null;
         _trackRequest?.Cancel();
+        _metadataRequest?.Cancel();
         _commentRequest?.Cancel();
         using var request = new CancellationTokenSource();
         _trackRequest = request;
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _metadataReady = ready.Task;
+        var handedOff = false;
         try
         {
-            await LoadSongAsync(song, ++_loadGeneration, request.Token);
+            await LoadSongAsync(song, gen, superseding, request.Token);
+            if (request.IsCancellationRequested || gen != _loadGeneration) return;
+            _ = LoadMetadataAsync(song, gen, ready);
+            handedOff = true;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (_trackRequest == request) StatusMessage = $"加载曲目失败：{ex.Message}";
+            if (!request.IsCancellationRequested && gen == _loadGeneration) StatusMessage = $"加载曲目失败：{ex.Message}";
         }
         finally
         {
+            if (!handedOff) ready.TrySetResult(false);
             if (_trackRequest == request) _trackRequest = null;
         }
     }
 
-    private async Task LoadSongAsync(SongItem song, long gen, CancellationToken ct)
+    private async Task LoadSongAsync(SongItem song, long gen, bool superseding, CancellationToken ct)
     {
         FlushListeningRecord(false);
         _audio.StopForTrackSwitch();
@@ -125,33 +158,20 @@ public sealed partial class MainViewModel
         {
             _currentAudioUrl = song.LocalPath;
             QualityLabel = "本地原文件";
-            _audio.PlayUri(new Uri(song.LocalPath));
+            _playUri(new Uri(song.LocalPath));
             _sessionStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             StatusMessage = $"正在播放：{song.Title} - {song.ArtistText}";
-
-            if (!string.IsNullOrWhiteSpace(song.LocalLrcPath) && File.Exists(song.LocalLrcPath))
-            {
-                var lrcText = await File.ReadAllTextAsync(song.LocalLrcPath, ct);
-                if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
-                ApplyParsedLyrics(LyricParser.ParseLrc(lrcText));
-                return;
-            }
         }
         else if (BridgeOnline)
         {
-            // 音频流、平台单曲音质目录与歌词真并发拉取，切歌后零串行等待
-            var lyricsTask = _bridge.Media.ResolveLyricsAsync(song, ct);
-            _ = RefreshTrackQualitiesAsync();
+            // 只合并上次解析尚未结束时的连点，正常点歌直接发起请求。
+            if (superseding) await Task.Delay(90, ct);
+            ct.ThrowIfCancellationRequested();
             var outcome = await _bridge.Media.ResolveAudioDetailedAsync(song, PreferredQuality, allowQualityDowngrade: true, ct);
             if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
 
-            // 仅在单曲查询失败后使用解析响应的静态声明，避免两次响应到达顺序改变可选档位。
-            if (string.IsNullOrEmpty(CurrentQualitySourceName)) CurrentQualitySourceName = outcome.SourceName;
-            if (_qualityRequest is not null || _qualityQueryFailed)
-            {
-                _playbackProfile = outcome.AvailableQualities;
-                if (_qualityQueryFailed) CurrentTrackQualities = _playbackProfile;
-            }
+            CurrentQualitySourceName = outcome.SourceName;
+            _playbackProfile = outcome.AvailableQualities;
 
             if (!outcome.IsPlayable)
             {
@@ -167,7 +187,7 @@ public sealed partial class MainViewModel
             _currentAudioUrl = outcome.Url;
             CurrentAudioQualityId = outcome.QualityId;
             QualityLabel = outcome.QualityLabel;
-            _audio.PlayUri(new Uri(outcome.Url!));
+            _playUri(new Uri(outcome.Url!));
             _sessionStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             StatusMessage = outcome.IsTrial && !string.IsNullOrWhiteSpace(outcome.Message)
                 ? outcome.Message
@@ -176,35 +196,51 @@ public sealed partial class MainViewModel
             {
                 ShowToast(outcome.Message);
             }
-
-            var (lrc, trans, roman) = await lyricsTask;
-            if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
-            if (!string.IsNullOrWhiteSpace(lrc))
-            {
-                ApplyParsedLyrics(LyricParser.ParseLrc(lrc, trans, filterMetadata: true, roman));
-            }
-            else
-            {
-                CurrentLyricLine = "暂无同步歌词";
-            }
-            return;
         }
+        else CurrentLyricLine = "暂无同步歌词";
+    }
 
-        if (BridgeOnline)
+    // 同一插件可能串行执行请求。短暂等待切歌稳定后再放行辅助查询，播放调用方无需等待歌词。
+    private async Task LoadMetadataAsync(SongItem song, long gen, TaskCompletionSource<bool> ready)
+    {
+        using var request = new CancellationTokenSource();
+        _metadataRequest = request;
+        var ct = request.Token;
+        bool Current() => !ct.IsCancellationRequested && gen == _loadGeneration && ReferenceEquals(CurrentSong, song);
+        try
         {
-            var (lrc, trans, roman) = await _bridge.Media.ResolveLyricsAsync(song, ct);
-            if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
-            if (!string.IsNullOrWhiteSpace(lrc))
-            {
-                ApplyParsedLyrics(LyricParser.ParseLrc(lrc, trans, filterMetadata: true, roman));
-            }
-            else
+            var localLyrics = !string.IsNullOrWhiteSpace(song.LocalPath) && File.Exists(song.LocalLrcPath);
+            if (!localLyrics && BridgeOnline) await Task.Delay(180, ct);
+            if (!Current()) return;
+            var lyrics = !localLyrics && BridgeOnline && _currentAudioUrl is not null
+                ? _bridge.Media.ResolveLyricsAsync(song, ct)
+                : null;
+            ready.TrySetResult(true);
+            if (ActivePage == "lyrics") _ = RefreshTrackQualitiesAsync();
+            if (_currentAudioUrl is null) return;
+
+            string? lrc = null, trans = null, roman = null;
+            if (localLyrics) lrc = await File.ReadAllTextAsync(song.LocalLrcPath!, ct);
+            else if (lyrics is not null) (lrc, trans, roman) = await lyrics;
+            if (!Current()) return;
+            if (string.IsNullOrWhiteSpace(lrc))
             {
                 CurrentLyricLine = "暂无同步歌词";
+                return;
             }
-            return;
+            var parsed = await Task.Run(() => LyricParser.ParseLrc(lrc, trans, filterMetadata: true, roman), ct);
+            if (Current()) ApplyParsedLyrics(parsed);
         }
-        CurrentLyricLine = "暂无同步歌词";
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (Current()) CurrentLyricLine = "歌词加载失败";
+        }
+        finally
+        {
+            ready.TrySetResult(false);
+            if (_metadataRequest == request) _metadataRequest = null;
+        }
     }
 
     public async Task SwitchCommentSortAsync(string sort)
@@ -231,6 +267,7 @@ public sealed partial class MainViewModel
         IsLoadingComments = true;
         try
         {
+            if (!await _metadataReady || request.IsCancellationRequested || !ReferenceEquals(CurrentSong, song)) return;
             var (fetched, total) = await _bridge.Media.FetchCommentsWithTotalAsync(song, targetSort, request.Token);
             if (request.IsCancellationRequested || !ReferenceEquals(CurrentSong, song)) return;
             Comments.Clear();
@@ -240,7 +277,7 @@ public sealed partial class MainViewModel
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (_commentRequest == request) StatusMessage = $"未能加载评论：{ex.Message}";
+            if (!request.IsCancellationRequested && _commentRequest == request) StatusMessage = $"未能加载评论：{ex.Message}";
         }
         finally
         {

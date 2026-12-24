@@ -111,6 +111,7 @@ internal fun AppPlaybackOverlays(
                 onCycleLoopMode = { playback.cycleLoopMode() },
                 onCycleSleepTimer = { playback.cycleSleepTimer() },
                 onSelectQuality = { qualityId -> playback.switchQuality(qualityId) },
+                onCommentsVisibilityChanged = playback::showComments,
                 onSwitchCommentSort = { sort -> playback.switchCommentSort(sort) },
                 onSubmitCommentNote = { note -> playback.submitLocalCommentNote(note) },
                 onAdjustLyricOffset = { playback.adjustLyricOffset(it) },

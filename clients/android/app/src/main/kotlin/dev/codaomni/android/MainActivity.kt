@@ -83,7 +83,6 @@ import dev.codaomni.shared.fetchBootstrap
 import dev.codaomni.shared.fetchSourceLibraryLikedSongs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -194,48 +193,48 @@ private fun CodaOmniAndroidApp(
     }
 
     suspend fun refreshEngineData(forceRefresh: Boolean = false) {
-        bridgeOnline = bridge.checkHealth()
-        plugins.clear()
-        if (bridgeOnline) {
-            plugins.addAll(bridge.listPlugins())
-        }
+        val refreshId = ++refreshNonce
+        val online = bridge.checkHealth()
+        val nextPlugins = if (online) bridge.listPlugins() else emptyList()
         val nextPlatforms = bridge.fetchAuthSummary()
+        if (refreshId != refreshNonce) return
+        bridgeOnline = online
+        plugins.clear()
+        plugins.addAll(nextPlugins)
         authPlatforms = nextPlatforms
-        refreshNonce += 1
+        val firstLib = nextPlatforms.firstOrNull { it.enabled && it.loggedIn && it.hasLibrary }
         // 原子并发刷新主页推荐与全部已登录平台云端歌单，并持久化首屏快照供下次冷启动秒显
-        feedState.loadHomeAtomically(
+        val homeLikes = feedState.loadHomeAtomically(
             bridge = bridge,
             authPlatforms = nextPlatforms,
             forceRefresh = forceRefresh,
+            likedSourceId = firstLib?.sourceId?.takeIf { likedTracks.isEmpty() },
             onSnapshotReady = { localStore.saveHomeSnapshot(it) },
         )
+        if (refreshId != refreshNonce) return
         // 后台低优先级预热社区目录并同步最新平台权重，不阻塞首屏交互
         scope.launch {
             if (!feedState.hubCatalogInitialized) {
                 val cat = runCatching { bridge.fetchBootstrap() }.getOrNull()
+                if (refreshId != refreshNonce) return@launch
                 if (cat != null) {
                     feedState.hubCatalog = cat
                     feedState.hubCatalogInitialized = true
                     val synced = bridge.fetchAuthSummary()
+                    if (refreshId != refreshNonce) return@launch
                     if (synced.map { it.sourceId to it.order } != authPlatforms.map { it.sourceId to it.order }) {
                         authPlatforms = synced
                     }
                 }
             }
-            if (likedTracks.isEmpty()) {
-                val firstLib = nextPlatforms.firstOrNull { it.enabled && it.loggedIn && it.hasLibrary }
-                if (firstLib != null) {
-                    val cloudLiked = runCatching { bridge.fetchSourceLibraryLikedSongs(firstLib.sourceId) }.getOrDefault(emptyList())
-                    if (cloudLiked.isNotEmpty()) {
-                        likedTracks.addAll(cloudLiked)
-                        localStore.saveLikedSongs(likedTracks)
-                    }
+            if (likedTracks.isEmpty() && firstLib != null) {
+                val cloudLiked = homeLikes ?: runCatching {
+                    bridge.fetchSourceLibraryLikedSongs(firstLib.sourceId)
+                }.getOrDefault(emptyList())
+                if (refreshId == refreshNonce && likedTracks.isEmpty() && cloudLiked.isNotEmpty()) {
+                    likedTracks.addAll(cloudLiked)
+                    localStore.saveLikedSongs(likedTracks)
                 }
-            }
-            // 延后错峰预热「新发现」，避免与用户刚打开应用时的点击抢占插件宿主锁
-            if (!feedState.discoverInitialized && nextPlatforms.any { it.enabled }) {
-                delay(650L)
-                feedState.loadDiscover(bridge, nextPlatforms)
             }
         }
     }

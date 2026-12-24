@@ -32,7 +32,7 @@ fun rememberPlaybackCoordinator(
         val ctrl = coordinator.mediaController
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) {
+                if (state == Player.STATE_ENDED && !coordinator.isResolvingTrack) {
                     coordinator.playNext(manual = false)
                 }
             }
@@ -91,7 +91,7 @@ fun rememberPlaybackCoordinator(
 
     LaunchedEffect(coordinator.mediaController) {
         while (true) {
-            val playing = coordinator.mediaController?.let { ctrl ->
+            val playing = coordinator.mediaController?.takeUnless { coordinator.isResolvingTrack }?.let { ctrl ->
                 coordinator.isPlaying = ctrl.isPlaying
                 coordinator.positionMs = ctrl.currentPosition.coerceAtLeast(0L)
                 if (ctrl.duration > 0L) coordinator.durationMs = ctrl.duration

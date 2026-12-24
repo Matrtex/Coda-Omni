@@ -157,9 +157,21 @@ pub(super) fn coda_fetch<'js>(
 
     Function::new(ctx, Async(move |ctx: Ctx<'js>, request: String| {
         let state = state.clone();
+        let media_request = super::js_runtime::media_request();
         async move {
             let args = serde_json::from_str(&request).unwrap_or(Value::Null);
-            let (meta, body) = match run_coda_fetch(state, args).await {
+            let fetch = run_coda_fetch(state, args);
+            let response = if let Some(mut cancel) = media_request {
+                // 取消优先，阻止旧曲目在 catch 中继续访问备用地址。
+                tokio::select! {
+                    biased;
+                    _ = cancel.changed() => Err(("cancelled", "当前曲目请求已取消".to_string())),
+                    result = fetch => result,
+                }
+            } else {
+                fetch.await
+            };
+            let (meta, body) = match response {
                 Ok(data) => data,
                 Err((code, message)) => {
                     let error = Exception::from_message(ctx.clone(), &message)?;

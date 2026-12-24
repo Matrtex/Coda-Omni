@@ -9,10 +9,37 @@ use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Fun
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 const MEMORY_LIMIT_BYTES: usize = 128 * 1024 * 1024;
 const DEFAULT_CALL_TIMEOUT_SECS: u64 = 20;
+
+tokio::task_local! {
+    static MEDIA_REQUEST: watch::Receiver<()>;
+}
+
+// 只约束当前曲目的网络读取，登录、资料库写入等操作仍按原顺序执行到结束。
+pub(super) fn media_request() -> Option<watch::Receiver<()>> {
+    MEDIA_REQUEST.try_with(Clone::clone).ok()
+}
+
+async fn run_media_call<T>(
+    reply: &mut oneshot::Sender<Result<Value, String>>,
+    call: impl std::future::Future<Output = T>,
+) -> T {
+    let (lifetime, cancel) = watch::channel(());
+    let scoped = MEDIA_REQUEST.scope(cancel, call);
+    tokio::pin!(scoped);
+    tokio::select! {
+        biased;
+        _ = reply.closed() => {
+            // 让插件收到请求中止并执行自己的清理，避免丢下旧 Promise 与下一首歌共用上下文。
+            drop(lifetime);
+            scoped.await
+        }
+        result = &mut scoped => result,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxKind {
@@ -263,12 +290,19 @@ pub async fn spawn_sandbox_actor(
                             capability,
                             method,
                             args_json,
-                            reply,
+                            mut reply,
                         } => {
                             if reply.is_closed() {
                                 continue;
                             }
-                            let res: Result<Value, String> = js_ctx
+                            let media_read = kind == SandboxKind::Coda && matches!(
+                                (capability.as_str(), method.as_str()),
+                                ("lyrics@1", "getLyrics")
+                                    | ("coda.comments@1", "getComments")
+                                    | ("comments@1", "getSongComments")
+                                    | ("playback.audio@1", "getTrackQualities" | "getAudioSource")
+                            );
+                            let call = js_ctx
                                 .async_with(async |ctx| {
                                     let globals = ctx.globals();
                                     let inv: Function = globals
@@ -281,9 +315,13 @@ pub async fn spawn_sandbox_actor(
                                     let wrapped: Value =
                                         serde_json::from_str(&raw).map_err(|e| e.to_string())?;
                                     Ok::<Value, String>(wrapped.get("ok").cloned().unwrap_or(Value::Null))
-                                })
-                                .await
-                                .map_err(|e| format!("QuickJS 调用调度失败: {e:?}"))
+                                });
+                            let outcome = if media_read {
+                                run_media_call(&mut reply, call).await
+                            } else {
+                                call.await
+                            };
+                            let res = outcome.map_err(|e| format!("QuickJS 调用调度失败: {e:?}"))
                                 .and_then(|r| r);
                             let _ = reply.send(res);
                         }
