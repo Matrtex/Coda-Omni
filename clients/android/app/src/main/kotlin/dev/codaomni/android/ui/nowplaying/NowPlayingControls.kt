@@ -39,11 +39,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -92,7 +95,6 @@ import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
 import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
 import dev.codaomni.android.ui.components.iosLiquidGlass
-import dev.codaomni.shared.MusicFormatters
 import dev.codaomni.shared.QualityTierOption
 import kotlin.math.roundToInt
 
@@ -421,7 +423,7 @@ internal fun FluidThinScrubber(
 internal fun QualityPillTrigger(
     qualityLabel: String,
     expanded: Boolean,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val chevronAngleState = animateFloatAsState(
@@ -447,13 +449,13 @@ internal fun QualityPillTrigger(
                 isLight = false,
                 pressGlowProvider = { pressGlowState.value },
             )
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(start = 11.dp, end = 7.dp, top = 4.dp, bottom = 4.dp),
+            .then(if (onClick == null) Modifier else Modifier.clickable(interaction, null, onClick = onClick))
+            .padding(start = 11.dp, end = if (onClick == null) 11.dp else 7.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
-            text = qualityLabel.ifBlank { "无损" },
+            text = qualityLabel.ifBlank { "当前音质" },
             color = Color.White.copy(alpha = 0.92f),
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
@@ -461,13 +463,15 @@ internal fun QualityPillTrigger(
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
-        CodaSfIcon(
-            glyph = CodaSfGlyph.ChevronDown,
-            contentDescription = "切换播放音质",
-            tint = Color.White.copy(alpha = 0.84f),
-            size = 11.dp,
-            modifier = Modifier.graphicsLayer { rotationZ = chevronAngleState.value },
-        )
+        if (onClick != null) {
+            CodaSfIcon(
+                glyph = CodaSfGlyph.ChevronDown,
+                contentDescription = "切换播放音质",
+                tint = Color.White.copy(alpha = 0.84f),
+                size = 11.dp,
+                modifier = Modifier.graphicsLayer { rotationZ = chevronAngleState.value },
+            )
+        }
     }
 }
 
@@ -481,8 +485,7 @@ internal fun QualityPickerDropdown(
     onSelectQuality: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activeId = MusicFormatters.normalizeQuality(preferredQuality)
-    val items = qualities.ifEmpty { MusicFormatters.qualityTiers }
+    if (qualities.size < 2) return
     val headerTitle = if (sourceName.isNotBlank()) "$sourceName · 播放音质" else "选择播放音质"
     AnimatedVisibility(
         visible = visible,
@@ -503,13 +506,15 @@ internal fun QualityPickerDropdown(
         Column(
             modifier = Modifier
                 .width(248.dp)
+                .heightIn(max = 320.dp)
                 .iosLiquidGlass(
                     cornerRadius = 18.dp,
                     tintAlpha = 0.88f,
                     elevation = 20.dp,
                     isLight = false,
                 )
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
@@ -521,9 +526,9 @@ internal fun QualityPickerDropdown(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             )
-            items.forEach { tier ->
+            qualities.forEach { tier ->
                 val canSelect = tier.available && tier.selectable
-                val selected = activeId.equals(tier.id, ignoreCase = true)
+                val selected = preferredQuality == tier.id
                 val rowAlpha = if (canSelect) 1f else 0.42f
                 Row(
                     modifier = Modifier

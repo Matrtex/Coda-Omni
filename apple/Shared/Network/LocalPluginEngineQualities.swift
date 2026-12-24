@@ -2,13 +2,23 @@
 
 import Foundation
 
+func resolvedQualityId(_ audio: [String: Any], requested: String) -> String {
+    let id = jsonStr(audio, "quality")
+    if !id.isEmpty { return id }
+    let alternate = jsonStr(audio, "qualityId")
+    return alternate.isEmpty ? requested : alternate
+}
+
+func isTrialAudio(_ audio: [String: Any]) -> Bool {
+    (audio["isTrial"] as? Bool) == true || (audio["trial"] as? Bool) == true || (audio["status"] as? String) == "trial_only"
+}
+
 extension LocalPluginEngine {
     public func getTrackQualities(song: SongModel) async -> TrackQualitiesResult {
         guard let (rec, host) = await findHost(forSource: song.sourceId) else {
             return TrackQualitiesResult(sourceId: song.sourceId)
         }
-        let profile = readPluginProfileDict(rec)
-        var dynamicTiers: [AudioQualityTier] = []
+        var response: [String: Any] = [:]
         if host.hasCapability(sourceId: rec.sourceId, cap: "playback.audio@1"),
            let raw = try? await host.invoke(
                sourceId: rec.sourceId,
@@ -16,32 +26,14 @@ extension LocalPluginEngine {
                method: "getTrackQualities",
                args: [songToPluginDict(song)]
            ) {
-            if let rows = raw as? [[String: Any]] {
-                dynamicTiers = rows.compactMap(parseTrackQualityTier)
+            if let rows = raw as? [Any] {
+                response["qualities"] = rows
             } else if let dict = raw as? [String: Any] {
-                dynamicTiers = parseTrackQualitiesDict(dict, fallbackSourceId: rec.sourceId, fallbackSourceName: rec.name).qualities
+                response = dict
             }
         }
-
-        let finalTiers: [AudioQualityTier]
-        if !dynamicTiers.isEmpty {
-            finalTiers = dynamicTiers
-        } else if let rows = profile?["qualities"] as? [[String: Any]] {
-            finalTiers = rows.compactMap(parseTrackQualityTier)
-        } else {
-            finalTiers = []
-        }
-
-        let defaultQuality = (profile?["defaultQuality"] as? String) ?? finalTiers.first(where: { $0.available })?.id
-        let supportsSwitch = (profile?["supportsQualitySwitch"] as? Bool)
-            ?? (finalTiers.filter { $0.available && $0.selectable }.count > 1)
-        return TrackQualitiesResult(
-            sourceId: rec.sourceId,
-            sourceName: rec.name,
-            supportsQualitySwitch: supportsSwitch,
-            defaultQuality: defaultQuality,
-            qualities: finalTiers
-        )
+        response["profile"] = readPluginProfileDict(rec)
+        return parseTrackQualitiesDict(response, fallbackSourceId: rec.sourceId, fallbackSourceName: rec.name)
     }
 
     func invokeAudioSourceStrict(
@@ -83,10 +75,10 @@ extension LocalPluginEngine {
             }
             let url = jsonStr(r, "url")
             if !url.isEmpty {
-                let q = jsonStr(r, "quality").isEmpty ? tier : jsonStr(r, "quality")
+                let q = resolvedQualityId(r, requested: tier)
                 let br = (r["bitrate"] as? Double) ?? (r["bitrate"] as? Int).map(Double.init)
                 let hdrs = (r["headers"] as? [String: String]) ?? [:]
-                let isTrial = (r["isTrial"] as? Bool) ?? (r["trial"] as? Bool) ?? false
+                let isTrial = isTrialAudio(r)
                 let label = isTrial ? "试听片段 · 30s" : MusicFormatters.formatQualityLabel(quality: q, bitrate: br)
                 return ResolvedAudioResult(
                     url: url,
@@ -108,12 +100,10 @@ extension LocalPluginEngine {
               let sources = manifest["sources"] as? [[String: Any]] else {
             return nil
         }
-        for (idx, src) in sources.enumerated() {
+        for src in sources {
             let sid = jsonStr(src, "id")
-            if sid.lowercased() == rec.sourceId.lowercased() || idx == 0 {
-                if let profile = src["profile"] as? [String: Any] {
-                    return profile
-                }
+            if sid.lowercased() == rec.sourceId.lowercased() {
+                return src["profile"] as? [String: Any]
             }
         }
         return nil

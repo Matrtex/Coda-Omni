@@ -170,8 +170,8 @@ public partial class NowPlayingPageView
             var badgeCenterBottom = StageQualityBadge.TranslatePoint(
                 new Point(StageQualityBadge.ActualWidth * 0.5, StageQualityBadge.ActualHeight),
                 StageRoot);
-            const double popoverWidth = 212.0;
-            const double estimatedPopoverHeight = 194.0;
+            const double popoverWidth = 228.0;
+            var estimatedPopoverHeight = 36.0 + Math.Min(10, Vm?.CurrentTrackQualities.Count ?? 0) * 29.0;
             var leftOffset = Math.Clamp(badgeCenterBottom.X - popoverWidth * 0.5, 16.0, Math.Max(16.0, StageRoot.ActualWidth - popoverWidth - 16.0));
             var topOffset = badgeCenterBottom.Y + 6.0;
             var maxTop = Math.Max(16.0, StageRoot.ActualHeight - estimatedPopoverHeight - 14.0);
@@ -204,6 +204,7 @@ public partial class NowPlayingPageView
             StageBokehCacheHost,
             Vm.CurrentTrackQualities,
             Vm.CurrentQualitySourceName);
+        if (QualityPicker.IsOpen) _ = Vm.RefreshTrackQualitiesAsync();
     }
 
     private async void OnQualitySelected(string quality)
@@ -222,19 +223,21 @@ public partial class NowPlayingPageView
         }
     }
 
+    private void SyncQualityPicker()
+    {
+        PositionQualityPickerBelowBadge();
+        QualityPicker.Open(
+            Vm?.CurrentAudioQualityId ?? string.Empty,
+            Vm?.IsStageBrightBackdrop ?? false,
+            StageBokehCacheHost,
+            instant: true,
+            options: Vm?.CurrentTrackQualities,
+            sourceName: Vm?.CurrentQualitySourceName);
+    }
+
     public void OpenQualityPickerPreview(bool open)
     {
-        if (open)
-        {
-            PositionQualityPickerBelowBadge();
-            QualityPicker.Open(
-                Vm?.CurrentAudioQualityId ?? Vm?.PreferredQuality ?? "lossless",
-                Vm?.IsStageBrightBackdrop ?? false,
-                StageBokehCacheHost,
-                instant: true,
-                options: Vm?.CurrentTrackQualities,
-                sourceName: Vm?.CurrentQualitySourceName);
-        }
+        if (open) SyncQualityPicker();
         else QualityPicker.Close(instant: true);
     }
 }

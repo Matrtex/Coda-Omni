@@ -9,7 +9,6 @@ from pathlib import Path
 
 from .core.bridge_client import BridgeClient
 from .core.models import (
-    QUALITY_NAMES,
     ListeningRecord,
     LyricLine,
     Song,
@@ -17,7 +16,6 @@ from .core.models import (
     find_active_lyric_index,
     format_comment_count_compact,
     format_duration,
-    normalize_quality,
     parse_lrc,
     scan_local_audio_files,
 )
@@ -43,6 +41,7 @@ from .ui.player_helpers import (
     refresh_queue_popover,
     refresh_sidebar_rail,
 )
+from .ui.quality_picker import QualityPicker
 from .ui.theme import apply_coda_css
 
 EMPTY_TRACK_TOAST = '当前暂无正在播放的音乐，请先在主页或搜索中选择歌曲'
@@ -71,7 +70,6 @@ def main() -> int:
             self.favorites: list[Song] = []
             self.lyrics: list[LyricLine] = []
             self.lyric_offset_ms = 0
-            self.preferred_quality = 'lossless'
             self.comment_sort = 'hot'
             self.comment_total = 0
             self.disclaimer_accepted = False
@@ -105,6 +103,11 @@ def main() -> int:
                 )
             except Exception:
                 pass
+
+        def do_shutdown(self) -> None:
+            if hasattr(self, 'quality_picker'):
+                self.quality_picker.close()
+            super().do_shutdown()
 
         def do_activate(self) -> None:
             self.is_light_theme = self._load_theme_pref()
@@ -156,6 +159,9 @@ def main() -> int:
             split.set_content(Adw.NavigationPage.new(content_wrap, '音乐空间'))
             self.root_stack = Gtk.Stack(vexpand=True, hexpand=True)
             self.root_stack.add_named(split, 'browse')
+            if hasattr(self, 'quality_picker'):
+                self.quality_picker.close()
+            self.quality_picker = QualityPicker(Gtk, GLib, self)
             self.root_stack.add_named(build_lyrics_page(Gtk, self), 'lyrics')
             self._last_browse_page = 'home'
             root_box.append(self.root_stack)
@@ -260,7 +266,9 @@ def main() -> int:
             self.plugin_status_label.set_text(f'已从跨端快照合并 {len(added)} 首我喜欢的曲目')
 
         def on_save_bridge(self, _btn: object) -> None:
-            self.bridge.set_base_url(self.bridge_entry.get_text())
+            previous = self.bridge.base_url
+            if self.bridge.set_base_url(self.bridge_entry.get_text()) != previous:
+                self.quality_picker.reset_bridge()
             self.refresh_bridge()
 
         def refresh_bridge(self) -> None:
@@ -357,38 +365,6 @@ def main() -> int:
                 return
             self.root_stack.set_visible_child_name('lyrics')
 
-        def switch_quality(self, quality: str) -> None:
-            normalized = normalize_quality(quality)
-            self.preferred_quality = normalized
-            label = QUALITY_NAMES.get(normalized, normalized)
-            if hasattr(self, 'quality_btn') and hasattr(self.quality_btn, 'set_label'):
-                self.quality_btn.set_label(f'{label} ▾')
-            for qk, btn in getattr(self, 'quality_option_buttons', {}).items():
-                if qk == normalized:
-                    btn.add_css_class('active')
-                elif hasattr(btn, 'remove_css_class'):
-                    btn.remove_css_class('active')
-
-            song = self.engine.current_song
-            if not song:
-                self.show_toast(f'已切换偏好音质：{label}')
-                return
-            if song.local_path:
-                self.show_toast('本地离线曲目默认以原始无损品质播放')
-                return
-
-            pos_ms = self.engine.get_position_ms()
-            resolved = self.bridge.resolve_audio(song, normalized)
-            if resolved:
-                self.engine.play_uri(resolved[0])
-                if pos_ms > 500:
-                    self.engine.seek_ms(pos_ms)
-                if hasattr(self, 'quality_btn') and hasattr(self.quality_btn, 'set_label'):
-                    self.quality_btn.set_label(f'{resolved[1]} ▾')
-                self.show_toast(f'已切换音质：{resolved[1]}')
-            else:
-                self.show_toast(f'切换「{label}」音质失败，已保持当前流')
-
         def adjust_offset(self, delta_ms: int) -> None:
             self.lyric_offset_ms += delta_ms
             self.offset_label.set_text(f'歌词偏移：{self.lyric_offset_ms / 1000.0:+.1f}s')
@@ -439,6 +415,7 @@ def main() -> int:
 
         def _play_current(self) -> None:
             song = self.engine.current_song
+            preferred = self.quality_picker.bind(song)
             if not song:
                 return
             self._session_started_ms = int(time.time() * 1000)
@@ -450,11 +427,10 @@ def main() -> int:
                     self.lyrics = []
                 self._render_comments([], 0)
             else:
-                resolved = self.bridge.resolve_audio(song, self.preferred_quality)
+                resolved = self.bridge.resolve_audio(song, preferred)
                 if resolved:
-                    self.engine.play_uri(resolved[0])
-                    if hasattr(self, 'quality_btn') and hasattr(self.quality_btn, 'set_label'):
-                        self.quality_btn.set_label(f'{resolved[1]} ▾')
+                    self.engine.play_uri(resolved.url)
+                    self.quality_picker.set_audio(song, resolved)
                 lrc, trans, roman = self.bridge.resolve_lyrics(song)
                 self.lyrics = parse_lrc(lrc or '', trans, romanization_lrc=roman)
                 items, total = self.bridge.fetch_comments_with_total(song, sort=self.comment_sort)

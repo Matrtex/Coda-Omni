@@ -14,7 +14,7 @@ public sealed class WindowsAppSettings
     /// 点击右上角关闭按钮时的行为：ask（首次询问）/ minimize（最小化到托盘）/ exit（直接退出）。
     public string CloseBehavior { get; set; } = "ask";
 
-    /// 默认优先播放音质：lossless / high / standard。
+    /// 保存插件声明的音质标识，重启后仍可匹配自定义档位。
     public string PreferredQuality { get; set; } = "lossless";
 
     /// 播放音量（0.0 ~ 1.0）。
@@ -83,10 +83,8 @@ public sealed class LocalLibraryService
     {
         var loaded = ReadJson<WindowsAppSettings>(_settingsPath) ?? new WindowsAppSettings();
         loaded.CloseBehavior = NormalizeCloseBehavior(loaded.CloseBehavior);
-        if (loaded.PreferredQuality is not ("lossless" or "high" or "standard"))
-        {
-            loaded.PreferredQuality = "lossless";
-        }
+        loaded.PreferredQuality = string.IsNullOrWhiteSpace(loaded.PreferredQuality)
+            ? "lossless" : loaded.PreferredQuality.Trim();
         loaded.Volume = double.IsFinite(loaded.Volume) ? Math.Clamp(loaded.Volume, 0.0, 1.0) : 0.85;
         if (loaded.LoopMode is not ("all" or "one" or "shuffle" or "none"))
         {

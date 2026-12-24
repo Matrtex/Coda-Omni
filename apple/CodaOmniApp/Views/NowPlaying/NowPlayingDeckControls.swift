@@ -74,28 +74,27 @@ struct NowPlayingQualityButton: View {
     @Binding var showQualityPicker: Bool
 
     var body: some View {
-        Button(action: {
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.76)) {
-                showQualityPicker.toggle()
+        let expandable = !audio.availableQualities.isEmpty
+        Group {
+            if expandable {
+                Button(action: {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.76)) {
+                        showQualityPicker.toggle()
+                    }
+                }) {
+                    qualityPill(expandable: true)
+                }
+                .buttonStyle(.plain)
+            } else {
+                qualityPill(expandable: false)
             }
-        }) {
-            HStack(spacing: 5) {
-                Text(audio.qualityLabel)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.92))
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundColor(.white.opacity(0.76))
-                    .rotationEffect(.degrees(showQualityPicker ? 180 : 0))
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 3.5)
-            .codaLiquidGlass(in: Capsule(), interactive: true, isOverlay: true)
         }
-        .buttonStyle(.plain)
+        .onChange(of: audio.currentSong?.songKey) { _ in showQualityPicker = false }
+        .onChange(of: expandable) { canExpand in
+            if !canExpand { showQualityPicker = false }
+        }
         .overlay(alignment: .bottom) {
-            if showQualityPicker {
+            if expandable && showQualityPicker {
                 qualityPickerPopover
                     .offset(y: -34)
                     .transition(.scale(scale: 0.90, anchor: .bottom).combined(with: .opacity))
@@ -103,10 +102,28 @@ struct NowPlayingQualityButton: View {
         }
     }
 
+    private func qualityPill(expandable: Bool) -> some View {
+        HStack(spacing: 5) {
+            Text(audio.qualityLabel)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(.white.opacity(0.92))
+                .lineLimit(1)
+            if expandable {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(.white.opacity(0.76))
+                    .rotationEffect(.degrees(showQualityPicker ? 180 : 0))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 3.5)
+        .codaLiquidGlass(in: Capsule(), interactive: expandable, isOverlay: true)
+    }
+
     private var qualityPickerPopover: some View {
-        let tiers = audio.availableQualities.isEmpty ? AudioQualityTier.allTiers : audio.availableQualities
+        let tiers = audio.availableQualities
         let headerTitle = audio.qualitySourceName.isEmpty ? "选择播放音质" : "\(audio.qualitySourceName) · 播放音质"
-        let activeId = audio.currentQualityId.lowercased()
+        let activeId = audio.currentQualityId
         return VStack(alignment: .leading, spacing: 2) {
             Text(headerTitle)
                 .font(.system(size: 10.5, weight: .semibold))
@@ -116,37 +133,42 @@ struct NowPlayingQualityButton: View {
                 .padding(.top, 3)
                 .padding(.bottom, 4)
 
-            ForEach(tiers) { tier in
-                let canSelect = tier.available && tier.selectable
-                let isSelected = activeId == tier.id.lowercased()
-                Button(action: {
-                    guard canSelect else { return }
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
-                        showQualityPicker = false
-                    }
-                    Task { await audio.switchQuality(to: tier.id) }
-                }) {
-                    HStack(spacing: 8) {
-                        if isSelected {
-                            Circle().fill(Color.white).frame(width: 5.5, height: 5.5)
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(tiers) { tier in
+                        let canSelect = tier.available && tier.selectable
+                        let isSelected = activeId == tier.id
+                        Button(action: {
+                            guard canSelect else { return }
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                                showQualityPicker = false
+                            }
+                            Task { await audio.switchQuality(to: tier.id) }
+                        }) {
+                            HStack(spacing: 8) {
+                                if isSelected {
+                                    Circle().fill(Color.white).frame(width: 5.5, height: 5.5)
+                                }
+                                Text(tier.title)
+                                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                                    .foregroundColor(.white.opacity((isSelected ? 0.98 : 0.86) * (canSelect ? 1.0 : 0.42)))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(canSelect ? tier.badge : (tier.reason ?? "不可用"))
+                                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                    .foregroundColor(.white.opacity(canSelect ? 0.52 : 0.36))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 28)
+                            .background(isSelected ? Color.white.opacity(0.14) : Color.clear, in: IosSquircleShape(radius: 9))
                         }
-                        Text(tier.title)
-                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundColor(.white.opacity((isSelected ? 0.98 : 0.86) * (canSelect ? 1.0 : 0.42)))
-                            .lineLimit(1)
-                        Spacer()
-                        Text(canSelect ? tier.badge : (tier.reason ?? "不可用"))
-                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                            .foregroundColor(.white.opacity(canSelect ? 0.52 : 0.36))
-                            .lineLimit(1)
+                        .disabled(!canSelect)
+                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background(isSelected ? Color.white.opacity(0.14) : Color.clear, in: IosSquircleShape(radius: 9))
                 }
-                .disabled(!canSelect)
-                .buttonStyle(.plain)
             }
+            .frame(height: CGFloat(min(6, tiers.count)) * 30)
         }
         .padding(6)
         .frame(width: 232)

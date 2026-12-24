@@ -116,7 +116,7 @@ export const NowPlayingOverlay: React.FC = () => {
   const liked = isSongLiked(currentSong);
   const activeQualityKey = currentAudio?.quality || currentQualityId || preferences.preferredQuality;
   const matchedQualityOption = trackQualities.find(
-    (item) => item.id.trim().toLowerCase() === activeQualityKey.trim().toLowerCase()
+    (item) => item.id.trim() === activeQualityKey.trim()
   );
   const qualityText = currentAudio?.quality
     ? formatQualityLabel(currentAudio.quality, {
@@ -308,7 +308,7 @@ export const NowPlayingOverlay: React.FC = () => {
               </div>
             </div>
 
-            {/* 极简无粗点细轨进度条 + 居中弹性 6 档音质下拉选择器 */}
+            {/* 极简无粗点细轨进度条 + 当前插件的音质下拉选择器 */}
             <div>
               <input
                 type="range"
@@ -339,6 +339,7 @@ export const NowPlayingOverlay: React.FC = () => {
                 <span>{formatDuration(positionMs)}</span>
 
                 <QualityPickerPopover
+                  key={getSongKey(currentSong)}
                   badgeText={qualityText}
                   activeQualityId={activeQualityKey}
                   qualities={trackQualities}

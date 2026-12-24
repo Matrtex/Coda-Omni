@@ -7,6 +7,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+internal fun JSONObject.resolvedQualityId(requested: String): String =
+    optCleanString("quality").ifBlank { optCleanString("qualityId", requested) }
+
+internal fun JSONObject.isTrialAudio(): Boolean =
+    optBoolean("isTrial", false) || optBoolean("trial", false) || optString("status") == "trial_only"
+
 internal fun parseTrackQualityOption(obj: JSONObject?): QualityTierOption? {
     if (obj == null) return null
     val id = obj.optCleanString("id").ifBlank { obj.optCleanString("quality") }
@@ -31,32 +37,38 @@ internal fun parseTrackQualityOption(obj: JSONObject?): QualityTierOption? {
     )
 }
 
+private fun JSONArray?.parseTiers(): List<QualityTierOption> {
+    if (this == null) return emptyList()
+    return buildList {
+        for (i in 0 until length()) {
+            val row = when (val value = opt(i)) {
+                is JSONObject -> value
+                is String -> JSONObject().put("id", value)
+                else -> continue
+            }
+            parseTrackQualityOption(row)?.let { add(it) }
+        }
+    }.distinctBy { it.id }
+}
+
 internal fun parseTrackQualitiesJson(
     root: JSONObject?,
     fallbackSourceId: String,
     fallbackSourceName: String = "",
+    profile: JSONObject? = root?.optJSONObject("profile"),
 ): TrackQualitiesModel {
-    if (root == null) {
-        return TrackQualitiesModel(sourceId = fallbackSourceId, sourceName = fallbackSourceName)
-    }
-    val arr = root.optJSONArray("qualities")
-    val list = buildList {
-        if (arr != null) {
-            for (i in 0 until arr.length()) {
-                parseTrackQualityOption(arr.optJSONObject(i))?.let { add(it) }
-            }
-        }
-    }
-    val sourceId = root.optCleanString("sourceId", fallbackSourceId)
-    val sourceName = root.optCleanString("sourceName", fallbackSourceName)
-    val defaultQuality = root.optCleanStringOrNull("defaultQuality")
-    val supportsSwitch = root.optBoolean("supportsQualitySwitch", list.count { it.available && it.selectable } > 1)
+    val rows = root?.optJSONArray("qualities").parseTiers()
+        .ifEmpty { root?.optJSONArray("items").parseTiers() }
+        .ifEmpty { profile?.optJSONArray("qualities").parseTiers() }
+    val declared = root?.optCleanStringOrNull("defaultQuality") ?: profile?.optCleanStringOrNull("defaultQuality")
+    val enabled = profile?.optBoolean("supportsQualitySwitch", true) ?: true
     return TrackQualitiesModel(
-        sourceId = sourceId,
-        sourceName = sourceName,
-        supportsQualitySwitch = supportsSwitch,
-        defaultQuality = defaultQuality,
-        qualities = list,
+        sourceId = root?.optCleanString("sourceId", fallbackSourceId) ?: fallbackSourceId,
+        sourceName = root?.optCleanString("sourceName", fallbackSourceName) ?: fallbackSourceName,
+        supportsQualitySwitch = root?.optBoolean("supportsQualitySwitch", enabled) ?: enabled,
+        defaultQuality = rows.firstOrNull { it.id == declared && it.available && it.selectable }?.id
+            ?: rows.firstOrNull { it.available && it.selectable }?.id,
+        qualities = rows,
     )
 }
 
@@ -67,21 +79,15 @@ private fun readPluginProfileJson(rec: InstalledLocalPlugin): JSONObject? {
     val sources = manifest.optJSONArray("sources") ?: return null
     for (i in 0 until sources.length()) {
         val src = sources.optJSONObject(i) ?: continue
-        val sid = src.optCleanString("id")
-        if (sid.equals(rec.sourceId, true) || i == 0) {
-            val profile = src.optJSONObject("profile")
-            if (profile != null) return profile
-        }
+        if (src.optCleanString("id").equals(rec.sourceId, true)) return src.optJSONObject("profile")
     }
     return null
 }
 
 suspend fun LocalPluginEngine.getTrackQualities(song: SongModel): TrackQualitiesModel {
-    val pair = findHostForSource(song.sourceId)
-        ?: return TrackQualitiesModel(sourceId = song.sourceId)
-    val (rec, host) = pair
+    val (rec, host) = findHostForSource(song.sourceId) ?: return TrackQualitiesModel(sourceId = song.sourceId)
     val profile = readPluginProfileJson(rec)
-    val pluginRes = if (host.hasCapability(rec.sourceId, "playback.audio@1")) {
+    val raw = if (host.hasCapability(rec.sourceId, "playback.audio@1")) {
         withTimeoutOrNull(4_000L) {
             runCatching {
                 host.invoke(rec.sourceId, "playback.audio@1", "getTrackQualities", JSONArray().put(songToPluginJson(song)))
@@ -90,44 +96,10 @@ suspend fun LocalPluginEngine.getTrackQualities(song: SongModel): TrackQualities
     } else {
         null
     }
-    val dynamicQualities = when (pluginRes) {
-        is JSONArray -> buildList {
-            for (i in 0 until pluginRes.length()) {
-                parseTrackQualityOption(pluginRes.optJSONObject(i))?.let { add(it) }
-            }
-        }
-        is JSONObject -> {
-            val arr = pluginRes.optJSONArray("qualities") ?: pluginRes.optJSONArray("items")
-            buildList {
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        parseTrackQualityOption(arr.optJSONObject(i))?.let { add(it) }
-                    }
-                }
-            }
-        }
-        else -> emptyList()
+    val response = when (raw) {
+        is JSONArray -> JSONObject().put("qualities", raw)
+        is JSONObject -> raw
+        else -> null
     }
-    val finalQualities = if (dynamicQualities.isNotEmpty()) {
-        dynamicQualities
-    } else {
-        val arr = profile?.optJSONArray("qualities")
-        buildList {
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    parseTrackQualityOption(arr.optJSONObject(i))?.let { add(it) }
-                }
-            }
-        }
-    }
-    val defaultQuality = profile?.optCleanStringOrNull("defaultQuality") ?: finalQualities.firstOrNull { it.available }?.id
-    val supportsSwitch = profile?.optBoolean("supportsQualitySwitch", finalQualities.count { it.available && it.selectable } > 1)
-        ?: (finalQualities.count { it.available && it.selectable } > 1)
-    return TrackQualitiesModel(
-        sourceId = rec.sourceId,
-        sourceName = rec.name,
-        supportsQualitySwitch = supportsSwitch,
-        defaultQuality = defaultQuality,
-        qualities = finalQualities,
-    )
+    return parseTrackQualitiesJson(response, rec.sourceId, rec.name, profile)
 }

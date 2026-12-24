@@ -17,7 +17,9 @@
         <StackPanel Margin="6,6">
             <TextBlock x:Name="HeaderLabel" Text="选择播放音质" FontSize="10.5" FontWeight="SemiBold"
                        Foreground="#88FFFFFF" Margin="10,2,10,4" TextTrimming="CharacterEllipsis" />
-            <StackPanel x:Name="OptionsPanel" />
+            <ScrollViewer MaxHeight="290" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="OptionsPanel" />
+            </ScrollViewer>
         </StackPanel>
     </Grid>
 </UserControl>

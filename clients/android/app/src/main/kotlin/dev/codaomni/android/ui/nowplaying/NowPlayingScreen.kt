@@ -135,8 +135,13 @@ fun NowPlayingScreen(
     var actionDockExpanded by remember { mutableStateOf(false) }
     var isDraggingScrub by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
-    var qualityMenuOpen by remember { mutableStateOf(false) }
+    var qualityMenuOpen by remember(song.songKey, availableQualities) { mutableStateOf(false) }
     var audioOutputMenuOpen by remember { mutableStateOf(false) }
+    val toggleQuality: (() -> Unit)? = if (availableQualities.size < 2) null else ({
+        actionDockExpanded = false
+        audioOutputMenuOpen = false
+        qualityMenuOpen = !qualityMenuOpen
+    })
 
     // 系统左滑/返回键逐级回退：音质/输出浮层 -> 水状菜单 -> 评论/队列子页 -> 歌词返回封面 -> 关闭播放页
     BackHandler(enabled = true) {
@@ -294,7 +299,7 @@ fun NowPlayingScreen(
                     onCycleLoopMode = onCycleLoopMode,
                     onPrev = onPrev,
                     onNext = onNext,
-                    onToggleQualityMenu = { audioOutputMenuOpen = false; qualityMenuOpen = !qualityMenuOpen },
+                    onToggleQualityMenu = toggleQuality,
                     onToggleAudioOutput = { qualityMenuOpen = false; audioOutputMenuOpen = !audioOutputMenuOpen },
                     onToggleLyrics = { qualityMenuOpen = false; audioOutputMenuOpen = false; overlaySheet = null; isLyricsMode = !isLyricsMode },
                     onToggleComments = { qualityMenuOpen = false; audioOutputMenuOpen = false; overlaySheet = if (overlaySheet == PlayerOverlaySheet.COMMENTS) null else PlayerOverlaySheet.COMMENTS },
@@ -487,7 +492,7 @@ fun NowPlayingScreen(
                 actionDockExpanded = actionDockExpanded,
                 onScrubStartOrMove = { f -> isDraggingScrub = true; dragFraction = f },
                 onScrubEnd = { f -> isDraggingScrub = false; onSeek((f * safeDuration).toLong()) },
-                onToggleQualityMenu = { actionDockExpanded = false; audioOutputMenuOpen = false; qualityMenuOpen = !qualityMenuOpen },
+                onToggleQualityMenu = toggleQuality,
                 onToggleAudioOutput = { actionDockExpanded = false; qualityMenuOpen = false; audioOutputMenuOpen = !audioOutputMenuOpen },
                 onCycleLoopMode = onCycleLoopMode,
                 onPrev = onPrev,

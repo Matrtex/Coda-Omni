@@ -3,7 +3,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { TrackQualityOption } from '@coda-omni/core';
-import { QUALITY_PICKER_OPTIONS } from '../../utils/formatters';
 
 interface QualityPickerPopoverProps {
   badgeText: string;
@@ -25,7 +24,12 @@ export const QualityPickerPopover: React.FC<QualityPickerPopoverProps> = ({
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
+  const expandable = qualities.length > 0;
   useEffect(() => {
+    if (!expandable) {
+      setOpen(false);
+      return;
+    }
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
@@ -44,41 +48,31 @@ export const QualityPickerPopover: React.FC<QualityPickerPopoverProps> = ({
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open]);
-
-  const items: TrackQualityOption[] =
-    qualities.length > 0
-      ? qualities
-      : QUALITY_PICKER_OPTIONS.map((opt) => ({
-          id: opt.quality,
-          label: opt.title,
-          badge: opt.tag,
-          available: true,
-          selectable: true,
-        }));
+  }, [open, expandable]);
 
   const headerTitle = sourceName ? `${sourceName} · 播放音质` : '切换音质';
-  const normalizedActive = activeQualityId.trim().toLowerCase();
+  const normalizedActive = activeQualityId.trim();
 
   return (
     <div ref={wrapRef} className="np-quality-wrap">
       <button
         type="button"
         className={`np-quality-badge ${open ? 'open' : ''}`}
-        aria-expanded={open}
-        title={unavailable ? '当前曲目暂不可播' : '切换播放音质'}
+        disabled={!expandable}
+        aria-expanded={expandable ? open : undefined}
+        title={unavailable ? '当前曲目暂不可播' : expandable ? '播放音质' : badgeText}
         onClick={() => setOpen((v) => !v)}
       >
         <span>{unavailable ? '暂不可播' : badgeText}</span>
-        <ChevronDown size={12} className="np-quality-chevron" aria-hidden="true" />
+        {expandable && <ChevronDown size={12} className="np-quality-chevron" aria-hidden="true" />}
       </button>
 
-      {open && (
+      {open && expandable && (
         <div className="np-quality-popover" role="group" aria-label={headerTitle}>
           <div className="np-quality-header">{headerTitle}</div>
-          {items.map((opt) => {
+          {qualities.map((opt) => {
             const canSelect = opt.available && opt.selectable !== false;
-            const isSelected = normalizedActive === opt.id.trim().toLowerCase();
+            const isSelected = normalizedActive === opt.id.trim();
             const tag = opt.badge || opt.detail || (opt.bitrateKbps ? `${opt.bitrateKbps}k` : '');
             return (
               <button

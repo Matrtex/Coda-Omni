@@ -168,17 +168,11 @@ public sealed partial class MainViewModel
     /// 正在播放页点击音质胶囊弹性切换音质：单通道取消 + 防抖 + 串行锁 + 同 URL 短路，杜绝高频切换导致闪退或资源泄漏。
     public async Task SwitchPlaybackQualityAsync(string quality)
     {
-        var normalized = string.IsNullOrWhiteSpace(quality) ? "lossless" : quality.Trim().ToLowerInvariant();
         var song = CurrentSong;
-        if (song is null)
-        {
-            PreferredQuality = normalized;
-            ShowToast($"已将默认音质设为 {FormatHelpers.FormatQualityLabel(normalized)}");
-            return;
-        }
+        if (song is null || string.IsNullOrWhiteSpace(quality)) return;
         if (!string.IsNullOrWhiteSpace(song.LocalPath))
         {
-            ShowToast("本地无损音频将始终按原文件播放");
+            ShowToast("本地音频按原文件播放");
             return;
         }
         if (!BridgeOnline)
@@ -187,33 +181,28 @@ public sealed partial class MainViewModel
             return;
         }
 
-        // 校验当前平台/曲目是否确实提供目标音质，拒绝向不支持档位反复发起重连
-        if (_currentTrackQualities.Count > 0)
+        if (_trackRequest is not null && _currentAudioUrl is null)
         {
-            var targetOpt = _currentTrackQualities.FirstOrDefault(q => string.Equals(q.Id, normalized, StringComparison.OrdinalIgnoreCase));
-            if (targetOpt is null)
-            {
-                ShowToast($"{_currentQualitySourceName} 暂不支持 {FormatHelpers.FormatQualityLabel(normalized)}");
-                return;
-            }
-            if (!targetOpt.Available || !targetOpt.Selectable)
-            {
-                ShowToast(string.IsNullOrWhiteSpace(targetOpt.Reason) ? $"当前平台仅提供 {targetOpt.Label}" : targetOpt.Reason);
-                return;
-            }
+            ShowToast("曲目加载中，请稍后再切换音质");
+            return;
         }
-
-        if (string.Equals(_currentAudioQualityId, normalized, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(_currentAudioUrl))
+        var target = CurrentTrackQualities.FirstOrDefault(q => string.Equals(q.Id, quality.Trim(), StringComparison.Ordinal));
+        if (target is not { Available: true, Selectable: true })
+        {
+            ShowToast(string.IsNullOrWhiteSpace(target?.Reason) ? "当前曲目不支持所选音质" : target.Reason);
+            return;
+        }
+        _qualitySwitchCts?.Cancel();
+        if (string.Equals(CurrentAudioQualityId, target.Id, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(_currentAudioUrl))
         {
             ShowToast($"当前已是 {QualityLabel}");
             return;
         }
 
-        _qualitySwitchCts?.Cancel();
         var switchCts = new CancellationTokenSource();
         _qualitySwitchCts = switchCts;
         var ct = switchCts.Token;
-        var gen = ++_loadGeneration;
+        var gen = _loadGeneration;
         var acquired = false;
         try
         {
@@ -223,42 +212,36 @@ public sealed partial class MainViewModel
             acquired = true;
             if (ct.IsCancellationRequested || gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
 
-            var resumeMs = PositionMs;
-            var wasPlaying = IsPlaying;
-            var outcome = await _bridge.Media.ResolveAudioDetailedAsync(song, normalized, allowQualityDowngrade: false, ct);
+            var outcome = await _bridge.Media.ResolveAudioDetailedAsync(song, target.Id, allowQualityDowngrade: false, ct);
             if (ct.IsCancellationRequested || gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
 
             if (!outcome.IsPlayable)
             {
                 ShowToast(string.IsNullOrWhiteSpace(outcome.Message)
-                    ? $"当前曲目暂不支持 {FormatHelpers.FormatQualityLabel(normalized)}"
+                    ? $"当前曲目暂不支持 {target.Label}"
                     : outcome.Message);
                 return;
             }
 
-            PreferredQuality = normalized;
-            _currentAudioQualityId = outcome.QualityId;
+            // 等待解析期间用户可能暂停或拖动进度，换流前再读取最新状态。
+            var sameStream = string.Equals(outcome.Url, _currentAudioUrl, StringComparison.Ordinal);
+            if (!sameStream)
+            {
+                var resumeMs = PositionMs;
+                var wasPlaying = IsPlaying;
+                _audio.PlayUri(new Uri(outcome.Url!));
+                _currentAudioUrl = outcome.Url;
+                if (resumeMs > 500)
+                {
+                    _audio.SeekToMs(resumeMs);
+                    PositionMs = resumeMs;
+                }
+                if (!wasPlaying) _audio.TogglePlayPause();
+            }
+            PreferredQuality = target.Id;
+            CurrentAudioQualityId = outcome.QualityId;
             QualityLabel = outcome.QualityLabel;
-
-            // 若新档位与当前流地址一致（例如平台实际返回同一文件），直接更新标识不重建播放器
-            if (string.Equals(outcome.Url, _currentAudioUrl, StringComparison.OrdinalIgnoreCase))
-            {
-                ShowToast($"当前音质：{QualityLabel}");
-                return;
-            }
-
-            _currentAudioUrl = outcome.Url;
-            _audio.PlayUri(new Uri(outcome.Url!));
-            if (resumeMs > 500)
-            {
-                _audio.SeekToMs(resumeMs);
-                PositionMs = resumeMs;
-            }
-            if (!wasPlaying)
-            {
-                _audio.TogglePlayPause();
-            }
-            ShowToast($"已切换音质：{QualityLabel}");
+            ShowToast(sameStream ? $"当前音质：{QualityLabel}" : $"已切换音质：{QualityLabel}");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -414,6 +397,7 @@ public sealed partial class MainViewModel
     {
         _trackRequest?.Cancel();
         _commentRequest?.Cancel();
+        ResetPlaybackQuality();
         _loadGeneration++;
         _playingPlaylistKey = null;
         CurrentSong = null;

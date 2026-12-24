@@ -1,10 +1,9 @@
-"""Linux GTK4 播放辅助组件：居中 3 秒液态玻璃 Toast、悬浮播控条与队列弹窗、6 档音质下拉选择器。"""
+"""Linux GTK4 播放辅助组件：居中提示、悬浮播控条、队列弹窗与侧栏。"""
 
 from __future__ import annotations
 
 from typing import Any
 
-from ..core.models import QUALITY_NAMES, QUALITY_TIERS, normalize_quality
 from .icons import create_coda_icon
 
 
@@ -147,49 +146,6 @@ def refresh_queue_popover(gtk: Any, app: Any) -> None:
             )
         )
         q_list.append(row)
-
-
-def build_quality_picker(gtk: Any, app: Any) -> Any:
-    """构建正在播放页 6 档音质下拉选择器（超清母带 / Hi-Res / 无损 / 极高 / 较高 / 标准）。"""
-    current_key = normalize_quality(getattr(app, 'preferred_quality', 'lossless'))
-    current_name = QUALITY_NAMES.get(current_key, '无损')
-
-    menu_box = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=4)
-    menu_box.append(gtk.Label(label='切换播放音质', xalign=0))
-    app.quality_option_buttons = {}
-
-    if hasattr(gtk, 'MenuButton') and hasattr(gtk, 'Popover'):
-        popover = gtk.Popover()
-        popover.add_css_class('coda-popover')
-        for key, title, tag in QUALITY_TIERS:
-            btn = gtk.Button(label=f'{title} · {tag}')
-            btn.add_css_class('coda-sort-pill')
-            if key == current_key:
-                btn.add_css_class('active')
-
-            def on_pick(_b: object, q: str = key, pop: Any = popover) -> None:
-                if hasattr(pop, 'popdown'):
-                    pop.popdown()
-                app.switch_quality(q)
-
-            btn.connect('clicked', on_pick)
-            menu_box.append(btn)
-            app.quality_option_buttons[key] = btn
-        popover.set_child(menu_box)
-        app.quality_btn = gtk.MenuButton(label=f'{current_name} ▾', tooltip_text='选择播放音质')
-        app.quality_btn.add_css_class('coda-pill-ghost')
-        if hasattr(app.quality_btn, 'set_popover'):
-            app.quality_btn.set_popover(popover)
-        return app.quality_btn
-
-    # 轻量测试桩降级容器
-    app.quality_btn = gtk.Label(label=f'{current_name} ▾')
-    for key, title, tag in QUALITY_TIERS:
-        btn = gtk.Button(label=f'{title} · {tag}')
-        btn.connect('clicked', lambda _b, q=key: app.switch_quality(q))
-        menu_box.append(btn)
-        app.quality_option_buttons[key] = btn
-    return menu_box
 
 
 def build_sidebar(gtk: Any, app: Any) -> Any:

@@ -15,21 +15,12 @@ public partial class QualityPickerPopover : UserControl
     public event Action<string>? QualitySelected;
     public event Action<bool>? OpenStateChanged;
 
-    private static readonly IReadOnlyList<TrackQualityOptionItem> DefaultFallbackOptions =
-    [
-        new() { Id = "lossless", Label = "无损音质", Detail = "FLAC", Badge = "FLAC", Available = true, Selectable = true },
-        new() { Id = "exhigh", Label = "极高音质", Detail = "320 kbps", Badge = "320k", Available = true, Selectable = true },
-        new() { Id = "higher", Label = "较高音质", Detail = "192 kbps", Badge = "192k", Available = true, Selectable = true },
-        new() { Id = "standard", Label = "标准音质", Detail = "128 kbps", Badge = "128k", Available = true, Selectable = true },
-    ];
-
     private int _animGen;
     public bool IsOpen { get; private set; }
 
     public QualityPickerPopover()
     {
         InitializeComponent();
-        RebuildOptions(DefaultFallbackOptions, "lossless", string.Empty, lightBackdrop: false);
     }
 
     public void Toggle(
@@ -51,8 +42,19 @@ public partial class QualityPickerPopover : UserControl
         IReadOnlyList<TrackQualityOptionItem>? options = null,
         string? sourceName = null)
     {
-        var activeOptions = options is { Count: > 0 } ? options : DefaultFallbackOptions;
-        RebuildOptions(activeOptions, currentQuality, sourceName ?? string.Empty, lightBackdrop);
+        if (options is not { Count: > 0 })
+        {
+            Close(instant: true);
+            OptionsPanel.Children.Clear();
+            return;
+        }
+        RebuildOptions(options, currentQuality, sourceName ?? string.Empty, lightBackdrop);
+        if (IsOpen)
+        {
+            UpdateLayout();
+            if (backdropSource is not null) PopoverGlass.SyncBackdrop(backdropSource);
+            return;
+        }
         IsOpen = true;
         var gen = ++_animGen;
         PopoverGlass.SuspendBackdropSync = false;
@@ -132,14 +134,11 @@ public partial class QualityPickerPopover : UserControl
         HeaderLabel.Foreground = spec.SecondaryInkBrush;
         HeaderLabel.Text = string.IsNullOrWhiteSpace(sourceName) ? "选择播放音质" : $"{sourceName} · 播放音质";
 
-        var activeKey = (currentQuality ?? "lossless").Trim().ToLowerInvariant();
-        if (activeKey == "high") activeKey = "exhigh";
-
         OptionsPanel.Children.Clear();
         var itemStyle = TryFindResource("NavItemButtonStyle") as Style;
         foreach (var opt in options)
         {
-            var isSelected = string.Equals(opt.Id, activeKey, StringComparison.OrdinalIgnoreCase);
+            var isSelected = string.Equals(opt.Id, currentQuality, StringComparison.Ordinal);
             var canClick = opt.Available && opt.Selectable;
             var btn = new Button
             {
@@ -151,15 +150,18 @@ public partial class QualityPickerPopover : UserControl
                 Opacity = canClick ? 1.0 : 0.45,
                 ToolTip = string.IsNullOrWhiteSpace(opt.Reason) ? opt.Detail : opt.Reason,
             };
+            ToolTipService.SetShowOnDisabled(btn, true);
             btn.Click += OnOptionClick;
 
             var dock = new DockPanel { LastChildFill = true };
-            var rightText = !opt.Available && !string.IsNullOrWhiteSpace(opt.Reason)
+            var rightText = !canClick && !string.IsNullOrWhiteSpace(opt.Reason)
                 ? opt.Reason
                 : (!string.IsNullOrWhiteSpace(opt.Badge) ? opt.Badge : opt.Detail);
             var sub = new TextBlock
             {
                 Text = rightText,
+                MaxWidth = 92,
+                TextTrimming = TextTrimming.CharacterEllipsis,
                 FontSize = 10.5,
                 Foreground = spec.SecondaryInkBrush,
                 VerticalAlignment = VerticalAlignment.Center,

@@ -34,6 +34,7 @@ import { PlaybackProgressContext } from './PlaybackProgressContext';
 import {
   buildLocalTrackQualities,
   findQualityOption,
+  qualityOptionsForTrack,
   resolveQualityDisplayLabel,
   STANDARD_QUALITY_KEYS,
   updateMediaSessionMetadata,
@@ -220,22 +221,28 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
         } else {
           setTrackQualities([]);
           setQualitySourceName('');
-          void bridgeApi
+          setCurrentQualityId('');
+          setCurrentAudio(null);
+          const catalog = bridgeApi
             .getTrackQualities(song)
             .then((qRes) => {
               if (loadSeqRef.current !== seq) return;
-              setTrackQualities(qRes.qualities ?? []);
-              setQualitySourceName(qRes.sourceName || '');
+              setTrackQualities(qualityOptionsForTrack(qRes));
+              if (qRes.sourceName) setQualitySourceName(qRes.sourceName);
+              return true;
             })
-            .catch(() => {});
+            .catch(() => false);
 
           const desired = prefsRef.current.alwaysHighestQuality ? 'jymaster' : prefsRef.current.preferredQuality;
           const res = await bridgeApi.resolvePlayback(song, desired, { allowCrossSourceFallback: false });
           if (loadSeqRef.current !== seq) return;
           if (res.sourceName) setQualitySourceName(res.sourceName);
-          if (res.availableQualities && res.availableQualities.length > 0) {
-            setTrackQualities(res.availableQualities);
-          }
+          // 播放响应仅含静态声明，不能覆盖先返回的单曲档位或短暂开放受限选项。
+          void catalog.then((loaded) => {
+            if (loadSeqRef.current === seq && !loaded) {
+              setTrackQualities(qualityOptionsForTrack(undefined, res.availableQualities));
+            }
+          });
           if (res.status === 'unavailable' || !res.audio) {
             const msg = res.message || '当前原平台暂不可播放该曲目';
             currentAudioUrlRef.current = null;
@@ -418,19 +425,13 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
       const targetId = String(qualityId || '').trim();
       if (!targetId) return;
       const option = findQualityOption(trackQualitiesRef.current, targetId);
-      if (option && (!option.available || option.selectable === false)) {
-        notify(option.reason || '当前曲目暂不支持该音质档位');
+      if (!option?.available || option.selectable === false) {
+        notify(option?.reason || '当前曲目暂不支持该音质档位');
         return;
-      }
-      if (STANDARD_QUALITY_KEYS.has(targetId)) {
-        updatePreferences({ preferredQuality: targetId as Quality, alwaysHighestQuality: false });
       }
       const active = getCurrentTrack(queueRef.current);
       const label = resolveQualityDisplayLabel(targetId, trackQualitiesRef.current);
-      if (!active) {
-        notify(`已切换偏好音质：${label}`);
-        return;
-      }
+      if (!active) return;
       if (localAudioUrlsRef.current.has(getSongKey(active))) {
         notify('本地离线曲目默认以原始无损品质播放');
         return;
@@ -466,6 +467,14 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
           return;
         }
         const resolved = res.audio;
+        if (res.status === 'trial_only' || (resolved.quality && resolved.quality !== targetId)) {
+          setIsBuffering(false);
+          notify(res.message || `当前曲目暂不支持「${label}」档位`);
+          return;
+        }
+        if (STANDARD_QUALITY_KEYS.has(targetId)) {
+          updatePreferences({ preferredQuality: targetId as Quality, alwaysHighestQuality: false });
+        }
         const nextUrl = resolved.proxiedUrl || buildProxiedAudioUrl(resolved.url);
         const resolvedLabel = resolveQualityDisplayLabel(resolved.quality || targetId, trackQualitiesRef.current);
         setUnavailableMessage(null);
@@ -485,11 +494,7 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({
         if (controller.signal.aborted || loadSeqRef.current !== seq) return;
         setIsPlaying(wasPlaying);
         setIsBuffering(false);
-        notify(
-          res.status === 'trial_only'
-            ? res.message || `已切换至试听音质：${resolvedLabel}`
-            : `已切换音质：${resolvedLabel}`
-        );
+        notify(`已切换音质：${resolvedLabel}`);
       } catch (err) {
         if (controller.signal.aborted || loadSeqRef.current !== seq) return;
         setIsBuffering(false);

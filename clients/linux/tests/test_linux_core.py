@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import threading
 import time
 import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest import mock
 
 from coda_omni_linux.core.bridge_client import BridgeClient
@@ -20,7 +22,6 @@ from coda_omni_linux.core.models import (
     format_comment_count_compact,
     format_duration,
     format_quality_label,
-    normalize_quality,
     parse_lrc,
 )
 from coda_omni_linux.media.audio_engine import NativeGStreamerEngine
@@ -40,11 +41,7 @@ class LinuxCoreParityTest(unittest.TestCase):
         self.assertEqual(format_comment_count_compact(20_000), '2万')
         self.assertEqual(format_comment_count_compact(22_400), '2.2万')
         self.assertEqual(format_comment_count_compact(100_000), '10万+')
-        self.assertEqual(normalize_quality('high'), 'exhigh')
-        self.assertEqual(normalize_quality('JYMASTER'), 'jymaster')
-        self.assertEqual(normalize_quality('hires'), 'hires')
-        self.assertEqual(normalize_quality('unknown-tier'), 'lossless')
-        self.assertEqual(normalize_quality(None), 'lossless')
+        self.assertEqual(format_quality_label('Studio-X'), 'Studio-X')
 
     def test_lrc_yrc_ttml_and_cursor(self) -> None:
         lines = parse_lrc(
@@ -149,6 +146,8 @@ class LinuxCoreParityTest(unittest.TestCase):
                     self._send(200, '{"results":[{"sourceId":"p1","items":[{"id":"s1","title":"搜索结果","artists":[{"name":"歌手B"}]}]}]}')
                 elif self.path == '/api/playback/resolve':
                     self._send(200, '{"audio":{"url":"https://example.invalid/s1.flac","quality":"lossless","bitrate":960000}}')
+                elif self.path == '/api/playback/qualities':
+                    self._send(200, '{"qualities":[{"id":"Studio-X","label":"原始音质"}]}')
                 elif self.path == '/api/lyrics/resolve':
                     self._send(200, '{"lyrics":{"lrc":"[00:01.00]Linux真实联调歌词"}}')
                 elif self.path == '/api/comments':
@@ -176,6 +175,7 @@ class LinuxCoreParityTest(unittest.TestCase):
             self.assertEqual(searched[0].title, '搜索结果')
             audio = client.resolve_audio(searched[0])
             self.assertIsNotNone(audio)
+            self.assertEqual(client.fetch_track_qualities(searched[0]).options[0].key, 'Studio-X')
             lrc, _, _ = client.resolve_lyrics(searched[0])
             self.assertIn('Linux真实联调歌词', lrc or '')
             cmts, total = client.fetch_comments_with_total(searched[0])
@@ -235,6 +235,9 @@ class LinuxCoreParityTest(unittest.TestCase):
 
             def set_visible(self, v: bool) -> None:
                 self.props['visible'] = v
+
+            def set_sensitive(self, v: bool) -> None:
+                self.props['sensitive'] = v
 
             def set_draw_func(self, fn: object) -> None:
                 self.props['draw_func'] = fn
@@ -410,7 +413,12 @@ class LinuxCoreParityTest(unittest.TestCase):
             render_plugins_list,
         )
 
-        with mock.patch.dict(sys.modules, {'gi': gi_mod, 'gi.repository': gi_repo}):
+        with (
+            tempfile.TemporaryDirectory() as home,
+            mock.patch.object(Path, 'home', return_value=Path(home)),
+            mock.patch.object(BridgeClient, '_request_json', return_value={}),
+            mock.patch.dict(sys.modules, {'gi': gi_mod, 'gi.repository': gi_repo}),
+        ):
             with mock.patch.object(linux_app, 'apply_coda_css', lambda: None):
                 rc = linux_app.main()
 
@@ -434,13 +442,14 @@ class LinuxCoreParityTest(unittest.TestCase):
             app_inst._on_toggle_theme(None)  # type: ignore[attr-defined]
             self.assertFalse(app_inst.is_light_theme)  # type: ignore[attr-defined]
 
-            # 验证空曲目 3 秒浮动 Toast 提示、6 档音质切换与评论总数角标
+            # 无曲目时仅显示只读音质标签。
             app_inst._toggle_play()  # type: ignore[attr-defined]
             self.assertTrue(app_inst.toast.label.props.get('visible'))  # type: ignore[attr-defined]
             self.assertIn('暂无正在播放', app_inst.toast.label.get_text())  # type: ignore[attr-defined]
-            app_inst.switch_quality('hires')  # type: ignore[attr-defined]
-            self.assertEqual(app_inst.preferred_quality, 'hires')  # type: ignore[attr-defined]
-            self.assertIn('Hi-Res', app_inst.quality_btn.get_text())  # type: ignore[attr-defined]
+            picker = app_inst.quality_picker  # type: ignore[attr-defined]
+            picker.select('hires')
+            self.assertEqual(picker.widget.get_first_child().get_text(), '音质 · 未播放')
+            picker.close()
             app_inst._render_comments([], 22400)  # type: ignore[attr-defined]
             self.assertEqual(app_inst.comments_count_label.get_text(), '2.2万')  # type: ignore[attr-defined]
             app_inst.switch_comment_sort('latest')  # type: ignore[attr-defined]

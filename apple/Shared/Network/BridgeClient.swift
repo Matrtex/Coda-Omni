@@ -242,10 +242,10 @@ public final class BridgeClient {
                         resolvedUrl = rawUrl
                     }
                     if let urlStr = resolvedUrl, !urlStr.isEmpty {
-                        let q = (audio["quality"] as? String) ?? quality
+                        let q = resolvedQualityId(audio, requested: quality)
                         let br = audio["bitrate"] as? Double
                         let headers = (audio["headers"] as? [String: String]) ?? [:]
-                        let isTrial = (json["status"] as? String) == "trial_only" || (audio["isTrial"] as? Bool) == true
+                        let isTrial = isTrialAudio(json) || isTrialAudio(audio)
                         let label = isTrial ? "试听片段 · 30s" : MusicFormatters.formatQualityLabel(quality: q, bitrate: br)
                         return ResolvedAudioResult(
                             url: urlStr,
