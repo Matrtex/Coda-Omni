@@ -391,12 +391,13 @@ finally
     var deskLyricsXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Dialogs", "DesktopLyricsWindow.xaml"));
     var shelfCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "HorizontalCarouselShelf.xaml.cs"));
     var qualityXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "QualityPickerPopover.xaml"));
+    var qualityCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "QualityPickerPopover.xaml.cs"));
     var cardPlayXaml = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "CardPlayButton.xaml"));
     var cardPlayCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "CardPlayButton.xaml.cs"));
     AssertTrue(trayMenuXaml.Contains("LiquidGlassSurface") && trayMenuXaml.Contains("锁定桌面歌词"), "系统托盘菜单采用统一液态玻璃与完整播控/桌面歌词功能");
     AssertTrue(!deskLyricsXaml.Contains("#CC161820") && deskLyricsXaml.Contains("LiquidWaveFillBrush"), "桌面歌词移除深色实底盒并启用液态水波进度覆盖");
     AssertTrue(shelfCs.Contains("NotifyVerticalPageScroll") && shelfCs.Contains("IsShelfComfortablyInViewport"), "横向歌单货架具备纵向滚动防误触锁与可见性校验");
-    AssertTrue(qualityXaml.Contains("jymaster") && qualityXaml.Contains("lossless") && nowPlayingXaml.Contains("CommentsBadgeText"), "正在播放页具备弹性音质切换与评论数量展示");
+    AssertTrue(qualityXaml.Contains("OptionsPanel") && qualityCs.Contains("RebuildOptions") && nowPlayingXaml.Contains("CommentsBadgeText"), "正在播放页具备动态平台音质切换与评论数量展示");
     AssertTrue(cardPlayXaml.Contains("EqBar1") && cardPlayCs.Contains("IsPlayingActive"), "歌单卡片播放按钮具备独立悬停交互与正在播放律动波纹动画");
 
     // 14. 全应用深浅双套单一液态玻璃参数基准回归（播放胶囊、卡片按钮、轻提示、抽屉、音质浮层、托盘菜单与进度水珠零独立参数）
@@ -448,11 +449,8 @@ finally
     var mainCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "MainWindow.xaml.cs"));
     AssertTrue(sidebarXaml.Contains("Text=\"搜索\"") && sidebarXaml.Contains("Text=\"新发现\"") && !sidebarXaml.Contains("SidebarSearchBox"), "侧栏移除内嵌输入框，改为 Apple Music 风格「搜索」导航项与「新发现」并行");
     AssertTrue(sidebarCs.Contains("ApplyNav(BtnSearchNav, IconSearchNav, \"search\"") && sidebarCs.Contains("ApplyNav(BtnSearch, IconSearch, \"explore\""), "侧栏搜索采用放大镜图标且新发现采用指南针图标");
-    AssertTrue(searchHubXaml.Contains("SearchHubInputBox") && searchHubXaml.Contains("InfiniteAlbumWall") && searchHubXaml.Contains("OnShuffleBrowseAlbumsClick") && searchHubXaml.Contains("你的资料库"), "右侧独立搜索区具备顶部居中胶囊搜索栏、全平台/资料库分段切换与无限二维自由拖拽无圆角专辑墙");
-    var chunkTiles = CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.BuildChunkLayout(0, 0, 0);
-    var coveredCells = chunkTiles.Sum(t => t.ColSpan * t.RowSpan);
-    AssertEqual(coveredCells, 36, "无限二维专辑墙 6×6 区块零空洞 100% 拼满且零重叠");
-    AssertTrue(chunkTiles.Any(t => t.ColSpan == 2 || t.RowSpan == 2), "无限二维专辑墙混排不规则矩形拼接块");
+    AssertTrue(searchHubXaml.Contains("SearchHubInputBox") && searchHubXaml.Contains("InfiniteAlbumWall") && searchHubXaml.Contains("OnShuffleBrowseAlbumsClick") && searchHubXaml.Contains("你的资料库") && searchHubXaml.Contains("HotKeywordsScrollViewer"), "右侧独立搜索区具备顶部居中胶囊搜索栏、全平台/资料库分段切换、热搜边缘羽化横滑带与 Sleeve 无限二维唱片墙");
+    AssertTrue(CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ComputeRowOffsetX(1, 0) > 10.0, "Sleeve 无限二维唱片墙具备黄金比例错行偏移");
     AssertTrue(!searchXaml.Contains("SearchInputBox") && searchXaml.Contains("DiscoverPageTitle") && searchXaml.Contains("返回新发现"), "新发现页保持清爽大标题页头无重复搜索框");
     AssertTrue(mainCs.Contains("e.Key == Key.K") && mainCs.Contains("SearchHubPage.FocusSearchInput()"), "全局 Ctrl+K 快捷键直达右侧搜索工作区并聚焦居中搜索栏");
 
@@ -532,32 +530,7 @@ finally
     AssertEqual(vm.SearchKeyword, string.Empty, "回归新发现后同步清空搜索框");
     AssertEqual(vm.DiscoverPageTitle, "新发现", "回归后页头恢复为新发现");
 
-    // 无限二维无圆角专辑墙：分块零空洞拼贴与严格点击/拖拽分离校验
-    var chunkTiles = CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.BuildChunkLayout(0, 0, 0);
-    AssertEqual(chunkTiles.Sum(t => t.ColSpan * t.RowSpan), 36, "无限二维专辑墙单块 6×6 单元格 100% 零空洞覆盖");
-    AssertTrue(chunkTiles.Any(t => t.ColSpan > 1 || t.RowSpan > 1), "无限二维专辑墙混排大小矩形拼贴");
-    AssertTrue(
-        CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ShouldTreatAsClick(
-            wasDragging: false, stoppedFastGlide: false, totalDragDistance: 2.0,
-            new System.Windows.Point(100, 100), new System.Windows.Point(102, 101)),
-        "静止微动点击正常进入专辑");
-    AssertTrue(
-        !CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ShouldTreatAsClick(
-            wasDragging: true, stoppedFastGlide: false, totalDragDistance: 42.0,
-            new System.Windows.Point(100, 100), new System.Windows.Point(140, 112)),
-        "左键拖动松手绝不误触进入专辑");
-    AssertTrue(
-        !CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ShouldTreatAsClick(
-            wasDragging: false, stoppedFastGlide: false, totalDragDistance: 18.0,
-            new System.Windows.Point(100, 100), new System.Windows.Point(100, 100)),
-        "来回拖回原点松手也不误判为点击");
-    AssertTrue(
-        !CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ShouldTreatAsClick(
-            wasDragging: false, stoppedFastGlide: true, totalDragDistance: 0.0,
-            new System.Windows.Point(100, 100), new System.Windows.Point(100, 100)),
-        "高速惯性滑行时轻点急停不误进专辑");
-    var (ddx, ddy) = CodaOmni.Windows.Views.Shell.InfiniteAlbumWall.ComputeDriftDirection(300, 400, 1, 0);
-    AssertTrue(Math.Abs(ddx - 0.6) < 0.001 && Math.Abs(ddy - 0.8) < 0.001, "自动缓慢滚动顺应最新拖拽方向归一化");
+    passed += CodaOmni.Windows.Tests.AlbumWallTests.RunAll();
 }
 
 passed += await CodaOmni.Windows.Tests.StreamingExperienceTests.RunAsync(repoRoot);
@@ -567,6 +540,7 @@ passed += await CodaOmni.Windows.Tests.PluginAuthorizationTests.RunAsync();
 passed += await CodaOmni.Windows.Tests.DiscoveryTests.RunAsync();
 passed += CodaOmni.Windows.Tests.ProxyAndGroupingTests.RunAll(repoRoot);
 passed += CodaOmni.Windows.Tests.LyricsExperienceTests.RunAll(repoRoot);
+passed += await CodaOmni.Windows.Tests.MemoryOptimizationTests.RunAsync(repoRoot);
 
 Console.WriteLine($"[OK] CodaOmni.Windows 原生端全部 {passed} 项全功能回归与端到端实机联调测试通过。");
 

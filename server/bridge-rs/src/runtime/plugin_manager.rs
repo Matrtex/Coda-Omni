@@ -32,6 +32,7 @@ pub struct SourceRuntimeEntry {
     pub order: i32,
     pub capabilities: Vec<String>,
     pub foreign_songs: bool,
+    pub profile: Option<Value>,
 }
 
 pub struct PluginManager {
@@ -165,6 +166,7 @@ impl PluginManager {
                 mode, capabilities: s.capabilities.clone(), palette: s.palette.clone(), glyph: s.glyph.clone(),
                 icon_url: s.icon_url.clone(), brand_color: s.brand_color.clone(),
                 description: (!s.description.is_empty()).then(|| s.description.clone()), order: s.order, format: s.format,
+                profile: s.profile.clone(),
             })
         }).collect();
         sort_summaries(&mut out);
@@ -201,6 +203,7 @@ impl PluginManager {
                         description: (!parsed.description.is_empty()).then(|| parsed.description.clone()),
                         order: parsed.order,
                         format: rec.format,
+                        profile: decl.profile,
                     });
                 }
             }

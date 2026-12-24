@@ -60,9 +60,9 @@ enum class CodaSfGlyph {
 private val SF_PATH_CACHE = ConcurrentHashMap<CodaSfGlyph, Path>()
 
 private fun sfPathsFor(glyph: CodaSfGlyph): List<String> = when (glyph) {
-    // Apple Music 饱满圆角实心播放三角（play.fill）
+    // Apple Music 饱满圆角实心播放三角（play.fill，24×24 网格内置光学重心居中，零额外偏移即可视觉居中于圆形按钮）
     CodaSfGlyph.Play -> listOf(
-        "M 6.8,5.1 C 6.8,3.85 8.15,3.1 9.25,3.75 L 19.65,10.55 C 20.65,11.2 20.65,12.8 19.65,13.45 L 9.25,20.25 C 8.15,20.9 6.8,20.15 6.8,18.9 Z",
+        "M 6.3,5.1 C 6.3,3.85 7.65,3.1 8.75,3.75 L 19.15,10.55 C 20.15,11.2 20.15,12.8 19.15,13.45 L 8.75,20.25 C 7.65,20.9 6.3,20.15 6.3,18.9 Z",
     )
     // Apple Music 双圆润实心暂停柱（pause.fill）
     CodaSfGlyph.Pause -> listOf(

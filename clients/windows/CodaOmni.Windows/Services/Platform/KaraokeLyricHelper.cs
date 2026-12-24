@@ -20,6 +20,10 @@ public static class KaraokeLyricHelper
         "RunCache", typeof(KaraokeRunCache), typeof(KaraokeLyricHelper),
         new PropertyMetadata(null));
 
+    private static readonly DependencyProperty VisibilityHookedProperty = DependencyProperty.RegisterAttached(
+        "VisibilityHooked", typeof(bool), typeof(KaraokeLyricHelper),
+        new PropertyMetadata(false));
+
     private sealed class KaraokeRunCache
     {
         public string Text = string.Empty;
@@ -81,6 +85,16 @@ public static class KaraokeLyricHelper
     private static void OnVisualPropChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is not TextBlock tb) return;
+        EnsureVisibilityHook(tb);
+        if (!tb.IsVisible)
+        {
+            if (e.Property == LineProperty)
+            {
+                var nextText = GetLine(tb)?.Text ?? string.Empty;
+                ReleaseRunsToPlainText(tb, nextText);
+            }
+            return;
+        }
         var isActive = GetIsActive(tb);
         if (!isActive
             && e.Property != LineProperty
@@ -91,6 +105,39 @@ public static class KaraokeLyricHelper
             return;
         }
         RenderKaraoke(tb);
+    }
+
+    private static void EnsureVisibilityHook(TextBlock tb)
+    {
+        if ((bool)tb.GetValue(VisibilityHookedProperty)) return;
+        tb.SetValue(VisibilityHookedProperty, true);
+        tb.IsVisibleChanged += OnTextBlockIsVisibleChanged;
+    }
+
+    private static void OnTextBlockIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is not TextBlock tb) return;
+        if (tb.IsVisible)
+        {
+            RenderKaraoke(tb);
+        }
+        else
+        {
+            ReleaseRunsToPlainText(tb, GetLine(tb)?.Text ?? string.Empty);
+        }
+    }
+
+    private static void ReleaseRunsToPlainText(TextBlock tb, string text)
+    {
+        if (tb.GetValue(RunCacheProperty) is not null)
+        {
+            tb.SetValue(RunCacheProperty, null);
+            tb.Inlines.Clear();
+        }
+        if (!string.Equals(tb.Text, text, StringComparison.Ordinal))
+        {
+            tb.Text = text;
+        }
     }
 
     /// 统一计算某行在当前时刻的真实归一化演唱进度（0..1），优先严格使用逐字时间轴，纯 LRC 时自动剔除长间奏失真。

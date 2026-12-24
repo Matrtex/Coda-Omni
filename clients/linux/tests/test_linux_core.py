@@ -73,6 +73,32 @@ class LinuxCoreParityTest(unittest.TestCase):
         self.assertEqual(ttml[0].romanization, 'ye qu')
         self.assertTrue(ttml[0].is_secondary_agent)
 
+        qrc = parse_lrc(
+            '[ti:测试]\n[1000,2500]夜(1000,400)色(1400,600)(合)(2000,500) &amp; 风(2500,1000)',
+            '[1080,2500]Night(1080,500) &amp; Wind(1580,500)',
+            filter_metadata=False,
+        )
+        self.assertEqual(len(qrc), 1)
+        self.assertEqual(qrc[0].text, '夜色(合) & 风')
+        self.assertEqual(qrc[0].translation, 'Night & Wind')
+
+        krc = parse_lrc('[1000,2000]男：<200,500,0>星<700,600,0>河', filter_metadata=False)
+        self.assertEqual(krc[0].text, '男：星河')
+        self.assertEqual(krc[0].words[0].end_ms, 1200)
+
+        aligned = parse_lrc(
+            '[00:10.00]第一句\n[00:10.25]插句无译文\n[00:15.00]第二句',
+            '[00:10.00]Line One\n[00:15.12]Line Two',
+            filter_metadata=False,
+        )
+        self.assertEqual(aligned[0].translation, 'Line One')
+        self.assertIsNone(aligned[1].translation)
+        self.assertEqual(aligned[2].translation, 'Line Two')
+
+        barrier = parse_lrc('[01:20.00]第一句\n[01:25.00]\n[01:35.00]第二句', filter_metadata=False)
+        self.assertEqual(len(barrier), 2)
+        self.assertEqual(barrier[0].end_ms, 85_000)
+
     def test_queue_report_and_mpris(self) -> None:
         s1 = Song(id='1', source_id='local', title='夜曲', artist_text='周杰伦')
         s2 = Song(id='2', source_id='local', title='海浪', artist_text='落日飞车')

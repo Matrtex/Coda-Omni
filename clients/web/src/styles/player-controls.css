@@ -112,6 +112,17 @@
   font-weight: 600;
 }
 
+.np-quality-option.disabled,
+.np-quality-option:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.np-quality-option.disabled:hover,
+.np-quality-option:disabled:hover {
+  background: transparent;
+}
+
 .np-quality-option-left {
   display: inline-flex;
   align-items: center;

@@ -1,8 +1,7 @@
-// 全屏影院级「正在播放」沉浸页：下拉抓手关闭、弹性 6 档音质下拉、真实评论总数角标与景深同步歌词。
+// 全屏影院级「正在播放」沉浸页：下拉抓手关闭、平台动态音质下拉、真实评论总数角标与景深同步歌词。
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ChevronDown,
   Clock,
   Heart,
   Laptop,
@@ -24,14 +23,11 @@ import { formatArtists, formatDuration, formatQualityLabel, getSongKey } from '@
 import { useApp, usePlaybackProgress } from '../../state/AppContext';
 import { bridgeApi, buildProxiedImageUrl } from '../../services/bridgeApi';
 import { generateCoverDataUri } from '../../services/localAudio';
-import {
-  formatCommentCountCompact,
-  normalizePickerQuality,
-  QUALITY_PICKER_OPTIONS,
-} from '../../utils/formatters';
+import { formatCommentCountCompact } from '../../utils/formatters';
 import { LiquidGlassCapsule } from '../common/LiquidGlassUI';
 import { LyricsPanel } from './LyricsPanel';
 import { CommentsPanel, QueuePanel } from './CommentsQueuePanel';
+import { QualityPickerPopover } from './QualityPickerPopover';
 
 type RightPanelTab = 'lyrics' | 'comments' | 'queue';
 
@@ -41,6 +37,10 @@ export const NowPlayingOverlay: React.FC = () => {
     setNowPlayingOpen,
     currentSong,
     currentAudio,
+    trackQualities,
+    qualitySourceName,
+    currentQualityId,
+    unavailableMessage,
     isPlaying,
     palette,
     queue,
@@ -62,14 +62,12 @@ export const NowPlayingOverlay: React.FC = () => {
   const [rightTab, setRightTab] = useState<RightPanelTab>('lyrics');
   const [mobileShowRight, setMobileShowRight] = useState(false);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
-  const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
   const [commentTotal, setCommentTotal] = useState<number>(0);
 
   // 下拉抓手手势状态（> 96px 松手关闭，零悬停方框）
   const [dragY, setDragY] = useState(0);
   const [dragging, setDragging] = useState(false);
   const dragStartRef = useRef<{ y: number; pointerId: number } | null>(null);
-  const qualityWrapRef = useRef<HTMLDivElement>(null);
 
   const songKey = currentSong ? getSongKey(currentSong) : '';
 
@@ -84,7 +82,6 @@ export const NowPlayingOverlay: React.FC = () => {
   // 切换曲目或打开沉浸页时预取真实评论总数角标
   useEffect(() => {
     if (!nowPlayingOpen || !currentSong) return;
-    setQualityMenuOpen(false);
     setSleepMenuOpen(false);
     setDragY(0);
     setDragging(false);
@@ -110,28 +107,6 @@ export const NowPlayingOverlay: React.FC = () => {
     };
   }, [nowPlayingOpen, songKey]);
 
-  // 点击外部或按 Escape 收起音质下拉菜单
-  useEffect(() => {
-    if (!qualityMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (qualityWrapRef.current && !qualityWrapRef.current.contains(e.target as Node)) {
-        setQualityMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setQualityMenuOpen(false);
-      }
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [qualityMenuOpen]);
-
   if (!nowPlayingOpen || !currentSong) return null;
 
   const cover =
@@ -139,14 +114,18 @@ export const NowPlayingOverlay: React.FC = () => {
     generateCoverDataUri(currentSong.title, formatArtists(currentSong.artists));
 
   const liked = isSongLiked(currentSong);
+  const activeQualityKey = currentAudio?.quality || currentQualityId || preferences.preferredQuality;
+  const matchedQualityOption = trackQualities.find(
+    (item) => item.id.trim().toLowerCase() === activeQualityKey.trim().toLowerCase()
+  );
   const qualityText = currentAudio?.quality
     ? formatQualityLabel(currentAudio.quality, {
         bitrate: currentAudio.bitrate,
         sizeBytes: currentAudio.size,
         durationMs: currentAudio.durationMs ?? durationMs,
+        brandName: matchedQualityOption?.label,
       })
-    : '高品质';
-  const activeQualityKey = normalizePickerQuality(currentAudio?.quality ?? preferences.preferredQuality);
+    : matchedQualityOption?.label || '高品质';
   const commentBadgeText = formatCommentCountCompact(commentTotal);
 
   const maxDur = Math.max(durationMs, 1000);
@@ -359,49 +338,14 @@ export const NowPlayingOverlay: React.FC = () => {
               >
                 <span>{formatDuration(positionMs)}</span>
 
-                <div ref={qualityWrapRef} className="np-quality-wrap">
-                  <button
-                    type="button"
-                    className={`np-quality-badge ${qualityMenuOpen ? 'open' : ''}`}
-                    aria-expanded={qualityMenuOpen}
-                    title="切换播放音质"
-                    onClick={() => setQualityMenuOpen((v) => !v)}
-                  >
-                    <span>{qualityText}</span>
-                    <ChevronDown size={12} className="np-quality-chevron" aria-hidden="true" />
-                  </button>
-
-                  {qualityMenuOpen && (
-                    <div className="np-quality-popover" role="group" aria-label="选择音质档位">
-                      <div className="np-quality-header">切换音质</div>
-                      {QUALITY_PICKER_OPTIONS.map((opt) => {
-                        const isSelected = activeQualityKey === opt.quality;
-                        return (
-                          <button
-                            key={opt.quality}
-                            type="button"
-                            className={`np-quality-option ${isSelected ? 'active' : ''}`}
-                            aria-pressed={isSelected}
-                            onClick={() => {
-                              setQualityMenuOpen(false);
-                              void switchQuality(opt.quality);
-                            }}
-                          >
-                            <span className="np-quality-option-left">
-                              <span
-                                className="np-quality-dot"
-                                style={{ opacity: isSelected ? 1 : 0 }}
-                                aria-hidden="true"
-                              />
-                              <span>{opt.title}</span>
-                            </span>
-                            <span className="np-quality-tag">{opt.tag}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                <QualityPickerPopover
+                  badgeText={qualityText}
+                  activeQualityId={activeQualityKey}
+                  qualities={trackQualities}
+                  sourceName={qualitySourceName}
+                  unavailable={Boolean(unavailableMessage)}
+                  onSelect={(qualityId) => void switchQuality(qualityId)}
+                />
 
                 <span style={{ textAlign: 'right' }}>-{formatDuration(remainMs)}</span>
               </div>

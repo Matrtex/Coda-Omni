@@ -1,5 +1,6 @@
 // Windows 原生异步高清专辑封面加载与 LRU 内存缓存辅助器：连接复用、按最久未使用温和淘汰与防盗链代理支持，避免 UI 线程阻塞。
 
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
@@ -15,17 +16,25 @@ public static class ArtworkImageHelper
 {
     private sealed class CacheEntry
     {
-        public required BitmapImage Bitmap { get; init; }
+        public required BitmapSource Bitmap { get; init; }
         public long LastAccessTick;
     }
 
-    private const int MaxCacheEntries = 280;
+    private sealed class InFlightDownload
+    {
+        public required Task<(byte[]? Buffer, int Length, bool Pooled)> Task { get; init; }
+        public int Waiters;
+    }
+
+    private const int MaxCacheEntries = 140;
     private static readonly HttpClient Http = CreateClient();
     private static readonly ConcurrentDictionary<string, CacheEntry> Cache = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, Lazy<Task<BitmapImage?>>> InFlight = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, Lazy<Task<byte[]>>> Downloads = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, Lazy<Task<BitmapSource?>>> InFlight = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, InFlightDownload> Downloads = new(StringComparer.Ordinal);
+    private static readonly object DownloadsLock = new();
     private const int MaxSourceBytes = 16 * 1024 * 1024;
-    private const long MaxDecodedBytes = 80L * 1024 * 1024;
+    private const int MaxPooledBufferBytes = 2 * 1024 * 1024;
+    private const long MaxDecodedBytes = 36L * 1024 * 1024;
     private static readonly object BudgetLock = new();
     private static long _decodedBytes;
     private static long _accessClock;
@@ -102,7 +111,40 @@ public static class ArtworkImageHelper
         return null;
     }
 
-    private static bool TryGetCached(string key, out BitmapImage bitmap)
+    /// 规范化解码宽度分档：合并相近卡片/封面尺寸避免同图多份重复解码，同时高于 150%+ DPI 物理像素零画质损失。
+    public static int NormalizeDecodeWidth(int requested)
+    {
+        var clamped = Math.Clamp(requested, 64, 720);
+        if (clamped <= 64) return 64;
+        if (clamped <= 96) return 96;
+        if (clamped <= 128) return 128;
+        if (clamped <= 360) return 320;
+        if (clamped <= 440) return 400;
+        return 640;
+    }
+
+    /// 按 LRU 主动裁剪封面缓存，供后台/托盘休眠或切离重型页面时释放非托管 WIC 内存。
+    public static void TrimCache(int maxKeepEntries = 24)
+    {
+        var keep = Math.Max(0, maxKeepEntries);
+        lock (BudgetLock)
+        {
+            if (Cache.Count <= keep) return;
+            foreach (var item in Cache.OrderBy(kv => kv.Value.LastAccessTick))
+            {
+                if (Cache.Count <= keep) break;
+                if (Cache.TryRemove(item.Key, out var removed))
+                {
+                    _decodedBytes = Math.Max(0, _decodedBytes - EstimateDecodedBytes(removed.Bitmap));
+                }
+            }
+        }
+    }
+
+    private static long EstimateDecodedBytes(BitmapSource bm) =>
+        (long)bm.PixelWidth * bm.PixelHeight * Math.Max(1, (bm.Format.BitsPerPixel + 7) / 8);
+
+    private static bool TryGetCached(string key, out BitmapSource bitmap)
     {
         if (Cache.TryGetValue(key, out var entry))
         {
@@ -114,10 +156,9 @@ public static class ArtworkImageHelper
         return false;
     }
 
-    private static void PutCached(string key, BitmapImage bitmap)
+    private static void PutCached(string key, BitmapSource bitmap)
     {
-        static long Size(BitmapImage bm) => (long)bm.PixelWidth * bm.PixelHeight * 4;
-        var bytes = Size(bitmap);
+        var bytes = EstimateDecodedBytes(bitmap);
         if (bytes > MaxDecodedBytes) return;
         lock (BudgetLock)
         {
@@ -126,7 +167,10 @@ public static class ArtworkImageHelper
             {
                 foreach (var item in Cache.OrderBy(kv => kv.Value.LastAccessTick))
                 {
-                    if (Cache.TryRemove(item.Key, out var removed)) _decodedBytes -= Size(removed.Bitmap);
+                    if (Cache.TryRemove(item.Key, out var removed))
+                    {
+                        _decodedBytes = Math.Max(0, _decodedBytes - EstimateDecodedBytes(removed.Bitmap));
+                    }
                     if (Cache.Count < MaxCacheEntries && _decodedBytes + bytes <= MaxDecodedBytes) break;
                 }
             }
@@ -146,7 +190,7 @@ public static class ArtworkImageHelper
             return;
         }
 
-        var decodeWidth = Math.Clamp(GetDecodeWidth(img), 64, 720);
+        var decodeWidth = NormalizeDecodeWidth(GetDecodeWidth(img));
         var cacheKey = $"{decodeWidth}|{resolved}";
         if (TryGetCached(cacheKey, out var cached))
         {
@@ -167,60 +211,168 @@ public static class ArtworkImageHelper
     }
 
     /// 供 3D 封面流与自绘视觉元素异步加载并复用共享封面内存缓存。
-    public static Task<BitmapImage?> LoadBitmapAsync(string? rawUrl, int decodeWidth = 320)
+    public static Task<BitmapSource?> LoadBitmapAsync(string? rawUrl, int decodeWidth = 320)
     {
         var resolved = ResolveImageUrl(rawUrl);
-        if (string.IsNullOrEmpty(resolved)) return Task.FromResult<BitmapImage?>(null);
-        var width = Math.Clamp(decodeWidth, 64, 720);
+        if (string.IsNullOrEmpty(resolved)) return Task.FromResult<BitmapSource?>(null);
+        var width = NormalizeDecodeWidth(decodeWidth);
         var cacheKey = $"{width}|{resolved}";
-        if (TryGetCached(cacheKey, out var cached)) return Task.FromResult<BitmapImage?>(cached);
+        if (TryGetCached(cacheKey, out var cached)) return Task.FromResult<BitmapSource?>(cached);
         return FetchBitmapAsync(resolved, width, cacheKey);
     }
 
-    private static Task<BitmapImage?> FetchBitmapAsync(string url, int decodeWidth, string cacheKey)
+    private static Task<BitmapSource?> FetchBitmapAsync(string url, int decodeWidth, string cacheKey)
     {
-        return InFlight.GetOrAdd(cacheKey, _ => new Lazy<Task<BitmapImage?>>(
+        return InFlight.GetOrAdd(cacheKey, _ => new Lazy<Task<BitmapSource?>>(
             () => LoadCoreAsync(url, decodeWidth, cacheKey))).Value;
     }
 
-    // 同一原图只下载一次。不同宽度共享传输任务，分别解码，原图缓存交给桥接层。
-    private static async Task<byte[]> ReadSourceAsync(string url)
+    // 使用 ArrayPool 流式读取原图并立即拷贝像素生成独立冻结 BitmapSource：彻底消除 BitmapImage 强引用 MemoryStream 与 LOH byte[] 碎片。
+    private static async Task<(byte[]? Buffer, int Length, bool Pooled)> ReadSourcePooledAsync(string url)
     {
+        if (url.StartsWith("file:///", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(url, UriKind.Absolute, out var file))
+        {
+            var info = new FileInfo(file.LocalPath);
+            if (!info.Exists || info.Length < 64 || info.Length > MaxSourceBytes) return (null, 0, false);
+            using var fs = new FileStream(file.LocalPath, FileMode.Open, FileAccess.Read, FileShare.Read, 16384, useAsync: true);
+            return await ReadStreamPooledAsync(fs, (int)info.Length, CancellationToken.None).ConfigureAwait(false);
+        }
+        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxSourceBytes) return (null, 0, false);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
+        var hint = response.Content.Headers.ContentLength is > 0 and <= MaxSourceBytes
+            ? (int)response.Content.Headers.ContentLength.Value
+            : 32768;
+        return await ReadStreamPooledAsync(stream, hint, deadline.Token).ConfigureAwait(false);
+    }
+
+    private static async Task<(byte[]? Buffer, int Length, bool Pooled)> ReadStreamPooledAsync(
+        Stream stream,
+        int initialHint,
+        CancellationToken ct)
+    {
+        var capacity = Math.Clamp(initialHint, 16384, MaxSourceBytes);
+        var pooled = capacity <= MaxPooledBufferBytes;
+        var buffer = pooled ? ArrayPool<byte>.Shared.Rent(capacity) : new byte[capacity];
+        var total = 0;
         try
         {
-            if (url.StartsWith("file:///", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(url, UriKind.Absolute, out var file))
+            while (true)
             {
-                if (new FileInfo(file.LocalPath).Length > MaxSourceBytes) return [];
-                return await File.ReadAllBytesAsync(file.LocalPath).ConfigureAwait(false);
+                if (total == buffer.Length)
+                {
+                    if (total >= MaxSourceBytes)
+                    {
+                        if (pooled) ArrayPool<byte>.Shared.Return(buffer);
+                        return (null, 0, false);
+                    }
+                    var nextCap = Math.Min(MaxSourceBytes, buffer.Length * 2);
+                    var nextPooled = nextCap <= MaxPooledBufferBytes;
+                    var nextBuf = nextPooled ? ArrayPool<byte>.Shared.Rent(nextCap) : new byte[nextCap];
+                    Buffer.BlockCopy(buffer, 0, nextBuf, 0, total);
+                    if (pooled) ArrayPool<byte>.Shared.Return(buffer);
+                    buffer = nextBuf;
+                    pooled = nextPooled;
+                }
+                var read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), ct).ConfigureAwait(false);
+                if (read == 0) break;
+                total += read;
             }
-            using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxSourceBytes) return [];
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await response.Content.LoadIntoBufferAsync(MaxSourceBytes, deadline.Token).ConfigureAwait(false);
-            return await response.Content.ReadAsByteArrayAsync(deadline.Token).ConfigureAwait(false);
+            if (total < 64)
+            {
+                if (pooled) ArrayPool<byte>.Shared.Return(buffer);
+                return (null, 0, false);
+            }
+            return (buffer, total, pooled);
         }
-        finally
+        catch
         {
-            Downloads.TryRemove(url, out _);
+            if (pooled) ArrayPool<byte>.Shared.Return(buffer);
+            throw;
         }
     }
 
-    private static async Task<BitmapImage?> LoadCoreAsync(string url, int decodeWidth, string cacheKey)
+    private static BitmapSource? DecodeDetachedBitmap(byte[] buffer, int length, int decodeWidth)
     {
+        using var ms = new MemoryStream(buffer, 0, length, writable: false);
+        var decoded = new BitmapImage();
+        decoded.BeginInit();
+        decoded.CacheOption = BitmapCacheOption.OnLoad;
+        decoded.DecodePixelWidth = decodeWidth;
+        decoded.StreamSource = ms;
+        decoded.EndInit();
+
+        var w = decoded.PixelWidth;
+        var h = decoded.PixelHeight;
+        if (w <= 0 || h <= 0) return null;
+        var fmt = decoded.Format;
+        var stride = checked((w * fmt.BitsPerPixel + 7) / 8);
+        var pixelBytes = checked(stride * h);
+        var pixelPooled = pixelBytes <= MaxPooledBufferBytes;
+        var pixels = pixelPooled ? ArrayPool<byte>.Shared.Rent(pixelBytes) : new byte[pixelBytes];
         try
         {
-            var bytes = await Downloads.GetOrAdd(url, key => new Lazy<Task<byte[]>>(
-                () => ReadSourceAsync(key))).Value.ConfigureAwait(false);
-            if (bytes.Length < 64) return null;
+            decoded.CopyPixels(pixels, stride, 0);
+            var detached = BitmapSource.Create(w, h, 96, 96, fmt, decoded.Palette, pixels, stride);
+            detached.Freeze();
+            return detached;
+        }
+        finally
+        {
+            if (pixelPooled) ArrayPool<byte>.Shared.Return(pixels);
+        }
+    }
 
-            using var ms = new MemoryStream(bytes);
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.DecodePixelWidth = decodeWidth;
-            bmp.StreamSource = ms;
-            bmp.EndInit();
-            bmp.Freeze();
+    private static InFlightDownload AcquireSharedDownload(string url)
+    {
+        lock (DownloadsLock)
+        {
+            if (!Downloads.TryGetValue(url, out var slot))
+            {
+                slot = new InFlightDownload { Task = ReadSourcePooledAsync(url) };
+                Downloads[url] = slot;
+            }
+            slot.Waiters++;
+            return slot;
+        }
+    }
+
+    private static void ReleaseSharedDownload(string url, InFlightDownload slot, byte[]? buffer, bool pooled)
+    {
+        var shouldReturn = false;
+        lock (DownloadsLock)
+        {
+            slot.Waiters--;
+            if (slot.Waiters <= 0)
+            {
+                if (Downloads.TryGetValue(url, out var cur) && ReferenceEquals(cur, slot))
+                {
+                    Downloads.Remove(url);
+                }
+                shouldReturn = pooled && buffer is not null;
+            }
+        }
+        if (shouldReturn && buffer is not null)
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static async Task<BitmapSource?> LoadCoreAsync(string url, int decodeWidth, string cacheKey)
+    {
+        var slot = AcquireSharedDownload(url);
+        byte[]? buffer = null;
+        var pooled = false;
+        try
+        {
+            var result = await slot.Task.ConfigureAwait(false);
+            buffer = result.Buffer;
+            pooled = result.Pooled;
+            if (buffer is null || result.Length < 64) return null;
+
+            var bmp = DecodeDetachedBitmap(buffer, result.Length, decodeWidth);
+            if (bmp is null) return null;
 
             PutCached(cacheKey, bmp);
             return bmp;
@@ -231,6 +383,7 @@ public static class ArtworkImageHelper
         }
         finally
         {
+            ReleaseSharedDownload(url, slot, buffer, pooled);
             InFlight.TryRemove(cacheKey, out _);
         }
     }

@@ -1,4 +1,4 @@
-// Android 端本地纯插件引擎媒体编排扩展：推荐聚合洗牌、热搜、搜歌、试听自动跨源换源、歌词/评论/详情与资料库解析。
+// Android 端本地纯插件引擎媒体编排扩展：推荐聚合洗牌、热搜、搜歌、严格单源音频解析、歌词/评论/详情与资料库解析。
 
 package dev.codaomni.shared
 
@@ -134,21 +134,55 @@ suspend fun LocalPluginEngine.searchSongs(keyword: String, sourceId: String = "a
     interleaveBuckets(buckets)
 }
 
-suspend fun LocalPluginEngine.resolveAudio(song: SongModel, quality: String = "lossless"): ResolvedAudioModel? {
+suspend fun LocalPluginEngine.resolveAudio(
+    song: SongModel,
+    quality: String = "lossless",
+    allowCrossSourceFallback: Boolean = false,
+    allowQualityDowngrade: Boolean = true,
+): ResolvedAudioModel? {
     val normQ = MusicFormatters.normalizeQuality(quality)
     var primaryResult: ResolvedAudioModel? = null
     val primaryPair = findHostForSource(song.sourceId)
-    if (primaryPair != null) {
+    if (primaryPair == null) {
+        if (!allowCrossSourceFallback) {
+            return ResolvedAudioModel(
+                url = "",
+                qualityLabel = "暂不可播",
+                unavailable = true,
+                unavailableReason = "source_not_installed",
+                unavailableMessage = "尚未安装来源平台插件「${song.sourceId}」",
+                sourceName = song.sourceId,
+            )
+        }
+    } else {
         val (rec, host) = primaryPair
         if (host.hasCapability(rec.sourceId, "playback.audio@1")) {
             primaryResult = withTimeoutOrNull(ENGINE_FALLBACK_TIMEOUT_MS) {
-                invokeResolveAudio(host, rec.sourceId, song, normQ, allowStandardFallback = true, targetDurationMs = song.durationMs)
+                invokeResolveAudio(
+                    host = host,
+                    sourceId = rec.sourceId,
+                    sourceName = rec.name,
+                    song = song,
+                    quality = normQ,
+                    allowStandardFallback = allowQualityDowngrade,
+                    targetDurationMs = song.durationMs,
+                )
             }
         }
+        if (!allowCrossSourceFallback) {
+            return primaryResult ?: ResolvedAudioModel(
+                url = "",
+                qualityLabel = "暂不可播",
+                unavailable = true,
+                unavailableReason = "unavailable",
+                unavailableMessage = "${rec.name} 暂未返回可播音源（可能需要会员、登录或版权受限）",
+                sourceName = rec.name,
+            )
+        }
     }
-    if (primaryResult != null && !primaryResult.isTrial) return primaryResult
+    if (primaryResult != null && !primaryResult.unavailable && !primaryResult.isTrial) return primaryResult
 
-    // 主源返回试听或失败时，严格按原唱匹配分值并发跨源解析（正版音乐平台原唱绝对优先于 UGC，且拦截版权语音提示短音频）
+    // 仅当显式开启 allowCrossSourceFallback 时才允许跨源检索替换
     val primaryArtist = song.artistText.substringBefore('/').trim()
     val query = if (primaryArtist.isBlank() || primaryArtist == "未知歌手") song.title else "${song.title} $primaryArtist"
     val others = enabledHosts().filter { (rec, host) ->
@@ -165,7 +199,7 @@ suspend fun LocalPluginEngine.resolveAudio(song: SongModel, quality: String = "l
                         .mapNotNull { c -> scoreCrossMatchCandidate(song, rec.sourceId, c)?.let { it to c } }
                         .maxByOrNull { it.first }
                         ?: return@withTimeoutOrNull null
-                    Triple(best.first, rec.sourceId to host, best.second)
+                    Triple(best.first, rec to host, best.second)
                 }
             }
         }.awaitAll().filterNotNull().sortedByDescending { it.first }
@@ -173,16 +207,22 @@ suspend fun LocalPluginEngine.resolveAudio(song: SongModel, quality: String = "l
     val officialCandidates = ranked.filter { it.first >= 200 }
     val ugcCandidates = ranked.filter { it.first < 200 }
 
-    suspend fun resolveFirstFull(batch: List<Triple<Int, Pair<String, QuickJsPluginHost>, SongModel>>): ResolvedAudioModel? {
+    suspend fun resolveFirstFull(batch: List<Triple<Int, Pair<InstalledLocalPlugin, QuickJsPluginHost>, SongModel>>): ResolvedAudioModel? {
         if (batch.isEmpty()) return null
         return coroutineScope {
             batch.map { (score, pair, hit) ->
                 async(Dispatchers.IO) {
                     withTimeoutOrNull(3_500L) {
                         val dur = if (song.durationMs > 0L) song.durationMs else hit.durationMs
-                        invokeResolveAudio(pair.second, pair.first, hit, normQ, allowStandardFallback = false, targetDurationMs = dur)
-                            ?.takeIf { !it.isTrial }
-                            ?.let { score to it }
+                        invokeResolveAudio(
+                            host = pair.second,
+                            sourceId = pair.first.sourceId,
+                            sourceName = pair.first.name,
+                            song = hit,
+                            quality = normQ,
+                            allowStandardFallback = false,
+                            targetDurationMs = dur,
+                        )?.takeIf { !it.unavailable && !it.isTrial }?.let { score to it }
                     }
                 }
             }.awaitAll().filterNotNull().maxByOrNull { it.first }?.second
@@ -197,6 +237,7 @@ suspend fun LocalPluginEngine.resolveAudio(song: SongModel, quality: String = "l
 private suspend fun invokeResolveAudio(
     host: QuickJsPluginHost,
     sourceId: String,
+    sourceName: String,
     song: SongModel,
     quality: String,
     allowStandardFallback: Boolean = true,
@@ -208,6 +249,7 @@ private suspend fun invokeResolveAudio(
         if (allowStandardFallback && quality != "standard") add("standard")
     }
     var res: JSONObject? = null
+    var lastUnavailable: ResolvedAudioModel? = null
     for (tier in tiers) {
         val cand = runCatching {
             host.invoke(sourceId, "playback.audio@1", "getAudioSource", JSONArray().put(songObj).put(tier)) as? JSONObject
@@ -219,14 +261,25 @@ private suspend fun invokeResolveAudio(
                 JSONArray().put(songObj).put(JSONObject().put("quality", tier)),
             ) as? JSONObject
         }.getOrNull()
+        if (cand != null && cand.optBoolean("unavailable", false)) {
+            lastUnavailable = ResolvedAudioModel(
+                url = "",
+                qualityLabel = "暂不可播",
+                unavailable = true,
+                unavailableReason = cand.optCleanString("reason", "unavailable"),
+                unavailableMessage = cand.optCleanString("message").ifBlank { "$sourceName 暂不可播放该曲目" },
+                sourceName = sourceName,
+            )
+            continue
+        }
         if (cand != null && cand.optString("url").trim().isNotEmpty()) {
             res = cand
             break
         }
     }
-    if (res == null) return null
+    if (res == null) return lastUnavailable
     val url = res.optString("url").trim()
-    if (url.isEmpty()) return null
+    if (url.isEmpty()) return lastUnavailable
     val isTrial = res.optBoolean("isTrial", false)
     val q = res.optString("quality", quality)
     val br = if (res.has("bitrate")) res.optDouble("bitrate", 0.0) else null
@@ -240,9 +293,16 @@ private suspend fun invokeResolveAudio(
             if (v.isNotEmpty()) headers[k] = v
         }
     }
-    val rawModel = ResolvedAudioModel(url = url, qualityLabel = label, headers = headers, isTrial = isTrial)
+    val rawModel = ResolvedAudioModel(
+        url = url,
+        qualityLabel = label,
+        headers = headers,
+        isTrial = isTrial,
+        qualityId = q,
+        sourceName = sourceName,
+    )
     val effDur = if (targetDurationMs > 0L) targetDurationMs else song.durationMs
-    return validateResolvedAudioStream(rawModel, effDur)
+    return validateResolvedAudioStream(rawModel, effDur) ?: lastUnavailable
 }
 
 suspend fun LocalPluginEngine.resolveLyrics(song: SongModel): Triple<String?, String?, String?> {

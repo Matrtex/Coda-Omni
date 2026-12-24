@@ -16,8 +16,8 @@
             <ScaleTransform x:Name="BtnScale" ScaleX="1" ScaleY="1" />
         </Grid.RenderTransform>
 
-        <!-- 唯一统一液态玻璃表面（绑定所在卡片封面作为实时折射取景源，深浅参数 1:1 同步底部播放胶囊） -->
-        <shell:LiquidGlassSurface x:Name="ButtonGlass" CornerRadius="17" Variant="Pill" IsGlassActive="True" />
+        <!-- 唯一统一液态玻璃表面（按需在悬停或播放态挂载实时折射取景，隐身/离屏时零 GPU 着色器开销） -->
+        <shell:LiquidGlassSurface x:Name="ButtonGlass" CornerRadius="17" Variant="Pill" IsGlassActive="False" />
 
         <!-- 静息播放三角（iOS 纯实心 + 微颗粒，随深浅液态玻璃参数自动切换高对比墨色/纯白） -->
         <shell:CodaGlyphIcon x:Name="PlayTriangle" Icon="play"

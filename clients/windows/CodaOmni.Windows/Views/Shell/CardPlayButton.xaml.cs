@@ -1,5 +1,6 @@
 // 卡片液态玻璃悬浮播控按钮后台逻辑：复用全应用唯一 LiquidGlassSurface 与深浅光学参数、实时折射卡片封面、独立弹性悬停与三柱律动声波。
 
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -25,7 +26,11 @@ public partial class CardPlayButton : UserControl
 
     public event RoutedEventHandler? PlayClicked;
 
+    private static readonly DependencyPropertyDescriptor? OpacityDescriptor =
+        DependencyPropertyDescriptor.FromProperty(OpacityProperty, typeof(CardPlayButton));
+
     private bool _pressed;
+    private bool _opacityHooked;
 
     public bool IsPlayingActive
     {
@@ -51,10 +56,58 @@ public partial class CardPlayButton : UserControl
         ApplyUnifiedGlassTheme(false);
         Loaded += (_, _) =>
         {
+            AttachOpacityHook();
             ApplyUnifiedGlassTheme(IsLightTheme);
-            EnsureBackdropBound();
+            UpdateGlassActivity();
         };
-        Unloaded += (_, _) => StopWaveAnimations();
+        IsVisibleChanged += (_, _) => UpdateGlassActivity();
+        Unloaded += (_, _) =>
+        {
+            DetachOpacityHook();
+            StopWaveAnimations();
+            ButtonGlass.IsGlassActive = false;
+            ButtonGlass.BackdropSource = null;
+        };
+    }
+
+    private void AttachOpacityHook()
+    {
+        if (_opacityHooked || OpacityDescriptor is null) return;
+        OpacityDescriptor.AddValueChanged(this, OnOpacityChanged);
+        _opacityHooked = true;
+    }
+
+    private void DetachOpacityHook()
+    {
+        if (!_opacityHooked || OpacityDescriptor is null) return;
+        OpacityDescriptor.RemoveValueChanged(this, OnOpacityChanged);
+        _opacityHooked = false;
+    }
+
+    private void OnOpacityChanged(object? sender, EventArgs e) => UpdateGlassActivity();
+
+    private void UpdateGlassActivity()
+    {
+        var shouldActivate = IsLoaded && IsVisible && (IsPlayingActive || Opacity > 0.01);
+        if (!shouldActivate)
+        {
+            if (ButtonGlass.IsGlassActive) ButtonGlass.IsGlassActive = false;
+            if (ButtonGlass.BackdropSource is not null) ButtonGlass.BackdropSource = null;
+            return;
+        }
+        var src = ResolveBackdropElement();
+        if (!ReferenceEquals(ButtonGlass.BackdropSource, src))
+        {
+            ButtonGlass.BackdropSource = src;
+        }
+        if (!ButtonGlass.IsGlassActive)
+        {
+            ButtonGlass.IsGlassActive = true;
+        }
+        if (src is not null)
+        {
+            ButtonGlass.SyncBackdrop(src);
+        }
     }
 
     private FrameworkElement? ResolveBackdropElement()
@@ -87,18 +140,13 @@ public partial class CardPlayButton : UserControl
         return false;
     }
 
-    private void EnsureBackdropBound()
-    {
-        if (ResolveBackdropElement() is { } src)
-        {
-            ButtonGlass.BackdropSource = src;
-            ButtonGlass.SyncBackdrop(src);
-        }
-    }
-
     private static void OnPlayingActiveChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        if (d is CardPlayButton btn) btn.SyncWaveVisual((bool)e.NewValue);
+        if (d is CardPlayButton btn)
+        {
+            btn.SyncWaveVisual((bool)e.NewValue);
+            btn.UpdateGlassActivity();
+        }
     }
 
     private static void OnThemeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -108,7 +156,7 @@ public partial class CardPlayButton : UserControl
 
     private static void OnBackdropSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        if (d is CardPlayButton btn) btn.ButtonGlass.BackdropSource = e.NewValue as FrameworkElement;
+        if (d is CardPlayButton btn) btn.UpdateGlassActivity();
     }
 
     private void ApplyUnifiedGlassTheme(bool isLight)
@@ -164,7 +212,7 @@ public partial class CardPlayButton : UserControl
 
     private void OnBtnMouseEnter(object sender, MouseEventArgs e)
     {
-        EnsureBackdropBound();
+        UpdateGlassActivity();
         var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.44 };
         var dur = TimeSpan.FromMilliseconds(240);
         BtnScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.16, dur) { EasingFunction = spring });

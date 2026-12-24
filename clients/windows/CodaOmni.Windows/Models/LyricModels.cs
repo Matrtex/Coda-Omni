@@ -1,5 +1,6 @@
 // Windows 原生歌词行数据模型：支持逐字时间戳、稳态排版防回流跳动与连续距离光学景深聚焦。
 
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
@@ -23,10 +24,11 @@ public sealed class LyricLineItem : INotifyPropertyChanged
     private static readonly SolidColorBrush ActiveDarkInk = CreateFrozenBrush(0xDC, 0x3A, 0x3A, 0x3C);
     private static readonly SolidColorBrush InactiveDarkInk = CreateFrozenBrush(0xB4, 0x52, 0x52, 0x57);
 
+    private static readonly ConcurrentDictionary<int, BlurEffect> SharedBlurPool = new();
+
     private bool _isActive;
     private double _lineOpacity = 0.36;
     private double _blurRadius = 2.8;
-    private BlurEffect? _blurEffect;
     private Effect? _lineBlurEffect;
     private double _lineScale = 0.96;
     private double _lineFontSize = 26.5;
@@ -131,6 +133,12 @@ public sealed class LyricLineItem : INotifyPropertyChanged
         UpdateBlurEffect(roundedBlur);
     }
 
+    /// 退出正在播放大屏时卸下离屏景深 BlurEffect，释放 GPU 离屏表面。
+    public void ClearBlurEffect()
+    {
+        if (_lineBlurEffect is not null) LineBlurEffect = null;
+    }
+
     private void UpdateBlurEffect(double radius)
     {
         if (radius <= 0.0)
@@ -138,14 +146,17 @@ public sealed class LyricLineItem : INotifyPropertyChanged
             if (_lineBlurEffect is not null) LineBlurEffect = null;
             return;
         }
-        _blurEffect ??= new BlurEffect { RenderingBias = RenderingBias.Performance };
-        if (Math.Abs(_blurEffect.Radius - radius) > 0.04)
+        // 按 0.1px 精度复用冻结 BlurEffect 实例池，消除每行独立分配与 MIL 着色器重复创建，视觉完全一致
+        var tenths = Math.Clamp((int)Math.Round(radius * 10.0), 1, 100);
+        var shared = SharedBlurPool.GetOrAdd(tenths, static t =>
         {
-            _blurEffect.Radius = radius;
-        }
-        if (!ReferenceEquals(_lineBlurEffect, _blurEffect))
+            var effect = new BlurEffect { Radius = t / 10.0, RenderingBias = RenderingBias.Performance };
+            effect.Freeze();
+            return effect;
+        });
+        if (!ReferenceEquals(_lineBlurEffect, shared))
         {
-            LineBlurEffect = _blurEffect;
+            LineBlurEffect = shared;
         }
     }
 

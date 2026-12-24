@@ -11,13 +11,14 @@ public sealed partial class MainViewModel
 
     private static readonly string[] InfiniteAlbumDiscoverySeeds =
     [
-        "流行", "摇滚", "民谣", "爵士", "R&B", "电子", "古典", "粤语", "说唱", "原声",
-        "治愈", "轻音乐", "独立", "现场", "经典", "新专", "灵魂", "蓝调", "都市", "夜晚"
+        "爵士", "独立摇滚", "古典", "R&B", "灵魂乐", "民谣", "电子", "粤语", "蓝调", "原声",
+        "都市流行", "后摇", "嘻哈", "氛围音乐", "英伦摇滚", "放克", "器乐", "摇滚专辑"
     ];
 
     private string _searchScope = "all";
     private readonly List<AlbumItem> _extraDiscoveredAlbums = new();
     private readonly HashSet<string> _browseAlbumKeys = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _browseCoverKeys = new(StringComparer.OrdinalIgnoreCase);
     private bool _isLoadingMoreBrowseAlbums;
     private int _browseMosaicSeed;
     private int _infiniteSeedCursor;
@@ -161,7 +162,7 @@ public sealed partial class MainViewModel
         al.ShowSourceBadge = showBadge;
     }
 
-    /// 构建当前域的随机不规则拼贴专辑池；支持首次填充、无抖动增量追加与一键换一批重排。
+    /// 构建当前域的纯净真实音乐专辑池（严格剔除个人歌单、UGC 合集、电台与重复封面）；支持无抖动追加与一键换一批。
     public void RefreshSearchBrowseShelves(bool shuffle = false)
     {
         var pfMap = PlatformAccounts
@@ -172,12 +173,15 @@ public sealed partial class MainViewModel
 
         var pool = new List<AlbumItem>();
         var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenCovers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         void TryAddAlbum(AlbumItem al)
         {
-            if (string.IsNullOrWhiteSpace(al.Name) || string.IsNullOrWhiteSpace(al.CoverUrl)) return;
+            if (!Services.AlbumWallFilter.IsRealMusicAlbum(al)) return;
             var key = BuildBrowseAlbumKey(al);
+            var coverKey = Services.AlbumWallFilter.NormalizeCoverKey(al.CoverUrl);
             if (!seenKeys.Add(key)) return;
+            if (!string.IsNullOrEmpty(coverKey) && !seenCovers.Add(coverKey)) return;
             ApplyBrowseAlbumBadge(al, pfMap, showBadge);
             pool.Add(al);
         }
@@ -186,17 +190,10 @@ public sealed partial class MainViewModel
         {
             foreach (var song in songs)
             {
-                if (string.IsNullOrWhiteSpace(song.CoverUrl)) continue;
-                var name = string.IsNullOrWhiteSpace(song.AlbumName) ? song.Title : song.AlbumName;
-                TryAddAlbum(new AlbumItem
+                if (Services.AlbumWallFilter.TryCreateRealAlbumFromSong(song, out var extracted))
                 {
-                    Id = song.AlbumId ?? string.Empty,
-                    SourceId = song.SourceId,
-                    SourceName = song.SourceName,
-                    Name = name,
-                    ArtistName = song.ArtistText,
-                    CoverUrl = song.CoverUrl
-                });
+                    TryAddAlbum(extracted);
+                }
             }
         }
 
@@ -207,15 +204,15 @@ public sealed partial class MainViewModel
             {
                 ShuffleList(pool);
                 if (shuffle) BrowseMosaicSeed++;
-                _browseAlbumKeys.Clear();
-                foreach (var al in pool.Take(48)) _browseAlbumKeys.Add(BuildBrowseAlbumKey(al));
-                ReconcileRows(SearchBrowseAlbums, pool.Take(48).ToList());
+                var initial = pool.Take(48).ToList();
+                ResetBrowseDedupeSets(initial);
+                ReconcileRows(SearchBrowseAlbums, initial);
             }
             else
             {
                 AppendUniqueBrowseAlbums(pool, maxAppend: 24);
             }
-            ReconcileRows(SearchBrowsePlaylists, UserPlaylists.Take(20).ToList());
+            SearchBrowsePlaylists.Clear();
             NotifySearchHubChanged();
             return;
         }
@@ -234,25 +231,36 @@ public sealed partial class MainViewModel
                 TrackCount = al.TrackCount
             });
         }
-        AddAlbumsFromSongs(RecommendTracks);
-        if (pool.Count < 24) AddAlbumsFromSongs(LikedSongs.Concat(LocalTracks));
+        if (pool.Count < 24) AddAlbumsFromSongs(RecommendTracks);
+        if (pool.Count < 16) AddAlbumsFromSongs(LikedSongs.Concat(LocalTracks));
 
         if (shuffle || SearchBrowseAlbums.Count == 0)
         {
             ShuffleList(pool);
             if (shuffle) BrowseMosaicSeed++;
             var initial = pool.Take(64).ToList();
-            _browseAlbumKeys.Clear();
-            foreach (var al in initial) _browseAlbumKeys.Add(BuildBrowseAlbumKey(al));
+            ResetBrowseDedupeSets(initial);
             ReconcileRows(SearchBrowseAlbums, initial);
         }
         else
         {
-            // 仅向尾部无抖动增量追加新专辑，已有矩形拼贴排版纹丝不动
+            // 仅向尾部无抖动增量追加新专辑，已有唱片墙排版纹丝不动
             AppendUniqueBrowseAlbums(pool, maxAppend: 24);
         }
         SearchBrowsePlaylists.Clear();
         NotifySearchHubChanged();
+    }
+
+    private void ResetBrowseDedupeSets(IEnumerable<AlbumItem> items)
+    {
+        _browseAlbumKeys.Clear();
+        _browseCoverKeys.Clear();
+        foreach (var al in items)
+        {
+            _browseAlbumKeys.Add(BuildBrowseAlbumKey(al));
+            var ck = Services.AlbumWallFilter.NormalizeCoverKey(al.CoverUrl);
+            if (!string.IsNullOrEmpty(ck)) _browseCoverKeys.Add(ck);
+        }
     }
 
     private int AppendUniqueBrowseAlbums(IEnumerable<AlbumItem> candidates, int maxAppend)
@@ -261,12 +269,13 @@ public sealed partial class MainViewModel
         foreach (var al in candidates)
         {
             if (SearchBrowseAlbums.Count >= MaxInfiniteBrowseAlbums || added >= maxAppend) break;
+            if (!Services.AlbumWallFilter.IsRealMusicAlbum(al)) continue;
             var key = BuildBrowseAlbumKey(al);
-            if (_browseAlbumKeys.Add(key))
-            {
-                SearchBrowseAlbums.Add(al);
-                added++;
-            }
+            var coverKey = Services.AlbumWallFilter.NormalizeCoverKey(al.CoverUrl);
+            if (!_browseAlbumKeys.Add(key)) continue;
+            if (!string.IsNullOrEmpty(coverKey) && !_browseCoverKeys.Add(coverKey)) continue;
+            SearchBrowseAlbums.Add(al);
+            added++;
         }
         return added;
     }
@@ -297,7 +306,7 @@ public sealed partial class MainViewModel
 
             var fetched = await _bridge.AggregateSearchAlbumsAsync(picked, srcFilter);
             if (IsShowingSearchResults || IsLibrarySearchScope) return;
-            var clean = fetched.Where(a => !string.IsNullOrWhiteSpace(a.CoverUrl) && !string.IsNullOrWhiteSpace(a.Name)).ToList();
+            var clean = Services.AlbumWallFilter.FilterRealAlbums(fetched);
             ShuffleList(clean);
             foreach (var al in clean) ApplyBrowseAlbumBadge(al, pfMap, showBadge);
             _extraDiscoveredAlbums.AddRange(clean.Take(24));

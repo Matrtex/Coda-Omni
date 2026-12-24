@@ -24,6 +24,7 @@ import dev.codaomni.shared.LoopMode
 import dev.codaomni.shared.LyricLineModel
 import dev.codaomni.shared.LyricParser
 import dev.codaomni.shared.MusicFormatters
+import dev.codaomni.shared.QualityTierOption
 import dev.codaomni.shared.QueueController
 import dev.codaomni.shared.SongModel
 import kotlinx.coroutines.CoroutineScope
@@ -41,10 +42,12 @@ class PlaybackCoordinator(
     private var sleepJob: Job? = null
     private var loadJob: Job? = null
     private var lyricsJob: Job? = null
+    private var qualitiesJob: Job? = null
     private var qualityJob: Job? = null
     private var commentJob: Job? = null
     private var artworkJob: Job? = null
     private var sessionStartedMs: Long = 0L
+    private var currentAudioUrl: String? = null
 
     var mediaController by mutableStateOf<MediaController?>(null)
         internal set
@@ -71,7 +74,13 @@ class PlaybackCoordinator(
         internal set
     var preferredQuality by mutableStateOf(MusicFormatters.normalizeQuality(localStore?.loadPreferredQuality()))
         private set
+    var currentQualityId by mutableStateOf(MusicFormatters.normalizeQuality(localStore?.loadPreferredQuality()))
+        private set
     var qualityLabel by mutableStateOf("无损")
+        private set
+    var availableQualities by mutableStateOf<List<QualityTierOption>>(emptyList())
+        private set
+    var qualitySourceName by mutableStateOf("")
         private set
     var lyrics by mutableStateOf<List<LyricLineModel>>(emptyList())
         private set
@@ -175,18 +184,35 @@ class PlaybackCoordinator(
             }
         }
 
+        qualitiesJob?.cancel()
         qualityJob?.cancel()
         commentJob?.cancel()
         lyricsJob?.cancel()
         loadJob?.cancel()
+        currentAudioUrl = null
         isResolvingTrack = true
 
-        // 歌词解析与音频解析真并发启动，打开歌词页零等待
+        // 歌词与单曲音质能力目录并行加载
         lyricsJob = scope.launch {
             val (lrc, trans, roman) = runCatching { bridge.resolveLyrics(song) }.getOrDefault(Triple(null, null, null))
             if (currentSong?.songKey == song.songKey) {
                 lyrics = if (!lrc.isNullOrBlank()) LyricParser.parseLrc(lrc, trans, roman) else emptyList()
             }
+        }
+        if (song.localUri.isNullOrBlank()) {
+            availableQualities = emptyList()
+            qualitySourceName = ""
+            qualitiesJob = scope.launch {
+                val qInfo = runCatching { bridge.fetchTrackQualities(song) }.getOrNull()
+                if (qInfo != null && currentSong?.songKey == song.songKey) {
+                    availableQualities = qInfo.qualities
+                    qualitySourceName = qInfo.sourceName
+                }
+            }
+        } else {
+            availableQualities = listOf(QualityTierOption("lossless", "本地原声", "FLAC"))
+            qualitySourceName = "本地离线"
+            currentQualityId = "lossless"
         }
 
         loadJob = scope.launch {
@@ -194,18 +220,32 @@ class PlaybackCoordinator(
                 val playUri = if (!song.localUri.isNullOrBlank()) {
                     OemPlaybackBridge.currentAudioHeaders = emptyMap()
                     qualityLabel = "无损 · 本地"
+                    currentAudioUrl = song.localUri
                     Uri.parse(song.localUri)
                 } else {
-                    val resolved = bridge.resolveAudioFull(song, preferredQuality)
-                    if (resolved == null) {
-                        if (currentSong?.songKey == song.songKey) {
-                            showToast("未能解析该曲目音源，请检查网络或平台登录状态")
-                        }
+                    val resolved = bridge.resolveAudioFull(
+                        song = song,
+                        quality = preferredQuality,
+                        allowQualityDowngrade = true,
+                        allowCrossSourceFallback = false,
+                    )
+                    if (currentSong?.songKey != song.songKey) return@launch
+                    if (resolved == null || resolved.unavailable || resolved.url.isBlank()) {
+                        qualityLabel = "暂不可播"
+                        mediaController?.pause()
+                        showToast(resolved?.unavailableMessage ?: "当前原平台暂不可播放该曲目")
                         return@launch
                     }
-                    if (currentSong?.songKey != song.songKey) return@launch
                     OemPlaybackBridge.currentAudioHeaders = resolved.headers
                     qualityLabel = resolved.qualityLabel
+                    currentAudioUrl = resolved.url
+                    currentQualityId = resolved.qualityId.ifBlank { preferredQuality }
+                    if (resolved.sourceName.isNotBlank() && qualitySourceName.isBlank()) {
+                        qualitySourceName = resolved.sourceName
+                    }
+                    if (resolved.isTrial) {
+                        showToast("当前曲目仅支持原平台试听片段")
+                    }
                     Uri.parse(resolved.url)
                 }
                 if (currentSong?.songKey != song.songKey) return@launch
@@ -239,12 +279,20 @@ class PlaybackCoordinator(
         }
     }
 
-    /** 切换首选音质，持久化并无缝重解析在线音轨且定位回原进度续播。 */
+    /** 切换音质：按单曲可用档位校验、防抖取消并支持同 URL 短路，无缝回原进度续播。 */
     fun switchQuality(quality: String) {
-        val normalized = MusicFormatters.normalizeQuality(quality)
+        val target = quality.trim()
+        if (target.isEmpty()) return
+        val matched = availableQualities.firstOrNull { it.id.equals(target, ignoreCase = true) }
+        if (matched != null && (!matched.available || !matched.selectable)) {
+            showToast(matched.reason ?: "当前曲目暂不支持该音质档位")
+            return
+        }
+        val normalized = MusicFormatters.normalizeQuality(target)
         preferredQuality = normalized
         localStore?.savePreferredQuality(normalized)
-        val tierName = MusicFormatters.qualityTiers.firstOrNull { it.id == normalized }?.label
+        val tierName = matched?.label
+            ?: MusicFormatters.qualityTiers.firstOrNull { it.id == normalized }?.label
             ?: MusicFormatters.formatQualityLabel(normalized)
         val song = currentSong
         if (song == null) {
@@ -257,17 +305,29 @@ class PlaybackCoordinator(
         }
         val resumePos = positionMs.coerceAtLeast(0L)
         val shouldResume = isPlaying
-        showToast("正在切换音质：$tierName…")
         qualityJob?.cancel()
         qualityJob = scope.launch {
-            val resolved = bridge.resolveAudioFull(song, normalized)
+            delay(160L)
             if (currentSong?.songKey != song.songKey) return@launch
-            if (resolved == null) {
-                showToast("当前曲目暂不支持 $tierName，保持原音质")
+            val resolved = bridge.resolveAudioFull(
+                song = song,
+                quality = target,
+                allowQualityDowngrade = false,
+                allowCrossSourceFallback = false,
+            )
+            if (currentSong?.songKey != song.songKey) return@launch
+            if (resolved == null || resolved.unavailable || resolved.url.isBlank()) {
+                showToast(resolved?.unavailableMessage ?: "当前曲目暂不支持 $tierName，保持原音质")
                 return@launch
             }
-            OemPlaybackBridge.currentAudioHeaders = resolved.headers
             qualityLabel = resolved.qualityLabel
+            currentQualityId = resolved.qualityId.ifBlank { target }
+            if (currentAudioUrl != null && resolved.url == currentAudioUrl) {
+                showToast("当前已是 ${resolved.qualityLabel} 流")
+                return@launch
+            }
+            currentAudioUrl = resolved.url
+            OemPlaybackBridge.currentAudioHeaders = resolved.headers
             val item = buildMediaItem(song, Uri.parse(resolved.url))
             OemPlaybackBridge.lastPlayedItem = item
             mediaController?.apply {
@@ -460,9 +520,13 @@ class PlaybackCoordinator(
 
     private fun stopAndResetState() {
         loadJob?.cancel()
+        qualitiesJob?.cancel()
         qualityJob?.cancel()
         commentJob?.cancel()
         artworkJob?.cancel()
+        currentAudioUrl = null
+        availableQualities = emptyList()
+        qualitySourceName = ""
         OemPlaybackBridge.isTransitioningTrack = false
         OemPlaybackBridge.currentTrackMeta = null
         OemPlaybackBridge.currentAudioHeaders = emptyMap()

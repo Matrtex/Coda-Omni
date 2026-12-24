@@ -1,4 +1,4 @@
-// Apple 全端本地纯插件引擎媒体编排：多插件推荐穿插、搜索、试听跨源匹配完整版、歌词/热评与详情调度。
+// Apple 全端本地纯插件引擎媒体编排：多插件推荐穿插、搜索、严格单源音频解析、歌词/热评与详情调度。
 
 import Foundation
 
@@ -109,57 +109,54 @@ extension LocalPluginEngine {
         return Self.interleave(buckets, limit: 60)
     }
 
-    private func invokeAudioSource(
-        host: JscPluginHost,
-        sourceId: String,
+    public func resolveAudio(
         song: SongModel,
-        quality: String
-    ) async -> [String: Any]? {
-        let dict = songToPluginDict(song)
-        let order = ["standard", "higher", "exhigh", "lossless", "hires", "jymaster"]
-        let idx = order.firstIndex(of: quality) ?? 3
-        var tiers = [quality]
-        for i in stride(from: idx - 1, through: 0, by: -1) where order[i] != quality {
-            tiers.append(order[i])
-        }
-        for tier in tiers {
-            if let r = (try? await host.invoke(sourceId: sourceId, capability: "playback.audio@1", method: "getAudioSource", args: [dict, tier])) as? [String: Any],
-               !jsonStr(r, "url").isEmpty {
-                return r
-            }
-            if let r = (try? await host.invoke(sourceId: sourceId, capability: "playback.audio@1", method: "resolveAudio", args: [dict, tier])) as? [String: Any],
-               !jsonStr(r, "url").isEmpty {
-                return r
-            }
-        }
-        return nil
-    }
-
-    public func resolveAudio(song: SongModel, quality: String = "lossless") async -> ResolvedAudioResult? {
+        quality: String = "lossless",
+        allowCrossSourceFallback: Bool = false,
+        allowQualityDowngrade: Bool = true
+    ) async -> ResolvedAudioResult? {
         var primary: ResolvedAudioResult?
-        if let (rec, host) = await findHost(forSource: song.sourceId),
-           host.hasCapability(sourceId: rec.sourceId, cap: "playback.audio@1"),
-           let res = await invokeAudioSource(host: host, sourceId: rec.sourceId, song: song, quality: quality) {
-            let url = jsonStr(res, "url")
-            if !url.isEmpty {
-                let q = jsonStr(res, "quality").isEmpty ? quality : jsonStr(res, "quality")
-                let br = (res["bitrate"] as? Double) ?? (res["bitrate"] as? Int).map(Double.init)
-                let hdrs = (res["headers"] as? [String: String]) ?? [:]
-                let isTrial = (res["isTrial"] as? Bool) ?? (res["trial"] as? Bool) ?? false
-                primary = ResolvedAudioResult(
-                    url: url,
-                    qualityLabel: MusicFormatters.formatQualityLabel(quality: q, bitrate: br),
-                    headers: hdrs,
-                    isTrial: isTrial
+        if let (rec, host) = await findHost(forSource: song.sourceId) {
+            if host.hasCapability(sourceId: rec.sourceId, cap: "playback.audio@1") {
+                primary = await invokeAudioSourceStrict(
+                    host: host,
+                    sourceId: rec.sourceId,
+                    sourceName: rec.name,
+                    song: song,
+                    quality: quality,
+                    allowQualityDowngrade: allowQualityDowngrade
                 )
             }
+            if !allowCrossSourceFallback {
+                if let p = primary { return p }
+                if let preview = song.previewUrl, !preview.isEmpty {
+                    return ResolvedAudioResult(url: preview, qualityLabel: "试听预览", headers: [:], isTrial: true, qualityId: quality, sourceName: rec.name)
+                }
+                return ResolvedAudioResult(
+                    url: "",
+                    qualityLabel: "暂不可播",
+                    unavailable: true,
+                    unavailableReason: "unavailable",
+                    unavailableMessage: "\(rec.name) 暂未返回可播音源（可能需要会员、登录或版权受限）",
+                    sourceName: rec.name
+                )
+            }
+        } else if !allowCrossSourceFallback {
+            return ResolvedAudioResult(
+                url: "",
+                qualityLabel: "暂不可播",
+                unavailable: true,
+                unavailableReason: "source_not_installed",
+                unavailableMessage: "尚未安装来源平台插件「\(song.sourceId)」",
+                sourceName: song.sourceId
+            )
         }
 
-        if let p = primary, !p.isTrial {
+        if let p = primary, !p.unavailable, !p.isTrial {
             return p
         }
 
-        // 仅试听片段或原平台不可播时，自动跨其余已下载插件匹配完整音源
+        // 仅当显式开启 allowCrossSourceFallback 时才允许跨源检索替换
         if let matched = await crossPluginFullAudio(for: song, quality: quality) {
             return matched
         }
@@ -185,20 +182,22 @@ extension LocalPluginEngine {
             let rows = (sRes["items"] as? [[String: Any]]) ?? (sRes["songs"] as? [[String: Any]]) ?? []
             let candidates = rows.compactMap { parsePluginSong($0, rec: rec) }
             guard let best = candidates.first(where: { Self.normalizeMatchKey($0.title) == targetTitle }) ?? candidates.first else { continue }
-            guard let aRes = await invokeAudioSource(host: host, sourceId: rec.sourceId, song: best, quality: quality) else { continue }
-            let url = jsonStr(aRes, "url")
-            let isTrial = (aRes["isTrial"] as? Bool) ?? (aRes["trial"] as? Bool) ?? false
-            if !url.isEmpty && !isTrial {
-                let q = jsonStr(aRes, "quality").isEmpty ? quality : jsonStr(aRes, "quality")
-                let br = (aRes["bitrate"] as? Double) ?? (aRes["bitrate"] as? Int).map(Double.init)
-                let hdrs = (aRes["headers"] as? [String: String]) ?? [:]
-                return ResolvedAudioResult(
-                    url: url,
-                    qualityLabel: "\(MusicFormatters.formatQualityLabel(quality: q, bitrate: br)) · 跨源完整版",
-                    headers: hdrs,
-                    isTrial: false
-                )
-            }
+            guard let aRes = await invokeAudioSourceStrict(
+                host: host,
+                sourceId: rec.sourceId,
+                sourceName: rec.name,
+                song: best,
+                quality: quality,
+                allowQualityDowngrade: false
+            ), !aRes.unavailable, !aRes.isTrial, !aRes.url.isEmpty else { continue }
+            return ResolvedAudioResult(
+                url: aRes.url,
+                qualityLabel: "\(aRes.qualityLabel) · 跨源完整版",
+                headers: aRes.headers,
+                isTrial: false,
+                qualityId: aRes.qualityId,
+                sourceName: rec.name
+            )
         }
         return nil
     }
@@ -538,7 +537,7 @@ extension LocalPluginEngine {
         return (items, max(rawTotal, items.count))
     }
 
-    private func songToPluginDict(_ song: SongModel) -> [String: Any] {
+    func songToPluginDict(_ song: SongModel) -> [String: Any] {
         var d: [String: Any] = [
             "id": song.id,
             "sourceId": song.sourceId,

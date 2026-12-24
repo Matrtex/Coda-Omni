@@ -6,7 +6,12 @@ import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { URL, URLSearchParams } from 'node:url';
 import { resolveLocalizedText, SourceError } from '@coda-omni/core';
-import type { InstalledPluginRecord, PluginLogEntry, PluginManifest } from '@coda-omni/core';
+import type {
+  InstalledPluginRecord,
+  PluginLogEntry,
+  PluginManifest,
+  SourceProfile,
+} from '@coda-omni/core';
 import {
   createHostCodec,
   createHostCrypto,
@@ -23,6 +28,7 @@ export interface RegisteredSourceRuntime {
   shortName: string;
   palette?: [string, string, string, string];
   glyph?: string;
+  profile?: SourceProfile;
   capabilities: Record<string, Record<string, unknown>>;
   getAvailability?: () => Promise<{ configured: boolean; message?: string }>;
 }
@@ -119,6 +125,7 @@ function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string
           shortName,
           palette: declared.mark?.palette,
           glyph: declared.mark?.glyph,
+          profile: declared.profile,
           capabilities: definition.capabilities ?? {},
           getAvailability: definition.getAvailability,
         };
@@ -131,6 +138,7 @@ function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string
           capabilities: Object.keys(rt.capabilities),
           palette: rt.palette,
           glyph: rt.glyph,
+          profile: rt.profile,
         });
         return {
           id: definition.id,

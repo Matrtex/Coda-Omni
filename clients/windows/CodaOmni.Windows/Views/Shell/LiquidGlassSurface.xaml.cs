@@ -3,6 +3,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using CodaOmni.Windows.Services;
 
@@ -35,6 +36,8 @@ public partial class LiquidGlassSurface : UserControl
             new PropertyMetadata(0.0, OnPressGlowChanged));
 
     private LightLiquidGlassEffect? _lightLensEffect;
+    private VisualBrush? _liquidBackdropBrush;
+    private BlurEffect? _frostedBackdropBlur;
     private FrameworkElement? _manualBackdropSource;
     private double _lastClipW = -1;
     private double _lastClipH = -1;
@@ -104,8 +107,17 @@ public partial class LiquidGlassSurface : UserControl
         };
         IsVisibleChanged += (_, _) =>
         {
-            if (IsVisible) ScheduleBackdropSync();
+            if (IsVisible)
+            {
+                RefreshVisual();
+                ScheduleBackdropSync();
+            }
+            else
+            {
+                ReleaseGpuResources(dropInstances: false);
+            }
         };
+        Unloaded += (_, _) => ReleaseGpuResources(dropInstances: true);
         RefreshVisual();
     }
 
@@ -136,11 +148,36 @@ public partial class LiquidGlassSurface : UserControl
 
     private void ScheduleBackdropSync()
     {
-        if (!IsGlassActive || SuspendBackdropSync || ActiveBackdropSource is null) return;
+        if (!IsGlassActive || !IsVisible || SuspendBackdropSync || ActiveBackdropSource is null) return;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
-            if (!SuspendBackdropSync && ActiveBackdropSource is { } src) SyncBackdrop(src);
+            if (IsVisible && !SuspendBackdropSync && ActiveBackdropSource is { } src) SyncBackdrop(src);
         });
+    }
+
+    private void ReleaseGpuResources(bool dropInstances)
+    {
+        LiveLensHost.Visibility = Visibility.Collapsed;
+        LiveLensHost.Effect = null;
+        FrostedBackdropRect.Fill = null;
+        FrostedBackdropRect.Effect = null;
+        if (_liquidBackdropBrush is not null)
+        {
+            _liquidBackdropBrush.Visual = null;
+        }
+        ShadowPlate.Effect = null;
+        _lastLensHasBackdrop = false;
+        _lastLensLight = null;
+        _lastShadowLight = null;
+        _lastShadowVariant = null;
+        _lastShadowMinDim = -1;
+        _lastViewbox = Rect.Empty;
+        if (dropInstances)
+        {
+            _lightLensEffect = null;
+            _liquidBackdropBrush = null;
+            _frostedBackdropBlur = null;
+        }
     }
 
     private double ResolveEffectiveBlurRadius(LiquidGlassOpticalSpec spec) =>
@@ -153,7 +190,7 @@ public partial class LiquidGlassSurface : UserControl
     public void SyncBackdrop(FrameworkElement backdropSource)
     {
         _manualBackdropSource = backdropSource;
-        if (!IsGlassActive || SuspendBackdropSync) return;
+        if (!IsGlassActive || !IsVisible || SuspendBackdropSync) return;
 
         var w = ActualWidth;
         var h = ActualHeight;
@@ -185,9 +222,14 @@ public partial class LiquidGlassSurface : UserControl
                 origin.Y - bleed,
                 w + bleed * 2.0,
                 h + bleed * 2.0);
-            if (!ReferenceEquals(LiquidBackdropBrush.Visual, backdropSource))
+            _liquidBackdropBrush ??= new VisualBrush { ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill };
+            if (!ReferenceEquals(FrostedBackdropRect.Fill, _liquidBackdropBrush))
             {
-                LiquidBackdropBrush.Visual = backdropSource;
+                FrostedBackdropRect.Fill = _liquidBackdropBrush;
+            }
+            if (!ReferenceEquals(_liquidBackdropBrush.Visual, backdropSource))
+            {
+                _liquidBackdropBrush.Visual = backdropSource;
             }
             if (_lastViewbox.IsEmpty ||
                 Math.Abs(_lastViewbox.X - nextBox.X) > 0.25 ||
@@ -196,7 +238,7 @@ public partial class LiquidGlassSurface : UserControl
                 Math.Abs(_lastViewbox.Height - nextBox.Height) > 0.25)
             {
                 _lastViewbox = nextBox;
-                LiquidBackdropBrush.Viewbox = nextBox;
+                _liquidBackdropBrush.Viewbox = nextBox;
             }
         }
         catch
@@ -210,10 +252,13 @@ public partial class LiquidGlassSurface : UserControl
         if (!IsGlassActive)
         {
             GlassRoot.Visibility = Visibility.Collapsed;
-            LiveLensHost.Visibility = Visibility.Collapsed;
-            LiveLensHost.Effect = null;
-            LiquidBackdropBrush.Visual = null;
-            _lastLensHasBackdrop = false;
+            ReleaseGpuResources(dropInstances: false);
+            return;
+        }
+        if (!IsVisible)
+        {
+            GlassRoot.Visibility = Visibility.Visible;
+            ReleaseGpuResources(dropInstances: false);
             return;
         }
         GlassRoot.Visibility = Visibility.Visible;
@@ -250,8 +295,11 @@ public partial class LiquidGlassSurface : UserControl
             {
                 LiveLensHost.Visibility = Visibility.Collapsed;
                 LiveLensHost.Effect = null;
-                LiquidBackdropBrush.Visual = null;
+                FrostedBackdropRect.Fill = null;
+                FrostedBackdropRect.Effect = null;
+                if (_liquidBackdropBrush is not null) _liquidBackdropBrush.Visual = null;
                 _lastLensHasBackdrop = false;
+                _lastViewbox = Rect.Empty;
             }
             return;
         }
@@ -263,9 +311,14 @@ public partial class LiquidGlassSurface : UserControl
             var blur = ResolveEffectiveBlurRadius(spec);
             var targetMargin = new Thickness(-bleed);
             if (FrostedBackdropRect.Margin != targetMargin) FrostedBackdropRect.Margin = targetMargin;
-            if (Math.Abs(FrostedBackdropBlur.Radius - blur) > 0.01)
+            _frostedBackdropBlur ??= new BlurEffect { Radius = blur, RenderingBias = RenderingBias.Performance };
+            if (Math.Abs(_frostedBackdropBlur.Radius - blur) > 0.01)
             {
-                FrostedBackdropBlur.Radius = blur;
+                _frostedBackdropBlur.Radius = blur;
+            }
+            if (!ReferenceEquals(FrostedBackdropRect.Effect, _frostedBackdropBlur))
+            {
+                FrostedBackdropRect.Effect = _frostedBackdropBlur;
             }
 
             if (spec.UsesLightLensShader)

@@ -26,7 +26,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -132,8 +131,7 @@ fun CardPlayOrbButton(
                 glyph = CodaSfGlyph.Play,
                 contentDescription = "播放",
                 tint = spec.foregroundInk,
-                size = size * 0.44f,
-                modifier = Modifier.offset(x = 1.dp),
+                size = size * 0.46f,
             )
         }
     }

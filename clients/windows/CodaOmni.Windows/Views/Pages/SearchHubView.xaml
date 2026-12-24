@@ -3,6 +3,17 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
+    <UserControl.Resources>
+        <ContextMenu x:Key="SearchHubSongContextMenu"
+                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="立即播放" Click="OnTrackMenuPlayClick" />
+            <MenuItem Header="下一首播放" Click="OnTrackMenuPlayNextClick" />
+            <MenuItem Header="加入播放列表" Click="OnTrackMenuAddQueueClick" />
+            <Separator />
+            <MenuItem Header="查看歌手" Click="OnTrackMenuArtistClick" />
+            <MenuItem Header="查看专辑" Click="OnTrackMenuAlbumClick" />
+        </ContextMenu>
+    </UserControl.Resources>
     <!-- Apple Music 风格全幅独立搜索工作区：底层无限二维自由扒动直角专辑墙 + 悬浮居中胶囊搜索栏 + 实时在线/资料库搜索结果 -->
     <Grid Background="Transparent">
         <!-- 1. 浏览态底层：通顶通边无限二维无圆角不规则矩形拼接专辑墙（支持上下左右及斜向自由拖拽与惯性滑行） -->
@@ -112,17 +123,8 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,16,2"
-                                                    Cursor="Hand" MouseLeftButtonUp="OnSearchTrackClick">
-                                        <ContentControl.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Header="立即播放" Click="OnTrackMenuPlayClick" />
-                                                <MenuItem Header="下一首播放" Click="OnTrackMenuPlayNextClick" />
-                                                <MenuItem Header="加入播放列表" Click="OnTrackMenuAddQueueClick" />
-                                                <Separator />
-                                                <MenuItem Header="查看歌手" Click="OnTrackMenuArtistClick" />
-                                                <MenuItem Header="查看专辑" Click="OnTrackMenuAlbumClick" />
-                                            </ContextMenu>
-                                        </ContentControl.ContextMenu>
+                                                    Cursor="Hand" MouseLeftButtonUp="OnSearchTrackClick"
+                                                    ContextMenu="{StaticResource SearchHubSongContextMenu}">
                                         <Grid Height="54" Background="Transparent">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="52" />
@@ -506,12 +508,21 @@
                 </shell:IosSquircleBorder>
             </Grid>
 
-            <!-- 单行轻盈热搜快捷带（仅浏览态且有热词时呈现，不遮挡下方无限专辑墙） -->
-            <ScrollViewer Visibility="{Binding HasSearchHubHotKeywordsVisibility}"
+            <!-- 单行轻盈热搜快捷带（边缘动态渐隐防截断 + 滚轮与左键拖拽横向平滑滑动，严格区分拖拽与点击） -->
+            <ScrollViewer x:Name="HotKeywordsScrollViewer"
+                          Visibility="{Binding HasSearchHubHotKeywordsVisibility}"
                           Margin="0,12,0,0"
                           HorizontalScrollBarVisibility="Hidden"
-                          VerticalScrollBarVisibility="Disabled">
-                <ItemsControl ItemsSource="{Binding HotSearchKeywords}">
+                          VerticalScrollBarVisibility="Disabled"
+                          CanContentScroll="False"
+                          PreviewMouseWheel="OnHotKeywordsPreviewMouseWheel"
+                          PreviewMouseLeftButtonDown="OnHotKeywordsPreviewMouseDown"
+                          PreviewMouseMove="OnHotKeywordsPreviewMouseMove"
+                          PreviewMouseLeftButtonUp="OnHotKeywordsPreviewMouseUp"
+                          LostMouseCapture="OnHotKeywordsLostMouseCapture"
+                          ScrollChanged="OnHotKeywordsScrollChanged"
+                          SizeChanged="OnHotKeywordsSizeChanged">
+                <ItemsControl ItemsSource="{Binding HotSearchKeywords}" Padding="0,0,22,0">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Orientation="Horizontal" />

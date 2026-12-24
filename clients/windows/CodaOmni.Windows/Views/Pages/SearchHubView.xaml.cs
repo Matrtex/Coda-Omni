@@ -23,8 +23,16 @@ public partial class SearchHubView : UserControl
     private static readonly SolidColorBrush ScopeTrackLight = CreateFrozenBrush(0xDC, 0xEE, 0xF0, 0xF5);
     private static readonly LinearGradientBrush TopFadeDark = CreateTopFade(0x0B, 0x0B, 0x0D);
     private static readonly LinearGradientBrush TopFadeLight = CreateTopFade(0xFA, 0xFA, 0xFB);
+    private static readonly LinearGradientBrush HotRightFadeMask = CreateHorizontalEdgeMask(leftFade: false, rightFade: true);
+    private static readonly LinearGradientBrush HotBothFadeMask = CreateHorizontalEdgeMask(leftFade: true, rightFade: true);
+    private static readonly LinearGradientBrush HotLeftFadeMask = CreateHorizontalEdgeMask(leftFade: true, rightFade: false);
 
     private MainViewModel? _boundVm;
+    private bool _hotPointerDown;
+    private bool _hotDragging;
+    private bool _suppressNextHotClick;
+    private Point _hotDragStart;
+    private double _hotDragStartOffset;
     private MainViewModel? Vm => DataContext as MainViewModel;
 
     public event RoutedEventHandler? BackdropVisualChanged;
@@ -42,6 +50,7 @@ public partial class SearchHubView : UserControl
                 UpdateScopeVisuals();
                 UpdateFilterHighlights();
                 SyncPlaceholderVisibility();
+                UpdateHotKeywordsEdgeMask();
                 ResultsScrollViewer?.ScrollToVerticalOffset(0);
             }
         };
@@ -52,6 +61,7 @@ public partial class SearchHubView : UserControl
             UpdateScopeVisuals();
             UpdateFilterHighlights();
             SyncPlaceholderVisibility();
+            UpdateHotKeywordsEdgeMask();
         };
         HubPlatformTabs.ItemContainerGenerator.StatusChanged += (_, _) =>
         {
@@ -255,8 +265,103 @@ public partial class SearchHubView : UserControl
 
     private async void OnQuickKeywordClick(object sender, RoutedEventArgs e)
     {
+        if (_suppressNextHotClick)
+        {
+            _suppressNextHotClick = false;
+            return;
+        }
         if (Vm is null || sender is not Button { Content: string kw }) return;
         await Vm.OpenSearchWithKeywordAsync(kw);
+    }
+
+    private void OnHotKeywordsPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (HotKeywordsScrollViewer.ScrollableWidth <= 1.0) return;
+        var next = Math.Clamp(
+            HotKeywordsScrollViewer.HorizontalOffset - Math.Sign(e.Delta) * 140.0,
+            0.0,
+            HotKeywordsScrollViewer.ScrollableWidth);
+        HotKeywordsScrollViewer.ScrollToHorizontalOffset(next);
+        UpdateHotKeywordsEdgeMask();
+        e.Handled = true;
+    }
+
+    private void OnHotKeywordsPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (HotKeywordsScrollViewer.ScrollableWidth <= 1.0) return;
+        _hotPointerDown = true;
+        _hotDragging = false;
+        _suppressNextHotClick = false;
+        _hotDragStart = e.GetPosition(HotKeywordsScrollViewer);
+        _hotDragStartOffset = HotKeywordsScrollViewer.HorizontalOffset;
+    }
+
+    private void OnHotKeywordsPreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_hotPointerDown || e.LeftButton != MouseButtonState.Pressed) return;
+        var cur = e.GetPosition(HotKeywordsScrollViewer);
+        var dx = cur.X - _hotDragStart.X;
+        var dy = cur.Y - _hotDragStart.Y;
+        if (!_hotDragging)
+        {
+            if (Math.Abs(dx) > 6.0 && Math.Abs(dx) >= Math.Abs(dy))
+            {
+                _hotDragging = true;
+                HotKeywordsScrollViewer.CaptureMouse();
+            }
+            else
+            {
+                return;
+            }
+        }
+        var target = Math.Clamp(_hotDragStartOffset - dx, 0.0, HotKeywordsScrollViewer.ScrollableWidth);
+        HotKeywordsScrollViewer.ScrollToHorizontalOffset(target);
+        UpdateHotKeywordsEdgeMask();
+        e.Handled = true;
+    }
+
+    private void OnHotKeywordsPreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_hotPointerDown) return;
+        var wasDragging = _hotDragging;
+        _hotPointerDown = false;
+        _hotDragging = false;
+        if (HotKeywordsScrollViewer.IsMouseCaptured) HotKeywordsScrollViewer.ReleaseMouseCapture();
+        if (wasDragging)
+        {
+            _suppressNextHotClick = true;
+            e.Handled = true;
+        }
+    }
+
+    private void OnHotKeywordsLostMouseCapture(object sender, MouseEventArgs e)
+    {
+        _hotPointerDown = false;
+        _hotDragging = false;
+    }
+
+    private void OnHotKeywordsScrollChanged(object sender, ScrollChangedEventArgs e) => UpdateHotKeywordsEdgeMask();
+    private void OnHotKeywordsSizeChanged(object sender, SizeChangedEventArgs e) => UpdateHotKeywordsEdgeMask();
+
+    private void UpdateHotKeywordsEdgeMask()
+    {
+        if (HotKeywordsScrollViewer is null) return;
+        var scrollable = HotKeywordsScrollViewer.ScrollableWidth;
+        if (scrollable <= 1.0)
+        {
+            HotKeywordsScrollViewer.OpacityMask = null;
+            return;
+        }
+        var offset = HotKeywordsScrollViewer.HorizontalOffset;
+        var canLeft = offset > 1.5;
+        var canRight = offset < scrollable - 1.5;
+        HotKeywordsScrollViewer.OpacityMask = (canLeft, canRight) switch
+        {
+            (false, true) => HotRightFadeMask,
+            (true, true) => HotBothFadeMask,
+            (true, false) => HotLeftFadeMask,
+            _ => null
+        };
     }
 
     private async void OnFilterSearchPlatformClick(object sender, RoutedEventArgs e)
@@ -354,6 +459,32 @@ public partial class SearchHubView : UserControl
         grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xEE, r, g, b), 0.00));
         grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xBC, r, g, b), 0.56));
         grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, r, g, b), 1.00));
+        grad.Freeze();
+        return grad;
+    }
+
+    private static LinearGradientBrush CreateHorizontalEdgeMask(bool leftFade, bool rightFade)
+    {
+        var grad = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+        if (leftFade)
+        {
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0, 0, 0), 0.00));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0, 0, 0), 0.055));
+        }
+        else
+        {
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0, 0, 0), 0.00));
+        }
+
+        if (rightFade)
+        {
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0, 0, 0), 0.925));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0, 0, 0), 1.00));
+        }
+        else
+        {
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, 0, 0, 0), 1.00));
+        }
         grad.Freeze();
         return grad;
     }

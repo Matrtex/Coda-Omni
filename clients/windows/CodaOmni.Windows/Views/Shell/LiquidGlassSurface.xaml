@@ -12,19 +12,10 @@
 
         <!-- 2. 液态玻璃主体裁剪容器（实时背景折射透镜 + 主题自适应面层 + 光泽 + 胶片微粒） -->
         <Grid x:Name="GlassClipHost" IsHitTestVisible="False">
-            <!-- 2a. 实时取景光学透镜层（绑定 BackdropSource 后启用，与底部悬浮播放胶囊 100% 共享同一套 Shader 与高斯半径） -->
+            <!-- 2a. 实时取景光学透镜层（绑定 BackdropSource 且可见时按需创建 VisualBrush 与 BlurEffect，避免离屏/静态按钮常驻 GPU 表面） -->
             <Grid x:Name="LiveLensHost" Background="Transparent" Visibility="Collapsed" IsHitTestVisible="False">
                 <Grid ClipToBounds="True" Background="Transparent" IsHitTestVisible="False">
-                    <Rectangle x:Name="FrostedBackdropRect" Margin="-42" IsHitTestVisible="False">
-                        <Rectangle.Fill>
-                            <VisualBrush x:Name="LiquidBackdropBrush"
-                                         ViewboxUnits="Absolute"
-                                         Stretch="Fill" />
-                        </Rectangle.Fill>
-                        <Rectangle.Effect>
-                            <BlurEffect x:Name="FrostedBackdropBlur" Radius="34" RenderingBias="Performance" />
-                        </Rectangle.Effect>
-                    </Rectangle>
+                    <Rectangle x:Name="FrostedBackdropRect" Margin="-42" IsHitTestVisible="False" />
                 </Grid>
             </Grid>
 

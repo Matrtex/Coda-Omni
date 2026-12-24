@@ -43,6 +43,8 @@ pub struct RegisteredSourceInfo {
     pub description: Option<String>,
     #[serde(default)]
     pub order: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,6 +69,8 @@ pub struct ActiveSourceSummary {
     #[serde(default)]
     pub order: i32,
     pub format: PluginFormat,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -164,6 +168,7 @@ pub struct DeclaredSource {
     pub palette: Option<[String; 4]>,
     pub glyph: Option<String>,
     pub icon_path: Option<String>,
+    pub profile: Option<Value>,
 }
 
 pub fn now_ms() -> i64 {
@@ -330,6 +335,7 @@ pub fn parse_and_validate_manifest(raw: Value) -> Result<ParsedManifest, String>
                 .and_then(|m| m.get("image"))
                 .and_then(|g| g.as_str())
                 .and_then(|rel| validate_safe_rel_path(rel).ok());
+            let profile = s.get("profile").filter(|v| v.is_object()).cloned();
             declared_sources.push(DeclaredSource {
                 id: sid,
                 name: sname,
@@ -337,6 +343,7 @@ pub fn parse_and_validate_manifest(raw: Value) -> Result<ParsedManifest, String>
                 palette,
                 glyph,
                 icon_path,
+                profile,
             });
         }
 
@@ -447,6 +454,7 @@ pub fn parse_and_validate_manifest(raw: Value) -> Result<ParsedManifest, String>
         palette: None,
         glyph: None,
         icon_path: None,
+        profile: None,
     }];
 
     let normalized_manifest = serde_json::json!({

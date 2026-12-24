@@ -10,11 +10,22 @@ public sealed partial class MainViewModel
 {
     private CancellationTokenSource? _trackRequest;
     private CancellationTokenSource? _commentRequest;
+    private CancellationTokenSource? _qualitySwitchCts;
+    private readonly SemaphoreSlim _qualitySwitchLock = new(1, 1);
+    private string? _currentAudioUrl;
+    private string _currentAudioQualityId = "lossless";
+    private string _currentQualitySourceName = string.Empty;
+    private List<TrackQualityOptionItem> _currentTrackQualities = new();
+
+    public IReadOnlyList<TrackQualityOptionItem> CurrentTrackQualities => _currentTrackQualities;
+    public string CurrentQualitySourceName => _currentQualitySourceName;
+    public string CurrentAudioQualityId => _currentAudioQualityId;
 
     private async Task LoadAndPlayAsync(SongItem song)
     {
         _trackRequest?.Cancel();
         _commentRequest?.Cancel();
+        _qualitySwitchCts?.Cancel();
         using var request = new CancellationTokenSource();
         _trackRequest = request;
         try
@@ -36,6 +47,10 @@ public sealed partial class MainViewModel
     {
         FlushListeningRecord(false);
         _audio.StopForTrackSwitch();
+        _currentAudioUrl = null;
+        _currentAudioQualityId = PreferredQuality;
+        _currentQualitySourceName = string.IsNullOrWhiteSpace(song.SourceName) ? song.SourceId : song.SourceName;
+        _currentTrackQualities = new List<TrackQualityOptionItem>();
         CurrentSong = song;
         PositionMs = 0;
         DurationMs = song.DurationMs;
@@ -53,6 +68,13 @@ public sealed partial class MainViewModel
 
         if (!string.IsNullOrWhiteSpace(song.LocalPath) && File.Exists(song.LocalPath))
         {
+            _currentQualitySourceName = "本地音乐";
+            _currentTrackQualities = new List<TrackQualityOptionItem>
+            {
+                new() { Id = "lossless", Label = "本地原始音频", Detail = "无损原文件直通", Badge = "LOCAL", Available = true, Selectable = false }
+            };
+            _currentAudioQualityId = "lossless";
+            _currentAudioUrl = song.LocalPath;
             QualityLabel = "无损 · 本地文件";
             _audio.PlayUri(new Uri(song.LocalPath));
             _sessionStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -68,19 +90,40 @@ public sealed partial class MainViewModel
         }
         else if (BridgeOnline)
         {
-            // 音频流与歌词真并发拉取，切歌后零串行等待
+            // 音频流、平台单曲音质目录与歌词真并发拉取，切歌后零串行等待
             var lyricsTask = _bridge.Media.ResolveLyricsAsync(song, ct);
-            var resolved = await _bridge.Media.ResolveAudioAsync(song, PreferredQuality, ct);
+            var qualitiesTask = _bridge.Media.FetchTrackQualitiesAsync(song, ct);
+            var outcome = await _bridge.Media.ResolveAudioDetailedAsync(song, PreferredQuality, allowQualityDowngrade: true, ct);
             if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
-            if (resolved is null)
+
+            var qPayload = await qualitiesTask;
+            if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;
+            _currentQualitySourceName = string.IsNullOrWhiteSpace(qPayload.SourceName) ? outcome.SourceName : qPayload.SourceName;
+            _currentTrackQualities = qPayload.Qualities.Count > 0 ? qPayload.Qualities : outcome.AvailableQualities;
+
+            if (!outcome.IsPlayable)
             {
-                StatusMessage = $"未能解析音频流：{song.Title}";
+                _currentAudioUrl = null;
+                QualityLabel = "暂不可播";
+                var reasonText = string.IsNullOrWhiteSpace(outcome.Message) ? $"当前平台暂无法播放：{song.Title}" : outcome.Message;
+                StatusMessage = reasonText;
+                ShowToast(reasonText);
+                CurrentLyricLine = reasonText;
                 return;
             }
-            QualityLabel = resolved.Value.QualityLabel;
-            _audio.PlayUri(new Uri(resolved.Value.Url));
+
+            _currentAudioUrl = outcome.Url;
+            _currentAudioQualityId = outcome.QualityId;
+            QualityLabel = outcome.QualityLabel;
+            _audio.PlayUri(new Uri(outcome.Url!));
             _sessionStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            StatusMessage = $"正在播放：{song.Title} · {QualityLabel}";
+            StatusMessage = outcome.IsTrial && !string.IsNullOrWhiteSpace(outcome.Message)
+                ? outcome.Message
+                : $"正在播放：{song.Title} · {QualityLabel}";
+            if (outcome.IsTrial && !string.IsNullOrWhiteSpace(outcome.Message))
+            {
+                ShowToast(outcome.Message);
+            }
 
             var (lrc, trans, roman) = await lyricsTask;
             if (gen != _loadGeneration || !ReferenceEquals(CurrentSong, song)) return;

@@ -3,6 +3,17 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
+    <UserControl.Resources>
+        <ContextMenu x:Key="CollectionSongContextMenu"
+                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="立即播放" Click="OnMenuPlayClick" />
+            <MenuItem Header="下一首播放" Click="OnMenuPlayNextClick" />
+            <MenuItem Header="加入播放列表" Click="OnMenuAddQueueClick" />
+            <Separator />
+            <MenuItem Header="查看歌手" Click="OnMenuArtistClick" />
+            <MenuItem Header="查看专辑" Click="OnMenuAlbumClick" />
+        </ContextMenu>
+    </UserControl.Resources>
     <!-- 主页分区「查看全部」全展开浏览页：支持我的歌单、推荐歌单、为你精选、为你挑选与热门唱片全量网格/列表查看 -->
     <StackPanel>
         <!-- 顶部返回按钮与分类大标题 -->
@@ -349,17 +360,8 @@
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
                     <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,22,2"
-                                    Cursor="Hand" MouseLeftButtonUp="OnTrackRowClick">
-                        <ContentControl.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem Header="立即播放" Click="OnMenuPlayClick" />
-                                <MenuItem Header="下一首播放" Click="OnMenuPlayNextClick" />
-                                <MenuItem Header="加入播放列表" Click="OnMenuAddQueueClick" />
-                                <Separator />
-                                <MenuItem Header="查看歌手" Click="OnMenuArtistClick" />
-                                <MenuItem Header="查看专辑" Click="OnMenuAlbumClick" />
-                            </ContextMenu>
-                        </ContentControl.ContextMenu>
+                                    Cursor="Hand" MouseLeftButtonUp="OnTrackRowClick"
+                                    ContextMenu="{StaticResource CollectionSongContextMenu}">
                         <Grid Height="58" Background="Transparent">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="56" />

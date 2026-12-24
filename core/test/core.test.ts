@@ -107,6 +107,59 @@ test('歌词解析支持 LRC、YRC、TTML、翻译对齐及制作人员过滤', 
   assert.equal(lrcxParsed.lines[0]!.words?.length, 2);
 });
 
+test('歌词解析支持 QRC、YRC 括号保留、LRC 空时间戳截断、KRC 前导文本、邻域双轨对齐与纯音乐判定', () => {
+  // 1. QRC 逐字解析（含词内括号、HTML 实体与头部元标签跳过）
+  const qrcParsed = parseLyricsPayload({
+    main: {
+      format: 'qrc',
+      text: `[ti:测试曲]\n[offset:0]\n[kana:0]\n[1000,2500]夜(1000,400)色(1400,600)(合)(2000,500) &amp; 风(2500,1000)\n[4000,1500]晴(4000,700)天(4700,800)`,
+    },
+    translation: '[1080,2500]Night(1080,500) &amp; Wind(1580,500)\n[4100,1500]Sunny(4100,800)',
+  });
+  assert.equal(qrcParsed.isWordTimed, true);
+  assert.equal(qrcParsed.lines.length, 2);
+  assert.equal(qrcParsed.lines[0]!.text, '夜色(合) & 风');
+  assert.equal(qrcParsed.lines[0]!.words?.map((w) => w.text).join(''), qrcParsed.lines[0]!.text);
+  assert.equal(qrcParsed.lines[0]!.translation, 'Night & Wind');
+  assert.equal(qrcParsed.lines[1]!.translation, 'Sunny');
+
+  // 2. YRC 保留词内括号与首尾空白规整
+  const yrcParen = parseLyricsPayload({
+    main: { format: 'yrc', text: '[1000,2000](1000,500,0) 合(1500,500,0)(唱)(2000,500,0)吧 ' },
+  });
+  assert.equal(yrcParen.lines[0]!.text, '合(唱)吧');
+  assert.equal(yrcParen.lines[0]!.words?.map((w) => w.text).join(''), '合(唱)吧');
+
+  // 3. LRC 空时间戳截断上一句时长
+  const lrcBarrier = parseLyricsPayload({
+    lrc: '[01:20.00]第一句\n[01:25.00]\n[01:35.00]第二句',
+  });
+  assert.equal(lrcBarrier.lines.length, 2);
+  assert.equal(lrcBarrier.lines[0]!.endMs, 85_000);
+
+  // 4. KRC 首标签前导文本兼容
+  const krcLead = parseLyricsPayload({
+    main: { format: 'krc', text: '[1000,2000]男：<200,500,0>星<700,600,0>河' },
+  });
+  assert.equal(krcLead.lines[0]!.text, '男：星河');
+  assert.equal(krcLead.lines[0]!.words?.[0]?.startMs, 1000);
+  assert.equal(krcLead.lines[0]!.words?.[0]?.endMs, 1200);
+
+  // 5. 两阶段消费双轨对齐：同译文绝不重复贴给邻近无译文行，且受邻域边界约束
+  const aligned = parseLyricsPayload({
+    lrc: '[00:10.00]第一句\n[00:10.25]插句无译文\n[00:15.00]第二句',
+    translation: '[00:10.00]Line One\n[00:15.12]Line Two',
+  });
+  assert.equal(aligned.lines[0]!.translation, 'Line One');
+  assert.equal(aligned.lines[1]!.translation, undefined);
+  assert.equal(aligned.lines[2]!.translation, 'Line Two');
+
+  // 6. 纯音乐占位文本自动识别为 instrumental
+  const inst = parseLyricsPayload({ lrc: '[00:00.00]纯音乐，请欣赏' });
+  assert.equal(inst.instrumental, true);
+  assert.equal(inst.lines.length, 0);
+});
+
 test('极简矢量图标规范全端一致且为纯 iOS 实心填充剪影', () => {
   const keys = Object.keys(CODA_ICON_SPECS) as Array<keyof typeof CODA_ICON_SPECS>;
   assert.ok(keys.length >= 15);

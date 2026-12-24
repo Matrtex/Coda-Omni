@@ -145,6 +145,103 @@ export interface QualityOption {
   size?: number;
 }
 
+/** 平台声明的单个音质档位描述符（按平台真实能力定义，不强行套用同一枚举） */
+export interface SourceQualityDescriptor {
+  /** 档位唯一键（兼容 standard/higher/exhigh/lossless/hires/jyeffect/sky/jymaster 或平台自定义键） */
+  id: string;
+  /** 面向用户的档位名称 */
+  label: string;
+  /** 副标题或码率/编码说明 */
+  detail?: string;
+  /** 短徽章文本（如 FLAC / 320k / AAC） */
+  badge?: string;
+  /** 参考码率（kbps） */
+  bitrateKbps?: number;
+  /** 是否通常需要平台会员或登录授权 */
+  requiresVip?: boolean;
+  /** 是否允许点击切换（false 表示只读展示） */
+  selectable?: boolean;
+}
+
+/** 单曲级可用音质项（由插件 getTrackQualities 或平台默认 profile 推导） */
+export interface TrackQualityOption extends SourceQualityDescriptor {
+  /** 当前曲目是否可播放该档位 */
+  available: boolean;
+  /** 不可用时的可读说明 */
+  reason?: string;
+  /** 平台实际映射档位 */
+  actualQuality?: string;
+  /** 预估体积（字节） */
+  sizeBytes?: number;
+}
+
+/** 平台级能力与策略声明（由外部插件在 plugin.json 中声明，宿主按 sourceId 动态驱动 UI） */
+export interface SourceProfile {
+  /** 该平台真实支持的音质目录（按 UI 展示顺序排列） */
+  qualities: SourceQualityDescriptor[];
+  /** 平台默认首选音质 ID */
+  defaultQuality?: string;
+  /** 是否支持多档音质切换（false 表示仅单一固定流） */
+  supportsQualitySwitch?: boolean;
+  /** 播放策略声明 */
+  playback?: {
+    /** 严格绑定原来源，禁止默认跨源或 UGC 替换（默认为 true） */
+    strictSourceOnly?: boolean;
+    /** 是否可能返回官方试听片段 */
+    mayReturnTrial?: boolean;
+    /** 常见音频格式标识 */
+    formats?: string[];
+  };
+  /** 歌词能力声明 */
+  lyrics?: {
+    formats: Array<'lrc' | 'yrc' | 'qrc' | 'krc' | 'lrcx' | 'ttml'>;
+    supportsTranslation?: boolean;
+    supportsRomanization?: boolean;
+    supportsWordByWord?: boolean;
+    allowCommunityFallback?: boolean;
+  };
+  /** 发现与分类能力声明 */
+  browse?: {
+    searchTypes?: Array<'songs' | 'albums' | 'artists' | 'playlists'>;
+    sections?: string[];
+    categories?: string[];
+  };
+}
+
+/** 结构化不可播原因码 */
+export type PlaybackUnavailableReason =
+  | 'vip_required'
+  | 'drm_protected'
+  | 'copyright_restricted'
+  | 'region_locked'
+  | 'login_required'
+  | 'trial_only'
+  | 'quality_unsupported'
+  | 'source_not_installed'
+  | 'network_error'
+  | 'unavailable';
+
+/** 音频解析统一返回契约（向后兼容旧版 audio 字段） */
+export interface PlaybackResolveResult {
+  status: 'playable' | 'trial_only' | 'unavailable';
+  audio?: AudioSource;
+  reason?: PlaybackUnavailableReason;
+  message?: string;
+  sourceId: string;
+  sourceName?: string;
+  availableQualities?: TrackQualityOption[];
+}
+
+/** 单曲音质查询返回契约 */
+export interface TrackQualitiesResult {
+  sourceId: string;
+  sourceName?: string;
+  supportsQualitySwitch: boolean;
+  defaultQuality?: string;
+  qualities: TrackQualityOption[];
+  profile?: SourceProfile;
+}
+
 export interface LyricsPayload {
   instrumental?: boolean;
   lrc?: string;

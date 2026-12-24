@@ -3,6 +3,17 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
+    <UserControl.Resources>
+        <ContextMenu x:Key="ReportRecordContextMenu"
+                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="立即播放" Click="OnMenuPlayClick" />
+            <MenuItem Header="下一首播放" Click="OnMenuPlayNextClick" />
+            <MenuItem Header="加入播放列表" Click="OnMenuAddQueueClick" />
+            <Separator />
+            <MenuItem Header="查看歌手" Click="OnMenuArtistClick" />
+            <MenuItem Header="查看专辑" Click="OnMenuAlbumClick" />
+        </ContextMenu>
+    </UserControl.Resources>
     <!-- 近 30 天听歌报告页：统计卡片与可点击播放的最近播放记录 -->
     <StackPanel>
         <TextBlock Text="近 30 天听歌报告" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,20" />
@@ -38,17 +49,8 @@
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
                     <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,0,2"
-                                    Cursor="Hand" MouseLeftButtonUp="OnRecordClick">
-                        <ContentControl.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem Header="立即播放" Click="OnMenuPlayClick" />
-                                <MenuItem Header="下一首播放" Click="OnMenuPlayNextClick" />
-                                <MenuItem Header="加入播放列表" Click="OnMenuAddQueueClick" />
-                                <Separator />
-                                <MenuItem Header="查看歌手" Click="OnMenuArtistClick" />
-                                <MenuItem Header="查看专辑" Click="OnMenuAlbumClick" />
-                            </ContextMenu>
-                        </ContentControl.ContextMenu>
+                                    Cursor="Hand" MouseLeftButtonUp="OnRecordClick"
+                                    ContextMenu="{StaticResource ReportRecordContextMenu}">
                         <Grid Height="54" Background="Transparent" Margin="4,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="52" />

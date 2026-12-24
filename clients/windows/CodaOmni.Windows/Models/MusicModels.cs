@@ -475,6 +475,41 @@ public enum PlaybackLoopMode
     Sequence
 }
 
+public sealed class TrackQualityOptionItem
+{
+    public string Id { get; set; } = "standard";
+    public string Label { get; set; } = "标准音质";
+    public string Detail { get; set; } = string.Empty;
+    public string Badge { get; set; } = string.Empty;
+    public bool Available { get; set; } = true;
+    public bool Selectable { get; set; } = true;
+    public bool RequiresVip { get; set; }
+    public string Reason { get; set; } = string.Empty;
+}
+
+public sealed class TrackQualitiesPayload
+{
+    public string SourceId { get; set; } = string.Empty;
+    public string SourceName { get; set; } = string.Empty;
+    public bool SupportsQualitySwitch { get; set; }
+    public string DefaultQuality { get; set; } = "standard";
+    public List<TrackQualityOptionItem> Qualities { get; set; } = new();
+}
+
+public sealed class AudioResolveOutcome
+{
+    public string Status { get; set; } = "unavailable";
+    public string? Url { get; set; }
+    public string QualityId { get; set; } = "standard";
+    public string QualityLabel { get; set; } = "暂不可播";
+    public bool IsTrial { get; set; }
+    public string Reason { get; set; } = "unavailable";
+    public string Message { get; set; } = string.Empty;
+    public string SourceName { get; set; } = string.Empty;
+    public List<TrackQualityOptionItem> AvailableQualities { get; set; } = new();
+    public bool IsPlayable => !string.IsNullOrWhiteSpace(Url) && Status != "unavailable";
+}
+
 public static class FormatHelpers
 {
     private static readonly Dictionary<string, string> QualityNames = new(StringComparer.OrdinalIgnoreCase)
