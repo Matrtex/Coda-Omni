@@ -1,4 +1,4 @@
-// 在隐藏的 WPF 窗口中验证搜索页和主题资源。
+// 在隐藏的 WPF 窗口中验证搜索页、主题资源和音乐平台目录。
 
 using System.Windows;
 using System.Windows.Controls;
@@ -20,11 +20,12 @@ internal static class WindowsViewTests
             {
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 var count = 0;
-                app.Startup += (_, _) =>
+                app.Startup += async (_, _) =>
                 {
                     try
                     {
                         count = VerifySearchHub(app);
+                        count += await PlatformCatalogTests.RunAsync();
                     }
                     catch (Exception ex) { result.TrySetException(ex); }
                     finally

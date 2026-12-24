@@ -77,13 +77,14 @@ fn read_cached_feed(data_dir: &Path, expected_mode: &str, expected_url: Option<&
     let cache_path = data_dir.join("bootstrap-cache.json");
     let cached_text = fs::read_to_string(&cache_path).ok()?;
     let cached: Value = serde_json::from_str(&cached_text).ok()?;
+    cached.get("plugins")?.as_array()?;
     let mode = cached.get("discoveryMode").and_then(|v| v.as_str()).unwrap_or("custom");
     if mode != expected_mode {
         return None;
     }
     if let Some(url) = expected_url {
         let cached_url = cached.get("url").and_then(|v| v.as_str()).unwrap_or("");
-        if !cached_url.is_empty() && cached_url != url {
+        if cached_url != url {
             return None;
         }
     }
@@ -110,12 +111,13 @@ async fn resolve_effective_feed(
     st: &BridgeState,
     custom_url: Option<&str>,
     force_refresh: bool,
-) -> Result<(String, Value), String> {
+) -> Result<(Value, bool), String> {
+    // 仅网络刷新失败后的回退标记为过期。正常命中缓存与成功刷新均可用于判断更新。
     if let Some(url) = custom_url {
         if !force_refresh {
             if let Some(cached) = read_cached_feed(&st.data_dir, "custom", Some(url)) {
                 if is_cache_fresh(&cached) {
-                    return Ok(("custom".to_string(), cached));
+                    return Ok((cached, false));
                 }
             }
         }
@@ -125,11 +127,11 @@ async fn resolve_effective_feed(
                     obj.insert("discoveryMode".to_string(), Value::String("custom".to_string()));
                 }
                 save_cached_feed(&st.data_dir, &feed);
-                Ok(("custom".to_string(), feed))
+                Ok((feed, false))
             }
             Err(err) => {
                 if let Some(stale) = read_cached_feed(&st.data_dir, "custom", Some(url)) {
-                    return Ok(("custom".to_string(), stale));
+                    return Ok((stale, true));
                 }
                 Err(err)
             }
@@ -138,7 +140,7 @@ async fn resolve_effective_feed(
         if !force_refresh {
             if let Some(cached) = read_cached_feed(&st.data_dir, "community", None) {
                 if is_cache_fresh(&cached) {
-                    return Ok(("community".to_string(), cached));
+                    return Ok((cached, false));
                 }
             }
         }
@@ -151,16 +153,16 @@ async fn resolve_effective_feed(
                     .unwrap_or(false);
                 if has_items {
                     save_cached_feed(&st.data_dir, &feed);
-                    return Ok(("community".to_string(), feed));
+                    return Ok((feed, false));
                 }
                 if let Some(stale) = read_cached_feed(&st.data_dir, "community", None) {
-                    return Ok(("community".to_string(), stale));
+                    return Ok((stale, true));
                 }
-                Ok(("community".to_string(), feed))
+                Ok((feed, false))
             }
             Err(err) => {
                 if let Some(stale) = read_cached_feed(&st.data_dir, "community", None) {
-                    return Ok(("community".to_string(), stale));
+                    return Ok((stale, true));
                 }
                 Err(err)
             }
@@ -193,8 +195,10 @@ fn sync_installed_orders_from_feed(st: &BridgeState, feed: &Value) {
     }
 }
 
-fn enrich_available_platforms(st: &BridgeState, feed: &Value) -> Vec<Value> {
-    sync_installed_orders_from_feed(st, feed);
+fn enrich_available_platforms(st: &BridgeState, feed: &Value, stale: bool) -> Vec<Value> {
+    if !stale {
+        sync_installed_orders_from_feed(st, feed);
+    }
     let installed_map: HashMap<String, (String, bool)> = st
         .plugin_manager
         .list_plugins()
@@ -291,15 +295,16 @@ pub(crate) async fn get_bootstrap(
     let custom_url = resolve_bootstrap_repo_url(&st);
 
     match resolve_effective_feed(&st, custom_url.as_deref(), force_refresh).await {
-        Ok((mode, feed)) => {
+        Ok((feed, stale)) => {
             let catalog_name = feed
                 .get("name")
                 .and_then(|v| v.as_str())
                 .unwrap_or("社区扩展目录");
-            let platforms = enrich_available_platforms(&st, &feed);
+            let platforms = enrich_available_platforms(&st, &feed, stale);
             ok(json!({
                 "configured": true,
-                "discoveryMode": mode,
+                "stale": stale,
+                "discoveryMode": if custom_url.is_some() { "custom" } else { "community" },
                 "discoveryTopic": COMMUNITY_PLUGIN_TOPIC,
                 "repoUrl": custom_url,
                 "catalogName": catalog_name,
@@ -310,6 +315,7 @@ pub(crate) async fn get_bootstrap(
         }
         Err(err) => ok(json!({
             "configured": custom_url.is_some(),
+            "stale": false,
             "discoveryMode": if custom_url.is_some() { "custom" } else { "community" },
             "discoveryTopic": COMMUNITY_PLUGIN_TOPIC,
             "repoUrl": custom_url,
@@ -344,18 +350,20 @@ pub(crate) async fn set_bootstrap_config(
             let _ = st.plugin_manager.remove_repo_url(&existing);
         }
         return match resolve_effective_feed(&st, None, true).await {
-            Ok((mode, feed)) => ok(json!({
+            Ok((feed, stale)) => ok(json!({
                 "configured": true,
-                "discoveryMode": mode,
+                "stale": stale,
+                "discoveryMode": "community",
                 "discoveryTopic": COMMUNITY_PLUGIN_TOPIC,
                 "repoUrl": null,
                 "catalogName": feed.get("name").and_then(|v| v.as_str()).unwrap_or("社区扩展目录"),
                 "disclaimerAccepted": cfg.disclaimer_accepted,
                 "connectedCount": st.plugin_manager.list_sources().len(),
-                "availablePlatforms": enrich_available_platforms(&st, &feed),
+                "availablePlatforms": enrich_available_platforms(&st, &feed, stale),
             })),
             Err(err) => ok(json!({
                 "configured": false,
+                "stale": false,
                 "discoveryMode": "community",
                 "discoveryTopic": COMMUNITY_PLUGIN_TOPIC,
                 "repoUrl": null,
@@ -391,9 +399,10 @@ pub(crate) async fn set_bootstrap_config(
         .get("name")
         .and_then(|v| v.as_str())
         .unwrap_or("自定义扩展目录");
-    let platforms = enrich_available_platforms(&st, &feed);
+    let platforms = enrich_available_platforms(&st, &feed, false);
     ok(json!({
         "configured": true,
+        "stale": false,
         "discoveryMode": "custom",
         "discoveryTopic": COMMUNITY_PLUGIN_TOPIC,
         "repoUrl": url,
@@ -455,19 +464,20 @@ pub(crate) async fn connect_bootstrap_platforms(
         .and_then(|s| normalize_hub_or_deeplink_url(&s).ok())
         .or_else(|| resolve_bootstrap_repo_url(&st));
 
-    let (_mode, feed) = match resolve_effective_feed(&st, custom_url.as_deref(), true).await {
+    let (feed, stale) = match resolve_effective_feed(&st, custom_url.as_deref(), true).await {
         Ok(res) => res,
         Err(e) => return err_resp(StatusCode::BAD_GATEWAY, e),
     };
-    let catalog = enrich_available_platforms(&st, &feed);
-    let wanted: HashSet<String> = body.ids.into_iter().collect();
+    let catalog = enrich_available_platforms(&st, &feed, stale);
+    let mut wanted: HashSet<String> = body.ids.into_iter().collect();
+    let all = wanted.is_empty();
 
     let mut installed: Vec<String> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
 
     for item in catalog {
         let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        if !wanted.is_empty() && !wanted.contains(&id) {
+        if !all && !wanted.remove(&id) {
             continue;
         }
         let already = item.get("installed").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -476,17 +486,29 @@ pub(crate) async fn connect_bootstrap_platforms(
             installed.push(id);
             continue;
         }
+        let version = item.get("version").and_then(Value::as_str);
+        if let (Some(local), Some(remote)) = (item.get("installedVersion").and_then(Value::as_str), version) {
+            if is_newer_semver(local, remote) {
+                failed.push(json!({ "id": id, "error": "目录版本低于已安装版本，已保留本机插件" }));
+                continue;
+            }
+        }
         let dl_url = item.get("url").and_then(|v| v.as_str()).unwrap_or("");
         let sha = item.get("sha256").and_then(|v| v.as_str());
-        match st.plugin_manager.install_from_url(dl_url, sha).await {
-            Ok(rec) => installed.push(rec.id),
+        match st.plugin_manager.install_from_catalog(dl_url, sha, Some((&id, version))).await {
+            Ok(rec) if rec.active => installed.push(rec.id),
+            Ok(rec) => failed.push(json!({ "id": id, "error": rec.last_error.unwrap_or_else(|| "插件激活失败".into()) })),
             Err(e) => failed.push(json!({ "id": id, "error": e })),
         }
+    }
+    for id in wanted {
+        failed.push(json!({ "id": id, "error": "当前目录中找不到此插件" }));
     }
 
     auth::restore_saved_sessions(&st).await;
     ok(json!({
-        "ok": true,
+        "ok": failed.is_empty(),
+        "stale": stale,
         "installed": installed,
         "failed": failed,
         "connectedCount": st.plugin_manager.list_sources().len(),

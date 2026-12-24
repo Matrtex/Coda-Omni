@@ -426,6 +426,8 @@ module.exports = {
 async fn test_bootstrap_cloud_catalog_and_one_click_connect() {
     use axum::routing::get;
     use axum::Router;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     let (base, dir) = start_test_bridge("bootstrap").await;
     let client = reqwest::Client::new();
@@ -461,29 +463,38 @@ module.exports.activate = function (coda) {
     let catalog_addr = catalog_listener.local_addr().expect("catalog addr");
     let catalog_base = format!("http://{catalog_addr}");
     let catalog_base_clone = catalog_base.clone();
+    let mode = Arc::new(AtomicUsize::new(0));
+    let mode_for_route = mode.clone();
+    let downloads = Arc::new(AtomicUsize::new(0));
+    let downloads_for_route = downloads.clone();
 
     let catalog_app = Router::new()
         .route(
             "/catalog.json",
             get(move || {
                 let url = format!("{catalog_base_clone}/cloud-stage.codaplugin");
+                let state = mode_for_route.load(Ordering::SeqCst);
                 async move {
-                    axum::Json(json!({
+                    if state == 2 {
+                        return Err(axum::http::StatusCode::BAD_GATEWAY);
+                    }
+                    Ok(axum::Json(json!({
                         "name": "C端默认云端目录",
                         "plugins": [{
                             "id": "cloud-stage",
                             "name": "云端音乐平台",
-                            "version": "1.0.0",
+                            "version": match state { 1 => "0.9.0", 3 => "1.1.0", _ => "1.0.0" },
                             "description": "免登录即享访客音源",
                             "url": url
                         }]
-                    }))
+                    })))
                 }
             }),
         )
         .route(
             "/cloud-stage.codaplugin",
             get(move || {
+                downloads_for_route.fetch_add(1, Ordering::SeqCst);
                 let bytes = pkg_for_route.clone();
                 async move { bytes.as_ref().clone() }
             }),
@@ -503,6 +514,7 @@ module.exports.activate = function (coda) {
         .await
         .unwrap();
     assert_eq!(cfg_res["configured"], Value::Bool(true));
+    assert_eq!(cfg_res["stale"], false);
     assert_eq!(cfg_res["availablePlatforms"][0]["id"], "cloud-stage");
     assert_eq!(cfg_res["availablePlatforms"][0]["installed"], Value::Bool(false));
 
@@ -537,6 +549,32 @@ module.exports.activate = function (coda) {
         .await
         .unwrap();
     assert_eq!(boot_after["availablePlatforms"][0]["installed"], Value::Bool(true));
+    assert_eq!(boot_after["stale"], false);
+
+    let refresh = || client.get(format!("{base}/api/bootstrap?refresh=true")).send();
+    let reinstall = || client.post(format!("{base}/api/bootstrap/connect"))
+        .json(&json!({ "ids": ["cloud-stage"], "force": true })).send();
+    let same: Value = reinstall().await.unwrap().json().await.unwrap();
+    assert_eq!(same["failed"], json!([]));
+    assert_eq!(downloads.load(Ordering::SeqCst), 2);
+    mode.store(1, Ordering::SeqCst);
+    let older: Value = refresh().await.unwrap().json().await.unwrap();
+    assert_eq!(older["availablePlatforms"][0]["updateAvailable"], false);
+    mode.store(2, Ordering::SeqCst);
+    let offline: Value = refresh().await.unwrap().json().await.unwrap();
+    assert_eq!(offline["stale"], true);
+    assert_eq!(offline["availablePlatforms"], older["availablePlatforms"]);
+    let blocked: Value = reinstall().await.unwrap().json().await.unwrap();
+    assert_eq!(blocked["failed"][0]["id"], "cloud-stage");
+    assert_eq!(blocked["installed"], json!([]));
+    assert_eq!(downloads.load(Ordering::SeqCst), 2);
+    mode.store(3, Ordering::SeqCst);
+    let newer: Value = refresh().await.unwrap().json().await.unwrap();
+    assert_eq!(newer["stale"], false);
+    assert_eq!(newer["availablePlatforms"][0]["updateAvailable"], true);
+    let wrong_package: Value = reinstall().await.unwrap().json().await.unwrap();
+    assert_eq!(wrong_package["failed"][0]["id"], "cloud-stage");
+    assert_eq!(wrong_package["installed"], json!([]));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

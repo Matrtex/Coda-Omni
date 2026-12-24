@@ -284,6 +284,15 @@ impl PluginManager {
     }
 
     pub async fn install_from_zip(&self, zip_bytes: &[u8], expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
+        self.install_checked_zip(zip_bytes, expected_sha256, None).await
+    }
+
+    async fn install_checked_zip(
+        &self,
+        zip_bytes: &[u8],
+        expected_sha256: Option<&str>,
+        catalog: Option<(&str, Option<&str>)>,
+    ) -> Result<InstalledPluginRecord, String> {
         let sha256 = sha256_hex(zip_bytes);
         if let Some(exp) = expected_sha256.filter(|s| !s.trim().is_empty()) {
             if !exp.eq_ignore_ascii_case(&sha256) {
@@ -298,6 +307,19 @@ impl PluginManager {
         let prefix = if manifest_entry.name == "plugin.json" { "" } else { &manifest_entry.name[..manifest_entry.name.len() - "plugin.json".len()] };
         let raw_manifest: Value = serde_json::from_slice(&manifest_entry.data).map_err(|_| "plugin.json 不是有效的 JSON".to_string())?;
         let parsed = parse_and_validate_manifest(raw_manifest)?;
+        // 部分目录没有摘要，下载通道也可能滞后。覆盖目录前核对包内标识和真实版本。
+        if let Some((id, version)) = catalog {
+            use crate::http::discovery::is_newer_semver;
+            if parsed.id != id || version.is_some_and(|v| is_newer_semver(v, &parsed.version)) {
+                return Err("插件包标识或版本与目录不符，请刷新目录后重试".into());
+            }
+            let records = self.records.read().map_err(|_| "暂时无法读取已安装插件")?;
+            if let Some(local) = records.get(id).and_then(|r| r.manifest["version"].as_str()) {
+                if is_newer_semver(local, &parsed.version) {
+                    return Err("插件包版本低于已安装版本，已保留本机插件".into());
+                }
+            }
+        }
         let target_dir = self.plugins_dir.join(&parsed.id);
         write_entries_to_dir(&entries, prefix, &target_dir)?;
 
@@ -319,6 +341,15 @@ impl PluginManager {
     }
 
     pub async fn install_from_url(&self, raw_url: &str, expected_sha256: Option<&str>) -> Result<InstalledPluginRecord, String> {
+        self.install_from_catalog(raw_url, expected_sha256, None).await
+    }
+
+    pub(crate) async fn install_from_catalog(
+        &self,
+        raw_url: &str,
+        expected_sha256: Option<&str>,
+        catalog: Option<(&str, Option<&str>)>,
+    ) -> Result<InstalledPluginRecord, String> {
         let mut urls = vec![raw_url.trim().to_string()];
         if let Some(fb) = crate::http::discovery::derive_fallback_download_url(raw_url) {
             urls.push(fb);
@@ -333,7 +364,7 @@ impl PluginManager {
             }
             match self.network.client_for_url(&target).get(&target).timeout(Duration::from_secs(30)).send().await {
                 Ok(res) if res.status().is_success() => match res.bytes().await {
-                    Ok(bytes) => match self.install_from_zip(&bytes, expected_sha256).await {
+                    Ok(bytes) => match self.install_checked_zip(&bytes, expected_sha256, catalog).await {
                         Ok(rec) => return Ok(rec),
                         Err(e) => last_err = e,
                     },
@@ -458,9 +489,9 @@ impl PluginManager {
         let plugins: Vec<Value> = data
             .get("plugins")
             .and_then(|v| v.as_array())
+            .ok_or("插件目录缺少有效的 plugins 列表")?
+            .iter()
             .cloned()
-            .unwrap_or_default()
-            .into_iter()
             .map(|mut item| {
                 if let Some(obj) = item.as_object_mut() {
                     if let Some(raw_u) = obj.get("url").or_else(|| obj.get("downloadUrl")).and_then(|v| v.as_str()).map(|s| s.to_string()) {

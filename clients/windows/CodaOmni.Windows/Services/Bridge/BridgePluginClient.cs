@@ -21,23 +21,24 @@ public sealed class BridgePluginClient
     {
         var result = new List<PluginSummary>();
         using var doc = await _transport.GetJsonAsync("/api/plugins");
-        if (doc is null || !doc.RootElement.TryGetProperty("plugins", out var arr)) return result;
+        if (doc is null || !doc.RootElement.TryGetProperty("plugins", out var arr))
+            throw new InvalidOperationException("无法读取已安装插件清单");
 
         foreach (var item in arr.EnumerateArray())
         {
-            var manifest = item.GetProperty("manifest");
-            var nameProp = manifest.GetProperty("name");
-            var name = nameProp.ValueKind == JsonValueKind.String
-                ? nameProp.GetString() ?? string.Empty
-                : nameProp.TryGetProperty("zh-Hans", out var zh) ? zh.GetString() ?? string.Empty : item.GetProperty("id").GetString() ?? string.Empty;
+            var id = item.GetProperty("id").GetString();
+            if (string.IsNullOrWhiteSpace(id) || !item.TryGetProperty("manifest", out var manifest)
+                || manifest.ValueKind != JsonValueKind.Object) continue;
+            manifest.TryGetProperty("name", out var name);
+            if (name.ValueKind == JsonValueKind.Object && name.TryGetProperty("zh-Hans", out var zh)) name = zh;
 
             result.Add(new PluginSummary
             {
-                Id = item.GetProperty("id").GetString() ?? string.Empty,
-                Name = name,
-                Version = manifest.GetProperty("version").GetString() ?? "1.0.0",
-                Mode = item.GetProperty("mode").GetString() ?? "enabled",
-                Active = item.GetProperty("active").GetBoolean(),
+                Id = id,
+                Name = name.ValueKind == JsonValueKind.String ? name.GetString() ?? id : id,
+                Version = manifest.TryGetProperty("version", out var version) ? version.GetString() ?? "" : "",
+                Mode = item.TryGetProperty("mode", out var mode) ? mode.GetString() ?? "enabled" : "enabled",
+                Active = item.TryGetProperty("active", out var active) && active.ValueKind == JsonValueKind.True,
                 Sha256 = item.TryGetProperty("sha256", out var sha) ? sha.GetString() ?? string.Empty : string.Empty
             });
         }
@@ -81,21 +82,16 @@ public sealed class BridgePluginClient
         string RepoUrl,
         string CatalogName,
         bool DisclaimerAccepted,
-        List<PluginRepoPluginItem> Platforms
+        List<PluginRepoPluginItem> Platforms,
+        bool Stale,
+        bool HasError
     );
 
     public async Task<BootstrapSnapshot> GetBootstrapAsync(bool refresh = false)
     {
-        try
-        {
-            var path = refresh ? "/api/bootstrap?refresh=1" : "/api/bootstrap";
-            var json = await _transport.Http.GetStringAsync(_transport.BuildUrl(path));
-            return ParseBootstrapJson(json);
-        }
-        catch
-        {
-            return new BootstrapSnapshot(false, "community", string.Empty, string.Empty, false, new List<PluginRepoPluginItem>());
-        }
+        var path = refresh ? "/api/bootstrap?refresh=1" : "/api/bootstrap";
+        var json = await _transport.Http.GetStringAsync(_transport.BuildUrl(path));
+        return ParseBootstrapJson(json);
     }
 
     public async Task<BootstrapSnapshot> SetBootstrapConfigAsync(string repoUrl, bool reset = false)
@@ -120,28 +116,44 @@ public sealed class BridgePluginClient
         }
     }
 
-    public async Task<int> ConnectBootstrapPlatformsAsync(
+    public sealed record InstallResult(int Installed, int Requested, string? Error, bool Stale);
+
+    public async Task<InstallResult> ConnectBootstrapPlatformsAsync(
         IEnumerable<string> ids,
-        bool force = false,
         bool acceptDisclaimer = false
     )
     {
+        var requested = ids.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
+        if (requested.Length == 0) throw new InvalidOperationException("请选择要安装的插件");
+        // 连接时桥接会重新解析目录并比较版本，禁止旧页面强制覆盖已安装的新版。
         var text = await _transport.PostJsonStrictAsync(
             "/api/bootstrap/connect",
-            new { ids = ids.ToArray(), force, acceptDisclaimer }
+            new { ids = requested, force = false, acceptDisclaimer }
         );
         using var doc = JsonDocument.Parse(text);
-        if (doc.RootElement.TryGetProperty("failed", out var failArr)
-            && failArr.ValueKind == JsonValueKind.Array
-            && failArr.GetArrayLength() > 0)
+        var root = doc.RootElement;
+        var confirmed = new HashSet<string>(StringComparer.Ordinal);
+        if (root.TryGetProperty("installed", out var installed) && installed.ValueKind == JsonValueKind.Array)
         {
-            var firstErr = failArr[0].TryGetProperty("error", out var eEl) ? eEl.GetString() : "下载失败";
-            var okCount = doc.RootElement.TryGetProperty("installed", out var okArr) ? okArr.GetArrayLength() : 0;
-            if (okCount == 0) throw new InvalidOperationException(firstErr ?? "下载插件失败");
+            foreach (var id in installed.EnumerateArray())
+                if (id.ValueKind == JsonValueKind.String) confirmed.Add(id.GetString()!);
         }
-        return doc.RootElement.TryGetProperty("installed", out var arr) && arr.ValueKind == JsonValueKind.Array
-            ? arr.GetArrayLength()
-            : 0;
+        string? error = null;
+        if (root.TryGetProperty("failed", out var failures) && failures.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var failure in failures.EnumerateArray())
+            {
+                if (failure.TryGetProperty("id", out var id)) confirmed.Remove(id.GetString() ?? "");
+                error ??= failure.TryGetProperty("error", out var detail) && detail.ValueKind == JsonValueKind.String
+                    ? detail.GetString() : "插件安装失败";
+            }
+        }
+        var count = requested.Count(confirmed.Contains);
+        if (root.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False)
+            error ??= "桥接服务报告安装失败";
+        if (count != requested.Length) error ??= "桥接服务未确认所选插件已安装";
+        var stale = root.TryGetProperty("stale", out var st) && st.ValueKind == JsonValueKind.True;
+        return new InstallResult(count, requested.Length, error, stale);
     }
 
     public async Task<bool> InstallPluginFromUrlAsync(string url, string? sha256)
@@ -157,6 +169,8 @@ public sealed class BridgePluginClient
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
+        var stale = root.TryGetProperty("stale", out var st) && st.ValueKind == JsonValueKind.True;
+        var hasError = root.TryGetProperty("error", out var err) && !string.IsNullOrWhiteSpace(err.ToString());
         var configured = root.TryGetProperty("configured", out var c) && c.GetBoolean();
         var discoveryMode = root.TryGetProperty("discoveryMode", out var dm) && dm.ValueKind == JsonValueKind.String
             ? dm.GetString() ?? "community"
@@ -192,7 +206,7 @@ public sealed class BridgePluginClient
                     ShortName = p.TryGetProperty("shortName", out var sn) && sn.ValueKind == JsonValueKind.String
                         ? sn.GetString() ?? string.Empty
                         : string.Empty,
-                    Version = p.TryGetProperty("version", out var v) ? v.GetString() ?? "1.0.0" : "1.0.0",
+                    Version = p.TryGetProperty("version", out var v) ? v.GetString() ?? "" : "",
                     InstalledVersion = p.TryGetProperty("installedVersion", out var iv) && iv.ValueKind == JsonValueKind.String
                         ? iv.GetString() ?? string.Empty
                         : string.Empty,
@@ -213,6 +227,8 @@ public sealed class BridgePluginClient
                 });
             }
         }
-        return new BootstrapSnapshot(configured, discoveryMode, repoUrl, name, disclaimerAccepted, list);
+        else if (!hasError) throw new JsonException("目录未返回插件列表");
+        return new BootstrapSnapshot(
+            configured, discoveryMode, repoUrl, name, disclaimerAccepted, list, stale, hasError);
     }
 }

@@ -12,7 +12,7 @@ public sealed class QrChannelItem
     public string Label { get; init; } = string.Empty;
 }
 
-public sealed class PlatformAccountItem
+public sealed class PlatformAccountItem : INotifyPropertyChanged
 {
     public string SourceId { get; init; } = string.Empty;
     public string PluginId { get; init; } = string.Empty;
@@ -48,6 +48,24 @@ public sealed class PlatformAccountItem
     public List<QrChannelItem> QrChannels { get; init; } = new();
 
     public string EffectivePluginId => string.IsNullOrWhiteSpace(PluginId) ? SourceId : PluginId;
+
+    public string PluginVersionLabel { get; private set; } = "版本未知";
+    public PluginRepoPluginItem? AvailableUpdate { get; private set; }
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    internal void SetInstalledPlugin(string? version, PluginRepoPluginItem? update)
+    {
+        var label = PluginRepoPluginItem.FormatVersion(version);
+        if (update is not null) label += $" → {PluginRepoPluginItem.FormatVersion(update.Version)}";
+        if (PluginVersionLabel != label)
+        {
+            PluginVersionLabel = label;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PluginVersionLabel)));
+        }
+        if (AvailableUpdate == update) return;
+        AvailableUpdate = update;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AvailableUpdate)));
+    }
 
     public Visibility HasAvatarVisibility =>
         LoggedIn && !string.IsNullOrWhiteSpace(AvatarUrl) ? Visibility.Visible : Visibility.Collapsed;
@@ -154,12 +172,20 @@ public sealed class PluginRepoPluginItem : INotifyPropertyChanged
 {
     private bool _selected = true;
     private bool _isDownloading;
+    private string? _manifestVersion;
+    private string _reportedVersion = string.Empty;
+    private bool _reportedInstalled;
+    private bool _reportedUpdate;
 
     public string Id { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public string ShortName { get; init; } = string.Empty;
     public string Version { get; init; } = string.Empty;
-    public string InstalledVersion { get; init; } = string.Empty;
+    public string InstalledVersion
+    {
+        get => _manifestVersion ?? _reportedVersion;
+        init => _reportedVersion = value;
+    }
     public string Description { get; init; } = string.Empty;
     public string BrandColor { get; init; } = "#5E9EFF";
     public string Glyph { get; init; } = "♪";
@@ -167,9 +193,43 @@ public sealed class PluginRepoPluginItem : INotifyPropertyChanged
     public List<string> AuthBadges { get; init; } = new();
     public string Url { get; init; } = string.Empty;
     public string? Sha256 { get; init; }
-    public bool Installed { get; init; }
-    public bool UpdateAvailable { get; init; }
+    public bool Installed
+    {
+        get => _manifestVersion is not null || _reportedInstalled;
+        init => _reportedInstalled = value;
+    }
+    public bool UpdateAvailable
+    {
+        get => _manifestVersion is null ? _reportedUpdate : IsNewer(Version, _manifestVersion);
+        init => _reportedUpdate = value;
+    }
     public bool Enabled { get; init; }
+
+    internal static string FormatVersion(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "版本未知" : $"v{value.Trim().TrimStart('v', 'V')}";
+
+    // 本机清单和目录并行返回。清单优先，按桥接端的数字版本段比较以免旧缓存覆盖新版。
+    internal void ApplyManifestVersion(string? version)
+    {
+        var local = string.IsNullOrWhiteSpace(version) ? null : version;
+        if (local == _manifestVersion) return;
+        _manifestVersion = local;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+    }
+
+    private static bool IsNewer(string remote, string local)
+    {
+        static string[] Core(string value) => value.Trim().TrimStart('v', 'V').Split(['-', '+'], 2)[0].Split('.');
+        var target = Core(remote);
+        var current = Core(local);
+        for (var i = 0; i < Math.Max(target.Length, current.Length); i++)
+        {
+            if (!ulong.TryParse(target.ElementAtOrDefault(i) ?? "0", out var next) ||
+                !ulong.TryParse(current.ElementAtOrDefault(i) ?? "0", out var previous)) return false;
+            if (next != previous) return next > previous;
+        }
+        return false;
+    }
 
     public bool IsDownloading
     {
@@ -206,8 +266,8 @@ public sealed class PluginRepoPluginItem : INotifyPropertyChanged
                 : "点击下载";
 
     public string VersionBadge => Installed && UpdateAvailable
-        ? $"v{InstalledVersion} → v{Version}"
-        : $"v{Version}";
+        ? $"{FormatVersion(InstalledVersion)} → {FormatVersion(Version)}"
+        : FormatVersion(Version);
 
     public string AuthBadgesText => AuthBadges.Count > 0 ? string.Join(" · ", AuthBadges) : string.Empty;
 

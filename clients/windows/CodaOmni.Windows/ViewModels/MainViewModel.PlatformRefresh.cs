@@ -15,6 +15,7 @@ public sealed partial class MainViewModel
     private int _pluginVersion;
     private int _accountVersion;
     private int _catalogVersion;
+    private bool _checkingCatalog;
 
     public async Task RefreshPluginsAsync()
     {
@@ -22,7 +23,9 @@ public sealed partial class MainViewModel
         try
         {
             var plugins = await _bridge.ListPluginsAsync();
-            if (version == _pluginVersion) ReconcileRows(Plugins, plugins);
+            if (version != _pluginVersion) return;
+            ReconcileRows(Plugins, plugins);
+            UpdateCatalogRows();
         }
         catch (Exception ex) when (IsRefreshFailure(ex))
         {
@@ -33,14 +36,27 @@ public sealed partial class MainViewModel
     public Task RefreshPlatformAccountsAsync() =>
         Task.WhenAll(RefreshAccountRowsAsync(), RefreshDirectoryAsync());
 
-    private async Task RefreshDirectoryAsync()
+    private const string CachedCatalogNotice = "未能获取最新目录，当前显示缓存，请稍后刷新";
+
+    private async Task<bool> RefreshDirectoryAsync(bool refresh = false)
     {
+        if (!refresh && _checkingCatalog) return false;
         var version = ++_catalogVersion;
-        var snapshot = await _bridge.Plugins.GetBootstrapAsync();
-        if (version != _catalogVersion) return;
-        if (!snapshot.Configured && snapshot.Platforms.Count == 0 && RepoFeedItems.Count > 0) return;
-        ApplyBootstrapSnapshot(snapshot);
-        NotifyCatalogStateChanged();
+        try
+        {
+            var snapshot = await _bridge.Plugins.GetBootstrapAsync(refresh);
+            if (version != _catalogVersion) return false;
+            ApplyBootstrapSnapshot(snapshot);
+            return !snapshot.Stale;
+        }
+        catch (Exception ex) when (IsRefreshFailure(ex))
+        {
+            if (version != _catalogVersion) return false;
+            CatalogFeedback = RepoFeedItems.Count > 0
+                ? "刷新目录失败，已保留上次结果，请稍后重试"
+                : "刷新目录失败，请检查网络和插件源后重试";
+            return false;
+        }
     }
 
     private async Task RefreshAccountRowsAsync()
