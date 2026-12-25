@@ -132,14 +132,15 @@ pub(super) fn render_bottom_dock(
         slider::draw(p, m, layout.progress_bar, Style::StageCanvas, light)?;
     } else {
         let cy = (layout.progress_bar.top + layout.progress_bar.bottom) * 0.5;
+        let h = slider::STAGE_REST_TRACK_H;
         p.fill(
             rect(
                 layout.progress_bar.left,
-                cy - 1.6,
+                cy - h * 0.5,
                 layout.progress_bar.right - layout.progress_bar.left,
-                3.2,
+                h,
             ),
-            1.6,
+            h * 0.5,
             ink,
             0.14,
         );

@@ -546,6 +546,24 @@ fn b3_stage_and_droplets_render_cleanly_on_gpu() -> Result<()> {
     capture(&mut scene, &mut m, "b3-rest.bmp")?;
     assert!(!m.shell.droplet.visible());
 
+    // 悬停与拖动舞台进度条，验证实心正圆滑块与无脏晕微影在真实 GPU 管线正常渲染。
+    let bar = StageLayout::compute(1300., 840.).progress_bar;
+    let bar_x = bar.left + (bar.right - bar.left) * 0.38;
+    let bar_y = (bar.top + bar.bottom) * 0.5;
+    m.pointer(bar_x, bar_y);
+    m.tick(0.30);
+    assert!(m.shell.thumb.v >= 0.999);
+    capture(&mut scene, &mut m, "b3-slider-hover.bmp")?;
+
+    m.down(bar_x, bar_y);
+    m.tick(0.30);
+    assert!(m.shell.stretch.v >= 0.999);
+    capture(&mut scene, &mut m, "b3-slider-drag.bmp")?;
+
+    m.up(bar_x, bar_y, true);
+    m.pointer(0., 0.);
+    m.tick(0.35);
+
     m.command(Cmd::StageDroplet(StageDroplet::Volume));
     m.tick(0.14);
     capture(&mut scene, &mut m, "b3-vol-mid.bmp")?;
