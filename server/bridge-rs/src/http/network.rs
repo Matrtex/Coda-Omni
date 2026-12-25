@@ -183,6 +183,9 @@ impl NetworkProxyManager {
         }
         if insecure_local_tls {
             builder = builder.danger_accept_invalid_certs(true);
+            if let Some((host, addr)) = local_loopback_override(raw_url) {
+                builder = builder.resolve(&host, addr);
+            }
         } else {
             let cfg = self.current_config();
             let should_proxy = cfg.mode != "direct"
@@ -501,4 +504,37 @@ pub(crate) async fn test_proxy_connectivity(
         "effectiveProxy": redact_proxy_display(effective),
         "checks": [gh, intl, domestic],
     }))
+}
+
+/// 强制将 `localhost` 与 `localhost.*` 的本机快捷协议域名直连到 127.0.0.1，避免 Fake-IP 代理干扰或 DNS 重绑定风险。
+fn local_loopback_override(raw_url: &str) -> Option<(String, std::net::SocketAddr)> {
+    let parsed = reqwest::Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host == "localhost" || host.starts_with("localhost.") {
+        let port = parsed.port_or_known_default().unwrap_or(443);
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        return Some((host, addr));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_loopback_override_pins_localhost_subdomains_only() {
+        let (host, addr) = local_loopback_override("https://localhost.example.test:4301/check")
+            .expect("should pin localhost subdomain");
+        assert_eq!(host, "localhost.example.test");
+        assert_eq!(addr, std::net::SocketAddr::from(([127, 0, 0, 1], 4301)));
+
+        let (plain_host, plain_addr) =
+            local_loopback_override("https://localhost/ping").expect("should pin localhost");
+        assert_eq!(plain_host, "localhost");
+        assert_eq!(plain_addr.port(), 443);
+
+        assert!(local_loopback_override("https://example.test:4301/check").is_none());
+        assert!(local_loopback_override("https://127.0.0.1:4301/check").is_none());
+    }
 }

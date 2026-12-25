@@ -10,6 +10,7 @@ mod content;
 mod discovery;
 mod engine;
 mod likes;
+mod local_auth;
 mod pages;
 mod plugin_web_auth_window;
 mod priority;
@@ -57,6 +58,11 @@ pub struct Plugin {
     methods: Vec<crate::signin::Method>,
     package: String,
     entry: String,
+    pub(crate) web_url: String,
+    pub(crate) web_title: String,
+    pub(crate) web_hint: String,
+    pub(crate) web_token_label: String,
+    pub(crate) login_label: String,
     pub(crate) lx: bool,
     has_library: bool,
     owner: String,

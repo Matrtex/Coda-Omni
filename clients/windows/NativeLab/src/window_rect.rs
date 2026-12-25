@@ -268,7 +268,7 @@ fn dwm_set_attr() -> Option<DwmSetAttrFn> {
     })
 }
 
-// 同步深浅外观属性；透明圆角窗口关闭 DWM 系统非客户区阴影与边框，避免在 10 DIP 外阴影留白外出现系统方框。
+// 同步深浅外观属性；透明圆角窗口关闭 DWM 系统非客户区阴影与边框，标准模态窗显式启用统一圆角与主题边框。
 pub unsafe fn apply_dwm_chrome(hwnd: HWND, dark_mode: bool, framed: bool) {
     let Some(set_attr) = dwm_set_attr() else {
         return;
@@ -282,6 +282,17 @@ pub unsafe fn apply_dwm_chrome(hwnd: HWND, dark_mode: bool, framed: bool) {
         let _ = set_attr(hwnd, 2, std::ptr::from_ref(&ncrp_disabled).cast(), 4);
         let _ = set_attr(hwnd, 33, std::ptr::from_ref(&do_not_round).cast(), 4);
         let _ = set_attr(hwnd, 34, std::ptr::from_ref(&border_none).cast(), 4);
+    } else {
+        let round: u32 = 2; // DWMWCP_ROUND（Win11 系统级抗锯齿圆角，Win10 自动忽略）
+        let (border, caption, text) = if dark_mode {
+            (0x0034_3130_u32, 0x0018_1514_u32, 0x00F8_F5F4_u32)
+        } else {
+            (0x00E4_E2E0_u32, 0x00FB_FBFA_u32, 0x0018_1514_u32)
+        };
+        let _ = set_attr(hwnd, 33, std::ptr::from_ref(&round).cast(), 4);
+        let _ = set_attr(hwnd, 34, std::ptr::from_ref(&border).cast(), 4);
+        let _ = set_attr(hwnd, 35, std::ptr::from_ref(&caption).cast(), 4);
+        let _ = set_attr(hwnd, 36, std::ptr::from_ref(&text).cast(), 4);
     }
 }
 

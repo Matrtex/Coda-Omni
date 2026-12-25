@@ -1,5 +1,5 @@
 // 插件授权选择与手动输入校验，口令仅在当前操作的私有窗口和回环请求之间传递。
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Method {
     Web,
     Local,
@@ -117,6 +117,15 @@ impl Drop for Input {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct ManualOptions {
+    pub web_url: String,
+    pub web_host: String,
+    pub hint: String,
+    pub token_label: String,
+}
+
+pub(crate) mod active;
 mod window;
 pub(crate) use window::choose;
 

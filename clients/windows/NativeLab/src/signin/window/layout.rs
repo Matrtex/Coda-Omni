@@ -1,7 +1,9 @@
-// 依据插件授权方式构建控件和内容尺寸，坐标统一使用与主程序相同的 DIP。
+// 依据插件授权方式构建控件和内容尺寸，坐标统一使用与主程序相同的 DIP 与 10 DIP 外阴影留白。
 use super::*;
+use crate::window_rect::SHADOW_MARGIN;
 
 pub(super) const WIDTH: i32 = 440;
+pub(super) const INSET: i32 = SHADOW_MARGIN as i32;
 pub(super) const ROW: i32 = 48;
 pub(super) const LABEL: i32 = 200;
 pub(super) const NOTICE: i32 = 204;
@@ -10,11 +12,12 @@ const SS_OWNERDRAW: u32 = 13;
 const BODY: i32 = 100;
 const MARGIN: i32 = 24;
 const INNER: i32 = WIDTH - MARGIN * 2;
+pub(super) const CLOSE_RECT: [i32; 4] = [WIDTH - MARGIN - 30, 17, 30, 30];
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Control {
     pub id: i32,
-    pub label: &'static str,
+    pub label: String,
     pub area: [i32; 4],
 }
 
@@ -23,7 +26,7 @@ impl Control {
         matches!(self.id, COUNTRY | ACCOUNT | SECRET)
     }
 
-    pub unsafe fn create(&self, parent: HWND) -> WinResult<()> {
+    pub unsafe fn create(&self, parent: HWND, layered: bool) -> WinResult<()> {
         let (class, style) = match self.id {
             COUNTRY | ACCOUNT | SECRET => {
                 let mask = if self.id == SECRET { ES_PASSWORD } else { 0 };
@@ -41,15 +44,20 @@ impl Control {
                             as u32,
                     ),
             ),
-            SUBMIT | CANCEL | SEND | PASTE => {
+            SUBMIT | CANCEL | SEND | PASTE | OPEN_WEB | CLOSE_BTN => {
                 (w!("BUTTON"), WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32))
             }
             _ => (w!("STATIC"), WINDOW_STYLE(SS_OWNERDRAW)),
         };
+        let ex = if layered {
+            WS_EX_LAYERED
+        } else {
+            WINDOW_EX_STYLE::default()
+        };
         let child = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
+            ex,
             class,
-            &HSTRING::from(self.label),
+            &HSTRING::from(&self.label),
             WS_CHILD | WS_VISIBLE | style,
             0,
             0,
@@ -60,6 +68,9 @@ impl Control {
             Some(GetModuleHandleW(None)?.into()),
             None,
         )?;
+        if layered {
+            let _ = SetLayeredWindowAttributes(child, COLORREF(0), 255, LWA_ALPHA);
+        }
         if self.edit() {
             let limit = match self.id {
                 COUNTRY => 5,
@@ -80,15 +91,17 @@ pub(super) struct Layout {
     pub icon: &'static str,
     pub controls: Vec<Control>,
     pub height: i32,
-    pub hint: &'static str,
+    pub hint: String,
+    pub notice_tall: bool,
 }
 
 impl Layout {
-    pub fn new(method: &Method, count: usize) -> Self {
+    pub fn new(method: &Method, count: usize, manual: &ManualOptions) -> Self {
         let mut controls = vec![];
-        let mut add = |id, label, area| controls.push(Control { id, label, area });
+        let mut add = |id, label: String, area| controls.push(Control { id, label, area });
+        add(CLOSE_BTN, String::new(), CLOSE_RECT);
         let mut y = BODY;
-        let (title, icon, confirm, hint) = match method {
+        let (title, icon, confirm, default_hint) = match method {
             Method::Sms => (
                 "短信验证",
                 "comments",
@@ -114,50 +127,77 @@ impl Layout {
                 "请核对账号尾号，确认后将向此插件授权。",
             ),
         };
+        let hint = if *method == Method::Manual && !manual.hint.trim().is_empty() {
+            manual.hint.trim().to_owned()
+        } else {
+            default_hint.to_owned()
+        };
         if matches!(method, Method::Account(..)) {
             let height = count.clamp(1, 4) as i32 * ROW;
-            add(LABEL, "选择本机账号", [MARGIN, y, INNER, 20]);
-            add(LIST, "", [MARGIN, y + 24, INNER, height]);
+            add(LABEL, "选择本机账号".into(), [MARGIN, y, INNER, 20]);
+            add(LIST, String::new(), [MARGIN, y + 24, INNER, height]);
             y += height + 24;
         } else {
             let sms = *method == Method::Sms;
             if *method != Method::Manual {
-                add(LABEL, "区号", [MARGIN, y, 80, 20]);
+                add(LABEL, "区号".into(), [MARGIN, y, 80, 20]);
                 add(
                     if sms { PREFIX } else { COUNTRY },
-                    "+86",
+                    "+86".into(),
                     [MARGIN, y + 26, 80, 42],
                 );
                 add(
                     LABEL + 1,
-                    if sms { "手机号" } else { "账号" },
+                    if sms { "手机号" } else { "账号" }.into(),
                     [116, y, INNER - 92, 20],
                 );
-                add(ACCOUNT, "", [116, y + 26, INNER - 92, 42]);
+                add(ACCOUNT, String::new(), [116, y + 26, INNER - 92, 42]);
                 y += 84;
+            } else if !manual.web_url.is_empty() && !manual.web_host.is_empty() {
+                add(
+                    OPEN_WEB,
+                    format!("打开 {}", manual.web_host),
+                    [MARGIN, y, INNER, 38],
+                );
+                y += 52;
             }
             let (caption, extra) = match method {
-                Method::Sms => ("短信验证码（4 至 6 位）", Some((SEND, "获取验证码"))),
-                Method::Manual => ("会话凭据", Some((PASTE, "粘贴凭据"))),
-                _ => ("密码", None),
+                Method::Sms => ("短信验证码（4 至 6 位）".into(), Some((SEND, "获取验证码"))),
+                Method::Manual => (
+                    if manual.token_label.trim().is_empty() {
+                        "会话凭据".into()
+                    } else {
+                        manual.token_label.trim().to_owned()
+                    },
+                    Some((PASTE, "粘贴凭据")),
+                ),
+                _ => ("密码".into(), None),
             };
             add(LABEL + 2, caption, [MARGIN, y, INNER, 20]);
             let width = if extra.is_some() { INNER - 124 } else { INNER };
-            add(SECRET, "", [MARGIN, y + 26, width, 42]);
+            add(SECRET, String::new(), [MARGIN, y + 26, width, 42]);
             if let Some((id, name)) = extra {
-                add(id, name, [MARGIN + width + 12, y + 26, 112, 42]);
+                add(id, name.into(), [MARGIN + width + 12, y + 26, 112, 42]);
             }
             y += 68;
         }
-        add(NOTICE, hint, [MARGIN, y + 12, INNER, 24]);
-        add(CANCEL, "取消", [MARGIN, y + 50, 124, 42]);
-        add(SUBMIT, confirm, [MARGIN + 136, y + 50, INNER - 136, 42]);
+        let notice_tall = hint.chars().count() > 26;
+        let notice_h = if notice_tall { 38 } else { 24 };
+        add(NOTICE, hint.clone(), [MARGIN, y + 12, INNER, notice_h]);
+        let btn_y = y + notice_h + 26;
+        add(CANCEL, "取消".into(), [MARGIN, btn_y, 124, 42]);
+        add(
+            SUBMIT,
+            confirm.into(),
+            [MARGIN + 136, btn_y, INNER - 136, 42],
+        );
         Self {
             title,
             icon,
             controls,
-            height: y + 116,
+            height: btn_y + 66,
             hint,
+            notice_tall,
         }
     }
 }
@@ -183,6 +223,14 @@ pub(super) unsafe fn work_area() -> WinResult<(RECT, u32)> {
 }
 
 impl View {
+    pub(super) fn inset(&self) -> i32 {
+        if self.framed {
+            INSET
+        } else {
+            0
+        }
+    }
+
     unsafe fn identity_tip(&self, hwnd: HWND, dpi: u32) -> WinResult<()> {
         use windows::{core::PWSTR, Win32::UI::Controls::*};
         let mut tooltip = self.tooltip.get();
@@ -209,6 +257,7 @@ impl View {
             )?;
             self.tooltip.set(tooltip);
         }
+        let off = px(self.inset(), dpi);
         let info = TTTOOLINFOW {
             // 未激活新版公共控件的进程要求 v2 结构长度。
             cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
@@ -216,9 +265,10 @@ impl View {
             uId: 1,
             uFlags: TTF_SUBCLASS,
             rect: RECT {
-                right: px(WIDTH, dpi),
-                bottom: px(84, dpi),
-                ..Default::default()
+                left: off,
+                top: off,
+                right: off + px(WIDTH - 56, dpi),
+                bottom: off + px(84, dpi),
             },
             lpszText: PWSTR(self.details.as_ptr().cast_mut()),
             ..Default::default()
@@ -245,13 +295,9 @@ impl View {
 
     pub unsafe fn resize(&self, hwnd: HWND, dpi: u32, anchor: RECT, center: bool) -> WinResult<()> {
         let px = |d| px(d, dpi);
-        let mut r = RECT {
-            right: px(WIDTH),
-            bottom: px(self.layout.height),
-            ..Default::default()
-        };
-        AdjustWindowRectExForDpi(&mut r, STYLE, false, WINDOW_EX_STYLE::default(), dpi)?;
-        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let inset = self.inset();
+        let w = px(WIDTH + inset * 2);
+        let h = px(self.layout.height + inset * 2);
         let (mut x, mut y) = (anchor.left, anchor.top);
         if center {
             x += (anchor.right - x - w).max(0) / 2;
@@ -260,6 +306,10 @@ impl View {
         self.dpi.set(dpi);
         let flags = SWP_NOZORDER | SWP_NOACTIVATE;
         SetWindowPos(hwnd, None, x, y, w, h, flags)?;
+        if self.framed {
+            *self.chrome.borrow_mut() =
+                chrome::ChromeSurface::new(hwnd, w.max(1) as u32, h.max(1) as u32, dpi).ok();
+        }
         let font = CreateFontW(
             -px(15),
             0,
@@ -286,9 +336,12 @@ impl View {
         SelectObject(dc, old);
         ReleaseDC(Some(hwnd), dc);
         let previous = self.font.replace(font);
+        let off = px(inset);
         for c in &self.layout.controls {
             if let Ok(child) = GetDlgItem(Some(hwnd), c.id) {
                 let [mut x, mut y, mut w, mut h] = c.area.map(px);
+                x += off;
+                y += off;
                 if c.edit() {
                     x += px(12);
                     w -= px(24);
@@ -310,6 +363,7 @@ impl View {
             let _ = DeleteObject(previous.into());
         }
         let _ = self.identity_tip(hwnd, dpi);
+        self.repaint_chrome(hwnd);
         let _ = InvalidateRect(Some(hwnd), None, false);
         Ok(())
     }

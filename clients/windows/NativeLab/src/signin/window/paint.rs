@@ -1,8 +1,8 @@
-// 以 Direct2D 和 DirectWrite 绘制登录窗口，复用主程序矢量图标和连续圆角。
+// 以 Direct2D 和 DirectWrite 绘制登录窗口，复用主程序矢量图标、24 DIP 连续圆角与控件绘制。
 use super::*;
 use crate::{
     glyphs,
-    paint::{rect, rgba, transform, Contours, Rect},
+    paint::{rect, rgba, squircle_path, transform, Contours, Rect},
 };
 use windows::Win32::{
     Graphics::{
@@ -18,17 +18,19 @@ pub(super) struct Canvas {
     target: ID2D1DCRenderTarget,
     contours: Contours,
     brush: ID2D1SolidColorBrush,
-    icon: ID2D1PathGeometry,
+    icon_data: &'static str,
     info: ID2D1PathGeometry,
+    close: ID2D1PathGeometry,
     factory: IDWriteFactory,
-    bg: u32,
+    pub(super) bg: u32,
     fg: u32,
     field: u32,
     error: u32,
+    pub(super) light: bool,
 }
 
 impl Canvas {
-    pub unsafe fn new(light: bool, icon: &str) -> WinResult<Self> {
+    pub unsafe fn new(light: bool, icon: &'static str) -> WinResult<Self> {
         let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
         let target = d2d.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
             r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
@@ -39,21 +41,23 @@ impl Canvas {
             ..Default::default()
         })?;
         target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        let path = |key| {
-            let (_, data) = glyphs::ICONS
+        let find = |key| {
+            glyphs::ICONS
                 .iter()
                 .find(|(k, _)| *k == key)
-                .ok_or_else(Error::empty)?;
-            glyphs::path(&d2d, data)
+                .map(|(_, data)| *data)
+                .ok_or_else(Error::empty)
         };
+        let icon_data = find(icon)?;
         let (bg, fg, field, error) = if light {
             (0xfafafb, 0x141518, 0xffffff, 0xb71436)
         } else {
             (0x141518, 0xf4f5f8, 0x202126, 0xff8295)
         };
         Ok(Self {
-            icon: path(icon)?,
-            info: path("info")?,
+            icon_data,
+            info: glyphs::path(&d2d, find("info")?)?,
+            close: glyphs::path(&d2d, find("close")?)?,
             contours: Contours::new(d2d),
             brush: target.CreateSolidColorBrush(&rgba(fg, 1.), None)?,
             factory: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
@@ -62,6 +66,7 @@ impl Canvas {
             fg,
             field,
             error,
+            light,
         })
     }
 
@@ -110,14 +115,18 @@ impl Canvas {
         self.target.SetTransform(&Matrix3x2::identity());
     }
 
-    unsafe fn label(
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn label_on(
         &self,
+        rt: &ID2D1RenderTarget,
+        brush: &ID2D1SolidColorBrush,
         value: &str,
         r: Rect,
         size: f32,
         weight: DWRITE_FONT_WEIGHT,
         ink: (u32, f32),
         align: DWRITE_TEXT_ALIGNMENT,
+        wrap: bool,
     ) -> WinResult<()> {
         let fmt = self.factory.CreateTextFormat(
             w!("Microsoft YaHei UI"),
@@ -128,7 +137,11 @@ impl Canvas {
             size,
             w!("zh-CN"),
         )?;
-        fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        fmt.SetWordWrapping(if wrap {
+            DWRITE_WORD_WRAPPING_WRAP
+        } else {
+            DWRITE_WORD_WRAPPING_NO_WRAP
+        })?;
         fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         fmt.SetTextAlignment(align)?;
         let sign = self.factory.CreateEllipsisTrimmingSign(&fmt)?;
@@ -139,16 +152,30 @@ impl Canvas {
             },
             &sign,
         )?;
-        self.brush.SetColor(&rgba(ink.0, ink.1));
-        self.target.DrawText(
+        brush.SetColor(&rgba(ink.0, ink.1));
+        rt.DrawText(
             &value.encode_utf16().collect::<Vec<_>>(),
             &fmt,
             &r,
-            &self.brush,
+            brush,
             D2D1_DRAW_TEXT_OPTIONS_CLIP,
             DWRITE_MEASURING_MODE_NATURAL,
         );
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn label(
+        &self,
+        value: &str,
+        r: Rect,
+        size: f32,
+        weight: DWRITE_FONT_WEIGHT,
+        ink: (u32, f32),
+        align: DWRITE_TEXT_ALIGNMENT,
+        wrap: bool,
+    ) -> WinResult<()> {
+        self.label_on(&self.target, &self.brush, value, r, size, weight, ink, align, wrap)
     }
 }
 
@@ -159,76 +186,134 @@ const REGULAR: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_NORMAL;
 const BOLD: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_SEMI_BOLD;
 
 impl View {
+    pub unsafe fn repaint_chrome(&self, _hwnd: HWND) {
+        let chrome = self.chrome.borrow();
+        let Some(surface) = chrome.as_ref() else {
+            return;
+        };
+        let focus = GetDlgCtrlID(GetFocus());
+        let _ = surface.render(self.canvas.bg, self.canvas.light, |rt, factory, card| {
+            self.draw_card_content(rt, factory, card.left, card.top, focus)
+        });
+    }
+
     pub unsafe fn draw_body(&self, hwnd: HWND, dc: HDC) -> WinResult<()> {
         let mut area = RECT::default();
         GetClientRect(hwnd, &mut area)?;
+        let focus = GetDlgCtrlID(GetFocus());
+        let off = self.inset() as f32;
+        self.canvas.draw(dc, area, self.dpi.get(), |_, _| {
+            let factory = self.canvas.target.GetFactory()?;
+            self.draw_card_content(&self.canvas.target, &factory, off, off, focus)
+        })
+    }
+
+    unsafe fn draw_card_content(
+        &self,
+        rt: &ID2D1RenderTarget,
+        factory: &ID2D1Factory,
+        ox: f32,
+        oy: f32,
+        focus: i32,
+    ) -> WinResult<()> {
         let c = &self.canvas;
         let fg = c.fg;
-        let focus = GetDlgCtrlID(GetFocus());
-        c.draw(dc, area, self.dpi.get(), |_, _| {
-            c.shape(rect(24., 19., 46., 46.), 15., fg, 0.065, 0.)?;
-            c.glyph(&c.icon, rect(35., 30., 24., 24.), fg, 0.9);
-            c.label(
-                &self.name,
-                rect(82., 15., 244., 30.),
-                20.,
-                BOLD,
-                (fg, 1.),
-                LEFT,
-            )?;
-            c.shape(rect(336., 18., 80., 25.), 12.5, fg, 0.065, 0.)?;
-            c.label(
-                self.layout.title,
-                rect(336., 18., 80., 25.),
-                12.,
-                BOLD,
-                (fg, 0.85),
-                CENTER,
-            )?;
-            if let Some((source, plugin)) = self.identity.split_once('\n') {
-                c.label(
-                    source,
-                    rect(82., 46., 146., 21.),
-                    12.,
-                    REGULAR,
-                    (fg, 0.67),
-                    LEFT,
-                )?;
-                c.shape(rect(238., 50., 1., 13.), 0., fg, 0.18, 0.)?;
-                c.label(
-                    plugin,
-                    rect(250., 46., 166., 21.),
-                    12.,
-                    REGULAR,
-                    (fg, 0.67),
-                    LEFT,
-                )?;
-            } else {
-                c.label(
-                    &self.identity,
-                    rect(82., 46., 334., 21.),
-                    12.,
-                    REGULAR,
-                    (fg, 0.67),
-                    LEFT,
-                )?;
-            }
-            c.shape(rect(24., 83., 392., 1.), 0., fg, 0.09, 0.)?;
-            for field in self.layout.controls.iter().filter(|f| f.edit()) {
-                let [x, y, w, h] = field.area.map(|p| p as f32);
-                let r = rect(x, y, w, h);
-                c.shape(r, 12., c.field, 1., 0.)?;
-                let (color, alpha, stroke) = if self.invalid.get() == field.id {
-                    (c.error, 0.9, 1.5)
-                } else if focus == field.id {
-                    (fg, 0.78, 1.5)
-                } else {
-                    (fg, 0.15, 1.)
-                };
-                c.shape(r, 12., color, alpha, stroke)?;
-            }
+        let brush = rt.CreateSolidColorBrush(&rgba(fg, 1.), None)?;
+        let shift = |x, y, w, h| rect(ox + x, oy + y, w, h);
+        let fill_sq = |r, radius, color, a| -> WinResult<()> {
+            let geo = squircle_path(factory, r, radius)?;
+            brush.SetColor(&rgba(color, a));
+            rt.FillGeometry(&geo, &brush, None);
             Ok(())
-        })
+        };
+        let stroke_sq = |r, radius, color, a, width| -> WinResult<()> {
+            let geo = squircle_path(factory, r, radius)?;
+            brush.SetColor(&rgba(color, a));
+            rt.DrawGeometry(&geo, &brush, width, None);
+            Ok(())
+        };
+        fill_sq(shift(24., 19., 46., 46.), 15., fg, 0.065)?;
+        let icon = glyphs::path(factory, c.icon_data)?;
+        brush.SetColor(&rgba(fg, 0.9));
+        rt.SetTransform(&transform(1., ox + 35., oy + 30.));
+        rt.FillGeometry(&icon, &brush, None);
+        rt.SetTransform(&Matrix3x2::identity());
+
+        c.label_on(
+            rt,
+            &brush,
+            &self.name,
+            shift(82., 15., 208., 30.),
+            20.,
+            BOLD,
+            (fg, 1.),
+            LEFT,
+            false,
+        )?;
+        fill_sq(shift(298., 18., 78., 25.), 12.5, fg, 0.065)?;
+        c.label_on(
+            rt,
+            &brush,
+            self.layout.title,
+            shift(298., 18., 78., 25.),
+            12.,
+            BOLD,
+            (fg, 0.85),
+            CENTER,
+            false,
+        )?;
+        if let Some((source, plugin)) = self.identity.split_once('\n') {
+            c.label_on(
+                rt,
+                &brush,
+                source,
+                shift(82., 46., 132., 21.),
+                12.,
+                REGULAR,
+                (fg, 0.67),
+                LEFT,
+                false,
+            )?;
+            fill_sq(shift(222., 50., 1., 13.), 0., fg, 0.18)?;
+            c.label_on(
+                rt,
+                &brush,
+                plugin,
+                shift(234., 46., 146., 21.),
+                12.,
+                REGULAR,
+                (fg, 0.67),
+                LEFT,
+                false,
+            )?;
+        } else {
+            c.label_on(
+                rt,
+                &brush,
+                &self.identity,
+                shift(82., 46., 296., 21.),
+                12.,
+                REGULAR,
+                (fg, 0.67),
+                LEFT,
+                false,
+            )?;
+        }
+        fill_sq(shift(24., 83., 392., 1.), 0., fg, 0.09)?;
+        for field in self.layout.controls.iter().filter(|f| f.edit()) {
+            let [x, y, w, h] = field.area.map(|p| p as f32);
+            let r = shift(x, y, w, h);
+            fill_sq(r, 12., c.field, 1.)?;
+            let (color, alpha, stroke) = if self.invalid.get() == field.id {
+                (c.error, 0.9, 1.5)
+            } else if focus == field.id {
+                (fg, 0.78, 1.5)
+            } else {
+                (fg, 0.15, 1.)
+            };
+            stroke_sq(r, 12., color, alpha, stroke)?;
+        }
+        Ok(())
     }
 
     pub unsafe fn draw_item(&self, item: &DRAWITEMSTRUCT) -> WinResult<()> {
@@ -249,18 +334,44 @@ impl View {
         c.draw(item.hDC, item.rcItem, self.dpi.get(), |w, h| {
             let area = rect(0., 0., w, h);
             match id {
+                CLOSE_BTN => {
+                    let hover = self.hovered.get() == item.hwndItem;
+                    let a = if selected {
+                        0.16
+                    } else if hover {
+                        0.10
+                    } else {
+                        0.05
+                    };
+                    c.shape(rect(1., 1., w - 2., h - 2.), h / 2., fg, a, 0.)?;
+                    c.glyph(
+                        &c.close,
+                        rect(w * 0.5 - 6., h * 0.5 - 6., 12., 12.),
+                        fg,
+                        if hover { 0.95 } else { 0.68 },
+                    );
+                    Ok(())
+                }
                 NOTICE => {
                     let ink = if self.invalid.get() == 0 {
                         (fg, 0.69)
                     } else {
                         (c.error, 1.)
                     };
-                    c.glyph(&c.info, rect(0., 4., 16., 16.), ink.0, ink.1);
-                    c.label(&label, rect(22., 0., w - 22., h), 12.5, REGULAR, ink, LEFT)
+                    c.glyph(&c.info, rect(0., (h - 16.) * 0.5, 16., 16.), ink.0, ink.1);
+                    c.label(
+                        &label,
+                        rect(22., 0., w - 22., h),
+                        12.,
+                        REGULAR,
+                        ink,
+                        LEFT,
+                        self.layout.notice_tall,
+                    )
                 }
                 PREFIX => {
                     c.shape(area, 12., fg, 0.055, 0.)?;
-                    c.label(&label, area, 15., REGULAR, (fg, 0.72), CENTER)
+                    c.label(&label, area, 15., REGULAR, (fg, 0.72), CENTER, false)
                 }
                 LIST => {
                     let row = rect(1., 3., w - 2., h - 6.);
@@ -285,6 +396,7 @@ impl View {
                         BOLD,
                         (fg, 0.94),
                         LEFT,
+                        false,
                     )?;
                     c.label(
                         suffix,
@@ -293,9 +405,10 @@ impl View {
                         REGULAR,
                         (fg, 0.68),
                         RIGHT,
+                        false,
                     )
                 }
-                SUBMIT | CANCEL | SEND | PASTE => {
+                SUBMIT | CANCEL | SEND | PASTE | OPEN_WEB => {
                     let primary = id == SUBMIT;
                     let hover = self.hovered.get() == item.hwndItem && !disabled;
                     let alpha = match (primary, selected, disabled) {
@@ -320,9 +433,10 @@ impl View {
                         if primary { BOLD } else { REGULAR },
                         (ink, if disabled { 0.55 } else { 1. }),
                         CENTER,
+                        false,
                     )
                 }
-                _ => c.label(&label, area, 13., BOLD, (fg, 0.88), LEFT),
+                _ => c.label(&label, area, 13., BOLD, (fg, 0.88), LEFT, false),
             }
         })
     }

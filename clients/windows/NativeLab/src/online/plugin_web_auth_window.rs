@@ -4,11 +4,16 @@ use super::{
     challenge::{navigation, nonce, Challenge},
     Result,
 };
+use crate::signin::active;
 use std::{
     cell::{Cell, RefCell},
     fs,
     path::Path,
     rc::Rc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
@@ -23,35 +28,80 @@ use windows::{
 const INIT: &str = "无法启动独立授权页，请检查系统网页运行时";
 const CANCEL: &str = "已取消授权";
 
-pub fn authorize(entry: &str, active: impl Fn() -> bool) -> Result<String> {
-    run(entry, active, false)
+pub fn authorize(
+    source_id: &str,
+    entry: &str,
+    light: bool,
+    active_fn: impl Fn() -> bool,
+) -> Result<String> {
+    run(source_id, entry, light, active_fn, false)
 }
 
-fn run(entry: &str, active: impl Fn() -> bool, probe: bool) -> Result<String> {
+fn run(
+    source_id: &str,
+    entry: &str,
+    light: bool,
+    active_fn: impl Fn() -> bool,
+    probe: bool,
+) -> Result<String> {
     let challenge = Challenge::new(entry)?;
     let root = std::env::temp_dir().join(format!("{}-Auth-{}", env!("APP_PRODUCT"), nonce()?));
     fs::create_dir(&root).map_err(|_| INIT)?;
+    let exited = Arc::new(AtomicBool::new(false));
     let result = unsafe {
         match CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() {
             Ok(()) => {
-                let result = pump(entry, challenge, &root, active, probe);
+                let r = pump(source_id, entry, challenge, &root, light, active_fn, probe, exited.clone());
                 CoUninitialize();
-                result
+                r
             }
             Err(_) => Err(INIT),
         }
     };
-    // 目录仅由本次会话创建，进程退出后允许短暂释放文件锁。
-    for _ in 0..12 {
+    // 等待独立浏览器进程退出后再清理临时目录，避免删除正在使用的文件。
+    for _ in 0..24 {
         if fs::remove_dir_all(&root).is_ok() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        let ms = if exited.load(Ordering::Acquire) { 80 } else { 120 };
+        std::thread::sleep(std::time::Duration::from_millis(ms));
     }
     result
 }
 
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let pane = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Pane).as_ref();
+    match msg {
+        active::WM_RAISE => {
+            active::handle_raise_on_owner_thread(hwnd, w.0 != 0);
+            if let Some(p) = pane {
+                p.focus_webview();
+            }
+            return LRESULT(0);
+        }
+        WM_SIZE => {
+            if let Some(p) = pane {
+                let _ = p.layout();
+            }
+        }
+        WM_ACTIVATE if (w.0 & 0xffff) != WA_INACTIVE as usize => {
+            if let Some(p) = pane {
+                p.focus_webview();
+            }
+        }
+        WM_DPICHANGED if l.0 != 0 => {
+            let r = *(l.0 as *const RECT);
+            let _ = SetWindowPos(
+                hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            if let Some(p) = pane {
+                let _ = p.layout();
+            }
+            return LRESULT(0);
+        }
+        _ => {}
+    }
     DefWindowProcW(hwnd, msg, w, l)
 }
 
@@ -67,13 +117,20 @@ impl Drop for Pane {
                 let _ = controller.Close();
             }
             if IsWindow(Some(self.hwnd)).as_bool() {
+                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
                 let _ = DestroyWindow(self.hwnd);
             }
         }
     }
 }
 impl Pane {
-    unsafe fn new(title: &str, owner: Option<HWND>, probe: bool) -> WinResult<Rc<Self>> {
+    unsafe fn new(
+        title: &str,
+        owner: Option<HWND>,
+        is_popup: bool,
+        light: bool,
+        probe: bool,
+    ) -> WinResult<Rc<Self>> {
         let instance = GetModuleHandleW(None)?;
         let class = if crate::product::LAB {
             w!("CodaNativeLabPluginWebAuthWindow")
@@ -91,36 +148,39 @@ impl Pane {
         RegisterClassW(&desc);
         let mut area = RECT::default();
         SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            Some((&mut area as *mut RECT).cast()),
+            SPI_GETWORKAREA, 0, Some((&mut area as *mut RECT).cast()),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
         )?;
-        let width = (area.right - area.left).min(if owner.is_none() { 680 } else { 540 });
+        let width = (area.right - area.left).min(if is_popup { 540 } else { 680 });
         let height = (area.bottom - area.top).min(760);
         let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            class,
-            &HSTRING::from(title),
+            WINDOW_EX_STYLE::default(), class, &HSTRING::from(title),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             area.left + (area.right - area.left - width) / 2,
             area.top + (area.bottom - area.top - height) / 2,
-            width,
-            height,
-            owner,
-            None,
-            Some(instance.into()),
-            None,
+            width, height, owner, None, Some(instance.into()), None,
         )?;
-        if !probe {
-            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
-        }
-        Ok(Rc::new(Self {
+        crate::window_rect::apply_dwm_chrome(hwnd, !light, false);
+        let pane = Rc::new(Self {
             hwnd,
             controller: RefCell::new(None),
             bounds: Cell::new(RECT::default()),
-        }))
+        });
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::as_ptr(&pane) as isize);
+        if !probe {
+            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+            let _ = BringWindowToTop(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        Ok(pane)
     }
+
+    unsafe fn focus_webview(&self) {
+        if let Some(controller) = self.controller.borrow().clone() {
+            let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        }
+    }
+
     unsafe fn layout(&self) -> WinResult<()> {
         if let Some(controller) = self.controller.borrow().clone() {
             let mut rect = RECT::default();
@@ -139,6 +199,7 @@ struct Session {
     popup: RefCell<Option<Rc<Pane>>>,
     challenge: Challenge,
     result: RefCell<Option<Result<String>>>,
+    light: bool,
     probe: bool,
 }
 impl Session {
@@ -149,22 +210,24 @@ impl Session {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn pump(
+    source_id: &str,
     entry: &str,
     challenge: Challenge,
     root: &Path,
-    active: impl Fn() -> bool,
+    light: bool,
+    active_fn: impl Fn() -> bool,
     probe: bool,
+    exited: Arc<AtomicBool>,
 ) -> Result<String> {
     let title = format!("{}  ·  插件授权", challenge.site);
-    let main = Pane::new(&title, None, probe).map_err(|_| INIT)?;
+    let owner = (!probe).then(active::owner_hwnd).flatten();
+    let main = Pane::new(&title, owner, false, light, probe).map_err(|_| INIT)?;
+    let _guard = (!probe).then(|| active::register(source_id, main.hwnd));
     let launch = challenge.launch(entry);
     let session = Rc::new(Session {
-        main,
-        popup: RefCell::new(None),
-        challenge,
-        result: RefCell::new(None),
-        probe,
+        main, popup: RefCell::new(None), challenge, result: RefCell::new(None), light, probe,
     });
     let path = root.to_path_buf();
     let weak = Rc::downgrade(&session);
@@ -173,14 +236,10 @@ unsafe fn pump(
     let options: ICoreWebView2EnvironmentOptions = options.into();
     let handler =
         CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |status, env| {
-            let Some(session) = weak.upgrade() else {
-                return Ok(());
-            };
+            let Some(session) = weak.upgrade() else { return Ok(()); };
             let init = || -> WinResult<()> {
                 status?;
-                let env = env
-                    .ok_or_else(|| Error::from(E_FAIL))?
-                    .cast::<ICoreWebView2Environment10>()?;
+                let env = env.ok_or_else(|| Error::from(E_FAIL))?.cast::<ICoreWebView2Environment10>()?;
                 let actual = text(|raw| env.UserDataFolder(raw))?;
                 if fs::canonicalize(&actual).map_err(|_| Error::from(E_FAIL))?
                     != fs::canonicalize(&path).map_err(|_| Error::from(E_FAIL))?
@@ -188,6 +247,15 @@ unsafe fn pump(
                 {
                     return Err(E_FAIL.into());
                 }
+                let flag = exited.clone();
+                let mut tok = 0;
+                let _ = env.add_BrowserProcessExited(
+                    &BrowserProcessExitedEventHandler::create(Box::new(move |_, _| {
+                        flag.store(true, Ordering::Release);
+                        Ok(())
+                    })),
+                    &mut tok,
+                );
                 start_controller(&env, &session, session.main.clone(), Some(launch), None)
             };
             if init().is_err() {
@@ -196,17 +264,14 @@ unsafe fn pump(
             Ok(())
         }));
     CreateCoreWebView2EnvironmentWithOptions(
-        PCWSTR::null(),
-        &HSTRING::from(root.as_os_str()),
-        &options,
-        &handler,
+        PCWSTR::null(), &HSTRING::from(root.as_os_str()), &options, &handler,
     )
     .map_err(|_| INIT)?;
     loop {
         if let Some(result) = session.result.take() {
             return result;
         }
-        if !active() || !IsWindow(Some(session.main.hwnd)).as_bool() {
+        if !active_fn() || !IsWindow(Some(session.main.hwnd)).as_bool() {
             return Err(CANCEL);
         }
         if session.challenge.expired() {
@@ -218,6 +283,7 @@ unsafe fn pump(
             if IsWindow(Some(popup.hwnd)).as_bool() {
                 popup.layout().map_err(|_| INIT)?;
             } else {
+                active::set_popup(session.main.hwnd, None);
                 session.popup.take();
             }
         }
@@ -248,9 +314,7 @@ struct Popup {
 }
 impl Drop for Popup {
     fn drop(&mut self) {
-        unsafe {
-            let _ = self.deferral.Complete();
-        }
+        unsafe { let _ = self.deferral.Complete(); }
     }
 }
 
@@ -269,21 +333,15 @@ unsafe fn start_controller(
     let environment = env.clone();
     let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
         move |status, controller| {
-            let Some(session) = weak.upgrade() else {
-                return Ok(());
-            };
+            let Some(session) = weak.upgrade() else { return Ok(()); };
             let init = || -> WinResult<()> {
                 status?;
                 let controller = controller.ok_or_else(|| Error::from(E_FAIL))?;
                 pane.controller.replace(Some(controller.clone()));
-                controller
-                    .cast::<ICoreWebView2Controller4>()?
-                    .SetAllowExternalDrop(false)?;
+                controller.cast::<ICoreWebView2Controller4>()?.SetAllowExternalDrop(false)?;
                 let view = controller.CoreWebView2()?;
                 let mut private = BOOL::default();
-                view.cast::<ICoreWebView2_13>()?
-                    .Profile()?
-                    .IsInPrivateModeEnabled(&mut private)?;
+                view.cast::<ICoreWebView2_13>()?.Profile()?.IsInPrivateModeEnabled(&mut private)?;
                 if !private.as_bool() {
                     return Err(E_FAIL.into());
                 }
@@ -311,93 +369,70 @@ unsafe fn start_controller(
     ));
     env.CreateCoreWebView2ControllerWithOptions(parent, &options, &handler)
 }
+
 unsafe fn restrict(view: &ICoreWebView2, session: &Rc<Session>) -> WinResult<()> {
-    let settings = view.Settings()?.cast::<ICoreWebView2Settings4>()?;
-    settings.SetAreDefaultContextMenusEnabled(false)?;
-    settings.SetAreDefaultScriptDialogsEnabled(false)?;
-    settings.SetAreDevToolsEnabled(false)?;
-    settings.SetAreBrowserAcceleratorKeysEnabled(false)?;
-    settings.SetAreHostObjectsAllowed(false)?;
-    settings.SetIsWebMessageEnabled(false)?;
-    settings.SetIsGeneralAutofillEnabled(false)?;
-    settings.SetIsPasswordAutosaveEnabled(false)?;
-    settings.SetIsBuiltInErrorPageEnabled(false)?;
-    settings.SetIsStatusBarEnabled(false)?;
+    let s = view.Settings()?.cast::<ICoreWebView2Settings4>()?;
+    s.SetAreDefaultContextMenusEnabled(false)?;
+    s.SetAreDefaultScriptDialogsEnabled(false)?;
+    s.SetAreDevToolsEnabled(false)?;
+    s.SetAreBrowserAcceleratorKeysEnabled(false)?;
+    s.SetAreHostObjectsAllowed(false)?;
+    s.SetIsWebMessageEnabled(false)?;
+    s.SetIsGeneralAutofillEnabled(false)?;
+    s.SetIsPasswordAutosaveEnabled(false)?;
+    s.SetIsBuiltInErrorPageEnabled(false)?;
+    s.SetIsStatusBarEnabled(false)?;
     let engine = view.cast::<ICoreWebView2_18>()?;
-    let mut token = 0;
+    let mut tok = 0;
     engine.add_DownloadStarting(
         &DownloadStartingEventHandler::create(Box::new(|_, a| {
-            if let Some(a) = a {
-                a.SetCancel(true)?;
-                a.SetHandled(true)?;
-            }
+            if let Some(a) = a { a.SetCancel(true)?; a.SetHandled(true)?; }
             Ok(())
-        })),
-        &mut token,
+        })), &mut tok,
     )?;
     engine.add_PermissionRequested(
         &PermissionRequestedEventHandler::create(Box::new(|_, a| {
-            if let Some(a) = a {
-                a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
-            }
+            if let Some(a) = a { a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?; }
             Ok(())
-        })),
-        &mut token,
+        })), &mut tok,
     )?;
     engine.add_BasicAuthenticationRequested(
         &BasicAuthenticationRequestedEventHandler::create(Box::new(|_, a| {
-            if let Some(a) = a {
-                a.SetCancel(true)?;
-            }
+            if let Some(a) = a { a.SetCancel(true)?; }
             Ok(())
-        })),
-        &mut token,
+        })), &mut tok,
     )?;
     engine.add_ClientCertificateRequested(
         &ClientCertificateRequestedEventHandler::create(Box::new(|_, a| {
-            if let Some(a) = a {
-                a.SetCancel(true)?;
-            }
+            if let Some(a) = a { a.SetCancel(true)?; }
             Ok(())
-        })),
-        &mut token,
+        })), &mut tok,
     )?;
     let weak = Rc::downgrade(session);
     engine.add_ServerCertificateErrorDetected(
         &ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, a| {
-            if let Some(a) = a {
-                a.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?;
-            }
-            if let Some(s) = weak.upgrade() {
-                s.finish(Err("授权站点证书无效，已停止登录"));
-            }
+            if let Some(a) = a { a.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?; }
+            if let Some(s) = weak.upgrade() { s.finish(Err("授权站点证书无效，已停止登录")); }
             Ok(())
-        })),
-        &mut token,
+        })), &mut tok,
     )?;
     engine.add_LaunchingExternalUriScheme(
         &LaunchingExternalUriSchemeEventHandler::create(Box::new(|_, a| {
-            if let Some(a) = a {
-                a.SetCancel(true)?;
-            }
+            if let Some(a) = a { a.SetCancel(true)?; }
             Ok(())
-        })),
-        &mut token,
+        })), &mut tok,
     )?;
     engine.add_FrameNavigationStarting(
         &NavigationStartingEventHandler::create(Box::new(|_, a| {
             if let Some(a) = a {
                 a.SetCancel(true)?;
                 let uri = text(|p| a.Uri(p))?;
-                if matches!(uri.as_str(), "about:blank" | "about:srcdoc")
-                    || navigation(&uri).is_some()
-                {
+                if matches!(uri.as_str(), "about:blank" | "about:srcdoc") || navigation(&uri).is_some() {
                     a.SetCancel(false)?;
                 }
             }
             Ok(())
-        })),
-        &mut token,
+        })), &mut tok,
     )?;
     Ok(())
 }
@@ -409,19 +444,15 @@ unsafe fn navigation_policy(
     hwnd: HWND,
     main: bool,
 ) -> WinResult<()> {
-    let mut token = 0i64;
+    let mut tok = 0i64;
     let weak = Rc::downgrade(session);
     view.add_NavigationStarting(
         &NavigationStartingEventHandler::create(Box::new(move |sender, args| {
-            let Some(a) = args else {
-                return Ok(());
-            };
+            let Some(a) = args else { return Ok(()); };
             a.SetCancel(true)?;
-            let (Some(s), Some(sender)) = (weak.upgrade(), sender) else {
-                return Ok(());
-            };
+            let (Some(s), Some(sender)) = (weak.upgrade(), sender) else { return Ok(()); };
             let uri = text(|p| a.Uri(p))?;
-            if main && uri.starts_with("codaomni-auth:") {
+            if main && uri.get(..14).is_some_and(|p| p.eq_ignore_ascii_case("codaomni-auth:")) {
                 let mut redirected = BOOL::default();
                 a.IsRedirected(&mut redirected)?;
                 let current = text(|p| sender.Source(p))?;
@@ -442,8 +473,40 @@ unsafe fn navigation_policy(
             }
             SetWindowTextW(hwnd, &HSTRING::from(format!("{site}  ·  正在连接")))?;
             a.SetCancel(false)
-        })),
-        &mut token,
+        })), &mut tok,
+    )?;
+    let weak = Rc::downgrade(session);
+    view.add_NavigationCompleted(
+        &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+            let (Some(s), Some(a)) = (weak.upgrade(), args) else { return Ok(()); };
+            let (mut ok, mut err) = (BOOL::default(), COREWEBVIEW2_WEB_ERROR_STATUS::default());
+            let _ = a.IsSuccess(&mut ok);
+            let _ = a.WebErrorStatus(&mut err);
+            if !ok.as_bool() && err != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+                s.finish(Err("加载授权页失败，请检查网络后重试"));
+            } else if let Some(sender) = sender {
+                if let Some(site) = navigation(&text(|p| sender.Source(p))?) {
+                    let _ = SetWindowTextW(hwnd, &HSTRING::from(format!("{site}  ·  插件授权")));
+                }
+            }
+            Ok(())
+        })), &mut tok,
+    )?;
+    let weak = Rc::downgrade(session);
+    view.add_ProcessFailed(
+        &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            let (Some(s), Some(a)) = (weak.upgrade(), args) else { return Ok(()); };
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            let _ = a.ProcessFailedKind(&mut kind);
+            if matches!(
+                kind,
+                COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                    | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+            ) {
+                s.finish(Err("授权窗口意外退出，请重试"));
+            }
+            Ok(())
+        })), &mut tok,
     )?;
     view.add_SourceChanged(
         &SourceChangedEventHandler::create(Box::new(move |sender, _| {
@@ -453,30 +516,23 @@ unsafe fn navigation_policy(
                 }
             }
             Ok(())
-        })),
-        &mut token,
+        })), &mut tok,
     )?;
     let weak = Rc::downgrade(session);
     let env = environment.clone();
     view.add_NewWindowRequested(
         &NewWindowRequestedEventHandler::create(Box::new(move |sender, args| {
-            let Some(a) = args else {
-                return Ok(());
-            };
+            let Some(a) = args else { return Ok(()); };
             a.SetHandled(true)?;
-            let (Some(s), Some(sender)) = (weak.upgrade(), sender) else {
-                return Ok(());
-            };
+            let (Some(s), Some(sender)) = (weak.upgrade(), sender) else { return Ok(()); };
             if !main
                 || s.popup.borrow().is_some()
                 || navigation(&text(|p| sender.Source(p))?).as_ref() != Some(&s.challenge.site)
             {
                 return Ok(());
             }
-            let frame = a
-                .cast::<ICoreWebView2NewWindowRequestedEventArgs3>()?
-                .OriginalSourceFrameInfo()?
-                .cast::<ICoreWebView2FrameInfo2>()?;
+            let frame = a.cast::<ICoreWebView2NewWindowRequestedEventArgs3>()?
+                .OriginalSourceFrameInfo()?.cast::<ICoreWebView2FrameInfo2>()?;
             let mut kind = COREWEBVIEW2_FRAME_KIND::default();
             frame.FrameKind(&mut kind)?;
             if kind != COREWEBVIEW2_FRAME_KIND_MAIN_FRAME
@@ -488,18 +544,15 @@ unsafe fn navigation_policy(
             if uri != "about:blank" && navigation(&uri).is_none() {
                 return Ok(());
             }
-            let pane = Pane::new("正在连接授权站点…", Some(s.main.hwnd), s.probe)?;
+            let pane = Pane::new("验证账号  ·  正在连接", Some(s.main.hwnd), true, s.light, s.probe)?;
+            active::set_popup(s.main.hwnd, Some(pane.hwnd));
             s.popup.replace(Some(pane.clone()));
-            let deferred = Popup {
-                deferral: a.GetDeferral()?,
-                args: a,
-            };
+            let deferred = Popup { deferral: a.GetDeferral()?, args: a };
             if start_controller(&env, &s, pane, None, Some(deferred)).is_err() {
                 s.finish(Err(INIT));
             }
             Ok(())
-        })),
-        &mut token,
+        })), &mut tok,
     )?;
     let weak = Rc::downgrade(session);
     view.add_WindowCloseRequested(
@@ -508,12 +561,12 @@ unsafe fn navigation_policy(
                 if main {
                     s.finish(Err(CANCEL));
                 } else if s.popup.borrow().as_ref().is_some_and(|p| p.hwnd == hwnd) {
+                    active::set_popup(s.main.hwnd, None);
                     let _ = DestroyWindow(hwnd);
                 }
             }
             Ok(())
-        })),
-        &mut token,
+        })), &mut tok,
     )?;
     Ok(())
 }
@@ -525,11 +578,7 @@ mod tests {
     #[ignore = "需要系统授权运行时，在隐藏窗口校验临时隐私会话，不导航"]
     fn in_private_blank_session() {
         let begin = std::time::Instant::now();
-        let result = run(
-            "https://example.invalid/auth",
-            || begin.elapsed().as_secs() < 20,
-            true,
-        );
+        let result = run("demo", "https://example.invalid/auth", false, || begin.elapsed().as_secs() < 20, true);
         assert_eq!(result, Ok(String::new()));
     }
 }

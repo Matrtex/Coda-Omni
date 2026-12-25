@@ -2,22 +2,58 @@
 use super::{
     array,
     engine::{Group, Task},
-    plugin_web_auth_window as web, qr, string,
+    local_auth, plugin_web_auth_window as web, qr, string,
     transport::escape,
     valid_id, Online, Plugin, Result,
 };
-use crate::signin::{self, Choice, Input, Method};
+use crate::signin::{self, active, Choice, Input, ManualOptions, Method};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
 
-fn plain(text: &str, max: usize) -> String {
+pub(super) fn plain(text: &str, max: usize) -> String {
     text.chars()
         .filter(|ch| {
             !ch.is_control() && !matches!(ch,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
         })
         .take(max)
         .collect()
+}
+
+fn sanitize_web_hint(raw: &str) -> String {
+    let text = plain(raw, 200);
+    let lower = text.to_ascii_lowercase();
+    const OBSOLETE: [&str; 8] = [
+        "f12",
+        "控制台",
+        "执行命令",
+        "提取命令",
+        "开发者工具",
+        "console",
+        "devtools",
+        "document.cookie",
+    ];
+    if text.is_empty() || OBSOLETE.iter().any(|word| lower.contains(word)) {
+        String::new()
+    } else {
+        text
+    }
+}
+
+fn host_of_https(url: &str) -> String {
+    let Some(site) = web::origin(url) else {
+        return String::new();
+    };
+    site.strip_prefix("https://").unwrap_or("").to_owned()
+}
+
+fn manual_options(plugin: &Plugin) -> ManualOptions {
+    ManualOptions {
+        web_url: plugin.web_url.clone(),
+        web_host: host_of_https(&plugin.web_url),
+        hint: plugin.web_hint.clone(),
+        token_label: plugin.web_token_label.clone(),
+    }
 }
 
 fn image(url: &Value) -> String {
@@ -53,6 +89,11 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
     p.logged_in = false;
     p.has_library = false;
     p.entry.clear();
+    p.web_url.clear();
+    p.web_title.clear();
+    p.web_hint.clear();
+    p.web_token_label.clear();
+    p.login_label.clear();
     p.methods.clear();
     if p.lx || !p.enabled {
         return false;
@@ -103,6 +144,14 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
         p.entry = entry;
         p.methods.push(Method::Web);
     }
+    let web_url = string(&a["webLoginUrl"]);
+    if web::origin(&web_url).is_some() {
+        p.web_url = web_url;
+    }
+    p.web_title = plain(&string(&a["webLoginTitle"]), 48);
+    p.web_hint = sanitize_web_hint(&string(&a["webLoginHint"]));
+    p.web_token_label = plain(&string(&a["webLoginTokenLabel"]), 48);
+    p.login_label = plain(&string(&a["loginButtonLabel"]), 48);
     if a["qr"] == true {
         let mut explicit = false;
         for channel in array(&a["qrChannels"]).take(64) {
@@ -111,7 +160,7 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
             if !valid_id(&id)
                 || p.methods
                     .iter()
-                    .any(|m| matches!(m,Method::Qr(key,_) if key==&id))
+                    .any(|m| matches!(m, Method::Qr(key, _) if key == &id))
             {
                 continue;
             }
@@ -162,6 +211,7 @@ pub(super) fn verify(task: &Task, expected: &Plugin) -> Result<()> {
     if !account(&mut now, &root)
         || !now.can_login
         || now.entry != expected.entry
+        || now.web_url != expected.web_url
         || now.methods != expected.methods
         || now.logged_in != expected.logged_in
         || (expected.logged_in && (now.owner != expected.owner || now.epoch != expected.epoch))
@@ -173,7 +223,7 @@ pub(super) fn verify(task: &Task, expected: &Plugin) -> Result<()> {
 
 #[derive(Serialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
-enum Body<'a> {
+pub(super) enum Body<'a> {
     Send {
         phone: &'a str,
         country_code: &'a str,
@@ -237,7 +287,7 @@ fn request<'a>(plugin: &Plugin, input: &'a Input) -> Result<(&'static str, Body<
     }
 }
 
-fn post(task: &Task, plugin: &Plugin, route: &str, body: Body<'_>) -> Result<()> {
+pub(super) fn post(task: &Task, plugin: &Plugin, route: &str, body: Body<'_>) -> Result<()> {
     verify(task, plugin)?;
     let mut bytes = serde_json::to_vec(&body).map_err(|_| "无法编码授权请求")?;
     let path = format!("/api/sources/{}/auth/{route}", escape(&plugin.id));
@@ -265,29 +315,41 @@ pub(super) fn submit(task: &Task, plugin: &Plugin, mut input: Input) -> Result<(
     post(task, plugin, route, body)
 }
 
-fn authorize(task: &Task, dir: &Path, plugin: &Plugin, method: &Method, light: bool) -> Result<()> {
-    verify(task, plugin)?;
+fn authorize(
+    task: &Task,
+    dir: &Path,
+    plugin: &Plugin,
+    method: &Method,
+    light: bool,
+) -> std::result::Result<(), String> {
+    verify(task, plugin).map_err(str::to_owned)?;
     let name = plain(&plugin.name, 65);
     let identity = format!(
         "来源  {}\n插件  {}",
         plain(&plugin.id, 256),
         plain(&plugin.package, 256)
     );
+    let manual = manual_options(plugin);
     let choice = signin::choose(
+        &plugin.id,
         &name,
         &identity,
         std::slice::from_ref(method),
+        &manual,
         light,
         || task.active(),
         |input| submit(task, plugin, input),
-    )?;
+    )
+    .map_err(str::to_owned)?;
     if !task.active() {
-        return Err("已取消登录");
+        return Err("已取消登录".into());
     }
     match choice {
         Choice::Web => {
-            task.deliver(|o| o.status = "请在独立授权窗口确认登录".into())?;
-            let credential = web::authorize(&plugin.entry, || task.active())?;
+            task.deliver(|o| o.status = "请在独立授权窗口确认登录".into())
+                .map_err(str::to_owned)?;
+            let credential = web::authorize(&plugin.id, &plugin.entry, light, || task.active())
+                .map_err(str::to_owned)?;
             post(
                 task,
                 plugin,
@@ -296,13 +358,17 @@ fn authorize(task: &Task, dir: &Path, plugin: &Plugin, method: &Method, light: b
                     cookie: &credential,
                 },
             )
+            .map_err(str::to_owned)
         }
-        Choice::Qr(channel) => qr::login(task, dir, plugin, &channel),
-        Choice::Local => local_login(task, plugin, |methods| {
+        Choice::Qr(channel) => qr::login(task, dir, plugin, &channel).map_err(str::to_owned),
+        Choice::Local => local_auth::local_login(task, plugin, |methods| {
+            let empty = ManualOptions::default();
             match signin::choose(
+                &plugin.id,
                 &name,
                 &identity,
                 methods,
+                &empty,
                 light,
                 || task.active(),
                 |_| Err("请选择账号"),
@@ -311,78 +377,27 @@ fn authorize(task: &Task, dir: &Path, plugin: &Plugin, method: &Method, light: b
                 _ => Err("已取消登录"),
             }
         }),
-        Choice::Account(_) => Err("请重新选择登录方式"),
+        Choice::Account(_) => Err("请重新选择登录方式".into()),
         Choice::Done => Ok(()),
     }
 }
 
-// 仅在用户主动选择快捷登录后查询插件。临时会话留在当前任务内，界面只接收账号标签和下标。
+#[cfg(test)]
 pub(super) fn local_login(
     task: &Task,
     plugin: &Plugin,
     choose: impl FnOnce(&[Method]) -> Result<usize>,
 ) -> Result<()> {
-    if !plugin.methods.contains(&Method::Local) {
-        return Err("该插件未声明快捷登录");
-    }
-    verify(task, plugin)?;
-    let row = task.http.get(&format!(
-        "/api/sources/{}/auth/local-accounts",
-        escape(&plugin.id)
-    ))?;
-    let token = row["sessionToken"].as_str().unwrap_or("");
-    if row["supported"] != true
-        || row["protocolAvailable"] != true
-        || token.trim().is_empty()
-        || token.len() > 8192
-    {
-        return Err("本机授权不可用，请选择其他方式");
-    }
-    let mut ids = Vec::new();
-    let mut options = Vec::new();
-    for account in array(&row["accounts"]).take(32) {
-        let Some(id) = account["uin"].as_str().filter(|v| valid_id(v)) else {
-            continue;
-        };
-        if ids.contains(&id) {
-            continue;
-        }
-        let name = plain(&string(&account["nickname"]), 36);
-        let suffix = id
-            .chars()
-            .rev()
-            .take(4)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<String>();
-        options.push(Method::Account(
-            ids.len(),
-            format!("{name}  ·  尾号 {suffix}"),
-        ));
-        ids.push(id);
-    }
-    if ids.is_empty() || !task.active() {
-        return Err("未找到可授权的本机账号");
-    }
-    let index = choose(&options)?;
-    let id = ids.get(index).ok_or("请选择可用账号")?;
-    post(
-        task,
-        plugin,
-        "local-quick",
-        Body::Local {
-            uin: id,
-            session_token: token,
-        },
-    )
+    local_auth::local_login(task, plugin, choose).map_err(|_| "本机授权不可用，请选择其他方式")
 }
+
 // 保存打开时的插件身份和渠道，切换时不能让重排后的索引指向另一个平台。
 pub struct SignIn {
     pub plugin: Plugin,
     pub method: Option<usize>,
-    pub error: Option<&'static str>,
+    pub error: Option<String>,
     pub scanned: bool,
+    pub busy: bool,
 }
 
 impl SignIn {
@@ -392,7 +407,11 @@ impl SignIn {
             method: None,
             error: None,
             scanned: false,
+            busy: false,
         }
+    }
+    pub fn origin(&self) -> Option<String> {
+        web::origin(&self.plugin.entry)
     }
     pub fn matches(&self, p: &Plugin) -> bool {
         p.enabled
@@ -404,6 +423,7 @@ impl SignIn {
             && self.plugin.version == p.version
             && self.plugin.methods == p.methods
             && self.plugin.entry == p.entry
+            && self.plugin.web_url == p.web_url
     }
 }
 
@@ -422,7 +442,19 @@ impl Online {
             self.status = "该插件未提供可用的登录方式".into();
             return;
         };
+        if active::raise_for_source(&plugin.id) {
+            self.status = "已将登录窗口置顶".into();
+            return;
+        }
         self.cancel_login();
+        // 对齐原版 WPF ChooseInitialTab：优先网页授权页（展示已校验来源与手动回退），其次扫码，最后单方式直入。
+        if let Some(web_idx) = plugin.methods.iter().position(|m| matches!(m, Method::Web)) {
+            let mut view = SignIn::new(plugin);
+            view.method = Some(web_idx);
+            self.sign_in = Some(view);
+            self.status.clear();
+            return;
+        }
         let first = plugin
             .methods
             .iter()
@@ -447,6 +479,17 @@ impl Online {
         if index.is_some_and(|i| i >= plugin.methods.len()) {
             return;
         }
+        if let Some(i) = index {
+            let method = &plugin.methods[i];
+            if matches!(
+                method,
+                Method::Web | Method::Manual | Method::Sms | Method::Password | Method::Local
+            ) && active::raise_for_source(&plugin.id)
+            {
+                self.status = "已将登录窗口置顶".into();
+                return;
+            }
+        }
         self.cancel_login();
         let Some(i) = index else {
             self.sign_in = Some(SignIn::new(plugin));
@@ -454,12 +497,18 @@ impl Online {
             return;
         };
         let method = plugin.methods[i].clone();
-        if matches!(method, Method::Qr(..)) {
+        let keep_in_panel = matches!(method, Method::Qr(..) | Method::Web | Method::Local);
+        if keep_in_panel {
             let mut view = SignIn::new(plugin.clone());
             view.method = Some(i);
+            view.busy = matches!(method, Method::Web | Method::Local);
             self.sign_in = Some(view);
         }
-        self.status = "正在准备登录…".into();
+        self.status = if matches!(method, Method::Local) {
+            "正在检测本机客户端登录态…".into()
+        } else {
+            "正在准备登录…".into()
+        };
         let dir = self.root.join("login");
         if !self.submit(Group::Login, move |task| {
             let result = authorize(task, &dir, &plugin, &method, light);
@@ -467,6 +516,9 @@ impl Online {
                 o.qr = None;
                 o.qr_file = None;
                 o.qr_refresh = None;
+                if let Some(view) = &mut o.sign_in {
+                    view.busy = false;
+                }
                 match result {
                     Ok(()) => {
                         o.sign_in = None;
@@ -475,9 +527,9 @@ impl Online {
                     }
                     Err(e) => {
                         if let Some(view) = &mut o.sign_in {
-                            view.error = Some(e);
+                            view.error = Some(e.clone());
                         }
-                        o.status = e.into();
+                        o.status = e;
                     }
                 }
             })
@@ -487,104 +539,6 @@ impl Online {
         }
     }
 }
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    fn plugin() -> Plugin {
-        Plugin {
-            id: "alpha".into(),
-            package: "test-pack".into(),
-            enabled: true,
-            ..Default::default()
-        }
-    }
-    fn summary(auth: Value) -> Value {
-        json!({"platforms":[{"source":{"id":"alpha","pluginId":"test-pack"},"auth":auth}]})
-    }
-    #[test]
-    fn methods_are_strictly_declared_and_channeled() {
-        let mut p = plugin();
-        let state = summary(json!({
-            "loggedIn":false,"supported":true,"qr":true,
-            "qrChannels":[{"id":"one","label":"应用扫码"},{"id":"one","name":"重复"},{"id":"two","name":"网页扫码"},{"id":"../bad"}],
-            "localQuick":true, "password":true, "sms":true, "cookie":true, "webLoginAuthorizeUrl":"https://login.example.test/"
-        }));
-        assert!(account(&mut p, &state));
-        assert_eq!(
-            p.auth_hint(),
-            "网页授权 / 扫码 · 应用扫码 / 扫码 · 网页扫码 / 本机快捷登录 / 短信验证 / 账号密码 / 手动凭据"
-        );
-        assert!(p.can_login);
-        assert!(p
-            .methods
-            .contains(&Method::Qr("two".into(), "网页扫码".into())));
-        let local_only = summary(json!({"loggedIn":false,"supported":true,"localQuick":true}));
-        assert!(account(&mut p, &local_only));
-        assert!(p.can_login && p.methods == [Method::Local]);
-        let unsupported = summary(json!({"loggedIn":false,"supported":true,"localQuick":false,
-            "webLoginAuthorizeUrl":"http://example.test", "qr":true,"qrChannels":[{"id":".."}]}));
-        assert!(account(&mut p, &unsupported));
-        assert!(!p.can_login);
-        assert!(p.methods.is_empty());
-        let mut duplicate = state.clone();
-        duplicate["platforms"]
-            .as_array_mut()
-            .unwrap()
-            .push(state["platforms"][0].clone());
-        assert!(!account(&mut p, &duplicate));
-        assert!(!p.can_login);
-    }
-
-    #[test]
-    fn public_profile_reset_on_logout_and_no_secret_fields_reflected() {
-        let mut p = plugin();
-        let state = summary(json!({
-            "loggedIn":true,"supported":true,"profile":{"id":"17","nickname":"试听\n用户","avatar":"http://images.example.test/avatar"},
-            "membership":{"label":"已订阅"},"description":"模拟资料","updatedAt":17,
-            "iconUrl":"file:///C:/demo.png","credentials":{"test":"fixture"},"password":true
-        }));
-        assert!(account(&mut p, &state));
-        assert_eq!(p.nickname, "试听用户");
-        assert_eq!(p.avatar, "https://images.example.test/avatar");
-        assert_eq!(p.membership, "已订阅");
-        assert!(p.icon.is_empty());
-        assert_eq!(
-            icon(&json!("/api/plugins/test-pack/icon"), "test-pack"),
-            "/api/plugins/test-pack/icon"
-        );
-        assert!(icon(&json!("/api/plugins/other/icon"), "test-pack").is_empty());
-        assert_eq!(p.auth_hint(), "账号密码");
-        let mut o = Online::default();
-        o.plugins.push(p);
-        o.invalidate("alpha");
-        let p = &o.plugins[0];
-        assert!(
-            !p.logged_in && p.nickname.is_empty() && p.avatar.is_empty() && p.membership.is_empty()
-        );
-        assert!(p.owner.is_empty() && p.epoch.is_empty());
-    }
-
-    #[test]
-    fn disabled_methods_cannot_submit_and_sms_sender_excludes_code() {
-        let mut p = plugin();
-        let input = Input {
-            method: Method::Sms,
-            send_sms: true,
-            account: "13800000000".into(),
-            secret: "not-sent".into(),
-            country: "86".into(),
-        };
-        assert!(request(&p, &input).is_err());
-        assert!(account(
-            &mut p,
-            &summary(json!({"loggedIn":false,"supported":true,"sms":true}))
-        ));
-        let (path, body) = request(&p, &input).unwrap();
-        assert_eq!(path, "sms/send");
-        assert_eq!(
-            serde_json::to_value(body).unwrap(),
-            json!({"phone":"13800000000","countryCode":"86"})
-        );
-    }
-}
+mod tests;

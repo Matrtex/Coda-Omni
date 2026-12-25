@@ -35,10 +35,19 @@ impl Online {
         self.qr_refresh = None;
     }
     pub fn preparing_qr(&self) -> bool {
-        self.sign_in
-            .as_ref()
-            .is_some_and(|v| v.method.is_some() && v.error.is_none())
-            && (self.qr.is_none() || self.refreshing_qr())
+        let Some(v) = self.sign_in.as_ref() else {
+            return false;
+        };
+        let Some(method) = v.method.and_then(|i| v.plugin.methods().get(i)) else {
+            return false;
+        };
+        match method {
+            crate::signin::Method::Qr(..) => {
+                v.error.is_none() && (self.qr.is_none() || self.refreshing_qr())
+            }
+            crate::signin::Method::Web | crate::signin::Method::Local => v.busy,
+            _ => false,
+        }
     }
     pub fn refreshing_qr(&self) -> bool {
         self.qr_refresh

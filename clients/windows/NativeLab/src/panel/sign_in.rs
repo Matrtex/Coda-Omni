@@ -1,7 +1,7 @@
-// 平台登录卡直接呈现扫码、渠道和重试，账号凭据仅在隔离的原生输入窗口内处理。
+// 平台登录卡直接呈现扫码、网页授权、本机快捷检测与重试，账号凭据仅在隔离窗口内处理。
 use super::platform_menu::{menu_hit, menu_scroll, menu_thumb};
 use super::*;
-use crate::signin::Method;
+use crate::signin::{active, Method};
 use windows::Win32::Graphics::Direct2D::D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
 
 fn label_for(method: &Method) -> String {
@@ -33,19 +33,22 @@ impl Scene {
         let logo = view.plugin.icon.clone();
         let method = view.method;
         let methods = view.plugin.methods();
+        let selected = method.and_then(|i| methods.get(i)).cloned();
         let tabs = channels(methods);
-        let segmented = (2..=3).contains(&tabs.len());
+        let segmented =
+            matches!(selected.as_ref(), Some(Method::Qr(..))) && (2..=3).contains(&tabs.len());
         let more = methods.len() > if segmented { tabs.len() } else { 1 };
-        let height = if method.is_some() {
-            382. + if segmented { 44. } else { 0. }
-        } else {
-            100. + methods.len().min(7) as f32 * 46.
+        let height = match selected.as_ref() {
+            Some(Method::Qr(..)) => 382. + if segmented { 44. } else { 0. },
+            Some(Method::Web) => 332.,
+            Some(Method::Local) => 296.,
+            _ => 100. + methods.len().min(7) as f32 * 46.,
         };
         let r = centered_popover_rect(
             self.w,
             self.h,
             368.,
-            height.min((self.h - 32.).max(300.)),
+            height.min((self.h - 32.).max(260.)),
             m.shell.slide.v,
         );
         let light = m.light;
@@ -66,14 +69,17 @@ impl Scene {
         } else {
             format!("登录 {name}")
         };
-        let sub = if let Some(i) = method {
-            if !segmented && tabs.len() > 1 {
-                label_for(&methods[i])
-            } else {
-                "使用平台应用扫码登录".to_owned()
+        let sub = match selected.as_ref() {
+            Some(Method::Qr(..)) => {
+                if !segmented && tabs.len() > 1 {
+                    label_for(&methods[method.unwrap()])
+                } else {
+                    "使用平台应用扫码登录".to_owned()
+                }
             }
-        } else {
-            "选择登录方式".to_owned()
+            Some(Method::Web) => "官方网页授权 · 自动获取令牌".to_owned(),
+            Some(Method::Local) => "本机桌面客户端快捷登录".to_owned(),
+            _ => "选择登录方式".to_owned(),
         };
         m.register(r, Action::Do(Cmd::Block));
         self.platform_logo(m, &logo, &name, rect(r.left + 21., r.top + 20., 40., 40.))?;
@@ -101,18 +107,226 @@ impl Scene {
             Cmd::Dismiss,
         )?;
         let body = rect(r.left + 16., r.top + 78., w - 32., r.bottom - r.top - 94.);
-        let result = if let Some(i) = method {
-            let mut card = body;
-            if segmented {
-                self.qr_channels(m, body, &tabs, i)?;
-                card.top += 44.;
+        let result = match (method, selected.as_ref()) {
+            (Some(i), Some(Method::Qr(..))) => {
+                let mut card = body;
+                if segmented {
+                    self.qr_channels(m, body, &tabs, i)?;
+                    card.top += 44.;
+                }
+                self.code_and_actions(m, card, i, more)
             }
-            self.code_and_actions(m, card, i, more)
-        } else {
-            self.method_list(m, body)
+            (Some(i), Some(Method::Web)) => self.web_auth_view(m, body, i, more),
+            (Some(i), Some(Method::Local)) => self.local_auth_view(m, body, i, more),
+            _ => self.method_list(m, body),
         };
         p.pop();
         result
+    }
+
+    fn web_auth_view(&self, m: &mut Model, body: Rect, method: usize, more: bool) -> Result<()> {
+        let p = &self.p;
+        let c = ink(m);
+        let w = body.right - body.left;
+        let view = m.online.sign_in.as_ref().unwrap();
+        let origin = view.origin().unwrap_or_default();
+        let busy = view.busy;
+        let active_win = active::has_active_for(&view.plugin.id);
+        let error = view.error.clone();
+        let manual_idx = view
+            .plugin
+            .methods()
+            .iter()
+            .position(|item| *item == Method::Manual);
+        let btn_label = if active_win {
+            "前置授权窗口".to_owned()
+        } else if busy {
+            "正在启动授权窗口…".to_owned()
+        } else if !view.plugin.login_label.is_empty() {
+            view.plugin.login_label.clone()
+        } else {
+            format!("授权登录 {}", view.plugin.name)
+        };
+        let card = rect(body.left, body.top + 2., w, 108.);
+        p.fill(card, 16., c, 0.048);
+        p.text(
+            "插件授权站点",
+            rect(card.left + 14., card.top + 12., w - 28., 18.),
+            11.5,
+            Bold,
+            c,
+            0.58,
+        )?;
+        p.text(
+            if origin.is_empty() {
+                "无效授权地址"
+            } else {
+                &origin
+            },
+            rect(card.left + 14., card.top + 32., w - 28., 22.),
+            13.5,
+            Bold,
+            c,
+            0.95,
+        )?;
+        p.wrapped(
+            "仅在官方页面完成登录并同意授权，验证通过后将自动捕获令牌并返回。",
+            rect(card.left + 14., card.top + 56., w - 28., 44.),
+            11.8,
+            c,
+            0.66,
+        )?;
+        let note_rect = rect(body.left + 4., card.bottom + 10., w - 8., 38.);
+        if let Some(err) = error.as_deref() {
+            let err_color = if m.light { 0xb71436 } else { 0xff8295 };
+            p.wrapped(err, note_rect, 12., err_color, 0.96)?;
+        } else if busy {
+            p.spinner(
+                body.left + 16.,
+                note_rect.top + 16.,
+                16.,
+                2.,
+                m.loading,
+                m.light,
+                1.,
+            )?;
+            p.text(
+                "请在独立授权窗口中完成登录…",
+                rect(body.left + 32., note_rect.top, w - 36., 32.),
+                12.,
+                Text,
+                c,
+                0.76,
+            )?;
+        }
+        let primary_y = body.bottom - if manual_idx.is_some() || more { 80. } else { 40. };
+        primary(
+            p,
+            m,
+            rect(body.left, primary_y, w, 38.),
+            &btn_label,
+            Cmd::LoginMethod(Some(method)),
+        )?;
+        if let Some(manual) = manual_idx {
+            let secondary_y = body.bottom - 34.;
+            if more && m.online.sign_in.as_ref().unwrap().plugin.methods().len() > 2 {
+                let half = (w - 8.) * 0.5;
+                label(
+                    p,
+                    m,
+                    rect(body.left, secondary_y, half, 32.),
+                    "手动凭据",
+                    Cmd::LoginMethod(Some(manual)),
+                )?;
+                label(
+                    p,
+                    m,
+                    rect(body.left + half + 8., secondary_y, half, 32.),
+                    "其他登录方式",
+                    Cmd::LoginMethod(None),
+                )?;
+            } else {
+                label(
+                    p,
+                    m,
+                    rect(body.left, secondary_y, w, 32.),
+                    "使用已有凭据（手动登录）",
+                    Cmd::LoginMethod(Some(manual)),
+                )?;
+            }
+        } else if more {
+            label(
+                p,
+                m,
+                rect(body.left, body.bottom - 34., w, 32.),
+                "其他登录方式",
+                Cmd::LoginMethod(None),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn local_auth_view(&self, m: &mut Model, body: Rect, method: usize, more: bool) -> Result<()> {
+        let p = &self.p;
+        let c = ink(m);
+        let w = body.right - body.left;
+        let view = m.online.sign_in.as_ref().unwrap();
+        let busy = view.busy;
+        let error = view.error.clone();
+        let qr_idx = view
+            .plugin
+            .methods()
+            .iter()
+            .position(|item| matches!(item, Method::Qr(..)));
+        let card = rect(body.left, body.top + 4., w, 128.);
+        p.fill(card, 16., c, 0.048);
+        if busy {
+            let cx = (card.left + card.right) * 0.5;
+            p.spinner(cx, card.top + 46., 24., 2.4, m.loading, m.light, 1.)?;
+            p.text(
+                "正在检测本机客户端登录态…",
+                rect(card.left + 14., card.top + 78., w - 28., 28.),
+                12.5,
+                Center,
+                c,
+                0.76,
+            )?;
+        } else {
+            let msg = error
+                .as_deref()
+                .unwrap_or("未检测到可用的本机快捷登录账号，请改用其他登录方式。");
+            p.text(
+                "本机快捷登录暂不可用",
+                rect(card.left + 14., card.top + 14., w - 28., 22.),
+                13.5,
+                Bold,
+                c,
+                0.95,
+            )?;
+            p.wrapped(
+                msg,
+                rect(card.left + 14., card.top + 42., w - 28., 76.),
+                12.,
+                c,
+                0.76,
+            )?;
+        }
+        let y = body.bottom - 36.;
+        if let Some(qr) = qr_idx {
+            let half = (w - 8.) * 0.5;
+            primary(
+                p,
+                m,
+                rect(body.left, y, half, 34.),
+                "切换扫码登录",
+                Cmd::LoginMethod(Some(qr)),
+            )?;
+            label(
+                p,
+                m,
+                rect(body.left + half + 8., y, half, 34.),
+                "重新检测",
+                Cmd::LoginMethod(Some(method)),
+            )?;
+        } else {
+            primary(
+                p,
+                m,
+                rect(body.left, y, if more { (w - 8.) * 0.5 } else { w }, 34.),
+                "重新检测",
+                Cmd::LoginMethod(Some(method)),
+            )?;
+            if more {
+                label(
+                    p,
+                    m,
+                    rect(body.left + (w - 8.) * 0.5 + 8., y, (w - 8.) * 0.5, 34.),
+                    "其他登录方式",
+                    Cmd::LoginMethod(None),
+                )?;
+            }
+        }
+        Ok(())
     }
 
     fn method_list(&self, m: &mut Model, r: Rect) -> Result<()> {
@@ -197,7 +411,7 @@ impl Scene {
         let card = rect(cx - side * 0.5, top, side, side);
         let cy = top + side * 0.5;
         let view = m.online.sign_in.as_ref().unwrap();
-        let mut error = view.error;
+        let mut error = view.error.clone();
         let scanned = view.scanned;
         let mut ready = None;
         if !m.online.refreshing_qr() {
@@ -219,12 +433,12 @@ impl Scene {
                     }
                     ready = Some(*id);
                 } else if p.albums.unavailable(key) {
-                    error = Some("无法读取二维码图片");
+                    error = Some("无法读取二维码图片".into());
                 }
             }
         }
         let note = rect(body.left, card.bottom + 6., width, 30.);
-        if let Some(e) = error {
+        if let Some(e) = error.as_deref() {
             p.fill(card, 18., c, 0.046);
             icon(
                 p,

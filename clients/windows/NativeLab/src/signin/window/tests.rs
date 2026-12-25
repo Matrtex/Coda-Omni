@@ -4,20 +4,32 @@ use windows::Win32::UI::Controls::{EM_CANUNDO, EM_GETPASSWORDCHAR};
 
 #[test]
 fn direct_methods_do_not_create_a_form_or_submit_input() {
-    let route = |m: Method| choose("", "", &[m], false, || true, |_| panic!());
+    let manual = ManualOptions::default();
+    let route = |m: Method| choose("demo", "", "", &[m], &manual, false, || true, |_| panic!());
     assert!(matches!(route(Method::Local), Ok(Choice::Local)));
     assert!(matches!(route(Method::Web), Ok(Choice::Web)));
     assert!(
         matches!(route(Method::Qr("test".into(), "".into())), Ok(Choice::Qr(s)) if s == "test")
     );
     assert!(matches!(
-        choose("", "", &[Method::Sms], true, || false, |_| panic!()),
+        choose(
+            "demo",
+            "",
+            "",
+            &[Method::Sms],
+            &manual,
+            true,
+            || false,
+            |_| panic!()
+        ),
         Err(CLOSED)
     ));
     assert!(choose(
+        "demo",
         "",
         "",
         &[Method::Sms, Method::Manual],
+        &manual,
         false,
         || true,
         |_| panic!()
@@ -28,9 +40,18 @@ fn direct_methods_do_not_create_a_form_or_submit_input() {
 #[test]
 fn hidden_signin_controls_are_masked_and_cleared() -> WinResult<()> {
     unsafe {
+        let manual = ManualOptions {
+            web_url: "https://auth.example.invalid/login".into(),
+            web_host: "auth.example.invalid".into(),
+            hint: "可先在官方登录页获取凭据。".into(),
+            token_label: "测试授权凭据".into(),
+        };
         for m in [Method::Sms, Method::Password, Method::Manual] {
-            let f = Form::new("测试插件", "demo", std::slice::from_ref(&m), false)?;
+            let f = Form::new("测试插件", "demo", std::slice::from_ref(&m), &manual, false)?;
             assert!(!IsWindowVisible(f.hwnd).as_bool());
+            assert!(f.view.chrome.borrow().is_some());
+            assert!(!f.field(CLOSE_BTN).is_invalid());
+            assert_eq!(!f.field(OPEN_WEB).is_invalid(), m == Method::Manual);
             let tip = f.view.tooltip.get();
             assert!(IsWindow(Some(tip)).as_bool());
             assert_eq!(
@@ -95,7 +116,7 @@ fn native_list_keeps_accounts_scrollable_and_requires_confirmation() -> WinResul
         let methods: Vec<_> = (0..32)
             .map(|i| Method::Account(i, format!("模拟账号 {i}")))
             .collect();
-        let f = Form::new("测试插件", "demo", &methods, true)?;
+        let f = Form::new("测试插件", "demo", &methods, &ManualOptions::default(), true)?;
         assert!(f.field(SECRET).is_invalid());
         let list = f.field(LIST);
         assert_eq!(SendMessageW(list, LB_GETCOUNT, None, None).0, 32);
@@ -105,8 +126,12 @@ fn native_list_keeps_accounts_scrollable_and_requires_confirmation() -> WinResul
         assert_eq!(f.view.action.get(), 0);
         SendMessageW(f.field(SUBMIT), BM_CLICK, None, None);
         assert_eq!(f.action().unwrap(), SUBMIT);
-        assert!(f.view.layout.height > Layout::new(&methods[0], 1).height);
-        assert!(Layout::new(&Method::Manual, 1).height < Layout::new(&Method::Password, 1).height);
+        let empty = ManualOptions::default();
+        assert!(f.view.layout.height > Layout::new(&methods[0], 1, &empty).height);
+        assert!(
+            Layout::new(&Method::Manual, 1, &empty).height
+                < Layout::new(&Method::Password, 1, &empty).height
+        );
     }
     Ok(())
 }
@@ -114,11 +139,18 @@ fn native_list_keeps_accounts_scrollable_and_requires_confirmation() -> WinResul
 #[test]
 fn dpi_changes_keep_native_edit_inside_its_border() -> WinResult<()> {
     unsafe {
-        let f = Form::new("测试插件", "demo", &[Method::Password], true)?;
+        let f = Form::new(
+            "测试插件",
+            "demo",
+            &[Method::Password],
+            &ManualOptions::default(),
+            true,
+        )?;
         set(f.field(SECRET), "隐藏字符");
         let work = work_area()?.0;
         for dpi in [96, 120, 144, 168, 192] {
             f.view.resize(f.hwnd, dpi, work, true)?;
+            let off = px(f.view.inset(), dpi);
             for c in f.view.layout.controls.iter().filter(|c| c.edit()) {
                 let mut r = RECT::default();
                 GetWindowRect(f.field(c.id), &mut r)?;
@@ -128,6 +160,7 @@ fn dpi_changes_keep_native_edit_inside_its_border() -> WinResult<()> {
                 };
                 ScreenToClient(f.hwnd, &mut pt).ok()?;
                 let [x, y, w, h] = c.area.map(|v| px(v, dpi));
+                let (x, y) = (x + off, y + off);
                 assert!(pt.x > x && pt.x + r.right - r.left < x + w);
                 assert!(pt.y > y && pt.y + r.bottom - r.top < y + h);
             }
@@ -238,6 +271,7 @@ fn capture_demo_login_forms() -> WinResult<()> {
                 "示例音乐",
                 "来源  demo\n插件  demo.example",
                 &methods,
+                &ManualOptions::default(),
                 light,
             )?;
             f.view.resize(f.hwnd, dpi, work_area()?.0, true)?;

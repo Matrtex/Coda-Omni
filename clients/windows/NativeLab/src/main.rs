@@ -65,6 +65,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             platform::cursor::apply();
             return LRESULT(1);
         }
+        WM_ACTIVATE if (wp.0 & 0xffff) == WA_CLICKACTIVE as usize => {
+            signin::active::raise_any(true);
+        }
         WM_CTLCOLOREDIT => return platform::edit_brush(wp),
         WM_APPCOMMAND => {
             let command = (lp.0 >> 16) & 0xfff;
@@ -123,10 +126,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let _ = BeginPaint(hwnd, &mut ps);
             let _ = EndPaint(hwnd, &ps);
         }
-        WM_CAPTURECHANGED | WM_CANCELMODE => {
-            if !RELEASING.get() {
-                let _ = PostMessageW(Some(hwnd), CAPTURE_LOST, WPARAM(0), LPARAM(0));
-            }
+        WM_CAPTURECHANGED | WM_CANCELMODE if !RELEASING.get() => {
+            let _ = PostMessageW(Some(hwnd), CAPTURE_LOST, WPARAM(0), LPARAM(0));
         }
         WM_DESTROY => PostQuitMessage(0),
         _ if msg >= 0xc000 && msg == platform::taskbar_created() => {

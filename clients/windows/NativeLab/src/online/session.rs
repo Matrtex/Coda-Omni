@@ -115,6 +115,11 @@ impl Online {
                 p.has_library = old.has_library;
                 p.can_login = old.can_login;
                 p.entry.clone_from(&old.entry);
+                p.web_url.clone_from(&old.web_url);
+                p.web_title.clone_from(&old.web_title);
+                p.web_hint.clone_from(&old.web_hint);
+                p.web_token_label.clone_from(&old.web_token_label);
+                p.login_label.clone_from(&old.login_label);
                 p.methods.clone_from(&old.methods);
             }
         }
