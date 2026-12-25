@@ -66,16 +66,13 @@ import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.PluginSummaryModel
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.connectBootstrapPlatforms
-import dev.codaomni.shared.fetchAuthSummary
 import dev.codaomni.shared.fetchBootstrap
-import dev.codaomni.shared.fetchSourceLibraryLikedSongs
+import dev.codaomni.shared.fetchAccountLibrary
 import dev.codaomni.shared.groupUserPlaylistsByPlatform
 import dev.codaomni.shared.logoutAuth
 import dev.codaomni.shared.setBootstrapConfig
 import dev.codaomni.shared.uninstallPlugin
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @Composable
@@ -90,7 +87,6 @@ fun PlatformsScreen(
     onConnectBridge: () -> Unit,
     plugins: List<PluginSummaryModel>,
     localTracks: List<SongModel>,
-    likedTracks: List<SongModel>,
     recentTracks: List<SongModel>,
     activeSongKey: String?,
     activePlaylistKey: String?,
@@ -104,8 +100,7 @@ fun PlatformsScreen(
     onEnqueueNext: (SongModel) -> Unit,
     onAddToQueue: (SongModel) -> Unit,
     onStatusMessage: (String) -> Unit,
-    onAuthChanged: () -> Unit,
-    onImportLikedSongs: (List<SongModel>) -> Unit,
+    onAuthChanged: (String?) -> Unit,
     onImportLocalAudio: () -> Unit,
     onRefreshAll: () -> Unit,
     onPushSync: () -> Unit,
@@ -120,7 +115,9 @@ fun PlatformsScreen(
     var busyPluginId by remember { mutableStateOf<String?>(null) }
     var pluginUrlInput by remember { mutableStateOf("") }
     var lxScriptInput by remember { mutableStateOf("") }
-    var platforms by remember { mutableStateOf(initialPlatforms) }
+    val platforms = initialPlatforms
+    val library = feedState.library
+    val likedTracks = library.likes
     var loginTarget by remember { mutableStateOf<PlatformAccountModel?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
     var selectedGroupKey by remember { mutableStateOf("all") }
@@ -130,12 +127,14 @@ fun PlatformsScreen(
     var pendingPlayJob by remember { mutableStateOf<Job?>(null) }
 
     val hubCatalog = feedState.hubCatalog
-    val userPlaylists = feedState.homeUserPlaylists
+    val userPlaylists = library.playlists
     val playlistGroups = remember(userPlaylists) { groupUserPlaylistsByPlatform(userPlaylists) }
-    val loggedInPlatforms = remember(platforms) { platforms.filter { it.loggedIn } }
+    val loggedInPlatforms = remember(platforms) { platforms.filter { it.enabled && it.loggedIn } }
 
-    LaunchedEffect(initialPlatforms) {
-        if (initialPlatforms.isNotEmpty() || platforms.isEmpty()) platforms = initialPlatforms
+    LaunchedEffect(feedState.accountRevision) {
+        openedPlaylist = null
+        detailTracks = emptyList()
+        pendingPlayJob?.cancel()
     }
     LaunchedEffect(playlistGroups) {
         if (selectedGroupKey != "all" && playlistGroups.none { it.key == selectedGroupKey }) selectedGroupKey = "all"
@@ -159,18 +158,13 @@ fun PlatformsScreen(
     val primaryBtnColors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg)
     val secondaryBtnColors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg)
 
-    LaunchedEffect(plugins.size, bridgeUrlInput) {
-        coroutineScope {
-            val accDef = async { bridge.fetchAuthSummary() }
-            val catDef = async { bridge.fetchBootstrap() }
-            platforms = accDef.await()
-            val cat = catDef.await()
-            if (cat.items.isNotEmpty() || !feedState.hubCatalogInitialized) {
-                feedState.hubCatalog = cat
-                feedState.hubCatalogInitialized = true
-            }
-            if (cat.repoUrl.isNotBlank() && hubUrlInput.isBlank()) hubUrlInput = cat.repoUrl
+    LaunchedEffect(plugins.size, bridge.baseUrl) {
+        val cat = bridge.fetchBootstrap()
+        if (cat.items.isNotEmpty() || !feedState.hubCatalogInitialized) {
+            feedState.hubCatalog = cat
+            feedState.hubCatalogInitialized = true
         }
+        if (cat.repoUrl.isNotBlank() && hubUrlInput.isBlank()) hubUrlInput = cat.repoUrl
     }
 
     fun openPlaylistDetail(playlist: PlaylistItemModel) {
@@ -234,6 +228,7 @@ fun PlatformsScreen(
                         spec = spec,
                         onBack = { onChangeSubpage(ProfileSubpage.NONE) },
                         onPlayTrack = { idx -> onPlayTracks(likedTracks, idx, null) },
+                        headerContent = { LikedLibraryHeader(library, spec) },
                         onEnqueueNext = onEnqueueNext,
                     )
                     return@AnimatedContent
@@ -286,7 +281,8 @@ fun PlatformsScreen(
                         bridgeUrlInput = bridgeUrlInput,
                         onBridgeUrlChange = onBridgeUrlChange,
                         onConnectBridge = onConnectBridge,
-                        likedCount = likedTracks.size,
+                        likedCount = library.local.size,
+                        syncing = library.syncing,
                         syncStatus = syncStatus,
                         pluginUrlInput = pluginUrlInput,
                         onPluginUrlChange = { pluginUrlInput = it },
@@ -305,7 +301,7 @@ fun PlatformsScreen(
                                 val res = bridge.fetchBootstrap(refresh = true)
                                 feedState.hubCatalog = res
                                 feedState.hubCatalogInitialized = true
-                                platforms = bridge.fetchAuthSummary()
+                                onRefreshAll()
                                 onStatusMessage("已刷新「${res.catalogName}」，发现 ${res.items.size} 个扩展")
                                 busyPluginId = null
                             }
@@ -350,9 +346,8 @@ fun PlatformsScreen(
                                         acceptDisclaimer = true,
                                     )
                                 }.onSuccess { cnt ->
-                                    platforms = bridge.fetchAuthSummary()
+                                    onAuthChanged(null)
                                     feedState.hubCatalog = bridge.fetchBootstrap()
-                                    onAuthChanged(); onRefreshAll()
                                     onStatusMessage("已完成 $cnt 个平台插件的本地沙盒安装")
                                 }.onFailure { onStatusMessage("批量下载失败：${it.message}") }
                                 busyPluginId = null
@@ -364,9 +359,8 @@ fun PlatformsScreen(
                                 runCatching {
                                     bridge.connectBootstrapPlatforms(listOf(entry.id), force = entry.updateAvailable, acceptDisclaimer = true)
                                 }.onSuccess {
-                                    platforms = bridge.fetchAuthSummary()
+                                    onAuthChanged(null)
                                     feedState.hubCatalog = bridge.fetchBootstrap()
-                                    onAuthChanged(); onRefreshAll()
                                     onStatusMessage("「${entry.name}」已下载并在本机沙盒激活")
                                 }.onFailure { onStatusMessage("下载「${entry.name}」失败：${it.message}") }
                                 busyPluginId = null
@@ -374,19 +368,23 @@ fun PlatformsScreen(
                         },
                         onLoginAccount = { pf -> loginTarget = pf },
                         onSyncLikedAccount = { pf ->
-                            scope.launch {
-                                val liked = bridge.fetchSourceLibraryLikedSongs(pf.sourceId)
-                                onImportLikedSongs(liked)
-                                onStatusMessage("已同步「${pf.name}」喜欢曲目 ${liked.size} 首")
+                            if (!library.syncing) scope.launch {
+                                val ticket = library.beginSync()
+                                library.sync(ticket, platforms, pf.sourceId, bridge::fetchAccountLibrary)
+                                if (library.isCurrent(ticket)) {
+                                    onStatusMessage(if (library.failed) "喜欢列表同步失败" else "已同步「${pf.name}」喜欢列表")
+                                }
                             }
                         },
                         onLogoutAccount = { pf ->
                             scope.launch {
                                 busyPluginId = pf.pluginId
-                                bridge.logoutAuth(pf.sourceId)
-                                platforms = bridge.fetchAuthSummary()
-                                onAuthChanged()
-                                onStatusMessage("已退出「${pf.name}」账号")
+                                if (bridge.logoutAuth(pf.sourceId)) {
+                                    onAuthChanged(pf.sourceId)
+                                    onStatusMessage("已退出「${pf.name}」账号")
+                                } else {
+                                    onStatusMessage("退出失败，请重试")
+                                }
                                 busyPluginId = null
                             }
                         },
@@ -394,9 +392,8 @@ fun PlatformsScreen(
                             scope.launch {
                                 busyPluginId = pluginId
                                 if (bridge.uninstallPlugin(pluginId)) {
-                                    platforms = bridge.fetchAuthSummary()
+                                    onAuthChanged(null)
                                     feedState.hubCatalog = bridge.fetchBootstrap()
-                                    onAuthChanged(); onRefreshAll()
                                     onStatusMessage("已卸载「$name」")
                                 }
                                 busyPluginId = null
@@ -492,7 +489,6 @@ fun PlatformsScreen(
                                     .semantics { contentDescription = "刷新歌单" }
                                     .clickable {
                                         onRefreshAll()
-                                        onStatusMessage("已刷新歌单与推荐数据")
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -513,7 +509,15 @@ fun PlatformsScreen(
                     }
                 }
 
-                if (visiblePlaylists.isEmpty()) {
+                if (library.syncing || library.failed) {
+                    item(key = "profile-library-sync") { LibrarySyncStatus(library.syncing, spec) }
+                }
+                if (visiblePlaylists.isEmpty() && !library.syncing && !library.failed && loggedInPlatforms.any { it.hasLibrary }) {
+                    item(key = "profile-playlists-zero") {
+                        Text("暂无已同步的云端歌单，可点击右上角刷新重试", color = spec.secondaryInk, fontSize = 12.5.sp, modifier = Modifier.padding(vertical = 12.dp))
+                    }
+                }
+                if (visiblePlaylists.isEmpty() && !library.syncing && loggedInPlatforms.none { it.hasLibrary }) {
                     item(key = "profile-playlists-empty") {
                         Row(
                             modifier = Modifier
@@ -587,10 +591,7 @@ fun PlatformsScreen(
             onLoggedIn = { nick ->
                 loginTarget = null
                 onStatusMessage("已登录「${target.name}」（$nick）")
-                scope.launch {
-                    platforms = bridge.fetchAuthSummary()
-                    onAuthChanged(); onRefreshAll()
-                }
+                onAuthChanged(target.sourceId)
             },
         )
     }

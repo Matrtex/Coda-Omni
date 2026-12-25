@@ -20,7 +20,7 @@ object LyricParser {
         rawLrc: String,
         translationLrc: String? = null,
         romanizationLrc: String? = null,
-        filterMetadata: Boolean = true,
+        filterMetadata: Boolean = false,
     ): List<LyricLineModel> {
         var lines = parseAutoDetect(rawLrc)
         if (!translationLrc.isNullOrBlank()) {

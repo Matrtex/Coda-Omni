@@ -101,6 +101,11 @@
                         <DropShadowEffect BlurRadius="22" ShadowDepth="2" Opacity="0.52" Color="#000000" RenderingBias="Performance" />
                     </TextBlock.Effect>
                 </TextBlock>
+                <Border Background="#5810121A" BorderBrush="#38FFFFFF" BorderThickness="0.7"
+                        CornerRadius="9" Padding="9,2.5" Margin="0,6,0,0" HorizontalAlignment="Center">
+                    <TextBlock Text="{Binding ActiveArtist.PlatformTag}" FontSize="11" FontWeight="Medium"
+                               Foreground="#E6FFFFFF" />
+                </Border>
 
                 <!-- 1:1 复刻 Apple Music 三正圆钮操作簇：左 i (36px 正圆) · 中纯白大圆播放 (52px 正圆) · 右星标 (36px 正圆) -->
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,12,0,0">
@@ -260,9 +265,23 @@
 
             <!-- 加载态提示 -->
             <shell:IosSquircleBorder Visibility="{Binding DetailLoadingVisibility}" CornerRadius="16"
-                                     Background="{DynamicResource WaterCardBgBrush}" Padding="22" Margin="0,0,0,22" ClipContent="False">
-                <TextBlock Text="正在加载歌手最新发行、歌曲排行与完整专辑目录…" FontSize="13"
-                           Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                                     Background="{DynamicResource WaterCardBgBrush}" Padding="24,32" Margin="0,0,0,22" ClipContent="False">
+                <shell:CodaLoadingIndicator Text="正在加载歌手详情与作品目录…" SubText="严格从当前来源平台读取" />
+            </shell:IosSquircleBorder>
+
+            <!-- 严格路由未返回数据时的空态与重试卡片 -->
+            <shell:IosSquircleBorder Visibility="{Binding ArtistEmptyStateVisibility}" CornerRadius="16"
+                                     Background="{DynamicResource WaterCardBgBrush}"
+                                     BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.7"
+                                     Padding="26,28" Margin="0,0,0,22" ClipContent="False">
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock Text="暂时未能从对应平台加载该歌手详情" FontSize="14.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="可点击重试重新请求当前平台，不会混入其他平台曲库" FontSize="12"
+                               Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,14" HorizontalAlignment="Center" />
+                    <Button Content="重试" Click="OnRetryArtistClick" Style="{StaticResource GlassPillButtonStyle}"
+                            HorizontalAlignment="Center" Padding="18,6" FontSize="12" />
+                </StackPanel>
             </shell:IosSquircleBorder>
 
             <!-- 3. Apple Music 经典双栏上半幅：左「最新发行」精选唱片 + 右「歌曲排行 >」3 列高密度热歌矩阵 -->
@@ -312,13 +331,18 @@
 
                 <!-- 右栏：歌曲排行 >（3 列紧凑热歌矩阵，与左栏最新发行视觉高度精准齐平） -->
                 <StackPanel Grid.Column="1" Visibility="{Binding HasArtistSongsVisibility}">
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,10" VerticalAlignment="Center"
-                                Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OnArtistSongsHeaderClick">
-                        <TextBlock Text="歌曲排行" FontSize="17" FontWeight="Bold"
-                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-                        <shell:CodaGlyphIcon Icon="chevronRight" Tint="{DynamicResource TextTertiaryBrush}"
-                                             Width="11" Height="11" Margin="4,1,0,0" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Content="{Binding ArtistSongsMoreLabel}"
+                                Click="OnArtistSongsMoreClick" Style="{StaticResource TextLinkButtonStyle}"
+                                FontSize="12" Padding="8,2" VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OnArtistSongsHeaderClick">
+                            <TextBlock Text="歌曲排行" FontSize="17" FontWeight="Bold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                            <shell:CodaGlyphIcon Icon="chevronRight" Tint="{DynamicResource TextTertiaryBrush}"
+                                                 Width="11" Height="11" Margin="4,1,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </DockPanel>
                     <ItemsControl ItemsSource="{Binding ArtistTopSongsPreview}" Margin="0,0,-16,0">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -365,16 +389,21 @@
                 </StackPanel>
             </Grid>
 
-            <!-- 4. 「专辑 >」5 列高清方形专辑墙（点击标题展开全部专辑，点击卡片直达专辑详情） -->
+            <!-- 4. 「专辑 >」精选两行预览墙（提示总专辑数，点击直达完整增量滚动专辑页） -->
             <StackPanel Visibility="{Binding HasArtistAlbumsVisibility}">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,14" VerticalAlignment="Center"
-                            Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OnArtistAlbumsHeaderClick">
-                    <TextBlock Text="专辑" FontSize="19" FontWeight="Bold"
-                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-                    <shell:CodaGlyphIcon Icon="chevronRight" Tint="{DynamicResource TextTertiaryBrush}"
-                                         Width="11.5" Height="11.5" Margin="4,1,0,0" VerticalAlignment="Center" />
-                </StackPanel>
-                <ItemsControl ItemsSource="{Binding ArtistAlbums}" Margin="0,0,-18,0">
+                <DockPanel Margin="0,0,0,14">
+                    <Button DockPanel.Dock="Right" Content="{Binding ArtistAlbumsMoreLabel}"
+                            Click="OnArtistAlbumsMoreClick" Style="{StaticResource TextLinkButtonStyle}"
+                            FontSize="12" Padding="8,2" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                Background="Transparent" Cursor="Hand" MouseLeftButtonUp="OnArtistAlbumsHeaderClick">
+                        <TextBlock Text="专辑" FontSize="19" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        <shell:CodaGlyphIcon Icon="chevronRight" Tint="{DynamicResource TextTertiaryBrush}"
+                                             Width="11.5" Height="11.5" Margin="4,1,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding ArtistAlbumsPreview}" Margin="0,0,-18,0">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <UniformGrid Columns="5"

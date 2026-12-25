@@ -109,6 +109,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
     private long _lastHoverMoveTicks;
     private long _lastInteractEndTicks;
     private int _visitedRegionCounter;
+    private bool _transitionPaused;
 
     public InfiniteAlbumWall()
     {
@@ -236,6 +237,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
+        if (_transitionPaused) return;
         _stoppedFastGlide = _inertiaActive && Math.Sqrt(_velX * _velX + _velY * _velY) > 100.0;
         _inertiaActive = false;
         _driftFactor = 0;
@@ -266,6 +268,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_transitionPaused) return;
         var pos = e.GetPosition(this);
 
         if (!_isPointerDown)
@@ -307,7 +310,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
-        if (!_isPointerDown) return;
+        if (_transitionPaused || !_isPointerDown) return;
 
         var releasePt = e.GetPosition(this);
         if (_isDragging)
@@ -388,6 +391,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
     protected override void OnPreviewMouseWheel(MouseWheelEventArgs e)
     {
         base.OnPreviewMouseWheel(e);
+        if (_transitionPaused) return;
         if (ItemsSource is null || ItemsSource.Count == 0) return;
         ClearHoverTile();
         _driftFactor = 0;
@@ -441,7 +445,7 @@ public sealed partial class InfiniteAlbumWall : Canvas
 
     private void EnsureRenderLoop()
     {
-        if (_renderLoopActive) return;
+        if (_transitionPaused || _renderLoopActive) return;
         _renderLoopActive = true;
         _lastRenderTicks = Stopwatch.GetTimestamp();
         CompositionTarget.Rendering += OnRenderFrame;
@@ -485,13 +489,14 @@ public sealed partial class InfiniteAlbumWall : Canvas
     private void OnHostWindowStateChanged(object? sender, EventArgs e) => UpdateAutoDriftLoop();
 
     private bool ShouldRunAutoDrift() =>
+        !_transitionPaused &&
         IsLoaded && IsVisible && ItemsSource is { Count: > 0 } &&
         ActualWidth > 1.0 && ActualHeight > 1.0 &&
         _hostWindow?.WindowState != WindowState.Minimized;
 
     private void UpdateAutoDriftLoop()
     {
-        if (_isDragging || _inertiaActive || ShouldRunAutoDrift())
+        if (!_transitionPaused && (_isDragging || _inertiaActive || ShouldRunAutoDrift()))
         {
             EnsureRenderLoop();
         }
@@ -503,6 +508,11 @@ public sealed partial class InfiniteAlbumWall : Canvas
 
     private void OnRenderFrame(object? sender, EventArgs e)
     {
+        if (_transitionPaused)
+        {
+            StopRenderLoop();
+            return;
+        }
         var now = Stopwatch.GetTimestamp();
         var dt = Math.Clamp((now - _lastRenderTicks) / (double)Stopwatch.Frequency, 0.001, 0.05);
         _lastRenderTicks = now;

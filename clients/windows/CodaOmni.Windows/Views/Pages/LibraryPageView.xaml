@@ -4,6 +4,7 @@
              xmlns:services="clr-namespace:CodaOmni.Windows.Services"
              xmlns:shell="clr-namespace:CodaOmni.Windows.Views.Shell">
     <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="LegacyLikesVisibility" />
         <ContextMenu x:Key="LibrarySongContextMenu"
                      DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
             <MenuItem Header="立即播放" Click="OnLibraryMenuPlayClick" />
@@ -77,16 +78,39 @@
                         <Button Style="{StaticResource GlassPillButtonStyle}" Margin="10,0,0,0" Padding="15,9"
                                 Visibility="{Binding HasCloudLibraryLoginVisibility}" IsEnabled="{Binding CanSyncLiked}"
                                 Click="OnSyncLikedClick" Content="{Binding SyncLikedLabel}"
-                                ToolTip="从所选音乐平台补充喜欢的曲目，保留已有收藏" />
+                                ToolTip="立即刷新当前平台的云端喜欢，保留本机收藏" />
                     </Grid>
                 </StackPanel>
             </StackPanel>
         </Grid>
 
+        <StackPanel Visibility="{Binding IsLikedHeaderVisibility}">
+            <shell:IosSquircleBorder Visibility="{Binding LikedInitialLoadingVisibility}" CornerRadius="16"
+                                     Background="{DynamicResource WaterCardBgBrush}" Padding="24,32" Margin="0,0,0,16" ClipContent="False">
+                <shell:CodaLoadingIndicator Text="正在同步我喜欢的音乐…" SubText="首屏曲目就绪后立即展示" />
+            </shell:IosSquircleBorder>
+            <StackPanel Orientation="Horizontal" Visibility="{Binding LibraryProgressVisibility}" Margin="0,0,0,15">
+                <shell:CodaLoadingIndicator IsCompact="True" Text="{Binding LibraryProgressLabel}" />
+            </StackPanel>
+            <StackPanel Visibility="{Binding CanRestoreLegacyLikes, Converter={StaticResource LegacyLikesVisibility}}"
+                        Margin="0,0,0,16">
+                <Button Content="找回旧版收藏" Click="OnReviewLegacyLikesClick" HorizontalAlignment="Left"
+                        Style="{StaticResource GlassPillButtonStyle}" Padding="12,6" FontSize="12" />
+                <StackPanel x:Name="LegacyLikesConfirmation" Visibility="Collapsed" Margin="0,10,0,0">
+                    <TextBlock x:Name="LegacyLikesExplanation" TextWrapping="Wrap" FontSize="12"
+                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <Button Content="恢复到本机" Click="OnRestoreLegacyLikesClick" Padding="13,6"
+                                Style="{StaticResource PrimaryPillButtonStyle}" />
+                        <Button Content="取消" Click="OnCancelLegacyLikesClick" Padding="13,6" Margin="8,0,0,0"
+                                Style="{StaticResource GlassPillButtonStyle}" />
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
         <shell:IosSquircleBorder Visibility="{Binding PlaylistLoadingVisibility}" CornerRadius="16"
-                                 Background="{DynamicResource WaterCardBgBrush}" Padding="20" Margin="0,0,0,16" ClipContent="False">
-            <TextBlock Text="正在加载歌单曲目…" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}"
-                       HorizontalAlignment="Center" />
+                                 Background="{DynamicResource WaterCardBgBrush}" Padding="24,30" Margin="0,0,0,16" ClipContent="False">
+            <shell:CodaLoadingIndicator Text="正在加载歌单曲目…" SubText="长歌单将随滚动增量加载" />
         </shell:IosSquircleBorder>
 
         <shell:IosSquircleBorder Visibility="{Binding PlaylistEmptyVisibility}" CornerRadius="16"
@@ -97,7 +121,7 @@
                        FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
         </shell:IosSquircleBorder>
 
-        <ItemsControl ItemsSource="{Binding CurrentLibraryTracks}" Margin="0,0,-28,0">
+        <ItemsControl ItemsSource="{Binding DisplayedLibraryTracks}" Margin="0,0,-28,0">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
                     <UniformGrid Columns="2"
@@ -145,5 +169,16 @@
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
+
+        <!-- 增量滚动分页页脚 -->
+        <StackPanel Margin="0,18,0,8" HorizontalAlignment="Center">
+            <shell:CodaLoadingIndicator IsCompact="True" Text="正在加载更多曲目…"
+                                        Visibility="{Binding LibraryLoadMoreLoadingVisibility}" />
+            <Button Content="加载更多" Click="OnLoadMoreLibraryClick"
+                    Visibility="{Binding LibraryLoadMoreButtonVisibility}"
+                    Style="{StaticResource GlassPillButtonStyle}" Padding="18,6.5" FontSize="12" />
+            <TextBlock Text="{Binding LibraryFooterSummary}" Visibility="{Binding LibraryAllLoadedVisibility}"
+                       FontSize="11.5" Foreground="{DynamicResource TextTertiaryBrush}" HorizontalAlignment="Center" />
+        </StackPanel>
     </StackPanel>
 </UserControl>

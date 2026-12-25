@@ -233,6 +233,9 @@ public partial class SearchHubView : UserControl
         if (Vm is not null) _ = Vm.LoadMoreSearchBrowseAlbumsAsync();
     }
 
+    /// 供主窗口在主题波纹切换期间冻结/恢复背景无限专辑墙推进。
+    public void SetAlbumWallTransitionPaused(bool paused) => AlbumWallCanvas?.SetTransitionPaused(paused);
+
     private void OnResultsScrollChanged(object sender, ScrollChangedEventArgs e) =>
         BackdropVisualChanged?.Invoke(sender, e);
 

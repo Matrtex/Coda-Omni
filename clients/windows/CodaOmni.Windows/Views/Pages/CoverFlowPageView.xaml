@@ -75,6 +75,12 @@
             <!-- 顶部自然渐变消融雾幕（与窗口右上角控制图标无缝融合） -->
             <Border Height="64" VerticalAlignment="Top" IsHitTestVisible="False"
                     Background="{DynamicResource TopScrollFadeBrush}" Opacity="0.88" />
+
+            <!-- 封面流冷启动/刷新加载态（杜绝闪现「暂无可浏览的唱片与歌单」） -->
+            <shell:CodaLoadingIndicator x:Name="CoverFlowLoadingIndicator"
+                                        Text="正在加载 3D 唱片封面流…"
+                                        SubText="封面与歌单就绪后自动呈现"
+                                        Visibility="Collapsed" />
         </Grid>
 
         <!-- 居中封面翻转后的统一液态玻璃曲目卡（100% 复用唯一 LiquidGlassSurface，零黑边） -->
@@ -103,7 +109,11 @@
                     </DockPanel>
                     <Border DockPanel.Dock="Top" Height="0.7" Background="{DynamicResource DividerBrush}" Margin="0,0,0,8" />
                     <Grid>
-                        <TextBlock x:Name="FlipEmptyHint" Text="正在加载曲目列表…" FontSize="12.5"
+                        <shell:CodaLoadingIndicator x:Name="FlipLoadingIndicator"
+                                                    IsCompact="True"
+                                                    Text="正在加载曲目列表…"
+                                                    Visibility="Collapsed" />
+                        <TextBlock x:Name="FlipEmptyHint" Text="该唱片暂无可展示曲目" FontSize="12.5"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
                         <ScrollViewer Style="{StaticResource OverlayAutoHideScrollViewerStyle}"
@@ -170,7 +180,7 @@
         </Grid>
 
         <!-- 底部曲目信息与翻阅控制栏（为底部悬浮液态胶囊留出舒适呼吸间距） -->
-        <StackPanel Grid.Row="1" HorizontalAlignment="Center" Margin="20,0,20,104">
+        <StackPanel x:Name="BottomMetaPanel" Grid.Row="1" HorizontalAlignment="Center" Margin="20,0,20,104">
             <TextBlock x:Name="ActiveTitleText" Text="暂无唱片" FontSize="20" FontWeight="Bold"
                        Foreground="{DynamicResource TextPrimaryBrush}"
                        HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="520"

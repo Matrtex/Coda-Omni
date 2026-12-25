@@ -53,10 +53,17 @@ private val unsupportedLoginHint = Regex(
     RegexOption.IGNORE_CASE,
 )
 
+private val domesticSmsNumber = Regex("1[3-9][0-9]{9}")
+private val smsCodePattern = Regex("[0-9]{4,6}")
+
+internal fun normalizeSmsPhone(input: String): String {
+    val cleaned = input.filterNot { it.isWhitespace() || it == '-' || it == '(' || it == ')' }
+    val stripped = Regex("""^(?:\+86|0086|86)(?=1[0-9]{10}$)""").replace(cleaned, "")
+    return stripped
+}
+
 @Composable
 internal fun SmsLoginTabContent(
-    countryCode: String,
-    onCountryCodeChange: (String) -> Unit,
     phone: String,
     onPhoneChange: (String) -> Unit,
     smsCode: String,
@@ -68,29 +75,25 @@ internal fun SmsLoginTabContent(
     onSendCode: () -> Unit,
     onSubmit: () -> Unit,
 ) {
+    val validNumber = domesticSmsNumber.matches(normalizeSmsPhone(phone))
+    val validCode = smsCodePattern.matches(smsCode.trim())
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = countryCode,
-                onValueChange = { onCountryCodeChange(it.filter(Char::isDigit).take(4)) },
-                prefix = { Text("+", color = spec.mutedInk) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.width(82.dp),
-                shape = IosSquircleShape(14.dp),
-                colors = fieldColors,
-            )
-            OutlinedTextField(
-                value = phone,
-                onValueChange = { onPhoneChange(it.filter(Char::isDigit).take(15)) },
-                placeholder = { Text("输入手机号") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                modifier = Modifier.weight(1f),
-                shape = IosSquircleShape(14.dp),
-                colors = fieldColors,
-            )
-        }
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { raw ->
+                val compact = raw.filterNot { it.isWhitespace() || it == '-' || it == '(' || it == ')' }
+                val next = if (compact.length > 11) normalizeSmsPhone(compact) else compact
+                if (next.length <= 15 && next.all { it.isDigit() || it == '+' }) {
+                    onPhoneChange(next)
+                }
+            },
+            placeholder = { Text("输入中国大陆手机号") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            modifier = Modifier.fillMaxWidth(),
+            shape = IosSquircleShape(14.dp),
+            colors = fieldColors,
+        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
@@ -105,7 +108,7 @@ internal fun SmsLoginTabContent(
             )
             SecondaryAuthActionPill(
                 text = if (smsCooldown > 0) "${smsCooldown}s" else "获取验证码",
-                enabled = smsCooldown == 0 && phone.length >= 6 && !busy,
+                enabled = smsCooldown == 0 && validNumber && !busy,
                 spec = spec,
                 modifier = Modifier.height(54.dp),
                 onClick = onSendCode,
@@ -114,7 +117,7 @@ internal fun SmsLoginTabContent(
 
         PrimaryAuthActionPill(
             text = if (busy) "正在验证…" else "验证并登录",
-            enabled = !busy && phone.length >= 6 && smsCode.isNotBlank(),
+            enabled = !busy && validNumber && validCode,
             spec = spec,
             onClick = onSubmit,
         )

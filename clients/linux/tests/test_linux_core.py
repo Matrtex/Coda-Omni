@@ -47,8 +47,13 @@ class LinuxCoreParityTest(unittest.TestCase):
         lines = parse_lrc(
             '[00:00.00]作词：林夕\n[00:10.00]第一句正文\n[00:16.00]第二句正文\n[00:22.00]第三句正文\n[00:28.00]第四句正文',
             '[00:10.05]First line',
+            filter_metadata=True,
         )
         self.assertEqual(len(lines), 4)
+        kept = parse_lrc(
+            '[00:00.00]作词：林夕\n[00:05.00]作曲：陈辉阳\n[00:10.00]第一句正文\n[00:16.00]第二句正文',
+        )
+        self.assertEqual(kept[0].text, '作词：林夕')
         self.assertEqual(lines[0].text, '第一句正文')
         self.assertEqual(lines[0].translation, 'First line')
         self.assertEqual(find_active_lyric_index(lines, 17_000), 1)

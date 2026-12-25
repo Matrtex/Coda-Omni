@@ -58,6 +58,7 @@ public sealed class LocalLibraryService
 {
     private readonly string _dataRoot;
     private readonly string _likedPath;
+    private readonly string _legacyLikedPath;
     private readonly string _historyPath;
     private readonly string _playlistsPath;
     private readonly string _settingsPath;
@@ -72,7 +73,8 @@ public sealed class LocalLibraryService
             )
             : customDataRoot;
         Directory.CreateDirectory(_dataRoot);
-        _likedPath = Path.Combine(_dataRoot, "liked.json");
+        _likedPath = Path.Combine(_dataRoot, "liked-local.json");
+        _legacyLikedPath = Path.Combine(_dataRoot, "liked.json");
         _historyPath = Path.Combine(_dataRoot, "history.json");
         _playlistsPath = Path.Combine(_dataRoot, "playlists.json");
         _settingsPath = Path.Combine(_dataRoot, "settings.json");
@@ -119,9 +121,29 @@ public sealed class LocalLibraryService
             _ => "ask"
         };
 
-    public List<SongItem> LoadLikedSongs() => ReadJson<List<SongItem>>(_likedPath) ?? new();
+    internal sealed record LocalLikes(List<SongItem> Songs, List<string> RestoredSources);
 
-    public void SaveLikedSongs(IEnumerable<SongItem> songs) => WriteJson(_likedPath, songs.ToList());
+    // 旧文件混存了本机点击的红心与平台同步结果，保留原件，只自动接纳可确认的本地曲目。
+    internal (LocalLikes Local, List<SongItem> Legacy) ReadLikes()
+    {
+        var legacy = (ReadJson<List<SongItem>>(_legacyLikedPath) ?? [])
+            .Where(s => s is not null && !string.IsNullOrWhiteSpace(s.Id) && !string.IsNullOrWhiteSpace(s.Title))
+            .DistinctBy(s => s.SongKey).ToList();
+        static bool LocalFile(SongItem s) => string.Equals(s.SourceId, "local", StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrWhiteSpace(s.LocalPath);
+        var local = ReadJson<LocalLikes>(_likedPath) is { Songs: not null, RestoredSources: not null } saved
+            ? saved : new LocalLikes(legacy.Where(LocalFile).ToList(), []);
+        var restored = local.RestoredSources.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        legacy.RemoveAll(s => LocalFile(s) || string.IsNullOrWhiteSpace(s.SourceId) || restored.Contains(s.SourceId));
+        return (local, legacy);
+    }
+
+    public List<SongItem> LoadLikedSongs() => ReadLikes().Local.Songs;
+
+    public void SaveLikedSongs(IEnumerable<SongItem> songs) =>
+        SaveLocalLikes(new LocalLikes(songs.ToList(), ReadLikes().Local.RestoredSources));
+
+    internal void SaveLocalLikes(LocalLikes local) => WriteJson(_likedPath, local);
 
     public List<UserPlaylistItem> LoadLocalPlaylists() => ReadJson<List<UserPlaylistItem>>(_playlistsPath) ?? new();
 

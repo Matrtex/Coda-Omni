@@ -48,6 +48,9 @@ public partial class ArtistDetailPageView : UserControl
         var songsAvail = Math.Max(300.0, width - 72.0 - 316.0);
         var songCols = Services.ResponsiveGridHelper.ComputeColumns(songsAvail, 300.0, 2, 4);
         Vm?.UpdateArtistSongsColumns(songCols);
+        var albumAvail = Math.Max(300.0, width - 72.0);
+        var albumCols = Services.ResponsiveGridHelper.ComputeColumns(albumAvail, 202.0, 4, 8);
+        Vm?.UpdateArtistAlbumColumns(albumCols);
     }
 
     private void OnPortraitSourceChanged(object? sender, EventArgs e) => UpdatePortraitFraming();
@@ -157,8 +160,20 @@ public partial class ArtistDetailPageView : UserControl
     private void OnArtistSongsHeaderClick(object sender, MouseButtonEventArgs e) =>
         Vm?.OpenHomeCollection("artist-songs");
 
+    private void OnArtistSongsMoreClick(object sender, RoutedEventArgs e) =>
+        Vm?.OpenHomeCollection("artist-songs");
+
     private void OnArtistAlbumsHeaderClick(object sender, MouseButtonEventArgs e) =>
         Vm?.OpenHomeCollection("artist-albums");
+
+    private void OnArtistAlbumsMoreClick(object sender, RoutedEventArgs e) =>
+        Vm?.OpenHomeCollection("artist-albums");
+
+    private async void OnRetryArtistClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm?.ActiveArtist is { } ar)
+            await Vm.OpenArtistDetailAsync(ar.SourceId, ar.Id, ar.Name, pushHistory: false);
+    }
 
     private async void OnArtistAlbumClick(object sender, MouseButtonEventArgs e)
     {

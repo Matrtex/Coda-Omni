@@ -45,6 +45,13 @@
         </UniformGrid>
 
         <TextBlock Text="最近播放记录" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="4,0,0,12" />
+        <shell:IosSquircleBorder Visibility="{Binding ReportEmptyVisibility}" CornerRadius="16"
+                                 Background="{DynamicResource WaterCardBgBrush}"
+                                 BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.7"
+                                 Padding="24,26" Margin="0,0,0,12" ClipContent="False">
+            <TextBlock Text="暂无最近播放记录，播放几首歌曲后这里会自动生成统计与足迹。"
+                       FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+        </shell:IosSquircleBorder>
         <ItemsControl ItemsSource="{Binding RecentRecords}">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>

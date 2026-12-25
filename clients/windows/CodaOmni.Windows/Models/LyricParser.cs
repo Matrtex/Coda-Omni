@@ -52,7 +52,7 @@ public static partial class LyricParser
     public static List<LyricLineItem> ParseLrc(
         string rawLrc,
         string? translationLrc = null,
-        bool filterMetadata = true,
+        bool filterMetadata = false,
         string? romanizationLrc = null)
     {
         var lines = ParseAutoDetect(rawLrc);

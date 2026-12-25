@@ -231,6 +231,14 @@
             </ItemsControl>
         </StackPanel>
 
+        <!-- 目录加载态（避免冷启动闪现「暂未获取到社区平台目录」） -->
+        <shell:IosSquircleBorder Visibility="{Binding CatalogLoadingVisibility}"
+                                 CornerRadius="14" Background="{DynamicResource WaterCardBgBrush}"
+                                 BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.7"
+                                 Padding="18,22" Margin="0,0,0,22" ClipContent="False">
+            <shell:CodaLoadingIndicator IsCompact="True" Text="正在获取音乐平台目录…" />
+        </shell:IosSquircleBorder>
+
         <!-- 无目录网络回退提示（仅当社区目录为空时显示） -->
         <shell:IosSquircleBorder Visibility="{Binding NoRepoFeedVisibility}"
                                  CornerRadius="14" Background="{DynamicResource WaterCardBgBrush}"

@@ -97,7 +97,8 @@ public sealed class SongItem : INotifyPropertyChanged
     [JsonPropertyName("localLrcPath")]
     public string? LocalLrcPath { get; set; }
 
-    [JsonIgnore]
+    [JsonPropertyName("data")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? ExtraData { get; set; }
 
     [JsonIgnore]

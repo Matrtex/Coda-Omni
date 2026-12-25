@@ -278,6 +278,7 @@ public sealed partial class MainViewModel
             NotifyEmptyTrackInteraction();
             return;
         }
+        CancelQueueHydration();
         _audio.SetQueue(songs, startIndex);
         SyncPlayQueueCollection();
         if (_audio.CurrentSong is not null) await LoadAndPlayAsync(_audio.CurrentSong);

@@ -21,17 +21,8 @@ public static class CoverFlowTextureBuilder
     public const double ReflectionVMax = 1.0 - (double)TexturePad / TextureSize;
     public const double ReflectionVMin = ReflectionVMax - ReflectionHeight / (QuadHalfExtent * 2.0);
 
-    private static readonly Color[] FallbackPalette =
-    [
-        Color.FromRgb(0x3B, 0x67, 0xB2),
-        Color.FromRgb(0x7A, 0x3E, 0x9D),
-        Color.FromRgb(0xC8, 0x4B, 0x6F),
-        Color.FromRgb(0x16, 0x8F, 0x9E),
-        Color.FromRgb(0x2A, 0x8C, 0x68),
-        Color.FromRgb(0xB8, 0x6B, 0x35),
-    ];
-
-    private static readonly CoverMaterialPair?[] FallbackMaterialCache = new CoverMaterialPair?[FallbackPalette.Length];
+    private static readonly CoverMaterialPair?[] DarkFallbackMaterialCache = new CoverMaterialPair?[1];
+    private static readonly CoverMaterialPair?[] LightFallbackMaterialCache = new CoverMaterialPair?[1];
 
     private static readonly LinearGradientBrush SharedReflectionFadeMask = CreateReflectionFadeMask();
     private static readonly LinearGradientBrush SharedContactShadowBrush = CreateContactShadowBrush();
@@ -72,14 +63,14 @@ public static class CoverFlowTextureBuilder
         return CreateFrozenPair(coverBrush);
     }
 
-    /// 获取静态预缓存的默认占位 3D 材质对（全生命周期仅渲染 6 次，切换专辑时零耗时）。
-    public static CoverMaterialPair GetFallbackMaterialPair(int idx)
+    /// 获取静态预缓存的克制中性占位 3D 材质对（杜绝加载前高饱和渐变底色闪屏，按深浅主题匹配低对比黑曜石/雾银质感）。
+    public static CoverMaterialPair GetFallbackMaterialPair(int idx, bool isLight = false)
     {
-        var slot = Math.Abs(idx) % FallbackPalette.Length;
-        var existing = FallbackMaterialCache[slot];
+        var cache = isLight ? LightFallbackMaterialCache : DarkFallbackMaterialCache;
+        var existing = cache[0];
         if (existing.HasValue) return existing.Value;
-        var created = CreateFrozenPair(BuildFallbackCoverBrush(slot));
-        FallbackMaterialCache[slot] = created;
+        var created = CreateFrozenPair(BuildFallbackCoverBrush(idx, isLight));
+        cache[0] = created;
         return created;
     }
 
@@ -127,12 +118,29 @@ public static class CoverFlowTextureBuilder
         return RenderVisualToBrush(dv);
     }
 
-    public static Brush BuildFallbackCoverBrush(int idx)
+    public static Brush BuildFallbackCoverBrush(int idx, bool isLight = false)
     {
-        var c1 = FallbackPalette[Math.Abs(idx) % FallbackPalette.Length];
-        var c2 = FallbackPalette[(Math.Abs(idx) + 2) % FallbackPalette.Length];
+        _ = idx;
+        var c1 = isLight ? Color.FromRgb(0xEC, 0xEE, 0xF2) : Color.FromRgb(0x18, 0x1A, 0x20);
+        var c2 = isLight ? Color.FromRgb(0xE1, 0xE4, 0xEA) : Color.FromRgb(0x12, 0x14, 0x1A);
         var grad = new LinearGradientBrush(c1, c2, 45);
         grad.Freeze();
+        var borderBrush = new SolidColorBrush(isLight
+            ? Color.FromArgb(0x16, 0x00, 0x00, 0x00)
+            : Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF));
+        borderBrush.Freeze();
+        var borderPen = new Pen(borderBrush, 1.5);
+        borderPen.Freeze();
+        var markColor = isLight
+            ? Color.FromArgb(0x1C, 0x00, 0x00, 0x00)
+            : Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF);
+        var ringPen = new Pen(new SolidColorBrush(markColor), 2.5);
+        ringPen.Freeze();
+        var dotBrush = new SolidColorBrush(isLight
+            ? Color.FromArgb(0x14, 0x00, 0x00, 0x00)
+            : Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF));
+        dotBrush.Freeze();
+
         var inner = TextureSize - TexturePad * 2;
         var dv = new DrawingVisual();
         using (var dc = dv.RenderOpen())
@@ -140,13 +148,10 @@ public static class CoverFlowTextureBuilder
             var clip = IosSquircleGeometry.Create(inner, inner, 28.0);
             dc.PushTransform(new TranslateTransform(TexturePad, TexturePad));
             dc.PushClip(clip);
-            dc.DrawRectangle(grad, null, new Rect(0, 0, inner, inner));
-            var ringPen = new Pen(new SolidColorBrush(Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF)), 5.5);
-            ringPen.Freeze();
-            dc.DrawEllipse(null, ringPen, new Point(inner * 0.5, inner * 0.5), 88, 88);
-            var discBrush = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
-            discBrush.Freeze();
-            dc.DrawEllipse(discBrush, null, new Point(inner * 0.5, inner * 0.5), 40, 40);
+            dc.DrawRectangle(grad, borderPen, new Rect(0, 0, inner, inner));
+            // 极克制微弱唱片轮廓，避免高饱和底色与粗白环在封面加载前抢镜闪现
+            dc.DrawEllipse(null, ringPen, new Point(inner * 0.5, inner * 0.5), 44, 44);
+            dc.DrawEllipse(dotBrush, null, new Point(inner * 0.5, inner * 0.5), 11, 11);
             dc.Pop();
             dc.Pop();
         }

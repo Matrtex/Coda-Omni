@@ -172,7 +172,7 @@ function loadLyricsForTrack(track) {
   api.fetchLyrics(track).then((res) => {
     const raw = (res && (res.lrc || res.lyric || res.raw)) || '';
     const trans = (res && res.translation) || '';
-    state.lyrics = lyricsUtil.parseLrc(raw, trans, true);
+    state.lyrics = lyricsUtil.parseLrc(raw, trans, false);
     state.activeLyricIndex = lyricsUtil.findActiveLyricIndex(
       state.lyrics,
       state.currentTime,

@@ -424,27 +424,8 @@ private suspend fun invokeComments(
 }
 
 suspend fun LocalPluginEngine.fetchSourceLibrary(sourceId: String): Pair<List<PlaylistItemModel>, List<SongModel>> {
-    val (rec, host) = findHostForSource(sourceId) ?: return emptyList<PlaylistItemModel>() to emptyList()
-    if (!host.hasCapability(rec.sourceId, "library@1")) return emptyList<PlaylistItemModel>() to emptyList()
-    val res = runCatching { host.invoke(rec.sourceId, "library@1", "getUserLibrary", JSONArray()) as? JSONObject }.getOrNull()
-        ?: return emptyList<PlaylistItemModel>() to emptyList()
-    val playlists = buildList {
-        val arr = res.optJSONArray("playlists")
-        if (arr != null) {
-            for (i in 0 until arr.length()) {
-                parsePluginPlaylist(arr.optJSONObject(i), rec)?.let { add(it) }
-            }
-        }
-    }
-    val liked = buildList {
-        val arr = res.optJSONArray("likedSongs")
-        if (arr != null) {
-            for (i in 0 until arr.length()) {
-                arr.optJSONObject(i)?.let { add(parsePluginSong(it, rec.sourceId)) }
-            }
-        }
-    }
-    return playlists to liked
+    val loaded = fetchAccountLibrary(sourceId)
+    return loaded?.playlists.orEmpty() to loaded?.likedSongs.orEmpty()
 }
 
 suspend fun LocalPluginEngine.fetchPlaylistDetail(

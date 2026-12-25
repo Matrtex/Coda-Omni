@@ -34,16 +34,37 @@ public partial class CoverFlowPageView
     private void BindSlotArtwork(CoverSlot3D slot, CoverCardItem item, int itemIdx)
     {
         slot.LoadedCoverUrl = item.CoverUrl;
-        if (!string.IsNullOrWhiteSpace(item.CoverUrl) && _materialCache.TryGetValue(item.CoverUrl, out var cached))
+        if (!string.IsNullOrWhiteSpace(item.CoverUrl))
         {
-            ApplySlotMaterials(slot, cached);
-            return;
+            if (_materialCache.TryGetValue(item.CoverUrl, out var cached))
+            {
+                ApplySlotMaterials(slot, cached);
+                return;
+            }
+            if (ArtworkImageHelper.TryGetCachedBitmap(item.CoverUrl, CoverFlowTextureBuilder.TextureSize) is { } bmp)
+            {
+                var pair = CoverFlowTextureBuilder.BuildMaterialPair(bmp);
+                _materialCache[item.CoverUrl] = pair;
+                ApplySlotMaterials(slot, pair);
+                return;
+            }
         }
 
-        ApplySlotMaterials(slot, CoverFlowTextureBuilder.GetFallbackMaterialPair(itemIdx));
+        ApplySlotMaterials(slot, CoverFlowTextureBuilder.GetFallbackMaterialPair(itemIdx, Vm?.IsLightTheme == true));
         if (!string.IsNullOrWhiteSpace(item.CoverUrl))
         {
             _ = EnsureMaterialLoadedAsync(item.CoverUrl, itemIdx);
+        }
+    }
+
+    private void RefreshFallbackSlotMaterials()
+    {
+        var isLight = Vm?.IsLightTheme == true;
+        foreach (var slot in _slots)
+        {
+            if (slot.BoundItemIndex < 0) continue;
+            if (!string.IsNullOrWhiteSpace(slot.LoadedCoverUrl) && _materialCache.ContainsKey(slot.LoadedCoverUrl)) continue;
+            ApplySlotMaterials(slot, CoverFlowTextureBuilder.GetFallbackMaterialPair(slot.BoundItemIndex, isLight));
         }
     }
 

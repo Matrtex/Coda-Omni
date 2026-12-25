@@ -32,10 +32,15 @@ AssertEqual(FormatHelpers.FormatDuration(245_000), "4:05", "时长格式化");
 AssertEqual(FormatHelpers.FormatQualityLabel("lossless", 935_088), "无损 · 935.1 kbps", "无损码率格式化");
 AssertEqual(FormatHelpers.FormatQualityLabel("exhigh", 320_000), "极高 · 320 kbps", "320k 码率格式化");
 
-// 2. 标准 LRC + 翻译 + 元数据过滤 + 景深逐级模糊验证
+// 2. 标准 LRC + 翻译 + 默认保留词曲编曲 + 可选元数据过滤 + 景深逐级模糊验证
+var rawWithCredits = "[00:00.00]作词：测试\n[00:10.00]第一句正文\n[00:15.00]第二句正文\n[00:20.00]第三句正文\n[00:25.00]第四句正文";
+var keptCredits = LyricParser.ParseLrc(rawWithCredits);
+AssertEqual(keptCredits.Count, 5, "默认保留作词作曲编曲等制作人员行");
+AssertEqual(keptCredits[0].Text, "作词：测试", "默认首行保留作词信息");
 var parsed = LyricParser.ParseLrc(
-    "[00:00.00]作词：测试\n[00:10.00]第一句正文\n[00:15.00]第二句正文\n[00:20.00]第三句正文\n[00:25.00]第四句正文",
-    "[00:10.05]First line"
+    rawWithCredits,
+    "[00:10.05]First line",
+    filterMetadata: true
 );
 AssertEqual(parsed.Count, 4, "过滤作词元数据行");
 AssertEqual(parsed[0].Text, "第一句正文", "首行正文");

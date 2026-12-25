@@ -106,19 +106,24 @@ public sealed class LyricLineItem : INotifyPropertyChanged
         var browseScale = 0.92 + 0.16 * Math.Exp(-d * 0.98);
         var targetScale = Lerp(playScale, browseScale, clear);
 
-        // 正在演唱行已由 KaraokeLyricHelper 独立控制未唱字透明度，提高其容器透明度下限避免入场瞬间双重压暗闪烁
-        var playOpacity = isPlaybackActiveLine
-            ? Math.Clamp(0.76 + 0.24 * focusWeight, 0.76, 1.0)
-            : (d <= 0.001
-                ? 1.00
-                : Math.Clamp(0.08 + 0.50 * Math.Exp(-d * 0.56) + 0.42 * focusWeight, 0.08, 1.0));
+        // 播放态当前行（含前奏等待首句与窗口边界钳制）始终保持清晰锐利，避免首句发暗发糊
+        var isLockedActive = isPlaybackActiveLine && clear < 0.01;
+        var playOpacity = isLockedActive
+            ? 1.0
+            : isPlaybackActiveLine
+                ? Math.Clamp(0.76 + 0.24 * focusWeight, 0.76, 1.0)
+                : (d <= 0.001
+                    ? 1.00
+                    : Math.Clamp(0.08 + 0.50 * Math.Exp(-d * 0.56) + 0.42 * focusWeight, 0.08, 1.0));
         var browseOpacity = Math.Clamp(0.14 + 0.46 * Math.Exp(-d * 0.56) + 0.38 * focusWeight, 0.14, 0.98);
         var targetOpacity = Lerp(playOpacity, browseOpacity, clear);
 
-        // 播放态与滚动浏览态均持续保留光学景深虚化；当前演唱行平滑提前去模糊保证逐字清晰锐利
-        var playBlur = isPlaybackActiveLine
-            ? (d <= 0.38 ? 0.0 : Math.Min(4.8, Math.Pow(d - 0.38, 1.08) * 1.55))
-            : (d <= 0.12 ? 0.0 : Math.Min(7.6, Math.Pow(Math.Max(0.0, d - 0.12), 1.08) * 1.85));
+        // 播放态与滚动浏览态均持续保留光学景深虚化；当前演唱/等待行始终零模糊锐利呈现
+        var playBlur = isLockedActive
+            ? 0.0
+            : isPlaybackActiveLine
+                ? (d <= 0.38 ? 0.0 : Math.Min(4.8, Math.Pow(d - 0.38, 1.08) * 1.55))
+                : (d <= 0.12 ? 0.0 : Math.Min(7.6, Math.Pow(Math.Max(0.0, d - 0.12), 1.08) * 1.85));
         var browseBlur = d <= 0.20 ? 0.0 : Math.Min(6.4, Math.Pow(Math.Max(0.0, d - 0.20), 1.06) * 1.52);
         var targetBlur = Lerp(playBlur, browseBlur, clear);
         var roundedBlur = targetBlur <= 0.08 ? 0.0 : Math.Round(targetBlur, 2);

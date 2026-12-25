@@ -285,7 +285,7 @@ function parseLrc(rawText, translationText, filterMetadata) {
   if (translationText) {
     mergeTranslations(rows, parseAutoDetect(translationText), 0.5);
   }
-  if (filterMetadata !== false && rows.length > 3) {
+  if (filterMetadata === true && rows.length > 3) {
     let start = 0;
     while (start < Math.min(rows.length - 1, 8) && META_RE.test(rows[start].text)) {
       start += 1;

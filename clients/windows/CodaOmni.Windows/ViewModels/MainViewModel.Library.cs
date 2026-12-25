@@ -41,20 +41,30 @@ public sealed partial class MainViewModel
     }
 
     public ReportSummary Report => LocalLibraryService.BuildReport(History, 30);
+    public Visibility ReportEmptyVisibility => RecentRecords.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public bool IsCurrentSongLiked =>
         CurrentSong is not null && LikedSongs.Any(s => s.SongKey == CurrentSong.SongKey);
 
-    public string LikedCountLabel => $"{LikedSongs.Count} 首喜欢的曲目";
-    public string LikedCountBadgeText => LikedSongs.Count > 0 ? LikedSongs.Count.ToString() : string.Empty;
+    public string LikedCountLabel
+    {
+        get
+        {
+            var total = Math.Max(TotalLikedCount, DisplayedLibraryTracks.Count);
+            return total > DisplayedLibraryTracks.Count && ActivePlaylist is null
+                ? $"共 {total} 首喜欢的曲目 · 已展示 {DisplayedLibraryTracks.Count} 首"
+                : $"{total} 首喜欢的曲目";
+        }
+    }
+    public string LikedCountBadgeText => TotalLikedCount > 0 ? TotalLikedCount.ToString() : string.Empty;
 
     public IEnumerable<UserPlaylistItem> HomeQuickPlaylists => UserPlaylists.Take(16);
     public string UserPlaylistsCountText => UserPlaylists.Count > 0 ? UserPlaylists.Count.ToString() : string.Empty;
     public Visibility HasUserPlaylistsVisibility => UserPlaylists.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasCloudLibraryLoginVisibility =>
         (SelectedPlatformId == "aggregate"
-            ? PlatformAccounts.Any(p => p.LoggedIn && p.HasLibrary)
-            : PlatformAccounts.Any(p => p.SourceId == SelectedPlatformId && p.LoggedIn && p.HasLibrary))
+            ? _cloudLibraries.Count != 0
+            : _cloudLibraries.ContainsKey(SelectedPlatformId))
             ? Visibility.Visible
             : Visibility.Collapsed;
 
@@ -67,9 +77,10 @@ public sealed partial class MainViewModel
     {
         get
         {
+            if (IsRefreshingLibrary) return Visibility.Collapsed;
             if (SelectedPlatformId == "aggregate")
             {
-                return !PlatformAccounts.Any(p => p.LoggedIn && p.HasLibrary) ? Visibility.Visible : Visibility.Collapsed;
+                return _cloudLibraries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             }
             var acc = SelectedPlatformAccount;
             if (acc is not null && !acc.LoggedIn && acc.Supported)
@@ -104,7 +115,7 @@ public sealed partial class MainViewModel
 
     public string LibraryHeaderTitle => ActivePlaylist is null ? "我喜欢的音乐" : ActivePlaylist.Name;
     public string LibraryHeaderSubtitle => ActivePlaylist is not { } playlist ? LikedCountLabel
-        : playlist.IsCloud && !IsLoadingPlaylist && playlist.TrackCount > ActivePlaylistTracks.Count
+        : playlist.IsCloud && !IsLoadingPlaylist && (playlist.TrackCount > ActivePlaylistTracks.Count || _activePlaylistHasMore)
             ? $"{playlist.SubtitleLine} · 已加载 {ActivePlaylistTracks.Count} 首"
             : playlist.SubtitleLine;
     public string? LibraryCoverUrl => ActivePlaylist?.CoverUrl;
@@ -119,9 +130,15 @@ public sealed partial class MainViewModel
         ActivePlaylist is not null && string.IsNullOrWhiteSpace(ActivePlaylist.CoverUrl)
             ? Visibility.Visible
             : Visibility.Collapsed;
+    public Visibility LikedInitialLoadingVisibility =>
+        ActivePlaylist is null && IsRefreshingLibrary && DisplayedLibraryTracks.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     public Visibility PlaylistLoadingVisibility => IsLoadingPlaylist ? Visibility.Visible : Visibility.Collapsed;
     public Visibility PlaylistEmptyVisibility =>
-        !IsLoadingPlaylist && (ActivePlaylist is null ? LikedSongs.Count == 0 : ActivePlaylistTracks.Count == 0)
+        !IsLoadingPlaylist
+        && !(ActivePlaylist is null && IsRefreshingLibrary)
+        && (ActivePlaylist is null ? DisplayedLibraryTracks.Count == 0 : ActivePlaylistTracks.Count == 0)
             ? Visibility.Visible
             : Visibility.Collapsed;
 
@@ -239,33 +256,57 @@ public sealed partial class MainViewModel
 
     public void OpenLikedView()
     {
+        _libraryPageGen++;
         IsLoadingPlaylist = false;
+        IsLoadingMoreLibrary = false;
+        _activePlaylistHasMore = false;
+        _activePlaylistTotal = 0;
+        _activePlaylistNextOffset = 0;
         ActivePlaylist = null;
         ActivePage = "liked";
+        SyncDisplayedLibraryTracks(reset: true);
         NotifyLibraryViewChanged();
     }
 
     public async Task OpenPlaylistAsync(UserPlaylistItem playlist)
     {
+        var gen = ++_libraryPageGen;
+        IsLoadingMoreLibrary = false;
         ActivePlaylist = playlist;
         ActivePage = "playlist";
-        IsLoadingPlaylist = playlist.IsCloud && !playlist.HasCompleteTracks;
+        _activePlaylistTotal = playlist.TrackCount;
+        _activePlaylistNextOffset = playlist.Songs.Count;
+        _activePlaylistHasMore = playlist.IsCloud && !playlist.HasCompleteTracks;
         ActivePlaylistTracks = new(playlist.Songs);
+        IsLoadingPlaylist = playlist.IsCloud && !playlist.HasCompleteTracks && playlist.Songs.Count == 0;
+        SyncDisplayedLibraryTracks(reset: true);
         NotifyLibraryViewChanged();
         if (!IsLoadingPlaylist) return;
         try
         {
-            var tracks = await ResolvePlaylistTracksAsync(playlist);
-            if (ActivePlaylist == playlist)
+            var page = await _bridge.FetchDetailPageSongsAsync(
+                playlist.SourceId, "playlist", playlist.Id, playlist.Name, null,
+                offset: 0, limit: ListInitialPageSize);
+            if (gen != _libraryPageGen || ActivePlaylist != playlist) return;
+            if (page is not null)
             {
-                ActivePlaylistTracks = new(tracks);
-                if (playlist.TrackCount > tracks.Count)
-                    ShowToast($"已加载 {tracks.Count}/{playlist.TrackCount} 首，重新打开歌单可重试");
+                _activePlaylistNextOffset = page.NextOffset;
+                _activePlaylistTotal = Math.Max(_activePlaylistTotal, page.Total);
+                _activePlaylistHasMore = page.HasMore;
+                AppendUniqueSongs(ActivePlaylistTracks, page.Items);
+                playlist.Songs = ActivePlaylistTracks.ToList();
+                if (_activePlaylistTotal > playlist.TrackCount) playlist.TrackCount = _activePlaylistTotal;
+                SyncTrackListPlayingStates(ActivePlaylistTracks);
+                SyncDisplayedLibraryTracks(reset: false);
+            }
+            else if (ActivePlaylistTracks.Count == 0)
+            {
+                ShowToast("歌单曲目暂时无法加载，请稍后重试");
             }
         }
         finally
         {
-            if (ActivePlaylist == playlist)
+            if (gen == _libraryPageGen && ActivePlaylist == playlist)
             {
                 IsLoadingPlaylist = false;
                 NotifyLibraryViewChanged();
@@ -315,8 +356,10 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsPlaylistCoverVisibility));
         OnPropertyChanged(nameof(IsPlaylistFallbackVisibility));
         OnPropertyChanged(nameof(PlaylistEmptyVisibility));
+        OnPropertyChanged(nameof(LikedInitialLoadingVisibility));
         OnPropertyChanged(nameof(LikedCountLabel));
         OnPropertyChanged(nameof(LikedCountBadgeText));
+        NotifyLibraryPaginationState();
     }
 
     private readonly Dictionary<string, int> _localPositions = new(StringComparer.OrdinalIgnoreCase);
@@ -443,23 +486,24 @@ public sealed partial class MainViewModel
         var existing = LikedSongs.FirstOrDefault(s => s.SongKey == CurrentSong.SongKey);
         if (existing is not null)
         {
-            LikedSongs.Remove(existing);
+            _localLikes.Songs.RemoveAll(s => s.SongKey == existing.SongKey);
+            foreach (var source in _cloudLibraries.Values)
+                source.Songs?.RemoveAll(s => s.SongKey == existing.SongKey);
             StatusMessage = $"已取消喜欢：{CurrentSong.Title}";
         }
         else
         {
-            LikedSongs.Insert(0, CurrentSong);
+            _localLikes.Songs.Insert(0, CurrentSong);
             StatusMessage = $"已添加到我喜欢：{CurrentSong.Title}";
         }
-        if (!SuppressSettingsSave) _library.SaveLikedSongs(LikedSongs);
-        OnPropertyChanged(nameof(IsCurrentSongLiked));
-        NotifyLibraryViewChanged();
+        SaveLocalLikes();
+        RebuildLikedSongs();
     }
 
     public async Task PushSyncAsync()
     {
-        var ok = await _bridge.PushSyncSnapshotAsync(LikedSongs);
-        StatusMessage = ok ? $"已推送 {LikedSongs.Count} 首喜欢曲目到跨端快照" : "跨端同步推送失败";
+        var ok = await _bridge.PushSyncSnapshotAsync(_localLikes.Songs);
+        StatusMessage = ok ? $"已推送 {_localLikes.Songs.Count} 首本机喜欢曲目到跨端快照" : "跨端同步推送失败";
     }
 
     public async Task PullSyncAsync()
@@ -479,6 +523,8 @@ public sealed partial class MainViewModel
         _recentImports.Clear();
         LocalTracks.Clear();
         RecommendTracks.Clear();
+        _localLikes.Songs.Clear();
+        _cloudLibraries.Clear();
         LikedSongs.Clear();
         Comments.Clear();
         Plugins.Clear();
@@ -487,7 +533,8 @@ public sealed partial class MainViewModel
             LocalTracks.Add(song);
             RecommendTracks.Add(song);
         }
-        foreach (var fav in tracks.Take(3)) LikedSongs.Add(fav);
+        foreach (var fav in tracks.Take(3)) _localLikes.Songs.Add(fav);
+        RebuildLikedSongs();
         foreach (var c in comments) Comments.Add(c);
         foreach (var p in plugins) Plugins.Add(p);
 

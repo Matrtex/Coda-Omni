@@ -55,6 +55,9 @@ public sealed partial class BridgeMediaClient
                     sourceId = song.SourceId,
                     title = song.Title,
                     artists = song.ArtistText,
+                    albumId = song.AlbumId ?? string.Empty,
+                    albumName = song.AlbumName,
+                    album = new { id = song.AlbumId ?? string.Empty, name = song.AlbumName },
                     durationMs = song.DurationMs,
                     data = song.ExtraData
                 }
@@ -102,6 +105,9 @@ public sealed partial class BridgeMediaClient
                 sourceId = song.SourceId,
                 title = song.Title,
                 artists = song.ArtistText,
+                albumId = song.AlbumId ?? string.Empty,
+                albumName = song.AlbumName,
+                album = new { id = song.AlbumId ?? string.Empty, name = song.AlbumName },
                 durationMs = song.DurationMs,
                 data = song.ExtraData
             },

@@ -322,39 +322,15 @@ public sealed partial class MainViewModel
                 var allSongs = new List<SongItem>();
                 var allArtists = new List<ArtistItem>();
                 var allAlbums = new List<AlbumItem>();
+                var seenSongs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var seenArtists = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var seenAlbums = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                // 优先采用 NDJSON 流式增量并发协议：谁先回来谁立刻上屏，同时按平台 order 权重稳定交错，高权重源（如 Apple Music）实时升至前排
+                // 采用 NDJSON 稳定增量追加：先到达平台锁定原有槽位不再重排跳动，后到达平台依次顺接在尾部
                 var streamed = false;
                 try
                 {
-                    var orderLookup = PlatformAccounts
-                        .Select((p, idx) => (Id: p.SourceId, Rank: p.Order * 1000 + idx))
-                        .GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
-                        .ToDictionary(g => g.Key, g => g.First().Rank, StringComparer.OrdinalIgnoreCase);
-                    var songBuckets = new Dictionary<string, List<SongItem>>(StringComparer.OrdinalIgnoreCase);
-                    var artistBuckets = new Dictionary<string, List<ArtistItem>>(StringComparer.OrdinalIgnoreCase);
-                    var albumBuckets = new Dictionary<string, List<AlbumItem>>(StringComparer.OrdinalIgnoreCase);
-
-                    List<T> InterleaveOrdered<T>(Dictionary<string, List<T>> map)
-                    {
-                        var ordered = map
-                            .OrderBy(kv => orderLookup.TryGetValue(kv.Key, out var r) ? r : 100_000)
-                            .Select(kv => kv.Value)
-                            .Where(list => list.Count > 0)
-                            .ToList();
-                        var maxLen = ordered.Count == 0 ? 0 : ordered.Max(l => l.Count);
-                        var merged = new List<T>();
-                        for (var idx = 0; idx < maxLen; idx++)
-                        {
-                            foreach (var bucket in ordered)
-                            {
-                                if (idx < bucket.Count) merged.Add(bucket[idx]);
-                            }
-                        }
-                        return merged;
-                    }
+                    var hasReplacedDiscovery = false;
 
                     streamed = await _bridge.StreamAggregateSearchBundleAsync(
                         kw,
@@ -373,21 +349,31 @@ public sealed partial class MainViewModel
                                 ShuffleList(bucketAlbums);
                             }
 
-                            if (bucketSongs.Count > 0) songBuckets[bucketSrcId] = bucketSongs;
-                            if (bucketArtists.Count > 0) artistBuckets[bucketSrcId] = bucketArtists;
-                            if (bucketAlbums.Count > 0) albumBuckets[bucketSrcId] = bucketAlbums;
+                            if (retainDiscovery && !hasReplacedDiscovery)
+                            {
+                                hasReplacedDiscovery = true;
+                                allSongs.Clear();
+                                allArtists.Clear();
+                                allAlbums.Clear();
+                                seenSongs.Clear();
+                                seenArtists.Clear();
+                                seenAlbums.Clear();
+                            }
 
-                            allSongs = InterleaveOrdered(songBuckets);
-                            seenArtists.Clear();
-                            allArtists = InterleaveOrdered(artistBuckets)
-                                .Where(a => seenArtists.Add($"{a.SourceId}:{a.Id}:{a.Name}"))
-                                .Take(28)
-                                .ToList();
-                            seenAlbums.Clear();
-                            allAlbums = InterleaveOrdered(albumBuckets)
-                                .Where(al => seenAlbums.Add($"{al.SourceId}:{al.Id}"))
-                                .Take(30)
-                                .ToList();
+                            foreach (var s in bucketSongs)
+                            {
+                                if (seenSongs.Add(s.SongKey)) allSongs.Add(s);
+                            }
+                            foreach (var a in bucketArtists)
+                            {
+                                if (allArtists.Count >= 28) break;
+                                if (seenArtists.Add($"{a.SourceId}:{a.Id}:{a.Name}")) allArtists.Add(a);
+                            }
+                            foreach (var al in bucketAlbums)
+                            {
+                                if (allAlbums.Count >= 30) break;
+                                if (seenAlbums.Add($"{al.SourceId}:{al.Id}")) allAlbums.Add(al);
+                            }
 
                             ApplySearchResultLists(localHits.Concat(allSongs), allArtists, allAlbums);
                         },
@@ -521,6 +507,22 @@ public sealed partial class MainViewModel
         }
     }
 
+    public string SearchLoadingLabel => IsShowingSearchResults
+        ? $"正在搜索「{_activeSearchQuery}」…"
+        : "正在加载新发现内容…";
+    public Visibility SearchLoadingVisibility =>
+        _isSearching && SearchResults.Count == 0 && SearchArtists.Count == 0 && SearchAlbums.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    public Visibility SearchStreamingBannerVisibility =>
+        _isSearching && (SearchResults.Count > 0 || SearchArtists.Count > 0 || SearchAlbums.Count > 0)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    public Visibility SearchEmptyVisibility =>
+        !_isSearching && SearchResults.Count == 0 && SearchArtists.Count == 0 && SearchAlbums.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
     private void NotifyDiscoverHeaderChanged()
     {
         OnPropertyChanged(nameof(IsShowingSearchResults));
@@ -530,6 +532,10 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(DiscoverRefreshActionVisibility));
         OnPropertyChanged(nameof(HasSearchDiscoveryBannerVisibility));
         OnPropertyChanged(nameof(HasHotSearchKeywordsVisibility));
+        OnPropertyChanged(nameof(SearchLoadingLabel));
+        OnPropertyChanged(nameof(SearchLoadingVisibility));
+        OnPropertyChanged(nameof(SearchStreamingBannerVisibility));
+        OnPropertyChanged(nameof(SearchEmptyVisibility));
         NotifySearchHubChanged();
     }
 
@@ -544,6 +550,9 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasSearchAlbumsVisibility));
         OnPropertyChanged(nameof(SearchClearBtnVisibility));
         OnPropertyChanged(nameof(HasSearchDiscoveryBannerVisibility));
+        OnPropertyChanged(nameof(SearchLoadingVisibility));
+        OnPropertyChanged(nameof(SearchStreamingBannerVisibility));
+        OnPropertyChanged(nameof(SearchEmptyVisibility));
         NotifySearchHubChanged();
     }
 }

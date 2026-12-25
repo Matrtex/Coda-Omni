@@ -139,6 +139,7 @@ public sealed partial class MainViewModel
     {
         if (await _bridge.UninstallPluginAsync(platform.EffectivePluginId))
         {
+            ForgetPluginLibraries(platform.EffectivePluginId);
             if (string.Equals(SelectedPlatformId, platform.SourceId, StringComparison.OrdinalIgnoreCase))
             {
                 SelectedPlatformId = "aggregate";
@@ -163,6 +164,7 @@ public sealed partial class MainViewModel
     {
         if (await _bridge.UninstallPluginAsync(item.Id))
         {
+            ForgetPluginLibraries(item.Id);
             if (string.Equals(SelectedPlatformId, item.Id, StringComparison.OrdinalIgnoreCase))
             {
                 SelectedPlatformId = "aggregate";
