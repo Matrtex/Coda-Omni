@@ -33,6 +33,7 @@
                     Style="{StaticResource GlassPillButtonStyle}"
                     FontSize="11.5" Padding="13,6" />
 
+            <shell:CodaLoadingIndicator Text="正在加载专辑墙…" Visibility="{Binding SearchBrowseLoadingVisibility}" />
             <!-- 离线无专辑时的简洁空态提示 -->
             <StackPanel Visibility="{Binding SearchBrowseEmptyVisibility}"
                         HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -97,6 +98,9 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </WrapPanel>
+
+                    <shell:CodaLoadingIndicator IsCompact="True" Text="正在继续加载其他平台结果…" Margin="2,0,0,12"
+                                                Visibility="{Binding SearchStreamingBannerVisibility}" />
 
                     <!-- 单曲矩阵 -->
                     <StackPanel Visibility="{Binding HasSearchSongsVisibility}" Margin="0,0,0,22">
@@ -197,7 +201,7 @@
                                         <StackPanel HorizontalAlignment="Center">
                                             <Grid Width="104" Height="104" HorizontalAlignment="Center">
                                                 <Grid services:RoundedClipHelper.CornerRadius="52">
-                                                    <Border CornerRadius="52" Background="{DynamicResource InputBgBrush}" Visibility="{Binding FallbackVisibility}">
+                                                    <Border CornerRadius="52" Background="{DynamicResource InputBgBrush}">
                                                         <TextBlock Text="{Binding InitialGlyph}" FontSize="28" FontWeight="Bold"
                                                                    Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
@@ -387,6 +391,8 @@
                     </StackPanel>
                 </StackPanel>
 
+                <shell:CodaLoadingIndicator Text="{Binding SearchLoadingLabel}" Margin="0,44,0,24"
+                                            Visibility="{Binding SearchHubResultsLoadingVisibility}" />
                 <!-- 无匹配结果空态 -->
                 <StackPanel Visibility="{Binding SearchHubEmptyResultsVisibility}" HorizontalAlignment="Center" Margin="0,68,0,40">
                     <TextBlock Text="未找到匹配内容" FontSize="18" FontWeight="Bold"

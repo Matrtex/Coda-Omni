@@ -39,6 +39,8 @@ public sealed partial class MainViewModel
             {
                 OnPropertyChanged(nameof(LoadingMoreBrowseAlbumsVisibility));
                 OnPropertyChanged(nameof(LoadMoreBrowseAlbumsButtonVisibility));
+                OnPropertyChanged(nameof(SearchBrowseLoadingVisibility));
+                OnPropertyChanged(nameof(SearchBrowseEmptyVisibility));
             }
         }
     }
@@ -94,7 +96,18 @@ public sealed partial class MainViewModel
         !IsShowingSearchResults && IsLibrarySearchScope && SearchBrowsePlaylists.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility SearchBrowseEmptyVisibility =>
+        !IsShowingSearchResults && !IsLoadingHome && !IsLoadingMoreBrowseAlbums
+        && SearchBrowseAlbums.Count == 0 && SearchBrowsePlaylists.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    public Visibility SearchBrowseLoadingVisibility =>
         !IsShowingSearchResults && SearchBrowseAlbums.Count == 0 && SearchBrowsePlaylists.Count == 0
+        && (IsLoadingHome || IsLoadingMoreBrowseAlbums)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    public Visibility SearchHubResultsLoadingVisibility =>
+        IsShowingSearchResults && !IsLibrarySearchScope && _isSearching
+        && SearchResults.Count == 0 && SearchArtists.Count == 0 && SearchAlbums.Count == 0
             ? Visibility.Visible
             : Visibility.Collapsed;
 
@@ -474,7 +487,9 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasSearchHubHotKeywordsVisibility));
         OnPropertyChanged(nameof(HasSearchBrowseAlbumsVisibility));
         OnPropertyChanged(nameof(HasSearchBrowsePlaylistsVisibility));
+        OnPropertyChanged(nameof(SearchBrowseLoadingVisibility));
         OnPropertyChanged(nameof(SearchBrowseEmptyVisibility));
+        OnPropertyChanged(nameof(SearchHubResultsLoadingVisibility));
         OnPropertyChanged(nameof(SearchBrowseAlbumsTitle));
         OnPropertyChanged(nameof(LoadingMoreBrowseAlbumsVisibility));
         OnPropertyChanged(nameof(LoadMoreBrowseAlbumsButtonVisibility));

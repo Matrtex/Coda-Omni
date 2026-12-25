@@ -180,14 +180,18 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     }
 
     public Visibility LoadingHomeVisibility =>
-        IsLoadingHome && !HasAnyHomeFeed && UserPlaylists.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        IsLoadingHome && !HasAnyHomeFeed ? Visibility.Visible : Visibility.Collapsed;
 
     public string BridgeUrl
     {
         get => _bridgeUrl;
         set
         {
-            if (SetField(ref _bridgeUrl, value)) _bridge.BaseUrl = value;
+            if (!SetField(ref _bridgeUrl, value)) return;
+            _bridge.BaseUrl = value;
+            _accountVersion++;
+            _playlistRequest?.Cancel();
+            ForgetCloudLibraries(_ => true);
         }
     }
 
@@ -215,8 +219,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     {
         _library = library;
         _playUri = playUri ?? _audio.PlayUri;
+        (_localLikes, _legacyLikes) = _library.ReadLikes();
+        LikedSongs = new(_localLikes.Songs);
         LoadPersistedSettings();
-        foreach (var s in _library.LoadLikedSongs()) LikedSongs.Add(s);
         LoadLocalPlaylistsInitial();
         History = _library.LoadHistory();
         RefreshRecentRecords();
@@ -229,11 +234,23 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         NotifyHomeContentChanged();
         var version = ++_initializationVersion;
         _bridge.BaseUrl = BridgeUrl;
-        var online = await _bridge.CheckHealthAsync();
+        bool online;
+        try
+        {
+            online = await _bridge.CheckHealthAsync();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("健康检查异常 {0}", ex.GetType().Name);
+            online = false;
+        }
         if (version != _initializationVersion) return;
         BridgeOnline = online;
         if (!online)
         {
+            _waitingForAccounts = false;
+            IsLoadingCatalog = false;
+            NotifyLibraryProgress();
             IsLoadingHome = false;
             StatusMessage = "离线本地模式 · 可拖入本地无损音乐播放";
             NotifyHomeContentChanged();
@@ -245,7 +262,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             // 各区域独立回显，等待全部刷新仅用于截图脱敏等需要完整快照的调用方。
             await Task.WhenAll(
                 RefreshRecommendAsync(),
-                RefreshAccountRowsAsync(),
+                RefreshAccountRowsAsync(refreshLikes: true),
                 RefreshDirectoryAsync(refresh: true),
                 RefreshPluginsAsync(),
                 LoadProxyConfigAsync(),

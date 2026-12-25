@@ -39,6 +39,7 @@ public sealed partial class MainViewModel
         {
             if (SetField(ref _selectedPlatformId, value))
             {
+                NotifyLikedActions();
                 OnPropertyChanged(nameof(HomeHeaderTitle));
                 OnPropertyChanged(nameof(HomePlatformSubtitle));
                 OnPropertyChanged(nameof(SelectedSourceSelectorName));
@@ -117,7 +118,7 @@ public sealed partial class MainViewModel
                 return nick;
             }
             if (logged.Count > 1) return $"已登录 {logged.Count} 个平台";
-            return "登录账号";
+            return IsRefreshingLibrary ? "正在加载账号…" : "登录账号";
         }
     }
 
@@ -260,7 +261,7 @@ public sealed partial class MainViewModel
     public Visibility HasPlatformsVisibility => PlatformAccounts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility NoPlatformsVisibility => PlatformAccounts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasRepoFeedVisibility => RepoFeedItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility NoRepoFeedVisibility => RepoFeedItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility NoRepoFeedVisibility => !IsLoadingCatalog && RepoFeedItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasDownloadableRepoItemsVisibility =>
         RepoFeedItems.Any(x => !x.Installed || x.UpdateAvailable) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility HasAdditionalPlatformsVisibility =>
@@ -328,6 +329,7 @@ public sealed partial class MainViewModel
         var next = !platform.Enabled;
         if (await _bridge.Auth.TogglePlatformAsync(platform.SourceId, next))
         {
+            if (!next) ForgetCloudLibraries(id => id.Equals(platform.SourceId, StringComparison.OrdinalIgnoreCase));
             await RefreshPlatformAccountsAsync();
             if (!next && SelectedPlatformId == platform.SourceId)
             {
@@ -509,26 +511,22 @@ public sealed partial class MainViewModel
         }
     }
 
-    public async Task SyncPlatformLibraryAsync(PlatformAccountItem platform)
+    public async Task LogoutPlatformAsync(PlatformAccountItem platform)
     {
         try
         {
-            var version = _accountVersion;
-            var (playlists, liked) = await _bridge.Auth.FetchLibraryAsync(platform.SourceId);
-            if (version != _accountVersion) return;
-            MergeCloudPlaylists(platform.SourceId, playlists);
-            var added = MergeLikedSongs(liked);
-            StatusMessage = $"已同步「{platform.Name}」{playlists.Count} 个歌单，读取 {liked.Count} 首喜欢，新增 {added} 首";
+            if (!await _bridge.Auth.LogoutAsync(platform.SourceId))
+            {
+                StatusMessage = $"未能退出「{platform.Name}」账号，请重试";
+                return;
+            }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (IsRefreshFailure(ex))
         {
-            StatusMessage = $"同步资料库失败：{ex.Message}";
+            StatusMessage = $"未能退出「{platform.Name}」账号，请重试";
+            return;
         }
-    }
-
-    public async Task LogoutPlatformAsync(PlatformAccountItem platform)
-    {
-        await _bridge.Auth.LogoutAsync(platform.SourceId);
+        ForgetCloudLibraries(id => id.Equals(platform.SourceId, StringComparison.OrdinalIgnoreCase));
         await RefreshPlatformAccountsAsync();
         StatusMessage = $"已退出「{platform.Name}」账号";
     }

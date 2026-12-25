@@ -83,6 +83,7 @@ public partial class MainWindow : Window
             DwmGlassHelper.AttachFramelessWindowHook(this, () => WindowOuterBorder);
         };
         Loaded += OnWindowLoaded;
+        ThemeWaveHost.WaveStopped += () => SearchHubPage?.SetAlbumWallTransitionPaused(false);
         Closed += (_, _) =>
         {
             _tray.Dispose();
@@ -124,10 +125,15 @@ public partial class MainWindow : Window
         TopBarControls.UpdateWindowStateIcon(maximized);
     }
 
-    private void OnViewportSizeChanged(object sender, SizeChangedEventArgs e) => UpdateWindowChromeGeometry();
+    private void OnViewportSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (ThemeWaveHost.IsActive) ThemeWaveHost.StopWave();
+        UpdateWindowChromeGeometry();
+    }
 
     private void OnWindowStateChanged(object? sender, EventArgs e)
     {
+        if (ThemeWaveHost.IsActive) ThemeWaveHost.StopWave();
         UpdateWindowChromeGeometry();
         HandleWindowVisibilityOrStateForMemory(WindowState == WindowState.Minimized || !IsVisible);
         SyncLiquidGlassBackdrop();
@@ -295,58 +301,6 @@ public partial class MainWindow : Window
             isStageBrightBackdrop: _vm.IsStageBrightBackdrop,
             isSettingsActive: _vm.ActivePage == "settings");
 
-    private RenderTargetBitmap CaptureOuterBorderSnapshot()
-    {
-        var dpi = VisualTreeHelper.GetDpi(WindowOuterBorder);
-        var pxW = Math.Max(1, (int)Math.Round(WindowOuterBorder.ActualWidth * dpi.DpiScaleX));
-        var pxH = Math.Max(1, (int)Math.Round(WindowOuterBorder.ActualHeight * dpi.DpiScaleY));
-        var rtb = new RenderTargetBitmap(pxW, pxH, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
-        rtb.Render(WindowOuterBorder);
-        rtb.Freeze();
-        return rtb;
-    }
-
-    private Point GetThemeButtonOriginInBorder() =>
-        TopBarControls.GetThemeOriginIn(WindowOuterBorder);
-
-    private async Task ToggleThemeWithWaveAsync()
-    {
-        if (_isThemeWaveRunning) return;
-        var nextLight = !_vm.IsLightTheme;
-        if (WindowOuterBorder.ActualWidth <= 1 || WindowOuterBorder.ActualHeight <= 1)
-        {
-            ApplyThemeMode(nextLight);
-            return;
-        }
-        _isThemeWaveRunning = true;
-        try
-        {
-            var width = WindowOuterBorder.ActualWidth;
-            var height = WindowOuterBorder.ActualHeight;
-            var radius = WindowState == WindowState.Maximized ? 0.0 : OuterCornerRadius;
-            var origin = GetThemeButtonOriginInBorder();
-
-            // 1. 立即截取含底色的完整旧帧并锁住前台覆盖层（彻底杜绝点击闪屏与提前变色）
-            ThemeWaveHost.StopWave();
-            var oldSnapshot = CaptureOuterBorderSnapshot();
-            ThemeWaveHost.FreezeOldFrame(oldSnapshot, width, height, radius);
-
-            // 2. 等待一帧确认锁帧已合成，再在遮罩后方静默切换主题资源与重排
-            await Dispatcher.Yield(DispatcherPriority.Render);
-            ApplyThemeMode(nextLight);
-            await Dispatcher.Yield(DispatcherPriority.Render);
-            SyncLiquidGlassBackdrop();
-
-            // 3. 捕获同级 WindowOuterBorder 新主题纹理（前台仍被旧帧无缝锁住），随后零卡顿发射 GPU 液态玻璃折射波
-            var newSnapshot = CaptureOuterBorderSnapshot();
-            ThemeWaveHost.LaunchShaderWave(origin, oldSnapshot, newSnapshot, nextLight, width, height, radius);
-        }
-        finally
-        {
-            _isThemeWaveRunning = false;
-        }
-    }
-
     private void SyncLiquidGlassBackdrop()
     {
         if (WorkspaceBackdropSource is null) return;
@@ -371,6 +325,10 @@ public partial class MainWindow : Window
         if (e is System.Windows.Controls.ScrollChangedEventArgs sc && Math.Abs(sc.VerticalChange) > 0.5)
         {
             Views.Shell.HorizontalCarouselShelf.NotifyVerticalPageScroll();
+        }
+        if (ReferenceEquals(sender, MainContentScroll) && e is System.Windows.Controls.ScrollChangedEventArgs mainSc)
+        {
+            HandleMainContentScrollNearBottom(mainSc);
         }
         if (TopScrollDissolveCurtain is not null)
         {
@@ -464,7 +422,7 @@ public partial class MainWindow : Window
         var dlg = new PlatformAuthDialog(_vm.AuthClient, platform, _vm.IsLightTheme) { Owner = this };
         if (dlg.ShowDialog() == true)
         {
-            await _vm.RefreshPlatformAccountsAsync();
+            await _vm.RefreshPlatformAccountsAsync(platform.SourceId);
             await _vm.RefreshRecommendAsync();
             var who = string.IsNullOrWhiteSpace(dlg.LoggedInNickname) ? string.Empty : $"（{dlg.LoggedInNickname}）";
             _vm.StatusMessage = $"已登录「{platform.Name}」{who}";

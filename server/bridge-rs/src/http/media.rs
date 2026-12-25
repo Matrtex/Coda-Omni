@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const DETAIL_SOURCE_TIMEOUT_MS: u64 = 5_000;
+const DETAIL_SOURCE_TIMEOUT_MS: u64 = 9_000;
 const PLAYLIST_SOURCE_TIMEOUT_MS: u64 = 12_000;
 const DETAIL_CACHE_TTL_SECS: u64 = 300;
 
@@ -64,12 +64,22 @@ pub(crate) fn rewrite_item_cover_proxy(item: &mut Value) {
     }
 }
 
-fn rewrite_detail_covers(detail: &mut Value) {
-    rewrite_item_cover_proxy(detail);
+pub(super) fn tag_and_rewrite_item(item: &mut Value, source_id: &str, source_name: &str) {
+    if let Some(obj) = item.as_object_mut() {
+        obj.entry("sourceId")
+            .or_insert_with(|| Value::String(source_id.to_string()));
+        obj.entry("sourceName")
+            .or_insert_with(|| Value::String(source_name.to_string()));
+    }
+    rewrite_item_cover_proxy(item);
+}
+
+fn rewrite_detail_covers(detail: &mut Value, source_id: &str, source_name: &str) {
+    tag_and_rewrite_item(detail, source_id, source_name);
     for key in ["tracks", "songs", "hotSongs", "albums"] {
         if let Some(arr) = detail.get_mut(key).and_then(|v| v.as_array_mut()) {
             for item in arr {
-                rewrite_item_cover_proxy(item);
+                tag_and_rewrite_item(item, source_id, source_name);
             }
         }
     }
@@ -204,9 +214,11 @@ pub(crate) struct DetailBody {
     id: String,
     name: Option<String>,
     artist: Option<String>,
+    #[serde(default, rename = "allowCrossSourceFallback")]
+    allow_cross_source_fallback: bool,
 }
 
-async fn invoke_detail_on_source(
+pub(super) async fn invoke_detail_on_source(
     st: &BridgeState,
     source_id: &str,
     kind: &str,
@@ -215,6 +227,7 @@ async fn invoke_detail_on_source(
     artist: Option<&str>,
 ) -> Option<Value> {
     let rt = st.plugin_manager.get_source_runtime(source_id)?;
+    let src_name = rt.name.clone();
     let (legacy_cap, method) = match kind {
         "playlist" => ("playlist@1", "getPlaylistDetail"),
         "album" => ("album@1", "getAlbumDetail"),
@@ -255,11 +268,11 @@ async fn invoke_detail_on_source(
     if detail.is_null() {
         return None;
     }
-    rewrite_detail_covers(&mut detail);
+    rewrite_detail_covers(&mut detail, source_id, &src_name);
     Some(detail)
 }
 
-fn playlist_complete(detail: &Value) -> bool {
+pub(super) fn playlist_complete(detail: &Value) -> bool {
     let expected = detail.get("trackCount").and_then(Value::as_u64).unwrap_or(0);
     let loaded = ["tracks", "songs"]
         .iter()
@@ -269,7 +282,7 @@ fn playlist_complete(detail: &Value) -> bool {
     loaded > 0 && loaded as u64 >= expected
 }
 
-/// 歌单/专辑/歌手详情路由：内存 TTL 缓存 + 优先原插件 + 跨平台并发抢答（首个有效详情立即返回，取消慢速候选）。
+/// 歌单/专辑/歌手详情路由：内存 TTL 缓存 + 严格优先原平台（仅未指定来源或显式允许时才跨平台回退）。
 pub(crate) async fn resolve_detail(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<DetailBody>,
@@ -277,10 +290,17 @@ pub(crate) async fn resolve_detail(
     if !matches!(body.kind.as_str(), "playlist" | "album" | "artist") {
         return err_resp(StatusCode::BAD_REQUEST, "未知详情类型 kind");
     }
+    let req_source = body.source_id.trim();
+    let epoch = if body.kind == "playlist" {
+        st.auth_store.get(req_source).map(|s| s.updated_at).unwrap_or(0)
+    } else {
+        0
+    };
     let cache_key = format!(
-        "detail:{}:{}:{}:{}:{}",
+        "detail:{}:{}:{}:{}:{}:{}",
         body.kind,
-        body.source_id.trim().to_ascii_lowercase(),
+        req_source.to_ascii_lowercase(),
+        epoch,
         body.id.trim(),
         body.name.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
         body.artist.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
@@ -289,28 +309,35 @@ pub(crate) async fn resolve_detail(
         return ok(json!({ "detail": cached }));
     }
 
-    if let Some(detail) = invoke_detail_on_source(
-        &st,
-        &body.source_id,
-        &body.kind,
-        &body.id,
-        body.name.as_deref(),
-        body.artist.as_deref(),
-    )
-    .await
-    {
-        // 缺页结果仍可展示，下次打开时允许插件重试。
-        if body.kind != "playlist" || playlist_complete(&detail) {
-            st.media_cache
-                .insert(cache_key, detail.clone(), Duration::from_secs(DETAIL_CACHE_TTL_SECS));
+    let allow_cross = body.allow_cross_source_fallback
+        || req_source.is_empty()
+        || req_source.eq_ignore_ascii_case("local")
+        || req_source.eq_ignore_ascii_case("aggregate");
+
+    if !req_source.is_empty() {
+        if let Some(detail) = invoke_detail_on_source(
+            &st,
+            req_source,
+            &body.kind,
+            &body.id,
+            body.name.as_deref(),
+            body.artist.as_deref(),
+        )
+        .await
+        {
+            // 缺页结果仍可展示，下次打开时允许插件重试。
+            if body.kind != "playlist" || playlist_complete(&detail) {
+                st.media_cache
+                    .insert(cache_key, detail.clone(), Duration::from_secs(DETAIL_CACHE_TTL_SECS));
+            }
+            return ok(json!({ "detail": detail }));
         }
-        return ok(json!({ "detail": detail }));
     }
 
-    if matches!(body.kind.as_str(), "artist" | "album") {
+    if allow_cross && matches!(body.kind.as_str(), "artist" | "album") {
         let mut join_set = tokio::task::JoinSet::new();
         for cand in st.plugin_manager.list_sources() {
-            if cand.id == body.source_id || cand.mode != PluginEnableMode::Enabled {
+            if cand.id == req_source || cand.mode != PluginEnableMode::Enabled {
                 continue;
             }
             if !cand.capabilities.iter().any(|c| c == "catalog@1") {

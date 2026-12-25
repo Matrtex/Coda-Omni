@@ -5,6 +5,7 @@ pub mod bootstrap;
 pub mod discovery;
 mod image_cache;
 mod media;
+mod media_detail_page;
 mod media_lyrics;
 mod media_match;
 mod media_playback;
@@ -83,6 +84,12 @@ impl MediaResponseCache {
     pub fn clear(&self) {
         if let Ok(mut map) = self.entries.lock() {
             map.clear();
+        }
+    }
+
+    pub fn remove_prefix(&self, prefix: &str) {
+        if let Ok(mut map) = self.entries.lock() {
+            map.retain(|k, _| !k.starts_with(prefix));
         }
     }
 }
@@ -180,6 +187,7 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/sources", get(sources::list_sources))
         .route("/api/sources/{id}/invoke", post(sources::invoke_source))
         .route("/api/sources/{id}/library", get(sources::get_source_library))
+        .route("/api/sources/{id}/liked-songs", get(sources::get_source_liked_songs_page))
         .route("/api/auth/summary", get(auth::get_auth_summary))
         .route("/api/sources/{id}/auth/state", get(auth::get_source_auth_state))
         .route("/api/sources/{id}/auth/qr/create", post(auth::create_qr_login))
@@ -201,6 +209,7 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/recommend/stream", get(media_recommend::recommend_stream))
         .route("/api/comments", post(media::resolve_comments))
         .route("/api/detail", post(media::resolve_detail))
+        .route("/api/detail/page", post(media_detail_page::resolve_detail_page))
         .route("/api/search/hot", get(media_lyrics::hot_search_keywords))
         .route("/api/aggregate/search", post(media_search::aggregate_search))
         .route("/api/aggregate/search/stream", post(media_search::aggregate_search_stream))
@@ -246,6 +255,8 @@ async fn health(State(st): State<Arc<BridgeState>>) -> Response {
         "nativeAuthV2": true,
         "playlistGrouping": true,
         "strictSourcePlayback": true,
+        "pagedLibrary": true,
+        "strictSourceDetail": true,
         "platformProfiles": true,
         "builtinPlatformCount": 0,
         "pluginCount": st.plugin_manager.list_plugins().len(),

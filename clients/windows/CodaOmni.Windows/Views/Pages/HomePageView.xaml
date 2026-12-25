@@ -115,14 +115,8 @@
         <shell:IosSquircleBorder Visibility="{Binding LoadingHomeVisibility}" CornerRadius="18"
                                  Background="{DynamicResource WaterCardBgBrush}"
                                  BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.75"
-                                 Padding="28,36" Margin="0,8,0,24" ClipContent="False">
-            <StackPanel HorizontalAlignment="Center">
-                <TextBlock Text="正在汇聚已安装音乐平台扩展的今日精选…" FontSize="16" FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Center" />
-                <TextBlock Text="按需加载本地沙盒插件 · 聚合推荐歌单与榜单"
-                           FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}"
-                           TextAlignment="Center" Margin="0,6,0,0" />
-            </StackPanel>
+                                 Padding="28,38" Margin="0,8,0,24" ClipContent="False">
+            <shell:CodaLoadingIndicator Text="正在加载首页推荐…" SubText="歌单和歌曲会陆续显示" />
         </shell:IosSquircleBorder>
 
         <!-- 尚未下载音乐平台插件时的纯净引导卡片 -->

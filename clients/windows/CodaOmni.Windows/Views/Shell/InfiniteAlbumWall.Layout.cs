@@ -3,6 +3,7 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using CodaOmni.Windows.Models;
@@ -366,6 +367,27 @@ public sealed partial class InfiniteAlbumWall
     {
         var r = (int)(value % mod);
         return r < 0 ? r + mod : r;
+    }
+
+    /// 主题折射波动画期间冻结专辑墙推进与交互，清理进行中的拖拽并保持当前镜头坐标不闪跳。
+    public void SetTransitionPaused(bool paused)
+    {
+        if (_transitionPaused == paused) return;
+        _transitionPaused = paused;
+        if (paused)
+        {
+            if (_isDragging) FlushPendingDrag();
+            _isPointerDown = false;
+            _isDragging = false;
+            _hasPendingDrag = false;
+            _pressedAlbum = null;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            Cursor = Cursors.Hand;
+            StopRenderLoop();
+            return;
+        }
+        _lastRenderTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        UpdateAutoDriftLoop();
     }
 
     private static int FloorDiv(int a, int b) => (int)Math.Floor((double)a / b);

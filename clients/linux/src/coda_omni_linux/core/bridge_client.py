@@ -267,7 +267,7 @@ class BridgeClient:
                 'crossfadeSeconds': 4,
                 'lyricsShowTranslation': True,
                 'lyricsShowRomanization': True,
-                'lyricsFilterMetadata': True,
+                'lyricsFilterMetadata': False,
                 'lyricsFontScale': 1,
                 'themeMode': 'dark',
                 'volume': 0.85,

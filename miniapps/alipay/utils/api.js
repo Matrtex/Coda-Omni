@@ -181,7 +181,7 @@ function pushSyncSnapshot(likedSongs) {
       crossfadeSeconds: 4,
       lyricsShowTranslation: true,
       lyricsShowRomanization: true,
-      lyricsFilterMetadata: true,
+      lyricsFilterMetadata: false,
       lyricsFontScale: 1,
       themeMode: 'dark',
       volume: 0.85

@@ -81,8 +81,8 @@ internal static class LyricsExperienceTests
             + "[82670,7210](82670,240,0)猖(82910,240,0)狂(83150,490,0)地(83640,1510,0)说 (85150,350,0)别(85500,690,0)再(86190,900,0)奢(87090,650,0)侈(87740,690,0)浪(88430,1450,0)费\n"
             + "[91500,2000](91500,500,0)合(92000,500,0)(唱)(92500,500,0)吧\n"
             + "[95000,1500](95000,1500,0)收尾";
-        var yrcLines = LyricParser.ParseLrc(realYrc);
-        AssertEqual(yrcLines.Count, 4, "YRC 自动过滤片头制作人员行");
+        var yrcLines = LyricParser.ParseLrc(realYrc, filterMetadata: true);
+        AssertEqual(yrcLines.Count, 4, "YRC 开启过滤时可移除片头制作人员行");
         var targetLine = yrcLines[1];
         AssertEqual(targetLine.Text, "猖狂地说 别再奢侈浪费", "YRC 拼接文本保留句中空格");
         AssertEqual(string.Concat(targetLine.Words.Select(w => w.Text)), targetLine.Text, "YRC Words 与 Text 字符长度完全一致无游标偏移");
@@ -321,8 +321,14 @@ internal static class LyricsExperienceTests
         var sharpLine = new LyricLineItem { Text = "测试零模糊卸载" };
         sharpLine.ApplyContinuousFocus(0.0, lightBackdrop: false, browseClearFactor: 0.0, isPlaybackActiveLine: true);
         AssertTrue(sharpLine.LineBlurEffect is null && sharpLine.LineWeight == FontWeights.Bold, "当前聚焦演唱行卸载 BlurEffect 且锁定 Bold 字重防重排闪烁");
+        sharpLine.ApplyContinuousFocus(-1.2, lightBackdrop: false, browseClearFactor: 0.0, isPlaybackActiveLine: true);
+        AssertTrue(sharpLine.LineBlurEffect is null && sharpLine.BlurRadius == 0.0 && sharpLine.LineOpacity == 1.0, "前奏首句或视口钳制时当前播放行仍保持清晰零模糊与全不透明");
         sharpLine.ApplyContinuousFocus(2.5, lightBackdrop: false, browseClearFactor: 0.0, isPlaybackActiveLine: false);
         AssertTrue(sharpLine.LineBlurEffect is not null, "远行保持光学景深模糊效果");
+        AssertTrue(karaokeCs.Contains("isPreLineIntro") && karaokeCs.Contains("!isActive || manual || isPreLineIntro"), "前奏尚未进入首句时保持清晰纯色而非整行压暗成灰雾");
+        var nowPlayingCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Pages", "NowPlayingPageView.xaml.cs"));
+        AssertTrue(nowPlayingCs.Contains("LyricsItemsControl.Padding = new Thickness(10, padTop, 24, padBottom)"), "大屏歌词上下内边距随视口高度动态适配聚焦带");
+        AssertTrue(nowPlayingCs.Contains("ResetLyricsScrollForNewTrack()") && scrollCs.Contains("if (_isManualBrowsing) UpdateManualFocusFromViewport();"), "切歌清零滚动惯性与手动焦点，防止新曲首屏误高亮中间行");
         var sidebarCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "SidebarView.xaml.cs"));
         var glassCs = File.ReadAllText(Path.Combine(repoRoot, "clients", "windows", "CodaOmni.Windows", "Views", "Shell", "LiquidGlassSurface.xaml.cs"));
         AssertTrue(scrollCs.Contains("RequestScrollToActiveLyric") && scrollCs.Contains("DispatcherPriority.DataBind"), "歌词自动滚动使用高于 16ms 渲染定时器的 DataBind 与 LayoutUpdated 补位防卡死");

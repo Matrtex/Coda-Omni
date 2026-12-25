@@ -427,8 +427,6 @@ fun PlatformAuthDialog(
                     }
 
                     "sms" -> SmsLoginTabContent(
-                        countryCode = countryCode,
-                        onCountryCodeChange = { countryCode = it },
                         phone = phone,
                         onPhoneChange = { phone = it },
                         smsCode = smsCode,
@@ -440,7 +438,7 @@ fun PlatformAuthDialog(
                         onSendCode = {
                             scope.launch {
                                 busy = true
-                                val res = bridge.sendSmsCodeDetailed(platform.sourceId, phone, countryCode)
+                                val res = bridge.sendSmsCodeDetailed(platform.sourceId, phone, countryCode = "86")
                                 noticeMsg = res.message
                                 noticeIsError = !res.ok
                                 if (res.ok) smsCooldown = 60
@@ -450,7 +448,7 @@ fun PlatformAuthDialog(
                         onSubmit = {
                             scope.launch {
                                 busy = true
-                                val res = bridge.smsLoginDetailed(platform.sourceId, phone, smsCode, countryCode)
+                                val res = bridge.smsLoginDetailed(platform.sourceId, phone, smsCode, countryCode = "86")
                                 busy = false
                                 if (res.ok) onLoggedIn(res.nickname ?: "已认证听友")
                                 else {

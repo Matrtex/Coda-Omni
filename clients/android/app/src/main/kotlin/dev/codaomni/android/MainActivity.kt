@@ -80,7 +80,8 @@ import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.aggregateSearchBundleStreaming
 import dev.codaomni.shared.fetchAuthSummary
 import dev.codaomni.shared.fetchBootstrap
-import dev.codaomni.shared.fetchSourceLibraryLikedSongs
+import dev.codaomni.shared.fetchAccountLibrary
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -152,21 +153,21 @@ private fun CodaOmniAndroidApp(
     var headerAvatarBmp by remember { mutableStateOf<ImageBitmap?>(null) }
 
     val localTracks = remember { mutableStateListOf<SongModel>() }
-    val likedTracks = remember { mutableStateListOf<SongModel>().apply { addAll(localStore.loadLikedSongs()) } }
     val searchResults = remember { mutableStateListOf<SongModel>() }
     val searchArtistResults = remember { mutableStateListOf<ArtistItemModel>() }
     val searchAlbumResults = remember { mutableStateListOf<AlbumItemModel>() }
     val plugins = remember { mutableStateListOf<PluginSummaryModel>() }
     val feedState = remember {
-        AppFeedState().apply { seedHomeFromDiskSnapshot(localStore.loadHomeSnapshot()) }
+        AppFeedState(localStore).apply { seedHomeFromDiskSnapshot(localStore.loadHomeSnapshot()) }
     }
+    val library = feedState.library
     val homeListState = rememberLazyListState()
     val discoverListState = rememberLazyListState()
 
     val isLight = !isDarkTheme
     val spec = LiquidGlassSpec.of(isLight)
     var immersiveHeroActive by remember { mutableStateOf(false) }
-    val loggedInAccount = remember(authPlatforms) { authPlatforms.firstOrNull { it.loggedIn } }
+    val loggedInAccount = remember(authPlatforms) { authPlatforms.firstOrNull { it.enabled && it.loggedIn } }
 
     LaunchedEffect(activeTab) {
         immersiveHeroActive = false
@@ -192,49 +193,46 @@ private fun CodaOmniAndroidApp(
         }
     }
 
-    suspend fun refreshEngineData(forceRefresh: Boolean = false) {
+    suspend fun refreshEngineData(
+        forceRefresh: Boolean = false,
+        changedSource: String? = null,
+        resetAccounts: Boolean = false,
+    ) {
         val refreshId = ++refreshNonce
-        val online = bridge.checkHealth()
-        val nextPlugins = if (online) bridge.listPlugins() else emptyList()
-        val nextPlatforms = bridge.fetchAuthSummary()
-        if (refreshId != refreshNonce) return
-        bridgeOnline = online
-        plugins.clear()
-        plugins.addAll(nextPlugins)
-        authPlatforms = nextPlatforms
-        val firstLib = nextPlatforms.firstOrNull { it.enabled && it.loggedIn && it.hasLibrary }
-        // 原子并发刷新主页推荐与全部已登录平台云端歌单，并持久化首屏快照供下次冷启动秒显
-        val homeLikes = feedState.loadHomeAtomically(
-            bridge = bridge,
-            authPlatforms = nextPlatforms,
-            forceRefresh = forceRefresh,
-            likedSourceId = firstLib?.sourceId?.takeIf { likedTracks.isEmpty() },
-            onSnapshotReady = { localStore.saveHomeSnapshot(it) },
-        )
-        if (refreshId != refreshNonce) return
-        // 后台低优先级预热社区目录并同步最新平台权重，不阻塞首屏交互
-        scope.launch {
-            if (!feedState.hubCatalogInitialized) {
-                val cat = runCatching { bridge.fetchBootstrap() }.getOrNull()
-                if (refreshId != refreshNonce) return@launch
-                if (cat != null) {
-                    feedState.hubCatalog = cat
-                    feedState.hubCatalogInitialized = true
-                    val synced = bridge.fetchAuthSummary()
-                    if (refreshId != refreshNonce) return@launch
-                    if (synced.map { it.sourceId to it.order } != authPlatforms.map { it.sourceId to it.order }) {
-                        authPlatforms = synced
-                    }
-                }
+        val ticket = library.beginSync(changedSource, resetAccounts)
+        if (changedSource != null || resetAccounts) {
+            feedState.clearAccountCaches()
+            localStore.remove("home_bundle_snapshot_v1")
+        }
+        try {
+            val online = bridge.checkHealth()
+            val nextPlugins = if (online) bridge.listPlugins() else emptyList()
+            val nextPlatforms = bridge.fetchAuthSummary()
+            if (refreshId != refreshNonce) return
+            if (authPlatforms.isNotEmpty() && authPlatforms != nextPlatforms) feedState.clearAccountCaches()
+            bridgeOnline = online
+            plugins.clear()
+            plugins.addAll(nextPlugins)
+            authPlatforms = nextPlatforms
+            coroutineScope {
+                launch { library.sync(ticket, nextPlatforms, load = bridge::fetchAccountLibrary) }
+                feedState.loadHomeAtomically(
+                    bridge, nextPlatforms, forceRefresh = forceRefresh,
+                    onSnapshotReady = { localStore.saveHomeSnapshot(it) },
+                )
             }
-            if (likedTracks.isEmpty() && firstLib != null) {
-                val cloudLiked = homeLikes ?: runCatching {
-                    bridge.fetchSourceLibraryLikedSongs(firstLib.sourceId)
-                }.getOrDefault(emptyList())
-                if (refreshId == refreshNonce && likedTracks.isEmpty() && cloudLiked.isNotEmpty()) {
-                    likedTracks.addAll(cloudLiked)
-                    localStore.saveLikedSongs(likedTracks)
-                }
+        } finally {
+            library.finish(ticket)
+        }
+        if (refreshId != refreshNonce || feedState.hubCatalogInitialized) return
+        scope.launch {
+            val cat = runCatching { bridge.fetchBootstrap() }.getOrNull() ?: return@launch
+            if (refreshId != refreshNonce) return@launch
+            feedState.hubCatalog = cat
+            feedState.hubCatalogInitialized = true
+            val synced = bridge.fetchAuthSummary()
+            if (refreshId == refreshNonce && synced.map { it.sourceId to it.order } != authPlatforms.map { it.sourceId to it.order }) {
+                authPlatforms = synced
             }
         }
     }
@@ -426,13 +424,12 @@ private fun CodaOmniAndroidApp(
                     onConnectBridge = {
                         bridge.baseUrl = bridgeUrlInput; localStore.saveBridgeUrl(bridgeUrlInput)
                         scope.launch {
-                            refreshEngineData(forceRefresh = true)
+                            refreshEngineData(forceRefresh = true, resetAccounts = true)
                             playback.showToast(if (bridgeOnline) "已连接自托管 Bridge" else "已切换回端上直连模式")
                         }
                     },
                     plugins = plugins,
                     localTracks = localTracks,
-                    likedTracks = likedTracks,
                     recentTracks = remember(playback.records.size) { playback.records.map { it.song }.distinctBy { it.songKey } },
                     activeSongKey = playback.currentSong?.songKey,
                     activePlaylistKey = playback.activePlaylistKey,
@@ -446,29 +443,27 @@ private fun CodaOmniAndroidApp(
                     onEnqueueNext = { song -> playback.enqueueNext(song) },
                     onAddToQueue = { song -> playback.addToQueue(song) },
                     onStatusMessage = { msg -> syncStatus = msg; playback.showToast(msg) },
-                    onAuthChanged = { scope.launch { refreshEngineData(forceRefresh = true) } },
-                    onImportLikedSongs = { incoming ->
-                        val existing = likedTracks.map { it.songKey }.toSet()
-                        likedTracks.addAll(0, incoming.filter { it.songKey !in existing })
-                        localStore.saveLikedSongs(likedTracks)
+                    onAuthChanged = { source ->
+                        scope.launch { refreshEngineData(true, changedSource = source, resetAccounts = source == null) }
                     },
                     onImportLocalAudio = { audioPicker.launch(arrayOf("audio/*")) },
                     onRefreshAll = { scope.launch { refreshEngineData(forceRefresh = true) } },
                     onPushSync = {
                         scope.launch {
-                            val msg = if (bridge.pushSyncSnapshot(likedTracks)) "已推送 ${likedTracks.size} 首喜爱曲目" else "需先连接自托管 Bridge 服务才可跨端同步"
+                            val msg = if (bridge.pushSyncSnapshot(library.local)) "已推送 ${library.local.size} 首本机收藏" else "需先连接自托管 Bridge 服务才可跨端同步"
                             syncStatus = msg; playback.showToast(msg)
                         }
                     },
                     onPullSync = {
                         scope.launch {
-                            val existing = likedTracks.map { it.songKey }.toSet()
-                            val added = bridge.pullSyncLikedSongs().filter { it.songKey !in existing }
-                            likedTracks.addAll(0, added); localStore.saveLikedSongs(likedTracks)
-                            val msg = "已从云端合并 ${added.size} 首喜爱曲目"; syncStatus = msg; playback.showToast(msg)
+                            val refreshId = refreshNonce
+                            val pulled = bridge.pullSyncLikedSongs()
+                            if (refreshId != refreshNonce) return@launch
+                            val msg = "已合并 ${library.importLocal(pulled)} 首至本机收藏"
+                            syncStatus = msg; playback.showToast(msg)
                         }
                     },
-                    onInstallPluginUrl = { url -> scope.launch { if (bridge.installPluginFromUrl(url)) refreshEngineData(forceRefresh = true) } },
+                    onInstallPluginUrl = { url -> scope.launch { if (bridge.installPluginFromUrl(url)) refreshEngineData(true, resetAccounts = true) } },
                     onInstallLxScript = { code ->
                         scope.launch {
                             if (bridge.installLxScript(code)) { syncStatus = "已安装洛雪自定义音源"; playback.showToast("已安装洛雪自定义音源") }
@@ -476,7 +471,7 @@ private fun CodaOmniAndroidApp(
                     },
                     onTogglePluginMode = { p ->
                         val nextMode = if (p.mode == "enabled") "match-only" else "enabled"
-                        scope.launch { if (bridge.setPluginMode(p.id, nextMode)) refreshEngineData(forceRefresh = true) }
+                        scope.launch { if (bridge.setPluginMode(p.id, nextMode)) refreshEngineData(true, resetAccounts = true) }
                     },
                 )
 
@@ -572,8 +567,7 @@ private fun CodaOmniAndroidApp(
 
             AppPlaybackOverlays(
                 playback = playback,
-                localStore = localStore,
-                likedTracks = likedTracks,
+                library = library,
                 queueSheetOpen = queueSheetOpen,
                 nowPlayingOpen = nowPlayingOpen,
                 isLight = isLight,

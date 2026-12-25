@@ -268,7 +268,7 @@ function mergeTranslations(rows, transRows, toleranceSec) {
   }
 }
 
-export function parseLrc(raw, translationRaw, filterMetadata = true) {
+export function parseLrc(raw, translationRaw, filterMetadata = false) {
   let rows = parseAutoDetect(raw);
   if (translationRaw) mergeTranslations(rows, parseAutoDetect(translationRaw), 0.5);
 

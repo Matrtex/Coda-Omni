@@ -433,7 +433,7 @@ def _merge_aux_lines(lines: list[LyricLine], aux_lines: list[LyricLine], attr: s
 def parse_lrc(
     raw_lrc: str,
     translation_lrc: str | None = None,
-    filter_metadata: bool = True,
+    filter_metadata: bool = False,
     romanization_lrc: str | None = None,
 ) -> list[LyricLine]:
     lines = _parse_auto_detect(raw_lrc)

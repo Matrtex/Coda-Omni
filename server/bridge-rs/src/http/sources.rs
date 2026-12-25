@@ -10,6 +10,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
+
+const LIKED_CACHE_TTL_SECS: u64 = 180;
 
 pub(crate) async fn list_sources(State(st): State<Arc<BridgeState>>) -> Response {
     ok(json!({ "sources": st.plugin_manager.list_sources() }))
@@ -238,4 +241,171 @@ pub(crate) async fn get_source_library(
         "artists": artists,
         "recentSongs": recent_songs,
     }))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct LikedSongsPageQuery {
+    #[serde(default)]
+    offset: usize,
+    limit: Option<usize>,
+    #[serde(default)]
+    refresh: bool,
+}
+
+fn tag_song_list(val: Value, source_id: &str, source_name: &str) -> Vec<Value> {
+    let arr = match val {
+        Value::Array(list) => list,
+        Value::Object(mut obj) => ["items", "songs", "tracks"]
+            .iter()
+            .find_map(|key| match obj.remove(*key) {
+                Some(Value::Array(rows)) => Some(rows),
+                _ => None,
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    arr.into_iter()
+        .map(|mut item| {
+            if let Some(obj) = item.as_object_mut() {
+                obj.entry("sourceId")
+                    .or_insert_with(|| Value::String(source_id.to_string()));
+                obj.entry("sourceName")
+                    .or_insert_with(|| Value::String(source_name.to_string()));
+            }
+            media::rewrite_item_cover_proxy(&mut item);
+            item
+        })
+        .collect()
+}
+
+/// 分页拉取指定平台「我喜欢的音乐」：现代插件直接按页读取，旧插件自动切片回退并按 auth_epoch 隔离缓存。
+pub(crate) async fn get_source_liked_songs_page(
+    State(st): State<Arc<BridgeState>>,
+    Path(id): Path<String>,
+    Query(query): Query<LikedSongsPageQuery>,
+) -> Response {
+    let Some(rt) = st.plugin_manager.get_source_runtime(&id) else {
+        return err_resp(StatusCode::NOT_FOUND, format!("音源未启用或不存在: {id}"));
+    };
+    let src_name = rt.name.clone();
+    let offset = query.offset;
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let epoch = st.auth_store.get(&id).map(|s| s.updated_at).unwrap_or(0);
+    if query.refresh {
+        st.media_cache.remove_prefix(&format!("liked:{id}:"));
+    }
+    let page_key = format!("liked:{id}:{epoch}:page:{offset}:{limit}");
+    if let Some(cached) = st.media_cache.get(&page_key) {
+        return ok(cached);
+    }
+
+    // 优先调用插件原生分页方法 library@1.getLikedSongsPage(offset, limit)
+    if let Ok(raw) = st
+        .plugin_manager
+        .invoke_capability(
+            &id,
+            "library@1",
+            "getLikedSongsPage",
+            &[json!(offset), json!(limit), json!(query.refresh)],
+        )
+        .await
+    {
+        let arr_opt = raw
+            .get("items")
+            .or_else(|| raw.get("songs"))
+            .or_else(|| raw.get("tracks"))
+            .and_then(Value::as_array);
+        if let Some(arr) = arr_opt {
+            let items = tag_song_list(Value::Array(arr.clone()), &id, &src_name);
+            let count = items.len();
+            let next_offset = raw
+                .get("nextOffset")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize)
+                .unwrap_or(offset.saturating_add(count));
+            let total = raw
+                .get("total")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize)
+                .unwrap_or(next_offset)
+                .max(next_offset);
+            let has_more = raw
+                .get("hasMore")
+                .and_then(Value::as_bool)
+                .unwrap_or(count > 0 && next_offset < total);
+            let payload = json!({
+                "sourceId": id,
+                "items": items,
+                "total": total,
+                "offset": offset,
+                "limit": limit,
+                "nextOffset": next_offset,
+                "hasMore": has_more,
+            });
+            st.media_cache
+                .insert(page_key, payload.clone(), Duration::from_secs(LIKED_CACHE_TTL_SECS));
+            return ok(payload);
+        }
+    }
+
+    // 旧插件自动回退：缓存完整喜爱列表 180s 后按 offset/limit 切片返回一致分页结构
+    let full_key = format!("liked:{id}:{epoch}:full");
+    let full_items = if let Some(Value::Array(cached_all)) = st.media_cache.get(&full_key) {
+        cached_all
+    } else {
+        let valid_page = |val: &Value| {
+            val.is_array() || ["items", "songs", "tracks"].iter().any(|k| val[*k].is_array())
+        };
+        let fetched = if let Ok(raw_liked) = st
+            .plugin_manager
+            .invoke_capability(&id, "library@1", "getLikedSongs", &[])
+            .await
+        {
+            if valid_page(&raw_liked) {
+                Some(tag_song_list(raw_liked, &id, &src_name))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let all = match fetched {
+            Some(list) => list,
+            None => match st
+                .plugin_manager
+                .invoke_capability(&id, "library@1", "getUserLibrary", &[])
+                .await
+            {
+                Ok(full) => match full.get("likedSongs") {
+                    Some(v) if valid_page(v) => tag_song_list(v.clone(), &id, &src_name),
+                    _ if full.as_object().is_some_and(|o| o.contains_key("playlists")) => Vec::new(),
+                    _ => return err_resp(StatusCode::BAD_GATEWAY, "暂时无法获取喜欢的歌曲"),
+                },
+                Err(_) => return err_resp(StatusCode::BAD_GATEWAY, "暂时无法获取喜欢的歌曲"),
+            },
+        };
+        st.media_cache.insert(
+            full_key,
+            Value::Array(all.clone()),
+            Duration::from_secs(LIKED_CACHE_TTL_SECS),
+        );
+        all
+    };
+
+    let total = full_items.len();
+    let start = offset.min(total);
+    let end = start.saturating_add(limit).min(total);
+    let slice = full_items[start..end].to_vec();
+    let payload = json!({
+        "sourceId": id,
+        "items": slice,
+        "total": total,
+        "offset": start,
+        "limit": limit,
+        "nextOffset": end,
+        "hasMore": end < total,
+    });
+    st.media_cache
+        .insert(page_key, payload.clone(), Duration::from_secs(LIKED_CACHE_TTL_SECS));
+    ok(payload)
 }

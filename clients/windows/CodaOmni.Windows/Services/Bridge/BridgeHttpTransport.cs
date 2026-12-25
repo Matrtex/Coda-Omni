@@ -183,14 +183,18 @@ public sealed class BridgeHttpTransport
 
     private static string? ExtractAlbumId(JsonElement song)
     {
-        if (song.TryGetProperty("albumId", out var aid) && aid.ValueKind == JsonValueKind.String)
+        if (song.TryGetProperty("albumId", out var aid))
         {
-            var v = aid.GetString();
+            var v = aid.ValueKind == JsonValueKind.Number
+                ? (aid.TryGetInt64(out var n) ? n.ToString() : aid.GetRawText())
+                : aid.ValueKind == JsonValueKind.String ? aid.GetString() : null;
             if (!string.IsNullOrWhiteSpace(v)) return v;
         }
         if (song.TryGetProperty("album", out var al) && al.ValueKind == JsonValueKind.Object && al.TryGetProperty("id", out var idEl))
         {
-            var v = idEl.ValueKind == JsonValueKind.Number ? idEl.GetInt64().ToString() : idEl.GetString();
+            var v = idEl.ValueKind == JsonValueKind.Number
+                ? (idEl.TryGetInt64(out var n) ? n.ToString() : idEl.GetRawText())
+                : idEl.GetString();
             if (!string.IsNullOrWhiteSpace(v)) return v;
         }
         return null;

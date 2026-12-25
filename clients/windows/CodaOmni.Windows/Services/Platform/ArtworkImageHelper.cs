@@ -144,6 +144,20 @@ public static class ArtworkImageHelper
     private static long EstimateDecodedBytes(BitmapSource bm) =>
         (long)bm.PixelWidth * bm.PixelHeight * Math.Max(1, (bm.Format.BitsPerPixel + 7) / 8);
 
+    /// 同步读取内存缓存中的封面位图（不触发网络请求），供 3D 封面流首帧直出真实纹理避免占位闪烁。
+    public static BitmapSource? TryGetCachedBitmap(string? rawUrl, int decodeWidth = 384)
+    {
+        var resolved = ResolveImageUrl(rawUrl);
+        if (string.IsNullOrEmpty(resolved)) return null;
+        var norm = NormalizeDecodeWidth(decodeWidth);
+        if (TryGetCached($"{norm}|{resolved}", out var exact)) return exact;
+        foreach (var candidate in new[] { 400, 320, 640 })
+        {
+            if (candidate != norm && TryGetCached($"{candidate}|{resolved}", out var fallback)) return fallback;
+        }
+        return null;
+    }
+
     private static bool TryGetCached(string key, out BitmapSource bitmap)
     {
         if (Cache.TryGetValue(key, out var entry))
@@ -294,6 +308,22 @@ public static class ArtworkImageHelper
     }
 
     private static BitmapSource? DecodeDetachedBitmap(byte[] buffer, int length, int decodeWidth)
+    {
+        try
+        {
+            return DecodeDetachedCore(buffer, length, decodeWidth);
+        }
+        catch (Exception ex) when (ex is NotSupportedException or IOException or FileFormatException
+                                       or System.Runtime.InteropServices.COMException)
+        {
+            // 部分合法 JPEG（如仅含空 Exif\0\0 的 APP1 存根）会触发 WIC StreamRead，剥离 APP1 后重试一次。
+            var sanitized = ArtworkJpegHelper.StripApp1Segments(buffer, length);
+            if (sanitized is null) throw;
+            return DecodeDetachedCore(sanitized, sanitized.Length, decodeWidth);
+        }
+    }
+
+    private static BitmapSource? DecodeDetachedCore(byte[] buffer, int length, int decodeWidth)
     {
         using var ms = new MemoryStream(buffer, 0, length, writable: false);
         var decoded = new BitmapImage();

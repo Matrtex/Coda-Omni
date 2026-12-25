@@ -77,15 +77,24 @@
         </Grid>
 
         <shell:IosSquircleBorder Visibility="{Binding DetailLoadingVisibility}" CornerRadius="16"
-                                 Background="{DynamicResource WaterCardBgBrush}" Padding="24" Margin="0,0,0,20" ClipContent="False">
-            <TextBlock Text="正在加载专辑完整曲目列表…" FontSize="13"
+                                 Background="{DynamicResource WaterCardBgBrush}" Padding="24,30" Margin="0,0,0,20" ClipContent="False">
+            <shell:CodaLoadingIndicator Text="正在加载专辑完整曲目列表…" SubText="严格从当前来源平台读取" />
+        </shell:IosSquircleBorder>
+
+        <shell:IosSquircleBorder Visibility="{Binding AlbumEmptyStateVisibility}" CornerRadius="16"
+                                 Background="{DynamicResource WaterCardBgBrush}"
+                                 BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.7"
+                                 Padding="24" Margin="0,0,0,20" ClipContent="False">
+            <TextBlock Text="暂时未能加载到该专辑曲目，请返回重试" FontSize="13"
                        Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
         </shell:IosSquircleBorder>
 
         <!-- 编号曲目列表 -->
         <TextBlock Text="专辑曲目" FontSize="18" FontWeight="Bold"
+                   Visibility="{Binding HasAlbumTracksVisibility}"
                    Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" />
-        <ItemsControl ItemsSource="{Binding AlbumTracks}">
+        <ItemsControl ItemsSource="{Binding DisplayedAlbumTracks}"
+                      Visibility="{Binding HasAlbumTracksVisibility}">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
                     <ContentControl Style="{StaticResource LiquidTrackRowStyle}" Margin="0,0,0,1"
@@ -122,5 +131,12 @@
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
+        <StackPanel Margin="0,16,0,8" HorizontalAlignment="Center">
+            <shell:CodaLoadingIndicator IsCompact="True" Text="正在加载更多曲目…"
+                                        Visibility="{Binding AlbumLoadMoreLoadingVisibility}" />
+            <Button Content="加载更多" Click="OnLoadMoreAlbumClick"
+                    Visibility="{Binding AlbumLoadMoreButtonVisibility}"
+                    Style="{StaticResource GlassPillButtonStyle}" Padding="18,6.5" FontSize="12" />
+        </StackPanel>
     </StackPanel>
 </UserControl>

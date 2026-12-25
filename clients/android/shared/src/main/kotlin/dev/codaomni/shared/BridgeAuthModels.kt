@@ -311,15 +311,17 @@ suspend fun BridgeApiClient.cookieLogin(
     pluginEngine.cookieLogin(sourceId, cookie, authorization?.platform)
 }
 
-suspend fun BridgeApiClient.logoutAuth(sourceId: String) = withContext(Dispatchers.IO) {
-    if (remoteBridgeOnline) {
-        runCatching {
+suspend fun BridgeApiClient.logoutAuth(sourceId: String): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        if (remoteBridgeOnline) {
             val enc = URLEncoder.encode(sourceId, "UTF-8")
-            request("POST", "/api/sources/$enc/auth/logout", "{}")
+            val reply = request("POST", "/api/sources/$enc/auth/logout", "{}", expectedBaseUrl = baseUrl)
+            reply.optBoolean("ok", true) && !reply.optBoolean("loggedIn", false)
+        } else {
+            pluginEngine.logout(sourceId)
+            true
         }
-    } else {
-        pluginEngine.logout(sourceId)
-    }
+    }.getOrDefault(false)
 }
 
 suspend fun BridgeApiClient.togglePlatform(sourceId: String, enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
@@ -347,19 +349,7 @@ suspend fun BridgeApiClient.uninstallPlugin(pluginId: String): Boolean = withCon
 }
 
 suspend fun BridgeApiClient.fetchSourceLibraryLikedSongs(sourceId: String): List<SongModel> =
-    withContext(Dispatchers.IO) {
-        if (remoteBridgeOnline) {
-            return@withContext runCatching {
-                val enc = URLEncoder.encode(sourceId, "UTF-8")
-                val root = request("GET", "/api/sources/$enc/library")
-                val arr = root.optJSONArray("likedSongs") ?: return@runCatching emptyList()
-                buildList {
-                    for (i in 0 until arr.length()) add(parseSongObject(arr.getJSONObject(i), sourceId))
-                }
-            }.getOrDefault(emptyList())
-        }
-        pluginEngine.fetchSourceLibrary(sourceId).second
-    }
+    fetchAccountLibrary(sourceId)?.likedSongs.orEmpty()
 
 suspend fun BridgeApiClient.fetchBootstrap(refresh: Boolean = false): BootstrapCatalogModel = withContext(Dispatchers.IO) {
     if (remoteBridgeOnline) {

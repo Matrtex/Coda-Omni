@@ -1,9 +1,12 @@
 // Windows 主窗口动效与手势调度部分类：GPU 离屏纹理缓存 120fps 正在播放展开/收起、顶部抓手随鼠标下拉缩小与最大化拖拽还原。
 
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using CodaOmni.Windows.Services;
 
 namespace CodaOmni.Windows.Views;
@@ -215,6 +218,71 @@ public partial class MainWindow
             var barSpring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.22 };
             FloatingBarMotionHost.BeginAnimation(OpacityProperty, CreateSmoothAnim(null, 1.0, 240, easeIn));
             FloatingBarTranslate.BeginAnimation(TranslateTransform.YProperty, CreateSmoothAnim(null, 0.0, 290, barSpring));
+        }
+    }
+
+    private RenderTargetBitmap CaptureOuterBorderSnapshot()
+    {
+        var dpi = VisualTreeHelper.GetDpi(WindowOuterBorder);
+        var pxW = Math.Max(1, (int)Math.Round(WindowOuterBorder.ActualWidth * dpi.DpiScaleX));
+        var pxH = Math.Max(1, (int)Math.Round(WindowOuterBorder.ActualHeight * dpi.DpiScaleY));
+        var rtb = new RenderTargetBitmap(pxW, pxH, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        rtb.Render(WindowOuterBorder);
+        rtb.Freeze();
+        return rtb;
+    }
+
+    private Point GetThemeButtonOriginInBorder() =>
+        TopBarControls.GetThemeOriginIn(WindowOuterBorder);
+
+    private async Task ToggleThemeWithWaveAsync()
+    {
+        if (_isThemeWaveRunning) return;
+        var nextLight = !_vm.IsLightTheme;
+        if (WindowOuterBorder.ActualWidth <= 1 || WindowOuterBorder.ActualHeight <= 1)
+        {
+            if (ThemeWaveHost.IsActive) ThemeWaveHost.StopWave();
+            ApplyThemeMode(nextLight);
+            return;
+        }
+        _isThemeWaveRunning = true;
+        var waveLaunched = false;
+        try
+        {
+            var width = WindowOuterBorder.ActualWidth;
+            var height = WindowOuterBorder.ActualHeight;
+            var radius = WindowState == WindowState.Maximized ? 0.0 : OuterCornerRadius;
+            var origin = GetThemeButtonOriginInBorder();
+
+            // 连点切换时静默替换旧波纹，避免先解冻再冻结引起背景墙闪动。
+            ThemeWaveHost.StopWave(notifyStopped: false);
+            SearchHubPage?.SetAlbumWallTransitionPaused(true);
+            var oldSnapshot = CaptureOuterBorderSnapshot();
+            ThemeWaveHost.FreezeOldFrame(oldSnapshot, width, height, radius);
+
+            await Dispatcher.Yield(DispatcherPriority.Render);
+            ApplyThemeMode(nextLight);
+            await Dispatcher.Yield(DispatcherPriority.Render);
+            SyncLiquidGlassBackdrop();
+
+            var newSnapshot = CaptureOuterBorderSnapshot();
+            ThemeWaveHost.LaunchShaderWave(origin, oldSnapshot, newSnapshot, nextLight, width, height, radius);
+            waveLaunched = true;
+        }
+        finally
+        {
+            if (!waveLaunched) SearchHubPage?.SetAlbumWallTransitionPaused(false);
+            _isThemeWaveRunning = false;
+        }
+    }
+
+    private void HandleMainContentScrollNearBottom(ScrollChangedEventArgs sc)
+    {
+        if (sc.ExtentHeight <= 0 || sc.ViewportHeight <= 0) return;
+        if (sc.VerticalChange < 0) return;
+        if (sc.VerticalOffset + sc.ViewportHeight >= sc.ExtentHeight - 360.0)
+        {
+            _ = _vm.HandleMainScrollNearBottomAsync();
         }
     }
 }

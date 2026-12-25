@@ -75,7 +75,7 @@ fun HomeScreen(
     val userPlaylists = feedState.homeUserPlaylists
     val loadingFeed = feedState.homeLoading
 
-    var openedPlaylist by remember { mutableStateOf<PlaylistItemModel?>(null) }
+    var openedPlaylist by remember(feedState.accountRevision) { mutableStateOf<PlaylistItemModel?>(null) }
     var openedAlbum by remember { mutableStateOf<AlbumItemModel?>(null) }
     var albumDetail by remember { mutableStateOf<AlbumDetailModel?>(null) }
     var openedArtistReq by remember { mutableStateOf<Triple<String, String, String>?>(null) }
@@ -235,6 +235,11 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
+        }
+        if (feedState.library.syncing || loadingFeed) {
+            item(key = "home-library-sync") {
+                LibrarySyncStatus(true, spec, loading = authPlatforms.none { it.enabled && it.loggedIn && it.hasLibrary })
             }
         }
         if (loadingFeed && !hasAnyContent) {

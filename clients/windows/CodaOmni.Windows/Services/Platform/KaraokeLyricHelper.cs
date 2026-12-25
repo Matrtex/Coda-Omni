@@ -247,8 +247,15 @@ public static class KaraokeLyricHelper
         // 只原地替换变更字符的 Foreground 画刷（仅触发 AffectsRender），彻底杜绝 ClearType 亚像素重排与字体闪烁。
         var cache = EnsureRunCache(tb, text);
 
-        // 非激活行或手动滚动浏览态：还原各 Run 继承 TextBlock.Foreground，零 Inlines 重建闪动
-        if (!isActive || manual)
+        var posMs = GetPositionMs(tb);
+        var offsetMs = GetOffsetMs(tb);
+        var cursor = ComputeSungCharPosition(line, GetProgress(tb), posMs, offsetMs);
+        // 前奏尚未进入首句或刚踩在起点（游标近零）时保持实心聚焦色，避免从亮白骤降到暗色首阶。
+        var isPreLineIntro = (posMs + offsetMs) < line.StartMs
+            || (cursor <= 0.005 && (posMs + offsetMs - line.StartMs) <= 200);
+
+        // 非激活行、手动滚动浏览态或前奏等待态：还原各 Run 继承 TextBlock.Foreground，零 Inlines 重建闪动
+        if (!isActive || manual || isPreLineIntro)
         {
             if (cache.IsKaraokePainted)
             {
@@ -266,14 +273,6 @@ public static class KaraokeLyricHelper
         if (count == 0) return;
 
         var ramp = light ? LightRamp : DarkRamp;
-        var posMs = GetPositionMs(tb);
-        var offsetMs = GetOffsetMs(tb);
-        var cursor = ComputeSungCharPosition(line, GetProgress(tb), posMs, offsetMs);
-        // 切句边界防错帧：若当前时刻尚未到达本句起点，强制归零避免上一句残留 1.0 进度闪白 1 帧
-        if (line.Words is not { Count: > 0 } && posMs > 0 && (posMs + offsetMs) < line.StartMs)
-        {
-            cursor = 0.0;
-        }
 
         var quantizedCursor = Math.Clamp((int)Math.Round(cursor * RampSteps), 0, count * RampSteps);
         if (cache.IsKaraokePainted

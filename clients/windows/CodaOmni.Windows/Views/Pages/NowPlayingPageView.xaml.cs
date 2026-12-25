@@ -164,6 +164,20 @@ public partial class NowPlayingPageView : UserControl
 
     private void OnLyricsViewportSizeChanged(object sender, SizeChangedEventArgs e)
     {
+        var viewportH = LyricsScrollViewer.ViewportHeight;
+        if (viewportH > 1.0)
+        {
+            var padTop = Math.Round(Math.Max(160.0, viewportH * 0.38 - 34.0));
+            var padBottom = Math.Round(Math.Max(220.0, viewportH * 0.62));
+            if (Math.Abs(LyricsItemsControl.Padding.Top - padTop) > 2.0
+                || Math.Abs(LyricsItemsControl.Padding.Bottom - padBottom) > 2.0)
+            {
+                LyricsItemsControl.Padding = new Thickness(10, padTop, 24, padBottom);
+                if (IsVisible && _activeRightMode == "lyrics" && Vm is { ActiveLyricIndex: >= 0 } && !_isManualBrowsing)
+                    ScheduleLyricsLayoutScroll(instant: true);
+                return;
+            }
+        }
         if (IsVisible && _activeRightMode == "lyrics" && Vm is { ActiveLyricIndex: >= 0 } && !_isManualBrowsing)
         {
             RequestScrollToActiveLyric(instant: true);
@@ -177,6 +191,7 @@ public partial class NowPlayingPageView : UserControl
             _boundVm.IsContinuousLyricsStageActive = false;
             _boundVm.PropertyChanged -= OnVmPropertyChanged;
             _boundVm.ActiveLyricIndexChanged -= OnActiveLyricIndexChanged;
+            _boundVm.TrackResetRequested -= OnTrackResetRequested;
             _boundVm.LyricLines.CollectionChanged -= OnLyricLinesChanged;
         }
         _boundVm = DataContext as MainViewModel;
@@ -184,6 +199,7 @@ public partial class NowPlayingPageView : UserControl
         {
             _boundVm.PropertyChanged += OnVmPropertyChanged;
             _boundVm.ActiveLyricIndexChanged += OnActiveLyricIndexChanged;
+            _boundVm.TrackResetRequested += OnTrackResetRequested;
             _boundVm.LyricLines.CollectionChanged += OnLyricLinesChanged;
             SyncContinuousLyricsHostFlag();
             ApplyStageBokehBitmap(_boundVm.StageBokehBitmap, animate: false);
@@ -191,6 +207,20 @@ public partial class NowPlayingPageView : UserControl
             UpdateCommentSortVisuals();
             UpdateLoopModeVisuals();
         }
+    }
+
+    private void OnTrackResetRequested()
+    {
+        QualityPicker.Close(instant: true);
+        void ResetForTrack()
+        {
+            CommentsScrollViewer?.ScrollToVerticalOffset(0);
+            if (_activeRightMode == "comments" && IsVisible && Vm is not null)
+                _ = Vm.LoadCommentsForCurrentSongAsync();
+            ResetLyricsScrollForNewTrack();
+        }
+        if (Dispatcher.CheckAccess()) ResetForTrack();
+        else Dispatcher.BeginInvoke(ResetForTrack);
     }
 
     private void OnLyricLinesChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -222,14 +252,7 @@ public partial class NowPlayingPageView : UserControl
         }
         else if (e.PropertyName == nameof(MainViewModel.CurrentSong))
         {
-            QualityPicker.Close(instant: true);
-            Dispatcher.BeginInvoke(() =>
-            {
-                CommentsScrollViewer?.ScrollToVerticalOffset(0);
-                if (_activeRightMode == "comments" && IsVisible && Vm is not null)
-                    _ = Vm.LoadCommentsForCurrentSongAsync();
-                ClearManualLyricsBrowse(recenter: false);
-            });
+            OnTrackResetRequested();
         }
         else if (e.PropertyName is nameof(MainViewModel.CurrentTrackQualities) or nameof(MainViewModel.CurrentAudioQualityId))
         {

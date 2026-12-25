@@ -3,6 +3,7 @@
 using System.Diagnostics;
 using System.Net.Http;
 using System.Text.Json;
+using System.Windows;
 using CodaOmni.Windows.Models;
 
 namespace CodaOmni.Windows.ViewModels;
@@ -11,14 +12,30 @@ public sealed partial class MainViewModel
 {
     private readonly SemaphoreSlim _playlistSlots = new(3);
     private CancellationTokenSource? _playlistRequest;
-    private Dictionary<string, string> _playlistOwners = new(StringComparer.OrdinalIgnoreCase);
     private int _pluginVersion;
     private int _accountVersion;
     private int _catalogVersion;
     private bool _checkingCatalog;
+    private bool _isLoadingCatalog = true;
     private DateTimeOffset _nextPluginCheck;
     private static readonly TimeSpan PluginCheckInterval = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan PluginRetryInterval = TimeSpan.FromMinutes(5);
+
+    public bool IsLoadingCatalog
+    {
+        get => _isLoadingCatalog;
+        private set
+        {
+            if (SetField(ref _isLoadingCatalog, value))
+            {
+                OnPropertyChanged(nameof(CatalogLoadingVisibility));
+                OnPropertyChanged(nameof(NoRepoFeedVisibility));
+            }
+        }
+    }
+
+    public Visibility CatalogLoadingVisibility =>
+        IsLoadingCatalog && RepoFeedItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public async Task RefreshPluginsAsync()
     {
@@ -36,8 +53,13 @@ public sealed partial class MainViewModel
         }
     }
 
-    public Task RefreshPlatformAccountsAsync() =>
-        Task.WhenAll(RefreshAccountRowsAsync(), RefreshDirectoryAsync());
+    public Task RefreshPlatformAccountsAsync(string? signedInSource = null)
+    {
+        // 登录成功到账号摘要返回期间也不能显示旧账号的数据。
+        if (signedInSource is not null)
+            ForgetCloudLibraries(id => id.Equals(signedInSource, StringComparison.OrdinalIgnoreCase));
+        return Task.WhenAll(RefreshAccountRowsAsync(), RefreshDirectoryAsync());
+    }
 
     private const string CachedCatalogNotice = "未能获取最新目录，当前显示缓存，请稍后刷新";
 
@@ -46,6 +68,7 @@ public sealed partial class MainViewModel
         if (!refresh && _checkingCatalog) return false;
         if (refresh) _nextPluginCheck = DateTimeOffset.UtcNow + PluginRetryInterval;
         var version = ++_catalogVersion;
+        if (RepoFeedItems.Count == 0) IsLoadingCatalog = true;
         try
         {
             var snapshot = await _bridge.Plugins.GetBootstrapAsync(refresh);
@@ -61,6 +84,10 @@ public sealed partial class MainViewModel
                 ? "刷新目录失败，已保留上次结果，请稍后重试"
                 : "刷新目录失败，请检查网络和插件源后重试";
             return false;
+        }
+        finally
+        {
+            if (version == _catalogVersion) IsLoadingCatalog = false;
         }
     }
 
@@ -93,8 +120,9 @@ public sealed partial class MainViewModel
         }
     }
 
-    private async Task RefreshAccountRowsAsync()
+    private async Task RefreshAccountRowsAsync(bool refreshLikes = false)
     {
+        using var progress = BeginLibraryRefresh();
         var version = ++_accountVersion;
         _playlistRequest?.Cancel();
         List<PlatformAccountItem> accounts;
@@ -109,29 +137,78 @@ public sealed partial class MainViewModel
             return;
         }
         if (version != _accountVersion) return;
-        // 同平台切换账号后，旧歌单不能在新账号下保留到网络请求完成。
-        _cloudPlaylists.RemoveAll(p => !owners.TryGetValue(p.SourceId, out var owner)
-            || _playlistOwners.GetValueOrDefault(p.SourceId) != owner);
-        _playlistOwners = owners;
+        var sources = accounts.Where(p => p.Enabled && p.LoggedIn && p.HasLibrary)
+            .Select(p => p.SourceId).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        // 缺少稳定账号或会话标识时不能用相同昵称推断是原账号。
+        ForgetCloudLibraries(id => !sources.Contains(id, StringComparer.OrdinalIgnoreCase)
+            || !owners.TryGetValue(id, out var owner) || _cloudLibraries[id].Owner != owner);
+        foreach (var id in sources)
+            _cloudLibraries.TryAdd(id, new CloudLibrary(id, owners.GetValueOrDefault(id)));
         ReconcileRows(PlatformAccounts, accounts);
         OnPropertyChanged(nameof(LoggedInSummaryBadge));
         OnPropertyChanged(nameof(DesktopClientStatusText));
         NotifyCatalogStateChanged();
-        await RefreshCloudPlaylistsAsync();
+        progress.Syncing();
+        await RefreshCloudLibraryAsync(refreshLikes);
     }
 
     public async Task RefreshCloudPlaylistsAsync()
     {
+        using var progress = BeginLibraryRefresh();
+        progress.Syncing();
+        await RefreshCloudLibraryAsync(refreshLikes: true);
+    }
+
+    private void ForgetPluginLibraries(string pluginId)
+    {
+        _accountVersion++;
+        var sources = PlatformAccounts.Where(p => p.EffectivePluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase))
+            .Select(p => p.SourceId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        ForgetCloudLibraries(sources.Contains);
+    }
+
+    private void ForgetCloudLibraries(Func<string, bool> shouldRemove)
+    {
+        var removed = _cloudLibraries.Keys.Where(shouldRemove).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (removed.Count == 0) return;
+        _playlistRequest?.Cancel();
+        foreach (var id in removed)
+        {
+            if (_cloudLibraries.Remove(id, out var old)) old.Request?.Cancel();
+        }
+        _cloudPlaylists.RemoveAll(p => removed.Contains(p.SourceId));
+        if (ActivePlaylist is { IsCloud: true } playlist && removed.Contains(playlist.SourceId))
+        {
+            ActivePlaylistTracks.Clear();
+            if (ActivePage == "playlist") CloseActivePlaylist();
+            else
+            {
+                IsLoadingPlaylist = false;
+                ActivePlaylist = null;
+            }
+        }
+        RebuildUserPlaylists();
+        RebuildLikedSongs();
+        NotifyLikedActions();
+    }
+
+    private async Task RefreshCloudLibraryAsync(bool refreshLikes)
+    {
         _playlistRequest?.Cancel();
         using var request = new CancellationTokenSource();
         _playlistRequest = request;
-        var sources = PlatformAccounts.Where(p => p.Enabled && p.LoggedIn && p.HasLibrary)
-            .Select(p => p.SourceId).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        _cloudPlaylists.RemoveAll(p => !sources.Contains(p.SourceId, StringComparer.OrdinalIgnoreCase));
         RebuildUserPlaylists();
         try
         {
-            await Task.WhenAll(sources.Select(id => RefreshPlaylistSourceAsync(id, request.Token)));
+            // 先让轻量歌单摘要进入并发队列，喜欢列表在同一平台的摘要之后补齐。
+            var sources = _cloudLibraries.Values.ToArray();
+            await Task.WhenAll(sources.Select(async source =>
+            {
+                await RefreshPlaylistSourceAsync(source.SourceId, request.Token);
+                if (request.IsCancellationRequested || !IsCurrentLibrary(source)) return;
+                if (refreshLikes || source.Songs is null || source.Pending is not null)
+                    await RefreshLikesAsync(source);
+            }));
         }
         finally
         {

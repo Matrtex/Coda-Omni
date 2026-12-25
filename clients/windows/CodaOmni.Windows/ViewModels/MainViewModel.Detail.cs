@@ -26,6 +26,7 @@ public sealed partial class MainViewModel
     private string _selectedCollectionGroupKey = "all";
     private bool _isLoadingDetail;
     private int _artistSongsColumns = 3;
+    private int _artistAlbumColumns = 5;
     private int _artistLoadGen;
     private int _albumLoadGen;
 
@@ -76,6 +77,27 @@ public sealed partial class MainViewModel
     public Visibility HasArtistLatestAlbumVisibility =>
         ArtistLatestAlbum is not null ? Visibility.Visible : Visibility.Collapsed;
     public IEnumerable<SongItem> ArtistTopSongsPreview => ArtistHotSongs.Take(Math.Clamp(_artistSongsColumns, 2, 4) * 3);
+    public IEnumerable<AlbumItem> ArtistAlbumsPreview => ArtistAlbums.Take(Math.Clamp(_artistAlbumColumns, 4, 8) * 2);
+    public int ArtistTotalSongsCount => Math.Max(ActiveArtist?.MusicSize ?? 0, ArtistHotSongs.Count);
+    public int ArtistTotalAlbumsCount => Math.Max(ActiveArtist?.AlbumSize ?? 0, ArtistAlbums.Count);
+    public string ArtistSongsMoreLabel =>
+        ArtistTotalSongsCount > ArtistTopSongsPreview.Count()
+            ? $"全部 {ArtistTotalSongsCount} 首"
+            : (ArtistTotalSongsCount > 0 ? $"{ArtistTotalSongsCount} 首" : string.Empty);
+    public string ArtistAlbumsMoreLabel =>
+        ArtistTotalAlbumsCount > ArtistAlbumsPreview.Count()
+            ? $"全部 {ArtistTotalAlbumsCount} 张专辑"
+            : (ArtistTotalAlbumsCount > 0 ? $"{ArtistTotalAlbumsCount} 张" : string.Empty);
+    public Visibility ArtistEmptyStateVisibility =>
+        !IsLoadingDetail && ActiveArtist is not null && ArtistHotSongs.Count == 0 && ArtistAlbums.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    public Visibility HasAlbumTracksVisibility =>
+        DisplayedAlbumTracks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility AlbumEmptyStateVisibility =>
+        !IsLoadingDetail && ActiveAlbum is not null && DisplayedAlbumTracks.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
     public void UpdateArtistSongsColumns(int columns)
     {
@@ -83,6 +105,16 @@ public sealed partial class MainViewModel
         if (_artistSongsColumns == clamped) return;
         _artistSongsColumns = clamped;
         OnPropertyChanged(nameof(ArtistTopSongsPreview));
+        OnPropertyChanged(nameof(ArtistSongsMoreLabel));
+    }
+
+    public void UpdateArtistAlbumColumns(int columns)
+    {
+        var clamped = Math.Clamp(columns, 4, 8);
+        if (_artistAlbumColumns == clamped) return;
+        _artistAlbumColumns = clamped;
+        OnPropertyChanged(nameof(ArtistAlbumsPreview));
+        OnPropertyChanged(nameof(ArtistAlbumsMoreLabel));
     }
     public string FollowArtistIconKey => IsActiveArtistFollowed ? "starFill" : "starOutline";
     public string ArtistBioText =>
@@ -119,12 +151,15 @@ public sealed partial class MainViewModel
     public void OpenHomeCollection(string sectionKey)
     {
         PushCurrentDetailHistory();
+        ClearCollectionRemotePaging();
         CollectionPlaylists.Clear();
         CollectionPlaylistGroups.Clear();
         CollectionGroupFilters.Clear();
         CollectionArtists.Clear();
         CollectionAlbums.Clear();
         CollectionTracks.Clear();
+        DisplayedCollectionTracks.Clear();
+        DisplayedCollectionAlbums.Clear();
         var topicLabel = !string.IsNullOrWhiteSpace(ActiveSearchQuery)
             ? ActiveSearchQuery.Trim()
             : SearchDiscoveryTopic;
@@ -183,13 +218,19 @@ public sealed partial class MainViewModel
                 _activeCollectionKind = "tracks";
                 ActiveCollectionTitle = ActiveArtist is null ? "热门单曲" : $"{ActiveArtist.Name} · 热门单曲";
                 foreach (var t in ArtistHotSongs) CollectionTracks.Add(t);
-                ActiveCollectionSubtitle = $"共 {CollectionTracks.Count} 首热门作品";
+                ConfigureArtistCollectionPaging("artist_songs", ActiveArtist, CollectionTracks.Count, ArtistTotalSongsCount);
+                ActiveCollectionSubtitle = ArtistTotalSongsCount > CollectionTracks.Count
+                    ? $"共 {ArtistTotalSongsCount} 首热门作品 · 已加载 {CollectionTracks.Count} 首"
+                    : $"共 {CollectionTracks.Count} 首热门作品";
                 break;
             case "artist-albums":
                 _activeCollectionKind = "albums";
                 ActiveCollectionTitle = ActiveArtist is null ? "全部专辑" : $"{ActiveArtist.Name} · 全部专辑";
                 foreach (var al in ArtistAlbums) CollectionAlbums.Add(al);
-                ActiveCollectionSubtitle = $"共 {CollectionAlbums.Count} 张发行专辑";
+                ConfigureArtistCollectionPaging("artist_albums", ActiveArtist, CollectionAlbums.Count, ArtistTotalAlbumsCount);
+                ActiveCollectionSubtitle = ArtistTotalAlbumsCount > CollectionAlbums.Count
+                    ? $"共 {ArtistTotalAlbumsCount} 张发行专辑 · 已加载 {CollectionAlbums.Count} 张"
+                    : $"共 {CollectionAlbums.Count} 张发行专辑";
                 break;
             default:
                 _activeCollectionKind = "tracks";
@@ -200,12 +241,17 @@ public sealed partial class MainViewModel
                 break;
         }
 
+        SyncDisplayedCollectionItems(reset: true);
         OnPropertyChanged(nameof(CollectionGroupedPlaylistsVisibility));
         OnPropertyChanged(nameof(CollectionPlaylistsVisibility));
         OnPropertyChanged(nameof(CollectionArtistsVisibility));
         OnPropertyChanged(nameof(CollectionAlbumsVisibility));
         OnPropertyChanged(nameof(CollectionTracksVisibility));
         ActivePage = "collection";
+        if (_activeCollectionKind == "tracks" && CollectionTracks.Count == 0 && _collectionRemoteHasMore)
+            _ = LoadMoreCollectionItemsAsync();
+        else if (_activeCollectionKind == "albums" && CollectionAlbums.Count == 0 && _collectionRemoteHasMore)
+            _ = LoadMoreCollectionItemsAsync();
     }
 
     public void SelectCollectionGroupFilter(string groupKey)
@@ -324,8 +370,9 @@ public sealed partial class MainViewModel
             if (_artistLoadGen != gen) return;
             if (res.HasValue)
             {
-                var topSongs = res.Value.HotSongs.Take(24).ToList();
-                var topAlbums = res.Value.Albums.Take(24).ToList();
+                // 保留平台返回的完整首批歌曲与专辑，首屏仅按预览数量展示。
+                var topSongs = res.Value.HotSongs.ToList();
+                var topAlbums = res.Value.Albums.ToList();
                 if (_artistDetailCache.Count > 48) _artistDetailCache.Clear();
                 _artistDetailCache[cacheKey] = new CachedArtistDetail(
                     DateTimeOffset.UtcNow + DetailCacheTtl,
@@ -375,6 +422,7 @@ public sealed partial class MainViewModel
             ActiveAlbum = cached.Album;
             AlbumTracks.Clear();
             foreach (var t in cached.Tracks) AlbumTracks.Add(t);
+            SyncDisplayedAlbumTracks(reset: true);
             IsLoadingDetail = false;
             ActivePage = "album";
             NotifyAlbumDetailChanged();
@@ -383,6 +431,7 @@ public sealed partial class MainViewModel
 
         ActiveAlbum = placeholder;
         AlbumTracks.Clear();
+        SyncDisplayedAlbumTracks(reset: true);
         ActivePage = "album";
         NotifyAlbumDetailChanged();
 
@@ -401,6 +450,7 @@ public sealed partial class MainViewModel
                 ActiveAlbum = res.Value.Album;
                 AlbumTracks.Clear();
                 foreach (var t in res.Value.Tracks) AlbumTracks.Add(t);
+                SyncDisplayedAlbumTracks(reset: true);
             }
         }
         finally
@@ -495,6 +545,12 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(ArtistLatestAlbum));
         OnPropertyChanged(nameof(HasArtistLatestAlbumVisibility));
         OnPropertyChanged(nameof(ArtistTopSongsPreview));
+        OnPropertyChanged(nameof(ArtistAlbumsPreview));
+        OnPropertyChanged(nameof(ArtistTotalSongsCount));
+        OnPropertyChanged(nameof(ArtistTotalAlbumsCount));
+        OnPropertyChanged(nameof(ArtistSongsMoreLabel));
+        OnPropertyChanged(nameof(ArtistAlbumsMoreLabel));
+        OnPropertyChanged(nameof(ArtistEmptyStateVisibility));
         OnPropertyChanged(nameof(ArtistBioText));
         OnPropertyChanged(nameof(IsActiveArtistFollowed));
         OnPropertyChanged(nameof(FollowArtistGlyph));
@@ -504,5 +560,6 @@ public sealed partial class MainViewModel
     private void NotifyAlbumDetailChanged()
     {
         OnPropertyChanged(nameof(HasAlbumDescVisibility));
+        NotifyAlbumPaginationState();
     }
 }

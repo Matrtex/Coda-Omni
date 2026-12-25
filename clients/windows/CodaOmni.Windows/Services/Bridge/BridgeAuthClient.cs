@@ -87,9 +87,8 @@ public sealed class BridgeAuthClient
                         avatarUrl = "https://" + avatarUrl[7..];
                     }
                 }
-                if (!owners.ContainsKey(sourceId) && auth.TryGetProperty("updatedAt", out var updated)
-                    && updated.ValueKind == JsonValueKind.Number)
-                    owners[sourceId] = "session:" + updated;
+                if (auth.TryGetProperty("updatedAt", out var updated) && updated.ValueKind == JsonValueKind.Number)
+                    owners[sourceId] = owners.GetValueOrDefault(sourceId) + "|session:" + updated;
                 var memberLabel = string.Empty;
                 if (auth.TryGetProperty("membership", out var mem) && mem.ValueKind == JsonValueKind.Object)
                 {
@@ -325,13 +324,18 @@ public sealed class BridgeAuthClient
         return doc is not null;
     }
 
-    public async Task LogoutAsync(string sourceId)
+    public async Task<bool> LogoutAsync(string sourceId)
     {
-        await _transport.PostJsonAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/logout", new { });
+        using var doc = await _transport.PostJsonAsync($"/api/sources/{Uri.EscapeDataString(sourceId)}/auth/logout", new { });
+        return doc is not null
+            && (!doc.RootElement.TryGetProperty("error", out var errEl) || errEl.ValueKind == JsonValueKind.Null
+                || (errEl.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(errEl.GetString())))
+            && (!doc.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind == JsonValueKind.True)
+            && (!doc.RootElement.TryGetProperty("loggedIn", out var logged) || logged.ValueKind == JsonValueKind.False);
     }
 
     public async Task<(List<UserPlaylistItem> Playlists, List<SongItem> LikedSongs)> FetchLibraryAsync(
-        string sourceId, bool summary = false, CancellationToken cancellationToken = default)
+        string sourceId, bool summary = false, CancellationToken cancellationToken = default, bool requireLikes = false)
     {
         var playlists = new List<UserPlaylistItem>();
         var songs = new List<SongItem>();
@@ -341,6 +345,9 @@ public sealed class BridgeAuthClient
         response.EnsureSuccessStatusCode();
         using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (doc.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(error.GetString()))
+            throw new JsonException("资料库请求失败");
 
         if (doc.RootElement.TryGetProperty("playlists", out var plArr) && plArr.ValueKind == JsonValueKind.Array)
         {
@@ -383,7 +390,7 @@ public sealed class BridgeAuthClient
                     CreatorName = creatorName,
                 });
             }
-            if (summary && plArr.GetArrayLength() != 0 && playlists.Count == 0)
+            if (plArr.GetArrayLength() != 0 && playlists.Count == 0)
                 throw new JsonException("歌单摘要内容无效");
         }
         else if (summary)
@@ -396,13 +403,17 @@ public sealed class BridgeAuthClient
         {
             foreach (var el in arr.EnumerateArray())
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var song = BridgeHttpTransport.ParseSongElement(el, sourceId);
                 if (!string.IsNullOrWhiteSpace(song.Id) && !string.IsNullOrWhiteSpace(song.Title))
                 {
                     songs.Add(song);
                 }
             }
+            if (requireLikes && arr.GetArrayLength() > 0 && songs.Count == 0)
+                throw new JsonException("喜欢曲目列表无效");
         }
+        else if (requireLikes) throw new JsonException("资料库缺少喜欢曲目列表");
         return (playlists, songs);
     }
 
@@ -410,6 +421,56 @@ public sealed class BridgeAuthClient
     {
         var (_, liked) = await FetchLibraryAsync(sourceId);
         return liked;
+    }
+
+    public async Task<PagedSongsPayload> FetchLikedSongsPageAsync(
+        string sourceId,
+        int offset = 0,
+        int limit = 50,
+        bool refresh = false,
+        CancellationToken cancellationToken = default)
+    {
+        var safeOffset = Math.Max(0, offset);
+        var safeLimit = Math.Clamp(limit, 1, 200);
+        var path = $"/api/sources/{Uri.EscapeDataString(sourceId)}/liked-songs?offset={safeOffset}&limit={safeLimit}"
+            + (refresh ? "&refresh=true" : string.Empty);
+        using var response = await _transport.Http.GetAsync(_transport.BuildUrl(path), cancellationToken)
+            .ConfigureAwait(false);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound && safeOffset == 0)
+        {
+            // 兼容尚未升级分页接口的旧版 Bridge 服务。
+            var (_, liked) = await FetchLibraryAsync(sourceId, summary: false, cancellationToken, requireLikes: true)
+                .ConfigureAwait(false);
+            return new PagedSongsPayload(liked, liked.Count, liked.Count, false, sourceId);
+        }
+        response.EnsureSuccessStatusCode();
+        using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(error.GetString()))
+            throw new JsonException("喜欢的歌曲请求失败");
+
+        var items = new List<SongItem>();
+        if (root.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in arr.EnumerateArray())
+            {
+                var song = BridgeHttpTransport.ParseSongElement(el, sourceId);
+                if (!string.IsNullOrWhiteSpace(song.Id) && !string.IsNullOrWhiteSpace(song.Title))
+                    items.Add(song);
+            }
+        }
+        var nextOffset = root.TryGetProperty("nextOffset", out var noEl) && noEl.ValueKind == JsonValueKind.Number
+            ? noEl.GetInt32()
+            : safeOffset + items.Count;
+        var total = root.TryGetProperty("total", out var totEl) && totEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(totEl.GetInt32(), nextOffset)
+            : nextOffset;
+        var hasMore = root.TryGetProperty("hasMore", out var hmEl)
+            ? hmEl.ValueKind == JsonValueKind.True
+            : items.Count > 0 && nextOffset < total;
+        return new PagedSongsPayload(items, total, nextOffset, hasMore, sourceId);
     }
 
     public async Task<List<SongItem>> FetchPlaylistTracksAsync(string sourceId, string playlistId)
