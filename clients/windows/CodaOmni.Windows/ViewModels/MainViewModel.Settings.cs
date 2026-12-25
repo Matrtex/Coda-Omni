@@ -1,4 +1,4 @@
-// Windows 原生主视图模型设置与热更新分部：管理音质偏好、关于信息、GitHub Release 检测与静默热更新流程。
+// Windows 原生主视图模型设置与更新分部：管理音质偏好、关于信息、GitHub Release 检测与静默更新流程。
 
 using System.Diagnostics;
 using System.IO;
@@ -16,7 +16,7 @@ public sealed partial class MainViewModel
     private string _closeBehavior = "ask";
     private double? _desktopLyricsCenterX;
     private double? _desktopLyricsTop;
-    private string _updateStatusText = "当前版本 v0.1.16 · 点击「检查更新」获取最新发行版与热更新";
+    private string _updateStatusText = "当前版本 v0.1.16 · 点击「检查更新」获取最新发行版";
     private string _latestVersionLabel = "v0.1.16";
     private string _releaseNotesText = "Coda-Omni 是一款跨全平台纯净原生音乐客户端，采用 PolyForm Noncommercial 1.0.0 开源协议，坚持零 WebView、高性能与液态玻璃美学。";
     private string _releaseUrl = "https://github.com/Matrtex/Coda-Omni/releases";
@@ -248,7 +248,7 @@ public sealed partial class MainViewModel
 
     public async Task HotRefreshRuntimeAsync()
     {
-        UpdateStatusText = "正在热刷新内置多平台适配规则与网关配置…";
+        UpdateStatusText = "正在刷新内置多平台适配规则与网关配置…";
         var msg = await _bridge.Update.HotRefreshAsync();
         await RefreshPlatformAccountsAsync();
         await RefreshRecommendAsync();
@@ -268,7 +268,7 @@ public sealed partial class MainViewModel
 
         IsDownloadingUpdate = true;
         UpdateDownloadPercent = 4;
-        UpdateStatusText = $"正在下载热更新安装包 {_updateAssetName}…";
+        UpdateStatusText = $"正在下载更新安装包 {_updateAssetName}…";
         try
         {
             var version = LatestVersionLabel.TrimStart('v', 'V');

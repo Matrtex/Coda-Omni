@@ -1,4 +1,4 @@
-// Windows 设置与关于页面后台逻辑：转发主题波纹切换、音质偏好、网络代理热生效与测试、关闭常驻、桌面歌词与静默热更新。
+// Windows 设置与关于页面后台逻辑：转发主题波纹切换、音质偏好、网络代理热生效与测试、关闭常驻、桌面歌词与静默更新。
 
 using System.ComponentModel;
 using System.Diagnostics;

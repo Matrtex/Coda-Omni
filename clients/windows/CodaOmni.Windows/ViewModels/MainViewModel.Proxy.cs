@@ -184,7 +184,7 @@ public sealed partial class MainViewModel
 
     public string ProxyScopeHintText => _proxyScope == "global"
         ? "全部海外更新、海外音乐插件与国内曲库插件统一经由代理访问"
-        : "推荐：仅 GitHub 热更新与海外音乐插件经由代理，国内曲库插件直连避免版权受限";
+        : "推荐：仅 GitHub 更新与海外音乐插件经由代理，国内曲库插件直连避免版权受限";
 
     private void LoadLocalProxyFields(WindowsAppSettings saved)
     {
@@ -242,7 +242,7 @@ public sealed partial class MainViewModel
             _proxyScope = remote.Config.Scope == "global" ? "global" : "overseas";
             EffectiveProxyDisplay = remote.EffectiveProxy;
             ProxyStatusHint = remote.Active
-                ? $"代理已生效（{remote.EffectiveProxy}），无需重启立即用于热更新与海外音源"
+                ? $"代理已生效（{remote.EffectiveProxy}），无需重启立即用于更新与海外音源"
                 : (_proxyMode == "direct"
                     ? "当前已切换为直连模式"
                     : "跟随系统模式：当前系统未开启全局代理，按直连访问");
