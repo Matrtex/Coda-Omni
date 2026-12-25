@@ -2,9 +2,17 @@
 
 #[cfg(feature = "playback")]
 pub mod audio;
+#[cfg(feature = "playback")]
+mod backend;
 pub mod ffi;
 #[cfg(feature = "playback")]
 mod input;
 pub mod lyrics;
+#[cfg(feature = "playback")]
+mod playback;
+#[cfg(all(test, feature = "playback"))]
+mod recovery_tests;
+#[cfg(feature = "playback")]
+mod rt;
 #[cfg(all(test, feature = "playback"))]
 mod tests;
