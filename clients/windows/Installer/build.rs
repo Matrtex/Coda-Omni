@@ -48,8 +48,7 @@ fn main() {
         out.join("version.h"),
         format!(
             "#define APP_VERSION \"{version}\"\n#define APP_NUMBERS {},0\n#define APP_PRODUCT \"{product}\"\n#define SETUP_FILE \"{setup}\"\n\
-             #define SETUP_TITLE \"{product}  ·  离线安装\"\n\
-             #define SETUP_EXIT \"请先退出正在运行的 {product}。\"\n\
+             #define SETUP_TITLE \"{product} 安装程序\"\n\
              #define SETUP_START \"完成后启动 {product}(&L)\"\n\
              #define SETUP_DESC \"{product} 离线安装与维护\"\n",
             numbers.join(",")
