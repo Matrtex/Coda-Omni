@@ -68,6 +68,29 @@ pub(super) fn parse_comment_entry(raw: &str, is_note: bool) -> CommentEntry<'_> 
     }
 }
 
+/// 格式化评论点赞数为克制中文数字（如 `128`、`1.2万`、`1.2亿`），0 赞不展示。
+pub(super) fn format_like_count(likes: u64) -> Option<String> {
+    if likes == 0 {
+        None
+    } else if likes < 10_000 {
+        Some(likes.to_string())
+    } else if likes < 100_000_000 {
+        let tenths = likes / 1_000;
+        if tenths.is_multiple_of(10) || tenths >= 1000 {
+            Some(format!("{}万", tenths / 10))
+        } else {
+            Some(format!("{}.{}万", tenths / 10, tenths % 10))
+        }
+    } else {
+        let tenths = likes / 10_000_000;
+        if tenths.is_multiple_of(10) || tenths >= 1000 {
+            Some(format!("{}亿", tenths / 10))
+        } else {
+            Some(format!("{}.{}亿", tenths / 10, tenths % 10))
+        }
+    }
+}
+
 /// 估算折行评论正文高度，避免长评截断或行间重叠。
 pub(super) fn estimate_comment_body_height(body: &str, width: f32) -> f32 {
     let max_w = width.max(80.);
@@ -217,7 +240,7 @@ pub(super) fn render_comments(
         let note_count = m.online.local_notes.len();
         let total_rows = note_count + m.online.comments.len();
         for idx in 0..total_rows {
-            let (author, subtitle, body, avatar_url, initial) = if idx < note_count {
+            let (author, subtitle, body, avatar_url, initial, likes) = if idx < note_count {
                 let raw = m.online.local_notes[idx].clone();
                 let parsed = parse_comment_entry(&raw, true);
                 (
@@ -226,6 +249,7 @@ pub(super) fn render_comments(
                     parsed.body.to_string(),
                     String::new(),
                     parsed.initial,
+                    0u64,
                 )
             } else {
                 let c = &m.online.comments[idx - note_count];
@@ -235,7 +259,15 @@ pub(super) fn render_comments(
                     c.author.clone()
                 };
                 let initial = author.chars().next().unwrap_or('评');
-                (author, None, c.body.clone(), c.avatar.clone(), initial)
+                let sub = (!c.time.is_empty()).then(|| c.time.clone());
+                (
+                    author,
+                    sub,
+                    c.body.clone(),
+                    c.avatar.clone(),
+                    initial,
+                    c.likes,
+                )
             };
             let header_h = if subtitle.is_some() { 34. } else { 20. };
             let body_h = estimate_comment_body_height(&body, body_w);
@@ -257,14 +289,46 @@ pub(super) fn render_comments(
                     p.text(glyph, avatar, 13., CenterBold, theme.ink, theme.primary)?;
                 }
                 let tx = x + 46.;
+                let like_label = format_like_count(likes);
+                let like_w = like_label.as_ref().map_or(0., |text| {
+                    let text_w: f32 = text
+                        .chars()
+                        .map(|c| if c.is_ascii() { 6.8 } else { 11.5 })
+                        .sum();
+                    (16. + text_w).min(body_w * 0.42)
+                });
+                let author_w = if like_w > 0. {
+                    (body_w - like_w - 10.).max(40.)
+                } else {
+                    body_w
+                };
                 p.text(
                     &author,
-                    rect(tx, t + 12., body_w, 20.),
+                    rect(tx, t + 12., author_w, 20.),
                     13.,
                     Bold,
                     theme.ink,
                     theme.primary,
                 )?;
+                if let Some(like_text) = like_label.as_deref() {
+                    let badge_left = tx + body_w - like_w;
+                    p.text(
+                        "\u{e8e1}",
+                        rect(badge_left, t + 12., 13., 20.),
+                        11.,
+                        Icon,
+                        theme.muted,
+                        theme.small,
+                    )?;
+                    p.text(
+                        like_text,
+                        rect(badge_left + 15., t + 12., (like_w - 15.).max(1.), 20.),
+                        11.5,
+                        Text,
+                        theme.muted,
+                        theme.small,
+                    )?;
+                }
                 if let Some(sub) = subtitle.as_deref() {
                     p.text(
                         sub,

@@ -2,17 +2,13 @@
 
 use super::{
     lyrics_flow::{
-        karaoke_runs, quantize_width, row_text_width, LyricsFlow, PRIMARY_BASELINE,
-        PRIMARY_FONT_SIZE, PRIMARY_LINE_HEIGHT, SUB_BASELINE, SUB_FONT_SIZE, SUB_LINE_HEIGHT,
+        karaoke_runs, quantize_scale, quantize_width, row_text_width_scaled, LyricsFlow,
+        PRIMARY_BASELINE, PRIMARY_FONT_SIZE, PRIMARY_LINE_HEIGHT, SUB_BASELINE, SUB_FONT_SIZE,
+        SUB_LINE_HEIGHT,
     },
     rgba, Paint, Rect,
 };
-use std::{
-    cell::{OnceCell, RefCell},
-    collections::HashMap,
-    mem::ManuallyDrop,
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, mem::ManuallyDrop, rc::Rc};
 use windows::{
     core::{w, Interface, Result},
     Win32::Graphics::{
@@ -24,7 +20,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 const WRAPPED_CACHE_LIMIT: usize = 512;
 
-type WrappedKey = (String, bool, u32);
+type WrappedKey = (String, bool, u32, u16);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct WrappedMetrics {
@@ -40,14 +36,14 @@ struct CachedWrapped {
 }
 
 struct CachedFlow {
-    signature: (u32, bool, u64),
+    signature: (u32, bool, u64, u16),
     line_count: usize,
     flow: Rc<LyricsFlow>,
 }
 
 pub(crate) struct LyricsPaint {
-    primary_fmt: OnceCell<IDWriteTextFormat>,
-    sub_fmt: OnceCell<IDWriteTextFormat>,
+    primary_fmt: RefCell<Option<(u16, IDWriteTextFormat)>>,
+    sub_fmt: RefCell<Option<(u16, IDWriteTextFormat)>>,
     wrapped: RefCell<HashMap<WrappedKey, CachedWrapped>>,
     flow: RefCell<Option<CachedFlow>>,
 }
@@ -55,41 +51,49 @@ pub(crate) struct LyricsPaint {
 impl LyricsPaint {
     pub(crate) fn new() -> Self {
         Self {
-            primary_fmt: OnceCell::new(),
-            sub_fmt: OnceCell::new(),
+            primary_fmt: RefCell::new(None),
+            sub_fmt: RefCell::new(None),
             wrapped: RefCell::default(),
             flow: RefCell::default(),
         }
     }
 
-    fn format(&self, factory: &IDWriteFactory, primary: bool) -> Result<&IDWriteTextFormat> {
+    fn format(
+        &self,
+        factory: &IDWriteFactory,
+        primary: bool,
+        scale_q: u16,
+    ) -> Result<IDWriteTextFormat> {
         let slot = if primary {
             &self.primary_fmt
         } else {
             &self.sub_fmt
         };
-        if let Some(fmt) = slot.get() {
-            return Ok(fmt);
+        if let Some((cached_q, fmt)) = slot.borrow().as_ref() {
+            if *cached_q == scale_q {
+                return Ok(fmt.clone());
+            }
         }
+        let s = scale_q as f32 / 50.0;
         let created = if primary {
             create_wrapped_format(
                 factory,
-                PRIMARY_FONT_SIZE,
+                PRIMARY_FONT_SIZE * s,
                 DWRITE_FONT_WEIGHT_BOLD,
-                PRIMARY_LINE_HEIGHT,
-                PRIMARY_BASELINE,
+                PRIMARY_LINE_HEIGHT * s,
+                PRIMARY_BASELINE * s,
             )?
         } else {
             create_wrapped_format(
                 factory,
-                SUB_FONT_SIZE,
+                SUB_FONT_SIZE * s,
                 DWRITE_FONT_WEIGHT_NORMAL,
-                SUB_LINE_HEIGHT,
-                SUB_BASELINE,
+                SUB_LINE_HEIGHT * s,
+                SUB_BASELINE * s,
             )?
         };
-        let _ = slot.set(created);
-        Ok(slot.get().expect("lyric format initialized"))
+        *slot.borrow_mut() = Some((scale_q, created.clone()));
+        Ok(created)
     }
 
     fn build_layout(
@@ -98,17 +102,19 @@ impl LyricsPaint {
         text: &str,
         primary: bool,
         max_width: f32,
+        scale_q: u16,
     ) -> Result<CachedWrapped> {
         let width = (quantize_width(max_width) as f32 * 0.5).max(1.0);
+        let s = scale_q as f32 / 50.0;
         let line_height = if primary {
-            PRIMARY_LINE_HEIGHT
+            PRIMARY_LINE_HEIGHT * s
         } else {
-            SUB_LINE_HEIGHT
+            SUB_LINE_HEIGHT * s
         };
-        let fmt = self.format(factory, primary)?;
+        let fmt = self.format(factory, primary, scale_q)?;
         unsafe {
             let wide: Vec<u16> = text.encode_utf16().collect();
-            let layout = factory.CreateTextLayout(&wide, fmt, width, 4096.0)?;
+            let layout = factory.CreateTextLayout(&wide, &fmt, width, 4096.0)?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
             let overhang = layout.GetOverhangMetrics()?;
@@ -131,14 +137,16 @@ impl LyricsPaint {
         text: &str,
         primary: bool,
         max_width: f32,
+        scale: f32,
         store: bool,
     ) -> Result<CachedWrapped> {
         let width_q = quantize_width(max_width);
-        let key = (text.to_string(), primary, width_q);
+        let scale_q = quantize_scale(scale);
+        let key = (text.to_string(), primary, width_q, scale_q);
         if let Some(entry) = self.wrapped.borrow().get(&key) {
             return Ok(entry.clone());
         }
-        let created = self.build_layout(factory, text, primary, max_width)?;
+        let created = self.build_layout(factory, text, primary, max_width, scale_q)?;
         if store {
             let mut cache = self.wrapped.borrow_mut();
             if cache.len() >= WRAPPED_CACHE_LIMIT {
@@ -193,11 +201,12 @@ impl Paint {
         }
         Ok(self
             .lyrics
-            .cached_layout(&self.factory, text, primary, max_width, true)?
+            .cached_layout(&self.factory, text, primary, max_width, 1.0, true)?
             .metrics)
     }
 
     /// 复用或重建整首歌词的变高纵向排布；内容与宽度未变时零测量开销直接命中缓存。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn lyrics_flow<'a>(
         &self,
         column_width: f32,
@@ -206,9 +215,24 @@ impl Paint {
         rows: impl Iterator<Item = (&'a str, Option<&'a str>, bool)>,
         line_count: usize,
     ) -> Result<Rc<LyricsFlow>> {
+        self.lyrics_flow_scaled(column_width, show_sub, revision, 1.0, rows, line_count)
+    }
+
+    /// 按宽屏倍率复用或重建整首歌词的变高纵向排布；标准窗口（scale=1.0）与原布局完全一致。
+    pub(crate) fn lyrics_flow_scaled<'a>(
+        &self,
+        column_width: f32,
+        show_sub: bool,
+        revision: u64,
+        scale: f32,
+        rows: impl Iterator<Item = (&'a str, Option<&'a str>, bool)>,
+        line_count: usize,
+    ) -> Result<Rc<LyricsFlow>> {
         let width_q = quantize_width(column_width);
-        // 播放时只检查排版宽度与已交付的歌词版本，避免逐帧遍历整曲文本。
-        let signature = (width_q, show_sub, revision);
+        let scale_q = quantize_scale(scale);
+        let s = scale_q as f32 / 50.0;
+        // 播放时只检查排版宽度、字号倍率与已交付的歌词版本，避免逐帧遍历整曲文本。
+        let signature = (width_q, show_sub, revision, scale_q);
         if let Some(hit) = self
             .lyrics
             .flow
@@ -221,19 +245,19 @@ impl Paint {
         let store_layouts = line_count <= WRAPPED_CACHE_LIMIT / 2;
         let mut heights = Vec::with_capacity(line_count);
         for (line, sub, secondary) in rows {
-            let text_w = row_text_width(column_width, secondary);
+            let text_w = row_text_width_scaled(column_width, secondary, scale);
             let primary_h = if line.is_empty() {
-                PRIMARY_LINE_HEIGHT
+                PRIMARY_LINE_HEIGHT * s
             } else {
                 self.lyrics
-                    .cached_layout(&self.factory, line, true, text_w, store_layouts)?
+                    .cached_layout(&self.factory, line, true, text_w, scale, store_layouts)?
                     .metrics
                     .height
             };
             let sub_h = match sub {
-                Some(s) if !s.is_empty() => {
+                Some(sub_txt) if !sub_txt.is_empty() => {
                     self.lyrics
-                        .cached_layout(&self.factory, s, false, text_w, store_layouts)?
+                        .cached_layout(&self.factory, sub_txt, false, text_w, scale, store_layouts)?
                         .metrics
                         .height
                 }
@@ -241,7 +265,7 @@ impl Paint {
             };
             heights.push((primary_h, sub_h));
         }
-        let flow = Rc::new(LyricsFlow::from_heights(heights));
+        let flow = Rc::new(LyricsFlow::from_heights_scaled(heights, scale));
         *self.lyrics.flow.borrow_mut() = Some(CachedFlow {
             signature,
             line_count,
@@ -251,35 +275,56 @@ impl Paint {
     }
 
     /// 绘制支持中英自动折行与光学景深模糊的主歌词行。
-    pub fn faded(&self, s: &str, r: Rect, opacity: f32, blur: f32) -> Result<()> {
+    pub(crate) fn faded_scaled(
+        &self,
+        s: &str,
+        r: Rect,
+        opacity: f32,
+        blur: f32,
+        scale: f32,
+    ) -> Result<()> {
         if s.is_empty() || r.right <= r.left || r.bottom <= r.top {
             return Ok(());
         }
         let entry = self
             .lyrics
-            .cached_layout(&self.factory, s, true, r.right - r.left, true)?;
+            .cached_layout(&self.factory, s, true, r.right - r.left, scale, true)?;
         self.depth.draw(&entry.layout, r, opacity, blur)
     }
 
     /// 绘制支持折行与景深模糊的译文/音译副行。
-    pub(crate) fn faded_sub(&self, s: &str, r: Rect, opacity: f32, blur: f32) -> Result<()> {
+    pub(crate) fn faded_sub_scaled(
+        &self,
+        s: &str,
+        r: Rect,
+        opacity: f32,
+        blur: f32,
+        scale: f32,
+    ) -> Result<()> {
         if s.is_empty() || r.right <= r.left || r.bottom <= r.top {
             return Ok(());
         }
         let entry = self
             .lyrics
-            .cached_layout(&self.factory, s, false, r.right - r.left, true)?;
+            .cached_layout(&self.factory, s, false, r.right - r.left, scale, true)?;
         self.depth.draw(&entry.layout, r, opacity, blur)
     }
 
     /// 绘制当前聚焦行的清晰折行译文/音译，保持与激活主歌词一致的墨色极性。
-    pub(crate) fn lyric_sub_sharp(&self, s: &str, r: Rect, col: u32, opacity: f32) -> Result<()> {
+    pub(crate) fn lyric_sub_sharp_scaled(
+        &self,
+        s: &str,
+        r: Rect,
+        col: u32,
+        opacity: f32,
+        scale: f32,
+    ) -> Result<()> {
         if s.is_empty() || r.right <= r.left || r.bottom <= r.top || opacity <= 0.0 {
             return Ok(());
         }
         let entry = self
             .lyrics
-            .cached_layout(&self.factory, s, false, r.right - r.left, true)?;
+            .cached_layout(&self.factory, s, false, r.right - r.left, scale, true)?;
         unsafe {
             self.brush.SetColor(&rgba(col, opacity.clamp(0.0, 1.0)));
             self.dc.DrawTextLayout(
@@ -296,13 +341,18 @@ impl Paint {
     }
 
     /// 绘制支持跨折行连续推进的 16 阶逐字羽化主歌词；同色阶合并为极少 COM 调用并自动复原缓存布局。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn lyrics(&self, s: &str, r: Rect, cursor: f32) -> Result<()> {
+        self.lyrics_scaled(s, r, cursor, 1.0)
+    }
+
+    pub(crate) fn lyrics_scaled(&self, s: &str, r: Rect, cursor: f32, scale: f32) -> Result<()> {
         if s.is_empty() || r.right <= r.left || r.bottom <= r.top {
             return Ok(());
         }
         let entry = self
             .lyrics
-            .cached_layout(&self.factory, s, true, r.right - r.left, true)?;
+            .cached_layout(&self.factory, s, true, r.right - r.left, scale, true)?;
         let ramp = self.ramp()?;
         let max_shade = ramp.len().saturating_sub(1);
         let (base_shade, runs) = karaoke_runs(s, cursor, max_shade);

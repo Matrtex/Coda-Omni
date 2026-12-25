@@ -139,6 +139,8 @@ pub struct CommentItem {
     pub author: String,
     pub avatar: String,
     pub body: String,
+    pub likes: u64,
+    pub time: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

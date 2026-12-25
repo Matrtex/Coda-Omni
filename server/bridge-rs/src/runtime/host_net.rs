@@ -153,44 +153,83 @@ pub(super) fn coda_fetch<'js>(
     ctx: rquickjs::Ctx<'js>,
     state: Arc<SandboxState>,
 ) -> rquickjs::Result<rquickjs::Function<'js>> {
-    use rquickjs::{function::Async, prelude::Func, Ctx, Exception, Function, TypedArray};
+    use rquickjs::{prelude::Func, Ctx, Exception, Function, Promise, TypedArray};
 
-    Function::new(ctx, Async(move |ctx: Ctx<'js>, request: String| {
-        let state = state.clone();
-        let media_request = super::js_runtime::media_request();
-        async move {
-            let args = serde_json::from_str(&request).unwrap_or(Value::Null);
-            let fetch = run_coda_fetch(state, args);
-            let response = if let Some(mut cancel) = media_request {
-                // 取消优先，阻止旧曲目在 catch 中继续访问备用地址。
-                tokio::select! {
-                    biased;
-                    _ = cancel.changed() => Err(("cancelled", "当前曲目请求已取消".to_string())),
-                    result = fetch => result,
+    Function::new(
+        ctx,
+        move |ctx: Ctx<'js>, request: String| -> rquickjs::Result<Promise<'js>> {
+            let state = state.clone();
+            let cancel = super::js_runtime::current_call_cancel();
+            let (promise, resolve, reject) = Promise::new(&ctx)?;
+            let ctx_spawn = ctx.clone();
+            ctx.spawn(async move {
+                let response = if let Some(ref token) = cancel {
+                    if token.is_cancelled() {
+                        Err(("cancelled", "当前曲目请求已取消".to_string()))
+                    } else {
+                        let args = serde_json::from_str(&request).unwrap_or(Value::Null);
+                        let fetch = run_coda_fetch(state, args);
+                        // 取消优先，阻止旧曲目在 catch 中继续访问备用地址。
+                        tokio::select! {
+                            biased;
+                            _ = token.cancelled() => Err(("cancelled", "当前曲目请求已取消".to_string())),
+                            result = fetch => result,
+                        }
+                    }
+                } else {
+                    let args = serde_json::from_str(&request).unwrap_or(Value::Null);
+                    run_coda_fetch(state, args).await
+                };
+                // 先排空无关微任务，再在当前调用取消令牌下交付结果并排空其续体，确保重试不串台。
+                super::js_runtime::drain_ctx_jobs(&ctx_spawn);
+                let _guard = super::js_runtime::CallCancelGuard::enter(cancel);
+                match response {
+                    Ok((meta, body)) => {
+                        let built = (|| -> rquickjs::Result<rquickjs::Object<'js>> {
+                            let result = ctx_spawn
+                                .json_parse(meta.to_string())?
+                                .into_object()
+                                .ok_or(rquickjs::Error::Unknown)?;
+                            let data = Arc::new(body);
+                            let text = data.clone();
+                            result.set(
+                                "readText",
+                                Func::from(move |ctx: Ctx<'js>| {
+                                    rquickjs::String::from_str(
+                                        ctx,
+                                        &String::from_utf8_lossy(&text.bytes),
+                                    )
+                                }),
+                            )?;
+                            result.set(
+                                "readBytes",
+                                Func::from(move |ctx: Ctx<'js>| {
+                                    TypedArray::<u8>::new_copy(ctx, &data.bytes)
+                                }),
+                            )?;
+                            Ok(result)
+                        })();
+                        match built {
+                            Ok(result) => {
+                                let _ = resolve.call::<_, ()>((result,));
+                            }
+                            Err(e) => {
+                                let _ = reject.call::<_, ()>((e.to_string(),));
+                            }
+                        }
+                    }
+                    Err((code, message)) => {
+                        if let Ok(error) = Exception::from_message(ctx_spawn.clone(), &message) {
+                            let _ = error.set("code", code);
+                            let _ = reject.call::<_, ()>((error,));
+                        }
+                    }
                 }
-            } else {
-                fetch.await
-            };
-            let (meta, body) = match response {
-                Ok(data) => data,
-                Err((code, message)) => {
-                    let error = Exception::from_message(ctx.clone(), &message)?;
-                    error.set("code", code)?;
-                    return Err(error.throw());
-                }
-            };
-            let result = ctx.json_parse(meta.to_string())?.into_object().ok_or(rquickjs::Error::Unknown)?;
-            let data = Arc::new(body);
-            let text = data.clone();
-            result.set("readText", Func::from(move |ctx: Ctx<'js>| {
-                rquickjs::String::from_str(ctx, &String::from_utf8_lossy(&text.bytes))
-            }))?;
-            result.set("readBytes", Func::from(move |ctx: Ctx<'js>| {
-                TypedArray::<u8>::new_copy(ctx, &data.bytes)
-            }))?;
-            Ok(result)
-        }
-    }))
+                super::js_runtime::drain_ctx_jobs(&ctx_spawn);
+            });
+            Ok(promise)
+        },
+    )
 }
 
 async fn run_coda_fetch(

@@ -15,6 +15,7 @@ pub struct StageLayout {
     pub end_x: f32,
     pub origin: f32,
     pub viewport: Rect,
+    pub lyric_scale: f32,
     pub bottom_top: f32,
     pub progress_y: f32,
     pub time_left: Rect,
@@ -28,7 +29,7 @@ pub struct StageLayout {
 
 impl StageLayout {
     pub fn compute(w: f32, h: f32) -> Self {
-        // 标准窗口保持 1160 DIP 紧凑版心；宽屏/全屏（>1320 DIP）平滑扩展至最多 1680 DIP，避免左右大面积留白。
+        // 标准窗口保持 1160 DIP 紧凑版心；宽屏/全屏（>1320 DIP）平滑扩展至最多 1680 DIP，避免底控过窄。
         let wide_extra = (w - 1320.).max(0.);
         let max_body = (1160. + wide_extra * 0.58).min(1680.);
         let body = (w - 136.).clamp(340., max_body);
@@ -52,25 +53,40 @@ impl StageLayout {
         let tools_trigger = rect(body_right - 36., controls_y - 18., 36., 36.);
         let volume_trigger = rect(body_right - 82., controls_y - 18., 36., 36.);
 
-        // 上半舞台：左栏放大封面 + 曲目信息，宽屏同步放宽封面与栏距上限，视觉重心略上提留出底控安全带。
+        // 上半舞台：标准窗口（<=1440 DIP）保持原样；超宽全屏同步放大歌词字号并收拢上栏视觉版心，
+        // 使 [封面 + 栏距 + 歌词] 围绕画幅中轴对称平衡，避免右侧大面积空白。
         let avail_h = (bottom_top - 52.).max(140.);
-        let gap = (body * 0.056).clamp(40., 92.);
-        let left_col = (body - gap) * 0.42;
+        let ultra = ((w - 1440.) / 480.).clamp(0., 1.);
+        let lyric_scale = 1.0 + 0.18 * ultra;
+        let base_gap = (body * 0.056).clamp(40., 92.);
+        let left_col = (body - base_gap) * 0.42;
         let max_side = (408. + wide_extra * 0.19).min(540.);
         let side = left_col
             .min(max_side)
             .min((avail_h - 76.).max(100.))
             .max(100.);
+        let stage_w = if ultra > 0. {
+            (body - ultra * 184.).max(1160.).min(body)
+        } else {
+            body
+        };
+        let stage_left = (w - stage_w) * 0.5;
+        let stage_right = stage_left + stage_w;
+        let gap = if ultra > 0. {
+            (stage_w * 0.056).clamp(40., 76.)
+        } else {
+            base_gap
+        };
         let meta_block_h = 54.;
         let cover_y = 52. + ((avail_h - side - 18. - meta_block_h) * 0.44).max(0.);
-        let cover = rect(body_left, cover_y, side, side);
+        let cover = rect(stage_left, cover_y, side, side);
         let x = cover.left;
         let right = cover.right;
         let span = side;
         let top = cover.bottom + 18.;
 
-        let lx = body_left + side + gap;
-        let end_x = body_right;
+        let lx = stage_left + side + gap;
+        let end_x = stage_right;
         let origin = 52. + avail_h * 0.42;
         let viewport = rect(lx - 12., 52., (end_x - lx + 12.).max(1.), avail_h.max(1.));
 
@@ -87,6 +103,7 @@ impl StageLayout {
             end_x,
             origin,
             viewport,
+            lyric_scale,
             bottom_top,
             progress_y,
             time_left,
@@ -106,18 +123,18 @@ impl StageLayout {
         rect(self.body_left - 4., self.controls_y - 18., w, 36.)
     }
 
-    /// 音质水珠浮层：宽 224 DIP，向上锚定在底部左侧触发点上方 12 DIP；空间允许时让开封面底缘与曲名区。
+    /// 音质水珠浮层：宽 224 DIP，向上锚定在进度条时间戳上方 10 DIP；空间允许时让开封面底缘与曲名区。
     pub fn quality_popover(w: f32, h: f32, option_count: usize) -> Rect {
         let layout = Self::compute(w, h);
         let popover_w = 224.;
         let rows = option_count.clamp(1, 8) as f32;
-        let anchor_bottom = layout.controls_y - 18. - 12.;
+        let anchor_bottom = layout.progress_y - 10.;
         let meta_bottom = layout.top + 54.;
         let clear_h = anchor_bottom - (meta_bottom + 8.);
         let max_h = if clear_h >= 136. {
             clear_h
         } else {
-            (layout.controls_y - 46.).max(92.)
+            (anchor_bottom - 16.).max(92.)
         };
         let popover_h = (46. + rows * 31.).min(max_h).max(92.);
         let left = layout.body_left.clamp(16., (w - popover_w - 16.).max(16.));

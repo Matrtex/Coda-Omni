@@ -4,7 +4,7 @@ use crate::{
     model::{Action, Model, ROW},
     motion,
     paint::{
-        lyrics_flow::{row_text_width, SECONDARY_INSET},
+        lyrics_flow::{row_text_width_scaled, SECONDARY_INSET},
         Font::*,
         *,
     },
@@ -139,22 +139,23 @@ fn render_lyrics_inner(
 
     let origin = layout.origin;
     let viewport = layout.viewport;
+    let lyric_scale = layout.lyric_scale;
     let line_count = if current { m.lines().len() } else { 0 };
     if line_count == 0 {
         p.clip(viewport);
         let middle = (viewport.top + viewport.bottom) * 0.5;
         p.text(
             "暂无同步歌词",
-            rect(lx, middle - 36., column_w, 40.),
-            28.,
+            rect(lx, middle - 36. * lyric_scale, column_w, 42. * lyric_scale),
+            28. * lyric_scale,
             Bold,
             theme.sub,
             theme.secondary,
         )?;
         p.wrapped(
             "轻点任意支持歌词的曲目，享受景深聚焦同步歌词",
-            rect(lx, middle + 12., column_w, 44.),
-            13.5,
+            rect(lx, middle + 12. * lyric_scale, column_w, 46. * lyric_scale),
+            13.5 * lyric_scale,
             theme.muted,
             theme.small,
         )?;
@@ -165,10 +166,11 @@ fn render_lyrics_inner(
     if interactive {
         m.register(viewport, Action::Do(Cmd::LyricArea));
     }
-    let flow = p.lyrics_flow(
+    let flow = p.lyrics_flow_scaled(
         column_w,
         m.shell.prefs.show_lyrics,
         m.media.lyrics_revision,
+        lyric_scale,
         (0..line_count).map(|i| {
             (
                 m.lines()[i].1.as_str(),
@@ -192,7 +194,7 @@ fn render_lyrics_inner(
         if center + cull_half < viewport.top || center - cull_half > viewport.bottom {
             continue;
         }
-        let d = dy / ROW;
+        let d = dy / (ROW * lyric_scale);
         let is_playback_active = i == active_idx;
         let locked_active = is_playback_active && !m.lyrics.manual;
         let (scale, mut alpha, mut blur) = m.lyrics.focus(d, is_playback_active);
@@ -207,9 +209,13 @@ fn render_lyrics_inner(
             }
         }
         let secondary = m.media.secondary.get(i) == Some(&true);
-        let inset = if secondary { SECONDARY_INSET } else { 0. };
-        let text_w = row_text_width(column_w, secondary);
-        let boxes = row.local_boxes(inset, text_w);
+        let inset = if secondary {
+            SECONDARY_INSET * lyric_scale
+        } else {
+            0.
+        };
+        let text_w = row_text_width_scaled(column_w, secondary, lyric_scale);
+        let boxes = row.local_boxes_scaled(inset, text_w, lyric_scale);
         let (start, line) = &m.lines()[i];
         let extra = sub_line_for(m, i);
 
@@ -241,14 +247,26 @@ fn render_lyrics_inner(
                 end,
                 m.media.word_progress(i, clock as f64),
             );
-            p.lyrics(line, boxes.primary, cursor)?;
+            p.lyrics_scaled(line, boxes.primary, cursor, lyric_scale)?;
             if let (Some(sub_line), Some(sub_rect)) = (extra, boxes.sub) {
-                p.lyric_sub_sharp(sub_line, sub_rect, ink, 0.72 * active_alpha * alpha)?;
+                p.lyric_sub_sharp_scaled(
+                    sub_line,
+                    sub_rect,
+                    ink,
+                    0.72 * active_alpha * alpha,
+                    lyric_scale,
+                )?;
             }
         } else {
-            p.faded(line, boxes.primary, row_opacity * alpha, blur)?;
+            p.faded_scaled(line, boxes.primary, row_opacity * alpha, blur, lyric_scale)?;
             if let (Some(sub_line), Some(sub_rect)) = (extra, boxes.sub) {
-                p.faded_sub(sub_line, sub_rect, 0.72 * row_opacity * alpha, blur)?;
+                p.faded_sub_scaled(
+                    sub_line,
+                    sub_rect,
+                    0.72 * row_opacity * alpha,
+                    blur,
+                    lyric_scale,
+                )?;
             }
         }
         p.matrix(base);

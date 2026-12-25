@@ -36,9 +36,13 @@ impl Drop for Window {
 
 #[test]
 fn stage_layout_b3_enlarges_cover_aligns_bottom_dock_and_clamps_droplets() {
-    // 1. 标准桌面 (1300×840)：封面放大至 408px，底部进度条/三栏裸控沿统一版心对齐且与右栏零重叠。
+    // 1. 标准桌面 (1280×720 / 1300×840)：封面放大至 408px，歌词保持 1.0x，底部进度条/三栏裸控沿统一版心对齐且与右栏零重叠。
+    let hd = StageLayout::compute(1280., 720.);
+    assert_eq!(hd.lyric_scale, 1.0);
+    assert_eq!(hd.cover.left, hd.body_left);
     let layout = StageLayout::compute(1300., 840.);
     assert_eq!(layout.side, 408.);
+    assert_eq!(layout.lyric_scale, 1.0);
     assert_eq!(layout.cover.left, layout.body_left);
     assert_eq!(layout.span, layout.side);
     assert!(layout.right_column(840.).bottom <= layout.progress_bar.top);
@@ -47,10 +51,11 @@ fn stage_layout_b3_enlarges_cover_aligns_bottom_dock_and_clamps_droplets() {
     assert!(layout.progress_bar.right < layout.duration_rect("12:34").left);
     assert!(layout.volume_trigger.right < layout.tools_trigger.left);
 
-    // 三个水珠浮层全部向上锚定在各自触发点上方 12 DIP，且完整位于视口内。
+    // 音质水珠浮层向上锚定在进度条时间戳上方 10 DIP；音量与工具水珠锚定在触发点上方 12 DIP，且完整位于视口内。
     let q_pop = StageLayout::quality_popover(1300., 840., 4);
     assert_eq!(q_pop.right - q_pop.left, 224.);
-    assert!((q_pop.bottom - (layout.controls_y - 30.)).abs() < 0.01);
+    assert!((q_pop.bottom - (layout.progress_y - 10.)).abs() < 0.01);
+    assert!(q_pop.bottom <= layout.time_left.top - 9.5);
     assert!((q_pop.left - layout.body_left).abs() < 0.01);
 
     let v_pop = layout.volume_droplet(1300., 840.);
@@ -68,12 +73,16 @@ fn stage_layout_b3_enlarges_cover_aligns_bottom_dock_and_clamps_droplets() {
     assert_eq!(dur.right, layout.body_right);
     assert!(dur.left < layout.body_right);
 
-    // 2. 紧凑窗口 (900×640) 与宽屏全屏 (1920×1080)：宽屏平滑放宽版心与封面，音质浮层避开曲名区且完整夹紧。
+    // 2. 紧凑窗口 (900×640) 与宽屏全屏 (1920×1080)：宽屏放宽底控与封面、收拢上栏对称视觉版心并放大歌词字号，音质浮层避开曲名区与进度条时间戳。
     let wide = StageLayout::compute(1920., 1080.);
     assert!(wide.body_right - wide.body_left > 1450. && wide.body_right - wide.body_left <= 1680.);
     assert!(wide.side > 480. && wide.side <= 540.);
+    assert!(wide.lyric_scale > 1.15 && wide.lyric_scale <= 1.20);
+    assert!(wide.cover.left > wide.body_left && wide.end_x < wide.body_right);
+    assert!(((wide.cover.left + wide.end_x) * 0.5 - 960.).abs() < 0.5);
     let wide_qp = StageLayout::quality_popover(1920., 1080., 6);
     assert!(wide_qp.top >= wide.top + 54. + 7., "宽屏音质浮层应让开封面底缘与曲名区");
+    assert!(wide_qp.bottom <= wide.time_left.top - 9.5, "音质浮层不得遮挡进度条左侧时间");
     for (w, h) in [(900., 640.), (1920., 1080.)] {
         let l = StageLayout::compute(w, h);
         assert!(l.side >= 260. && l.side <= 540.);

@@ -108,6 +108,21 @@ fn comment_entry_parser_and_height_estimator_preserve_notes_and_wrapping() {
         320.,
     );
     assert!(long_h > short_h);
+
+    assert_eq!(inline_comments::format_like_count(0), None);
+    assert_eq!(inline_comments::format_like_count(128).as_deref(), Some("128"));
+    assert_eq!(
+        inline_comments::format_like_count(10_000).as_deref(),
+        Some("1万")
+    );
+    assert_eq!(
+        inline_comments::format_like_count(12_480).as_deref(),
+        Some("1.2万")
+    );
+    assert_eq!(
+        inline_comments::format_like_count(120_000_000).as_deref(),
+        Some("1.2亿")
+    );
 }
 
 #[test]
@@ -148,6 +163,8 @@ fn stage_inline_comments_and_queue_preserve_controls_scrolling_hover_and_exit() 
                 author: format!("听友{i}"),
                 avatar: format!("https://img.example.test/avatar-{i}.jpg"),
                 body: format!("第 {i} 条评论，测试舞台右栏内联滚动与自适应对比度"),
+                likes: (i as u64 + 1) * 128,
+                time: format!("2026-12-{:02}", (i % 28) + 1),
             })
             .collect();
         m.tick(0.3);

@@ -13,6 +13,35 @@ pub(super) struct CommentCursor {
     active_key: String,
 }
 
+fn parse_u64(v: &Value) -> Option<u64> {
+    v.as_u64()
+        .or_else(|| v.as_i64().filter(|&n| n >= 0).map(|n| n as u64))
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+}
+
+fn format_epoch_date(raw: u64) -> String {
+    // 兼容毫秒与秒级时间戳，转换到东八区 YYYY-MM-DD。
+    let secs = if raw >= 100_000_000_000 {
+        raw / 1000
+    } else if raw >= 1_000_000_000 {
+        raw
+    } else {
+        return String::new();
+    };
+    let days = ((secs + 8 * 3600) / 86_400) as i64;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year}-{m:02}-{d:02}")
+}
+
 pub(super) fn parse_comments(root: &Value) -> Vec<CommentItem> {
     let pick = |vals: &[&Value]| vals.iter().map(|v| string(v)).find(|s| !s.is_empty());
     array(&root["items"])
@@ -39,10 +68,34 @@ pub(super) fn parse_comments(root: &Value) -> Vec<CommentItem> {
             .map(|v| normalize_image_url(&string(v)))
             .find(|s| !s.is_empty())
             .unwrap_or_default();
+            let likes = [
+                &row["likedCount"],
+                &row["likeCount"],
+                &row["praiseCount"],
+                &row["likes"],
+            ]
+            .into_iter()
+            .find_map(parse_u64)
+            .unwrap_or(0);
+            let time = pick(&[
+                &row["timeStr"],
+                &row["timeText"],
+                &row["date"],
+                &row["createdAt"],
+            ])
+            .unwrap_or_else(|| {
+                [&row["time"], &row["timestamp"]]
+                    .into_iter()
+                    .find_map(parse_u64)
+                    .map(format_epoch_date)
+                    .unwrap_or_default()
+            });
             Some(CommentItem {
                 author,
                 avatar,
                 body,
+                likes,
+                time,
             })
         })
         .take(100)
@@ -183,17 +236,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_comments_preserves_user_avatars_and_normalizes_urls() {
+    fn parse_comments_preserves_user_avatars_likes_and_timestamps() {
         let root = json!({
             "items": [
                 {
                     "user": { "nickname": "听友甲", "avatarUrl": "//img.example.test/a.jpg" },
-                    "content": "前奏真绝"
+                    "content": "前奏真绝",
+                    "likedCount": 12480,
+                    "timeStr": "2026年12月21日"
                 },
                 {
                     "author": "听友乙",
                     "userPic": "http://img.example.test/{size}/b.jpg",
-                    "content": "单曲循环"
+                    "content": "单曲循环",
+                    "likeCount": "66",
+                    "time": 1704067200000u64
                 }
             ]
         });
@@ -202,8 +259,12 @@ mod tests {
         assert_eq!(parsed[0].author, "听友甲");
         assert_eq!(parsed[0].avatar, "https://img.example.test/a.jpg");
         assert_eq!(parsed[0].body, "前奏真绝");
+        assert_eq!(parsed[0].likes, 12480);
+        assert_eq!(parsed[0].time, "2026年12月21日");
         assert_eq!(parsed[1].author, "听友乙");
         assert_eq!(parsed[1].avatar, "http://img.example.test/400/b.jpg");
+        assert_eq!(parsed[1].likes, 66);
+        assert_eq!(parsed[1].time, "2024-01-01");
     }
 
     #[test]
@@ -212,6 +273,8 @@ mod tests {
             author: "甲".into(),
             avatar: String::new(),
             body: "好听".into(),
+            likes: 10,
+            time: String::new(),
         }];
         let added = append_dedup(
             &mut items,
@@ -220,16 +283,21 @@ mod tests {
                     author: "甲".into(),
                     avatar: "https://a.test/1.jpg".into(),
                     body: "好听".into(),
+                    likes: 10,
+                    time: String::new(),
                 },
                 CommentItem {
                     author: "乙".into(),
                     avatar: String::new(),
                     body: "循环一天".into(),
+                    likes: 3,
+                    time: "2026-12-25".into(),
                 },
             ],
         );
         assert_eq!(added, 1);
         assert_eq!(items.len(), 2);
         assert_eq!(items[1].author, "乙");
+        assert_eq!(items[1].likes, 3);
     }
 }

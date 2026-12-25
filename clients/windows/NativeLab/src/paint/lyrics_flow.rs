@@ -54,27 +54,45 @@ pub(crate) fn quantize_width(width: f32) -> u32 {
     (width.max(1.0) * 2.0).round() as u32
 }
 
+/// 将宽屏歌词缩放倍率量化到 0.02 步进，避免窗口拖拽时频繁重建 DirectWrite 字体格式与缓存。
+pub(crate) fn quantize_scale(scale: f32) -> u16 {
+    (scale.clamp(1.0, 1.35) * 50.0).round() as u16
+}
+
 /// 按最大聚焦缩放 1.14x 预留水平宽度并量化至 0.5 DIP，确保折行布局与景深位图尺寸严格一致。
 pub(crate) fn row_text_width(column_width: f32, secondary: bool) -> f32 {
-    let inset = if secondary { SECONDARY_INSET } else { 0.0 };
+    row_text_width_scaled(column_width, secondary, 1.0)
+}
+
+/// 按宽屏字号倍率预留最大聚焦宽度，避免宽屏副声部缩进或折行裁切。
+pub(crate) fn row_text_width_scaled(column_width: f32, secondary: bool, scale: f32) -> f32 {
+    let s = quantize_scale(scale) as f32 / 50.0;
+    let inset = if secondary { SECONDARY_INSET * s } else { 0.0 };
     let raw = (column_width.max(1.0) / MAX_SCALE - inset).max(1.0);
     (quantize_width(raw) as f32 * 0.5).max(1.0)
 }
 
 /// 依据实测主歌词与译文折行高度计算单行槽位高度，单行无译文与 ROW(69) 精确一致，超长多行预留 1.14x 缩放安全间隙。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn compute_row_metrics(primary_h: f32, sub_h: f32) -> RowMetrics {
-    let primary_h = primary_h.max(PRIMARY_LINE_HEIGHT);
+    compute_row_metrics_scaled(primary_h, sub_h, 1.0)
+}
+
+/// 按宽屏字号倍率等比放大行高与行距，标准窗口（scale=1.0）与 ROW(69) 完全一致。
+pub(crate) fn compute_row_metrics_scaled(primary_h: f32, sub_h: f32, scale: f32) -> RowMetrics {
+    let s = quantize_scale(scale) as f32 / 50.0;
+    let primary_h = primary_h.max(PRIMARY_LINE_HEIGHT * s);
     let sub_h = if sub_h > 0.0 {
-        sub_h.max(SUB_LINE_HEIGHT)
+        sub_h.max(SUB_LINE_HEIGHT * s)
     } else {
         0.0
     };
     let content_h = if sub_h > 0.0 {
-        primary_h + SUB_GAP + sub_h
+        primary_h + SUB_GAP * s + sub_h
     } else {
         primary_h
     };
-    let slot_h = (content_h + BASE_ROW_CHROME).max(content_h * MAX_SCALE + EXTRA_SCALE_GAP);
+    let slot_h = (content_h + BASE_ROW_CHROME * s).max(content_h * MAX_SCALE + EXTRA_SCALE_GAP * s);
     RowMetrics {
         primary_h,
         sub_h,
@@ -86,12 +104,19 @@ pub(crate) fn compute_row_metrics(primary_h: f32, sub_h: f32) -> RowMetrics {
 
 impl RowMetrics {
     /// 以局部纵坐标 0 为行垂直中心构造主歌词与译文矩形，对齐 WPF RenderTransformOrigin=(0, 0.5)。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn local_boxes(&self, inset: f32, text_w: f32) -> RowBoxes {
+        self.local_boxes_scaled(inset, text_w, 1.0)
+    }
+
+    /// 按宽屏倍率构造主歌词与译文局部矩形，保持副行间距随字号等比呼吸。
+    pub(crate) fn local_boxes_scaled(&self, inset: f32, text_w: f32, scale: f32) -> RowBoxes {
+        let s = quantize_scale(scale) as f32 / 50.0;
         let top = -self.content_h * 0.5;
         let width = text_w.max(1.0);
         let primary = rect(inset, top, width, self.primary_h);
         let sub = (self.sub_h > 0.0)
-            .then(|| rect(inset, top + self.primary_h + SUB_GAP, width, self.sub_h));
+            .then(|| rect(inset, top + self.primary_h + SUB_GAP * s, width, self.sub_h));
         RowBoxes { primary, sub }
     }
 
@@ -115,11 +140,20 @@ impl RowMetrics {
 }
 
 impl LyricsFlow {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn from_heights(heights: impl IntoIterator<Item = (f32, f32)>) -> Self {
+        Self::from_heights_scaled(heights, 1.0)
+    }
+
+    pub(crate) fn from_heights_scaled(
+        heights: impl IntoIterator<Item = (f32, f32)>,
+        scale: f32,
+    ) -> Self {
+        let s = quantize_scale(scale) as f32 / 50.0;
         let mut rows: Vec<RowMetrics> = Vec::new();
-        let mut max_half_h = ROW * 0.5 + BLUR_CULL_MARGIN;
+        let mut max_half_h = ROW * s * 0.5 + BLUR_CULL_MARGIN;
         for (primary_h, sub_h) in heights {
-            let mut row = compute_row_metrics(primary_h, sub_h);
+            let mut row = compute_row_metrics_scaled(primary_h, sub_h, scale);
             if let Some(prev) = rows.last() {
                 row.center_y = prev.center_y + 0.5 * (prev.slot_h + row.slot_h);
             }

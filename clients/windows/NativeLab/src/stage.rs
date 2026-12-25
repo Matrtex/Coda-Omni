@@ -49,12 +49,20 @@ pub fn render(scene: &mut Scene, m: &mut Model) -> Result<()> {
     p.stage_palette(light)?;
     let layout = StageLayout::compute(w, h);
 
-    // 稳态仅歌词动效期间复用静态舞台离屏层（背景光幕 + 银盐柔光 + 左栏封面与曲目 + 静息底控）。
+    // 稳态仅歌词动效期间（含静息展开态水珠）复用静态舞台离屏层，避免 120Hz 全屏重绘光幕与封面。
     if layer_cache::eligible(m, p, layered, &scene.stage_cache) && scene.overlay_bounds(m).is_none() {
+        let dim = if m.shell.droplet.active_if_visible().is_some() {
+            0.72
+        } else {
+            1.0
+        };
         layer_cache::render_cached_static(scene, m, &layout, theme, id, current)?;
         lyrics::render_right_column(&scene.p, m, &layout, theme, base, current, h)?;
-        dock::render_bottom_progress(&scene.p, m, &layout, theme, current, 1.0)?;
+        dock::render_bottom_progress(&scene.p, m, &layout, theme, current, dim)?;
         scene.p.matrix(transform(1., 0., 0.));
+        if m.shell.droplet.visible() {
+            droplet::render_droplet(scene, m, &layout, theme, id, current)?;
+        }
         return Ok(());
     }
 

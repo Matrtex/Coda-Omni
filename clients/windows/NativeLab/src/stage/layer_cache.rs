@@ -55,20 +55,23 @@ impl StageLayerCache {
     }
 }
 
-/// 仅当舞台完全展开静止、无液态水珠/面板/悬停按压微动效且光标未落在静态按钮上时启用离屏缓存。
+/// 仅当舞台完全展开静止（含静息展开态水珠）、无面板且底图非悬停动画时启用离屏缓存。
 pub(super) fn eligible(m: &Model, p: &Paint, layered: bool, cache: &StageLayerCache) -> bool {
     let f = m.stage.frame;
+    let droplet_open = m.shell.droplet.visible();
+    let droplet_settled = !droplet_open || !m.shell.droplet.moving();
     m.stage.open
         && !layered
         && (f.scale - 1.0).abs() < 0.001
         && f.y.abs() < 0.5
         && m.crossfade >= 0.999
         && m.wave.is_none()
-        && !m.shell.droplet.visible()
+        && droplet_settled
         && m.shell.panel.is_none()
         && !m.captured()
-        && !m.shell.micro.high_refresh_moving()
-        && !cache.pointer_over_hotspot(m.cursor.0, m.cursor.1)
+        && (droplet_open
+            || (!m.shell.micro.high_refresh_moving()
+                && !cache.pointer_over_hotspot(m.cursor.0, m.cursor.1)))
         && !p.albums.stage_backdrop_fading()
 }
 
@@ -109,14 +112,17 @@ pub(super) fn stage_static_key(
     m.media.volume().to_bits().hash(&mut hasher);
     (m.media.mode as u8).hash(&mut hasher);
     tools_has_active_indicator(m).hash(&mut hasher);
+    m.shell.droplet.active_if_visible().hash(&mut hasher);
     let remote = m.shell.streams.contains_key(&id);
     let (q_label, dot_col, can_pick, _) = quality_trigger_width(m, id, current, remote);
     q_label.hash(&mut hasher);
     dot_col.hash(&mut hasher);
     can_pick.hash(&mut hasher);
     m.captured().hash(&mut hasher);
-    // 舞台右栏歌词不使用 m.effect，哈希 m.shell.micro 即精准覆盖所有静态按钮的悬停/按压态。
-    m.shell.micro.hash_hover(m.cursor.0, m.cursor.1, &mut hasher);
+    // 水珠展开时静态背景按键被全局遮罩屏蔽，悬停态仅影响水珠前景，无需重建静态底图缓存。
+    if !m.shell.droplet.visible() {
+        m.shell.micro.hash_hover(m.cursor.0, m.cursor.1, &mut hasher);
+    }
     hasher.finish()
 }
 
@@ -173,7 +179,12 @@ pub(super) fn draw_static_layer(
     )?;
 
     controls::render_left_column(p, m, layout, theme, id, current)?;
-    render_bottom_controls_static(p, m, layout, theme, id, current, 1.0)
+    let dim = if m.shell.droplet.active_if_visible().is_some() {
+        0.72
+    } else {
+        1.0
+    };
+    render_bottom_controls_static(p, m, layout, theme, id, current, dim)
 }
 
 /// 在稳态歌词动效期间复用或懒构建舞台静态底图，每帧仅单次全屏贴图并回放静态热点。
@@ -328,5 +339,14 @@ mod tests {
         let (_, bake_h, bake_p) = m.effect(Kind::Circle, Action::Toggle, play_rect);
         m.shell.micro.set_resting_bake(false);
         assert_eq!((bake_h, bake_p), (0., 0.));
+
+        // 2. 展开水珠动画期间禁用静态缓存，动画稳定后恢复命中，避免水珠静态展开时全屏 120Hz 重绘。
+        m.shell.droplet.toggle(crate::stage::droplet::StageDroplet::Quality);
+        m.shell.droplet.tick(0.05);
+        assert!(m.shell.droplet.visible() && m.shell.droplet.moving());
+        for _ in 0..25 {
+            m.shell.droplet.tick(0.016);
+        }
+        assert!(m.shell.droplet.visible() && !m.shell.droplet.moving());
     }
 }
