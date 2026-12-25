@@ -29,6 +29,12 @@ public sealed class ThemeWaveOverlay : Grid
     private double _height;
     private bool _toLight;
     private bool _running;
+    private bool _hasOverlayFrame;
+
+    public bool IsActive => _running || _hasOverlayFrame;
+
+    /// 当主题过渡覆盖层真正收起时通知宿主恢复被冻结的后台动画。
+    public event Action? WaveStopped;
 
     public ThemeWaveOverlay()
     {
@@ -47,13 +53,15 @@ public sealed class ThemeWaveOverlay : Grid
     /// 阶段 1：点击瞬间立即以旧主题不透明快照覆盖整窗，确保后台切换主题时 0 闪屏、0 提前变色。
     public void FreezeOldFrame(BitmapSource oldSnapshot, double width, double height, double cornerRadius)
     {
-        StopWave();
+        DetachRendering();
+        _clock.Reset();
         _width = Math.Max(1.0, width);
         _height = Math.Max(1.0, height);
         ApplyRoundedClip(_width, _height, cornerRadius);
         _surface.Effect = null;
         _surface.Source = oldSnapshot;
         Visibility = Visibility.Visible;
+        _hasOverlayFrame = true;
     }
 
     /// 阶段 2：新旧两张完整纹理均已就绪后启动纯 ps_2_0 GPU/合成全兼容不规则液态玻璃折射波动画。
@@ -90,6 +98,7 @@ public sealed class ThemeWaveOverlay : Grid
         _surface.Source = newSnapshot;
         _surface.Effect = _effect;
         Visibility = Visibility.Visible;
+        _hasOverlayFrame = true;
         _running = true;
         _clock.Restart();
         CompositionTarget.Rendering += OnRenderingFrame;
@@ -135,7 +144,7 @@ public sealed class ThemeWaveOverlay : Grid
         Visibility = Visibility.Visible;
     }
 
-    public void StopWave()
+    public void StopWave(bool notifyStopped = true)
     {
         DetachRendering();
         _clock.Reset();
@@ -143,6 +152,12 @@ public sealed class ThemeWaveOverlay : Grid
         _surface.Effect = null;
         _surface.Source = null;
         Visibility = Visibility.Collapsed;
+        var hadFrame = _hasOverlayFrame;
+        _hasOverlayFrame = false;
+        if (notifyStopped && hadFrame)
+        {
+            WaveStopped?.Invoke();
+        }
     }
 
     private void DetachRendering()

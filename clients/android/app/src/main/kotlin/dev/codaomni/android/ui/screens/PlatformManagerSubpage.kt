@@ -52,6 +52,7 @@ internal fun PlatformManagerSubpage(
     onBridgeUrlChange: (String) -> Unit,
     onConnectBridge: () -> Unit,
     likedCount: Int,
+    syncing: Boolean,
     syncStatus: String,
     pluginUrlInput: String,
     onPluginUrlChange: (String) -> Unit,
@@ -90,6 +91,7 @@ internal fun PlatformManagerSubpage(
             spec = spec,
             onBack = onBack,
         )
+        if (syncing) LibrarySyncStatus(true, spec)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),

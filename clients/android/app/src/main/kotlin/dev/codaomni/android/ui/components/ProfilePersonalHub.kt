@@ -300,6 +300,7 @@ fun ProfileTrackCollectionSubpage(
     onPlayTrack: (Int) -> Unit,
     onEnqueueNext: (SongModel) -> Unit,
     onImportLocal: (() -> Unit)? = null,
+    headerContent: @Composable () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     SyncLiquidGlassScroll(listState)
@@ -356,6 +357,7 @@ fun ProfileTrackCollectionSubpage(
             },
         )
 
+        headerContent()
         if (tracks.isEmpty()) {
             Column(
                 modifier = Modifier

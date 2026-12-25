@@ -168,7 +168,7 @@ function playTrack(track, queueList) {
   fetchLyrics(track).then((res) => {
     const raw = (res && (res.lrc || res.lyric || res.raw)) || ''
     const trans = (res && res.translation) || ''
-    state.lyrics = parseLrc(raw, trans, true)
+    state.lyrics = parseLrc(raw, trans, false)
     state.activeLyricIndex = findLyricIndex(state.lyrics, state.currentTime, state.lyricOffsetSec)
     notify()
   }).catch(() => {})

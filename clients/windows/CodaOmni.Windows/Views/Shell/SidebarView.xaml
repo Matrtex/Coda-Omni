@@ -246,6 +246,15 @@
                                     FontSize="11.5" Margin="6,0,0,0" />
                         </Grid>
 
+                        <StackPanel Margin="11,4,11,12" Visibility="{Binding LibraryProgressVisibility}">
+                            <TextBlock Text="{Binding LibraryProgressLabel}" FontSize="12"
+                                       AutomationProperties.LiveSetting="Polite"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <ProgressBar IsIndeterminate="{Binding IsRefreshingLibrary}" Height="2" Margin="0,8,0,0"
+                                         BorderThickness="0" Background="{DynamicResource DividerBrush}"
+                                         Foreground="{DynamicResource TextSecondaryBrush}"
+                                         AutomationProperties.Name="{Binding LibraryProgressLabel}" />
+                        </StackPanel>
                         <!-- 按平台与创建/收藏分组的折叠歌单列表 -->
                         <ItemsControl x:Name="SidebarPlaylistGroupsList" ItemsSource="{Binding GroupedUserPlaylists}">
                             <ItemsControl.ItemTemplate>

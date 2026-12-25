@@ -38,6 +38,19 @@
             </DockPanel>
         </Border>
 
+        <!-- 顶部加载态与空态（杜绝闪现空白列表） -->
+        <shell:IosSquircleBorder Visibility="{Binding CollectionLoadingVisibility}" CornerRadius="16"
+                                 Background="{DynamicResource WaterCardBgBrush}" Padding="24,32" Margin="0,0,0,18" ClipContent="False">
+            <shell:CodaLoadingIndicator Text="正在加载内容…" SubText="滚动浏览时将自动增量加载更多" />
+        </shell:IosSquircleBorder>
+        <shell:IosSquircleBorder Visibility="{Binding CollectionEmptyVisibility}" CornerRadius="16"
+                                 Background="{DynamicResource WaterCardBgBrush}"
+                                 BorderBrush="{DynamicResource LiquidGlassEdgeBrush}" BorderThickness="0.7"
+                                 Padding="24" Margin="0,0,0,18" ClipContent="False">
+            <TextBlock Text="当前分类暂时没有可展示的内容" FontSize="13"
+                       Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+        </shell:IosSquircleBorder>
+
         <!-- 0. 我的歌单：按平台与创建/收藏分组的大屏展示（支持顶部分组筛选胶囊 + 分组卡片矩阵） -->
         <StackPanel Visibility="{Binding CollectionGroupedPlaylistsVisibility}">
             <!-- 分组筛选胶囊栏 -->
@@ -293,8 +306,8 @@
             </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <!-- 2. 专辑全量网格（热门唱片与发现 / 搜索专辑） -->
-        <ItemsControl ItemsSource="{Binding CollectionAlbums}"
+        <!-- 2. 专辑全量网格（热门唱片与发现 / 搜索专辑 / 歌手全部专辑增量滚动） -->
+        <ItemsControl ItemsSource="{Binding DisplayedCollectionAlbums}"
                       Visibility="{Binding CollectionAlbumsVisibility}">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
@@ -346,8 +359,8 @@
             </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <!-- 3. 曲目全量列表（为你精选 / 为你挑选 / 热门曲目） -->
-        <ItemsControl ItemsSource="{Binding CollectionTracks}"
+        <!-- 3. 曲目全量列表（为你精选 / 为你挑选 / 热门曲目 / 歌手全部单曲增量滚动） -->
+        <ItemsControl ItemsSource="{Binding DisplayedCollectionTracks}"
                       Visibility="{Binding CollectionTracksVisibility}">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
@@ -396,5 +409,16 @@
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
+
+        <!-- 增量滚动分页页脚 -->
+        <StackPanel Margin="0,18,0,10" HorizontalAlignment="Center">
+            <shell:CodaLoadingIndicator IsCompact="True" Text="正在加载更多…"
+                                        Visibility="{Binding CollectionLoadMoreLoadingVisibility}" />
+            <Button Content="加载更多" Click="OnLoadMoreCollectionClick"
+                    Visibility="{Binding CollectionLoadMoreButtonVisibility}"
+                    Style="{StaticResource GlassPillButtonStyle}" Padding="18,6.5" FontSize="12" />
+            <TextBlock Text="{Binding CollectionFooterSummary}" Visibility="{Binding CollectionAllLoadedVisibility}"
+                       FontSize="11.5" Foreground="{DynamicResource TextTertiaryBrush}" HorizontalAlignment="Center" />
+        </StackPanel>
     </StackPanel>
 </UserControl>

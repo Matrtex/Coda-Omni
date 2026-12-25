@@ -18,17 +18,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import dev.codaomni.android.playback.PlaybackCoordinator
-import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.PlayQueueSheet
 import dev.codaomni.android.ui.nowplaying.NowPlayingScreen
 import dev.codaomni.shared.LyricParser
-import dev.codaomni.shared.SongModel
 
 @Composable
 internal fun AppPlaybackOverlays(
     playback: PlaybackCoordinator,
-    localStore: AndroidLocalStore,
-    likedTracks: MutableList<SongModel>,
+    library: AccountLibraryState,
     queueSheetOpen: Boolean,
     nowPlayingOpen: Boolean,
     isLight: Boolean,
@@ -76,7 +73,7 @@ internal fun AppPlaybackOverlays(
                 artwork = playback.currentArtwork,
                 fluidColors = playback.fluidColors,
                 isPlaying = playback.isPlaying,
-                isLiked = likedTracks.any { it.songKey == song.songKey },
+                isLiked = library.likes.any { it.songKey == song.songKey },
                 loopMode = playback.loopMode,
                 positionMs = playback.positionMs,
                 durationMs = playback.durationMs,
@@ -98,15 +95,7 @@ internal fun AppPlaybackOverlays(
                 onDismiss = onDismissNowPlaying,
                 onTogglePlay = { playback.togglePlayPause() },
                 onToggleLike = {
-                    val idx = likedTracks.indexOfFirst { it.songKey == song.songKey }
-                    if (idx >= 0) {
-                        likedTracks.removeAt(idx)
-                        playback.showToast("已取消喜欢")
-                    } else {
-                        likedTracks.add(0, song)
-                        playback.showToast("已加入我喜欢的音乐")
-                    }
-                    localStore.saveLikedSongs(likedTracks)
+                    playback.showToast(if (library.toggle(song)) "已加入本机收藏" else "已从本机喜欢列表移除")
                 },
                 onCycleLoopMode = { playback.cycleLoopMode() },
                 onCycleSleepTimer = { playback.cycleSleepTimer() },

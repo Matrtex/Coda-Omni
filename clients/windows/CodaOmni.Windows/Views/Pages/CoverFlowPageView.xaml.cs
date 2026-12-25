@@ -103,10 +103,25 @@ public partial class CoverFlowPageView : UserControl
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (Vm is null) return;
         if (e.PropertyName is nameof(MainViewModel.CurrentSong) or nameof(MainViewModel.IsPlaying)
-            && _isFlipped && Vm is not null && _activeIndex >= 0 && _activeIndex < _items.Count)
+            && _isFlipped && _activeIndex >= 0 && _activeIndex < _items.Count)
         {
             Vm.SyncTrackListPlayingStates(_items[_activeIndex].Songs);
+        }
+        else if (e.PropertyName is nameof(MainViewModel.IsLoadingHome) or nameof(MainViewModel.IsRefreshingLibrary)
+                 or nameof(MainViewModel.HasHomeContentVisibility))
+        {
+            if (!IsVisible) return;
+            if (_items.Count == 0)
+            {
+                RebuildDeck();
+            }
+            UpdateMetaOverlay();
+        }
+        else if (e.PropertyName == nameof(MainViewModel.IsLightTheme) && IsVisible)
+        {
+            RefreshFallbackSlotMaterials();
         }
     }
 
@@ -390,10 +405,15 @@ public partial class CoverFlowPageView : UserControl
     {
         if (_items.Count == 0 || _activeIndex < 0 || _activeIndex >= _items.Count)
         {
+            var loading = Vm is { IsLoadingHome: true } or { IsRefreshingLibrary: true };
+            CoverFlowLoadingIndicator.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+            BottomMetaPanel.Visibility = loading ? Visibility.Collapsed : Visibility.Visible;
             ActiveTitleText.Text = "暂无可浏览的唱片与歌单";
             ActiveMetaText.Text = "登录平台或导入本地无损音频后即可使用 3D 封面流";
             return;
         }
+        CoverFlowLoadingIndicator.Visibility = Visibility.Collapsed;
+        BottomMetaPanel.Visibility = Visibility.Visible;
         var cur = _items[_activeIndex];
         ActiveTitleText.Text = cur.Title;
         ActiveMetaText.Text = $"{cur.Subtitle} · {_activeIndex + 1} / {_items.Count}";
@@ -443,8 +463,8 @@ public partial class CoverFlowPageView : UserControl
 
         if (item.Songs.Count == 0)
         {
-            FlipEmptyHint.Text = "正在加载曲目列表…";
-            FlipEmptyHint.Visibility = Visibility.Visible;
+            FlipEmptyHint.Visibility = Visibility.Collapsed;
+            FlipLoadingIndicator.Visibility = Visibility.Visible;
             if (item.SourcePlaylist is not null)
             {
                 var loaded = await Vm.ResolvePlaylistTracksAsync(item.SourcePlaylist);
@@ -458,6 +478,7 @@ public partial class CoverFlowPageView : UserControl
         }
 
         if (!_isFlipped || _activeIndex < 0 || _activeIndex >= _items.Count || _items[_activeIndex] != item) return;
+        FlipLoadingIndicator.Visibility = Visibility.Collapsed;
         Vm.SyncTrackListPlayingStates(item.Songs);
         FlipTracksList.ItemsSource = item.Songs;
         FlipEmptyHint.Text = "该唱片暂无可展示曲目";

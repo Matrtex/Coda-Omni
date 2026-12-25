@@ -1,12 +1,14 @@
 // 使用本机模拟桥接验证歌单摘要、分平台渐进刷新、错误保留与旧引擎兼容。
 
 using System.Collections.Specialized;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Threading;
 using CodaOmni.Windows.Models;
+using CodaOmni.Windows.Services;
 using CodaOmni.Windows.ViewModels;
 
 namespace CodaOmni.Windows.Tests;
@@ -21,9 +23,19 @@ public static class LibrarySummaryTests
             var dispatcher = Dispatcher.CurrentDispatcher;
             dispatcher.InvokeAsync(async () =>
             {
-                try { completion.TrySetResult(await VerifyAsync()); }
+                var directory = Directory.CreateTempSubdirectory("coda-library-summary-");
+                try
+                {
+                    var count = await VerifyAsync(new LocalLibraryService(directory.FullName));
+                    count += await AccountLikesTests.RunAsync();
+                    completion.TrySetResult(count + await PaginationAndLoadingTests.RunAsync());
+                }
                 catch (Exception ex) { completion.TrySetException(ex); }
-                finally { dispatcher.InvokeShutdown(); }
+                finally
+                {
+                    directory.Delete(true);
+                    dispatcher.InvokeShutdown();
+                }
             });
             Dispatcher.Run();
         }) { IsBackground = true };
@@ -32,7 +44,7 @@ public static class LibrarySummaryTests
         return completion.Task.WaitAsync(TimeSpan.FromSeconds(25));
     }
 
-    private static async Task<int> VerifyAsync()
+    private static async Task<int> VerifyAsync(LocalLibraryService library)
     {
         var count = 0;
         void Check(bool success, string label)
@@ -48,7 +60,12 @@ public static class LibrarySummaryTests
         using var listener = new HttpListener();
         listener.Prefixes.Add(url + "/");
         listener.Start();
-        var vm = new MainViewModel { SuppressSettingsSave = true, SelectedPlatformId = "aggregate", BridgeUrl = url };
+        library.SaveLikedSongs(new[] { "src1", "src2" }.SelectMany(source =>
+            Enumerable.Range(1, 100).Select(i => new SongItem
+            {
+                SourceId = source, Id = i.ToString(), Title = $"手动收藏{i}"
+            })).Append(new SongItem { SourceId = "local", Id = "7", Title = "本地喜欢" }));
+        var vm = new MainViewModel(library) { SuppressSettingsSave = true, SelectedPlatformId = "aggregate", BridgeUrl = url };
         vm.LocalTracks.Add(new SongItem { Id = "local-demo", Title = "本地测试" });
         var reset = false;
         vm.UserPlaylists.CollectionChanged += (_, e) => reset |= e.Action == NotifyCollectionChangedAction.Reset;
@@ -91,7 +108,7 @@ public static class LibrarySummaryTests
         });
         var pending = new[] { await NextAsync(), await NextAsync(), await NextAsync() };
         Check(vm.PlatformAccounts.Count == 4, "账号回显不等待目录");
-        Check(pending.All(ctx => ctx.Request.Url!.Query == "?summary=true"), "只取歌单摘要");
+        Check(pending.All(ctx => ctx.Request.Url!.Query == "?summary=true"), "优先获取歌单摘要");
         var fourth = NextAsync();
         await Task.Delay(80);
         Check(!fourth.IsCompleted, "最多三个并发歌单请求");
@@ -102,14 +119,25 @@ public static class LibrarySummaryTests
         SendPlaylist(pending[0]);
         SendPlaylist(pending[2]);
         Reply(directory, new { configured = true, availablePlatforms = Array.Empty<object>() });
+        var likedSources = new HashSet<string>();
+        for (var i = 0; i < 4; i++)
+        {
+            var ctx = await NextAsync();
+            Check(ctx.Request.Url!.AbsolutePath.EndsWith("/liked-songs", StringComparison.Ordinal)
+                && ctx.Request.Url!.Query == "?offset=0&limit=50"
+                && likedSources.Add(Source(ctx)), "启动时每个平台自动分页读取首屏喜欢");
+            Reply(ctx, new { items = Array.Empty<object>(), total = 0, nextOffset = 0, hasMore = false });
+        }
         await refresh;
         var rows = vm.UserPlaylists.Where(row => row.IsCloud).ToArray();
         Check(rows.Select(p => p.SourceId).SequenceEqual(["src1", "src2", "src3", "src4"]), "顺序独立于返回时间");
         var retry = vm.RefreshCloudPlaylistsAsync();
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < 8; i++)
         {
             var ctx = await NextAsync();
-            if (Source(ctx) == "src1") Reply(ctx, new { error = "模拟失败" }, 502);
+            if (ctx.Request.Url!.AbsolutePath.EndsWith("/liked-songs", StringComparison.Ordinal))
+                Reply(ctx, new { items = Array.Empty<object>(), total = 0, nextOffset = 0, hasMore = false });
+            else if (Source(ctx) == "src1") Reply(ctx, new { error = "模拟失败" }, 502);
             else if (Source(ctx) == "src2") Reply(ctx, new { });
             else SendPlaylist(ctx);
         }
@@ -121,15 +149,10 @@ public static class LibrarySummaryTests
         Check((await summary).LikedSongs.Count == 0, "旧引擎返回完整资料库时忽略喜爱歌曲");
         var full = vm.AuthClient.FetchLibraryAsync("src1");
         var fullRequest = await NextAsync();
-        Check(fullRequest.Request.Url!.Query == "", "手动同步使用完整接口");
+        Check(fullRequest.Request.Url!.Query == "", "旧接口调用仍保持完整资料库路径");
         SendPlaylist(fullRequest);
         Check((await full).LikedSongs.Single().Id == "liked", "完整同步仍有喜爱歌曲");
 
-        vm.LikedSongs.Clear();
-        foreach (var source in new[] { "src1", "src2" })
-            for (var i = 1; i <= 100; i++)
-                vm.LikedSongs.Add(new SongItem { SourceId = source, Id = i.ToString(), Title = $"旧曲目{i}" });
-        vm.LikedSongs.Add(new SongItem { SourceId = "local", Id = "7", Title = "本地喜欢" });
         vm.SelectedPlatformId = "src1";
         vm.OpenLikedView();
         var songs = Enumerable.Range(1, 506).Select(i => new { id = i.ToString(), title = $"曲目{i}" }).ToArray();
@@ -137,33 +160,38 @@ public static class LibrarySummaryTests
         Check(!vm.CanSyncLiked, "同步中不重复发起请求");
         await vm.SyncLikedSongsAsync();
         var request = await NextAsync();
-        Check(Source(request) == "src1" && request.Request.Url!.Query == "", "按选择的平台读取完整红心");
-        Reply(request, new { likedSongs = songs.Append(songs[0]) });
+        Check(Source(request) == "src1" && request.Request.Url!.AbsolutePath.EndsWith("/liked-songs", StringComparison.Ordinal)
+            && request.Request.Url!.Query == "?offset=0&limit=50&refresh=true", "按选择的平台分页刷新首屏红心");
+        Reply(request, new { items = songs.Take(50), total = 506, nextOffset = 50, hasMore = true });
         await sync;
-        Check(vm.CanSyncLiked && vm.LikedCountBadgeText == "607", "合并 506 首，保留跨来源同号歌曲与本地红心");
-        Check(vm.CurrentLibraryTracks.Count() == 607 && vm.CurrentLibraryTracks.Last().SongKey == "local:7",
-            "完整列表末尾仍可访问本地收藏");
-        Check(vm.CurrentLibraryTracks.Take(506).Select(s => s.Id).SequenceEqual(songs.Select(s => s.id)),
-            "按云端顺序去重合并，不反转列表");
-        Check(vm.LibraryHeaderSubtitle.Contains("607"), "红心标题与侧栏同步");
+        Check(vm.CanSyncLiked && vm.DisplayedLibraryTracks.Count == 50 && vm.TotalLikedCount >= 506,
+            "首屏仅挂载 50 首并立即显示真实总数");
+        Check(vm.HasMoreLibraryTracks && vm.LibraryHeaderSubtitle.Contains("已展示 50 首"),
+            "标题准确展示总数与当前已展示数量");
         var failedSync = vm.SyncLikedSongsAsync();
         Reply(await NextAsync(), new { error = "模拟失败" }, 502);
         await failedSync;
-        Check(vm.CanSyncLiked && vm.LikedSongs.Count == 607 && vm.StatusMessage.Contains("失败"),
+        Check(vm.CanSyncLiked && vm.DisplayedLibraryTracks.Count == 50 && vm.StatusMessage.Contains("失败"),
             "网络失败可重试，保留已加载收藏");
 
         var playlist = new UserPlaylistItem { SourceId = "src1", Id = "long", TrackCount = 506, IsCloud = true };
         var open = vm.OpenPlaylistAsync(playlist);
-        Reply(await NextAsync(), new { detail = new { tracks = songs.Take(150) } });
+        var plReq1 = await NextAsync();
+        Check(plReq1.Request.Url!.AbsolutePath == "/api/detail/page", "打开长歌单走分页接口");
+        Reply(plReq1, new { sourceId = "src1", items = songs.Take(50), total = 506, nextOffset = 50, hasMore = true });
         await open;
-        Check(!playlist.HasCompleteTracks && vm.LibraryHeaderSubtitle.Contains("已加载 150 首"), "标记不完整歌单");
-        var reload = vm.OpenPlaylistAsync(playlist);
-        Reply(await NextAsync(), new { detail = new { tracks = songs.Take(150), songs } });
-        await reload;
-        Check(playlist.HasCompleteTracks && vm.CurrentLibraryTracks.Count() == 506
-            && vm.CurrentLibraryTracks.Last().Id == "506", "重新打开补齐末页，兼容完整 songs 字段");
+        Check(!playlist.HasCompleteTracks && vm.DisplayedLibraryTracks.Count == 50
+            && vm.LibraryHeaderSubtitle.Contains("已加载 50 首"), "长歌单首屏仅加载 50 首并标记待续拉");
+        var more = vm.LoadMoreLibraryTracksAsync();
+        var plReq2 = await NextAsync();
+        Check(plReq2.Request.Url!.AbsolutePath == "/api/detail/page", "滚动触发长歌单下一页分页");
+        Reply(plReq2, new { sourceId = "src1", items = songs.Skip(50).Take(456), total = 506, nextOffset = 506, hasMore = false });
+        await more;
+        Check(playlist.HasCompleteTracks && vm.ActivePlaylistTracks.Count == 506
+            && vm.ActivePlaylistTracks.Last().Id == "506", "增量加载补齐至完整 506 首");
         await vm.OpenPlaylistAsync(playlist).WaitAsync(TimeSpan.FromSeconds(1));
-        Check(!vm.IsLoadingPlaylist && vm.ActivePlaylistTracks.Count == 506, "完整缓存可直接复用");
+        Check(!vm.IsLoadingPlaylist && vm.ActivePlaylistTracks.Count == 506 && vm.DisplayedLibraryTracks.Count == 50,
+            "完整缓存可直接复用且重新打开首屏仍只渲染 50 条");
         vm.OpenLikedView();
         vm.SelectedPlatformId = "aggregate";
 
@@ -183,6 +211,7 @@ public static class LibrarySummaryTests
         var replacement = await NextAsync();
         Check(!vm.UserPlaylists.Any(row => row.IsCloud), "切换同名账号后立即移除原账号缓存");
         Reply(replacement, new { error = "模拟失败" }, 502);
+        Reply(await NextAsync(), new { error = "模拟失败" }, 502);
         await switched;
         Check(!vm.UserPlaylists.Any(row => row.IsCloud), "新账号请求失败也不会恢复旧歌单");
         return count;

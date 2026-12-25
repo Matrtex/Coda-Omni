@@ -125,10 +125,11 @@ test('1. 微信小程序 & 派生支付宝/抖音端对齐 server/bridge 全链�
     assert.equal(audioDriver.src, 'https://example.invalid/m2.mp3');
     assert.equal(player.getState().isPlaying, true);
     assert.equal(player.getState().comments[0].nickname, '验收官');
-    assert.equal(player.getState().lyrics.length, 3);
+    // 默认保留作词/作曲等制作人员行（4 行），9s 时定位到索引 2（「第二句歌词」）。
+    assert.equal(player.getState().lyrics.length, 4);
 
     triggerTimeUpdate(9);
-    assert.equal(player.getState().activeLyricIndex, 1);
+    assert.equal(player.getState().activeLyricIndex, 2);
 
     player.toggleFavorite();
     assert.equal(player.getState().isCurrentFavorite, true);

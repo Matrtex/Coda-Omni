@@ -47,8 +47,14 @@ class AndroidLocalStore(context: Context) : DirectStorage {
         prefs.edit().putString("pref_bridge_url", url.trim()).apply()
     }
 
-    fun loadLikedSongs(): List<SongModel> {
-        val raw = prefs.getString("liked_songs_v1", null) ?: return emptyList()
+    // 旧版混存了手动收藏和自动导入的云端喜欢，保留原始数据供逐首恢复。
+    fun loadLegacyLikes(): List<SongModel> = readLikes("liked_songs_v1")
+
+    fun loadLocalLikes(): List<SongModel>? =
+        if (prefs.contains("liked_local_v2")) readLikes("liked_local_v2") else null
+
+    private fun readLikes(key: String): List<SongModel> {
+        val raw = prefs.getString(key, null) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -59,10 +65,10 @@ class AndroidLocalStore(context: Context) : DirectStorage {
         }.getOrDefault(emptyList())
     }
 
-    fun saveLikedSongs(songs: List<SongModel>) {
+    fun saveLocalLikes(songs: List<SongModel>) {
         val arr = JSONArray()
-        songs.take(500).forEach { arr.put(serializeSong(it)) }
-        prefs.edit().putString("liked_songs_v1", arr.toString()).apply()
+        songs.forEach { arr.put(serializeSong(it)) }
+        prefs.edit().putString("liked_local_v2", arr.toString()).apply()
     }
 
     fun loadHistory(): List<ListeningRecordModel> {
@@ -103,7 +109,7 @@ class AndroidLocalStore(context: Context) : DirectStorage {
         if (bundle.tracks.isEmpty() && bundle.playlists.isEmpty() && bundle.albums.isEmpty()) return
         val tArr = JSONArray().apply { bundle.tracks.take(24).forEach { put(serializeSong(it)) } }
         val pArr = JSONArray().apply {
-            bundle.playlists.take(16).forEach { p ->
+            bundle.playlists.filterNot { it.isPersonalized }.take(16).forEach { p ->
                 put(
                     JSONObject()
                         .put("id", p.id)
@@ -151,6 +157,7 @@ class AndroidLocalStore(context: Context) : DirectStorage {
                 if (arr != null) {
                     for (i in 0 until arr.length()) {
                         val o = arr.optJSONObject(i) ?: continue
+                        if (o.optBoolean("isPersonalized")) continue
                         val id = o.optString("id").trim()
                         val name = o.optString("name").trim()
                         if (id.isEmpty() || name.isEmpty()) continue
@@ -209,6 +216,12 @@ class AndroidLocalStore(context: Context) : DirectStorage {
         .put("localUri", s.localUri ?: "")
         .put("artistId", s.artistId)
         .put("albumId", s.albumId)
+        .apply {
+            val extra = s.extraJson?.trim()
+            if (!extra.isNullOrEmpty() && extra.startsWith('{')) {
+                runCatching { put("data", JSONObject(extra)) }
+            }
+        }
 
     private fun parseSong(o: JSONObject?): SongModel? {
         o ?: return null
@@ -226,6 +239,7 @@ class AndroidLocalStore(context: Context) : DirectStorage {
             localUri = o.optString("localUri").ifBlank { null },
             artistId = o.optString("artistId", ""),
             albumId = o.optString("albumId", ""),
+            extraJson = o.optJSONObject("data")?.toString(),
         )
     }
 }

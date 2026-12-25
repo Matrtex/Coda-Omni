@@ -144,6 +144,20 @@ public static class ArtworkImageHelper
     private static long EstimateDecodedBytes(BitmapSource bm) =>
         (long)bm.PixelWidth * bm.PixelHeight * Math.Max(1, (bm.Format.BitsPerPixel + 7) / 8);
 
+    /// 同步读取内存缓存中的封面位图（不触发网络请求），供 3D 封面流首帧直出真实纹理避免占位闪烁。
+    public static BitmapSource? TryGetCachedBitmap(string? rawUrl, int decodeWidth = 384)
+    {
+        var resolved = ResolveImageUrl(rawUrl);
+        if (string.IsNullOrEmpty(resolved)) return null;
+        var norm = NormalizeDecodeWidth(decodeWidth);
+        if (TryGetCached($"{norm}|{resolved}", out var exact)) return exact;
+        foreach (var candidate in new[] { 400, 320, 640 })
+        {
+            if (candidate != norm && TryGetCached($"{candidate}|{resolved}", out var fallback)) return fallback;
+        }
+        return null;
+    }
+
     private static bool TryGetCached(string key, out BitmapSource bitmap)
     {
         if (Cache.TryGetValue(key, out var entry))

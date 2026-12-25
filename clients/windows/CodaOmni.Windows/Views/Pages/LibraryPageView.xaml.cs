@@ -11,10 +11,40 @@ namespace CodaOmni.Windows.Views.Pages;
 public partial class LibraryPageView : UserControl
 {
     private MainViewModel? Vm => DataContext as MainViewModel;
+    private string? _reviewedSource;
 
     public LibraryPageView()
     {
         InitializeComponent();
+        IsVisibleChanged += (_, _) => HideLegacyLikesConfirmation();
+    }
+
+    private void OnReviewLegacyLikesClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not { CanRestoreLegacyLikes: true } vm) return;
+        _reviewedSource = vm.SelectedPlatformId;
+        var source = vm.SelectedPlatformAccount?.Name ?? "全部平台";
+        LegacyLikesExplanation.Text = $"旧版将手动收藏和云端喜欢保存在一起。恢复「{source}」的旧收藏可能包含已退出账号的歌曲，之后退出账号仍会保留在本机。";
+        LegacyLikesConfirmation.Visibility = Visibility.Visible;
+    }
+
+    private void HideLegacyLikesConfirmation()
+    {
+        _reviewedSource = null;
+        LegacyLikesConfirmation.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnCancelLegacyLikesClick(object sender, RoutedEventArgs e) => HideLegacyLikesConfirmation();
+
+    private void OnRestoreLegacyLikesClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not { CanRestoreLegacyLikes: true } vm || vm.SelectedPlatformId != _reviewedSource)
+        {
+            HideLegacyLikesConfirmation();
+            return;
+        }
+        HideLegacyLikesConfirmation();
+        vm.ShowToast($"已恢复 {vm.RestoreLegacyLikes()} 首旧版收藏到本机");
     }
 
     private void OnBackPlaylistClick(object sender, RoutedEventArgs e) => Vm?.CloseActivePlaylist();
@@ -26,12 +56,12 @@ public partial class LibraryPageView : UserControl
 
     private async void OnPlayAllLikedClick(object sender, RoutedEventArgs e)
     {
-        if (Vm is null) return;
-        var list = Vm.CurrentLibraryTracks.ToList();
-        if (list.Count > 0)
-        {
-            await Vm.PlaySongsAsync(list, 0);
-        }
+        if (Vm is not null) await Vm.PlayAllLibraryTracksAsync(0);
+    }
+
+    private async void OnLoadMoreLibraryClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null) await Vm.LoadMoreLibraryTracksAsync();
     }
 
     private async void OnLikedTrackClick(object sender, MouseButtonEventArgs e)
@@ -39,7 +69,7 @@ public partial class LibraryPageView : UserControl
         if (Vm is null || sender is not FrameworkElement { DataContext: SongItem song }) return;
         var list = Vm.CurrentLibraryTracks.ToList();
         var idx = list.FindIndex(s => s.SongKey == song.SongKey);
-        await Vm.PlaySongsAsync(list, Math.Max(0, idx));
+        await Vm.PlayAllLibraryTracksAsync(Math.Max(0, idx));
     }
 
     private async void OnLibraryMenuPlayClick(object sender, RoutedEventArgs e)
@@ -47,7 +77,7 @@ public partial class LibraryPageView : UserControl
         if (Vm is null || sender is not MenuItem { DataContext: SongItem song }) return;
         var list = Vm.CurrentLibraryTracks.ToList();
         var idx = list.FindIndex(s => s.SongKey == song.SongKey);
-        await Vm.PlaySongsAsync(list, Math.Max(0, idx));
+        await Vm.PlayAllLibraryTracksAsync(Math.Max(0, idx));
     }
 
     private void OnLibraryMenuPlayNextClick(object sender, RoutedEventArgs e)

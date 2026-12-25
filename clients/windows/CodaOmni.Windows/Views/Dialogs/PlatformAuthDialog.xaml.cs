@@ -23,6 +23,7 @@ public partial class PlatformAuthDialog : Window
     private string? _selectedChannelId;
     private string _localQqSessionToken = string.Empty;
     private int _smsCooldownSeconds;
+    private bool _hasSentSmsOnce;
     private bool _isPolling;
     private BitmapImage? _currentQrBitmap;
 
@@ -381,9 +382,17 @@ public partial class PlatformAuthDialog : Window
         ErrorText.Text = string.Empty;
         try
         {
+            var phone = NormalizeSmsPhone(TxtPhone.Text);
+            TxtPhone.Text = phone;
+            TxtPhone.IsReadOnly = true;
             BtnSendSms.IsEnabled = false;
             BtnSendSms.Content = "发送中…";
-            await _client.SendSmsCodeAsync(_platform.SourceId, TxtPhone.Text.Trim(), TxtCountryCode.Text.Trim());
+            BtnSmsSubmit.IsEnabled = false;
+            await _client.SendSmsCodeAsync(_platform.SourceId, phone, "86");
+            if (!IsLoaded) return;
+            TxtSmsCode.Clear();
+            TxtSmsCode.Focus();
+            _hasSentSmsOnce = true;
             _smsCooldownSeconds = 60;
             BtnSendSms.Content = "60s 后重发";
             _smsCooldownTimer.Start();
@@ -391,9 +400,28 @@ public partial class PlatformAuthDialog : Window
         catch (Exception ex)
         {
             ErrorText.Text = ex.Message;
-            BtnSendSms.IsEnabled = true;
-            BtnSendSms.Content = "获取验证码";
+            BtnSendSms.IsEnabled = _smsCooldownSeconds <= 0;
+            if (_smsCooldownSeconds <= 0) BtnSendSms.Content = _hasSentSmsOnce ? "重新获取" : "获取验证码";
         }
+        finally
+        {
+            TxtPhone.IsReadOnly = false;
+            BtnSmsSubmit.IsEnabled = true;
+        }
+    }
+
+    internal static string NormalizeSmsPhone(string input)
+    {
+        var number = string.Concat(input.Normalize(System.Text.NormalizationForm.FormKC)
+            .Where(c => !char.IsWhiteSpace(c) && c is not ('-' or '(' or ')')));
+        foreach (var prefix in new[] { "+86", "0086", "86" })
+        {
+            if (number.Length == prefix.Length + 11 && number.StartsWith(prefix, StringComparison.Ordinal))
+                number = number[prefix.Length..];
+        }
+        if (number.Length != 11 || number[0] != '1' || number[1] < '3' || !number.All(char.IsAsciiDigit))
+            throw new ArgumentException("请输入正确的 11 位手机号");
+        return number;
     }
 
     private async void OnSmsLoginClick(object sender, RoutedEventArgs e)
@@ -401,20 +429,22 @@ public partial class PlatformAuthDialog : Window
         ErrorText.Text = string.Empty;
         try
         {
+            var phone = NormalizeSmsPhone(TxtPhone.Text);
+            var code = TxtSmsCode.Text.Trim();
+            if (code.Length is < 4 or > 6 || !code.All(char.IsAsciiDigit))
+                throw new ArgumentException("请输入 4–6 位数字验证码");
+            BtnSendSms.IsEnabled = false;
             BtnSmsSubmit.IsEnabled = false;
             BtnSmsSubmit.Content = "正在验证登录…";
-            LoggedInNickname = await _client.SmsLoginAsync(
-                _platform.SourceId,
-                TxtPhone.Text.Trim(),
-                TxtSmsCode.Text.Trim(),
-                TxtCountryCode.Text.Trim()
-            );
+            LoggedInNickname = await _client.SmsLoginAsync(_platform.SourceId, phone, code, "86");
+            if (!IsLoaded) return;
             DialogResult = true;
             Close();
         }
         catch (Exception ex)
         {
             ErrorText.Text = ex.Message;
+            BtnSendSms.IsEnabled = _smsCooldownSeconds <= 0;
             BtnSmsSubmit.IsEnabled = true;
             BtnSmsSubmit.Content = "验证码登录";
         }

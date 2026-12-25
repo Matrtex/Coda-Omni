@@ -6,6 +6,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.ScrollPositionRegistry
 import dev.codaomni.shared.AlbumDetailModel
 import dev.codaomni.shared.AlbumItemModel
@@ -18,55 +19,34 @@ import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.RecommendBundleModel
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.aggregateSearchBundleStreaming
-import dev.codaomni.shared.fetchSourceLibrary
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
 
-// 仅在本次刷新复用首个登录平台的喜欢列表，null 表示本次没有读取该列表。
-internal data class HomeLibraries(
-    val playlists: List<PlaylistItemModel> = emptyList(),
-    val likedSongs: List<SongModel>? = null,
-)
-
-internal suspend fun fetchHomeLibraries(
-    sourceIds: List<String>,
-    likedSourceId: String?,
-    fetchPlaylists: suspend (String) -> List<PlaylistItemModel>,
-    fetchLocalLibrary: suspend (String) -> Pair<List<PlaylistItemModel>, List<SongModel>>,
-): HomeLibraries = coroutineScope {
-    val libraries = sourceIds.distinct().map { sourceId ->
-        async {
-            try {
-                if (sourceId == likedSourceId) {
-                    val (playlists, liked) = fetchLocalLibrary(sourceId)
-                    HomeLibraries(playlists, liked)
-                } else {
-                    HomeLibraries(fetchPlaylists(sourceId))
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                HomeLibraries()
-            }
-        }
-    }.awaitAll()
-    HomeLibraries(libraries.flatMap { it.playlists }, libraries.firstNotNullOfOrNull { it.likedSongs })
-}
-
 @Stable
-class AppFeedState {
+class AppFeedState(store: AndroidLocalStore) {
+    internal val library = AccountLibraryState(store.loadLocalLikes(), store.loadLegacyLikes(), store::saveLocalLikes)
+    var accountRevision by mutableStateOf(0L)
+        private set
+
+    fun clearAccountCaches() {
+        accountRevision++
+        homeReqSeq.incrementAndGet()
+        playlistDetailCache.clear()
+        homeSourceCache.clear()
+        homeBundle = RecommendBundleModel()
+        homeLoading = true
+        homeRefreshing = false
+    }
+
     // 全应用横/纵向滚动位置持久化注册表
     val scrollRegistry = ScrollPositionRegistry()
 
     // 主页持久化状态（跨 Tab 切换保持滚动与数据，支持按源缓存瞬切与冷启动快照瞬显）
     var homeSourceId by mutableStateOf("aggregate")
     var homeBundle by mutableStateOf(RecommendBundleModel())
-    var homeUserPlaylists by mutableStateOf<List<PlaylistItemModel>>(emptyList())
+    val homeUserPlaylists: List<PlaylistItemModel>
+        get() = library.playlists.filter { homeSourceId == "aggregate" || it.sourceId.equals(homeSourceId, true) }
     var homeLoading by mutableStateOf(true)
     var homeRefreshing by mutableStateOf(false)
     var homeInitialized by mutableStateOf(false)
@@ -93,7 +73,7 @@ class AppFeedState {
     private var lastSearchWallFetchMs = 0L
 
     // 详情页、按源主页与热搜词会话级内存 LRU 缓存
-    private val homeSourceCache = HashMap<String, Pair<RecommendBundleModel, List<PlaylistItemModel>>>()
+    private val homeSourceCache = HashMap<String, RecommendBundleModel>()
     private val artistDetailCache = object : LinkedHashMap<String, ArtistDetailModel>(48, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtistDetailModel>?): Boolean = size > 40
     }
@@ -173,7 +153,9 @@ class AppFeedState {
     ): List<SongModel> {
         val key = playlistCacheKey(sourceId, playlistId)
         playlistDetailCache[key]?.let { return it }
+        val revision = accountRevision
         val loaded = runCatching { bridge.fetchPlaylistDetail(sourceId, playlistId, name) }.getOrDefault(emptyList())
+        if (accountRevision != revision) return emptyList()
         if (loaded.isNotEmpty()) {
             playlistDetailCache[key] = loaded
         }
@@ -189,15 +171,14 @@ class AppFeedState {
         return loaded
     }
 
-    /** 原子并发拉取主页推荐与已登录平台云端歌单：按源命中缓存即刻秒切，序号防抖避免旧请求晚到覆盖新选择。 */
+    /** 首页切换只刷新推荐，账号资料库按登录会话独立同步。 */
     suspend fun loadHomeAtomically(
         bridge: BridgeApiClient,
         authPlatforms: List<PlatformAccountModel>,
         sourceId: String = homeSourceId,
         forceRefresh: Boolean = false,
-        likedSourceId: String? = null,
         onSnapshotReady: ((RecommendBundleModel) -> Unit)? = null,
-    ): List<SongModel>? {
+    ) {
         val validSource = if (sourceId == "aggregate" ||
             authPlatforms.any { it.enabled && it.sourceId.equals(sourceId, ignoreCase = true) }
         ) {
@@ -210,49 +191,29 @@ class AppFeedState {
 
         val cached = if (!forceRefresh) homeSourceCache[validSource] else null
         if (cached != null) {
-            homeBundle = cached.first
-            homeUserPlaylists = cached.second
+            homeBundle = cached
             homeInitialized = true
             homeLoading = false
             homeRefreshing = false
-            return null
+            return
         }
 
         val hasVisibleData = homeBundle.tracks.isNotEmpty() || homeBundle.playlists.isNotEmpty() || homeUserPlaylists.isNotEmpty()
         if (!hasVisibleData) homeLoading = true else homeRefreshing = true
 
         val filterId = if (validSource == "aggregate") null else validSource
-        val targetLibs = authPlatforms.filter { pf ->
-            pf.enabled && pf.loggedIn && pf.hasLibrary &&
-                (validSource == "aggregate" || pf.sourceId.equals(validSource, ignoreCase = true))
-        }
-
-        val (fetchedBundle, libraries) = coroutineScope {
-            val bundleDeferred = async { runCatching { bridge.fetchRecommendBundle(filterId) }.getOrDefault(RecommendBundleModel()) }
-            val fetched = fetchHomeLibraries(
-                sourceIds = targetLibs.map { it.sourceId },
-                likedSourceId = if (bridge.remoteBridgeOnline) null else likedSourceId,
-                fetchPlaylists = bridge::fetchSourcePlaylists,
-            ) { source ->
-                withContext(Dispatchers.IO) { bridge.pluginEngine.fetchSourceLibrary(source) }
-            }
-            bundleDeferred.await() to fetched
-        }
-
-        if (homeReqSeq.get() != reqId) return libraries.likedSongs
-        val fetchedPlaylists = libraries.playlists
-        if (fetchedBundle.tracks.isNotEmpty() || fetchedBundle.playlists.isNotEmpty() || fetchedBundle.albums.isNotEmpty() || fetchedPlaylists.isNotEmpty()) {
-            homeSourceCache[validSource] = fetchedBundle to fetchedPlaylists
+        val fetchedBundle = runCatching { bridge.fetchRecommendBundle(filterId) }.getOrDefault(RecommendBundleModel())
+        if (homeReqSeq.get() != reqId) return
+        if (fetchedBundle.tracks.isNotEmpty() || fetchedBundle.playlists.isNotEmpty() || fetchedBundle.albums.isNotEmpty()) {
+            homeSourceCache[validSource] = fetchedBundle
         }
         homeBundle = fetchedBundle
-        homeUserPlaylists = fetchedPlaylists
         homeInitialized = true
         homeLoading = false
         homeRefreshing = false
         if (validSource == "aggregate") {
             onSnapshotReady?.invoke(fetchedBundle)
         }
-        return libraries.likedSongs
     }
 
     /** 流式并发拉取新发现页热词与单曲/歌手/专辑：最快平台约 300ms 率先呈现，旧请求自动失效不闪现。 */

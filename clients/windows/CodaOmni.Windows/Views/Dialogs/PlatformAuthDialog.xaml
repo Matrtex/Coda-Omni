@@ -175,19 +175,10 @@
 
                         <!-- 2. 手机短信验证码面板（由已安装插件声明支持时自动呈现） -->
                         <StackPanel x:Name="PanelSms" Visibility="Collapsed" VerticalAlignment="Center">
-                            <TextBlock Text="手机号与国际区号" FontSize="12" FontWeight="SemiBold"
+                            <TextBlock Text="手机号" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6" />
-                            <Grid Margin="0,0,0,14">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="78" />
-                                    <ColumnDefinition Width="8" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox x:Name="TxtCountryCode" Text="86" Tag="区号"
-                                         Style="{StaticResource GlassTextBoxStyle}" Height="42" />
-                                <TextBox x:Name="TxtPhone" Grid.Column="2" Tag="请输入手机号码"
-                                         Style="{StaticResource GlassTextBoxStyle}" Height="42" />
-                            </Grid>
+                            <TextBox x:Name="TxtPhone" Tag="请输入 11 位手机号" AutomationProperties.Name="手机号"
+                                     Margin="0,0,0,14" Style="{StaticResource GlassTextBoxStyle}" Height="42" />
                             <TextBlock Text="短信验证码" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6" />
                             <Grid Margin="0,0,0,18">

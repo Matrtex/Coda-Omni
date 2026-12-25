@@ -68,4 +68,9 @@ public partial class AlbumDetailPageView : UserControl
     {
         if (Vm is not null && sender is MenuItem { DataContext: SongItem song }) Vm.AddToPlayQueue(song);
     }
+
+    private async void OnLoadMoreAlbumClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null) await Vm.LoadMoreAlbumTracksAsync();
+    }
 }

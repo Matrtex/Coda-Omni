@@ -16,6 +16,8 @@ public sealed partial class MainViewModel
     private Task _qualityRefresh = Task.CompletedTask;
     private CancellationTokenSource? _qualitySwitchCts;
     private readonly SemaphoreSlim _qualitySwitchLock = new(1, 1);
+    /// 即使重复点击同一曲目引用，也通知歌词舞台重置滚动与手动浏览焦点。
+    public event Action? TrackResetRequested;
     private string? _currentAudioUrl;
     private (int Plugins, int Accounts, string Bridge) _qualityContext;
     private long _qualityRefreshAfter;
@@ -139,11 +141,15 @@ public sealed partial class MainViewModel
         FlushListeningRecord(false);
         _audio.StopForTrackSwitch();
         ResetPlaybackQuality();
+        var sameSongRef = ReferenceEquals(CurrentSong, song);
         CurrentSong = song;
+        if (sameSongRef) TrackResetRequested?.Invoke();
         PositionMs = 0;
         DurationMs = song.DurationMs;
         _lyrics.Clear();
         LyricLines.Clear();
+        _manualLyricFocusIndex = null;
+        OnPropertyChanged(nameof(IsManualLyricBrowsing));
         ActiveLyricIndex = -1;
         OnPropertyChanged(nameof(HasSyncedLyricsVisibility));
         OnPropertyChanged(nameof(EmptyLyricsVisibility));
@@ -228,7 +234,7 @@ public sealed partial class MainViewModel
                 CurrentLyricLine = "暂无同步歌词";
                 return;
             }
-            var parsed = await Task.Run(() => LyricParser.ParseLrc(lrc, trans, filterMetadata: true, roman), ct);
+            var parsed = await Task.Run(() => LyricParser.ParseLrc(lrc, trans, filterMetadata: false, roman), ct);
             if (Current()) ApplyParsedLyrics(parsed);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

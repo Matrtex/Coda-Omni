@@ -521,6 +521,22 @@ public sealed partial class MainViewModel
         }
     }
 
+    public string SearchLoadingLabel => IsShowingSearchResults
+        ? $"正在搜索「{_activeSearchQuery}」…"
+        : "正在加载新发现内容…";
+    public Visibility SearchLoadingVisibility =>
+        _isSearching && SearchResults.Count == 0 && SearchArtists.Count == 0 && SearchAlbums.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    public Visibility SearchStreamingBannerVisibility =>
+        _isSearching && (SearchResults.Count > 0 || SearchArtists.Count > 0 || SearchAlbums.Count > 0)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    public Visibility SearchEmptyVisibility =>
+        !_isSearching && SearchResults.Count == 0 && SearchArtists.Count == 0 && SearchAlbums.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
     private void NotifyDiscoverHeaderChanged()
     {
         OnPropertyChanged(nameof(IsShowingSearchResults));
@@ -530,6 +546,10 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(DiscoverRefreshActionVisibility));
         OnPropertyChanged(nameof(HasSearchDiscoveryBannerVisibility));
         OnPropertyChanged(nameof(HasHotSearchKeywordsVisibility));
+        OnPropertyChanged(nameof(SearchLoadingLabel));
+        OnPropertyChanged(nameof(SearchLoadingVisibility));
+        OnPropertyChanged(nameof(SearchStreamingBannerVisibility));
+        OnPropertyChanged(nameof(SearchEmptyVisibility));
         NotifySearchHubChanged();
     }
 
@@ -544,6 +564,9 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasSearchAlbumsVisibility));
         OnPropertyChanged(nameof(SearchClearBtnVisibility));
         OnPropertyChanged(nameof(HasSearchDiscoveryBannerVisibility));
+        OnPropertyChanged(nameof(SearchLoadingVisibility));
+        OnPropertyChanged(nameof(SearchStreamingBannerVisibility));
+        OnPropertyChanged(nameof(SearchEmptyVisibility));
         NotifySearchHubChanged();
     }
 }

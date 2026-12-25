@@ -60,7 +60,7 @@ public enum LyricParser {
         _ rawLrc: String,
         translationLrc: String? = nil,
         romanizationLrc: String? = nil,
-        filterMetadata: Bool = true
+        filterMetadata: Bool = false
     ) -> [LyricLineModel] {
         var lines = parseAutoDetect(rawLrc)
 

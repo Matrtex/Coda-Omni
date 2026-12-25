@@ -223,7 +223,7 @@ public sealed partial class BridgeMediaClient
                 crossfadeSeconds = 4,
                 lyricsShowTranslation = true,
                 lyricsShowRomanization = true,
-                lyricsFilterMetadata = true,
+                lyricsFilterMetadata = false,
                 lyricsFontScale = 1,
                 themeMode = "dark",
                 volume = 0.85
@@ -387,6 +387,112 @@ public sealed partial class BridgeMediaClient
         }
         if (album.TrackCount <= 0) album.TrackCount = tracks.Count;
         return (album, tracks);
+    }
+
+    public async Task<PagedSongsPayload?> FetchDetailPageSongsAsync(
+        string sourceId,
+        string kind,
+        string id,
+        string? name = null,
+        string? artist = null,
+        int offset = 0,
+        int limit = 50,
+        bool refresh = false,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var body = new
+            {
+                sourceId = sourceId ?? string.Empty,
+                kind,
+                id = id ?? string.Empty,
+                name = name ?? string.Empty,
+                artist = artist ?? string.Empty,
+                offset = Math.Max(0, offset),
+                limit = Math.Clamp(limit, 1, 200),
+                refresh,
+            };
+            using var doc = await _transport.PostJsonAsync("/api/detail/page", body, ct).ConfigureAwait(false);
+            if (doc is null) return null;
+            var root = doc.RootElement;
+            var src = root.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? sourceId ?? string.Empty : sourceId ?? string.Empty;
+            var items = new List<SongItem>();
+            if (root.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in arr.EnumerateArray())
+                {
+                    var song = BridgeHttpTransport.ParseSongElement(el, src);
+                    if (!string.IsNullOrWhiteSpace(song.Id) && !string.IsNullOrWhiteSpace(song.Title))
+                        items.Add(song);
+                }
+            }
+            var nextOffset = root.TryGetProperty("nextOffset", out var noEl) && noEl.ValueKind == JsonValueKind.Number
+                ? noEl.GetInt32()
+                : Math.Max(0, offset) + items.Count;
+            var total = root.TryGetProperty("total", out var totEl) && totEl.ValueKind == JsonValueKind.Number
+                ? Math.Max(totEl.GetInt32(), nextOffset)
+                : nextOffset;
+            var hasMore = root.TryGetProperty("hasMore", out var hmEl)
+                ? hmEl.ValueKind == JsonValueKind.True
+                : items.Count > 0 && nextOffset < total;
+            return new PagedSongsPayload(items, total, nextOffset, hasMore, src);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    public async Task<PagedAlbumsPayload?> FetchDetailPageAlbumsAsync(
+        string sourceId,
+        string artistId,
+        string? artistName = null,
+        int offset = 0,
+        int limit = 30,
+        bool refresh = false,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var body = new
+            {
+                sourceId = sourceId ?? string.Empty,
+                kind = "artist_albums",
+                id = artistId ?? string.Empty,
+                name = artistName ?? string.Empty,
+                offset = Math.Max(0, offset),
+                limit = Math.Clamp(limit, 1, 100),
+                refresh,
+            };
+            using var doc = await _transport.PostJsonAsync("/api/detail/page", body, ct).ConfigureAwait(false);
+            if (doc is null) return null;
+            var root = doc.RootElement;
+            var src = root.TryGetProperty("sourceId", out var sEl) ? sEl.GetString() ?? sourceId ?? string.Empty : sourceId ?? string.Empty;
+            var items = new List<AlbumItem>();
+            if (root.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in arr.EnumerateArray())
+                {
+                    var al = ParseAlbumElement(el, src, string.Empty);
+                    if (!string.IsNullOrWhiteSpace(al.Name)) items.Add(al);
+                }
+            }
+            var nextOffset = root.TryGetProperty("nextOffset", out var noEl) && noEl.ValueKind == JsonValueKind.Number
+                ? noEl.GetInt32()
+                : Math.Max(0, offset) + items.Count;
+            var total = root.TryGetProperty("total", out var totEl) && totEl.ValueKind == JsonValueKind.Number
+                ? Math.Max(totEl.GetInt32(), nextOffset)
+                : nextOffset;
+            var hasMore = root.TryGetProperty("hasMore", out var hmEl)
+                ? hmEl.ValueKind == JsonValueKind.True
+                : items.Count > 0 && nextOffset < total;
+            return new PagedAlbumsPayload(items, total, nextOffset, hasMore, src);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     private static ArtistItem ParseArtistElement(JsonElement el, string fallbackSource, string fallbackSourceName)

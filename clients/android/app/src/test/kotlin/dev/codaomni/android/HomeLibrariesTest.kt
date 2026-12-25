@@ -1,67 +1,137 @@
-// 回归冷启动资料库去重、喜欢列表来源和刷新隔离。
+// 回归多平台同步、账号隔离、本机收藏和旧版恢复。
 
 package dev.codaomni.android
 
+import dev.codaomni.shared.AccountLibrary
+import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.SongModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeLibrariesTest {
-    private fun playlist(id: String) = PlaylistItemModel(id = id, sourceId = id, name = id)
+    private val stored = mutableListOf<List<SongModel>>()
+    private val state = AccountLibraryState(null, emptyList()) { stored.add(it) }
+    private fun song(source: String, id: String = "one") = SongModel(id, source, title = id)
+    private fun account(source: String) = PlatformAccountModel(
+        sourceId = source, name = source, shortName = source, loggedIn = true,
+        supported = true, supportsQr = false, supportsSms = false, supportsCookie = false, hasLibrary = true,
+    )
+    private fun data(source: String, id: String = "one") = AccountLibrary(
+        listOf(PlaylistItemModel(id = id, sourceId = source, name = id)),
+        listOf(song(source, id)),
+    )
 
     @Test
-    fun reusesOnlyTheSelectedLibraryAndKeepsPlaylistOrder() = runBlocking {
-        val liked = SongModel(id = "one", sourceId = "b", title = "曲目")
-        val requests = mutableListOf<String>()
-        val result = fetchHomeLibraries(
-            sourceIds = listOf("a", "b", "a", "b"),
-            likedSourceId = "b",
-            fetchPlaylists = {
-                requests.add("playlists-$it")
-                listOf(playlist(it))
-            },
-            fetchLocalLibrary = {
-                requests.add("library-$it")
-                listOf(playlist(it)) to listOf(liked)
-            },
+    fun syncsEveryEnabledAccountOnceAndKeepsSourceOrder() = runBlocking {
+        val calls = mutableListOf<String>()
+        val accounts = listOf(
+            account("b"), account("a"), account("b"), account("c").copy(enabled = false),
+            account("d").copy(loggedIn = false), account("e").copy(hasLibrary = false),
         )
-        assertEquals(listOf("library-b", "playlists-a"), requests.sorted())
-        assertEquals(listOf(playlist("a"), playlist("b")), result.playlists)
-        assertEquals(listOf(liked), result.likedSongs)
+        state.sync(state.beginSync(), accounts) { source ->
+            calls.add(source)
+            data(source)
+        }
+        assertEquals(listOf("a", "b"), calls.sorted())
+        assertEquals(listOf("b", "a"), state.playlists.map { it.sourceId })
+        assertEquals(listOf(song("b"), song("a")), state.likes)
+        assertTrue(stored.isEmpty())
+        assertFalse(state.syncing)
     }
 
     @Test
-    fun emptyLikesAreLoadedAndNeverReusedByAnotherRefresh() = runBlocking {
-        val first = fetchHomeLibraries(listOf("a"), "a", { error("重复请求") }) {
-            listOf(playlist(it)) to emptyList()
-        }
-        assertEquals(emptyList<SongModel>(), first.likedSongs)
-        for (source in listOf("b", null)) {
-            val next = fetchHomeLibraries(listOf("a"), source, { listOf(playlist(it)) }) {
-                error("非目标平台不应读取喜欢列表")
+    fun logoutClearsOnlyThatAccountAndKeepsExplicitOnlineAndOfflineFavorites() = runBlocking {
+        state.toggle(song("local"))
+        state.toggle(song("a"))
+        state.sync(state.beginSync(), listOf(account("a"), account("b"))) { data(it) }
+        assertEquals(3, state.likes.size)
+        val ticket = state.beginSync("a")
+        assertEquals(listOf("b"), state.playlists.map { it.sourceId })
+        state.sync(ticket, listOf(account("b"))) { data(it) }
+        state.sync(state.beginSync("b"), emptyList()) { error("退出后不应再读取") }
+        assertEquals(listOf(song("a"), song("local")), state.likes)
+        assertEquals(state.likes, stored.last())
+        assertTrue(state.playlists.isEmpty())
+    }
+
+    @Test
+    fun lateResponseCannotRestoreThePreviousAccountEvenWithTheSameNickname() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val old = launch {
+            state.sync(state.beginSync(), listOf(account("a"))) {
+                started.complete(Unit)
+                gate.await()
+                data(it, "old")
             }
-            assertEquals(listOf(playlist("a")), next.playlists)
-            assertNull(next.likedSongs)
         }
+        started.await()
+        val ticket = state.beginSync("a")
+        assertTrue(state.syncing)
+        state.sync(ticket, listOf(account("a"))) { data(it, "new") }
+        gate.complete(Unit)
+        old.join()
+        assertEquals(listOf(song("a", "new")), state.likes)
+        assertEquals("new", state.playlists.single().id)
+        assertFalse(state.syncing)
     }
 
     @Test
-    fun oneFailurePreservesOtherLibrariesAndAllowsLikedFallback() = runBlocking {
-        val result = fetchHomeLibraries(listOf("a", "b"), "a", { listOf(playlist(it)) }) {
-            error("平台暂时不可用")
+    fun keepsSameAccountOnFailureButHonorsEmptyAndChangedAccounts() = runBlocking {
+        val accounts = listOf(account("a"), account("b"))
+        state.sync(state.beginSync(), accounts) { data(it) }
+        state.sync(state.beginSync(), accounts) {
+            if (it == "b") error("暂不可用") else AccountLibrary(emptyList(), emptyList())
         }
-        assertEquals(listOf(playlist("b")), result.playlists)
-        assertNull(result.likedSongs)
+        assertTrue(state.failed)
+        assertEquals(listOf(song("b")), state.likes)
+        state.sync(state.beginSync("b"), accounts) { null }
+        assertTrue(state.likes.isEmpty())
+        assertTrue(state.playlists.isEmpty())
+    }
+
+    @Test
+    fun manualSyncReplacesOnlyTheChosenSourceAndNeverSavesCloudRows() = runBlocking {
+        val accounts = listOf(account("a"), account("b"))
+        state.sync(state.beginSync(), accounts) { data(it) }
+        state.sync(state.beginSync(), accounts, "a") {
+            assertEquals("a", it)
+            data(it, "updated")
+        }
+        assertEquals(listOf(song("a", "updated"), song("b")), state.likes)
+        state.toggle(song("b"))
+        state.toggle(song("local"))
+        assertEquals(listOf(song("local")), stored.single())
+        state.sync(state.beginSync(resetAll = true), emptyList()) { error("无需云同步") }
+        assertEquals(listOf(song("local")), state.likes)
+    }
+
+    @Test
+    fun mixedLegacyLikesCanBeSelectedAndUndoneWithoutRestoringOtherAccounts() {
+        val old = listOf(song("local"), song("old"), song("other"))
+        val first = AccountLibraryState(null, old) { stored.add(it) }
+        assertEquals(listOf(song("local")), first.likes)
+        assertEquals(old.drop(1), first.recoverable)
+        first.restoreSelection(setOf(song("old").songKey))
+        assertEquals(old.take(2), first.local)
+        first.restoreSelection(emptySet())
+        first.toggle(song("local"))
+        val restarted = AccountLibraryState(stored.last(), old) { error("不可自动写入") }
+        assertTrue(restarted.likes.isEmpty())
+        assertEquals(old.drop(1), restarted.recoverable)
     }
 
     @Test(expected = CancellationException::class)
     fun cancellationDoesNotBecomeAnEmptyLibrary() {
         runBlocking {
-            fetchHomeLibraries(listOf("a"), "a", { emptyList() }) { throw CancellationException() }
+            state.sync(state.beginSync(), listOf(account("a"))) { throw CancellationException() }
         }
     }
 }

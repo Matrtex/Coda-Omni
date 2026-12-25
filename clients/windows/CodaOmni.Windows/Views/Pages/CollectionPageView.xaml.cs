@@ -24,8 +24,12 @@ public partial class CollectionPageView : UserControl
 
     private async void OnPlayAllClick(object sender, RoutedEventArgs e)
     {
-        if (Vm is null || Vm.CollectionTracks.Count == 0) return;
-        await Vm.PlaySongsAsync(Vm.CollectionTracks.ToList(), 0);
+        if (Vm is not null) await Vm.PlayAllCollectionTracksAsync(0);
+    }
+
+    private async void OnLoadMoreCollectionClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not null) await Vm.LoadMoreCollectionItemsAsync();
     }
 
     private async void OnPlaylistCardClick(object sender, MouseButtonEventArgs e)
@@ -73,7 +77,7 @@ public partial class CollectionPageView : UserControl
         if (Vm is null || sender is not FrameworkElement { DataContext: SongItem song }) return;
         var list = Vm.CollectionTracks.ToList();
         var idx = list.FindIndex(s => s.SongKey == song.SongKey);
-        await Vm.PlaySongsAsync(list, Math.Max(0, idx));
+        await Vm.PlayAllCollectionTracksAsync(Math.Max(0, idx));
     }
 
     private async void OnMenuPlayClick(object sender, RoutedEventArgs e)

@@ -154,18 +154,8 @@ class BridgeApiClient(
         pluginEngine.fetchRecommendBundle(pluginId)
     }
 
-    suspend fun fetchSourcePlaylists(sourceId: String): List<PlaylistItemModel> = withContext(Dispatchers.IO) {
-        if (remoteBridgeOnline) {
-            return@withContext runCatching {
-                val root = request("GET", "/api/sources/${URLEncoder.encode(sourceId, "UTF-8")}/library")
-                val arr = root.optJSONArray("playlists") ?: return@runCatching emptyList()
-                buildList {
-                    for (i in 0 until arr.length()) parsePlaylistObject(arr.optJSONObject(i), sourceId)?.let { add(it) }
-                }
-            }.getOrDefault(emptyList())
-        }
-        pluginEngine.fetchSourceLibrary(sourceId).first
-    }
+    suspend fun fetchSourcePlaylists(sourceId: String): List<PlaylistItemModel> =
+        fetchAccountLibrary(sourceId)?.playlists.orEmpty()
 
     suspend fun fetchPlaylistDetail(sourceId: String, playlistId: String, name: String = ""): List<SongModel> =
         withContext(Dispatchers.IO) {
@@ -478,7 +468,7 @@ class BridgeApiClient(
 
     internal fun parseSongObject(s: JSONObject, fallbackSource: String): SongModel = parsePluginSong(s, fallbackSource)
 
-    private fun parsePlaylistObject(p: JSONObject?, fallbackSource: String): PlaylistItemModel? {
+    internal fun parsePlaylistObject(p: JSONObject?, fallbackSource: String): PlaylistItemModel? {
         if (p == null) return null
         val id = p.optString("id").trim()
         val name = p.optString("name").ifBlank { p.optString("title") }.trim()
