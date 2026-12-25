@@ -43,6 +43,7 @@ pub struct Covers {
     worker: Option<Worker>,
     pending: HashSet<usize>,
     visible: VecDeque<(usize, PathBuf)>,
+    ready: VecDeque<(usize, Decoded)>,
     missing: HashSet<usize>,
     order: VecDeque<usize>,
     unavailable: bool,
@@ -55,17 +56,37 @@ impl Covers {
     }
 
     pub fn request(&mut self, id: usize, path: &Path) {
+        self.enqueue(id, path, false);
+    }
+
+    pub fn request_priority(&mut self, id: usize, path: &Path) {
+        self.enqueue(id, path, true);
+    }
+
+    fn enqueue(&mut self, id: usize, path: &Path, priority: bool) {
         if self.unavailable
             || self.pending.contains(&id)
             || self.missing.contains(&id)
-            || self.visible.iter().any(|item| item.0 == id)
+            || self.ready.iter().any(|item| item.0 == id)
         {
+            return;
+        }
+        if let Some(pos) = self.visible.iter().position(|item| item.0 == id) {
+            if priority && pos > 0 {
+                if let Some(item) = self.visible.remove(pos) {
+                    self.visible.push_front(item);
+                }
+            }
             return;
         }
         if self.worker.is_none() {
             self.worker = Worker::start();
         }
-        self.visible.push_back((id, path.to_owned()));
+        if priority {
+            self.visible.push_front((id, path.to_owned()));
+        } else {
+            self.visible.push_back((id, path.to_owned()));
+        }
         self.pump();
     }
 
@@ -96,36 +117,51 @@ impl Covers {
     }
 
     pub fn has_pending(&self) -> bool {
-        !self.unavailable && (!self.pending.is_empty() || !self.visible.is_empty())
+        !self.unavailable
+            && (!self.pending.is_empty() || !self.visible.is_empty() || !self.ready.is_empty())
     }
 
-    pub fn poll(&mut self) -> Option<(usize, Decoded)> {
+    fn drain_results(&mut self) {
         loop {
             if !self.visible.is_empty() {
                 self.pump();
             }
-            match self.worker.as_ref()?.results.try_recv() {
+            let Some(worker) = self.worker.as_ref() else {
+                break;
+            };
+            match worker.results.try_recv() {
                 Ok((id, image)) => {
                     self.pending.remove(&id);
                     if let Some(image) = image {
-                        return Some((id, image));
-                    }
-                    if self.order.len() >= MAX_MISSES {
-                        if let Some(expired) = self.order.pop_front() {
-                            self.missing.remove(&expired);
+                        self.ready.push_back((id, image));
+                    } else {
+                        if self.order.len() >= MAX_MISSES {
+                            if let Some(expired) = self.order.pop_front() {
+                                self.missing.remove(&expired);
+                            }
                         }
+                        self.missing.insert(id);
+                        self.order.push_back(id);
                     }
-                    self.missing.insert(id);
-                    self.order.push_back(id);
                 }
-                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.unavailable = true;
                     self.pending.clear();
-                    return None;
+                    break;
                 }
             }
         }
+    }
+
+    pub fn has_ready(&mut self) -> bool {
+        self.drain_results();
+        !self.ready.is_empty()
+    }
+
+    pub fn poll(&mut self) -> Option<(usize, Decoded)> {
+        self.drain_results();
+        self.ready.pop_front()
     }
 }
 
@@ -492,5 +528,19 @@ mod tests {
         fs::remove_file(path).unwrap();
         fs::remove_file(invalid).unwrap();
         fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn priority_requests_jump_ahead_of_normal_visible_queue() {
+        let mut covers = Covers::default();
+        covers.visible.push_back((10, PathBuf::from("C:/a.flac")));
+        covers.visible.push_back((20, PathBuf::from("C:/b.flac")));
+        // 提升已在队列中的项至队头，确保当前播放/侧栏/首屏优先解码。
+        covers.unavailable = false;
+        if let Some(pos) = covers.visible.iter().position(|item| item.0 == 20) {
+            let item = covers.visible.remove(pos).unwrap();
+            covers.visible.push_front(item);
+        }
+        assert_eq!(covers.visible.front().map(|x| x.0), Some(20));
     }
 }

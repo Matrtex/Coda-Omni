@@ -1,7 +1,7 @@
 // 用独立的预乘透明字形位图和高斯模糊构建歌词景深，保留外层图层与坐标变换。
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::VecDeque,
 };
 use windows::{
@@ -47,36 +47,64 @@ fn quantize_radius(radius: f32) -> (u16, f32) {
     (bucket, f32::from(bucket) * 0.5)
 }
 
-pub struct Depth {
-    dc: ID2D1DeviceContext,
+struct BlurPipeline {
     scratch_dc: ID2D1DeviceContext,
-    brush: ID2D1SolidColorBrush,
-    light: Cell<Option<bool>>,
     blur: ID2D1Effect,
     blur_output: ID2D1Image,
+}
+
+pub struct Depth {
+    dc: ID2D1DeviceContext,
+    brush: OnceCell<ID2D1SolidColorBrush>,
+    light: Cell<Option<bool>>,
+    blur_pipe: OnceCell<BlurPipeline>,
     rows: RefCell<VecDeque<Row>>,
     blurred: RefCell<VecDeque<BlurredRow>>,
 }
 
 impl Depth {
     pub fn new(dc: &ID2D1DeviceContext) -> Result<Self> {
+        Ok(Self {
+            dc: dc.clone(),
+            brush: OnceCell::new(),
+            light: Cell::default(),
+            blur_pipe: OnceCell::new(),
+            rows: RefCell::default(),
+            blurred: RefCell::default(),
+        })
+    }
+
+    fn brush(&self) -> Result<&ID2D1SolidColorBrush> {
+        if let Some(b) = self.brush.get() {
+            return Ok(b);
+        }
+        let color = match self.light.get() {
+            Some(true) => crate::paint::rgba(0x525257, 1.),
+            _ => WHITE,
+        };
+        let b = unsafe { self.dc.CreateSolidColorBrush(&color, None)? };
+        let _ = self.brush.set(b);
+        Ok(self.brush.get().expect("depth brush initialized"))
+    }
+
+    fn blur_pipe(&self) -> Result<&BlurPipeline> {
+        if let Some(pipe) = self.blur_pipe.get() {
+            return Ok(pipe);
+        }
         unsafe {
-            // 独立副上下文承载离屏模糊烘焙，彻底与主画布的剪裁和图层栈隔离。
-            let scratch_dc = dc
+            // 独立副上下文承载离屏模糊烘焙，首次渲染舞台景深歌词时按需初始化。
+            let scratch_dc = self
+                .dc
                 .GetDevice()?
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let blur = scratch_dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
             let blur_output = blur.GetOutput()?;
-            Ok(Self {
-                dc: dc.clone(),
+            let _ = self.blur_pipe.set(BlurPipeline {
                 scratch_dc,
-                brush: dc.CreateSolidColorBrush(&WHITE, None)?,
-                light: Cell::default(),
                 blur,
                 blur_output,
-                rows: RefCell::default(),
-                blurred: RefCell::default(),
-            })
+            });
+            Ok(self.blur_pipe.get().expect("depth blur pipeline initialized"))
         }
     }
 
@@ -93,10 +121,12 @@ impl Depth {
             (0xffffff, 104., 255.)
         };
         unsafe {
-            self.brush.SetColor(&crate::paint::rgba(
-                if light { 0x525257 } else { 0xffffff },
-                1.,
-            ));
+            if let Some(brush) = self.brush.get() {
+                brush.SetColor(&crate::paint::rgba(
+                    if light { 0x525257 } else { 0xffffff },
+                    1.,
+                ));
+            }
             for (i, brush) in ramp.iter().enumerate() {
                 let k = i as f32 / (ramp.len() - 1).max(1) as f32;
                 brush.SetColor(&crate::paint::rgba(color, (min + (max - min) * k) / 255.));
@@ -136,7 +166,7 @@ impl Depth {
             )?;
             target.SetDpi(x, y);
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            let ink = target.CreateSolidColorBrush(&self.brush.GetColor(), None)?;
+            let ink = target.CreateSolidColorBrush(&self.brush()?.GetColor(), None)?;
             target.BeginDraw();
             target.Clear(None);
             target.DrawTextLayout(
@@ -201,6 +231,7 @@ impl Depth {
             }
         }
         let base = self.bitmap(layout)?;
+        let pipe = self.blur_pipe()?;
         unsafe {
             let content_w = layout.GetMaxWidth();
             let content_h = layout.GetMaxHeight();
@@ -219,13 +250,13 @@ impl Depth {
                 bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
                 ..Default::default()
             };
-            let bitmap = self.scratch_dc.CreateBitmap(extent, None, 0, &props)?;
-            self.scratch_dc.SetDpi(dpi_x, dpi_y);
-            self.scratch_dc.SetTarget(&bitmap);
-            self.scratch_dc.SetTransform(&Matrix3x2::identity());
-            self.blur.SetInput(0, &base, true);
+            let bitmap = pipe.scratch_dc.CreateBitmap(extent, None, 0, &props)?;
+            pipe.scratch_dc.SetDpi(dpi_x, dpi_y);
+            pipe.scratch_dc.SetTarget(&bitmap);
+            pipe.scratch_dc.SetTransform(&Matrix3x2::identity());
+            pipe.blur.SetInput(0, &base, true);
             // 原景深参数为模糊覆盖半径，Direct2D 使用标准差。
-            self.blur.SetValue(
+            pipe.blur.SetValue(
                 D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32,
                 D2D1_PROPERTY_TYPE_FLOAT,
                 &(q_radius / 3.0).to_ne_bytes(),
@@ -236,18 +267,18 @@ impl Depth {
                 right: content_w + pad,
                 bottom: content_h + pad,
             };
-            self.scratch_dc.BeginDraw();
-            self.scratch_dc.Clear(None);
-            self.scratch_dc.DrawImage(
-                &self.blur_output,
+            pipe.scratch_dc.BeginDraw();
+            pipe.scratch_dc.Clear(None);
+            pipe.scratch_dc.DrawImage(
+                &pipe.blur_output,
                 Some(&Vector2::default()),
                 Some(&source),
                 D2D1_INTERPOLATION_MODE_LINEAR,
                 D2D1_COMPOSITE_MODE_SOURCE_OVER,
             );
-            let ended = self.scratch_dc.EndDraw(None, None);
-            self.scratch_dc.SetTarget(None);
-            self.blur.SetInput(0, None, true);
+            let ended = pipe.scratch_dc.EndDraw(None, None);
+            pipe.scratch_dc.SetTarget(None);
+            pipe.blur.SetInput(0, None, true);
             ended?;
             let pixels = u64::from(extent.width) * u64::from(extent.height);
             if pixels <= MAX_BLUR_PIXELS {
@@ -291,9 +322,10 @@ impl Depth {
         };
         unsafe {
             if radius <= 0.08 {
-                self.brush.SetOpacity(alpha);
+                let brush = self.brush()?;
+                brush.SetOpacity(alpha);
                 self.dc
-                    .DrawTextLayout(origin, layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    .DrawTextLayout(origin, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
                 return Ok(());
             }
             let (bucket, q_radius) = quantize_radius(radius);

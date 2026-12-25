@@ -7,6 +7,7 @@ use std::{
 
 pub(super) const CHECK_INTERVAL: Duration = Duration::from_secs(30 * 60);
 pub(super) const RETRY_INTERVAL: Duration = Duration::from_secs(5 * 60);
+pub(super) const STARTUP_CHECK_DELAY: Duration = Duration::from_secs(6);
 
 #[derive(Default)]
 pub(super) struct UpdateReminder {

@@ -46,7 +46,7 @@ pub fn render(scene: &mut Scene, m: &mut Model) -> Result<()> {
     let theme = Theme::new(p.albums.stage_luminance(id));
     let light = theme.light;
     let hover_tint = if light { 0x141620 } else { 0xffffff };
-    p.depth.palette(light, &p.ramp);
+    p.stage_palette(light)?;
     let layout = StageLayout::compute(w, h);
 
     // 稳态仅歌词动效期间复用静态舞台离屏层（背景光幕 + 银盐柔光 + 左栏封面与曲目 + 静息底控）。

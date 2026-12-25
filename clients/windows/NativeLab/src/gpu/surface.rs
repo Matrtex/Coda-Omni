@@ -337,7 +337,7 @@ impl Gpu {
                 Pass::Glass(None),
                 output,
                 &params,
-            );
+            )?;
             self.profile_end(GpuStage::GlassFinalBlend);
             self.frame_stats.d3d_draws += 1;
             unsafe {
@@ -454,7 +454,7 @@ impl Gpu {
                     Pass::GlassBlend { blur: &cached.texture, shadow },
                     output,
                     &params,
-                );
+                )?;
                 if let Some(p) = &self.profiler { p.end_stage(GpuStage::GlassFinalBlend, false); }
                 self.frame_stats.blur_hits += 1;
                 self.frame_stats.d3d_draws += 1;
@@ -511,7 +511,7 @@ impl Gpu {
                 Pass::Prepare,
                 local,
                 &params,
-            );
+            )?;
             self.profile_end(GpuStage::GlassPrepare);
             self.profile_begin(GpuStage::GlassBlurH);
             self.effects.draw(
@@ -521,7 +521,7 @@ impl Gpu {
                 Pass::Horizontal(&scratch.first.texture),
                 local,
                 &params,
-            );
+            )?;
             self.profile_end(GpuStage::GlassBlurH);
             self.profile_begin(GpuStage::GlassBlurV);
             let final_blur = if let Some(entry) =
@@ -534,7 +534,7 @@ impl Gpu {
                     Pass::Vertical(&scratch.second.texture),
                     local,
                     &params,
-                );
+                )?;
                 if scratch_w != entry.width || scratch_h != entry.height {
                     optics.inverse_texture = [1.0 / entry.width as f32, 1.0 / entry.height as f32];
                     self.effects.bind_optics(&self.commands, &optics);
@@ -548,7 +548,7 @@ impl Gpu {
                     Pass::Vertical(&scratch.second.texture),
                     local,
                     &params,
-                );
+                )?;
                 &scratch.first.texture
             };
             self.profile_end(GpuStage::GlassBlurV);
@@ -576,7 +576,7 @@ impl Gpu {
                 Pass::GlassBlend { blur: final_blur, shadow },
                 output,
                 &params,
-            );
+            )?;
             self.profile_end(GpuStage::GlassFinalBlend);
             self.frame_stats.blur_misses += 1;
             self.frame_stats.d3d_draws += 4;

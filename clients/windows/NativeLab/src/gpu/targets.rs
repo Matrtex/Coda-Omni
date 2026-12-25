@@ -41,7 +41,7 @@ pub(super) unsafe fn bind_targets(
         let canvas = canvas_tex.ok_or_else(Error::empty)?;
         let mut srv = None;
         device.CreateShaderResourceView(&canvas, None, Some(&mut srv))?;
-        let chrome = chrome::Chrome::new(device, dc, swap_back, layout)?;
+        let chrome = chrome::Chrome::new(device, swap_back, layout)?;
         (canvas, srv, Some(chrome), D2D1_ALPHA_MODE_IGNORE)
     } else if layout.framed {
         (swap_back, None, None, D2D1_ALPHA_MODE_PREMULTIPLIED)

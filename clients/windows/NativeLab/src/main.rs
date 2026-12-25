@@ -385,7 +385,10 @@ fn interactive(
                 dirty = true;
             }
             if async_woke {
-                dirty |= m.update_online() | m.media.poll();
+                dirty |= m.update_online()
+                    | m.media.poll()
+                    | m.online.has_deferred_covers()
+                    | scene.as_ref().is_some_and(|s| s.p.albums.needs_hydration_frame());
             }
             if dirty {
                 // 先置入新输入的动画目标，避免空闲等待计时器吞掉悬浮与弹层的开头。

@@ -311,7 +311,10 @@ impl Scene {
             self.gpu.dpi(),
             self.p.albums.loaded_revision(),
         );
-        let fast_motion = m.shell.carousels.row_moving(row) || m.scroll != m.target;
+        let strip_hit = strip_key.is_some_and(|k| self.p.carousel_optics.has_strip(k));
+        let defer_blur = edges.1 && self.p.albums.should_defer_carousel_blur(strip_hit);
+        let fast_motion =
+            defer_blur || m.shell.carousels.row_moving(row) || m.scroll != m.target;
         row_cache::draw_row(
             &self.p,
             &self.gpu,

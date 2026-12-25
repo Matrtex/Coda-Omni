@@ -467,7 +467,7 @@ impl Gpu {
                     Pass::Wave(frozen),
                     viewport,
                     &params,
-                );
+                )?;
             }
         }
         Ok(())
@@ -538,7 +538,7 @@ impl Gpu {
         }
         if let (Some(chrome), Some(canvas_srv)) = (&self.chrome, &self.back_srv) {
             self.profile_begin(GpuStage::ChromeComposite);
-            chrome.composite(&self.commands, &self.effects, canvas_srv, self.light);
+            chrome.composite(&self.commands, &self.effects, canvas_srv, self.light)?;
             self.profile_end(GpuStage::ChromeComposite);
         }
         let bytes = if readback {

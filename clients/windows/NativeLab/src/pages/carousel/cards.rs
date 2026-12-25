@@ -94,7 +94,11 @@ impl Scene {
         fallback_icon_size: f32,
     ) -> Result<()> {
         if let Some(id) = path {
-            self.p.queue_cover(m, id);
+            if image.top < self.h * 0.65 {
+                self.p.queue_cover_priority(m, id);
+            } else {
+                self.p.queue_cover(m, id);
+            }
             self.p.image(id, image, radius, false, 1.)
         } else if !cover.is_empty() {
             self.remote_image(m, cover, image, radius)

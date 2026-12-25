@@ -269,7 +269,7 @@ fn warp_wrapped_lyrics_measure_cache_and_render_cjk_english_without_clip() -> Re
 
         for lum in [0.16_f32, 0.88_f32] {
             let theme = Theme::new(lum);
-            paint.depth.palette(theme.light, &paint.ramp);
+            paint.stage_palette(theme.light)?;
             m.hotspots.clear();
             dc.BeginDraw();
             dc.Clear(None);
@@ -337,7 +337,7 @@ fn warp_wrapped_lyrics_measure_cache_and_render_cjk_english_without_clip() -> Re
         assert!(wrap_m.lines >= 2);
         let box_r = rect(20.0, 20.0, max_w, wrap_m.height);
         let sample_second_line_alpha = |cursor: f32| -> Result<u64> {
-            paint.depth.palette(false, &paint.ramp);
+            paint.stage_palette(false)?;
             dc.BeginDraw();
             dc.Clear(None);
             paint.lyrics(wrap_line, box_r, cursor)?;

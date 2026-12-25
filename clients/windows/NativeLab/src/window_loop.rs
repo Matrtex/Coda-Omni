@@ -207,6 +207,7 @@ pub fn timer_for_loop(hidden: bool, scene: Option<&Scene>, m: &Model) -> MainTim
         || m.shell.busy
         || m.shell.resolve.is_some()
         || m.online.busy()
+        || m.online.has_deferred_covers()
         || m.online.has_pending_likes_pages()
         || scene.is_some_and(|s| s.p.albums.has_pending_for_view(m));
     let base = desired_timer(

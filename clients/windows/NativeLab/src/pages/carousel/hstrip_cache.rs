@@ -114,11 +114,13 @@ fn draw_motion_fades(p: &Paint, b: Rect, (left, right): (bool, bool), light: boo
         return;
     }
     let idx = usize::from(light);
-    let cache = &p.carousel_optics;
+    let Ok(brushes) = p.carousel_optics.brushes() else {
+        return;
+    };
     unsafe {
         if left {
             let lw = (w * 0.04).max(24.).min(w);
-            let brush = &cache.motion_left[idx];
+            let brush = &brushes.motion_left[idx];
             brush.SetStartPoint(Vector2 { X: b.left, Y: b.top });
             brush.SetEndPoint(Vector2 {
                 X: b.left + lw,
@@ -137,7 +139,7 @@ fn draw_motion_fades(p: &Paint, b: Rect, (left, right): (bool, bool), light: boo
         if right {
             let rw = (w * 0.11).max(64.).min(w);
             let x0 = (b.right - rw).max(b.left);
-            let brush = &cache.motion_right[idx];
+            let brush = &brushes.motion_right[idx];
             brush.SetStartPoint(Vector2 { X: x0, Y: b.top });
             brush.SetEndPoint(Vector2 {
                 X: b.right,

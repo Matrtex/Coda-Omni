@@ -7,7 +7,7 @@ pub(crate) mod lyrics;
 pub(crate) mod lyrics_flow;
 use crate::{art, depth::Depth};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     mem::ManuallyDrop,
 };
@@ -81,7 +81,7 @@ pub struct Paint {
     texts: text::TextCache,
     lyrics: lyrics::LyricsPaint,
     pub(crate) art: RefCell<HashMap<(usize, bool), ID2D1Bitmap1>>,
-    pub(crate) ramp: Vec<ID2D1SolidColorBrush>,
+    ramp: OnceCell<Vec<ID2D1SolidColorBrush>>,
     push_layers: Cell<u32>,
 }
 
@@ -90,13 +90,7 @@ impl Paint {
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            let mut ramp = Vec::new();
-            for i in 0..=16 {
-                ramp.push(
-                    dc.CreateSolidColorBrush(&rgba(0xffffff, 0.43 + 0.57 * i as f32 / 16.), None)?,
-                );
-            }
-            let lyrics = lyrics::LyricsPaint::new(&factory)?;
+            let lyrics = lyrics::LyricsPaint::new();
             let image_brush = dc.CreateBitmapBrush(
                 None,
                 Some(&D2D1_BITMAP_BRUSH_PROPERTIES1 {
@@ -122,15 +116,38 @@ impl Paint {
                 contours: Contours::new(dc.GetFactory()?),
                 brush: dc.CreateSolidColorBrush(&rgba(0, 1.), None)?,
                 image_brush,
-                surfaces: surfaces::Brushes::new(dc)?,
+                surfaces: surfaces::Brushes::new(),
                 texts: text::TextCache::new(factory.clone()),
                 factory,
                 lyrics,
                 art: RefCell::default(),
-                ramp,
+                ramp: OnceCell::new(),
                 push_layers: Cell::new(0),
             })
         }
+    }
+
+    pub(crate) fn ramp(&self) -> Result<&[ID2D1SolidColorBrush]> {
+        if let Some(r) = self.ramp.get() {
+            return Ok(r);
+        }
+        let mut ramp = Vec::with_capacity(17);
+        unsafe {
+            for i in 0..=16 {
+                ramp.push(self.dc.CreateSolidColorBrush(
+                    &rgba(0xffffff, 0.43 + 0.57 * i as f32 / 16.),
+                    None,
+                )?);
+            }
+        }
+        let _ = self.ramp.set(ramp);
+        Ok(self.ramp.get().expect("lyric ramp initialized"))
+    }
+
+    pub(crate) fn stage_palette(&self, light: bool) -> Result<()> {
+        let ramp = self.ramp()?;
+        self.depth.palette(light, ramp);
+        Ok(())
     }
 
     pub fn begin_wave_capture(&self, enabled: bool) {

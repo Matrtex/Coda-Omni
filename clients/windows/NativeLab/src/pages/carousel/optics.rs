@@ -1,6 +1,9 @@
 // 录制一次可见卡片，按滚动位置羽化，并缓存右缘 72 DIP 模糊条带以避免每帧重复高斯模糊。
 use super::*;
-use std::{cell::RefCell, mem::ManuallyDrop};
+use std::{
+    cell::{OnceCell, RefCell},
+    mem::ManuallyDrop,
+};
 use windows::{
     core::Interface,
     Win32::Graphics::{
@@ -18,15 +21,19 @@ struct CachedStrip {
     src_rect: Rect,
 }
 
-pub(crate) struct Cache {
-    blur: ID2D1Effect,
-    output: ID2D1Image,
-    strip_stops: ID2D1GradientStopCollection,
-    fade_stops: [ID2D1GradientStopCollection; 3],
+pub(super) struct OpticsBrushes {
+    pub(super) strip_stops: ID2D1GradientStopCollection,
+    pub(super) fade_stops: [ID2D1GradientStopCollection; 3],
     // 动态滚动期间直接在主画布上叠加左右边缘背景渐变，避免逐帧 PushLayer / CommandList / GaussianBlur。
     pub(super) motion_left: [ID2D1LinearGradientBrush; 2],
     pub(super) motion_right: [ID2D1LinearGradientBrush; 2],
-    shade_brush: ID2D1LinearGradientBrush,
+    pub(super) shade_brush: ID2D1LinearGradientBrush,
+}
+
+pub(crate) struct Cache {
+    dc: ID2D1DeviceContext,
+    blur_fx: OnceCell<(ID2D1Effect, ID2D1Image)>,
+    brushes: OnceCell<OpticsBrushes>,
     strips: RefCell<Vec<CachedStrip>>,
     pub(crate) rows: super::row_cache::RowCache,
     pub(crate) hstrips: super::hstrip_cache::HStripCache,
@@ -34,14 +41,22 @@ pub(crate) struct Cache {
 
 impl Cache {
     pub fn new(dc: &ID2D1DeviceContext) -> Result<Self> {
-        unsafe {
-            let blur = dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
-            blur.SetValue(
-                D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32,
-                D2D1_PROPERTY_TYPE_FLOAT,
-                &(10_f32 / 3.).to_ne_bytes(),
-            )?;
-            let output = blur.GetOutput()?;
+        Ok(Self {
+            dc: dc.clone(),
+            blur_fx: OnceCell::new(),
+            brushes: OnceCell::new(),
+            strips: RefCell::new(Vec::new()),
+            rows: super::row_cache::RowCache::default(),
+            hstrips: super::hstrip_cache::HStripCache::default(),
+        })
+    }
+
+    pub(super) fn brushes(&self) -> Result<&OpticsBrushes> {
+        if let Some(b) = self.brushes.get() {
+            return Ok(b);
+        }
+        let dc = &self.dc;
+        let built = unsafe {
             let rt: &ID2D1RenderTarget = dc;
             let make_stops = |pts: &[(f32, f32)]| -> Result<ID2D1GradientStopCollection> {
                 let items: Vec<_> = pts
@@ -90,25 +105,29 @@ impl Cache {
                 None,
                 &shade_coll,
             )?;
-            let make_bg_brush = |color: u32, pts: &[(f32, f32)]| -> Result<ID2D1LinearGradientBrush> {
-                let items: Vec<_> = pts
-                    .iter()
-                    .map(|&(position, a)| D2D1_GRADIENT_STOP {
-                        position,
-                        color: rgba(color, a),
-                    })
-                    .collect();
-                let coll =
-                    rt.CreateGradientStopCollection(&items, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
-                dc.CreateLinearGradientBrush(
-                    &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                        startPoint: Vector2 { X: 0., Y: 0. },
-                        endPoint: Vector2 { X: 1., Y: 0. },
-                    },
-                    None,
-                    &coll,
-                )
-            };
+            let make_bg_brush =
+                |color: u32, pts: &[(f32, f32)]| -> Result<ID2D1LinearGradientBrush> {
+                    let items: Vec<_> = pts
+                        .iter()
+                        .map(|&(position, a)| D2D1_GRADIENT_STOP {
+                            position,
+                            color: rgba(color, a),
+                        })
+                        .collect();
+                    let coll = rt.CreateGradientStopCollection(
+                        &items,
+                        D2D1_GAMMA_2_2,
+                        D2D1_EXTEND_MODE_CLAMP,
+                    )?;
+                    dc.CreateLinearGradientBrush(
+                        &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                            startPoint: Vector2 { X: 0., Y: 0. },
+                            endPoint: Vector2 { X: 1., Y: 0. },
+                        },
+                        None,
+                        &coll,
+                    )
+                };
             // 下标 0=暗色主题底色，1=浅色主题底色；渐隐曲线与 fade_stops 的左右羽化区间对齐。
             let motion_left = [
                 make_bg_brush(0x0b0b0d, &[(0., 1.), (1., 0.)])?,
@@ -118,25 +137,44 @@ impl Cache {
                 make_bg_brush(0x0b0b0d, &[(0., 0.), (0.545, 119. / 255.), (1., 1.)])?,
                 make_bg_brush(0xfafafb, &[(0., 0.), (0.545, 119. / 255.), (1., 1.)])?,
             ];
-            Ok(Self {
-                blur,
-                output,
+            OpticsBrushes {
                 strip_stops,
                 fade_stops,
                 motion_left,
                 motion_right,
                 shade_brush,
-                strips: RefCell::new(Vec::new()),
-                rows: super::row_cache::RowCache::default(),
-                hstrips: super::hstrip_cache::HStripCache::default(),
-            })
+            }
+        };
+        let _ = self.brushes.set(built);
+        Ok(self.brushes.get().expect("carousel brushes initialized"))
+    }
+
+    fn blur_fx(&self) -> Result<&(ID2D1Effect, ID2D1Image)> {
+        if let Some(fx) = self.blur_fx.get() {
+            return Ok(fx);
         }
+        let fx = unsafe {
+            let blur = self.dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
+            blur.SetValue(
+                D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32,
+                D2D1_PROPERTY_TYPE_FLOAT,
+                &(10_f32 / 3.).to_ne_bytes(),
+            )?;
+            let output = blur.GetOutput()?;
+            (blur, output)
+        };
+        let _ = self.blur_fx.set(fx);
+        Ok(self.blur_fx.get().expect("carousel blur initialized"))
     }
 
     pub fn clear_strips(&self) {
         self.strips.borrow_mut().clear();
         self.rows.clear();
         self.hstrips.clear();
+    }
+
+    pub(super) fn has_strip(&self, key: u64) -> bool {
+        self.strips.borrow().iter().any(|s| s.key == key)
     }
 }
 
@@ -178,7 +216,7 @@ pub(super) fn shade(p: &Paint, r: Rect) -> Result<()> {
     }
     // 复用原点连续圆角几何与缓存渐变画刷，彻底省去每张精选大卡的 PushLayer 与每帧画刷创建。
     let shape = p.squircle_origin(w, h, 15.)?;
-    let brush = &p.carousel_optics.shade_brush;
+    let brush = &p.carousel_optics.brushes()?.shade_brush;
     unsafe {
         brush.SetStartPoint(Vector2 {
             X: 0.,
@@ -320,11 +358,11 @@ pub(super) fn draw_fast_fade(
     if result.is_ok() {
         let w = (b.right - b.left).max(0.);
         let idx = usize::from(light);
-        let cache = &p.carousel_optics;
+        let brushes = p.carousel_optics.brushes()?;
         unsafe {
             if left && w > 1. {
                 let lw = (w * 0.04).max(24.).min(w);
-                let brush = &cache.motion_left[idx];
+                let brush = &brushes.motion_left[idx];
                 brush.SetStartPoint(Vector2 { X: b.left, Y: b.top });
                 brush.SetEndPoint(Vector2 {
                     X: b.left + lw,
@@ -343,7 +381,7 @@ pub(super) fn draw_fast_fade(
             if right && w > 1. {
                 let rw = (w * 0.11).max(64.).min(w);
                 let x0 = (b.right - rw).max(b.left);
-                let brush = &cache.motion_right[idx];
+                let brush = &brushes.motion_right[idx];
                 brush.SetStartPoint(Vector2 { X: x0, Y: b.top });
                 brush.SetEndPoint(Vector2 {
                     X: b.right,
@@ -374,6 +412,7 @@ pub(super) fn draw_cached(
     render: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let cache = &p.carousel_optics;
+    let brushes = cache.brushes()?;
     let safe_zone = (
         if left { b.left + 44. } else { f32::NEG_INFINITY },
         if right { b.right - 112. } else { f32::INFINITY },
@@ -381,7 +420,7 @@ pub(super) fn draw_cached(
     let prev_zone = p.set_wave_safe_x(safe_zone);
     if !right {
         if left {
-            mask_with_stops(p, b, &cache.fade_stops[0])?;
+            mask_with_stops(p, b, &brushes.fade_stops[0])?;
         } else {
             p.clip(b);
         }
@@ -394,7 +433,7 @@ pub(super) fn draw_cached(
         p.set_wave_safe_x(prev_zone);
         return result;
     }
-    let fade_stops = &cache.fade_stops[if left { 2 } else { 1 }];
+    let fade_stops = &brushes.fade_stops[if left { 2 } else { 1 }];
     let strip = Rect {
         left: (b.right - 72.).max(b.left),
         ..b
@@ -460,8 +499,9 @@ pub(super) fn draw_cached(
             );
         };
         draw_img(&list, b);
-        cache.blur.SetInput(0, &list, true);
-        let _blur_guard = BlurInputGuard(&cache.blur);
+        let (blur, output) = cache.blur_fx()?;
+        blur.SetInput(0, &list, true);
+        let _blur_guard = BlurInputGuard(blur);
         let strip_w = (strip.right - strip.left).max(0.);
         let strip_h = (strip.bottom - strip.top).max(0.);
         let strip_res = if let Some(key) = strip_key.filter(|_| strip_w > 1. && strip_h > 1.) {
@@ -501,8 +541,8 @@ pub(super) fn draw_cached(
                 b: 0.0,
                 a: 0.0,
             }));
-            let baked = mask_with_stops(p, strip, &cache.strip_stops).map(|()| {
-                draw_img(&cache.output, strip);
+            let baked = mask_with_stops(p, strip, &brushes.strip_stops).map(|()| {
+                draw_img(output, strip);
                 p.pop();
             });
             dc.SetTarget(&original);
@@ -528,8 +568,8 @@ pub(super) fn draw_cached(
             });
             Ok(())
         } else {
-            mask_with_stops(p, strip, &cache.strip_stops).map(|()| {
-                draw_img(&cache.output, strip);
+            mask_with_stops(p, strip, &brushes.strip_stops).map(|()| {
+                draw_img(output, strip);
                 p.pop();
             })
         };

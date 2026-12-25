@@ -1,15 +1,15 @@
 // 沿用原版卡片内描边和音量浮层画刷，避免对播放条做第二次背景折射。
 use super::*;
+use std::cell::OnceCell;
 
 type Gradient = ID2D1LinearGradientBrush;
 pub(super) struct Brushes {
-    card: Gradient,
-    artist_shadow: ID2D1RadialGradientBrush,
-    likes: Gradient,
-    heart: ID2D1PathGeometry,
-    rim: [Gradient; 2],
-    hud: [Gradient; 2],
-    scroll_fade: [Gradient; 2],
+    card: OnceCell<Gradient>,
+    artist_shadow: OnceCell<ID2D1RadialGradientBrush>,
+    likes: OnceCell<(Gradient, ID2D1PathGeometry)>,
+    rim: [OnceCell<Gradient>; 2],
+    hud: [OnceCell<Gradient>; 2],
+    scroll_fade: [OnceCell<Gradient>; 2],
 }
 
 fn gradient<const N: usize>(dc: &ID2D1DeviceContext, colors: [(f32, u32); N]) -> Result<Gradient> {
@@ -33,37 +33,91 @@ fn gradient<const N: usize>(dc: &ID2D1DeviceContext, colors: [(f32, u32); N]) ->
 }
 
 impl Brushes {
-    pub(super) fn new(dc: &ID2D1DeviceContext) -> Result<Self> {
-        let dark = crate::glass::standalone(false);
-        let light = crate::glass::standalone(true);
-        Ok(Self {
-            artist_shadow: artist_shadow(dc)?,
-            likes:gradient(dc,[(0.,0xff2c1c26),(0.55,0xff441827),(1.,0xff1b1922)])?,
-            heart:crate::glyphs::path(&unsafe{dc.GetFactory()?},"M 12,20.2 C 12,20.2 4.2,15.2 4.2,9.5 C 4.2,6.5 6.5,4.3 9.2,4.3 C 10.8,4.3 12,5.4 12,5.4 C 12,5.4 13.2,4.3 14.8,4.3 C 17.5,4.3 19.8,6.5 19.8,9.5 C 19.8,15.2 12,20.2 12,20.2 Z")?,
-            card: gradient(dc, [(0., 0x12ffffff), (0.5, 0x06ffffff), (1., 0x0bffffff)])?,
-            rim: [gradient(dc, dark.rim)?, gradient(dc, light.rim)?],
-            hud: [gradient(dc, dark.face)?, gradient(dc, light.face)?],
-            scroll_fade: [
-                gradient(
-                    dc,
-                    [
-                        (0., 0xff0b0b0d),
-                        (0.54, 0xf60b0b0d),
-                        (0.78, 0xaa0b0b0d),
-                        (1., 0x000b0b0d),
-                    ],
-                )?,
-                gradient(
-                    dc,
-                    [
-                        (0., 0xfffafafb),
-                        (0.54, 0xf6fafafb),
-                        (0.78, 0xaafafafb),
-                        (1., 0x00fafafb),
-                    ],
-                )?,
-            ],
-        })
+    pub(super) fn new() -> Self {
+        Self {
+            artist_shadow: OnceCell::new(),
+            likes: OnceCell::new(),
+            card: OnceCell::new(),
+            rim: [OnceCell::new(), OnceCell::new()],
+            hud: [OnceCell::new(), OnceCell::new()],
+            scroll_fade: [OnceCell::new(), OnceCell::new()],
+        }
+    }
+
+    fn card(&self, dc: &ID2D1DeviceContext) -> Result<&Gradient> {
+        if let Some(b) = self.card.get() {
+            return Ok(b);
+        }
+        let b = gradient(dc, [(0., 0x12ffffff), (0.5, 0x06ffffff), (1., 0x0bffffff)])?;
+        let _ = self.card.set(b);
+        Ok(self.card.get().expect("card brush initialized"))
+    }
+
+    fn rim_brush(&self, dc: &ID2D1DeviceContext, light: bool) -> Result<&Gradient> {
+        let slot = &self.rim[usize::from(light)];
+        if let Some(b) = slot.get() {
+            return Ok(b);
+        }
+        let b = gradient(dc, crate::glass::standalone(light).rim)?;
+        let _ = slot.set(b);
+        Ok(slot.get().expect("rim brush initialized"))
+    }
+
+    fn hud_brush(&self, dc: &ID2D1DeviceContext, light: bool) -> Result<&Gradient> {
+        let slot = &self.hud[usize::from(light)];
+        if let Some(b) = slot.get() {
+            return Ok(b);
+        }
+        let b = gradient(dc, crate::glass::standalone(light).face)?;
+        let _ = slot.set(b);
+        Ok(slot.get().expect("hud brush initialized"))
+    }
+
+    fn scroll_fade_brush(&self, dc: &ID2D1DeviceContext, light: bool) -> Result<&Gradient> {
+        let slot = &self.scroll_fade[usize::from(light)];
+        if let Some(b) = slot.get() {
+            return Ok(b);
+        }
+        let stops = if light {
+            [
+                (0., 0xfffafafb),
+                (0.54, 0xf6fafafb),
+                (0.78, 0xaafafafb),
+                (1., 0x00fafafb),
+            ]
+        } else {
+            [
+                (0., 0xff0b0b0d),
+                (0.54, 0xf60b0b0d),
+                (0.78, 0xaa0b0b0d),
+                (1., 0x000b0b0d),
+            ]
+        };
+        let b = gradient(dc, stops)?;
+        let _ = slot.set(b);
+        Ok(slot.get().expect("scroll_fade brush initialized"))
+    }
+
+    fn likes_assets(&self, dc: &ID2D1DeviceContext) -> Result<&(Gradient, ID2D1PathGeometry)> {
+        if let Some(pair) = self.likes.get() {
+            return Ok(pair);
+        }
+        let grad = gradient(dc, [(0., 0xff2c1c26), (0.55, 0xff441827), (1., 0xff1b1922)])?;
+        let heart = crate::glyphs::path(
+            &unsafe { dc.GetFactory()? },
+            "M 12,20.2 C 12,20.2 4.2,15.2 4.2,9.5 C 4.2,6.5 6.5,4.3 9.2,4.3 C 10.8,4.3 12,5.4 12,5.4 C 12,5.4 13.2,4.3 14.8,4.3 C 17.5,4.3 19.8,6.5 19.8,9.5 C 19.8,15.2 12,20.2 12,20.2 Z",
+        )?;
+        let _ = self.likes.set((grad, heart));
+        Ok(self.likes.get().expect("likes assets initialized"))
+    }
+
+    fn artist_shadow_brush(&self, dc: &ID2D1DeviceContext) -> Result<&ID2D1RadialGradientBrush> {
+        if let Some(b) = self.artist_shadow.get() {
+            return Ok(b);
+        }
+        let b = artist_shadow(dc)?;
+        let _ = self.artist_shadow.set(b);
+        Ok(self.artist_shadow.get().expect("artist shadow initialized"))
     }
 }
 
@@ -100,7 +154,7 @@ impl Paint {
         if opacity <= 0.001 || r.right <= r.left || r.bottom <= r.top {
             return Ok(());
         }
-        let brush = &self.surfaces.scroll_fade[usize::from(light)];
+        let brush = self.surfaces.scroll_fade_brush(&self.dc, light)?;
         unsafe {
             brush.SetOpacity(opacity);
             brush.SetStartPoint(Vector2 {
@@ -122,7 +176,7 @@ impl Paint {
             Ok(())
         } else {
             self.fill(r, radius, 0x16161a, 216. / 255.);
-            self.rim(r, radius, width, &self.surfaces.card)
+            self.rim(r, radius, width, self.surfaces.card(&self.dc)?)
         }
     }
 
@@ -133,11 +187,11 @@ impl Paint {
             (0x14161f, 204.)
         };
         self.fill(r, 18., col, a / 255.);
-        self.rim(r, 18., 0.8, &self.surfaces.rim[light as usize])
+        self.rim(r, 18., 0.8, self.surfaces.rim_brush(&self.dc, light)?)
     }
 
     pub fn volume_bubble(&self, r: Rect, light: bool) -> Result<()> {
-        let brush = &self.surfaces.hud[light as usize];
+        let brush = self.surfaces.hud_brush(&self.dc, light)?;
         let path = self.squircle(r, 8.)?;
         unsafe {
             brush.SetStartPoint(Vector2 {
@@ -150,7 +204,7 @@ impl Paint {
             });
             self.dc.FillGeometry(&path, brush, None);
         }
-        self.rim(r, 8., 0.7, &self.surfaces.rim[light as usize])
+        self.rim(r, 8., 0.7, self.surfaces.rim_brush(&self.dc, light)?)
     }
 }
 
@@ -192,7 +246,7 @@ fn source_materials_distinguish_live_lenses_from_embedded_controls() {
 
 impl Paint {
     pub(crate) fn liked_cover(&self, r: Rect) -> Result<()> {
-        let brush = &self.surfaces.likes;
+        let (brush, heart) = self.surfaces.likes_assets(&self.dc)?;
         let path = self.squircle(r, 18.)?;
         let k = 56. / 15.9;
         let pos = transform(
@@ -214,7 +268,7 @@ impl Paint {
             let mut old = Matrix3x2::default();
             self.dc.GetTransform(&mut old);
             self.dc.SetTransform(&(pos * old));
-            self.dc.FillGeometry(&self.surfaces.heart, &white, None);
+            self.dc.FillGeometry(heart, &white, None);
             self.dc.SetTransform(&old);
         }
         Ok(())
@@ -290,18 +344,19 @@ impl Paint {
                     X: center.X + d,
                     Y: center.Y + d,
                 };
-                let brush = &self.surfaces.artist_shadow;
-                brush.SetCenter(point);
-                brush.SetRadiusX(40. * s);
-                brush.SetRadiusY(40. * s);
-                self.dc.FillEllipse(
-                    &D2D1_ELLIPSE {
-                        point,
-                        radiusX: 40. * s,
-                        radiusY: 40. * s,
-                    },
-                    brush,
-                );
+                if let Ok(brush) = self.surfaces.artist_shadow_brush(&self.dc) {
+                    brush.SetCenter(point);
+                    brush.SetRadiusX(40. * s);
+                    brush.SetRadiusY(40. * s);
+                    self.dc.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point,
+                            radiusX: 40. * s,
+                            radiusY: 40. * s,
+                        },
+                        brush,
+                    );
+                }
             }
             self.brush.SetColor(&color);
             self.dc.FillEllipse(&disc, &self.brush);

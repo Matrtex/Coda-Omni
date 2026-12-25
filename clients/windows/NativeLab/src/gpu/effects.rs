@@ -1,9 +1,9 @@
-// 在 D2D 提交间隙复用 D3D11 着色器、采样器和常量缓冲。
+// 在 D2D 提交间隙按需惰性构建预编译 DXBC 着色器、银盐微粒与常量缓冲，零启动期编译抖动。
 use super::{
     optics::{grain_map, Optics},
     Snapshot, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
 };
-use std::mem::size_of;
+use std::{cell::OnceCell, mem::size_of};
 use windows::{
     core::{Error, Result},
     Win32::Graphics::Direct3D11::*,
@@ -68,21 +68,22 @@ pub(super) enum Pass<'a> {
         blur: &'a Snapshot,
         shadow: Option<&'a Snapshot>,
     },
-    Chrome(&'a ID3D11ShaderResourceView),
+    Chrome,
 }
 
 pub(super) struct Effects {
-    prepare: ID3D11PixelShader,
-    horizontal: ID3D11PixelShader,
-    vertical: ID3D11PixelShader,
-    grain: ID3D11ShaderResourceView,
+    device: ID3D11Device,
+    prepare: OnceCell<ID3D11PixelShader>,
+    horizontal: OnceCell<ID3D11PixelShader>,
+    vertical: OnceCell<ID3D11PixelShader>,
+    grain: OnceCell<ID3D11ShaderResourceView>,
     optics: ID3D11Buffer,
-    triangle: ID3D11VertexShader,
-    glass: ID3D11PixelShader,
-    glass_blend: ID3D11PixelShader,
-    chrome: ID3D11PixelShader,
-    premul_blend: ID3D11BlendState,
-    wave: ID3D11PixelShader,
+    triangle: OnceCell<ID3D11VertexShader>,
+    glass: OnceCell<ID3D11PixelShader>,
+    glass_blend: OnceCell<ID3D11PixelShader>,
+    chrome: OnceCell<ID3D11PixelShader>,
+    premul_blend: OnceCell<ID3D11BlendState>,
+    wave: OnceCell<ID3D11PixelShader>,
     sampler: ID3D11SamplerState,
     constants: ID3D11Buffer,
 }
@@ -90,14 +91,6 @@ pub(super) struct Effects {
 impl Effects {
     pub fn new(device: &ID3D11Device) -> Result<Self> {
         unsafe {
-            let pixel = |code: &[u8]| -> Result<ID3D11PixelShader> {
-                let mut shader = None;
-                device.CreatePixelShader(code, None, Some(&mut shader))?;
-                shader.ok_or_else(Error::empty)
-            };
-            let mut triangle = None;
-            let code = include_bytes!(concat!(env!("OUT_DIR"), "/screen.cso"));
-            device.CreateVertexShader(code, None, Some(&mut triangle))?;
             let desc = D3D11_SAMPLER_DESC {
                 Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
                 AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
@@ -125,35 +118,87 @@ impl Effects {
                 None,
                 Some(&mut optics),
             )?;
-            let mut blend_desc = D3D11_BLEND_DESC::default();
-            blend_desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
-                BlendEnable: true.into(),
-                SrcBlend: D3D11_BLEND_ONE,
-                DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
-                BlendOp: D3D11_BLEND_OP_ADD,
-                SrcBlendAlpha: D3D11_BLEND_ZERO,
-                DestBlendAlpha: D3D11_BLEND_ONE,
-                BlendOpAlpha: D3D11_BLEND_OP_ADD,
-                RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
-            };
-            let mut premul_blend = None;
-            device.CreateBlendState(&blend_desc, Some(&mut premul_blend))?;
             Ok(Self {
-                prepare: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/prepare.cso")))?,
-                horizontal: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/horizontal.cso")))?,
-                vertical: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/vertical.cso")))?,
-                grain: grain_map(device)?,
+                device: device.clone(),
+                prepare: OnceCell::new(),
+                horizontal: OnceCell::new(),
+                vertical: OnceCell::new(),
+                grain: OnceCell::new(),
                 optics: optics.ok_or_else(Error::empty)?,
-                triangle: triangle.ok_or_else(Error::empty)?,
-                wave: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/wave.cso")))?,
-                glass: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/glass.cso")))?,
-                glass_blend: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/glass_blend.cso")))?,
-                chrome: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/chrome.cso")))?,
-                premul_blend: premul_blend.ok_or_else(Error::empty)?,
+                triangle: OnceCell::new(),
+                wave: OnceCell::new(),
+                glass: OnceCell::new(),
+                glass_blend: OnceCell::new(),
+                chrome: OnceCell::new(),
+                premul_blend: OnceCell::new(),
                 sampler: sampler.ok_or_else(Error::empty)?,
                 constants: constants.ok_or_else(Error::empty)?,
             })
         }
+    }
+
+    fn vertex_shader(&self) -> Result<&ID3D11VertexShader> {
+        if let Some(vs) = self.triangle.get() {
+            return Ok(vs);
+        }
+        let code = include_bytes!(concat!(env!("OUT_DIR"), "/screen.cso"));
+        let mut vs = None;
+        unsafe {
+            self.device.CreateVertexShader(code, None, Some(&mut vs))?;
+        }
+        let vs = vs.ok_or_else(Error::empty)?;
+        let _ = self.triangle.set(vs);
+        Ok(self.triangle.get().expect("triangle shader initialized"))
+    }
+
+    fn pixel_shader<'a>(
+        &'a self,
+        slot: &'a OnceCell<ID3D11PixelShader>,
+        code: &[u8],
+    ) -> Result<&'a ID3D11PixelShader> {
+        if let Some(ps) = slot.get() {
+            return Ok(ps);
+        }
+        let mut ps = None;
+        unsafe {
+            self.device.CreatePixelShader(code, None, Some(&mut ps))?;
+        }
+        let ps = ps.ok_or_else(Error::empty)?;
+        let _ = slot.set(ps);
+        Ok(slot.get().expect("pixel shader initialized"))
+    }
+
+    fn grain_view(&self) -> Result<&ID3D11ShaderResourceView> {
+        if let Some(g) = self.grain.get() {
+            return Ok(g);
+        }
+        let g = grain_map(&self.device)?;
+        let _ = self.grain.set(g);
+        Ok(self.grain.get().expect("grain map initialized"))
+    }
+
+    fn blend_state(&self) -> Result<&ID3D11BlendState> {
+        if let Some(b) = self.premul_blend.get() {
+            return Ok(b);
+        }
+        let mut blend_desc = D3D11_BLEND_DESC::default();
+        blend_desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+            BlendEnable: true.into(),
+            SrcBlend: D3D11_BLEND_ONE,
+            DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+            BlendOp: D3D11_BLEND_OP_ADD,
+            SrcBlendAlpha: D3D11_BLEND_ZERO,
+            DestBlendAlpha: D3D11_BLEND_ONE,
+            BlendOpAlpha: D3D11_BLEND_OP_ADD,
+            RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+        };
+        let mut state = None;
+        unsafe {
+            self.device.CreateBlendState(&blend_desc, Some(&mut state))?;
+        }
+        let state = state.ok_or_else(Error::empty)?;
+        let _ = self.premul_blend.set(state);
+        Ok(self.premul_blend.get().expect("blend state initialized"))
     }
 
     pub fn bind_optics(&self, ctx: &ID3D11DeviceContext, optics: &Optics) {
@@ -177,27 +222,82 @@ impl Effects {
         pass: Pass,
         viewport: D3D11_VIEWPORT,
         effect: &Effect,
-    ) {
-        let (shader, t0, t1, blended) = match pass {
-            Pass::Wave(old) => (&self.wave, scene.cloned(), Some(old.view.clone()), false),
-            Pass::Prepare => (&self.prepare, scene.cloned(), None, false),
-            Pass::Horizontal(texture) => (&self.horizontal, None, Some(texture.view.clone()), false),
-            Pass::Vertical(texture) => (&self.vertical, None, Some(texture.view.clone()), false),
+    ) -> Result<()> {
+        let (shader, t0, t1, blended, need_grain) = match pass {
+            Pass::Wave(old) => (
+                self.pixel_shader(&self.wave, include_bytes!(concat!(env!("OUT_DIR"), "/wave.cso")))?,
+                scene.cloned(),
+                Some(old.view.clone()),
+                false,
+                false,
+            ),
+            Pass::Prepare => (
+                self.pixel_shader(
+                    &self.prepare,
+                    include_bytes!(concat!(env!("OUT_DIR"), "/prepare.cso")),
+                )?,
+                scene.cloned(),
+                None,
+                false,
+                false,
+            ),
+            Pass::Horizontal(texture) => (
+                self.pixel_shader(
+                    &self.horizontal,
+                    include_bytes!(concat!(env!("OUT_DIR"), "/horizontal.cso")),
+                )?,
+                None,
+                Some(texture.view.clone()),
+                false,
+                false,
+            ),
+            Pass::Vertical(texture) => (
+                self.pixel_shader(
+                    &self.vertical,
+                    include_bytes!(concat!(env!("OUT_DIR"), "/vertical.cso")),
+                )?,
+                None,
+                Some(texture.view.clone()),
+                false,
+                false,
+            ),
             Pass::Glass(texture) => (
-                &self.glass,
+                self.pixel_shader(&self.glass, include_bytes!(concat!(env!("OUT_DIR"), "/glass.cso")))?,
                 scene.cloned(),
                 texture.map(|s| s.view.clone()),
                 false,
+                true,
             ),
             Pass::GlassBlend { blur, shadow } => (
-                &self.glass_blend,
+                self.pixel_shader(
+                    &self.glass_blend,
+                    include_bytes!(concat!(env!("OUT_DIR"), "/glass_blend.cso")),
+                )?,
                 shadow.map(|s| s.view.clone()),
                 Some(blur.view.clone()),
                 true,
+                true,
             ),
-            Pass::Chrome(shadow) => (&self.chrome, scene.cloned(), Some(shadow.clone()), false),
+            Pass::Chrome => (
+                self.pixel_shader(&self.chrome, include_bytes!(concat!(env!("OUT_DIR"), "/chrome.cso")))?,
+                scene.cloned(),
+                None,
+                false,
+                false,
+            ),
         };
-        let views = [t0, t1, Some(self.grain.clone())];
+        let vs = self.vertex_shader()?;
+        let t2 = if need_grain {
+            Some(self.grain_view()?.clone())
+        } else {
+            None
+        };
+        let blend = if blended {
+            Some(self.blend_state()?)
+        } else {
+            None
+        };
+        let views = [t0, t1, t2];
         unsafe {
             if matches!(
                 pass,
@@ -205,7 +305,7 @@ impl Effects {
                     | Pass::Wave(_)
                     | Pass::Glass(_)
                     | Pass::GlassBlend { .. }
-                    | Pass::Chrome(_)
+                    | Pass::Chrome
             ) {
                 ctx.UpdateSubresource(
                     &self.constants,
@@ -217,7 +317,7 @@ impl Effects {
                 );
             }
             ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            ctx.VSSetShader(&self.triangle, None);
+            ctx.VSSetShader(vs, None);
             ctx.PSSetShader(shader, None);
             ctx.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
             ctx.PSSetConstantBuffers(
@@ -226,15 +326,7 @@ impl Effects {
             );
             ctx.PSSetShaderResources(0, Some(&views));
             ctx.RSSetViewports(Some(&[viewport]));
-            ctx.OMSetBlendState(
-                if blended {
-                    Some(&self.premul_blend)
-                } else {
-                    None
-                },
-                None,
-                0xffff_ffff,
-            );
+            ctx.OMSetBlendState(blend, None, 0xffff_ffff);
             ctx.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
             ctx.Draw(3, 0);
             ctx.PSSetShaderResources(0, Some(&[None, None, None]));
@@ -243,6 +335,7 @@ impl Effects {
                 ctx.OMSetBlendState(None, None, 0xffff_ffff);
             }
         }
+        Ok(())
     }
 }
 

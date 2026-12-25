@@ -205,7 +205,7 @@ impl Scene {
         match cover {
             PlaylistCover::Remote(url) => self.remote_image(m, url, cover_r, 6.)?,
             PlaylistCover::Local(id) => {
-                self.p.queue_cover(m, id);
+                self.p.queue_cover_priority(m, id);
                 self.p.image(id, cover_r, 6., false, 1.)?;
             }
             PlaylistCover::None => {
@@ -482,7 +482,7 @@ impl Scene {
                 hover_tint,
                 if light { 9. / 255. } else { 18. / 255. },
             );
-            self.remote_image(m, &account.avatar, avatar_r, 11.)?;
+            self.remote_image_priority(m, &account.avatar, avatar_r, 11.)?;
             56. + shift
         };
         self.p.text(

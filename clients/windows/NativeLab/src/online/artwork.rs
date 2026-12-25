@@ -15,6 +15,8 @@ pub(super) struct Images {
     serial: u64,
     revision: u64,
     bytes: usize,
+    frame_budget: Option<usize>,
+    deferred: bool,
 }
 struct Entry {
     state: State,
@@ -63,6 +65,16 @@ impl Online {
         self.images.clear_downloading();
     }
 
+    /// 设置冷启动期间每帧普通远程封面的最大新发请求数；超出预算的封面留待后续帧切片拉取。
+    pub fn begin_cover_budget(&mut self, limit: Option<usize>) {
+        self.images.frame_budget = limit;
+        self.images.deferred = false;
+    }
+
+    pub fn has_deferred_covers(&self) -> bool {
+        self.images.deferred
+    }
+
     fn fetch_cover(&mut self, url: &str, priority: bool) -> Option<PathBuf> {
         if !self.ready || url.is_empty() || url.len() > 8192 {
             return None;
@@ -75,6 +87,15 @@ impl Online {
                 State::Downloading { .. } => (),
                 State::Failed(at) if at.elapsed() < IMAGE_RETRY_COOLDOWN => return None,
                 State::Failed(_) => (),
+            }
+        }
+        if !priority {
+            if let Some(rem) = self.images.frame_budget.as_mut() {
+                if *rem == 0 {
+                    self.images.deferred = true;
+                    return None;
+                }
+                *rem -= 1;
             }
         }
         let request = route(url)?;
@@ -289,5 +310,19 @@ mod tests {
         assert!(images.items.contains_key("u3"));
         images.items.clear();
         let _ = fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn startup_cover_budget_slices_normal_requests_and_marks_deferred() {
+        let mut o = Online {
+            ready: true,
+            ..Default::default()
+        };
+        o.begin_cover_budget(Some(0));
+        assert!(o.cover("https://example.invalid/a.jpg").is_none());
+        assert!(o.has_deferred_covers());
+        // 下一帧解除预算后延迟标志复位，避免永久占位或空转。
+        o.begin_cover_budget(None);
+        assert!(!o.has_deferred_covers());
     }
 }

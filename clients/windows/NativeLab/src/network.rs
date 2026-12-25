@@ -560,4 +560,15 @@ impl Scene {
         let id = self.p.queue_remote(&mut m.online, url);
         self.p.image(id, r, radius, false, 1.)
     }
+
+    pub fn remote_image_priority(
+        &self,
+        m: &mut Model,
+        url: &str,
+        r: Rect,
+        radius: f32,
+    ) -> Result<()> {
+        let id = self.p.queue_remote_priority(&mut m.online, url);
+        self.p.image(id, r, radius, false, 1.)
+    }
 }

@@ -11,6 +11,40 @@ use crate::{
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+/// 启动前 12 帧按预算切片远程封面拉取，首帧及封面流式水合期缓建横排右缘模糊，优先排入当前播放曲目封面。
+pub(crate) fn begin_startup_slice(p: &Paint, m: &mut Model, is_capture: bool) {
+    let defer_all = !is_capture && (p.albums.is_first_frame() || p.albums.startup_hydrating_covers(m));
+    p.albums.set_first_frame_slice(defer_all);
+    // 封面水合完成后，启动窗口内每帧最多升级 1 条横排右缘高斯柔焦，平滑分摊首屏后帧峰值。
+    let blur_budget = if is_capture || !p.albums.in_startup_window() {
+        u8::MAX
+    } else if defer_all {
+        0
+    } else {
+        1
+    };
+    p.albums.set_startup_blur_budget(blur_budget);
+    m.online
+        .begin_cover_budget((!is_capture && p.albums.in_startup_window()).then_some(3));
+    let cur = m.display_index();
+    if let Some(url) = m.shell.covers.get(&cur) {
+        if let Some(path) = m.online.cover_priority(url) {
+            p.queue_path_priority(cur, &path);
+        }
+    }
+    p.queue_cover_priority(m, cur);
+}
+
+/// 帧尾收敛首帧切片标志：若有延迟的右缘柔焦或被预算节流的远程封面，唤醒下一帧平滑补齐，杜绝永久占位。
+pub(crate) fn finish_startup_slice(p: &Paint, m: &Model, is_capture: bool) -> bool {
+    p.albums.set_first_frame_slice(false);
+    let deferred = p.albums.take_deferred_blur() || m.online.has_deferred_covers();
+    if deferred && !is_capture {
+        crate::window_loop::notify_async_ready();
+    }
+    deferred
+}
+
 /// 将当前可见曲目热点对应的本地/在线封面排入解码并驻留，避免模态弹层清空热点前导致封面被淘汰。
 pub(crate) fn queue_hotspot_covers(p: &Paint, m: &mut Model, w: f32, h: f32) {
     for (r, a) in m.hotspots.iter().rev() {

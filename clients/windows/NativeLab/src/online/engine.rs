@@ -437,6 +437,10 @@ impl Online {
                             engine.bridge = Some(bridge);
                             self.ready = true;
                             self.status = "插件服务已就绪".into();
+                            if self.updates.next_check.is_none() {
+                                self.updates.next_check =
+                                    Some(Instant::now() + super::updates::STARTUP_CHECK_DELAY);
+                            }
                             if std::mem::take(&mut self.retry_catalog) {
                                 self.refresh();
                             } else {

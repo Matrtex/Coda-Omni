@@ -116,14 +116,18 @@ impl Scene {
     pub fn new_for_layout(hwnd: HWND, layout: FrameLayout) -> Result<Self> {
         let gpu = Gpu::new_framed(hwnd, layout)?;
         let p = Paint::new(gpu.context())?;
-        Ok(Self {
+        Ok(Self::from_parts(gpu, p, layout))
+    }
+
+    pub(crate) fn from_parts(gpu: Gpu, p: Paint, layout: FrameLayout) -> Self {
+        Self {
             p,
             gpu,
             w: layout.content_w_dip,
             h: layout.content_h_dip,
             cache: cache::CacheState::default(),
             stage_cache: stage::StageLayerCache::default(),
-        })
+        }
     }
 
     pub fn resize(&mut self, layout: FrameLayout) -> Result<()> {
@@ -258,12 +262,7 @@ impl Scene {
         if m.page != crate::model::Page::Flow {
             self.p.flow.clear();
         }
-        if let Some(url) = m.shell.covers.get(&m.display_index()) {
-            if let Some(path) = m.online.cover_priority(url) {
-                self.p.queue_path(m.display_index(), &path);
-            }
-        }
-        self.p.queue_cover(m, m.display_index());
+        retain::begin_startup_slice(&self.p, m, capture.is_some());
         self.gpu.prepare_wave(m.wave);
         let carousel_states = m.shell.carousels.row_states();
         let dpi = self.gpu.dpi();
@@ -477,9 +476,11 @@ impl Scene {
                 self.p.edge(*r, 7., ink(m), 0.68);
             }
         }
+        let slice_pending = retain::finish_startup_slice(&self.p, m, capture.is_some());
         let wave_spots = self.p.finish_wave_capture();
         if let Some(slider_rect) = deferred_slider {
-            if !self.p.wave_capture_blocked()
+            if !slice_pending
+                && !self.p.wave_capture_blocked()
                 && !m.online.loading_images()
                 && !self.p.albums.has_pending_for_view(m)
             {

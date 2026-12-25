@@ -7,7 +7,7 @@ use crate::{
 };
 pub(crate) use bokeh::Sample;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
@@ -36,26 +36,66 @@ pub struct Albums {
     wanted: RefCell<HashSet<usize>>,
     pin_log: RefCell<Option<Vec<usize>>>,
     pending_remote_log: RefCell<Option<Vec<String>>>,
+    first_frame_slice: Cell<bool>,
+    blur_budget: Cell<u8>,
+    deferred_blur: Cell<bool>,
+    blur_upgrade_pending: Cell<bool>,
+    sliced_uploads_ready: Cell<bool>,
+    uploaded_this_tick: Cell<bool>,
 }
 // 仅限制离屏保留，视口内每张封面都应排到。大视口降低缩略图分辨率。
 const WARM: usize = 48;
+/// 冷启动前 12 帧按每帧最多 2 张切片上传封面纹理，消除首屏后第 2~3 帧 GPU/CPU 尖峰。
+const STARTUP_SLICE_FRAMES: u64 = 12;
+const STARTUP_UPLOAD_BUDGET: usize = 2;
+const STEADY_UPLOAD_BUDGET: usize = 6;
 impl Paint {
     pub fn queue_cover(&self, m: &Model, id: usize) {
+        self.queue_cover_inner(m, id, false);
+    }
+    pub fn queue_cover_priority(&self, m: &Model, id: usize) {
+        self.queue_cover_inner(m, id, true);
+    }
+    fn queue_cover_inner(&self, m: &Model, id: usize, priority: bool) {
         let Some(track) = m.media.tracks.get(id) else {
             return;
         };
         if !track.path.as_os_str().is_empty() {
-            self.queue_path(id, &track.path);
+            if priority {
+                self.queue_path_priority(id, &track.path);
+            } else {
+                self.queue_path(id, &track.path);
+            }
         }
     }
     // 专辑墙和详情页共用同一张纹理。只要仍然驻留就续用，避免每帧再查网络缓存。
     pub fn queue_remote(&self, online: &mut crate::online::Online, url: &str) -> usize {
+        self.queue_remote_inner(online, url, false)
+    }
+    pub fn queue_remote_priority(&self, online: &mut crate::online::Online, url: &str) -> usize {
+        self.queue_remote_inner(online, url, true)
+    }
+    fn queue_remote_inner(
+        &self,
+        online: &mut crate::online::Online,
+        url: &str,
+        priority: bool,
+    ) -> usize {
         let mut hash = DefaultHasher::new();
         url.hash(&mut hash);
         let id = hash.finish() as usize | (1usize << (usize::BITS - 1));
         if !url.is_empty() && !self.albums.pin_if_loaded(id) {
-            if let Some(path) = online.cover(url) {
-                self.queue_path(id, &path);
+            let path = if priority {
+                online.cover_priority(url)
+            } else {
+                online.cover(url)
+            };
+            if let Some(path) = path {
+                if priority {
+                    self.queue_path_priority(id, &path);
+                } else {
+                    self.queue_path(id, &path);
+                }
             } else if let Some(pending) = self.albums.pending_remote_log.borrow_mut().as_mut() {
                 pending.push(url.to_string());
             }
@@ -63,20 +103,37 @@ impl Paint {
         id
     }
     pub fn queue_path(&self, id: usize, path: &std::path::Path) {
+        self.queue_path_inner(id, path, false);
+    }
+    pub fn queue_path_priority(&self, id: usize, path: &std::path::Path) {
+        self.queue_path_inner(id, path, true);
+    }
+    fn queue_path_inner(&self, id: usize, path: &std::path::Path, priority: bool) {
         if let Some(log) = self.albums.pin_log.borrow_mut().as_mut() {
             log.push(id);
         }
         let mut wanted = self.albums.wanted.borrow_mut();
-        if !wanted.insert(id) {
+        if !wanted.insert(id) && !priority {
             return;
         }
         if !self.albums.loaded.contains_key(&id) {
-            self.albums.source.borrow_mut().request(id, path);
+            let mut src = self.albums.source.borrow_mut();
+            if priority {
+                src.request_priority(id, path);
+            } else {
+                src.request(id, path);
+            }
         }
     }
     pub fn poll_covers(&mut self, m: &Model) -> Result<bool> {
+        let budget = if self.albums.frame <= STARTUP_SLICE_FRAMES {
+            STARTUP_UPLOAD_BUDGET
+        } else {
+            STEADY_UPLOAD_BUDGET
+        };
+        let mut uploaded = 0usize;
         let mut any = false;
-        for _ in 0..8 {
+        while uploaded < budget {
             let Some((id, crate::covers::Decoded { pixels, sample })) =
                 self.albums.source.get_mut().poll()
             else {
@@ -106,7 +163,14 @@ impl Paint {
                 },
             );
             self.albums.loaded_revision = self.albums.loaded_revision.wrapping_add(1);
+            uploaded += 1;
             any = true;
+        }
+        let more_ready = self.albums.source.get_mut().has_ready();
+        self.albums.sliced_uploads_ready.set(more_ready);
+        self.albums.uploaded_this_tick.set(uploaded > 0);
+        if more_ready {
+            crate::window_loop::notify_async_ready();
         }
         for &id in self.albums.wanted.get_mut().iter() {
             if let Some(track) = m.media.tracks.get(id) {
@@ -155,10 +219,59 @@ impl Albums {
     pub fn stage_backdrop_fading(&self) -> bool {
         self.stage.is_fading()
     }
-    /// 当前视图是否仍有未完成的封面解码或舞台光幕任务（定时器与两处静态缓存共享同一判断）。
+    /// 当前视图是否仍有未完成的封面解码、首帧柔焦升级或舞台光幕任务。
     pub fn has_pending_for_view(&self, m: &Model) -> bool {
-        self.source.borrow().has_pending()
+        self.blur_upgrade_pending.get()
+            || self.source.borrow().has_pending()
             || (m.stage.open && !m.demo() && self.stage.has_pending())
+    }
+    pub fn in_startup_window(&self) -> bool {
+        self.frame <= STARTUP_SLICE_FRAMES
+    }
+    pub fn is_first_frame(&self) -> bool {
+        self.frame == 1
+    }
+    pub fn set_first_frame_slice(&self, active: bool) {
+        self.first_frame_slice.set(active);
+        if !active {
+            self.deferred_blur.set(false);
+        }
+    }
+    pub fn set_startup_blur_budget(&self, budget: u8) {
+        self.blur_budget.set(budget);
+    }
+    pub fn startup_hydrating_covers(&self, m: &Model) -> bool {
+        self.in_startup_window()
+            && (self.uploaded_this_tick.get()
+                || self.source.borrow().has_pending()
+                || m.online.loading_images()
+                || m.online.has_deferred_covers())
+    }
+    pub fn should_defer_carousel_blur(&self, strip_hit: bool) -> bool {
+        if strip_hit {
+            return false;
+        }
+        if self.first_frame_slice.get() {
+            self.deferred_blur.set(true);
+            return true;
+        }
+        let rem = self.blur_budget.get();
+        if rem == 0 {
+            self.deferred_blur.set(true);
+            return true;
+        }
+        if rem < u8::MAX {
+            self.blur_budget.set(rem - 1);
+        }
+        false
+    }
+    pub fn take_deferred_blur(&self) -> bool {
+        let deferred = self.deferred_blur.replace(false);
+        self.blur_upgrade_pending.set(deferred);
+        deferred
+    }
+    pub fn needs_hydration_frame(&self) -> bool {
+        self.blur_upgrade_pending.get() || self.sliced_uploads_ready.get()
     }
     pub fn unavailable(&self, id: usize) -> bool {
         self.source.borrow().missing(id)
@@ -215,6 +328,8 @@ impl Albums {
             self.revision = revision;
         }
         self.source.get_mut().begin();
+        self.blur_upgrade_pending.set(false);
+        self.deferred_blur.set(false);
         self.frame = self.frame.saturating_add(1);
         let previous = self.wanted.get_mut();
         // 扫码会话的位图不进入离屏封面缓存。

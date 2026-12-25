@@ -3,7 +3,10 @@ use crate::{
     covers::Pixels,
     paint::{transform, Rect},
 };
-use std::collections::HashMap;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+};
 use windows::{
     core::{Interface, Result},
     Win32::Graphics::Direct2D::{Common::*, *},
@@ -268,33 +271,62 @@ fn grain(dc: &ID2D1DeviceContext, light: bool, poster: bool) -> Result<ID2D1Bitm
 }
 
 pub struct Icons {
-    shapes: HashMap<&'static str, ID2D1PathGeometry>,
+    factory: ID2D1Factory,
+    shapes: RefCell<HashMap<&'static str, ID2D1PathGeometry>>,
     brush: ID2D1SolidColorBrush,
-    noise: [ID2D1BitmapBrush; 2],
-    poster: [ID2D1BitmapBrush; 2],
+    noise: RefCell<[Option<ID2D1BitmapBrush>; 2]>,
+    poster: RefCell<[Option<ID2D1BitmapBrush>; 2]>,
 }
 
 impl Icons {
     pub fn new(dc: &ID2D1DeviceContext) -> Result<Self> {
         let factory = unsafe { dc.GetFactory()? };
-        let shapes = ICONS
-            .iter()
-            .map(|&(k, d)| Ok((k, path(&factory, d)?)))
-            .collect::<Result<_>>()?;
         let brush = unsafe { dc.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)? };
         Ok(Self {
-            shapes,
+            factory,
+            shapes: RefCell::new(HashMap::new()),
             brush,
-            noise: [grain(dc, false, false)?, grain(dc, true, false)?],
-            poster: [grain(dc, false, true)?, grain(dc, true, true)?],
+            noise: RefCell::new([None, None]),
+            poster: RefCell::new([None, None]),
         })
     }
 
+    fn shape(&self, key: &'static str) -> Result<ID2D1PathGeometry> {
+        if let Some(existing) = self.shapes.borrow().get(key) {
+            return Ok(existing.clone());
+        }
+        let d = ICONS
+            .iter()
+            .find(|&&(k, _)| k == key)
+            .map(|&(_, d)| d)
+            .expect("已解析的图标键缺失路径定义");
+        let built = path(&self.factory, d)?;
+        self.shapes.borrow_mut().insert(key, built.clone());
+        Ok(built)
+    }
+
+    fn grain_brush(
+        slot: &RefCell<[Option<ID2D1BitmapBrush>; 2]>,
+        dc: &ID2D1DeviceContext,
+        light: bool,
+        poster: bool,
+    ) -> Result<ID2D1BitmapBrush> {
+        let idx = usize::from(light);
+        if let Some(existing) = slot.borrow()[idx].as_ref() {
+            return Ok(existing.clone());
+        }
+        let created = grain(dc, light, poster)?;
+        slot.borrow_mut()[idx] = Some(created.clone());
+        Ok(created)
+    }
+
     pub fn poster(&self, dc: &ID2D1DeviceContext, r: Rect, light: bool, opacity: f32) {
-        let brush = &self.poster[usize::from(light)];
+        let Ok(brush) = Self::grain_brush(&self.poster, dc, light, true) else {
+            return;
+        };
         unsafe {
             brush.SetOpacity(opacity);
-            dc.FillRectangle(&r, brush);
+            dc.FillRectangle(&r, &brush);
         }
     }
 
@@ -310,9 +342,9 @@ impl Icons {
         let Some(glyph) = resolve(s) else {
             return Ok(false);
         };
-        let shape = &self.shapes[glyph.key];
+        let shape = self.shape(glyph.key)?;
         let light = color.r * 0.299 + color.g * 0.587 + color.b * 0.114 >= 0.52;
-        let grain = &self.noise[usize::from(light)];
+        let grain = Self::grain_brush(&self.noise, dc, light, false)?;
         unsafe {
             let mut old = Matrix3x2::default();
             dc.GetTransform(&mut old);
@@ -349,9 +381,9 @@ impl Icons {
                 std::mem::ManuallyDrop::drop(&mut layer.geometricMask);
             }
             self.brush.SetColor(&color);
-            dc.FillGeometry(shape, &self.brush, None);
+            dc.FillGeometry(&shape, &self.brush, None);
             grain.SetOpacity(color.a * if light { 0.14 } else { 0.12 });
-            dc.FillGeometry(shape, grain, None);
+            dc.FillGeometry(&shape, &grain, None);
             if clip {
                 dc.PopLayer();
             }
@@ -390,4 +422,36 @@ fn ui_codepoints_all_resolve_to_coda_icon_factory() {
     let up = resolve("\u{e70e}").unwrap();
     assert_eq!(up.key, "chevronDown");
     assert!(up.flip_y);
+}
+
+#[test]
+fn icons_initialize_lazily_without_eager_svg_or_grain_build() {
+    use windows::Win32::{
+        Foundation::HMODULE,
+        Graphics::{Direct3D::*, Direct3D11::*, Dxgi::IDXGIDevice},
+    };
+    unsafe {
+        let mut device = None;
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_WARP,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )
+        .unwrap();
+        let dxgi: IDXGIDevice = device.unwrap().cast().unwrap();
+        let dc = D2D1CreateDevice(&dxgi, None)
+            .unwrap()
+            .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)
+            .unwrap();
+        let icons = Icons::new(&dc).unwrap();
+        assert!(icons.shapes.borrow().is_empty());
+        assert!(icons.noise.borrow().iter().all(Option::is_none));
+        assert!(icons.poster.borrow().iter().all(Option::is_none));
+    }
 }

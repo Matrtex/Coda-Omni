@@ -425,7 +425,7 @@ float4 wave(float4 pixel : SV_Position) : SV_Target {
     return float4(saturate(rgb + (tint * (lens*0.36 + echo*0.48) + crest) * fade), 1);
 }
 
-// 单通道合成窗口 24 DIP 连续圆角、预烘焙外阴影与暗色亚像素对角描边，省去逐帧 D2D 外壳几何填充。
+// 单通道合成窗口 24 DIP 连续圆角、解析高斯外阴影与暗色亚像素对角描边，省去启动与缩放期全屏模糊烘焙。
 float4 chrome(float4 pixel : SV_Position) : SV_Target {
     float2 posDip = pixel.xy * dipPerPixel;
     float2 p = posDip - center;
@@ -438,7 +438,11 @@ float4 chrome(float4 pixel : SV_Position) : SV_Target {
     }
     float alpha = cov;
     [branch] if (cov < 1.0) {
-        float shadowAlpha = auxiliary.Load(int3(pixel.xy, 0)).a * fade;
+        float2 sp = p - orbRect.xy;
+        float2 plateHalf = max(halfSize - orbRect.z, 0.5);
+        float sd = contour(sp, plateHalf, radius);
+        float sigma = max(orbRect.w, dipPerPixel * 0.5);
+        float shadowAlpha = 0.5 * (1.0 + erfApprox(sd / (1.41421356 * sigma))) * fade;
         alpha = cov + shadowAlpha * (1.0 - cov);
     }
     [branch] if (light < 0.5 && cov > 0 && edge < phase.x + dipPerPixel) {

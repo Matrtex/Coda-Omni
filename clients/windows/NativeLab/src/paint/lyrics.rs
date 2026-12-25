@@ -7,7 +7,12 @@ use super::{
     },
     rgba, Paint, Rect,
 };
-use std::{cell::RefCell, collections::HashMap, mem::ManuallyDrop, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    mem::ManuallyDrop,
+    rc::Rc,
+};
 use windows::{
     core::{w, Interface, Result},
     Win32::Graphics::{
@@ -41,34 +46,50 @@ struct CachedFlow {
 }
 
 pub(crate) struct LyricsPaint {
-    primary_fmt: IDWriteTextFormat,
-    sub_fmt: IDWriteTextFormat,
+    primary_fmt: OnceCell<IDWriteTextFormat>,
+    sub_fmt: OnceCell<IDWriteTextFormat>,
     wrapped: RefCell<HashMap<WrappedKey, CachedWrapped>>,
     flow: RefCell<Option<CachedFlow>>,
 }
 
 impl LyricsPaint {
-    pub(crate) fn new(factory: &IDWriteFactory) -> Result<Self> {
-        let primary_fmt = create_wrapped_format(
-            factory,
-            PRIMARY_FONT_SIZE,
-            DWRITE_FONT_WEIGHT_BOLD,
-            PRIMARY_LINE_HEIGHT,
-            PRIMARY_BASELINE,
-        )?;
-        let sub_fmt = create_wrapped_format(
-            factory,
-            SUB_FONT_SIZE,
-            DWRITE_FONT_WEIGHT_NORMAL,
-            SUB_LINE_HEIGHT,
-            SUB_BASELINE,
-        )?;
-        Ok(Self {
-            primary_fmt,
-            sub_fmt,
+    pub(crate) fn new() -> Self {
+        Self {
+            primary_fmt: OnceCell::new(),
+            sub_fmt: OnceCell::new(),
             wrapped: RefCell::default(),
             flow: RefCell::default(),
-        })
+        }
+    }
+
+    fn format(&self, factory: &IDWriteFactory, primary: bool) -> Result<&IDWriteTextFormat> {
+        let slot = if primary {
+            &self.primary_fmt
+        } else {
+            &self.sub_fmt
+        };
+        if let Some(fmt) = slot.get() {
+            return Ok(fmt);
+        }
+        let created = if primary {
+            create_wrapped_format(
+                factory,
+                PRIMARY_FONT_SIZE,
+                DWRITE_FONT_WEIGHT_BOLD,
+                PRIMARY_LINE_HEIGHT,
+                PRIMARY_BASELINE,
+            )?
+        } else {
+            create_wrapped_format(
+                factory,
+                SUB_FONT_SIZE,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                SUB_LINE_HEIGHT,
+                SUB_BASELINE,
+            )?
+        };
+        let _ = slot.set(created);
+        Ok(slot.get().expect("lyric format initialized"))
     }
 
     fn build_layout(
@@ -84,11 +105,7 @@ impl LyricsPaint {
         } else {
             SUB_LINE_HEIGHT
         };
-        let fmt = if primary {
-            &self.primary_fmt
-        } else {
-            &self.sub_fmt
-        };
+        let fmt = self.format(factory, primary)?;
         unsafe {
             let wide: Vec<u16> = text.encode_utf16().collect();
             let layout = factory.CreateTextLayout(&wide, fmt, width, 4096.0)?;
@@ -286,13 +303,14 @@ impl Paint {
         let entry = self
             .lyrics
             .cached_layout(&self.factory, s, true, r.right - r.left, true)?;
-        let max_shade = self.ramp.len().saturating_sub(1);
+        let ramp = self.ramp()?;
+        let max_shade = ramp.len().saturating_sub(1);
         let (base_shade, runs) = karaoke_runs(s, cursor, max_shade);
         let mut painted_end = 0u32;
         unsafe {
             for run in &runs {
                 entry.layout.SetDrawingEffect(
-                    &self.ramp[run.shade],
+                    &ramp[run.shade],
                     DWRITE_TEXT_RANGE {
                         startPosition: run.start_utf16,
                         length: run.len_utf16,
@@ -306,7 +324,7 @@ impl Paint {
                     Y: r.top,
                 },
                 &entry.layout,
-                &self.ramp[base_shade],
+                &ramp[base_shade],
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
             if painted_end > 0 {

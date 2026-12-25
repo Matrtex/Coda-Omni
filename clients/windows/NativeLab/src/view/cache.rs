@@ -65,6 +65,7 @@ pub(crate) fn static_cache_eligible(m: &Model) -> bool {
         && !m.shell.carousels.moving()
         && !m.animated()
         && !m.online.loading_images()
+        && !m.online.has_deferred_covers()
         && m.crossfade >= 1.0
         && m.loading == 0.0
         && m.scroll == m.target

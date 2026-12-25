@@ -35,7 +35,7 @@ impl Scene {
                 0.62,
             );
         } else {
-            self.remote_image(
+            self.remote_image_priority(
                 m,
                 &avatar,
                 rect(face.left + 9., face.top + 7., 20., 20.),
