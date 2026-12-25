@@ -115,6 +115,8 @@ impl Gpu {
             )?;
             let (back, chrome, target, canvas_target) =
                 bind_targets(&self.device, &self.dc, &self.swap, layout)?;
+            let scene = Snapshot::new(&self.device, layout.content_w_px, layout.content_h_px)?;
+            let latest = Snapshot::new(&self.device, layout.content_w_px, layout.content_h_px)?;
             self.back = back;
             self.chrome = chrome;
             self.target = target;
@@ -123,8 +125,8 @@ impl Gpu {
             self.height = layout.content_h_px;
             self.dpi = layout.dpi;
             self.scale = layout.dpi as f32 / 96.0;
-            self.scene = Snapshot::new(&self.device, self.width, self.height)?;
-            self.latest = Snapshot::new(&self.device, self.width, self.height)?;
+            self.scene = scene;
+            self.latest = latest;
             self.backdrop_version = self.backdrop_version.wrapping_add(1);
             if self.composition.is_some() {
                 self.pending_commit = true;

@@ -143,7 +143,17 @@ impl PluginManager {
                     .or_else(|| r.manifest.get("order").and_then(|v| v.as_i64()).map(|v| v as i32))
                     .unwrap_or(if r.format == PluginFormat::Qplug { 200 } else { 100 })
             };
-            order_of(a).cmp(&order_of(b)).then_with(|| a.id.cmp(&b.id))
+            fn name_of(r: &InstalledPluginRecord) -> &str {
+                r.registered_sources
+                    .first()
+                    .map(|s| s.name.as_str())
+                    .or_else(|| r.manifest.get("name").and_then(|v| v.as_str()))
+                    .unwrap_or("")
+            }
+            order_of(a)
+                .cmp(&order_of(b))
+                .then_with(|| name_of(a).cmp(name_of(b)))
+                .then_with(|| a.id.cmp(&b.id))
         });
         out
     }

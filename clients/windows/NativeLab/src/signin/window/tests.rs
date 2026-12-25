@@ -150,6 +150,10 @@ fn dpi_changes_keep_native_edit_inside_its_border() -> WinResult<()> {
         let work = work_area()?.0;
         for dpi in [96, 120, 144, 168, 192] {
             f.view.resize(f.hwnd, dpi, work, true)?;
+            assert!(
+                f.view.chrome.borrow().is_some(),
+                "DPI={dpi} 变更时必须先释放旧 DirectComposition 目标并重建成功"
+            );
             let off = px(f.view.inset(), dpi);
             for c in f.view.layout.controls.iter().filter(|c| c.edit()) {
                 let mut r = RECT::default();
@@ -166,6 +170,37 @@ fn dpi_changes_keep_native_edit_inside_its_border() -> WinResult<()> {
             }
             assert_eq!(text(f.field(SECRET)), "隐藏字符");
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn signin_form_has_no_cross_thread_owner_and_supports_unframed_fallback() -> WinResult<()> {
+    unsafe {
+        let framed = Form::new(
+            "测试插件",
+            "demo",
+            &[Method::Manual],
+            &ManualOptions::default(),
+            false,
+        )?;
+        assert!(GetWindow(framed.hwnd, GW_OWNER).is_err());
+
+        let fallback = Form::create(
+            "测试插件",
+            "demo",
+            &[Method::Manual],
+            &ManualOptions::default(),
+            false,
+            false,
+        )?;
+        assert!(!fallback.view.framed.get());
+        assert!(fallback.view.chrome.borrow().is_none());
+        assert_eq!(fallback.view.inset(), 0);
+        assert_eq!(
+            GetWindowLongPtrW(fallback.hwnd, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP.0 as isize,
+            0
+        );
     }
     Ok(())
 }

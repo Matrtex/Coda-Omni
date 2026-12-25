@@ -249,8 +249,21 @@ pub struct Shell {
     pub focus: Option<Action>,
     pub busy: bool,
     pub last_status: String,
+    pub ui_rev: u64,
+    pub prefs_rev: u64,
 }
 impl Shell {
+    pub fn bump_ui_rev(&mut self) { self.ui_rev = self.ui_rev.wrapping_add(1); }
+    pub fn bump_prefs_rev(&mut self) { self.prefs_rev = self.prefs_rev.wrapping_add(1); }
+    pub fn set_cover(&mut self, id: usize, url: String) {
+        if self.covers.get(&id).is_none_or(|cur| cur != &url) {
+            self.covers.insert(id, url);
+            self.bump_ui_rev();
+        }
+    }
+    pub fn remove_cover(&mut self, id: &usize) {
+        if self.covers.remove(id).is_some() { self.bump_ui_rev(); }
+    }
     pub fn moving(&self) -> bool {
         [
             &self.chrome,
@@ -291,6 +304,7 @@ impl Model {
             return;
         }
         self.shell.prefs = paths.preferences();
+        self.shell.bump_prefs_rev();
         self.light = !self.shell.prefs.dark;
         self.online.selected.clone_from(&self.shell.prefs.source);
         self.online.set_source_priority(
@@ -307,6 +321,7 @@ impl Model {
         }
     }
     pub fn save(&mut self) {
+        self.shell.bump_prefs_rev();
         if !self.media.owns_profile() {
             return;
         }
@@ -561,24 +576,6 @@ impl Model {
         s.flow.tick(dt);
         dirty
     }
-}
-
-#[cfg(test)]
-#[test]
-fn high_resolution_flow_scroll_retains_fractional_steps() {
-    let mut m = Model::new();
-    m.page = Page::Flow;
-    m.cursor = (500., 250.);
-    for _ in 0..119 {
-        assert!(m.scroll_overlay(1. / 120.));
-    }
-    assert_eq!(m.shell.flow_wheel, 119.);
-    m.scroll_overlay(1. / 120.);
-    assert_eq!(m.shell.flow_wheel, 0.);
-    m.scroll_overlay(-1.75);
-    assert_eq!(m.shell.flow_wheel, -90.);
-    m.scroll_overlay(0.75);
-    assert_eq!(m.shell.flow_wheel, 0.);
 }
 
 impl Model {

@@ -433,21 +433,8 @@ impl Gpu {
             weights,
             lens,
         };
-        unsafe {
-            self.dc.EndDraw(None, None)?;
-            self.commands.CopySubresourceRegion(
-                &self.scene.pixels,
-                0,
-                source.left,
-                source.top,
-                0,
-                &self.back,
-                0,
-                Some(&source),
-            );
-        }
-
         // 黏性水珠（带 orb SDF）直接走 scratch 半分辨率模糊，避免污染静态玻璃模糊缓存。
+        // 所有可能失败的 GPU 纹理分配必须在 EndDraw 之前完成，以保证 BeginDraw/EndDraw 严格配对。
         let cache_key = droplet.is_none().then(|| {
             BlurCacheKey::new(
                 self.backdrop_version,
@@ -460,107 +447,104 @@ impl Gpu {
                 origin,
             )
         });
-        if let Some(cached) = cache_key.as_ref().and_then(|k| self.blur_cache.get(k)) {
-            let optics = make_optics(cached.width, cached.height, 1, 0, [[0.0; 4]; PAIRS]);
-            self.effects.bind_optics(&self.commands, &optics);
-            self.effects.draw(
-                &self.commands,
-                &self.target,
-                &self.scene,
-                Pass::Glass(Some(&cached.texture)),
-                output,
-                &params,
+        let cache_hit = cache_key.as_ref().is_some_and(|k| self.blur_cache.contains(k));
+        let mut weights = [[0.0; 4]; PAIRS];
+        let mut scratch_dims = (0u32, 0u32);
+        let mut pairs = (0u32, 0u32);
+        let mut allocated_key = None;
+        if !cache_hit {
+            Scratch::fit(self, blur_w, blur_h)?;
+            pairs = (
+                kernel_downsampled(&mut weights, 0, blur.floor() * self.scale),
+                kernel_downsampled(&mut weights, 2, shadow_radius * self.scale),
             );
-            unsafe {
-                self.dc.BeginDraw();
+            let s = self.scratch.as_ref().ok_or_else(Error::empty)?;
+            scratch_dims = (s.width, s.height);
+            if let Some(key) = cache_key {
+                let _ = self.blur_cache.allocate(&self.device, key, blur_w, blur_h)?;
+                allocated_key = Some(key);
             }
+        }
+        let end_res = unsafe { self.dc.EndDraw(None, None) };
+        if let Err(err) = end_res {
+            if let Some(key) = allocated_key {
+                self.blur_cache.pop_if_key(&key);
+            }
+            return Err(err);
+        }
+        unsafe {
+            self.commands.CopySubresourceRegion(
+                &self.scene.pixels,
+                0,
+                source.left,
+                source.top,
+                0,
+                &self.back,
+                0,
+                Some(&source),
+            );
+        }
+
+        if cache_hit {
+            if let Some(cached) = cache_key.as_ref().and_then(|k| self.blur_cache.get(k)) {
+                let optics = make_optics(cached.width, cached.height, 1, 0, [[0.0; 4]; PAIRS]);
+                self.effects.bind_optics(&self.commands, &optics);
+                self.effects.draw(
+                    &self.commands, &self.target, &self.scene, Pass::Glass(Some(&cached.texture)),
+                    output, &params,
+                );
+            }
+            unsafe { self.dc.BeginDraw(); }
             return Ok(());
         }
 
-        Scratch::fit(self, blur_w, blur_h)?;
-        let mut weights = [[0.0; 4]; PAIRS];
-        let color_pairs = kernel_downsampled(&mut weights, 0, blur.floor() * self.scale);
-        let shadow_pairs = kernel_downsampled(&mut weights, 2, shadow_radius * self.scale);
-        let (scratch_w, scratch_h) = {
-            let s = self.scratch.as_ref().ok_or_else(Error::empty)?;
-            (s.width, s.height)
-        };
-        let mut optics = make_optics(scratch_w, scratch_h, color_pairs, shadow_pairs, weights);
+        let (scratch_w, scratch_h) = scratch_dims;
+        let mut optics = make_optics(scratch_w, scratch_h, pairs.0, pairs.1, weights);
         let local = D3D11_VIEWPORT {
-            Width: blur_w as f32,
-            Height: blur_h as f32,
-            MaxDepth: 1.0,
-            ..Default::default()
+            Width: blur_w as f32, Height: blur_h as f32, MaxDepth: 1.0, ..Default::default()
         };
-        let use_captured_backdrop = cache_key.is_some()
-            && self
-                .backdrop
+        let prepare_input = if cache_key.is_some() {
+            self.backdrop
                 .as_ref()
-                .is_some_and(|b| blur > 0.0 && b.covers(&source));
-        let cached = if let Some(key) = cache_key {
-            Some(self.blur_cache.allocate(&self.device, key, blur_w, blur_h)?)
-        } else {
-            None
-        };
-        let scratch = self.scratch.as_ref().ok_or_else(Error::empty)?;
-        let prepare_input = if use_captured_backdrop {
-            &self.backdrop.as_ref().ok_or_else(Error::empty)?.image
+                .filter(|b| blur > 0.0 && b.covers(&source))
+                .map_or(&self.scene, |b| &b.image)
         } else {
             &self.scene
         };
-        self.effects.bind_optics(&self.commands, &optics);
-        self.effects.draw(
-            &self.commands,
-            &scratch.first.target,
-            prepare_input,
-            Pass::Prepare,
-            local,
-            &params,
-        );
-        self.effects.draw(
-            &self.commands,
-            &scratch.second.target,
-            &self.scene,
-            Pass::Horizontal(&scratch.first.texture),
-            local,
-            &params,
-        );
-        let final_blur = if let Some(entry) = cached {
+        if let Some(scratch) = self.scratch.as_ref() {
+            self.effects.bind_optics(&self.commands, &optics);
             self.effects.draw(
-                &self.commands,
-                &entry.target,
-                &self.scene,
-                Pass::Vertical(&scratch.second.texture),
-                local,
-                &params,
+                &self.commands, &scratch.first.target, prepare_input, Pass::Prepare, local, &params,
             );
-            if scratch_w != entry.width || scratch_h != entry.height {
-                optics.inverse_texture = [1.0 / entry.width as f32, 1.0 / entry.height as f32];
-                self.effects.bind_optics(&self.commands, &optics);
-            }
-            &entry.texture
-        } else {
             self.effects.draw(
-                &self.commands,
-                &scratch.first.target,
-                &self.scene,
-                Pass::Vertical(&scratch.second.texture),
-                local,
-                &params,
+                &self.commands, &scratch.second.target, &self.scene,
+                Pass::Horizontal(&scratch.first.texture), local, &params,
             );
-            &scratch.first.texture
-        };
-        self.effects.draw(
-            &self.commands,
-            &self.target,
-            &self.scene,
-            Pass::Glass(Some(final_blur)),
-            output,
-            &params,
-        );
-        unsafe {
-            self.dc.BeginDraw();
+            let final_blur = if let Some(entry) =
+                allocated_key.as_ref().and_then(|k| self.blur_cache.peek(k))
+            {
+                self.effects.draw(
+                    &self.commands, &entry.target, &self.scene,
+                    Pass::Vertical(&scratch.second.texture), local, &params,
+                );
+                if scratch_w != entry.width || scratch_h != entry.height {
+                    optics.inverse_texture = [1.0 / entry.width as f32, 1.0 / entry.height as f32];
+                    self.effects.bind_optics(&self.commands, &optics);
+                }
+                &entry.texture
+            } else {
+                self.effects.draw(
+                    &self.commands, &scratch.first.target, &self.scene,
+                    Pass::Vertical(&scratch.second.texture), local, &params,
+                );
+                &scratch.first.texture
+            };
+            self.effects.draw(
+                &self.commands, &self.target, &self.scene, Pass::Glass(Some(final_blur)),
+                output, &params,
+            );
         }
+        unsafe { self.dc.BeginDraw(); }
         Ok(())
     }
 }

@@ -1,8 +1,5 @@
-// 维护主窗口句柄与当前活跃的独立登录窗口，支持重点击或恢复时置顶唤回，避免重复弹出或丢失会话。
-use std::sync::{
-    atomic::{AtomicIsize, Ordering},
-    Mutex,
-};
+// 维护当前活跃的独立登录窗口，通过纯异步 WM_RAISE 置顶唤回，避免跨线程同步消息或 owner HWND 死锁。
+use std::sync::Mutex;
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::*,
@@ -10,35 +7,12 @@ use windows::Win32::{
 
 pub const WM_RAISE: u32 = WM_APP + 21;
 
-static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 static ACTIVE: Mutex<Option<Entry>> = Mutex::new(None);
 
 struct Entry {
     source_id: String,
     hwnd: isize,
     popup: isize,
-}
-
-pub fn set_main_hwnd(hwnd: HWND) {
-    MAIN_HWND.store(hwnd.0 as isize, Ordering::Release);
-}
-
-pub fn clear_main_hwnd(hwnd: HWND) {
-    let _ = MAIN_HWND.compare_exchange(
-        hwnd.0 as isize,
-        0,
-        Ordering::AcqRel,
-        Ordering::Acquire,
-    );
-}
-
-pub fn owner_hwnd() -> Option<HWND> {
-    let raw = MAIN_HWND.load(Ordering::Acquire);
-    if raw == 0 {
-        return None;
-    }
-    let hwnd = HWND(raw as *mut _);
-    unsafe { IsWindow(Some(hwnd)).as_bool().then_some(hwnd) }
 }
 
 pub struct Guard {
@@ -85,15 +59,14 @@ unsafe fn bring_forward(hwnd: HWND, restore_minimized: bool) -> bool {
     if iconic && !restore_minimized {
         return false;
     }
-    if iconic {
-        let _ = ShowWindowAsync(hwnd, SW_RESTORE);
-    } else if !IsWindowVisible(hwnd).as_bool() {
-        let _ = ShowWindowAsync(hwnd, SW_SHOW);
-    }
-    let _ = BringWindowToTop(hwnd);
-    let _ = SetForegroundWindow(hwnd);
-    let _ = PostMessageW(Some(hwnd), WM_RAISE, WPARAM(usize::from(restore_minimized)), LPARAM(0));
-    true
+    // 严格只投递异步消息，由目标窗口所属线程执行恢复、置顶与聚焦，杜绝跨线程同步激活死锁。
+    PostMessageW(
+        Some(hwnd),
+        WM_RAISE,
+        WPARAM(usize::from(restore_minimized)),
+        LPARAM(0),
+    )
+    .is_ok()
 }
 
 /// 在窗口所属线程内同步恢复最小化状态并置顶聚焦，消除跨线程同步消息死锁风险。
@@ -206,6 +179,42 @@ mod tests {
             assert_eq!(msg.message, WM_RAISE);
             drop(guard);
             assert!(!has_active_for("demo-source"));
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn cross_thread_raise_posts_async_without_blocking() {
+        use windows::Win32::Foundation::COLORREF;
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+                w!("STATIC"),
+                w!("CrossThreadRaiseTest"),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA);
+            let guard = register("cross-thread", hwnd);
+            // 目标线程不泵消息期间，工作线程调用 raise_for_source 必须立即异步返回且不死锁。
+            let raised = std::thread::spawn(|| raise_for_source("cross-thread"))
+                .join()
+                .unwrap();
+            assert!(raised);
+            let mut msg = MSG::default();
+            assert!(
+                PeekMessageW(&mut msg, Some(hwnd), WM_RAISE, WM_RAISE, PM_REMOVE).as_bool()
+            );
+            assert_eq!(msg.wParam.0, 1);
+            drop(guard);
             let _ = DestroyWindow(hwnd);
         }
     }

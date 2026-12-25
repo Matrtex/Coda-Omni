@@ -105,6 +105,7 @@ fn hash_common_backdrop(
     m.shell.carousels.hash_state(h);
     m.demo().hash(h);
     m.media.revision.hash(h);
+    m.media.favorites_revision.hash(h);
     m.media.tracks.len().hash(h);
     m.media.queue.len().hash(h);
     m.media.favorites.len().hash(h);
@@ -123,6 +124,8 @@ fn hash_common_backdrop(
     m.shell.ranking.hash(h);
     m.shell.advanced_sources.hash(h);
     m.shell.old_likes_scope.hash(h);
+    m.shell.ui_rev.hash(h);
+    m.shell.prefs_rev.hash(h);
     m.shell.collapsed_groups.len().hash(h);
     m.shell.followed.len().hash(h);
     m.shell.covers.len().hash(h);
@@ -318,5 +321,43 @@ mod tests {
         // 推进 0.5s 约 3.2px，量化值前进。
         m.tick(0.5);
         assert_ne!(q0, quantize_slider_progress(&m, slider, 1.0));
+    }
+
+    #[test]
+    fn ui_rev_and_prefs_rev_invalidate_cache_even_when_collection_lengths_stay_equal() {
+        let mut m = Model::fixture();
+        let hash_of = |model: &Model| {
+            let mut h = DefaultHasher::new();
+            model.media.favorites_revision.hash(&mut h);
+            model.shell.ui_rev.hash(&mut h);
+            model.shell.prefs_rev.hash(&mut h);
+            model.shell.collapsed_groups.len().hash(&mut h);
+            model.shell.followed.len().hash(&mut h);
+            model.shell.covers.len().hash(&mut h);
+            model.shell.prefs.platform_qualities.len().hash(&mut h);
+            h.finish()
+        };
+
+        // 同长度覆盖封面 URL 必须推进 ui_rev。
+        m.shell.set_cover(0, "https://a.invalid/1.jpg".into());
+        let h1 = hash_of(&m);
+        m.shell.set_cover(0, "https://a.invalid/2.jpg".into());
+        assert_eq!(m.shell.covers.len(), 1);
+        assert_ne!(h1, hash_of(&m));
+
+        // 同长度切换平台音质偏好并保存必须推进 prefs_rev。
+        m.shell
+            .prefs
+            .platform_qualities
+            .insert("itunes".into(), "standard".into());
+        m.save();
+        let h2 = hash_of(&m);
+        m.shell
+            .prefs
+            .platform_qualities
+            .insert("itunes".into(), "lossless".into());
+        m.save();
+        assert_eq!(m.shell.prefs.platform_qualities.len(), 1);
+        assert_ne!(h2, hash_of(&m));
     }
 }

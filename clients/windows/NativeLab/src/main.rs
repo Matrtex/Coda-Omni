@@ -485,7 +485,18 @@ fn interactive(
             };
             if resized.is_err() {
                 drop(scene.take());
-                scene = Some(Scene::new_for_layout(hwnd, layout)?);
+                match Scene::new_for_layout(hwnd, layout) {
+                    Ok(next) => scene = Some(next),
+                    Err(e) if failed => return Err(e),
+                    Err(_) => {
+                        size = (0, 0, 96, false);
+                        gpu::recover_on_software();
+                        failed = true;
+                        redraw = true;
+                        urgent_redraw = true;
+                        continue;
+                    }
+                }
             }
             dirty = true;
             immediate = true;

@@ -113,11 +113,14 @@ struct Pane {
 impl Drop for Pane {
     fn drop(&mut self) {
         unsafe {
+            // 必须先清空 GWLP_USERDATA，防止 controller.Close() 期间重入 window_proc 借用正在析构的 Pane。
+            if IsWindow(Some(self.hwnd)).as_bool() {
+                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
+            }
             if let Some(controller) = self.controller.take() {
                 let _ = controller.Close();
             }
             if IsWindow(Some(self.hwnd)).as_bool() {
-                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
                 let _ = DestroyWindow(self.hwnd);
             }
         }
@@ -222,8 +225,8 @@ unsafe fn pump(
     exited: Arc<AtomicBool>,
 ) -> Result<String> {
     let title = format!("{}  ·  插件授权", challenge.site);
-    let owner = (!probe).then(active::owner_hwnd).flatten();
-    let main = Pane::new(&title, owner, false, light, probe).map_err(|_| INIT)?;
+    // 独立 STA 线程窗口不跨线程绑定主窗 owner HWND，避免隐式 AttachThreadInput 死锁。
+    let main = Pane::new(&title, None, false, light, probe).map_err(|_| INIT)?;
     let _guard = (!probe).then(|| active::register(source_id, main.hwnd));
     let launch = challenge.launch(entry);
     let session = Rc::new(Session {

@@ -134,7 +134,6 @@ unsafe fn field_font(kind: Edit, scale: i32) -> HFONT {
 }
 impl Host {
     pub fn new(hwnd: HWND) -> Self {
-        crate::signin::active::set_main_hwnd(hwnd);
         Self {
             hwnd,
             field: None,
@@ -452,7 +451,6 @@ impl Host {
 }
 impl Drop for Host {
     fn drop(&mut self) {
-        crate::signin::active::clear_main_hwnd(self.hwnd);
         unsafe {
             self.tray.delete(self.hwnd);
             if self.keys {

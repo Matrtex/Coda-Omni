@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 pub(super) const DEFAULT_PLUGIN_ORDER: i32 = 100;
 
-/// 按 `(is_lx, !enabled, !is_primary, order_index, manifest.order, id)` 稳定排序。
+/// 按 `(is_lx, !enabled, !is_primary, order_index, manifest.order, name, id)` 稳定排序。
 pub fn sort_plugins_by_priority(
     plugins: &mut [Plugin],
     primary_source: &str,
@@ -14,36 +14,51 @@ pub fn sort_plugins_by_priority(
     plugins.sort_by(|a, b| {
         let rank_a = source_order
             .iter()
-            .position(|id| id == &a.id)
+            .position(|id| id.eq_ignore_ascii_case(&a.id))
             .unwrap_or(usize::MAX);
         let rank_b = source_order
             .iter()
-            .position(|id| id == &b.id)
+            .position(|id| id.eq_ignore_ascii_case(&b.id))
             .unwrap_or(usize::MAX);
-        let primary_a = !primary.is_empty() && a.enabled && !a.lx && a.id == primary;
-        let primary_b = !primary.is_empty() && b.enabled && !b.lx && b.id == primary;
-        (a.lx, !a.enabled, !primary_a, rank_a, a.order, a.id.as_str()).cmp(&(
-            b.lx,
-            !b.enabled,
-            !primary_b,
-            rank_b,
-            b.order,
-            b.id.as_str(),
-        ))
+        let primary_a =
+            !primary.is_empty() && a.enabled && !a.lx && a.id.eq_ignore_ascii_case(primary);
+        let primary_b =
+            !primary.is_empty() && b.enabled && !b.lx && b.id.eq_ignore_ascii_case(primary);
+        (
+            a.lx,
+            !a.enabled,
+            !primary_a,
+            rank_a,
+            a.order,
+            a.name.as_str(),
+            a.id.as_str(),
+        )
+            .cmp(&(
+                b.lx,
+                !b.enabled,
+                !primary_b,
+                rank_b,
+                b.order,
+                b.name.as_str(),
+                b.id.as_str(),
+            ))
     });
 }
 
 /// 将当前已启用的普通音源顺序回写至完整优先级表，保留停用或卸载声源的记忆顺位。
 pub(crate) fn merge_active_order(existing: &[String], active_ids: &[String]) -> Vec<String> {
-    let active_set: HashSet<&str> = active_ids.iter().map(String::as_str).collect();
+    let active_set: HashSet<String> = active_ids
+        .iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect();
     let mut result = Vec::with_capacity(existing.len() + active_ids.len());
     let mut seen = HashSet::new();
     let mut active_slots = Vec::new();
     for id in existing {
-        if id.is_empty() || !seen.insert(id.as_str()) {
+        if id.is_empty() || !seen.insert(id.to_ascii_lowercase()) {
             continue;
         }
-        if active_set.contains(id.as_str()) {
+        if active_set.contains(&id.to_ascii_lowercase()) {
             active_slots.push(result.len());
         }
         result.push(id.clone());
@@ -77,7 +92,7 @@ impl Online {
             if let Some(p) = self
                 .plugins
                 .iter()
-                .find(|p| p.enabled && !p.lx && p.id == primary)
+                .find(|p| p.enabled && !p.lx && p.id.eq_ignore_ascii_case(primary))
             {
                 return Some(p.id.as_str());
             }
@@ -320,5 +335,22 @@ mod tests {
         assert_eq!(parsed[0].order, 5);
         assert_eq!(parsed[1].order, 30);
         assert_eq!(parsed[2].order, DEFAULT_PLUGIN_ORDER);
+    }
+
+    #[test]
+    fn priority_matches_case_insensitively_and_tiebreaks_by_order_name_id() {
+        let mut o = Online::default();
+        o.set_source_priority("BETA".into(), vec!["BETA".into(), "Gamma".into()]);
+        o.replace_plugins(vec![
+            make_plugin("z-id", "A 名称", 20, true, false),
+            make_plugin("a-id", "B 名称", 20, true, false),
+            make_plugin("gamma", "丙", 50, true, false),
+            make_plugin("beta", "乙", 60, true, false),
+        ]);
+        assert_eq!(o.primary_source_id(), Some("beta"));
+        assert_eq!(o.source_rank("BETA"), 0);
+        // beta 主音源第一，gamma 按大小写无关 source_order 排第二，随后按 (order, name, id) 排 z-id("A 名称") 先于 a-id("B 名称")。
+        let ids: Vec<&str> = o.plugins.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["beta", "gamma", "z-id", "a-id"]);
     }
 }

@@ -23,7 +23,7 @@ const LIKED_AT_KEYS: &[&str] = &[
     "at",
 ];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FavoriteSort {
     /// 添加时间 新→旧：优先按精确时间戳降序，无时间戳条目按各平台原生喜欢顺序交错排布。
@@ -37,6 +37,23 @@ pub enum FavoriteSort {
     ArtistAsc,
     /// 平台默认顺序：本地收藏在前，其余按平台分组并保留各平台喜欢列表原序。
     PlatformDefault,
+}
+
+impl<'de> Deserialize<'de> for FavoriteSort {
+    /// 宽容反序列化 FavoriteSort：未知枚举或异常类型均回退 AddedDesc，避免降级配置清空全部偏好。
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = Option::<Value>::deserialize(deserializer).unwrap_or(None);
+        Ok(match value.as_ref().and_then(Value::as_str) {
+            Some("addedAsc") => Self::AddedAsc,
+            Some("titleAsc") => Self::TitleAsc,
+            Some("artistAsc") => Self::ArtistAsc,
+            Some("platformDefault") => Self::PlatformDefault,
+            _ => Self::AddedDesc,
+        })
+    }
 }
 
 impl FavoriteSort {
@@ -88,17 +105,35 @@ fn normalize_epoch_ms(raw: f64) -> Option<u64> {
         return None;
     }
     let val = raw.trunc() as u64;
-    if (1_000_000_000_000..=9_999_999_999_999).contains(&val) {
+    if (100_000_000_000..=9_999_999_999_999).contains(&val) {
         Some(val)
-    } else if (100_000_000..1_000_000_000_000).contains(&val) {
+    } else if (100_000_000..=9_999_999_999).contains(&val) {
         val.checked_mul(1000)
     } else {
         None
     }
 }
 
+fn parse_ascii_digits(s: &str) -> Option<i64> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<i64>().ok()
+}
+
 fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
-    if !(1970..=2999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if !(1970..=2999).contains(&year) || !(1..=12).contains(&month) {
+        return None;
+    }
+    let is_leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if day == 0 || day > max_day {
         return None;
     }
     let y = year - i64::from(month <= 2);
@@ -120,9 +155,9 @@ fn parse_iso_timestamp_ms(s: &str) -> Option<u64> {
     if b[4] != b'-' || b[7] != b'-' {
         return None;
     }
-    let year: i64 = text.get(0..4)?.parse().ok()?;
-    let month: u32 = text.get(5..7)?.parse().ok()?;
-    let day: u32 = text.get(8..10)?.parse().ok()?;
+    let year = parse_ascii_digits(text.get(0..4)?)?;
+    let month = u32::try_from(parse_ascii_digits(text.get(5..7)?)?).ok()?;
+    let day = u32::try_from(parse_ascii_digits(text.get(8..10)?)?).ok()?;
     let days = days_from_civil(year, month, day)?;
     let mut secs = days.checked_mul(86_400)?;
     let mut millis: i64 = 0;
@@ -135,24 +170,30 @@ fn parse_iso_timestamp_ms(s: &str) -> Option<u64> {
         if rest.len() < 8 || rest.as_bytes()[2] != b':' || rest.as_bytes()[5] != b':' {
             return None;
         }
-        let hour: i64 = rest.get(0..2)?.parse().ok()?;
-        let min: i64 = rest.get(3..5)?.parse().ok()?;
-        let sec: i64 = rest.get(6..8)?.parse().ok()?;
+        let hour = parse_ascii_digits(rest.get(0..2)?)?;
+        let min = parse_ascii_digits(rest.get(3..5)?)?;
+        let sec = parse_ascii_digits(rest.get(6..8)?)?;
         if !(0..24).contains(&hour) || !(0..60).contains(&min) || !(0..=60).contains(&sec) {
             return None;
         }
         secs = secs.checked_add(hour * 3600 + min * 60 + sec)?;
         let mut tail = rest.get(8..).unwrap_or("");
         if let Some(frac_rest) = tail.strip_prefix('.') {
-            let digits: String = frac_rest.chars().take_while(char::is_ascii_digit).collect();
-            if !digits.is_empty() {
-                let mut padded: String = digits.chars().take(3).collect();
-                while padded.len() < 3 {
-                    padded.push('0');
-                }
-                millis = padded.parse::<i64>().ok()?;
+            let frac_len = frac_rest.bytes().take_while(u8::is_ascii_digit).count();
+            if frac_len == 0 || frac_len > 9 {
+                return None;
             }
-            tail = &frac_rest[digits.len()..];
+            let mut ms_val = 0_i64;
+            for i in 0..3 {
+                let d = frac_rest
+                    .as_bytes()
+                    .get(i)
+                    .filter(|&&ch| i < frac_len && ch.is_ascii_digit())
+                    .map_or(0, |&ch| i64::from(ch - b'0'));
+                ms_val = ms_val * 10 + d;
+            }
+            millis = ms_val;
+            tail = &frac_rest[frac_len..];
         }
         if !tail.is_empty() && !tail.eq_ignore_ascii_case("Z") {
             let sign = match tail.as_bytes()[0] {
@@ -162,9 +203,15 @@ fn parse_iso_timestamp_ms(s: &str) -> Option<u64> {
             };
             let tz = &tail[1..];
             let (tzh, tzm) = if let Some((h, m)) = tz.split_once(':') {
-                (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?)
-            } else if tz.len() == 4 {
-                (tz[0..2].parse::<i64>().ok()?, tz[2..4].parse::<i64>().ok()?)
+                if !(1..=2).contains(&h.len()) || m.len() != 2 {
+                    return None;
+                }
+                (parse_ascii_digits(h)?, parse_ascii_digits(m)?)
+            } else if tz.len() == 4 && tz.is_ascii() && tz.bytes().all(|b| b.is_ascii_digit()) {
+                (
+                    parse_ascii_digits(tz.get(0..2)?)?,
+                    parse_ascii_digits(tz.get(2..4)?)?,
+                )
             } else {
                 return None;
             };
@@ -175,7 +222,9 @@ fn parse_iso_timestamp_ms(s: &str) -> Option<u64> {
         }
     }
     let total = secs.checked_mul(1000)?.checked_add(millis)?;
-    u64::try_from(total).ok().filter(|&v| v >= 100_000_000_000)
+    u64::try_from(total)
+        .ok()
+        .filter(|&v| (100_000_000_000..=9_999_999_999_999).contains(&v))
 }
 
 pub fn parse_timestamp_value(val: &Value) -> Option<u64> {

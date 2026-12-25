@@ -138,6 +138,16 @@ fn quantized_progress_and_adaptive_timer_skip_empty_repaints() {
 }
 
 #[test]
+fn cursor_pos_failure_degrades_to_unhovered_without_error() {
+    let denied = Err(Error::from(E_ACCESSDENIED));
+    assert!(!hover_from_cursor(denied, 0, |_| true));
+    assert!(!hover_from_cursor(Err(Error::from(E_ACCESSDENIED)), 2, |_| true));
+    assert!(hover_from_cursor(Ok(POINT { x: 10, y: 20 }), 0, |_| true));
+    assert!(!hover_from_cursor(Ok(POINT { x: 10, y: 20 }), 0, |_| false));
+    assert!(hover_from_cursor(Ok(POINT { x: 10, y: 20 }), 6, |_| false));
+}
+
+#[test]
 #[ignore = "需要 Windows 分层窗和 DirectWrite，始终隐藏"]
 fn layered_window_draws_both_themes_and_does_not_post_quit() -> Result<()> {
     let mut win = Overlay::open(None)?;

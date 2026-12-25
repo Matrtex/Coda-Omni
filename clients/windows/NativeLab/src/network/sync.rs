@@ -38,7 +38,7 @@ impl Model {
             self.shell.current = None;
         }
         for id in &ids {
-            self.shell.covers.remove(id);
+            self.shell.remove_cover(id);
         }
         if self
             .shell

@@ -286,7 +286,7 @@ fn playlist_shelf_tier(shelf: &Shelf, q: &str) -> u8 {
     text_tier(&shelf.name, q).min(text_tier(&shelf.artist, q))
 }
 
-type PlatformRank = (usize, i32, usize);
+type PlatformRank = (bool, usize, i32, String, String);
 
 fn platform_ranks(
     plugins: &[Plugin],
@@ -295,7 +295,7 @@ fn platform_ranks(
 ) -> HashMap<String, PlatformRank> {
     let primary = primary_source.trim();
     let mut map = HashMap::new();
-    for (idx, p) in plugins.iter().enumerate() {
+    for p in plugins {
         if !p.lx {
             let user_tier = if !primary.is_empty() && p.enabled && p.id.eq_ignore_ascii_case(primary)
             {
@@ -309,7 +309,7 @@ fn platform_ranks(
                 usize::MAX
             };
             map.entry(p.id.trim().to_ascii_lowercase())
-                .or_insert((user_tier, p.order, idx));
+                .or_insert((!p.enabled, user_tier, p.order, p.name.clone(), p.id.clone()));
         }
     }
     map
@@ -331,10 +331,9 @@ where
     let mut sources: Vec<(&String, PlatformRank)> = buckets
         .keys()
         .map(|src| {
-            let rank = ranks
-                .get(src)
-                .copied()
-                .unwrap_or((usize::MAX, UNKNOWN_PLATFORM_ORDER, usize::MAX));
+            let rank = ranks.get(src).cloned().unwrap_or_else(|| {
+                (true, usize::MAX, UNKNOWN_PLATFORM_ORDER, String::new(), src.clone())
+            });
             (src, rank)
         })
         .collect();
@@ -354,7 +353,7 @@ where
             let tier = tier_fn(item).min(4);
             let slot = tier_slots[tier as usize];
             tier_slots[tier as usize] += 1;
-            entries.push((tier, slot, rank, src.clone(), orig_idx, item.clone()));
+            entries.push((tier, slot, rank.clone(), src.clone(), orig_idx, item.clone()));
         }
     }
     entries.sort_by(|a, b| {

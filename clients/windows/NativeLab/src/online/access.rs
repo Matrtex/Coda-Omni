@@ -315,6 +315,26 @@ pub(super) fn submit(task: &Task, plugin: &Plugin, mut input: Input) -> Result<(
     post(task, plugin, route, body)
 }
 
+/// 离开作用域时覆写清空敏感令牌字节，避免残留在堆内存中。
+pub(super) struct SecretText(String);
+
+impl SecretText {
+    pub(super) fn new(value: String) -> Self {
+        Self(value)
+    }
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Drop for SecretText {
+    fn drop(&mut self) {
+        let mut bytes = std::mem::take(&mut self.0).into_bytes();
+        bytes.fill(0);
+        std::hint::black_box(bytes);
+    }
+}
+
 fn authorize(
     task: &Task,
     dir: &Path,
@@ -348,14 +368,16 @@ fn authorize(
         Choice::Web => {
             task.deliver(|o| o.status = "请在独立授权窗口确认登录".into())
                 .map_err(str::to_owned)?;
-            let credential = web::authorize(&plugin.id, &plugin.entry, light, || task.active())
-                .map_err(str::to_owned)?;
+            let credential = SecretText::new(
+                web::authorize(&plugin.id, &plugin.entry, light, || task.active())
+                    .map_err(str::to_owned)?,
+            );
             post(
                 task,
                 plugin,
                 "cookie",
                 Body::Credential {
-                    cookie: &credential,
+                    cookie: credential.as_str(),
                 },
             )
             .map_err(str::to_owned)

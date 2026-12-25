@@ -178,10 +178,11 @@ impl NetworkProxyManager {
         let mut builder = reqwest::Client::builder()
             .user_agent("Coda-Omni/0.1 (Noncommercial)")
             .no_proxy();
-        if !follow_redirects {
+        if !follow_redirects || insecure_local_tls {
             builder = builder.redirect(reqwest::redirect::Policy::none());
         }
         if insecure_local_tls {
+            // 仅对本机回环自签名 TLS 生效，强制关闭重定向防止跳转至外部主机跳过证书校验。
             builder = builder.danger_accept_invalid_certs(true);
             if let Some((host, addr)) = local_loopback_override(raw_url) {
                 builder = builder.resolve(&host, addr);
@@ -506,9 +507,12 @@ pub(crate) async fn test_proxy_connectivity(
     }))
 }
 
-/// 强制将 `localhost` 与 `localhost.*` 的本机快捷协议域名直连到 127.0.0.1，避免 Fake-IP 代理干扰或 DNS 重绑定风险。
+/// 强制将 HTTPS `localhost` 与 `localhost.*` 的本机快捷协议域名直连到 127.0.0.1，避免 Fake-IP 代理干扰或 DNS 重绑定风险。
 fn local_loopback_override(raw_url: &str) -> Option<(String, std::net::SocketAddr)> {
     let parsed = reqwest::Url::parse(raw_url).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
     let host = parsed.host_str()?.to_ascii_lowercase();
     if host == "localhost" || host.starts_with("localhost.") {
         let port = parsed.port_or_known_default().unwrap_or(443);
@@ -521,9 +525,10 @@ fn local_loopback_override(raw_url: &str) -> Option<(String, std::net::SocketAdd
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]
-    fn local_loopback_override_pins_localhost_subdomains_only() {
+    fn local_loopback_override_pins_https_localhost_subdomains_only() {
         let (host, addr) = local_loopback_override("https://localhost.example.test:4301/check")
             .expect("should pin localhost subdomain");
         assert_eq!(host, "localhost.example.test");
@@ -534,7 +539,36 @@ mod tests {
         assert_eq!(plain_host, "localhost");
         assert_eq!(plain_addr.port(), 443);
 
+        assert!(local_loopback_override("http://localhost:4301/check").is_none());
+        assert!(local_loopback_override("http://localhost.example.test:4301/check").is_none());
         assert!(local_loopback_override("https://example.test:4301/check").is_none());
         assert!(local_loopback_override("https://127.0.0.1:4301/check").is_none());
+    }
+
+    #[tokio::test]
+    async fn insecure_local_tls_client_blocks_3xx_redirects() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 512];
+            let _ = socket.read(&mut buf).await;
+            let resp = "HTTP/1.1 302 Found\r\nLocation: https://example.invalid/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = socket.write_all(resp.as_bytes()).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "coda-net-redirect-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = NetworkProxyManager::new(&dir).unwrap();
+        let url = format!("http://127.0.0.1:{}/start", addr.port());
+        // 即使调用方传入 follow_redirects=true，insecure_local_tls=true 也必须阻断 3xx 重定向。
+        let client = mgr.build_specialized_client(false, &url, true, true).unwrap();
+        let res = client.get(&url).send().await.unwrap();
+        assert_eq!(res.status().as_u16(), 302);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

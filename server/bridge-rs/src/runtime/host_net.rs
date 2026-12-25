@@ -268,12 +268,7 @@ async fn run_coda_fetch(
         .get("insecureLocalTls")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let host_lower = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-    let is_loopback_host = host_lower == "localhost"
-        || host_lower == "127.0.0.1"
-        || host_lower == "::1"
-        || host_lower.starts_with("localhost.");
-    let insecure_local = req_insecure_local && is_loopback_host;
+    let insecure_local = req_insecure_local && is_insecure_local_tls_url(&parsed);
     let client = if !follow_redirects || insecure_local {
         state
             .network
@@ -469,4 +464,44 @@ async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'
     let text = String::from_utf8_lossy(&body.bytes);
     let parsed: Value = serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text.into_owned()));
     Ok(json!({ "statusCode": status, "headers": out_headers, "body": parsed }))
+}
+
+/// 仅对 HTTPS 回环地址（localhost、127.0.0.1、[::1]、localhost.*）允许本机自签名 TLS。
+fn is_insecure_local_tls_url(parsed: &Url) -> bool {
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    host == "localhost"
+        || host == "127.0.0.1"
+        || host == "::1"
+        || host == "[::1]"
+        || host.starts_with("localhost.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn insecure_local_tls_requires_https_and_matches_ipv6_loopback() {
+        for ok in [
+            "https://localhost:4301/check",
+            "https://localhost.ptlogin2.example:4301/check",
+            "https://127.0.0.1:4301/check",
+            "https://[::1]:4301/check",
+        ] {
+            let parsed = Url::parse(ok).unwrap();
+            assert!(is_insecure_local_tls_url(&parsed), "expected ok for {ok}");
+        }
+        for bad in [
+            "http://[::1]:4301/check",
+            "http://127.0.0.1:4301/check",
+            "http://localhost:4301/check",
+            "https://example.invalid:4301/check",
+        ] {
+            let parsed = Url::parse(bad).unwrap();
+            assert!(!is_insecure_local_tls_url(&parsed), "expected reject for {bad}");
+        }
+    }
 }

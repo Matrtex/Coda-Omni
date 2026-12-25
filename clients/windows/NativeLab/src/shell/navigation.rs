@@ -42,7 +42,10 @@ impl Model {
     }
     pub fn clear_detail_history(&mut self) {
         self.shell.detail = None;
-        self.shell.followed.clear();
+        if !self.shell.followed.is_empty() {
+            self.shell.followed.clear();
+            self.shell.bump_ui_rev();
+        }
         self.shell
             .back
             .retain(|r| r.detail.is_none() && r.page != Page::Remote);
@@ -174,5 +177,21 @@ mod tests {
             assert_eq!(m.target, 200.);
             assert_eq!(m.shell.side_offset, if side { 200. } else { 0. });
         }
+    }
+    #[test]
+    fn high_resolution_flow_scroll_retains_fractional_steps() {
+        let mut m = Model::new();
+        m.page = Page::Flow;
+        m.cursor = (500., 250.);
+        for _ in 0..119 {
+            assert!(m.scroll_overlay(1. / 120.));
+        }
+        assert_eq!(m.shell.flow_wheel, 119.);
+        m.scroll_overlay(1. / 120.);
+        assert_eq!(m.shell.flow_wheel, 0.);
+        m.scroll_overlay(-1.75);
+        assert_eq!(m.shell.flow_wheel, -90.);
+        m.scroll_overlay(0.75);
+        assert_eq!(m.shell.flow_wheel, 0.);
     }
 }

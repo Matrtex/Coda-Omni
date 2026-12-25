@@ -199,6 +199,35 @@ impl Drop for ResizeGuard {
     }
 }
 
+struct InResizeGuard;
+
+impl InResizeGuard {
+    fn enter() -> Option<Self> {
+        if IN_RESIZE.replace(true) {
+            None
+        } else {
+            Some(Self)
+        }
+    }
+}
+
+impl Drop for InResizeGuard {
+    fn drop(&mut self) {
+        IN_RESIZE.set(false);
+    }
+}
+
+/// 缩放重建或同步呈帧失败时销毁已损坏的 Scene，重置尺寸与重绘标志以触发主循环软渲染兜底。
+fn reset_after_resize_failure<T>(
+    scene: &mut Option<T>,
+    size: &mut (u32, u32, u32, bool),
+    redraw: &mut bool,
+) {
+    drop(scene.take());
+    *size = (0, 0, 96, false);
+    *redraw = true;
+}
+
 /// 在 DispatchMessageW 期间暴露单线程缩放上下文，确保模态拖拽边框触发的 WM_SIZE 立即同步重绘。
 pub fn with_resize_context<R>(ctx: &mut ResizeContext<'_>, f: impl FnOnce() -> R) -> R {
     let raw = std::ptr::from_mut(ctx).cast::<ResizeContext<'static>>();
@@ -209,14 +238,13 @@ pub fn with_resize_context<R>(ctx: &mut ResizeContext<'_>, f: impl FnOnce() -> R
 
 /// 在 WM_SIZE 同步原地缩放交换链并立即绘制一帧，随后才 Commit DirectComposition，消除闪烁/黑帧。
 pub fn handle_wm_size(hwnd: HWND) {
-    if IN_RESIZE.get() {
+    let Some(_in_resize) = InResizeGuard::enter() else {
         return;
-    }
+    };
     let ptr = RESIZE_CTX.get();
     if ptr.is_null() {
         return;
     }
-    IN_RESIZE.set(true);
     unsafe {
         let ctx = &mut *ptr;
         if ctx.hwnd == hwnd
@@ -244,21 +272,23 @@ pub fn handle_wm_size(hwnd: HWND) {
                     } else {
                         false
                     };
-                    if ready {
-                        *ctx.size = now;
-                        if let Some(s) = ctx.scene.as_mut() {
-                            if s.frame_sync(ctx.m).is_ok() {
-                                window_rect::remember_controls(ctx.m);
-                                let _ = ctx.host.sync_search(ctx.m);
-                                *ctx.redraw = false;
-                            }
-                        }
+                    if !ready {
+                        reset_after_resize_failure(ctx.scene, ctx.size, ctx.redraw);
+                        return;
+                    }
+                    *ctx.size = now;
+                    let presented = ctx.scene.as_mut().is_some_and(|s| s.frame_sync(ctx.m).is_ok());
+                    if presented {
+                        window_rect::remember_controls(ctx.m);
+                        let _ = ctx.host.sync_search(ctx.m);
+                        *ctx.redraw = false;
+                    } else {
+                        reset_after_resize_failure(ctx.scene, ctx.size, ctx.redraw);
                     }
                 }
             }
         }
     }
-    IN_RESIZE.set(false);
 }
 
 #[cfg(test)]
@@ -292,5 +322,26 @@ mod tests {
             desired_timer(false, true, true, true, false, false),
             MainTimer::Off
         );
+    }
+
+    #[test]
+    fn in_resize_guard_unwinds_and_failure_reset_clears_scene_and_size() {
+        assert!(!IN_RESIZE.get());
+        let panicked = std::panic::catch_unwind(|| {
+            let _g = InResizeGuard::enter().expect("should acquire guard");
+            assert!(IN_RESIZE.get());
+            assert!(InResizeGuard::enter().is_none());
+            panic!("simulated resize panic");
+        });
+        assert!(panicked.is_err());
+        assert!(!IN_RESIZE.get());
+
+        let mut scene = Some(42u32);
+        let mut size = (1280, 840, 144, true);
+        let mut redraw = false;
+        reset_after_resize_failure(&mut scene, &mut size, &mut redraw);
+        assert!(scene.is_none());
+        assert_eq!(size, (0, 0, 96, false));
+        assert!(redraw);
     }
 }

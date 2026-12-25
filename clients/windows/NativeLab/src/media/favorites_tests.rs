@@ -73,6 +73,58 @@ fn parses_liked_timestamps_from_multiple_formats_and_rejects_invalid_values() {
         parse_liked_at(&json!({"at": 0, "addtime": 12, "publishTime": 1_715_000_123_456_u64})),
         None
     );
+    // 非 ASCII 四字节时区后缀、非法日历日期与超长小数秒必须安全返回 None 而非 panic。
+    for bad in [
+        "2024-05-01T08:00:00+😀",
+        "2024-05-01T08:00:00+一a",
+        "2024-05-01T08:00:00-😀",
+        "2023-02-29T00:00:00Z",
+        "2024-04-31T00:00:00Z",
+        "2024-05-01T08:00:00.Z",
+        "2024-05-01T08:00:00.1234567890Z",
+    ] {
+        assert_eq!(parse_liked_at(&json!({"dateAdded": bad})), None, "bad={bad}");
+    }
+    assert_eq!(
+        parse_liked_at(&json!({"dateAdded": "2024-05-01T08:00:00+0800"})),
+        Some(1_714_521_600_000)
+    );
+    assert_eq!(
+        parse_liked_at(&json!({"dateAdded": "2024-02-29T00:00:00.5Z"})),
+        Some(1_709_164_800_500)
+    );
+    // 1973-2001 的 12 位毫秒时间戳必须原样保留，不得被乘以 1000。
+    assert_eq!(
+        parse_liked_at(&json!({"likedAt": 946_684_800_000_u64})),
+        Some(946_684_800_000)
+    );
+    assert_eq!(
+        parse_liked_at(&json!({"likedAt": 100_000_000_000_u64})),
+        Some(100_000_000_000)
+    );
+    assert_eq!(
+        parse_liked_at(&json!({"addtime": 946_684_800_u64})),
+        Some(946_684_800_000)
+    );
+    assert_eq!(parse_liked_at(&json!({"likedAt": 50_000_000_000_u64})), None);
+}
+
+#[test]
+fn unknown_favorite_sort_variant_falls_back_without_wiping_prefs() {
+    let direct: FavoriteSort = serde_json::from_str(r#""futureSortMode""#).unwrap();
+    assert_eq!(direct, FavoriteSort::AddedDesc);
+    let prefs: Prefs = serde_json::from_str(
+        r#"{"dark":false,"source":"alpha","favorites_sort":"futureSortMode","eco_glass":true}"#,
+    )
+    .unwrap();
+    assert!(!prefs.dark);
+    assert_eq!(prefs.source, "alpha");
+    assert!(prefs.eco_glass);
+    assert_eq!(prefs.favorites_sort, FavoriteSort::AddedDesc);
+    let null_sort: Prefs =
+        serde_json::from_str(r#"{"dark":false,"favorites_sort":null}"#).unwrap();
+    assert!(!null_sort.dark);
+    assert_eq!(null_sort.favorites_sort, FavoriteSort::AddedDesc);
 }
 
 #[test]

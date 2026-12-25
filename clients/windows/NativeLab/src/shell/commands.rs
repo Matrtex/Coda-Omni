@@ -75,6 +75,7 @@ impl Model {
                     if !self.shell.collapsed_groups.remove(&key) {
                         self.shell.collapsed_groups.insert(key);
                     }
+                    self.shell.bump_ui_rev();
                 }
             }
             LoginMethod(method) => {
@@ -283,6 +284,7 @@ impl Model {
                         self.shell.followed.insert(key);
                         self.shell.notice("已关注歌手");
                     }
+                    self.shell.bump_ui_rev();
                 }
             }
             ReloadDetail => {

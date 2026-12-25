@@ -1,6 +1,6 @@
 // 本机桌面客户端进程安全探测与插件本机快捷登录流程，仅读取标准进程名，绝不触碰任何隐私文件。
 use super::{
-    access::{plain, post, verify, Body},
+    access::{plain, post, verify, Body, SecretText},
     array,
     engine::Task,
     string,
@@ -92,12 +92,12 @@ pub(super) fn local_login(
             escape(&plugin.id)
         ))
         .map_err(str::to_owned)?;
-    let token = string(&row["sessionToken"]);
+    let token = SecretText::new(string(&row["sessionToken"]));
     let hint = string(&row["hint"]);
     if row["supported"] != true
         || row["protocolAvailable"] != true
-        || token.is_empty()
-        || token.len() > 8192
+        || token.as_str().is_empty()
+        || token.as_str().len() > 8192
     {
         return Err(unavailable_reason(&hint, detect_desktop_apps()));
     }
@@ -137,7 +137,7 @@ pub(super) fn local_login(
         "local-quick",
         Body::Local {
             uin: id,
-            session_token: &token,
+            session_token: token.as_str(),
         },
     )
     .map_err(str::to_owned)

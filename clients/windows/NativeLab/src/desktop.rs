@@ -23,8 +23,7 @@ use windows::{
         Foundation::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::WM_MOUSELEAVE, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*,
-            WindowsAndMessaging::*,
+            Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*,
         },
     },
 };
@@ -43,19 +42,27 @@ thread_local! {
     static INPUT:Cell<Gesture>=Cell::new(Gesture::default());
 }
 
-fn button(hwnd: HWND, at: POINT, r: RECT) -> u8 {
-    let scale = 96. / unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
+fn button(at: POINT, r: RECT) -> u8 {
+    let (_, dpi) = monitor_work_and_dpi(anchor_from_rect(r));
+    let scale = 96. / dpi.max(96) as f32;
     let x = (at.x - r.left) as f32 * scale - (r.right - r.left) as f32 * scale * 0.5;
     let y = (at.y - r.top) as f32 * scale;
     button_at(x, y)
 }
 
-fn hover_button(hwnd: HWND, at: POINT, r: RECT) -> u8 {
-    let b = button(hwnd, at, r);
+fn hover_button(at: POINT, r: RECT) -> u8 {
+    let b = button(at, r);
     if b <= 5 {
         b
     } else {
         0
+    }
+}
+
+fn hover_from_cursor(cursor: Result<POINT>, down: u8, over_window: impl FnOnce(POINT) -> bool) -> bool {
+    match cursor {
+        Ok(pt) => down != 0 || over_window(pt),
+        Err(_) => false,
     }
 }
 
@@ -82,7 +89,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return LRESULT(0);
             }
             if msg == WM_LBUTTONDOWN {
-                state.down = button(hwnd, pt, bounds);
+                state.down = button(pt, bounds);
                 state.hover_btn = if state.down <= 5 { state.down } else { 0 };
                 state.offset = POINT {
                     x: pt.x - bounds.left,
@@ -90,11 +97,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 };
                 SetCapture(hwnd);
             } else if msg == WM_LBUTTONUP {
-                if state.down == 6 || state.down == button(hwnd, pt, bounds) {
+                if state.down == 6 || state.down == button(pt, bounds) {
                     state.command = state.down;
                 }
                 state.down = 0;
-                state.hover_btn = hover_button(hwnd, pt, bounds);
+                state.hover_btn = hover_button(pt, bounds);
                 let _ = ReleaseCapture();
             } else {
                 if !state.tracking {
@@ -120,7 +127,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
                     );
                 } else {
-                    state.hover_btn = hover_button(hwnd, pt, bounds);
+                    state.hover_btn = hover_button(pt, bounds);
                 }
             }
         }
@@ -418,18 +425,19 @@ impl Overlay {
         self.timer_ms = interval_ms;
     }
 
-    fn pointer(&mut self, locked: bool, down: u8) -> Result<bool> {
+    fn pointer(&mut self, locked: bool, down: u8) -> bool {
         let to = if locked {
             self.hover = false;
             self.opacity = 0.;
             self.from = 0.;
             0.
         } else {
+            // 锁屏、UAC 安全桌面或 RDP 断连时 GetCursorPos 会返回拒绝访问，降级为未悬停而非关闭桌面歌词。
             let mut at = POINT::default();
-            let hover = unsafe {
-                GetCursorPos(&mut at)?;
-                down != 0 || WindowFromPoint(at) == self.hwnd
-            };
+            let cursor = unsafe { GetCursorPos(&mut at).map(|()| at) };
+            let hover = hover_from_cursor(cursor, down, |pt| unsafe {
+                WindowFromPoint(pt) == self.hwnd
+            });
             if self.hover != hover {
                 self.hover = hover;
                 self.from = self.opacity;
@@ -441,7 +449,7 @@ impl Overlay {
             self.opacity = to + (self.from - to) * (1. - p).powi(3);
             to
         };
-        Ok(self.opacity != to)
+        self.opacity != to
     }
 
     fn update(
@@ -460,14 +468,14 @@ impl Overlay {
         if moved {
             self.save_anchor(bounds);
         }
-        let hover_moving = self.pointer(locked, down)?;
+        let hover_moving = self.pointer(locked, down);
         let active_lyrics = m.playing() && !m.lines().is_empty();
         if down == 6 {
             self.set_timer(timer_interval_ms(hover_moving, active_lyrics, 0.5, 0.5));
             return Ok(());
         }
         let (work, mon_dpi) = monitor_work_and_dpi(self.anchor);
-        let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(mon_dpi).max(96);
+        let dpi = mon_dpi.max(96);
         let limit = ((work.right - work.left) as f32 * 96. / dpi as f32 - 64.).clamp(232., 820.);
         if display_changed {
             self.redraw = true;

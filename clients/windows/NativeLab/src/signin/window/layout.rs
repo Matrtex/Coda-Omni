@@ -224,7 +224,7 @@ pub(super) unsafe fn work_area() -> WinResult<(RECT, u32)> {
 
 impl View {
     pub(super) fn inset(&self) -> i32 {
-        if self.framed {
+        if self.framed.get() {
             INSET
         } else {
             0
@@ -306,9 +306,38 @@ impl View {
         self.dpi.set(dpi);
         let flags = SWP_NOZORDER | SWP_NOACTIVATE;
         SetWindowPos(hwnd, None, x, y, w, h, flags)?;
-        if self.framed {
-            *self.chrome.borrow_mut() =
-                chrome::ChromeSurface::new(hwnd, w.max(1) as u32, h.max(1) as u32, dpi).ok();
+        if self.framed.get() {
+            // 必须先销毁旧 DirectComposition 目标再重建，防止 CreateTargetForHwnd 报 WINDOW_ALREADY_COMPOSED。
+            *self.chrome.borrow_mut() = None;
+            match chrome::ChromeSurface::new(hwnd, w.max(1) as u32, h.max(1) as u32, dpi) {
+                Ok(surface) => *self.chrome.borrow_mut() = Some(surface),
+                Err(_) => {
+                    self.framed.set(false);
+                    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    let cleared = ex & !(WS_EX_NOREDIRECTIONBITMAP.0 as isize);
+                    if cleared != ex {
+                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, cleared);
+                        let _ = SetWindowPos(
+                            hwnd,
+                            None,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                        );
+                    }
+                    crate::window_rect::apply_dwm_chrome(hwnd, !self.canvas.light, false);
+                    let fb_w = px(WIDTH);
+                    let fb_h = px(self.layout.height);
+                    let (mut fb_x, mut fb_y) = (anchor.left, anchor.top);
+                    if center {
+                        fb_x += (anchor.right - fb_x - fb_w).max(0) / 2;
+                        fb_y += (anchor.bottom - fb_y - fb_h).max(0) / 2;
+                    }
+                    SetWindowPos(hwnd, None, fb_x, fb_y, fb_w, fb_h, flags)?;
+                }
+            }
         }
         let font = CreateFontW(
             -px(15),
@@ -336,7 +365,7 @@ impl View {
         SelectObject(dc, old);
         ReleaseDC(Some(hwnd), dc);
         let previous = self.font.replace(font);
-        let off = px(inset);
+        let off = px(self.inset());
         for c in &self.layout.controls {
             if let Ok(child) = GetDlgItem(Some(hwnd), c.id) {
                 let [mut x, mut y, mut w, mut h] = c.area.map(px);

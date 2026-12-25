@@ -38,14 +38,63 @@ impl Paths {
 
     pub fn preferences(&self) -> Prefs {
         if let Ok(bytes) = std::fs::read(self.local.join("preferences.json")) {
-            return serde_json::from_slice(&bytes).unwrap_or_default();
+            return parse_preferences_tolerant(&bytes);
         }
         self.legacy
             .as_ref()
             .and_then(|old| read_settings(&old.join("settings.json")))
-            .map(|s| s.convert(&self.local))
+            .map(|s| sanitize_prefs(s.convert(&self.local)))
             .unwrap_or_default()
     }
+}
+
+/// 钳制数值型偏好字段，避免手改或异常配置导致越界偏移或非有限数。
+fn sanitize_prefs(mut prefs: Prefs) -> Prefs {
+    prefs.offset = prefs.offset.clamp(-120, 120);
+    if !prefs.seconds.is_finite() || prefs.seconds < 0.0 {
+        prefs.seconds = 0.0;
+    }
+    prefs
+}
+
+/// 宽容解析偏好文件：优先整体反序列化，单字段类型不兼容时逐字段恢复其余有效项。
+fn parse_preferences_tolerant(bytes: &[u8]) -> Prefs {
+    if let Ok(prefs) = serde_json::from_slice::<Prefs>(bytes) {
+        return sanitize_prefs(prefs);
+    }
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_slice::<serde_json::Value>(bytes)
+    else {
+        return Prefs::default();
+    };
+    fn take<T: serde::de::DeserializeOwned>(
+        map: &serde_json::Map<String, serde_json::Value>,
+        key: &str,
+        dst: &mut T,
+    ) {
+        if let Some(v) = map.get(key) {
+            if let Ok(parsed) = serde_json::from_value::<T>(v.clone()) {
+                *dst = parsed;
+            }
+        }
+    }
+    let mut prefs = Prefs::default();
+    take(&map, "offset", &mut prefs.offset);
+    take(&map, "dark", &mut prefs.dark);
+    take(&map, "tray", &mut prefs.tray);
+    take(&map, "exit", &mut prefs.exit);
+    take(&map, "pinned", &mut prefs.pinned);
+    take(&map, "desktop", &mut prefs.desktop);
+    take(&map, "hotkeys", &mut prefs.hotkeys);
+    take(&map, "seconds", &mut prefs.seconds);
+    take(&map, "platform_qualities", &mut prefs.platform_qualities);
+    take(&map, "source", &mut prefs.source);
+    take(&map, "primary_source", &mut prefs.primary_source);
+    take(&map, "source_order", &mut prefs.source_order);
+    take(&map, "compact", &mut prefs.compact);
+    take(&map, "show_lyrics", &mut prefs.show_lyrics);
+    take(&map, "favorites_sort", &mut prefs.favorites_sort);
+    take(&map, "eco_glass", &mut prefs.eco_glass);
+    sanitize_prefs(prefs)
 }
 
 #[derive(Default, Deserialize)]
@@ -135,5 +184,30 @@ mod tests {
         std::fs::remove_dir(app.local).unwrap();
         std::fs::remove_dir(app.legacy.unwrap()).unwrap();
         std::fs::remove_dir(base).unwrap();
+    }
+
+    #[test]
+    fn tolerant_preferences_clamp_numbers_and_preserve_valid_fields_on_downgrade() {
+        let raw = br#"{
+            "dark": false,
+            "offset": 9999,
+            "seconds": -42.5,
+            "source": "itunes",
+            "favorites_sort": "futureSortMode",
+            "platform_qualities": {"itunes": "lossless"},
+            "tray": "corrupted_not_bool"
+        }"#;
+        let prefs = parse_preferences_tolerant(raw);
+        assert!(!prefs.dark);
+        assert_eq!(prefs.offset, 120);
+        assert_eq!(prefs.seconds, 0.0);
+        assert_eq!(prefs.source, "itunes");
+        assert_eq!(prefs.favorites_sort, crate::media::FavoriteSort::AddedDesc);
+        assert_eq!(prefs.platform_qualities.get("itunes").map(String::as_str), Some("lossless"));
+        assert!(!prefs.tray);
+
+        let low = parse_preferences_tolerant(br#"{"offset": -500, "seconds": 12.5}"#);
+        assert_eq!(low.offset, -120);
+        assert_eq!(low.seconds, 12.5);
     }
 }

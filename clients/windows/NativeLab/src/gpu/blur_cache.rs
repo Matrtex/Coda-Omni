@@ -79,6 +79,24 @@ impl BlurCache {
         self.total_pixels = 0;
     }
 
+    pub fn contains(&self, key: &BlurCacheKey) -> bool {
+        self.entries.iter().any(|e| e.key == *key)
+    }
+
+    pub fn peek(&self, key: &BlurCacheKey) -> Option<&CachedBlur> {
+        self.entries.iter().rev().find(|e| e.key == *key)
+    }
+
+    pub fn pop_if_key(&mut self, key: &BlurCacheKey) {
+        if let Some(pos) = self.entries.iter().position(|e| e.key == *key) {
+            if let Some(old) = self.entries.remove(pos) {
+                self.total_pixels = self
+                    .total_pixels
+                    .saturating_sub(old.width as usize * old.height as usize);
+            }
+        }
+    }
+
     pub fn get(&mut self, key: &BlurCacheKey) -> Option<&CachedBlur> {
         let pos = self.entries.iter().position(|e| e.key == *key)?;
         let item = self.entries.remove(pos)?;

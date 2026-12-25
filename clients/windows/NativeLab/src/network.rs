@@ -81,7 +81,10 @@ impl Model {
         for song in &self.online.songs[f.seen..] {
             let i = self.media.prepare_stream(&key(song), track(song));
             self.shell.streams.insert(i, song.clone());
-            self.shell.covers.insert(i, song.cover.clone());
+            if self.shell.covers.get(&i).is_none_or(|cur| cur != &song.cover) {
+                self.shell.covers.insert(i, song.cover.clone());
+                self.shell.ui_rev = self.shell.ui_rev.wrapping_add(1);
+            }
             self.media.enqueue(i);
         }
         f.seen = self.online.songs.len();
@@ -196,7 +199,10 @@ impl Model {
                     };
                     let id = self.media.prepare_stream(&key(song), track(song));
                     self.shell.streams.insert(id, song.clone());
-                    self.shell.covers.insert(id, song.cover.clone());
+                    if self.shell.covers.get(&id).is_none_or(|cur| cur != &song.cover) {
+                        self.shell.covers.insert(id, song.cover.clone());
+                        self.shell.ui_rev = self.shell.ui_rev.wrapping_add(1);
+                    }
                     if n == i {
                         selected = Some(id);
                     }
@@ -297,7 +303,7 @@ impl Model {
         }?
         .clone();
         let id = self.media.prepare_stream(&key(&song), track(&song));
-        self.shell.covers.insert(id, song.cover.clone());
+        self.shell.set_cover(id, song.cover.clone());
         self.shell.streams.insert(id, song);
         Some(id)
     }
@@ -349,7 +355,7 @@ impl Model {
         }
         let id = self.media.prepare_stream(&identity, track(&song));
         if !song.cover.is_empty() {
-            self.shell.covers.insert(id, song.cover.clone());
+            self.shell.set_cover(id, song.cover.clone());
         }
         self.shell.streams.insert(id, song);
         id
@@ -482,7 +488,7 @@ impl Model {
                     .play_stream(&key(&song), track(&song), &p.url, &p.lrc)
                     == Some(i)
                 {
-                    self.shell.covers.insert(i, song.cover.clone());
+                    self.shell.set_cover(i, song.cover.clone());
                     self.shell.current = Some((i, song));
                     if self.stage.open {
                         self.request_qualities();

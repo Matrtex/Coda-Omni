@@ -22,17 +22,35 @@ fn normalize_epoch_ms(raw: f64) -> Option<u64> {
         return None;
     }
     let val = raw.trunc() as u64;
-    if (1_000_000_000_000..=9_999_999_999_999).contains(&val) {
+    if (100_000_000_000..=9_999_999_999_999).contains(&val) {
         Some(val)
-    } else if (100_000_000..1_000_000_000_000).contains(&val) {
+    } else if (100_000_000..=9_999_999_999).contains(&val) {
         val.checked_mul(1000)
     } else {
         None
     }
 }
 
+fn parse_ascii_digits(s: &str) -> Option<i64> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<i64>().ok()
+}
+
 fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
-    if !(1970..=2999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if !(1970..=2999).contains(&year) || !(1..=12).contains(&month) {
+        return None;
+    }
+    let is_leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if day == 0 || day > max_day {
         return None;
     }
     let y = year - i64::from(month <= 2);
@@ -54,9 +72,9 @@ fn parse_iso_timestamp_ms(s: &str) -> Option<u64> {
     if b[4] != b'-' || b[7] != b'-' {
         return None;
     }
-    let year: i64 = text.get(0..4)?.parse().ok()?;
-    let month: u32 = text.get(5..7)?.parse().ok()?;
-    let day: u32 = text.get(8..10)?.parse().ok()?;
+    let year = parse_ascii_digits(text.get(0..4)?)?;
+    let month = u32::try_from(parse_ascii_digits(text.get(5..7)?)?).ok()?;
+    let day = u32::try_from(parse_ascii_digits(text.get(8..10)?)?).ok()?;
     let days = days_from_civil(year, month, day)?;
     let mut secs = days.checked_mul(86_400)?;
     let mut millis: i64 = 0;
@@ -69,24 +87,30 @@ fn parse_iso_timestamp_ms(s: &str) -> Option<u64> {
         if rest.len() < 8 || rest.as_bytes()[2] != b':' || rest.as_bytes()[5] != b':' {
             return None;
         }
-        let hour: i64 = rest.get(0..2)?.parse().ok()?;
-        let min: i64 = rest.get(3..5)?.parse().ok()?;
-        let sec: i64 = rest.get(6..8)?.parse().ok()?;
+        let hour = parse_ascii_digits(rest.get(0..2)?)?;
+        let min = parse_ascii_digits(rest.get(3..5)?)?;
+        let sec = parse_ascii_digits(rest.get(6..8)?)?;
         if !(0..24).contains(&hour) || !(0..60).contains(&min) || !(0..=60).contains(&sec) {
             return None;
         }
         secs = secs.checked_add(hour * 3600 + min * 60 + sec)?;
         let mut tail = rest.get(8..).unwrap_or("");
         if let Some(frac_rest) = tail.strip_prefix('.') {
-            let digits: String = frac_rest.chars().take_while(char::is_ascii_digit).collect();
-            if !digits.is_empty() {
-                let mut padded = digits.chars().take(3).collect::<String>();
-                while padded.len() < 3 {
-                    padded.push('0');
-                }
-                millis = padded.parse::<i64>().ok()?;
+            let frac_len = frac_rest.bytes().take_while(u8::is_ascii_digit).count();
+            if frac_len == 0 || frac_len > 9 {
+                return None;
             }
-            tail = &frac_rest[digits.len()..];
+            let mut ms_val = 0_i64;
+            for i in 0..3 {
+                let d = frac_rest
+                    .as_bytes()
+                    .get(i)
+                    .filter(|&&ch| i < frac_len && ch.is_ascii_digit())
+                    .map_or(0, |&ch| i64::from(ch - b'0'));
+                ms_val = ms_val * 10 + d;
+            }
+            millis = ms_val;
+            tail = &frac_rest[frac_len..];
         }
         if !tail.is_empty() && !tail.eq_ignore_ascii_case("Z") {
             let sign = match tail.as_bytes()[0] {
@@ -96,9 +120,15 @@ fn parse_iso_timestamp_ms(s: &str) -> Option<u64> {
             };
             let tz = &tail[1..];
             let (tzh, tzm) = if let Some((h, m)) = tz.split_once(':') {
-                (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?)
-            } else if tz.len() == 4 {
-                (tz[0..2].parse::<i64>().ok()?, tz[2..4].parse::<i64>().ok()?)
+                if !(1..=2).contains(&h.len()) || m.len() != 2 {
+                    return None;
+                }
+                (parse_ascii_digits(h)?, parse_ascii_digits(m)?)
+            } else if tz.len() == 4 && tz.is_ascii() && tz.bytes().all(|b| b.is_ascii_digit()) {
+                (
+                    parse_ascii_digits(tz.get(0..2)?)?,
+                    parse_ascii_digits(tz.get(2..4)?)?,
+                )
             } else {
                 return None;
             };
@@ -109,7 +139,9 @@ fn parse_iso_timestamp_ms(s: &str) -> Option<u64> {
         }
     }
     let total = secs.checked_mul(1000)?.checked_add(millis)?;
-    u64::try_from(total).ok().filter(|&v| v >= 100_000_000_000)
+    u64::try_from(total)
+        .ok()
+        .filter(|&v| (100_000_000_000..=9_999_999_999_999).contains(&v))
 }
 
 pub(crate) fn parse_liked_timestamp_ms(val: &Value) -> Option<u64> {
@@ -185,5 +217,49 @@ mod tests {
         });
         normalize_liked_at(&mut ignored);
         assert!(ignored.get("likedAt").is_none());
+    }
+
+    #[test]
+    fn rejects_non_ascii_timezone_invalid_dates_overlong_fraction_and_handles_12_digit_ms() {
+        // 非 ASCII 四字节时区后缀不得触发字节切片 panic。
+        for bad in [
+            "2024-05-01T08:00:00+😀",
+            "2024-05-01T08:00:00+一a",
+            "2024-05-01T08:00:00-😀",
+            "2023-02-29T00:00:00Z",
+            "2024-04-31T00:00:00Z",
+            "2024-05-01T08:00:00.Z",
+            "2024-05-01T08:00:00.1234567890Z",
+        ] {
+            assert_eq!(parse_liked_timestamp_ms(&json!(bad)), None, "bad={bad}");
+        }
+        // 合法紧凑时区、闰日与 9 位纳秒小数应正常解析。
+        assert_eq!(
+            parse_liked_timestamp_ms(&json!("2024-05-01T08:00:00+0800")),
+            Some(1_714_521_600_000)
+        );
+        assert_eq!(
+            parse_liked_timestamp_ms(&json!("2024-02-29T00:00:00.5Z")),
+            Some(1_709_164_800_500)
+        );
+        assert_eq!(
+            parse_liked_timestamp_ms(&json!("2024-05-01T00:00:00.123456789Z")),
+            Some(1_714_521_600_123)
+        );
+        // 1973-2001 的 12 位毫秒时间戳不应被二次乘以 1000。
+        assert_eq!(
+            parse_liked_timestamp_ms(&json!(946_684_800_000_u64)),
+            Some(946_684_800_000)
+        );
+        assert_eq!(
+            parse_liked_timestamp_ms(&json!(100_000_000_000_u64)),
+            Some(100_000_000_000)
+        );
+        assert_eq!(
+            parse_liked_timestamp_ms(&json!(946_684_800_u64)),
+            Some(946_684_800_000)
+        );
+        // 11 位区间存在歧义，应拒绝。
+        assert_eq!(parse_liked_timestamp_ms(&json!(50_000_000_000_u64)), None);
     }
 }

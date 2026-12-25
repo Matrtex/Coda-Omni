@@ -9,7 +9,7 @@ use std::{
     cell::{Cell, RefCell},
     sync::mpsc,
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use windows::{
     core::{w, Error, Result as WinResult, HSTRING},
@@ -41,7 +41,7 @@ struct View {
     layout: Layout,
     canvas: Canvas,
     chrome: RefCell<Option<chrome::ChromeSurface>>,
-    framed: bool,
+    framed: Cell<bool>,
     name: String,
     identity: String,
     web_url: String,
@@ -209,61 +209,58 @@ impl Form {
         manual: &ManualOptions,
         light: bool,
     ) -> WinResult<Self> {
-        let class = if crate::product::LAB {
-            w!("CodaNativeLabSignIn")
-        } else {
-            w!("CodaOmniSignIn")
-        };
+        let form = Self::create(name, identity, methods, manual, light, true)?;
+        if form.view.chrome.borrow().is_some() {
+            return Ok(form);
+        }
+        // 首次构建 DirectComposition 外壳失败时重建普通窗口，彻底脱离 WS_EX_NOREDIRECTIONBITMAP。
+        drop(form);
+        Self::create(name, identity, methods, manual, light, false)
+    }
+
+    unsafe fn create(
+        name: &str,
+        identity: &str,
+        methods: &[Method],
+        manual: &ManualOptions,
+        light: bool,
+        framed: bool,
+    ) -> WinResult<Self> {
+        let class = if crate::product::LAB { w!("CodaNativeLabSignIn") } else { w!("CodaOmniSignIn") };
         let instance = GetModuleHandleW(None)?;
         if RegisterClassW(&WNDCLASSW {
-            hInstance: instance.into(),
-            lpszClassName: class,
-            hIcon: crate::platform::app_icon()?,
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpfnWndProc: Some(proc),
-            ..Default::default()
-        }) == 0
-            && GetLastError() != ERROR_CLASS_ALREADY_EXISTS
-        {
+            hInstance: instance.into(), lpszClassName: class, hIcon: crate::platform::app_icon()?,
+            hCursor: LoadCursorW(None, IDC_ARROW)?, lpfnWndProc: Some(proc), ..Default::default()
+        }) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
             return Err(Error::from_thread());
         }
         let (work, dpi) = work_area()?;
         let method = methods.first().ok_or_else(Error::empty)?;
         let layout = Layout::new(method, methods.len(), manual);
+        let accounts = methods
+            .iter()
+            .filter_map(|m| match m { Method::Account(_, label) => Some(label.clone()), _ => None })
+            .collect();
         let view = Box::new(View {
-            canvas: Canvas::new(light, layout.icon)?,
-            chrome: RefCell::new(None),
-            framed: true,
-            layout,
-            name: name.to_string(),
-            identity: identity.to_string(),
-            web_url: manual.web_url.clone(),
-            accounts: methods
-                .iter()
-                .filter_map(|m| match m {
-                    Method::Account(_, label) => Some(label.clone()),
-                    _ => None,
-                })
-                .collect(),
-            action: Cell::new(0),
-            hovered: Cell::default(),
-            focus: Cell::default(),
-            tooltip: Cell::default(),
-            details: HSTRING::from(format!("{name}\n{identity}")),
-            invalid: Cell::new(0),
-            font: Cell::default(),
-            dpi: Cell::new(dpi),
+            canvas: Canvas::new(light, layout.icon)?, chrome: RefCell::new(None),
+            framed: Cell::new(framed), layout, name: name.to_string(),
+            identity: identity.to_string(), web_url: manual.web_url.clone(), accounts,
+            action: Cell::new(0), hovered: Cell::default(), focus: Cell::default(),
+            tooltip: Cell::default(), details: HSTRING::from(format!("{name}\n{identity}")),
+            invalid: Cell::new(0), font: Cell::default(), dpi: Cell::new(dpi),
         });
+        let ex_style = if framed { WS_EX_NOREDIRECTIONBITMAP } else { WINDOW_EX_STYLE::default() };
+        // 不跨线程绑定主窗 owner HWND，避免隐式 AttachThreadInput 死锁；唤回改由异步 WM_RAISE 驱动。
         let hwnd = CreateWindowExW(
-            WS_EX_NOREDIRECTIONBITMAP, class, w!("Coda-Omni  ·  插件登录"), STYLE,
-            work.left, work.top, 1, 1, active::owner_hwnd(), None, Some(instance.into()), None,
+            ex_style, class, w!("Coda-Omni  ·  插件登录"), STYLE,
+            work.left, work.top, 1, 1, None, None, Some(instance.into()), None,
         )?;
         let form = Self { hwnd, view };
         // View 装箱后地址固定。销毁 HWND 前解除关联，回调只借用共享引用。
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, std::ptr::from_ref(&*form.view) as isize);
-        crate::window_rect::apply_dwm_chrome(hwnd, !light, true);
+        crate::window_rect::apply_dwm_chrome(hwnd, !light, framed);
         for c in &form.view.layout.controls {
-            c.create(hwnd, true)?;
+            c.create(hwnd, framed)?;
         }
         if let Ok(list) = GetDlgItem(Some(hwnd), LIST) {
             for label in &form.view.accounts {
@@ -528,7 +525,8 @@ impl Form {
                     }
                 }
             }
-            thread::sleep(Duration::from_millis(16));
+            let wait_ms = if pending.is_some() { 16 } else { 50 };
+            MsgWaitForMultipleObjectsEx(None, wait_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
         Err(CLOSED)
     }
