@@ -52,16 +52,20 @@ impl Scene {
             let action = Action::Do(cmd);
             let (face, h, _) = m.effect(Kind::Row, action, r);
             m.register(r, action);
-            let k = (face.right - face.left) / (r.right - r.left).max(1.);
-            let mut old = Matrix3x2::default();
-            unsafe {
-                self.p.dc.GetTransform(&mut old);
+            if h > 0.001 || (face.left - r.left).abs() > 0.01 || (face.top - r.top).abs() > 0.01 {
+                let k = (face.right - face.left) / (r.right - r.left).max(1.);
+                let mut old = Matrix3x2::default();
+                unsafe {
+                    self.p.dc.GetTransform(&mut old);
+                }
+                self.p
+                    .matrix(transform(k, face.left - r.left * k, face.top - r.top * k) * old);
+                let row = self.library_row(m, r, cmd, h);
+                self.p.matrix(old);
+                row?;
+            } else {
+                self.library_row(m, r, cmd, h)?;
             }
-            self.p
-                .matrix(transform(k, face.left - r.left * k, face.top - r.top * k) * old);
-            let row = self.library_row(m, r, cmd, h);
-            self.p.matrix(old);
-            row?;
         }
         Ok(start + n.div_ceil(grid.cols) as f32 * grid.row)
     }
@@ -147,36 +151,38 @@ impl Scene {
         let heart = rect(edge - 32., mid - 15., 30., 30.);
         if h > 0.001 && heart.left > x + 75. && m.shell.panel.is_none() {
             let before = m.hotspots.len();
-            p.layer(
-                rect(heart.left - 4., heart.top - 4., 38., 38.),
-                0.,
-                h.min(1.),
-            )?;
-            let result: Result<()> = (|| {
-                match cmd {
-                    Cmd::Remote(i, rec) => self.remote_heart(m, i, rec, heart)?,
-                    Cmd::Play(id) => {
-                        let liked = m.media.favorites.contains(&id);
-                        crate::view::button(
-                            p,
-                            m,
-                            Action::Do(Cmd::Favorite(id)),
-                            heart,
-                            if liked { "\u{eb52}" } else { "\u{eb51}" },
-                            if liked { 0xfa2d48 } else { c },
-                            14.,
-                        )?;
-                    }
-                    _ => {}
+            let alpha = h.min(1.);
+            let target = match cmd {
+                Cmd::Remote(i, rec) => Some((
+                    Action::Do(Cmd::RemoteFavorite(i, rec)),
+                    m.remote_liked(i, rec),
+                )),
+                Cmd::Play(id) => Some((
+                    Action::Do(Cmd::Favorite(id)),
+                    m.media.favorites.contains(&id),
+                )),
+                _ => None,
+            };
+            if let Some((action, liked)) = target {
+                m.register(heart, action);
+                let (face, hover, _) = m.effect(Kind::Circle, action, heart);
+                let color = if liked { 0xfa2d48 } else { c };
+                if hover > 0. {
+                    p.fill(face, (face.bottom - face.top) * 0.5, color, hover * 0.11 * alpha);
                 }
-                Ok(())
-            })();
-            p.pop();
-            result?;
+                p.text(
+                    if liked { "\u{eb52}" } else { "\u{eb51}" },
+                    face,
+                    14. * (face.right - face.left) / (heart.right - heart.left).max(1.),
+                    Icon,
+                    color,
+                    (0.92 + 0.08 * hover) * alpha,
+                )?;
+            }
             if !over {
                 m.hotspots.truncate(before);
             }
-            edge -= 32. * h.min(1.);
+            edge -= 32. * alpha;
         }
         let width = (edge - x - 9.).max(12.);
         p.text(

@@ -7,12 +7,14 @@ mod eco;
 mod effects;
 mod optics;
 mod pacing;
+pub mod profile;
 mod surface;
 mod targets;
 #[cfg(test)]
 mod tests;
 
 pub use pacing::{pace_frame, wait_pacing, FramePacer, WaitOutcome};
+pub use profile::GpuStage;
 
 use crate::window_rect::FrameLayout;
 use effects::{Effect, Effects, Pass};
@@ -42,6 +44,7 @@ pub struct FrameStats {
     pub d3d_draws: u32,
     pub regional_copies: u32,
     pub copy_bytes: u64,
+    pub latest_copy_bytes: u64,
     pub blur_misses: u32,
     pub blur_hits: u32,
     pub shadow_cache_hits: u32,
@@ -84,6 +87,9 @@ pub struct Gpu {
     framed: bool,
     max_surface_right_px: u32,
     frame_stats: FrameStats,
+    in_d2d: Cell<bool>,
+    frame_push_layers: Cell<u32>,
+    profiler: Option<Box<profile::GpuProfiler>>,
 }
 
 struct Snapshot {
@@ -267,6 +273,9 @@ impl Gpu {
                 framed: layout.framed,
                 max_surface_right_px: 0,
                 frame_stats: FrameStats::default(),
+                in_d2d: Cell::new(false),
+                frame_push_layers: Cell::new(0),
+                profiler: None,
             })
         }
     }
@@ -333,6 +342,7 @@ impl Gpu {
             front: 0,
             back: 1,
         };
+        self.profile_begin(GpuStage::SidebarRetainBlit);
         unsafe {
             self.commands.CopySubresourceRegion(
                 &self.back,
@@ -345,6 +355,7 @@ impl Gpu {
                 Some(&region),
             );
         }
+        self.profile_end(GpuStage::SidebarRetainBlit);
         self.frame_stats.regional_copies += 1;
         self.frame_stats.copy_bytes += u64::from(right) * u64::from(self.height) * 4;
         Ok(())
@@ -386,13 +397,17 @@ impl Gpu {
         // 默认每帧推进背景版本号，显式调用 begin_with_version 的场景可跨帧复用玻璃模糊。
         self.backdrop_version = self.backdrop_version.wrapping_add(1);
         self.frame_stats = FrameStats::default();
+        self.profile_begin_frame();
         unsafe { self.dc.BeginDraw() };
+        self.in_d2d.set(true);
     }
 
     pub fn begin_with_version(&mut self, backdrop_version: u64) {
         self.backdrop_version = backdrop_version;
         self.frame_stats = FrameStats::default();
+        self.profile_begin_frame();
         unsafe { self.dc.BeginDraw() };
+        self.in_d2d.set(true);
     }
 
     /// 带外壳独立画布在 Present 后持久保留上一帧，仅在波纹启动首帧按需锁存，省去每帧全屏复制。
@@ -494,6 +509,7 @@ impl Gpu {
         sync_interval: u32,
     ) -> Result<Option<Vec<u8>>> {
         unsafe { self.dc.EndDraw(None, None)? };
+        self.in_d2d.set(false);
         if let Some((x, y, k)) = wave.filter(|_| self.ready) {
             self.composite_wave(x, y, k)?;
         } else {
@@ -509,10 +525,15 @@ impl Gpu {
             remember
         };
         if copy_latest {
+            self.profile_begin(GpuStage::LatestCopy);
             unsafe { self.commands.CopyResource(&self.latest.pixels, &self.back) };
+            self.profile_end(GpuStage::LatestCopy);
+            self.frame_stats.latest_copy_bytes += u64::from(self.width) * u64::from(self.height) * 4;
         }
         if let Some(chrome) = &self.chrome {
+            self.profile_begin(GpuStage::ChromeComposite);
             chrome.composite(&self.dc, &self.canvas_target, self.light)?;
+            self.profile_end(GpuStage::ChromeComposite);
         }
         let bytes = if readback {
             let source = self
@@ -523,7 +544,15 @@ impl Gpu {
         } else {
             None
         };
+        self.profile_end(GpuStage::FrameTotal);
+        self.profile_begin(GpuStage::Present);
+        let present_start = std::time::Instant::now();
         unsafe { self.swap.Present(sync_interval, DXGI_PRESENT(0)).ok()? };
+        let cpu_present_us = present_start.elapsed().as_secs_f64() * 1_000_000.0;
+        self.profile_end(GpuStage::Present);
+        if let Some(p) = &self.profiler {
+            p.end_frame(cpu_present_us, self.frame_stats, self.frame_push_layers.get());
+        }
         if self.pending_commit {
             if let Some(comp) = &self.composition {
                 comp.commit()?;

@@ -184,8 +184,10 @@ impl Gpu {
         cache.key = key;
         unsafe {
             self.dc.EndDraw(None, None)?;
+            self.in_d2d.set(false);
             self.commands.CopyResource(&cache.pixels, &self.back);
             self.dc.BeginDraw();
+            self.in_d2d.set(true);
         }
         Ok(())
     }

@@ -90,6 +90,7 @@ pub(super) fn row_cache_key(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_row(
     p: &Paint,
+    gpu: &crate::gpu::Gpu,
     m: &mut Model,
     bounds: Rect,
     edges: (bool, bool),
@@ -104,6 +105,7 @@ pub(super) fn draw_row(
     {
         let entries = cache.entries.borrow();
         if let Some(hit) = entries.iter().find(|e| e.key == key) {
+            gpu.profile_begin(crate::gpu::GpuStage::RowCacheBlit);
             unsafe {
                 p.dc.DrawBitmap(
                     &hit.bitmap,
@@ -114,6 +116,7 @@ pub(super) fn draw_row(
                     None,
                 );
             }
+            gpu.profile_end(crate::gpu::GpuStage::RowCacheBlit);
             for &(rel, act) in &hit.hotspots {
                 m.register(
                     Rect {
@@ -141,6 +144,7 @@ pub(super) fn draw_row(
     let dc = &p.dc;
     let hot_start = m.hotspots.len();
     p.albums.begin_pin_record();
+    gpu.profile_begin(crate::gpu::GpuStage::RowCacheBuild);
     let (bitmap, src_rect) = unsafe {
         let mut dpi_x = 96.0f32;
         let mut dpi_y = 96.0f32;
@@ -183,7 +187,9 @@ pub(super) fn draw_row(
         dc.SetTarget(&original);
         dc.SetTransform(&prev_transform);
         res?;
+        gpu.profile_end(crate::gpu::GpuStage::RowCacheBuild);
         let src_rect = rect(0., 0., row_w, row_h);
+        gpu.profile_begin(crate::gpu::GpuStage::RowCacheBlit);
         dc.DrawBitmap(
             &bitmap,
             Some(&bounds),
@@ -192,6 +198,7 @@ pub(super) fn draw_row(
             Some(&src_rect),
             None,
         );
+        gpu.profile_end(crate::gpu::GpuStage::RowCacheBlit);
         (bitmap, src_rect)
     };
     let pinned_covers = p.albums.finish_pin_record();

@@ -2,6 +2,7 @@
 use super::*;
 mod optical;
 mod phase2;
+mod profile_bench;
 use crate::glass::Variant;
 use windows::{
     core::w,

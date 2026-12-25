@@ -5,7 +5,7 @@ mod retain;
 pub(crate) use cache::static_cache_eligible;
 
 use crate::{
-    gpu::Gpu,
+    gpu::{Gpu, GpuStage},
     model::{Action, Model},
     paint::{Font::*, *},
     slider::{self, Style},
@@ -234,6 +234,7 @@ impl Scene {
         if !self.cache.wave_spots.is_empty() {
             self.cache.last_wave_at = Some(Instant::now());
         }
+        self.gpu.set_frame_push_layers(self.p.take_push_layers());
         self.gpu.set_theme(m.light);
         self.gpu.finish(None, capture, true)
     }
@@ -305,6 +306,8 @@ impl Scene {
                         scroll_fade_alpha,
                     ) == Some(ret.key)
             });
+        let _ = self.p.take_push_layers();
+        self.gpu.profile_begin_frame();
         if can_retain_sidebar {
             if let Some(ret) = &self.cache.retained_sidebar {
                 self.gpu.restore_sidebar_strip(ret.seam_x)?;
@@ -320,27 +323,25 @@ impl Scene {
         self.p.matrix(transform(1., 0., 0.));
         let bg_color = if m.light { 0xfafafb } else { 0x0b0b0d };
         if !can_retain_sidebar {
+            self.gpu.profile_begin(GpuStage::ClearCanvas);
             self.p.clear(bg_color, 1.);
+            self.gpu.profile_end(GpuStage::ClearCanvas);
         }
         let mut deferred_slider: Option<Rect> = None;
         if f.opacity < 1. || f.scale < 1. || f.y.abs() > 0.001 {
             if can_retain_sidebar {
-                let seam_x = self
-                    .cache
-                    .retained_sidebar
-                    .as_ref()
-                    .map_or(240., |r| r.seam_x);
+                let seam_x = self.cache.retained_sidebar.as_ref().map_or(240., |r| r.seam_x);
                 let ws_rect = rect(seam_x, 0., (self.w - seam_x).max(0.), self.h);
+                self.gpu.profile_begin(GpuStage::ClearCanvas);
                 self.p.fill(ws_rect, 0., bg_color, 1.);
+                self.gpu.profile_end(GpuStage::ClearCanvas);
+                self.gpu.profile_begin(GpuStage::WorkspacePage);
                 self.workspace(m, seam_x)?;
                 self.workspace_scroll(m);
                 if scroll_fade_alpha > 0. {
-                    self.p.scroll_fade(
-                        rect(seam_x, 0., (self.w - seam_x).max(0.), 56.),
-                        m.light,
-                        scroll_fade_alpha,
-                    )?;
+                    self.p.scroll_fade(rect(seam_x, 0., (self.w - seam_x).max(0.), 56.), m.light, scroll_fade_alpha)?;
                 }
+                self.gpu.profile_end(GpuStage::WorkspacePage);
                 if let Some(ret) = &self.cache.retained_sidebar {
                     m.hotspots.extend_from_slice(&ret.hotspots);
                     m.shell.scrollbars[1] = ret.scrollbar;
@@ -349,11 +350,15 @@ impl Scene {
                     self.p.albums.pin_ids(&ret.pinned_covers);
                 }
             } else {
+                self.gpu.profile_begin(GpuStage::WorkspacePage);
                 self.workspace(m, 240.)?;
+                self.gpu.profile_end(GpuStage::WorkspacePage);
                 self.gpu.reset_surface_right_probe();
                 self.p.albums.begin_pin_record();
                 let side_hot_start = m.hotspots.len();
+                self.gpu.profile_begin(GpuStage::SidebarDraw);
                 self.sidebar(m)?;
+                self.gpu.profile_end(GpuStage::SidebarDraw);
                 let (pinned_covers, pending_remote_urls) = self.p.albums.finish_sidebar_record();
                 let seam_x = self.gpu.max_surface_right_dip().max(240.0).ceil().min(264.0);
                 if let Some(key) = retain::sidebar_cache_key(
@@ -387,6 +392,7 @@ impl Scene {
                     )?;
                 }
             }
+            self.gpu.profile_begin(GpuStage::OverlayAndBar);
             if !m.stage.open {
                 if let Some(bounds) = self.overlay_bounds(m) {
                     self.gpu.capture_backdrop(bounds)?;
@@ -399,6 +405,7 @@ impl Scene {
                     self.bar(m)?;
                 }
             }
+            self.gpu.profile_end(GpuStage::OverlayAndBar);
         } else {
             self.cache.retained_sidebar = None;
         }
@@ -407,7 +414,9 @@ impl Scene {
         }
         if f.opacity > 0. {
             let bookmark = m.hotspots.len();
+            self.gpu.profile_begin(GpuStage::WorkspacePage);
             stage::render(self, m)?;
+            self.gpu.profile_end(GpuStage::WorkspacePage);
             if !m.stage.open {
                 m.hotspots.truncate(bookmark);
             } else {
@@ -425,7 +434,9 @@ impl Scene {
         if m.stage.open {
             m.light = self.p.albums.stage_light(m.display_index());
         }
+        self.gpu.profile_begin(GpuStage::OverlayAndBar);
         let overlays = self.titlebar(m).and_then(|_| self.overlays(m));
+        self.gpu.profile_end(GpuStage::OverlayAndBar);
         m.light = theme;
         overlays?;
         if !m.stage.open
@@ -521,6 +532,7 @@ impl Scene {
             self.cache.last_miss_at = Some(Instant::now());
             self.cache.pending_static_key = None;
         }
+        self.gpu.set_frame_push_layers(self.p.take_push_layers());
         self.gpu.set_theme(m.light);
         if sync_resize {
             self.gpu.finish_sync(!m.stage.open)

@@ -9,6 +9,7 @@ pub(super) struct Brushes {
     heart: ID2D1PathGeometry,
     rim: [Gradient; 2],
     hud: [Gradient; 2],
+    scroll_fade: [Gradient; 2],
 }
 
 fn gradient<const N: usize>(dc: &ID2D1DeviceContext, colors: [(f32, u32); N]) -> Result<Gradient> {
@@ -42,6 +43,26 @@ impl Brushes {
             card: gradient(dc, [(0., 0x12ffffff), (0.5, 0x06ffffff), (1., 0x0bffffff)])?,
             rim: [gradient(dc, dark.rim)?, gradient(dc, light.rim)?],
             hud: [gradient(dc, dark.face)?, gradient(dc, light.face)?],
+            scroll_fade: [
+                gradient(
+                    dc,
+                    [
+                        (0., 0xff0b0b0d),
+                        (0.54, 0xf60b0b0d),
+                        (0.78, 0xaa0b0b0d),
+                        (1., 0x000b0b0d),
+                    ],
+                )?,
+                gradient(
+                    dc,
+                    [
+                        (0., 0xfffafafb),
+                        (0.54, 0xf6fafafb),
+                        (0.78, 0xaafafafb),
+                        (1., 0x00fafafb),
+                    ],
+                )?,
+            ],
         })
     }
 }
@@ -70,6 +91,27 @@ impl Paint {
                 Y: inner.bottom,
             });
             self.dc.DrawGeometry(&path, brush, width, None);
+        }
+        Ok(())
+    }
+
+    pub fn scroll_fade(&self, r: Rect, light: bool, opacity: f32) -> Result<()> {
+        let opacity = opacity.clamp(0., 1.);
+        if opacity <= 0.001 || r.right <= r.left || r.bottom <= r.top {
+            return Ok(());
+        }
+        let brush = &self.surfaces.scroll_fade[usize::from(light)];
+        unsafe {
+            brush.SetOpacity(opacity);
+            brush.SetStartPoint(Vector2 {
+                X: r.left,
+                Y: r.top,
+            });
+            brush.SetEndPoint(Vector2 {
+                X: r.left,
+                Y: r.bottom,
+            });
+            self.dc.FillRectangle(&r, brush);
         }
         Ok(())
     }

@@ -23,6 +23,7 @@ pub(crate) struct Cache {
     output: ID2D1Image,
     strip_stops: ID2D1GradientStopCollection,
     fade_stops: [ID2D1GradientStopCollection; 3],
+    shade_brush: ID2D1LinearGradientBrush,
     strips: RefCell<Vec<CachedStrip>>,
     pub(crate) rows: super::row_cache::RowCache,
 }
@@ -66,11 +67,31 @@ impl Cache {
                     (1., 0.),
                 ])?,
             ];
+            let shade_stops = [(0., 0.), (0.52, 158. / 255.), (1., 235. / 255.)].map(
+                |(position, a)| D2D1_GRADIENT_STOP {
+                    position,
+                    color: rgba(0x090a0e, a),
+                },
+            );
+            let shade_coll = rt.CreateGradientStopCollection(
+                &shade_stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            let shade_brush = dc.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: Vector2 { X: 0., Y: 0. },
+                    endPoint: Vector2 { X: 0., Y: 106. },
+                },
+                None,
+                &shade_coll,
+            )?;
             Ok(Self {
                 blur,
                 output,
                 strip_stops,
                 fade_stops,
+                shade_brush,
                 strips: RefCell::new(Vec::new()),
                 rows: super::row_cache::RowCache::default(),
             })
@@ -84,6 +105,7 @@ impl Cache {
 }
 
 fn mask_with_stops(p: &Paint, b: Rect, stops: &ID2D1GradientStopCollection) -> Result<()> {
+    p.note_push_layer();
     unsafe {
         let brush = p.dc.CreateLinearGradientBrush(
             &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
@@ -111,60 +133,28 @@ fn mask_with_stops(p: &Paint, b: Rect, stops: &ID2D1GradientStopCollection) -> R
     }
     Ok(())
 }
-fn gradient<const N: usize>(
-    p: &Paint,
-    b: Rect,
-    points: [(f32, f32); N],
-    vertical: bool,
-) -> Result<ID2D1LinearGradientBrush> {
-    let stops = points.map(|(position, a)| D2D1_GRADIENT_STOP {
-        position,
-        color: rgba(if vertical { 0x090a0e } else { 0 }, a),
-    });
-    unsafe {
-        let rt: &ID2D1RenderTarget = &p.dc;
-        let coll =
-            rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
-        p.dc.CreateLinearGradientBrush(
-            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                startPoint: Vector2 {
-                    X: b.left,
-                    Y: b.top,
-                },
-                endPoint: if vertical {
-                    Vector2 {
-                        X: b.left,
-                        Y: b.bottom,
-                    }
-                } else {
-                    Vector2 {
-                        X: b.right,
-                        Y: b.top,
-                    }
-                },
-            },
-            None,
-            &coll,
-        )
-    }
-}
 
 pub(super) fn shade(p: &Paint, r: Rect) -> Result<()> {
-    let strip = Rect {
-        top: r.bottom - 106.,
-        ..r
-    };
-    let brush = gradient(
-        p,
-        strip,
-        [(0., 0.), (0.52, 158. / 255.), (1., 235. / 255.)],
-        true,
-    )?;
-    p.layer(r, 15., 1.)?;
-    unsafe {
-        p.dc.FillRectangle(&strip, &brush);
+    let w = (r.right - r.left).max(0.);
+    let h = (r.bottom - r.top).max(0.);
+    if w <= 0.01 || h <= 0.01 {
+        return Ok(());
     }
-    p.pop();
+    // 复用原点连续圆角几何与缓存渐变画刷，彻底省去每张精选大卡的 PushLayer 与每帧画刷创建。
+    let shape = p.squircle_origin(w, h, 15.)?;
+    let brush = &p.carousel_optics.shade_brush;
+    unsafe {
+        brush.SetStartPoint(Vector2 {
+            X: 0.,
+            Y: (h - 106.).max(0.),
+        });
+        brush.SetEndPoint(Vector2 { X: 0., Y: h });
+        let mut old = Matrix3x2::default();
+        p.dc.GetTransform(&mut old);
+        p.dc.SetTransform(&(transform(1., r.left, r.top) * old));
+        p.dc.FillGeometry(&shape, brush, None);
+        p.dc.SetTransform(&old);
+    }
     Ok(())
 }
 

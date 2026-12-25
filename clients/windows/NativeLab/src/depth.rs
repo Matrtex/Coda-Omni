@@ -161,7 +161,7 @@ impl Depth {
             if radius <= 0.08 {
                 self.brush.SetOpacity(alpha);
                 self.dc
-                    .DrawTextLayout(origin, layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                    .DrawTextLayout(origin, layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
                 return Ok(());
             }
             self.blur.SetInput(0, &self.bitmap(layout)?, true);

@@ -106,6 +106,8 @@ impl Gpu {
         current.used = true;
         unsafe {
             self.dc.EndDraw(None, None)?;
+            self.in_d2d.set(false);
+            if let Some(p) = &self.profiler { p.begin_stage(GpuStage::GlassPrepare, false); }
             self.commands.CopySubresourceRegion(
                 &current.image.pixels,
                 0,
@@ -116,7 +118,9 @@ impl Gpu {
                 0,
                 Some(&region),
             );
+            if let Some(p) = &self.profiler { p.end_stage(GpuStage::GlassPrepare, false); }
             self.dc.BeginDraw();
+            self.in_d2d.set(true);
         }
         self.frame_stats.interop_boundaries += 1;
         self.frame_stats.regional_copies += 1;
@@ -220,10 +224,13 @@ impl Gpu {
             return Ok(());
         }
         if self.eco_glass {
+            self.profile_begin(GpuStage::GlassFinalBlend);
             if let Some((orb, _, orb_meta)) = droplet {
                 eco::draw(&self.dc, orb, orb_meta[0], light, opacity, variant, press)?;
             }
-            return eco::draw(&self.dc, rect, radius, light, opacity, variant, press);
+            let r = eco::draw(&self.dc, rect, radius, light, opacity, variant, press);
+            self.profile_end(GpuStage::GlassFinalBlend);
+            return r;
         }
         let (bounds, orb_rect, orb_meta) = if let Some((orb, o_rect, o_meta)) = droplet {
             (
@@ -304,6 +311,8 @@ impl Gpu {
             };
             unsafe {
                 self.dc.EndDraw(None, None)?;
+                self.in_d2d.set(false);
+                self.profile_begin(GpuStage::GlassPrepare);
                 self.commands.CopySubresourceRegion(
                     &self.scene.pixels,
                     0,
@@ -314,10 +323,12 @@ impl Gpu {
                     0,
                     Some(&source),
                 );
+                self.profile_end(GpuStage::GlassPrepare);
             }
             self.frame_stats.interop_boundaries += 1;
             self.frame_stats.regional_copies += 1;
             self.frame_stats.copy_bytes += u64::from(width) * u64::from(height) * 4;
+            self.profile_begin(GpuStage::GlassFinalBlend);
             self.effects.bind_optics(&self.commands, &optics);
             self.effects.draw(
                 &self.commands,
@@ -327,9 +338,11 @@ impl Gpu {
                 output,
                 &params,
             );
+            self.profile_end(GpuStage::GlassFinalBlend);
             self.frame_stats.d3d_draws += 1;
             unsafe {
                 self.dc.BeginDraw();
+                self.in_d2d.set(true);
             }
             return Ok(());
         }
@@ -411,6 +424,7 @@ impl Gpu {
             }
         }
         let end_res = unsafe { self.dc.EndDraw(None, None) };
+        self.in_d2d.set(false);
         if let Err(err) = end_res {
             if let Some(key) = allocated_key {
                 self.blur_cache.pop_if_key(&key);
@@ -431,22 +445,21 @@ impl Gpu {
                     .then(|| shadow_key.as_ref().and_then(|k| self.shadow_cache.peek(k)))
                     .flatten();
                 let optics = make_optics(cached.width, cached.height, 1, 0, [[0.0; 4]; PAIRS]);
+                if let Some(p) = &self.profiler { p.begin_stage(GpuStage::GlassFinalBlend, false); }
                 self.effects.bind_optics(&self.commands, &optics);
                 self.effects.draw(
                     &self.commands,
                     &self.target,
                     None,
-                    Pass::GlassBlend {
-                        blur: &cached.texture,
-                        shadow,
-                    },
+                    Pass::GlassBlend { blur: &cached.texture, shadow },
                     output,
                     &params,
                 );
+                if let Some(p) = &self.profiler { p.end_stage(GpuStage::GlassFinalBlend, false); }
                 self.frame_stats.blur_hits += 1;
                 self.frame_stats.d3d_draws += 1;
             }
-            unsafe { self.dc.BeginDraw(); }
+            unsafe { self.dc.BeginDraw(); self.in_d2d.set(true); }
             return Ok(());
         }
 
@@ -464,6 +477,7 @@ impl Gpu {
                 .as_ref()
                 .is_some_and(|b| blur > 0.0 && b.covers(&source));
         if !use_backdrop && self.back_srv.is_none() {
+            self.profile_begin(GpuStage::GlassPrepare);
             unsafe {
                 self.commands.CopySubresourceRegion(
                     &self.scene.pixels,
@@ -476,6 +490,7 @@ impl Gpu {
                     Some(&source),
                 );
             }
+            self.profile_end(GpuStage::GlassPrepare);
             self.frame_stats.regional_copies += 1;
             self.frame_stats.copy_bytes += u64::from(width) * u64::from(height) * 4;
         }
@@ -487,6 +502,7 @@ impl Gpu {
             Some(&self.scene.view)
         };
         if let Some(scratch) = self.scratch.as_ref() {
+            self.profile_begin(GpuStage::GlassPrepare);
             self.effects.bind_optics(&self.commands, &optics);
             self.effects.draw(
                 &self.commands,
@@ -496,6 +512,8 @@ impl Gpu {
                 local,
                 &params,
             );
+            self.profile_end(GpuStage::GlassPrepare);
+            self.profile_begin(GpuStage::GlassBlurH);
             self.effects.draw(
                 &self.commands,
                 &scratch.second.target,
@@ -504,6 +522,8 @@ impl Gpu {
                 local,
                 &params,
             );
+            self.profile_end(GpuStage::GlassBlurH);
+            self.profile_begin(GpuStage::GlassBlurV);
             let final_blur = if let Some(entry) =
                 allocated_key.as_ref().and_then(|k| self.blur_cache.peek(k))
             {
@@ -531,6 +551,7 @@ impl Gpu {
                 );
                 &scratch.first.texture
             };
+            self.profile_end(GpuStage::GlassBlurV);
             let shadow = if shadow_cached {
                 params.orb_meta[3] = 1.0;
                 self.shadow_cache.record_hit();
@@ -547,21 +568,20 @@ impl Gpu {
                 }
                 None
             };
+            self.profile_begin(GpuStage::GlassFinalBlend);
             self.effects.draw(
                 &self.commands,
                 &self.target,
                 None,
-                Pass::GlassBlend {
-                    blur: final_blur,
-                    shadow,
-                },
+                Pass::GlassBlend { blur: final_blur, shadow },
                 output,
                 &params,
             );
+            self.profile_end(GpuStage::GlassFinalBlend);
             self.frame_stats.blur_misses += 1;
             self.frame_stats.d3d_draws += 4;
         }
-        unsafe { self.dc.BeginDraw(); }
+        unsafe { self.dc.BeginDraw(); self.in_d2d.set(true); }
         Ok(())
     }
 }

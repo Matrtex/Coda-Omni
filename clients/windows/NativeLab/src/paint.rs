@@ -1,6 +1,7 @@
 // Direct2D 画笔、连续圆角裁切、DirectWrite 字形与逐字高亮。
 mod contour;
 mod surfaces;
+mod text;
 pub(crate) use contour::{squircle_inset, squircle_path, Contours};
 pub(crate) mod lyrics;
 pub(crate) mod lyrics_flow;
@@ -11,7 +12,7 @@ use std::{
     mem::ManuallyDrop,
 };
 use windows::{
-    core::{w, Interface, Result},
+    core::{Interface, Result},
     Win32::Graphics::{
         Direct2D::{Common::*, *},
         DirectWrite::*,
@@ -59,7 +60,6 @@ pub enum Font {
     CardTitle,
     Icon,
 }
-type LayoutKey = (String, Font, u32, u32, u32);
 pub struct Paint {
     pub dc: ID2D1DeviceContext,
     pub albums: crate::album::Albums,
@@ -75,12 +75,14 @@ pub struct Paint {
     wave_spots: RefCell<Vec<(Rect, D2D1_COLOR_F)>>,
     contours: Contours,
     brush: ID2D1SolidColorBrush,
+    image_brush: ID2D1BitmapBrush1,
     surfaces: surfaces::Brushes,
     factory: IDWriteFactory,
-    cache: RefCell<HashMap<LayoutKey, IDWriteTextLayout>>,
+    texts: text::TextCache,
     lyrics: lyrics::LyricsPaint,
     pub(crate) art: RefCell<HashMap<(usize, bool), ID2D1Bitmap1>>,
     pub(crate) ramp: Vec<ID2D1SolidColorBrush>,
+    push_layers: Cell<u32>,
 }
 
 impl Paint {
@@ -95,6 +97,15 @@ impl Paint {
                 );
             }
             let lyrics = lyrics::LyricsPaint::new(&factory)?;
+            let image_brush = dc.CreateBitmapBrush(
+                None,
+                Some(&D2D1_BITMAP_BRUSH_PROPERTIES1 {
+                    extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                    extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                    interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR,
+                }),
+                None,
+            )?;
             Ok(Self {
                 depth: Depth::new(dc)?,
                 carousel_optics: crate::pages::carousel::optics::Cache::new(dc)?,
@@ -110,12 +121,14 @@ impl Paint {
                 local_theme: None,
                 contours: Contours::new(dc.GetFactory()?),
                 brush: dc.CreateSolidColorBrush(&rgba(0, 1.), None)?,
+                image_brush,
                 surfaces: surfaces::Brushes::new(dc)?,
+                texts: text::TextCache::new(factory.clone()),
                 factory,
-                cache: RefCell::default(),
                 lyrics,
                 art: RefCell::default(),
                 ramp,
+                push_layers: Cell::new(0),
             })
         }
     }
@@ -184,55 +197,24 @@ impl Paint {
                 } else {
                     self.dc.FillRoundedRectangle(&shape, &self.brush);
                 }
-            } else if let Ok(shape) = self.squircle(r, radius) {
+            } else if let Ok(shape) =
+                self.contours
+                    .get_origin((r.right - r.left).max(0.), (r.bottom - r.top).max(0.), radius)
+            {
+                let mut old = Matrix3x2::default();
+                self.dc.GetTransform(&mut old);
+                self.dc.SetTransform(&(transform(1., r.left, r.top) * old));
                 if edge {
                     self.dc.DrawGeometry(&shape, &self.brush, 0.8, None);
                 } else {
                     self.dc.FillGeometry(&shape, &self.brush, None);
                 }
+                self.dc.SetTransform(&old);
             }
         }
     }
     pub fn clear(&self, col: u32, a: f32) {
         unsafe { self.dc.Clear(Some(&rgba(col, a))) }
-    }
-    pub fn scroll_fade(&self, r: Rect, light: bool, opacity: f32) -> Result<()> {
-        let opacity = opacity.clamp(0., 1.);
-        if opacity <= 0.001 || r.right <= r.left || r.bottom <= r.top {
-            return Ok(());
-        }
-        let color = if light { 0xfafafb } else { 0x0b0b0d };
-        let stops_data =
-            [(0., 255.), (0.54, 246.), (0.78, 170.), (1., 0.)].map(|(position, alpha)| {
-                D2D1_GRADIENT_STOP {
-                    position,
-                    color: rgba(color, (alpha / 255.) * opacity),
-                }
-            });
-        unsafe {
-            let rt: &ID2D1RenderTarget = &self.dc;
-            let stops = rt.CreateGradientStopCollection(
-                &stops_data,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            )?;
-            let brush = self.dc.CreateLinearGradientBrush(
-                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                    startPoint: Vector2 {
-                        X: r.left,
-                        Y: r.top,
-                    },
-                    endPoint: Vector2 {
-                        X: r.left,
-                        Y: r.bottom,
-                    },
-                },
-                None,
-                &stops,
-            )?;
-            self.dc.FillRectangle(&r, &brush);
-        }
-        Ok(())
     }
     pub fn poster_grain(&self, r: Rect, light: bool, opacity: f32) {
         self.icons.poster(&self.dc, r, light, opacity)
@@ -246,83 +228,8 @@ impl Paint {
     pub fn matrix(&self, m: Matrix3x2) {
         unsafe { self.dc.SetTransform(&m) }
     }
-    fn layout(&self, s: &str, font: Font, size: f32, r: Rect) -> Result<IDWriteTextLayout> {
-        let width = (r.right - r.left).max(1.);
-        let height = (r.bottom - r.top).max(1.);
-        let key = (
-            s.to_string(),
-            font,
-            size.to_bits(),
-            width.to_bits(),
-            height.to_bits(),
-        );
-        if let Some(v) = self.cache.borrow().get(&key) {
-            return Ok(v.clone());
-        }
-        unsafe {
-            let family = if font == Font::Icon {
-                w!("Segoe MDL2 Assets")
-            } else if s.is_ascii() {
-                w!("Segoe UI Variable Text")
-            } else {
-                w!("Microsoft YaHei UI")
-            };
-            let weight = if matches!(font, Font::Bold | Font::CenterBold | Font::CardTitle) {
-                DWRITE_FONT_WEIGHT_BOLD
-            } else {
-                DWRITE_FONT_WEIGHT_NORMAL
-            };
-            let fmt = self.factory.CreateTextFormat(
-                family,
-                None,
-                weight,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                size,
-                w!("zh-CN"),
-            )?;
-            fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            if matches!(font, Font::Text | Font::Bold) {
-                fmt.SetTrimming(
-                    &DWRITE_TRIMMING {
-                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                        ..Default::default()
-                    },
-                    &self.factory.CreateEllipsisTrimmingSign(&fmt)?,
-                )?;
-            }
-            if font == Font::CardTitle {
-                fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
-                fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
-                fmt.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 17., 13.)?;
-                fmt.SetTrimming(
-                    &DWRITE_TRIMMING {
-                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                        ..Default::default()
-                    },
-                    &self.factory.CreateEllipsisTrimmingSign(&fmt)?,
-                )?;
-            }
-            if font == Font::Paragraph {
-                fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
-                fmt.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 20., 15.)?;
-            }
-            if matches!(
-                font,
-                Font::Icon | Font::Center | Font::CenterBold | Font::Paragraph
-            ) {
-                fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?
-            }
-            let text: Vec<_> = s.encode_utf16().collect();
-            let v = self.factory.CreateTextLayout(&text, &fmt, width, height)?;
-            let mut cache = self.cache.borrow_mut();
-            if cache.len() >= 320 {
-                cache.clear();
-            }
-            cache.insert(key, v.clone());
-            Ok(v)
-        }
+    fn layout(&self, s: &str, font: Font, size: f32, r: Rect) -> Result<text::CachedLayout> {
+        self.texts.layout(s, font, size, r)
     }
     pub fn measure_width(&self, s: &str, size: f32, font: Font) -> f32 {
         if s.is_empty() {
@@ -333,11 +240,11 @@ impl Paint {
         } else {
             font
         };
-        let Ok(layout) = self.layout(s, measure_font, size, rect(0., 0., 8192., size * 2.)) else {
+        let Ok(cached) = self.layout(s, measure_font, size, rect(0., 0., 8192., size * 2.)) else {
             return 0.;
         };
         let mut metrics = DWRITE_TEXT_METRICS::default();
-        if unsafe { layout.GetMetrics(&mut metrics) }.is_ok() {
+        if unsafe { cached.layout.GetMetrics(&mut metrics) }.is_ok() {
             metrics.widthIncludingTrailingWhitespace
         } else {
             0.
@@ -362,7 +269,7 @@ impl Paint {
         } else {
             font
         };
-        let layout = self.layout(
+        let cached = self.layout(
             s,
             draw_font,
             size,
@@ -376,7 +283,7 @@ impl Paint {
                     X: r.left - offset,
                     Y: r.top,
                 },
-                &layout,
+                &cached.layout,
                 &self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
@@ -391,7 +298,12 @@ impl Paint {
         if font == Font::Icon && self.icons.draw(&self.dc, s, r, size, rgba(col, a), false)? {
             return Ok(());
         }
-        let layout = self.layout(s, font, size, r)?;
+        let cached = self.layout(s, font, size, r)?;
+        // 严禁对滚动中的浮点坐标文本传 D2D1_DRAW_TEXT_OPTIONS_CLIP（会触发 D2D 每字符逐次抗锯齿裁剪导致 23× GPU 暴涨），
+        // 仅在版面实测溢出时套用硬件剪刀 PushAxisAlignedClip(ALIASED)。
+        if cached.needs_clip {
+            self.clip(r);
+        }
         unsafe {
             self.brush.SetColor(&rgba(col, a));
             self.dc.DrawTextLayout(
@@ -399,10 +311,13 @@ impl Paint {
                     X: r.left,
                     Y: r.top,
                 },
-                &layout,
+                &cached.layout,
                 &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
+        }
+        if cached.needs_clip {
+            self.unclip();
         }
         Ok(())
     }
@@ -410,21 +325,23 @@ impl Paint {
         if s.is_empty() {
             return Ok(());
         }
-        let layout = self.layout(s, Font::Text, size, r)?;
+        let cached = self.layout(s, Font::Text, size, r)?;
+        self.clip(r);
         unsafe {
-            layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            cached.layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
             self.brush.SetColor(&rgba(col, a));
             self.dc.DrawTextLayout(
                 Vector2 {
                     X: r.left,
                     Y: r.top,
                 },
-                &layout,
+                &cached.layout,
                 &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
-            layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            cached.layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         }
+        self.unclip();
         Ok(())
     }
 
@@ -475,24 +392,48 @@ impl Paint {
         };
         unsafe {
             if radius > 0. {
-                self.layer(r, radius, 1.)?;
-            }
-            self.dc.DrawBitmap(
-                bitmap,
-                Some(&r),
-                opacity,
-                D2D1_INTERPOLATION_MODE_LINEAR,
-                None,
-                None,
-            );
-            if radius > 0. {
-                self.dc.PopLayer();
+                let w = (r.right - r.left).max(0.);
+                let h = (r.bottom - r.top).max(0.);
+                if w > 0.01 && h > 0.01 {
+                    let shape = self.contours.get_origin(w, h, radius)?;
+                    let bm: &ID2D1Bitmap = bitmap;
+                    let sz = bitmap.GetSize();
+                    self.image_brush.SetBitmap(Some(bm));
+                    self.image_brush.SetOpacity(opacity);
+                    self.image_brush.SetTransform(&Matrix3x2 {
+                        M11: w / sz.width.max(1.),
+                        M22: h / sz.height.max(1.),
+                        ..Default::default()
+                    });
+                    let mut old = Matrix3x2::default();
+                    self.dc.GetTransform(&mut old);
+                    self.dc.SetTransform(&(transform(1., r.left, r.top) * old));
+                    self.dc.FillGeometry(&shape, &self.image_brush, None);
+                    self.dc.SetTransform(&old);
+                    self.image_brush.SetBitmap(None);
+                }
+            } else {
+                self.dc.DrawBitmap(
+                    bitmap,
+                    Some(&r),
+                    opacity,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    None,
+                    None,
+                );
             }
         }
         Ok(())
     }
 
+    pub fn note_push_layer(&self) {
+        self.push_layers.set(self.push_layers.get().saturating_add(1));
+    }
+    pub fn take_push_layers(&self) -> u32 {
+        self.push_layers.replace(0)
+    }
     pub fn layer(&self, r: Rect, radius: f32, opacity: f32) -> Result<()> {
+        self.note_push_layer();
         let mask = if radius > 0. {
             Some(self.squircle(rect(0., 0., r.right - r.left, r.bottom - r.top), radius)?)
         } else {
@@ -517,6 +458,9 @@ impl Paint {
     }
     pub(crate) fn squircle(&self, r: Rect, radius: f32) -> Result<ID2D1Geometry> {
         self.contours.get(r, radius)
+    }
+    pub(crate) fn squircle_origin(&self, w: f32, h: f32, radius: f32) -> Result<ID2D1Geometry> {
+        self.contours.get_origin(w, h, radius)
     }
 }
 

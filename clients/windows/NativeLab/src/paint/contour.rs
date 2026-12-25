@@ -4,11 +4,14 @@ use std::collections::VecDeque;
 
 const LIMIT: usize = 256;
 type Key = [u32; 5];
+type OriginKey = [u32; 3];
 
 pub(crate) struct Contours {
     factory: ID2D1Factory,
     entries: RefCell<HashMap<Key, ID2D1Geometry>>,
     order: RefCell<VecDeque<Key>>,
+    origin_entries: RefCell<HashMap<OriginKey, ID2D1Geometry>>,
+    origin_order: RefCell<VecDeque<OriginKey>>,
 }
 
 impl Contours {
@@ -17,7 +20,28 @@ impl Contours {
             factory,
             entries: RefCell::default(),
             order: RefCell::default(),
+            origin_entries: RefCell::default(),
+            origin_order: RefCell::default(),
         }
+    }
+
+    // 与屏幕坐标解耦的原点几何缓存，滚动时仅平移变换，彻底消除每帧重建贝塞尔路径。
+    pub fn get_origin(&self, w: f32, h: f32, radius: f32) -> Result<ID2D1Geometry> {
+        let key = [w, h, radius].map(f32::to_bits);
+        let mut entries = self.origin_entries.borrow_mut();
+        if let Some(geo) = entries.get(&key) {
+            return Ok(geo.clone());
+        }
+        let geo = squircle_path(&self.factory, rect(0., 0., w, h), radius)?;
+        let mut order = self.origin_order.borrow_mut();
+        if order.len() >= LIMIT {
+            if let Some(old) = order.pop_front() {
+                entries.remove(&old);
+            }
+        }
+        order.push_back(key);
+        entries.insert(key, geo.clone());
+        Ok(geo)
     }
 
     // 几何对象与所属 D2D 工厂同寿命，动画中产生的临时形状按插入顺序淘汰。
