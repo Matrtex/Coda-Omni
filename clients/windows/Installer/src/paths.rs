@@ -164,7 +164,7 @@ impl Directories {
         {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => bail!("无法读取 {}：{e}", path.display()),
+            Err(e) => return Err(e).with_context(|| format!("无法读取 {}", path.display())),
         };
         plain(&handle, path, false)?;
         Ok(Some(handle))

@@ -8,6 +8,8 @@ mod registration;
 mod shell;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_migration;
 mod transaction;
 mod wizard;
 use anyhow::{bail, ensure, Context, Result};
