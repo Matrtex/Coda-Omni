@@ -17,7 +17,7 @@ use crate::{
 use std::f32::consts::PI;
 use windows::core::Result;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StageDroplet {
     Quality,
     Volume,

@@ -106,7 +106,7 @@ pub fn dropped_files(wp: WPARAM) -> Vec<PathBuf> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MainTimer {
     Off,
-    Fast85,
+    Steady150,
     Background500,
     DropScene1000,
 }
@@ -115,7 +115,7 @@ impl MainTimer {
     fn millis(self) -> u32 {
         match self {
             Self::Off => 0,
-            Self::Fast85 => 85,
+            Self::Steady150 => 150,
             Self::Background500 => 500,
             Self::DropScene1000 => 1000,
         }
@@ -144,7 +144,7 @@ pub fn desired_timer(
     } else if animated {
         MainTimer::Off
     } else if playing || background_active {
-        MainTimer::Fast85
+        MainTimer::Steady150
     } else {
         MainTimer::Background500
     }
@@ -282,12 +282,12 @@ mod tests {
             desired_timer(true, false, false, false, false, false),
             MainTimer::Off
         );
-        // 可见且播放中非动画态：85ms 稳态进度刷新。
+        // 可见且播放中非动画态：150ms 稳态节流轮询。
         assert_eq!(
             desired_timer(false, true, false, true, false, false),
-            MainTimer::Fast85
+            MainTimer::Steady150
         );
-        // 可见且主动动画态：交由 60fps 帧节流循环控制，关闭 85ms 定时器。
+        // 可见且主动动画态：交由 60fps 帧节流循环控制，关闭 150ms 定时器。
         assert_eq!(
             desired_timer(false, true, true, true, false, false),
             MainTimer::Off

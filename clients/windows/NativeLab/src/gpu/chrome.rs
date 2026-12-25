@@ -3,7 +3,6 @@ use crate::{
     paint::{rect, rgba, squircle_inset, squircle_path, Rect},
     window_rect::FrameLayout,
 };
-use std::mem::ManuallyDrop;
 use windows::{
     core::{Interface, Result},
     Win32::Graphics::{
@@ -29,13 +28,12 @@ pub const DARK_EDGE_STOPS: [(f32, f32); 3] =
 pub(super) struct Chrome {
     swap_back: ID3D11Texture2D,
     present_target: ID2D1Bitmap1,
-    canvas_bitmap: ID2D1Bitmap1,
+    canvas_brush: ID2D1BitmapBrush1,
     shadow_bitmap: ID2D1Bitmap1,
     clip_geometry: ID2D1Geometry,
     stroke_geometry: ID2D1Geometry,
     stroke_style: ID2D1StrokeStyle,
     stroke_brush: ID2D1LinearGradientBrush,
-    frame_rect: Rect,
 }
 
 impl Chrome {
@@ -82,6 +80,27 @@ impl Chrome {
                 layout.content_w_dip,
                 layout.content_h_dip,
             );
+            let canvas_bm: &ID2D1Bitmap = &canvas_bitmap;
+            let brush_props = D2D1_BITMAP_BRUSH_PROPERTIES1 {
+                extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                interpolationMode: D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+            };
+            let common_props = D2D1_BRUSH_PROPERTIES {
+                opacity: 1.0,
+                transform: Matrix3x2 {
+                    M11: 1.0,
+                    M22: 1.0,
+                    M31: frame_rect.left,
+                    M32: frame_rect.top,
+                    ..Default::default()
+                },
+            };
+            let canvas_brush = dc.CreateBitmapBrush(
+                Some(canvas_bm),
+                Some(&brush_props),
+                Some(&common_props),
+            )?;
             let clip_geometry = squircle_path(&factory, frame_rect, layout.radius_dip)?;
             let stroke_geometry =
                 squircle_inset(&factory, frame_rect, layout.radius_dip, STROKE_WIDTH * 0.5)?;
@@ -123,13 +142,12 @@ impl Chrome {
             Ok(Self {
                 swap_back,
                 present_target,
-                canvas_bitmap,
+                canvas_brush,
                 shadow_bitmap,
                 clip_geometry,
                 stroke_geometry,
                 stroke_style,
                 stroke_brush,
-                frame_rect,
             })
         }
     }
@@ -170,25 +188,8 @@ impl Chrome {
                 None,
             );
 
-            let mut params = D2D1_LAYER_PARAMETERS1 {
-                contentBounds: self.frame_rect,
-                geometricMask: ManuallyDrop::new(Some(self.clip_geometry.clone())),
-                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                maskTransform: Matrix3x2::identity(),
-                opacity: 1.0,
-                ..Default::default()
-            };
-            dc.PushLayer(&params, None);
-            ManuallyDrop::drop(&mut params.geometricMask);
-            dc.DrawBitmap(
-                &self.canvas_bitmap,
-                Some(&self.frame_rect),
-                1.0,
-                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-                None,
-                None,
-            );
-            dc.PopLayer();
+            // 直接以位图画刷填充连续圆角几何，消除全窗 PushLayer 离屏遮罩与额外合成开销。
+            dc.FillGeometry(&self.clip_geometry, &self.canvas_brush, None);
 
             // 浅色主题 WindowFrameEdgeBrush 为 #00FFFFFF，零描边杜绝浅色窗黑边。
             if !light {

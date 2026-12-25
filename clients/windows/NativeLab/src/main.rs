@@ -40,7 +40,11 @@ mod window_loop;
 mod window_rect;
 
 use model::{Action, Model};
-use std::{ffi::OsString, path::PathBuf, time::Instant};
+use std::{
+    ffi::OsString,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use view::Scene;
 use windows::{
     core::{w, Error, Result, HSTRING},
@@ -305,16 +309,18 @@ fn interactive(
     let mut timer = window_loop::TimerDriver::new();
     let mut msg = MSG::default();
     let mut last = Instant::now();
-    let mut paced_at = Instant::now();
+    let mut paced_at = Instant::now() - Duration::from_millis(16);
     let mut size = (0u32, 0u32, 96u32, false);
     let mut dwm_light: Option<bool> = None;
     let mut scene: Option<Scene> = None;
     let mut redraw = true;
+    let mut urgent_redraw = true;
     let mut failed = false;
     let mut hidden_since: Option<Instant> = None;
     let framed = platform::CUSTOM.get();
     loop {
         let mut dirty = redraw;
+        let mut immediate = urgent_redraw;
         let mut client = RECT::default();
         unsafe {
             let hidden = IsIconic(hwnd).as_bool() || (visible && !IsWindowVisible(hwnd).as_bool());
@@ -333,9 +339,13 @@ fn interactive(
                     m.media.has_unsaved(),
                 ),
             );
-            if !redraw && (!m.animated() || hidden) {
+            if hidden {
+                if !redraw {
+                    WaitMessage()?;
+                }
+            } else if !redraw && !m.animated() {
                 WaitMessage()?;
-            } else if !redraw && m.animated() && !hidden {
+            } else if !urgent_redraw {
                 gpu::pace_frame(paced_at, 16);
             }
             // 按消息到达前的状态结算时间，避免空闲计时器的等待被算进新动画首帧。
@@ -352,16 +362,19 @@ fn interactive(
                 }
                 if platform::media_key(&msg, &mut m) || host.editing(&msg, &mut m) {
                     dirty = true;
+                    immediate = true;
                     continue;
                 }
                 if msg.hwnd == hwnd && msg.message == platform::RESTORE_TRAY {
                     host.restore_tray();
                     dirty = true;
+                    immediate = true;
                     continue;
                 }
                 if msg.hwnd == hwnd && msg.message == platform::MENU {
                     host.tray_event(msg.lParam.0 as u32, &mut m, &mut desktop);
                     dirty = true;
+                    immediate = true;
                     continue;
                 }
                 if msg.hwnd == hwnd {
@@ -372,14 +385,24 @@ fn interactive(
                     } else {
                         0.
                     };
-                    dirty |= input(
+                    if input(
                         hwnd,
                         &msg,
                         &mut m,
                         input_dpi,
                         scene.as_ref().map_or(840., |s| s.h),
                         input_inset,
-                    );
+                    ) {
+                        dirty = true;
+                        immediate |= !matches!(
+                            msg.message,
+                            WM_MOUSEMOVE
+                                | windows::Win32::UI::Controls::WM_MOUSELEAVE
+                                | WM_MOUSEWHEEL
+                                | WM_MOUSEHWHEEL
+                                | WM_PAINT
+                        );
+                    }
                 }
                 release_idle_capture(hwnd, &m);
                 let _ = TranslateMessage(&msg);
@@ -413,6 +436,7 @@ fn interactive(
                 }
             }
             redraw = false;
+            urgent_redraw = false;
             if IsIconic(hwnd).as_bool() || (visible && !IsWindowVisible(hwnd).as_bool()) {
                 m.wave = None;
                 if hidden_since
@@ -429,6 +453,7 @@ fn interactive(
             }
             if hidden_since.take().is_some() {
                 dirty = true;
+                immediate = true;
             }
             GetClientRect(hwnd, &mut client)?;
         }
@@ -445,7 +470,6 @@ fn interactive(
             unsafe { IsZoomed(hwnd).as_bool() },
         );
         if now.0 == 0 || now.1 == 0 {
-            paced_at = Instant::now();
             continue;
         }
         if size != now || scene.is_none() {
@@ -464,10 +488,15 @@ fn interactive(
                 scene = Some(Scene::new_for_layout(hwnd, layout)?);
             }
             dirty = true;
+            immediate = true;
         }
         let Some(s) = &mut scene else { continue };
         let result = s.p.poll_covers(&m).and_then(|changed| {
             if dirty || changed {
+                if !immediate && gpu::frame_remaining_ms(paced_at, 16) > 0 {
+                    redraw = true;
+                    return Ok(false);
+                }
                 let presented = s.frame_interactive(&mut m, visible)?;
                 if presented {
                     window_rect::remember_controls(&m);
@@ -479,7 +508,6 @@ fn interactive(
         });
         match result {
             Ok(false) => {
-                paced_at = Instant::now();
                 continue;
             }
             Ok(true) => {
@@ -493,6 +521,7 @@ fn interactive(
                 gpu::recover_on_software();
                 failed = true;
                 redraw = true;
+                urgent_redraw = true;
             }
         }
     }

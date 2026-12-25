@@ -1,17 +1,29 @@
-// 录制一次可见卡片，按滚动位置羽化，并复用 D2D 高斯模糊效果与遮罩画刷。
+// 录制一次可见卡片，按滚动位置羽化，并缓存右缘 72 DIP 模糊条带以避免每帧重复高斯模糊。
 use super::*;
-use std::mem::ManuallyDrop;
+use std::{cell::RefCell, mem::ManuallyDrop};
 use windows::{
     core::Interface,
-    Win32::Graphics::Direct2D::{Common::*, *},
+    Win32::Graphics::{
+        Direct2D::{Common::*, *},
+        Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+    },
 };
 use windows_numerics::{Matrix3x2, Vector2};
+
+const MAX_CACHED_STRIPS: usize = 8;
+
+struct CachedStrip {
+    key: u64,
+    bitmap: ID2D1Bitmap1,
+    src_rect: Rect,
+}
 
 pub(crate) struct Cache {
     blur: ID2D1Effect,
     output: ID2D1Image,
     strip_stops: ID2D1GradientStopCollection,
     fade_stops: [ID2D1GradientStopCollection; 3],
+    strips: RefCell<Vec<CachedStrip>>,
 }
 
 impl Cache {
@@ -58,8 +70,13 @@ impl Cache {
                 output,
                 strip_stops,
                 fade_stops,
+                strips: RefCell::new(Vec::new()),
             })
         }
+    }
+
+    pub fn clear_strips(&self) {
+        self.strips.borrow_mut().clear();
     }
 }
 
@@ -235,10 +252,21 @@ pub(super) fn hero_rim(p: &Paint, r: Rect, hover: f32) -> Result<()> {
 pub(super) fn edges(offset: f32, max: f32) -> (bool, bool) {
     (max > 2. && offset > 3., max > 2. && offset < max - 3.)
 }
+#[cfg(test)]
 pub(super) fn draw(
     p: &Paint,
     b: Rect,
+    edges: (bool, bool),
+    render: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    draw_cached(p, b, edges, None, render)
+}
+
+pub(super) fn draw_cached(
+    p: &Paint,
+    b: Rect,
     (left, right): (bool, bool),
+    strip_key: Option<u64>,
     render: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let cache = &p.carousel_optics;
@@ -263,6 +291,39 @@ pub(super) fn draw(
         return result;
     }
     let fade_stops = &cache.fade_stops[if left { 2 } else { 1 }];
+    let strip = Rect {
+        left: (b.right - 72.).max(b.left),
+        ..b
+    };
+    // 命中右缘模糊缓存时，直接向主目标绘制羽化行并贴附已模糊条带，省去 CommandList 与 GaussianBlur。
+    if let Some(key) = strip_key {
+        let hit = cache
+            .strips
+            .borrow()
+            .iter()
+            .find(|s| s.key == key)
+            .map(|s| (s.bitmap.clone(), s.src_rect));
+        if let Some((bitmap, src_rect)) = hit {
+            let result = mask_with_stops(p, b, fade_stops).and_then(|_| {
+                let result = render();
+                p.pop();
+                result
+            });
+            p.set_wave_safe_x(prev_zone);
+            result?;
+            unsafe {
+                p.dc.DrawBitmap(
+                    &bitmap,
+                    Some(&strip),
+                    1.0,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    Some(&src_rect),
+                    None,
+                );
+            }
+            return Ok(());
+        }
+    }
     unsafe {
         let dc = &p.dc;
         let list = dc.CreateCommandList()?;
@@ -291,15 +352,78 @@ pub(super) fn draw(
             );
         };
         draw_img(&list, b);
-        let strip = Rect {
-            left: (b.right - 72.).max(b.left),
-            ..b
-        };
         cache.blur.SetInput(0, &list, true);
-        let strip_res = mask_with_stops(p, strip, &cache.strip_stops).map(|()| {
-            draw_img(&cache.output, strip);
-            p.pop();
-        });
+        let strip_w = (strip.right - strip.left).max(0.);
+        let strip_h = (strip.bottom - strip.top).max(0.);
+        let strip_res = if let Some(key) = strip_key.filter(|_| strip_w > 1. && strip_h > 1.) {
+            let mut dpi_x = 96.0f32;
+            let mut dpi_y = 96.0f32;
+            dc.GetDpi(&mut dpi_x, &mut dpi_y);
+            let scale_x = (dpi_x / 96.0).max(1.0);
+            let scale_y = (dpi_y / 96.0).max(1.0);
+            let bmp_props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: dpi_x,
+                dpiY: dpi_y,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                ..Default::default()
+            };
+            let bmp_size = D2D_SIZE_U {
+                width: (strip_w * scale_x).ceil().max(1.0) as u32,
+                height: (strip_h * scale_y).ceil().max(1.0) as u32,
+            };
+            let bitmap = dc.CreateBitmap(bmp_size, None, 0, &bmp_props)?;
+            let mut prev_transform = Matrix3x2::identity();
+            dc.GetTransform(&mut prev_transform);
+            dc.SetTarget(&bitmap);
+            dc.SetTransform(&Matrix3x2 {
+                M11: 1.0,
+                M22: 1.0,
+                M31: -strip.left,
+                M32: -strip.top,
+                ..Default::default()
+            });
+            dc.Clear(Some(&D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.0,
+            }));
+            let baked = mask_with_stops(p, strip, &cache.strip_stops).map(|()| {
+                draw_img(&cache.output, strip);
+                p.pop();
+            });
+            dc.SetTarget(&original);
+            dc.SetTransform(&prev_transform);
+            baked?;
+            let src_rect = rect(0., 0., strip_w, strip_h);
+            dc.DrawBitmap(
+                &bitmap,
+                Some(&strip),
+                1.0,
+                D2D1_INTERPOLATION_MODE_LINEAR,
+                Some(&src_rect),
+                None,
+            );
+            let mut strips = cache.strips.borrow_mut();
+            if strips.len() >= MAX_CACHED_STRIPS {
+                strips.remove(0);
+            }
+            strips.push(CachedStrip {
+                key,
+                bitmap,
+                src_rect,
+            });
+            Ok(())
+        } else {
+            mask_with_stops(p, strip, &cache.strip_stops).map(|()| {
+                draw_img(&cache.output, strip);
+                p.pop();
+            })
+        };
         // 及时解绑输入，避免缓存的高斯模糊效果持有临时 CommandList。
         cache.blur.SetInput(0, None, true);
         strip_res?;

@@ -1,16 +1,27 @@
-// 静态离屏场景缓存键、玻璃背景版本号与稳态进度条脏矩形增量刷新判定。
+// 静态离屏场景缓存键、玻璃背景版本号、稳态声波/捕捉防抖与 1px 进度条量化判定。
 use crate::{
     model::{Model, Page},
     paint::{inside, rect, Paint, Rect},
 };
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    time::{Duration, Instant},
+};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+
+/// 稳态声波徽标刷新间隔（~6.25 Hz），避免仅声波可见时锁死高频整窗呈帧。
+pub(crate) const WAVE_FRAME_INTERVAL: Duration = Duration::from_millis(160);
+/// 瞬态连续重绘期间的静态缓存捕捉防抖窗口：连续两帧同键或超过防抖窗口才执行离屏拷贝。
+pub(crate) const STATIC_CAPTURE_DEBOUNCE: Duration = Duration::from_millis(120);
 
 #[derive(Default)]
 pub(crate) struct CacheState {
     pub slider_rect: Option<Rect>,
     pub wave_spots: Vec<(Rect, D2D1_COLOR_F)>,
     pub last_progress_q: Option<u32>,
+    pub last_wave_at: Option<Instant>,
+    pub pending_static_key: Option<u64>,
+    pub last_miss_at: Option<Instant>,
     pub dynamic_backdrop_seq: u64,
 }
 
@@ -19,10 +30,16 @@ impl CacheState {
         self.slider_rect = None;
         self.wave_spots.clear();
         self.last_progress_q = None;
+        self.last_wave_at = None;
+    }
+
+    pub fn clear_debounce(&mut self) {
+        self.pending_static_key = None;
+        self.last_miss_at = None;
     }
 }
 
-/// 仅在静止的非舞台浏览态启用整帧离屏静态缓存（排除舞台、波纹、弹层、编辑框及任意过渡动画）。
+/// 在静止的非舞台浏览态启用整帧离屏静态缓存（允许已稳态悬停在播放条或顶栏，排除拖动/擦洗与任意过渡动画）。
 pub(crate) fn static_cache_eligible(m: &Model) -> bool {
     let f = m.stage.frame;
     !m.stage.open
@@ -34,9 +51,6 @@ pub(crate) fn static_cache_eligible(m: &Model) -> bool {
         && m.shell.panel.is_none()
         && m.shell.edit.is_none()
         && m.shell.ttl <= 0.0
-        && m.shell.chrome.v <= 0.001
-        && m.shell.lift.v <= 0.001
-        && m.shell.glow.v <= 0.001
         && m.shell.scrub.v <= 0.001
         && m.shell.thumb.v <= 0.001
         && m.shell.stretch.v <= 0.001
@@ -51,6 +65,13 @@ pub(crate) fn static_cache_eligible(m: &Model) -> bool {
         && m.shell.focus.is_none()
         && !(inside(rect(152., 18., 74., 25.), m.cursor.0, m.cursor.1)
             && m.online.update_count() > 0)
+}
+
+fn rects_overlap_padded(a: Rect, b: Rect, pad: f32) -> bool {
+    a.right > b.left - pad
+        && a.left < b.right + pad
+        && a.bottom > b.top - pad
+        && a.top < b.bottom + pad
 }
 
 fn hash_page(page: Page, h: &mut impl Hasher) {
@@ -137,7 +158,7 @@ fn hash_common_backdrop(
     m.shell.scrolling.bars[1].opacity.v.to_bits().hash(h);
 }
 
-/// 静态整帧缓存键：包含除播放进度秒数外的全部画面输入。
+/// 静态整帧缓存键：仅纳入语义悬停与稳态动画值，剔除原始光标像素坐标以根治鼠标移动击穿缓存。
 pub(crate) fn static_scene_key(
     m: &Model,
     p: &Paint,
@@ -163,13 +184,24 @@ pub(crate) fn static_scene_key(
             t.album.hash(&mut h);
         }
     }
-    m.cursor.0.to_bits().hash(&mut h);
-    m.cursor.1.to_bits().hash(&mut h);
+    m.shell.chrome.v.to_bits().hash(&mut h);
+    m.shell.lift.v.to_bits().hash(&mut h);
+    m.shell.glow.v.to_bits().hash(&mut h);
+    m.shell.detail_tools.v.to_bits().hash(&mut h);
+    m.hit_slot(m.cursor.0, m.cursor.1).hash(&mut h);
+    m.shell.micro.hash_hover(m.cursor.0, m.cursor.1, &mut h);
+    (m.cursor.0 > w - 15. && m.cursor.1 >= 51.).hash(&mut h);
+    m.shell
+        .detail_zone
+        .is_some_and(|r| inside(r, m.cursor.0, m.cursor.1))
+        .hash(&mut h);
+    (m.online.update_count() > 0 && inside(rect(152., 18., 74., 25.), m.cursor.0, m.cursor.1))
+        .hash(&mut h);
     m.captured().hash(&mut h);
     h.finish()
 }
 
-/// 液态玻璃背景版本号：当底层页面静态时保持恒定，悬停播放条/标题栏或操作弹层时零模糊通道复用。
+/// 液态玻璃背景版本号：仅在玻璃取景区背后的真实语义内容变化时推进，鼠标在页面/侧栏/播放条游走保持高命中。
 pub(crate) fn backdrop_version(
     cache: &mut CacheState,
     m: &Model,
@@ -187,7 +219,6 @@ pub(crate) fn backdrop_version(
         || m.scroll != m.target
         || m.shell.carousels.moving()
         || m.crossfade < 1.0
-        || m.loading > 0.0
         || matches!(m.page, Page::Wall | Page::Flow);
     if backdrop_moving {
         cache.dynamic_backdrop_seq = cache.dynamic_backdrop_seq.wrapping_add(1);
@@ -195,9 +226,10 @@ pub(crate) fn backdrop_version(
     }
     let mut h = DefaultHasher::new();
     hash_common_backdrop(m, p, w, h_dip, dpi, eco_glass, &mut h);
-    // 仅当指针落在页面正文而非悬浮条/顶栏/弹层内时纳入指针坐标，避免卡片悬停改变背景后缓存陈旧。
+    // 仅当指针落在工作区内容且命中元素与悬浮播放条或顶栏玻璃取景区（含 40 DIP 模糊外扩）相交时纳入语义状态。
     let over_overlay = m.shell.panel.is_some()
         || m.shell.edit.is_some()
+        || m.cursor.0 < 240.
         || m.shell
             .bar
             .is_some_and(|r| inside(r, m.cursor.0, m.cursor.1))
@@ -205,14 +237,32 @@ pub(crate) fn backdrop_version(
             .area
             .is_some_and(|r| inside(r, m.cursor.0, m.cursor.1));
     if !over_overlay {
-        m.cursor.0.to_bits().hash(&mut h);
-        m.cursor.1.to_bits().hash(&mut h);
-        m.captured().hash(&mut h);
+        let zones = [m.shell.bar, m.shell.area];
+        if let Some((idx, r, action)) = m.hit_rect_slot(m.cursor.0, m.cursor.1) {
+            if zones
+                .into_iter()
+                .flatten()
+                .any(|z| rects_overlap_padded(r, z, 40.0))
+            {
+                (idx, action, m.captured()).hash(&mut h);
+            }
+        }
+        m.shell
+            .micro
+            .hash_hover_overlapping(zones, 40.0, m.cursor.0, m.cursor.1, &mut h);
+        if m.shell.detail_zone.is_some_and(|dz| {
+            zones
+                .into_iter()
+                .flatten()
+                .any(|z| rects_overlap_padded(dz, z, 40.0))
+        }) {
+            m.shell.detail_tools.v.to_bits().hash(&mut h);
+        }
     }
     h.finish() & !(1u64 << 63)
 }
 
-/// 按物理像素的 0.25 像素粒度量化进度条填充长度，消除视觉不可见步进触发的无意义重绘。
+/// 按 1.0 物理像素粒度量化进度条填充长度，将稳态播放呈帧频率降至视觉实际前进所需的约 2 Hz。
 pub(crate) fn quantize_slider_progress(m: &Model, slider_rect: Rect, scale: f32) -> u32 {
     let dur = m.duration();
     if dur <= 0.0001 {
@@ -220,7 +270,7 @@ pub(crate) fn quantize_slider_progress(m: &Model, slider_rect: Rect, scale: f32)
     }
     let ratio = (m.time() / dur).clamp(0.0, 1.0);
     let span_px = ((slider_rect.right - slider_rect.left) * scale).max(1.0);
-    (ratio * span_px * 4.0).round() as u32
+    (ratio * span_px).round() as u32
 }
 
 #[cfg(test)]
@@ -229,11 +279,21 @@ mod tests {
     use crate::model::Action;
 
     #[test]
-    fn static_eligibility_tracks_steady_non_stage_playback() {
+    fn static_eligibility_tracks_steady_non_stage_playback_and_settled_bar_hover() {
         let mut m = Model::fixture();
         m.tick(0.0);
         m.click(Action::Toggle);
         assert!(m.playing());
+        assert!(static_cache_eligible(&m));
+
+        // 光标停留在播放条或顶栏且悬停过渡已收敛时，仍应命中静态离屏缓存。
+        m.shell.bar = Some(rect(400., 760., 600., 52.));
+        m.cursor = (520., 780.);
+        for _ in 0..30 {
+            m.tick(0.016);
+        }
+        assert!(!m.shell.moving());
+        assert!(m.shell.lift.v >= 0.999);
         assert!(static_cache_eligible(&m));
 
         m.click(Action::Stage);
@@ -247,14 +307,15 @@ mod tests {
     }
 
     #[test]
-    fn slider_progress_quantization_skips_subpixel_jitter() {
+    fn slider_progress_quantization_uses_one_pixel_steps() {
         let mut m = Model::fixture();
         let slider = rect(400., 800., 360., 13.5);
         let q0 = quantize_slider_progress(&m, slider, 1.0);
-        // 56s 演示曲目在 360px 轨上 0.005s 仅移动 0.032px，量化值不变。
-        m.tick(0.005);
-        assert_eq!(q0, quantize_slider_progress(&m, slider, 1.0));
+        // 56s 演示曲目在 360px 轨上 0.05s 仅移动 0.32px（不足 0.5px），量化值保持不变。
         m.click(Action::Toggle);
+        m.tick(0.05);
+        assert_eq!(q0, quantize_slider_progress(&m, slider, 1.0));
+        // 推进 0.5s 约 3.2px，量化值前进。
         m.tick(0.5);
         assert_ne!(q0, quantize_slider_progress(&m, slider, 1.0));
     }

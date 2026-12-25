@@ -37,7 +37,7 @@ const DEMO: [&str; 14] = [
     "日落之前，我们慢一点",
     "让潮水写下今天",
 ];
-#[derive(PartialEq, Eq, Clone, Copy, Default, Debug)]
+#[derive(PartialEq, Eq, Hash, Clone, Copy, Default, Debug)]
 pub enum Page {
     #[default]
     Home,
@@ -58,7 +58,7 @@ pub enum Page {
     Browse(crate::pages::carousel::Row),
     Remote,
 }
-#[derive(PartialEq, Clone, Copy, Debug)]
+#[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]
 pub enum Action {
     Do(crate::shell::Cmd),
     Home,
@@ -226,11 +226,23 @@ impl Model {
             .saturating_sub(1)
     }
     pub fn hit(&self, x: f32, y: f32) -> Option<Action> {
+        self.hit_slot(x, y).map(|(_, a)| a)
+    }
+    pub fn hit_slot(&self, x: f32, y: f32) -> Option<(usize, Action)> {
         self.hotspots
             .iter()
+            .enumerate()
             .rev()
-            .find(|(r, _)| inside(*r, x, y))
-            .map(|(_, a)| *a)
+            .find(|(_, (r, _))| inside(*r, x, y))
+            .map(|(i, (_, a))| (i, *a))
+    }
+    pub fn hit_rect_slot(&self, x: f32, y: f32) -> Option<(usize, Rect, Action)> {
+        self.hotspots
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, (r, _))| inside(*r, x, y))
+            .map(|(i, (r, a))| (i, *r, *a))
     }
     pub fn register(&mut self, r: Rect, a: Action) {
         self.hotspots.push((r, a));

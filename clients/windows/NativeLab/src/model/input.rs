@@ -57,12 +57,34 @@ impl Model {
         }
     }
     pub fn pointer(&mut self, x: f32, y: f32) -> bool {
-        let edge = self.shell.scrolling.near(x) || self.shell.scrolling.near(self.cursor.0);
-        let prev = self.hit(self.cursor.0, self.cursor.1);
+        let old = self.cursor;
+        let near_old = self.shell.scrolling.near(old.0);
+        let near_new = self.shell.scrolling.near(x);
+        let scroll_edge = near_old != near_new
+            || (near_new && ((old.1 >= 51.) != (y >= 51.)
+                || self
+                    .shell
+                    .scrolling
+                    .bars
+                    .iter()
+                    .any(|b| b.opacity.v < 0.999)));
+        let prev = self.hit_slot(old.0, old.1);
         let tool_edge = self
             .shell
             .detail_zone
-            .is_some_and(|r| inside(r, x, y) != inside(r, self.cursor.0, self.cursor.1));
+            .is_some_and(|r| inside(r, x, y) != inside(r, old.0, old.1));
+        let bar_edge = self
+            .shell
+            .bar
+            .is_some_and(|r| inside(r, x, y) != inside(r, old.0, old.1));
+        let area_edge = self
+            .shell
+            .area
+            .is_some_and(|r| inside(r, x, y) != inside(r, old.0, old.1));
+        let micro_edge = self.shell.micro.hover_target_changed(old, (x, y));
+        let badge = crate::paint::rect(152., 18., 74., 25.);
+        let badge_edge = self.online.update_count() > 0
+            && inside(badge, x, y) != inside(badge, old.0, old.1);
         self.cursor = (x, y);
         let Some(p) = &mut self.press else {
             if self.page == Page::Wall && self.wave.is_none() && !self.stage.open {
@@ -71,11 +93,14 @@ impl Model {
                     .hover(matches!(self.hit(x, y), Some(Action::WallAlbum(_))));
                 return true;
             }
-            return edge
+            return scroll_edge
                 || tool_edge
+                || bar_edge
+                || area_edge
+                || micro_edge
+                || badge_edge
                 || (self.page == Page::Flow && self.shell.panel.is_none() && !self.stage.open)
-                || prev != self.hit(x, y)
-                || self.shell.bar.is_some_and(|r| inside(r, x, y));
+                || prev != self.hit_slot(x, y);
         };
         p.dragging |= self.shell.carousels.drag(x, y);
         let dt = p.at.elapsed().as_secs_f32().max(0.001);

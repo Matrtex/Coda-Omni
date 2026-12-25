@@ -54,6 +54,81 @@ impl Interactions {
             e.seen = false;
         }
     }
+    /// 检测指定区域内是否有正在播放悬停/按压过渡的交互元素。
+    pub fn moving_in(&self, zone: Rect) -> bool {
+        self.active.iter().any(|e| {
+            e.seen
+                && (e.hover.active() || e.press.active() || e.pulse > 0.)
+                && e.r.right > zone.left
+                && e.r.left < zone.right
+                && e.r.bottom > zone.top
+                && e.r.top < zone.bottom
+        })
+    }
+    /// 检测指针移动是否跨越任意可见交互元素的命中边界（含共享 Action 的封面缩略图）。
+    pub fn hover_target_changed(&self, old: (f32, f32), new: (f32, f32)) -> bool {
+        self.active
+            .iter()
+            .any(|e| e.seen && inside(e.r, old.0, old.1) != inside(e.r, new.0, new.1))
+    }
+    /// 仅哈希当前悬停或处于活动态的语义交互状态，消除原始光标像素坐标对静态缓存键的抖动。
+    pub fn hash_hover(&self, x: f32, y: f32, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        for (idx, e) in self.active.iter().enumerate() {
+            if !e.seen {
+                continue;
+            }
+            let over = inside(e.r, x, y);
+            if over || e.hover.v > 0.001 || e.press.v > 0.001 {
+                (
+                    idx,
+                    e.kind as u8,
+                    e.action,
+                    over,
+                    e.hover.v.to_bits(),
+                    e.press.v.to_bits(),
+                )
+                    .hash(h);
+            }
+        }
+    }
+    /// 仅哈希与给定玻璃取景区（含模糊外扩边距）相交的活动交互元素，避免远离玻璃的悬停击穿模糊缓存。
+    pub fn hash_hover_overlapping(
+        &self,
+        zones: [Option<Rect>; 2],
+        pad: f32,
+        x: f32,
+        y: f32,
+        h: &mut impl std::hash::Hasher,
+    ) {
+        use std::hash::Hash;
+        for (idx, e) in self.active.iter().enumerate() {
+            if !e.seen {
+                continue;
+            }
+            let overlaps = zones.into_iter().flatten().any(|z| {
+                e.r.right > z.left - pad
+                    && e.r.left < z.right + pad
+                    && e.r.bottom > z.top - pad
+                    && e.r.top < z.bottom + pad
+            });
+            if !overlaps {
+                continue;
+            }
+            let over = inside(e.r, x, y);
+            if over || e.hover.v > 0.001 || e.press.v > 0.001 {
+                (
+                    idx,
+                    e.kind as u8,
+                    e.action,
+                    over,
+                    e.hover.v.to_bits(),
+                    e.press.v.to_bits(),
+                )
+                    .hash(h);
+            }
+        }
+    }
     // 快速点击的按下和抬起可能落在同一次消息泵，至少保留一次按压的可见时间。
     pub fn pulse(&mut self, a: Action) {
         for e in self.active.iter_mut().filter(|e| e.action == a) {

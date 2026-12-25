@@ -154,7 +154,46 @@ impl Scene {
         let end = items
             .len()
             .min(((bounds.right - bounds.left + offset) / step).ceil() as usize + 1);
-        optics::draw(&self.p, bounds, edges, || {
+        let strip_key = edges.1.then(|| {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let right_zone = rect(
+                bounds.right - 120.,
+                bounds.top - 16.,
+                136.,
+                bounds.bottom - bounds.top + 32.,
+            );
+            let right_edge_active = inside(right_zone, m.cursor.0, m.cursor.1);
+            let strip_dynamic = m.shell.micro.moving_in(right_zone)
+                || (right_edge_active && m.loading > 0.0)
+                || (m.playing()
+                    && items.iter().enumerate().take(end).skip(first).any(|(n, &it)| {
+                        let inset = if row == Row::Mine { 10. } else { 4. };
+                        let x = X + inset + n as f32 * step - offset;
+                        x + w > bounds.right - 96.
+                            && super::play_button::is_item_playing(m, it)
+                    }));
+            if strip_dynamic {
+                return None;
+            }
+            let mut hasher = DefaultHasher::new();
+            (row as u8).hash(&mut hasher);
+            (bounds.right - bounds.left).to_bits().hash(&mut hasher);
+            (bounds.bottom - bounds.top).to_bits().hash(&mut hasher);
+            self.gpu.dpi().hash(&mut hasher);
+            m.light.hash(&mut hasher);
+            edges.0.hash(&mut hasher);
+            offset.to_bits().hash(&mut hasher);
+            self.p.albums.loaded_revision().hash(&mut hasher);
+            m.media.revision.hash(&mut hasher);
+            m.online.hash_ui(&mut hasher);
+            m.playing().hash(&mut hasher);
+            m.display_index().hash(&mut hasher);
+            if right_edge_active {
+                m.hit_slot(m.cursor.0, m.cursor.1).hash(&mut hasher);
+            }
+            Some(hasher.finish())
+        }).flatten();
+        optics::draw_cached(&self.p, bounds, edges, strip_key, || {
             for (n, &item) in items.iter().enumerate().take(end).skip(first) {
                 let inset = if row == Row::Mine { 10. } else { 4. };
                 let x = X + inset + n as f32 * step - offset;

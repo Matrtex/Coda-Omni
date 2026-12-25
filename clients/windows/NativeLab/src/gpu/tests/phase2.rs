@@ -144,5 +144,35 @@ fn static_scene_cache_skips_unchanged_ticks_and_updates_progress_dirty_rect() ->
     m.tick(2.0);
     assert!(scene.frame_interactive(&mut m, false)?);
     assert_eq!(scene.gpu.blur_cache_stats(), stats_after_first);
+
+    // 1. 空白区逐像素移动鼠标不触发脏标记、不击穿静态缓存与玻璃模糊缓存。
+    m.cursor = (300.0, 200.0);
+    assert!(!m.pointer(301.0, 200.0));
+    assert!(!m.pointer(305.0, 204.0));
+    assert!(!scene.frame_interactive(&mut m, false)?);
+    assert_eq!(scene.gpu.blur_cache_stats(), stats_after_first);
+
+    // 2. 光标停留在播放条空白底面上并收敛后，仍命中静态离屏缓存且条内微移零重绘。
+    let bar = m.shell.bar.expect("floating bar rect recorded");
+    let settle_x = bar.left + 165.0;
+    let settle_y = (bar.top + bar.bottom) * 0.5;
+    assert!(m.pointer(settle_x, settle_y));
+    for _ in 0..30 {
+        m.tick(0.016);
+    }
+    assert!(!m.shell.moving());
+    assert!(m.shell.lift.v >= 0.999);
+    // 防抖窗口内首帧记录待稳定键，第二帧稳定后建立静态缓存。
+    assert!(scene.frame_interactive(&mut m, false)?);
+    assert!(scene.frame_interactive(&mut m, false)?);
+    let stats_bar_settled = scene.gpu.blur_cache_stats();
+    assert!(!m.pointer(settle_x + 1.0, settle_y));
+    assert!(!scene.frame_interactive(&mut m, false)?);
+    assert_eq!(scene.gpu.blur_cache_stats(), stats_bar_settled);
+
+    // 播放条悬停稳态下推进进度仍走脏矩形增量刷新，零新增模糊。
+    m.tick(2.0);
+    assert!(scene.frame_interactive(&mut m, false)?);
+    assert_eq!(scene.gpu.blur_cache_stats(), stats_bar_settled);
     Ok(())
 }

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf};
 pub use tween::Tween;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Panel {
     Quit,
     Qr,
@@ -31,7 +31,7 @@ pub enum Panel {
     Flip,
     Sleep,
 }
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Edit {
     Note(usize),
     Proxy,
@@ -40,7 +40,7 @@ pub enum Edit {
     Rename(usize),
     Hub,
 }
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Cmd {
     Proxy(crate::proxy::OptionKey),
     Go(Page),

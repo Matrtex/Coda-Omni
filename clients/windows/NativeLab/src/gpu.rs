@@ -11,7 +11,7 @@ mod targets;
 #[cfg(test)]
 mod tests;
 
-pub use pacing::pace_frame;
+pub use pacing::{frame_remaining_ms, pace_frame};
 
 use crate::window_rect::FrameLayout;
 use effects::{Effect, Effects, Pass};

@@ -9,7 +9,7 @@ use crate::{
     stage,
     window_rect::FrameLayout,
 };
-use std::path::Path;
+use std::{path::Path, time::Instant};
 use windows::{core::Result, Win32::Foundation::HWND};
 
 pub struct Scene {
@@ -77,6 +77,8 @@ impl Scene {
         self.w = layout.content_w_dip;
         self.h = layout.content_h_dip;
         self.cache.reset();
+        self.cache.clear_debounce();
+        self.p.carousel_optics.clear_strips();
         Ok(())
     }
 
@@ -120,11 +122,13 @@ impl Scene {
                 if let Some(slider_rect) = self.cache.slider_rect {
                     let progress_q =
                         cache::quantize_slider_progress(m, slider_rect, self.gpu.scale());
-                    if allow_skip
-                        && capture.is_none()
-                        && self.cache.wave_spots.is_empty()
-                        && self.cache.last_progress_q == Some(progress_q)
-                    {
+                    let progress_changed = self.cache.last_progress_q != Some(progress_q);
+                    let wave_due = !self.cache.wave_spots.is_empty()
+                        && self
+                            .cache
+                            .last_wave_at
+                            .is_none_or(|t| t.elapsed() >= cache::WAVE_FRAME_INTERVAL);
+                    if allow_skip && capture.is_none() && !progress_changed && !wave_due {
                         return Ok(false);
                     }
                     if wait_for_frame {
@@ -171,6 +175,9 @@ impl Scene {
             res?;
         }
         self.cache.last_progress_q = Some(progress_q);
+        if !self.cache.wave_spots.is_empty() {
+            self.cache.last_wave_at = Some(Instant::now());
+        }
         self.gpu.set_theme(m.light);
         self.gpu.finish(None, capture, true)
     }
@@ -327,17 +334,32 @@ impl Scene {
                     self.gpu.dpi(),
                     self.gpu.eco_glass(),
                 );
-                self.gpu.capture_static_cache(key)?;
-                self.cache.slider_rect = Some(slider_rect);
-                self.cache.wave_spots = wave_spots.clone();
-                self.cache.last_progress_q = Some(cache::quantize_slider_progress(
-                    m,
-                    slider_rect,
-                    self.gpu.scale(),
-                ));
+                let now = Instant::now();
+                let stable = self.cache.pending_static_key == Some(key)
+                    || self
+                        .cache
+                        .last_miss_at
+                        .is_none_or(|t| now.duration_since(t) >= cache::STATIC_CAPTURE_DEBOUNCE);
+                self.cache.pending_static_key = Some(key);
+                self.cache.last_miss_at = Some(now);
+                if stable {
+                    self.gpu.capture_static_cache(key)?;
+                    self.cache.slider_rect = Some(slider_rect);
+                    self.cache.wave_spots = wave_spots.clone();
+                    self.cache.last_progress_q = Some(cache::quantize_slider_progress(
+                        m,
+                        slider_rect,
+                        self.gpu.scale(),
+                    ));
+                    self.cache.last_wave_at = (!wave_spots.is_empty()).then_some(now);
+                } else {
+                    self.gpu.invalidate_static_cache();
+                    self.cache.reset();
+                }
             } else {
                 self.gpu.invalidate_static_cache();
                 self.cache.reset();
+                self.cache.clear_debounce();
             }
             let hotspot_count = m.hotspots.len();
             slider::draw(&self.p, m, slider_rect, Style::Slim, m.light)?;
@@ -348,6 +370,8 @@ impl Scene {
         } else {
             self.gpu.invalidate_static_cache();
             self.cache.reset();
+            self.cache.last_miss_at = Some(Instant::now());
+            self.cache.pending_static_key = None;
         }
         self.gpu.set_theme(m.light);
         if sync_resize {

@@ -22,7 +22,7 @@ const PROBE_TOP: f32 = 12.;
 const PROBE_H: f32 = 34.;
 const PROBE_GAP: f32 = 8.;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OptionKey {
     System,
     Direct,
