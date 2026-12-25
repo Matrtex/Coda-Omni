@@ -1,6 +1,16 @@
 // 用临时无声 PCM 文件验证逐批导入、切曲竞态和播放时钟，隔离正式应用曲库。
 
 use super::*;
+#[path = "handoff_tests.rs"]
+mod handoff_tests;
+#[path = "legacy_tests.rs"]
+mod legacy_tests;
+#[path = "lyric_tests.rs"]
+mod lyric_tests;
+#[path = "quality_tests.rs"]
+mod quality_tests;
+#[path = "restore_tests.rs"]
+mod restore_tests;
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -165,6 +175,7 @@ fn rejects_oversized_lrc() {
 fn silent_device_pause_seek_and_end() {
     let dir = Fixture::new();
     let mut media = Media::default();
+    media.mode = PlayMode::Sequence;
     let path = dir.wav("静音");
     media.import(vec![path.clone()]);
     wait(&mut media, |m| !m.importing);
@@ -234,11 +245,11 @@ fn stale_same_index_callback_cannot_replace_pending_reimport() {
     let old_path = jobs.try_recv().unwrap();
     media.import(vec![path]);
     wait(&mut media, |m| !m.importing);
-    tx.send((vec![(0.0, "过期".into())], vec![5.0])).unwrap();
+    tx.send(lyrics::parse("[00:00]过期")).unwrap();
     media.poll();
     assert!(media.lyrics.is_empty() && media.lyric_end.is_empty());
     assert_eq!(jobs.try_recv().unwrap(), old_path);
-    tx.send((vec![(1.0, "新行".into())], vec![2.125])).unwrap();
+    tx.send(lyrics::parse("[00:01]新行\n[00:02.125]")).unwrap();
     media.poll();
     assert_eq!(media.lyrics, vec![(1.0, "新行".into())]);
     assert_eq!(media.lyric_end, vec![2.125]);

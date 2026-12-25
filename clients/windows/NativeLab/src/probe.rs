@@ -12,15 +12,54 @@ use windows::{
 pub fn capture(hwnd: HWND, out: &Path) -> Result<()> {
     fs::create_dir(out)?;
     let mut s = Scene::new(hwnd, 1300, 840, 96)?;
-    let mut m = Model::new();
+    let mut m = Model::fixture();
     let save = |scene: &mut Scene, model: &mut Model, name: &str| {
         scene.frame(model, Some(&out.join(name)))
     };
+    let mut empty = Model::new();
+    save(&mut s, &mut empty, "empty.bmp")?;
+    if empty.count() != 0 || empty.demo() {
+        return Err(Error::new(E_FAIL, "空曲库混入样本"));
+    }
+    for (page, name) in [
+        (crate::model::Page::Settings, "settings.bmp"),
+        (crate::model::Page::Sources, "sources.bmp"),
+        (crate::model::Page::Search, "search.bmp"),
+    ] {
+        empty.navigate(page);
+        save(&mut s, &mut empty, name)?;
+    }
     save(&mut s, &mut m, "home.bmp")?;
-    m.cursor = (1252., 41.);
+    let rail = m
+        .hotspots
+        .iter()
+        .rev()
+        .find(|(_, a)| *a == Action::Seek)
+        .unwrap()
+        .0;
+    let (x, y) = (
+        (rail.left + rail.right) * 0.5,
+        (rail.top + rail.bottom) * 0.5,
+    );
+    m.pointer(x, y);
+    m.tick(0.25);
+    save(&mut s, &mut m, "scrub-hover.bmp")?;
+    m.down(x, y);
+    m.pointer(x + 51., y);
+    m.tick(0.25);
+    save(&mut s, &mut m, "scrub-drag.bmp")?;
+    m.up(x + 51., y, true);
+    m.cursor = (1190., 23.);
+    m.tick(0.35);
     save(&mut s, &mut m, "hover.bmp")?;
-    m.down(1252., 41.);
-    m.up(1252., 41., false);
+    let toggle = m
+        .hotspots
+        .iter()
+        .find(|(_, a)| *a == Action::Theme)
+        .unwrap()
+        .0;
+    m.down(toggle.left + 10., toggle.top + 10.);
+    m.up(toggle.left + 10., toggle.top + 10., false);
     save(&mut s, &mut m, "first.bmp")?;
     if fs::read(out.join("first.bmp"))? != fs::read(out.join("hover.bmp"))? {
         return Err(Error::new(E_FAIL, "波纹首帧跳变"));
@@ -29,11 +68,24 @@ pub fn capture(hwnd: HWND, out: &Path) -> Result<()> {
     save(&mut s, &mut m, "wave.bmp")?;
     m.tick(0.78);
     save(&mut s, &mut m, "dark.bmp")?;
+    m.navigate(crate::model::Page::Flow);
+    m.tick(0.38);
+    save(&mut s, &mut m, "flow.bmp")?;
+    m.show_panel(crate::shell::Panel::Flip);
+    m.tick(0.33);
+    save(&mut s, &mut m, "flip.bmp")?;
+    m.hide_panel();
+    m.tick(0.30);
     m.click(Action::Wall);
     m.tick(0.04);
     save(&mut s, &mut m, "wall.bmp")?;
-    m.down(590., 795.);
-    m.up(590., 795., false);
+    m.media.queue = (0..m.count()).collect();
+    m.show_panel(crate::shell::Panel::Queue);
+    m.tick(0.34);
+    save(&mut s, &mut m, "queue.bmp")?;
+    m.hide_panel();
+    m.tick(0.33);
+    m.click(Action::Stage);
     m.tick(0.08);
     save(&mut s, &mut m, "open.bmp")?;
     m.tick(0.38);

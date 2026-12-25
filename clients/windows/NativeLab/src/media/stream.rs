@@ -1,0 +1,234 @@
+// 只接受本机 Bridge 临时音频票据，合并同一来源的重复解析并隔离延迟歌词。
+
+use super::{lyrics::MAX_LRC, Media, Track};
+use std::collections::HashSet;
+use std::sync::Arc;
+
+pub(super) struct Stream {
+    pub url: String,
+    pub lyrics: Arc<str>,
+    pub(super) suspended: bool,
+}
+
+pub(super) fn valid_ticket(url: &str) -> bool {
+    let Some((port, ticket)) = url
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|s| s.split_once("/api/proxy/audio?ticket="))
+    else {
+        return false;
+    };
+    port.bytes().all(|c| c.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|p| p > 0)
+        && ticket.len() == 32
+        && ticket.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+impl Media {
+    pub fn prepare_stream(&mut self, key: &str, mut track: Track) -> usize {
+        track.path.clear();
+        if !track.duration.is_finite() || track.duration < 0. {
+            track.duration = 0.;
+        }
+        if let Some(&i) = self.stream_keys.get(key) {
+            self.tracks[i] = track;
+            return i;
+        }
+        let i = self.tracks.len();
+        self.tracks.push(track);
+        self.stream_keys.insert(key.into(), i);
+        self.streams.insert(
+            i,
+            Stream {
+                url: String::new(),
+                lyrics: Arc::from(""),
+                suspended: false,
+            },
+        );
+        i
+    }
+
+    pub fn take_restored_streams(&mut self) -> Vec<(usize, String, String)> {
+        std::mem::take(&mut self.restored_streams)
+    }
+
+    pub fn has_pending_stream(&self) -> bool {
+        self.pending_stream == Some(self.current)
+    }
+
+    pub fn take_pending_stream(&mut self) -> Option<usize> {
+        self.pending_stream.take()
+    }
+
+    pub fn play_stream(
+        &mut self,
+        key: &str,
+        track: Track,
+        url: &str,
+        lyrics: &str,
+    ) -> Option<usize> {
+        let i = self.bind_stream(key, track, url, lyrics)?;
+        self.toggle();
+        Some(i)
+    }
+
+    pub(super) fn bind_stream(
+        &mut self,
+        key: &str,
+        track: Track,
+        url: &str,
+        lyrics: &str,
+    ) -> Option<usize> {
+        if key.is_empty() || key.len() > 4096 || !valid_ticket(url) {
+            return None;
+        }
+        let i = self.prepare_stream(key, track);
+        let old = self.streams.remove(&i);
+        let lyrics = if !lyrics.is_empty() && lyrics.len() <= MAX_LRC {
+            Arc::from(lyrics)
+        } else {
+            old.map_or_else(|| Arc::from(""), |s| s.lyrics)
+        };
+        self.streams.insert(
+            i,
+            Stream {
+                url: url.into(),
+                lyrics,
+                suspended: false,
+            },
+        );
+        self.trim_lyrics(i);
+        // 同曲换票时沿用刚恢复或等待期间拖动后的进度，首次打开解码器前完成定位。
+        let resume = (self.current == i && self.queue.contains(&i)).then_some(self.position);
+        self.player = None;
+        self.playing = false;
+        self.select(i);
+        if let Some(seconds) = resume {
+            self.seek(seconds);
+        }
+        Some(i)
+    }
+
+    pub fn suspend_streams(&mut self, ids: &[usize]) {
+        let mut current = false;
+        for &i in ids {
+            let Some(stream) = self.streams.get_mut(&i) else {
+                continue;
+            };
+            stream.url = String::new();
+            stream.lyrics = Arc::from("");
+            stream.suspended = true;
+            if self.pending_stream == Some(i) {
+                self.pending_stream = None;
+            }
+            current |= self.current == i;
+        }
+        if current && !self.queue.is_empty() {
+            // 取消旧解码器与歌词任务，保留原曲、进度及监听记录以供用户重试。
+            let saved = (self.position, self.duration);
+            self.playing = false;
+            self.started = false;
+            self.choose(self.current);
+            (self.position, self.duration) = saved;
+            self.status = "音乐来源暂不可用，请稍后重试".into();
+            self.changed();
+        }
+    }
+
+    pub fn invalidate_source(&mut self, source: &str) {
+        if source.is_empty() {
+            return;
+        }
+        // 缓存可能还在按批恢复。即使当前没有映射，也要拦下旧会话里迟到的引用。
+        if self.restoring {
+            self.revoked_sources.insert(source.into());
+        }
+        let prefix = format!("{}:{source}:", source.len());
+        let ids: Vec<_> = self
+            .stream_keys
+            .iter()
+            .filter_map(|(key, &i)| key.starts_with(&prefix).then_some(i))
+            .collect();
+        self.invalidate_streams(&ids);
+    }
+
+    pub(super) fn invalidate_streams(&mut self, ids: &[usize]) {
+        let retired = ids
+            .iter()
+            .copied()
+            .filter(|i| self.streams.contains_key(i))
+            .collect::<HashSet<_>>();
+        if retired.is_empty() {
+            return;
+        }
+        self.stream_keys.retain(|_, i| !retired.contains(i));
+        self.restored_streams
+            .retain(|(i, _, _)| !retired.contains(i));
+        for &i in &retired {
+            self.streams.remove(&i);
+            // 不移动其他索引，避免并发封面任务或 UI 引用误指向下一条曲目。
+            self.tracks[i] = Track {
+                path: Default::default(),
+                title: String::new(),
+                artist: String::new(),
+                album: String::new(),
+                duration: 0.,
+            };
+        }
+        let keep = |i: &usize| !retired.contains(i);
+        self.queue.retain(keep);
+        self.favorites.retain(keep);
+        self.history.retain(keep);
+        self.records.retain(|s| keep(&s.track));
+        for list in &mut self.playlists {
+            list.tracks.retain(keep);
+        }
+        if self
+            .pending_stream
+            .as_ref()
+            .is_some_and(|i| retired.contains(i))
+        {
+            self.pending_stream = None;
+        }
+        if retired.contains(&self.current) {
+            self.observed = None;
+            self.listened = Default::default();
+            self.player = None;
+            self.playing = false;
+            if let Some(&next) = self.queue.first() {
+                self.choose(next);
+            } else {
+                self.reset_track();
+            }
+            self.status = "音乐来源已切换".into();
+        }
+        self.revision = self.revision.wrapping_add(1);
+        self.changed();
+    }
+
+    pub fn apply_lyrics(&mut self, lyrics: &str) {
+        if self.queue.is_empty() || lyrics.is_empty() || lyrics.len() > MAX_LRC {
+            return;
+        }
+        if let Some(stream) = self.streams.get_mut(&self.current) {
+            if stream.suspended {
+                return;
+            }
+            stream.lyrics = Arc::from(lyrics);
+            self.trim_lyrics(self.current);
+            self.request_lyrics();
+        }
+    }
+
+    fn trim_lyrics(&mut self, keep: usize) {
+        let mut budget = 8 * MAX_LRC - self.streams[&keep].lyrics.len();
+        for (&i, stream) in &mut self.streams {
+            if i == keep {
+                continue;
+            }
+            if stream.lyrics.len() > budget {
+                stream.lyrics = Arc::from("");
+            }
+            budget -= stream.lyrics.len();
+        }
+    }
+}

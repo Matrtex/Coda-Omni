@@ -45,19 +45,23 @@ pub fn transform(scale: f32, x: f32, y: f32) -> Matrix3x2 {
 pub enum Font {
     Text,
     Bold,
+    Center,
     Icon,
 }
 type LayoutKey = (String, Font, u32, u32, u32);
 pub struct Paint {
     pub dc: ID2D1DeviceContext,
     pub albums: crate::album::Albums,
+    pub(crate) flow: crate::flow::Materials,
+    logos: RefCell<HashMap<(bool, bool), ID2D1Bitmap1>>,
+    icons: crate::glyphs::Icons,
     pub local_theme: Option<bool>,
-    depth: Depth,
+    pub(crate) depth: Depth,
     brush: ID2D1SolidColorBrush,
     factory: IDWriteFactory,
     cache: RefCell<HashMap<LayoutKey, IDWriteTextLayout>>,
-    art: RefCell<HashMap<(usize, bool), ID2D1Bitmap1>>,
-    ramp: Vec<ID2D1SolidColorBrush>,
+    pub(crate) art: RefCell<HashMap<(usize, bool), ID2D1Bitmap1>>,
+    pub(crate) ramp: Vec<ID2D1SolidColorBrush>,
 }
 
 impl Paint {
@@ -74,7 +78,10 @@ impl Paint {
             Ok(Self {
                 depth: Depth::new(dc)?,
                 dc: dc.clone(),
+                logos: Default::default(),
+                icons: crate::glyphs::Icons::new(dc)?,
                 albums: Default::default(),
+                flow: Default::default(),
                 local_theme: None,
                 brush: dc.CreateSolidColorBrush(&rgba(0, 1.), None)?,
                 factory,
@@ -112,6 +119,9 @@ impl Paint {
                 None,
             );
         }
+    }
+    pub fn poster_grain(&self, r: Rect, light: bool, opacity: f32) {
+        self.icons.poster(&self.dc, r, light, opacity)
     }
     pub fn clip(&self, r: Rect) {
         unsafe { self.dc.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED) }
@@ -157,7 +167,7 @@ impl Paint {
             )?;
             fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            if font == Font::Icon {
+            if matches!(font, Font::Icon | Font::Center) {
                 fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?
             }
             let text: Vec<_> = s.encode_utf16().collect();
@@ -172,6 +182,9 @@ impl Paint {
     }
     pub fn text(&self, s: &str, r: Rect, size: f32, font: Font, col: u32, a: f32) -> Result<()> {
         if s.is_empty() || r.right <= r.left {
+            return Ok(());
+        }
+        if font == Font::Icon && self.icons.draw(&self.dc, s, r, size, rgba(col, a))? {
             return Ok(());
         }
         let layout = self.layout(s, font, size, r)?;
@@ -189,12 +202,33 @@ impl Paint {
         }
         Ok(())
     }
+    pub fn wrapped(&self, s: &str, r: Rect, size: f32, col: u32, a: f32) -> Result<()> {
+        if s.is_empty() {
+            return Ok(());
+        }
+        let layout = self.layout(s, Font::Text, size, r)?;
+        unsafe {
+            layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            self.brush.SetColor(&rgba(col, a));
+            self.dc.DrawTextLayout(
+                Vector2 {
+                    X: r.left,
+                    Y: r.top,
+                },
+                &layout,
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+            layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        }
+        Ok(())
+    }
     pub fn faded(&self, s: &str, r: Rect, opacity: f32, blur: f32) -> Result<()> {
-        let layout = self.layout(s, Font::Bold, 28., r)?;
+        let layout = self.layout(s, Font::Bold, 26.5, r)?;
         self.depth.draw(&layout, r, opacity, blur)
     }
     pub fn lyrics(&self, s: &str, r: Rect, cursor: f32) -> Result<()> {
-        let layout = self.layout(s, Font::Bold, 28., r)?;
+        let layout = self.layout(s, Font::Bold, 26.5, r)?;
         let mut index = 0;
         unsafe {
             for (i, ch) in s.graphemes(true).enumerate() {
@@ -316,7 +350,7 @@ impl Paint {
     pub fn pop(&self) {
         unsafe { self.dc.PopLayer() }
     }
-    fn squircle(&self, r: Rect, radius: f32) -> Result<ID2D1Geometry> {
+    pub(crate) fn squircle(&self, r: Rect, radius: f32) -> Result<ID2D1Geometry> {
         let half = 0.5 * (r.right - r.left).min(r.bottom - r.top);
         let t = radius.min(half);
         let k = ((half / t - 1.) / 0.6).clamp(0., 1.);
@@ -375,5 +409,38 @@ impl Paint {
             sink.Close()?;
             path.cast()
         }
+    }
+}
+
+impl Paint {
+    pub fn logo(&self, r: Rect, light: bool) -> Result<()> {
+        self.brand(r, light, false)
+    }
+    pub fn brand(&self, r: Rect, light: bool, full: bool) -> Result<()> {
+        use windows::Win32::{Graphics::Imaging::*, System::Com::*};
+        let mut cache = self.logos.borrow_mut();
+        unsafe {
+            if let std::collections::hash_map::Entry::Vacant(slot) = cache.entry((light, full)) {
+                let bytes: &[u8] = if full && light {
+                    include_bytes!("../../CodaOmni.Windows/Assets/logo-light.png")
+                } else if full {
+                    include_bytes!("../../CodaOmni.Windows/Assets/logo-dark.png")
+                } else if light {
+                    include_bytes!("../../CodaOmni.Windows/Assets/logo-mark-light.png")
+                } else {
+                    include_bytes!("../../CodaOmni.Windows/Assets/logo-mark-dark.png")
+                };
+                let wic: IWICImagingFactory =
+                    CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+                if let Some(pixels) = crate::covers::decode(&wic, bytes) {
+                    slot.insert(crate::album::upload(&self.dc, &pixels)?);
+                }
+            }
+            if let Some(b) = cache.get(&(light, full)) {
+                self.dc
+                    .DrawBitmap(b, Some(&r), 1., D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+            }
+        }
+        Ok(())
     }
 }

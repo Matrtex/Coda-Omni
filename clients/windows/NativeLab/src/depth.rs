@@ -1,6 +1,9 @@
 // 用独立的预乘透明字形位图和高斯模糊构建歌词景深，保留外层图层与坐标变换。
 
-use std::{cell::RefCell, collections::VecDeque};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+};
 use windows::{
     core::{Interface, Result},
     Win32::Graphics::{
@@ -29,6 +32,7 @@ struct Row {
 pub struct Depth {
     dc: ID2D1DeviceContext,
     brush: ID2D1SolidColorBrush,
+    light: Cell<Option<bool>>,
     blur: ID2D1Effect,
     fade: ID2D1Effect,
     output: ID2D1Image,
@@ -44,11 +48,35 @@ impl Depth {
             Ok(Self {
                 dc: dc.clone(),
                 brush: dc.CreateSolidColorBrush(&WHITE, None)?,
+                light: Cell::default(),
                 blur,
                 output: fade.GetOutput()?,
                 fade,
                 rows: RefCell::default(),
             })
+        }
+    }
+
+    // 切换明暗时逐字笔刷与离屏景深同步换色，旧色的模糊字形不能跨极性复用。
+    pub fn palette(&self, light: bool, ramp: &[ID2D1SolidColorBrush]) {
+        if self.light.replace(Some(light)) == Some(light) {
+            return;
+        }
+        self.rows.borrow_mut().clear();
+        let (color, min, max) = if light {
+            (0x3a3a3c, 78., 220.)
+        } else {
+            (0xffffff, 104., 255.)
+        };
+        unsafe {
+            self.brush.SetColor(&crate::paint::rgba(
+                if light { 0x525257 } else { 0xffffff },
+                1.,
+            ));
+            for (i, brush) in ramp.iter().enumerate() {
+                let k = i as f32 / (ramp.len() - 1).max(1) as f32;
+                brush.SetColor(&crate::paint::rgba(color, (min + (max - min) * k) / 255.));
+            }
         }
     }
 
@@ -84,13 +112,13 @@ impl Depth {
             )?;
             target.SetDpi(x, y);
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            let white = target.CreateSolidColorBrush(&WHITE, None)?;
+            let ink = target.CreateSolidColorBrush(&self.brush.GetColor(), None)?;
             target.BeginDraw();
             target.Clear(None);
             target.DrawTextLayout(
                 Vector2::default(),
                 layout,
-                &white,
+                &ink,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
             );
             target.EndDraw(None, None)?;

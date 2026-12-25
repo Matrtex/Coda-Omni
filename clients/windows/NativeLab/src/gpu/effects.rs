@@ -1,5 +1,8 @@
 // 在 D2D 提交间隙复用 D3D11 着色器、采样器和常量缓冲。
-use super::{Snapshot, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
+use super::{
+    surface::{grain_map, Optics},
+    Snapshot, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
+};
 use std::mem::size_of;
 use windows::{
     core::{Error, Result},
@@ -16,7 +19,7 @@ pub(super) struct Effect {
     pub half_size: [f32; 2],
     pub radius: f32,
     pub fade: f32,
-    pub padding: [f32; 2],
+    pub backdrop_origin: [f32; 2],
     pub phase: [f32; 4],
 }
 
@@ -53,7 +56,20 @@ impl Effect {
     }
 }
 
+pub(super) enum Pass<'a> {
+    Wave(&'a Snapshot),
+    Prepare,
+    Horizontal(&'a Snapshot),
+    Vertical(&'a Snapshot),
+    Glass(&'a Snapshot),
+}
+
 pub(super) struct Effects {
+    prepare: ID3D11PixelShader,
+    horizontal: ID3D11PixelShader,
+    vertical: ID3D11PixelShader,
+    grain: ID3D11ShaderResourceView,
+    optics: ID3D11Buffer,
     triangle: ID3D11VertexShader,
     glass: ID3D11PixelShader,
     wave: ID3D11PixelShader,
@@ -90,7 +106,21 @@ impl Effects {
             };
             let mut constants = None;
             device.CreateBuffer(&buffer, None, Some(&mut constants))?;
+            let mut optics = None;
+            device.CreateBuffer(
+                &D3D11_BUFFER_DESC {
+                    ByteWidth: size_of::<Optics>() as u32,
+                    ..buffer
+                },
+                None,
+                Some(&mut optics),
+            )?;
             Ok(Self {
+                prepare: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/prepare.cso")))?,
+                horizontal: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/horizontal.cso")))?,
+                vertical: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/vertical.cso")))?,
+                grain: grain_map(device)?,
+                optics: optics.ok_or_else(Error::empty)?,
                 triangle: triangle.ok_or_else(Error::empty)?,
                 wave: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/wave.cso")))?,
                 glass: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/glass.cso")))?,
@@ -100,40 +130,64 @@ impl Effects {
         }
     }
 
+    pub fn bind_optics(&self, ctx: &ID3D11DeviceContext, optics: &Optics) {
+        unsafe {
+            ctx.UpdateSubresource(
+                &self.optics,
+                0,
+                None,
+                std::ptr::from_ref(optics).cast(),
+                0,
+                0,
+            );
+        }
+    }
+
     pub fn draw(
         &self,
         ctx: &ID3D11DeviceContext,
         target: &ID3D11RenderTargetView,
         scene: &Snapshot,
-        old: Option<&Snapshot>,
+        pass: Pass,
         viewport: D3D11_VIEWPORT,
         effect: &Effect,
     ) {
-        let shader = if old.is_some() {
-            &self.wave
-        } else {
-            &self.glass
+        let (shader, aux) = match pass {
+            Pass::Wave(old) => (&self.wave, Some(old)),
+            Pass::Prepare => (&self.prepare, None),
+            Pass::Horizontal(texture) => (&self.horizontal, Some(texture)),
+            Pass::Vertical(texture) => (&self.vertical, Some(texture)),
+            Pass::Glass(texture) => (&self.glass, Some(texture)),
         };
-        let views = [Some(scene.view.clone()), old.map(|s| s.view.clone())];
+        let views = [
+            Some(scene.view.clone()),
+            aux.map(|s| s.view.clone()),
+            Some(self.grain.clone()),
+        ];
         unsafe {
-            ctx.UpdateSubresource(
-                &self.constants,
-                0,
-                None,
-                std::ptr::from_ref(effect).cast(),
-                0,
-                0,
-            );
+            if matches!(pass, Pass::Prepare | Pass::Wave(_)) {
+                ctx.UpdateSubresource(
+                    &self.constants,
+                    0,
+                    None,
+                    std::ptr::from_ref(effect).cast(),
+                    0,
+                    0,
+                );
+            }
             ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             ctx.VSSetShader(&self.triangle, None);
             ctx.PSSetShader(shader, None);
             ctx.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
-            ctx.PSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
+            ctx.PSSetConstantBuffers(
+                0,
+                Some(&[Some(self.constants.clone()), Some(self.optics.clone())]),
+            );
             ctx.PSSetShaderResources(0, Some(&views));
             ctx.RSSetViewports(Some(&[viewport]));
             ctx.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
             ctx.Draw(3, 0);
-            ctx.PSSetShaderResources(0, Some(&[None, None]));
+            ctx.PSSetShaderResources(0, Some(&[None, None, None]));
             ctx.OMSetRenderTargets(None, None);
         }
     }

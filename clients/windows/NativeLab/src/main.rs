@@ -5,14 +5,36 @@ mod album;
 mod art;
 mod covers;
 mod depth;
+mod desktop;
+mod flow;
+mod frost;
+mod glass;
+mod glyphs;
 mod gpu;
+mod interactions;
 mod media;
 mod model;
 mod motion;
+mod network;
+mod online;
+mod pages;
 mod paint;
+mod panel;
+mod platform;
 mod probe;
+#[cfg(test)]
+mod progress_tests;
+mod proxy;
+mod report;
+mod shell;
+mod sidebar;
+mod signin;
+mod slider;
 mod stage;
 mod view;
+mod wall;
+mod widgets;
+mod window_rect;
 
 use model::{Action, Model};
 use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, time::Instant};
@@ -36,13 +58,16 @@ mod event_tests;
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_NCHITTEST if platform::CUSTOM.get() => return platform::hit(hwnd, lp),
+        WM_NCCALCSIZE if platform::CUSTOM.get() => return LRESULT(0),
+        WM_CLOSE if platform::CUSTOM.get() => {
+            let _ = PostMessageW(Some(hwnd), platform::CLOSE, WPARAM(0), LPARAM(0));
+        }
+        platform::TRAY => {
+            let _ = PostMessageW(Some(hwnd), platform::MENU, wp, lp);
+        }
         WM_GETMINMAXINFO => {
-            let factor = GetDpiForWindow(hwnd).max(96) as i32;
-            let info = &mut *(lp.0 as *mut MINMAXINFO);
-            info.ptMinTrackSize = POINT {
-                x: 1000 * factor / 96,
-                y: 660 * factor / 96,
-            };
+            window_rect::limits(hwnd, &mut *(lp.0 as *mut MINMAXINFO));
         }
         WM_DPICHANGED => {
             let r = &*(lp.0 as *const RECT);
@@ -68,6 +93,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
         }
         WM_DESTROY => PostQuitMessage(0),
+        _ if msg >= 0xc000 && msg == platform::taskbar_created() => {
+            let _ = PostMessageW(Some(hwnd), platform::RESTORE_TRAY, WPARAM(0), LPARAM(0));
+        }
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
     LRESULT(0)
@@ -111,7 +139,16 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32) -> bool {
     let x = msg.lParam.0 as i16 as f32 * scale;
     let y = (msg.lParam.0 >> 16) as i16 as f32 * scale;
     match msg.message {
-        WM_LBUTTONDOWN => {
+        platform::CLOSE => m.command(shell::Cmd::Close),
+        WM_HOTKEY => match msg.wParam.0 {
+            81 => m.click(Action::Toggle),
+            82 => m.click(Action::Step(-1)),
+            83 => m.click(Action::Step(1)),
+            _ => return false,
+        },
+        WM_RBUTTONUP => platform::menu(m, x, y),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            m.shell.focus = None;
             m.down(x, y);
             if m.captured() {
                 unsafe {
@@ -132,19 +169,31 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32) -> bool {
             if !unsafe { ScreenToClient(hwnd, &mut pt) }.as_bool() {
                 return false;
             }
-            let area = m.hit(pt.x as f32 * scale, pt.y as f32 * scale);
-            if m.stage.open && !matches!(area, Some(Action::Lyric(_)))
-                || !m.stage.open && (pt.x as f32 * scale < 240. || m.wave.is_some())
+            m.cursor = (pt.x as f32 * scale, pt.y as f32 * scale);
+            let area = m.hit(m.cursor.0, m.cursor.1);
+            if matches!(
+                area,
+                Some(Action::Volume | Action::Do(shell::Cmd::Pop(shell::Panel::Volume)))
+            ) {
+                let sign = ((msg.wParam.0 >> 16) as i16).signum() as f32;
+                m.media.set_volume(m.media.volume() + sign * 0.05);
+                m.shell.micro.hud = 0.95;
+                return true;
+            }
+            if m.shell.panel.is_none()
+                && ((m.stage.open && !matches!(area, Some(Action::Lyric(_))))
+                    || (!m.stage.open && m.wave.is_some()))
             {
                 return false;
             }
             m.wheel(-((msg.wParam.0 >> 16) as i16 as f32) / 120., h)
         }
-        WM_DROPFILES => m.media.import(dropped(msg.wParam)),
+        WM_DROPFILES => m.import_paths(dropped(msg.wParam)),
         WM_KEYDOWN if msg.lParam.0 & (1 << 30) == 0 => match VIRTUAL_KEY(msg.wParam.0 as u16) {
+            key if platform::keyboard(m, key) => {}
             VK_ESCAPE => {
                 m.up(0., 0., true);
-                m.stage.set_open(false);
+                m.escape();
             }
             VK_RETURN => m.click(Action::Stage),
             VK_SPACE | VK_MEDIA_PLAY_PAUSE => m.click(Action::Toggle),
@@ -176,8 +225,17 @@ fn interactive(
     visible: bool,
     mut observe: impl FnMut(&Model),
 ) -> Result<()> {
-    let mut m = Model::new();
-    m.media.import(paths);
+    let mut m = if visible {
+        Model::new()
+    } else {
+        Model::fixture()
+    };
+    if visible {
+        m.restore();
+    }
+    let mut host = platform::Host::new(hwnd);
+    let mut desktop = desktop::Desktop::default();
+    m.import_paths(paths);
     unsafe {
         DragAcceptFiles(hwnd, true);
         if visible {
@@ -196,7 +254,11 @@ fn interactive(
         let mut dirty = redraw;
         let mut client = RECT::default();
         unsafe {
-            if !redraw && (!m.animated() || IsIconic(hwnd).as_bool()) {
+            if !redraw
+                && (!m.animated()
+                    || IsIconic(hwnd).as_bool()
+                    || (visible && !IsWindowVisible(hwnd).as_bool()))
+            {
                 WaitMessage()?;
             }
             // 按消息到达前的状态结算时间，避免空闲计时器的等待被算进新动画首帧。
@@ -206,7 +268,24 @@ fn interactive(
             release_idle_capture(hwnd, &m);
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
+                    if visible {
+                        m.save();
+                    }
                     return Ok(());
+                }
+                if host.editing(&msg, &mut m) {
+                    dirty = true;
+                    continue;
+                }
+                if msg.hwnd == hwnd && msg.message == platform::RESTORE_TRAY {
+                    host.restore_tray();
+                    dirty = true;
+                    continue;
+                }
+                if msg.hwnd == hwnd && msg.message == platform::MENU {
+                    host.tray_event(msg.lParam.0 as u32, &mut m, &mut desktop);
+                    dirty = true;
+                    continue;
                 }
                 if msg.hwnd == hwnd {
                     dirty |= input(
@@ -229,8 +308,20 @@ fn interactive(
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            if dirty {
+                // 先置入新输入的动画目标，避免空闲等待计时器吞掉悬浮与弹层的开头。
+                m.update_surface_animation(0.);
+            }
+            if visible {
+                host.sync(&mut m);
+                dirty |= desktop.sync(&mut m);
+                if !IsWindow(Some(hwnd)).as_bool() {
+                    m.save();
+                    return Ok(());
+                }
+            }
             redraw = false;
-            if IsIconic(hwnd).as_bool() {
+            if IsIconic(hwnd).as_bool() || (visible && !IsWindowVisible(hwnd).as_bool()) {
                 m.wave = None;
                 last = Instant::now();
                 continue;
@@ -284,9 +375,11 @@ fn run(args: Vec<OsString>, probe: bool) -> Result<()> {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = w!("CodaNativeLab.Window");
         let wc = WNDCLASSW {
+            style: CS_DBLCLKS,
             hInstance: instance,
             lpszClassName: class,
             lpfnWndProc: Some(procedure),
+            hIcon: platform::app_icon()?,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             ..Default::default()
         };
@@ -294,15 +387,22 @@ fn run(args: Vec<OsString>, probe: bool) -> Result<()> {
             return Err(Error::from_thread());
         }
         let dpi = GetDpiForSystem().max(96) as i32;
+        platform::CUSTOM.set(!probe);
+        let bounds = window_rect::initial(dpi);
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             class,
             w!("Coda-Omni  ·  Windows 原生实验版"),
-            WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            1300 * dpi / 96,
-            840 * dpi / 96,
+            WS_POPUP
+                | WS_SYSMENU
+                | WS_MINIMIZEBOX
+                | WS_MAXIMIZEBOX
+                | WS_CLIPCHILDREN
+                | WS_THICKFRAME,
+            bounds.left,
+            bounds.top,
+            bounds.right - bounds.left,
+            bounds.bottom - bounds.top,
             None,
             None,
             Some(instance),

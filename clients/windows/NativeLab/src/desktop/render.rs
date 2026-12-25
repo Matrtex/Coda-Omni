@@ -1,0 +1,505 @@
+// 在预乘透明位图上用 DirectWrite 和 Direct2D 绘制原版双色桌面歌词与玻璃工具条。
+
+use crate::{
+    glass, glyphs,
+    paint::{rgba, transform},
+};
+use windows::{
+    core::{w, Error, Result},
+    Win32::{
+        Foundation::*,
+        Graphics::{
+            Direct2D::{Common::*, *},
+            DirectWrite::*,
+            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+            Gdi::*,
+        },
+        UI::WindowsAndMessaging::*,
+    },
+};
+use windows_numerics::Vector2;
+
+fn point(x: f32, y: f32) -> Vector2 {
+    Vector2 { X: x, Y: y }
+}
+
+fn color(argb: u32, opacity: f32) -> D2D1_COLOR_F {
+    rgba(argb & 0xFFFFFF, opacity * ((argb >> 24) as f32 / 255.))
+}
+
+fn pill(x: f32, y: f32, w: f32, h: f32, r: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: x,
+            top: y,
+            right: x + w,
+            bottom: y + h,
+        },
+        radiusX: r,
+        radiusY: r,
+    }
+}
+
+struct Bitmap {
+    dc: HDC,
+    bitmap: HBITMAP,
+    old: HGDIOBJ,
+}
+
+impl Bitmap {
+    fn new(w: i32, h: i32) -> Result<Self> {
+        unsafe {
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut ptr = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut ptr, None, 0)?;
+            let dc = CreateCompatibleDC(None);
+            if dc.is_invalid() {
+                let _ = DeleteObject(bitmap.into());
+                return Err(Error::from_thread());
+            }
+            let old = SelectObject(dc, bitmap.into());
+            Ok(Self { dc, bitmap, old })
+        }
+    }
+}
+
+impl Drop for Bitmap {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteObject(self.bitmap.into());
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+struct Label {
+    text: String,
+    glyphs: IDWriteTextLayout,
+    width: f32,
+    height: f32,
+}
+
+fn label(factory: &IDWriteFactory, text: &str, size: f32, width: f32) -> Result<Label> {
+    unsafe {
+        let family = w!("Microsoft YaHei UI");
+        let weight = if size > 20. {
+            DWRITE_FONT_WEIGHT_BOLD
+        } else {
+            DWRITE_FONT_WEIGHT_MEDIUM
+        };
+        let fmt = factory.CreateTextFormat(
+            family,
+            None,
+            weight,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            w!("zh-CN"),
+        )?;
+        fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        let sign = factory.CreateEllipsisTrimmingSign(&fmt)?;
+        fmt.SetTrimming(
+            &DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                ..Default::default()
+            },
+            &sign,
+        )?;
+        let height = if size > 20. { 48. } else { 26. };
+        let glyphs = factory.CreateTextLayout(
+            &text.encode_utf16().collect::<Vec<_>>(),
+            &fmt,
+            width,
+            height,
+        )?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        glyphs.GetMetrics(&mut metrics)?;
+        let width = metrics.width.ceil().min(width).max(1.);
+        glyphs.SetMaxWidth(width)?;
+        Ok(Label {
+            text: text.into(),
+            glyphs,
+            width,
+            height,
+        })
+    }
+}
+
+pub(super) struct Frame {
+    pub progress: f32,
+    pub hover: f32,
+    pub playing: bool,
+    pub light: bool,
+    pub pressed: u8,
+}
+
+pub(super) struct Canvas {
+    factory: IDWriteFactory,
+    target: ID2D1DCRenderTarget,
+    buffer: Bitmap,
+    primary: Label,
+    translation: Label,
+    icons: Vec<(ID2D1PathGeometry, f32)>,
+    static_text: Option<ID2D1Bitmap>,
+    pub dpi: u32,
+    pub width: f32,
+    pub height: f32,
+    pub size: SIZE,
+    pub limit: f32,
+}
+
+impl Canvas {
+    pub fn new(dpi: u32, limit: f32) -> Result<Self> {
+        unsafe {
+            let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let target = d2d.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: dpi as f32,
+                dpiY: dpi as f32,
+                ..Default::default()
+            })?;
+            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let scale = dpi as f32 / 96.;
+            let buffer = Bitmap::new((limit * scale).ceil() as i32, (124. * scale).ceil() as i32)?;
+            let icons = [
+                ("prev", 13.),
+                ("play", 14.5),
+                ("next", 13.),
+                ("lock", 12.),
+                ("close", 11.),
+                ("pause", 14.5),
+            ]
+            .iter()
+            .map(|&(key, size)| {
+                let d = glyphs::ICONS
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .ok_or_else(Error::empty)?
+                    .1;
+                Ok((glyphs::path(&d2d, d)?, size))
+            })
+            .collect::<Result<_>>()?;
+            Ok(Self {
+                primary: label(&factory, "", 30., limit)?,
+                translation: label(&factory, "", 15.5, limit)?,
+                factory,
+                target,
+                buffer,
+                icons,
+                static_text: None,
+                dpi,
+                width: 0.,
+                height: 0.,
+                size: SIZE::default(),
+                limit,
+            })
+        }
+    }
+
+    pub fn measure(&mut self, main: &str, aux: &str) -> Result<bool> {
+        if self.width > 0. && main == self.primary.text && aux == self.translation.text {
+            return Ok(false);
+        }
+        self.primary = label(&self.factory, main, 30., (self.limit - 40.).min(780.))?;
+        self.translation = label(&self.factory, aux, 15.5, (self.limit - 40.).min(760.))?;
+        self.width = (self.primary.width.max(self.translation.width) + 52.)
+            .ceil()
+            .clamp(232., self.limit);
+        self.height = if aux.is_empty() { 98. } else { 124. };
+        let scale = self.dpi as f32 / 96.;
+        self.size = SIZE {
+            cx: (self.width * scale).ceil() as i32,
+            cy: (self.height * scale).ceil() as i32,
+        };
+        let bounds = RECT {
+            right: self.size.cx,
+            bottom: self.size.cy,
+            ..Default::default()
+        };
+        unsafe {
+            self.target.BindDC(self.buffer.dc, &bounds)?;
+            self.static_text = Some(self.cache_text()?);
+        }
+        Ok(true)
+    }
+
+    fn gradient(
+        &self,
+        from: Vector2,
+        to: Vector2,
+        stops: &[(f32, u32)],
+        alpha: f32,
+    ) -> Result<ID2D1LinearGradientBrush> {
+        let list: Vec<_> = stops
+            .iter()
+            .map(|&(pos, argb)| D2D1_GRADIENT_STOP {
+                position: pos.clamp(0., 1.),
+                color: color(argb, alpha),
+            })
+            .collect();
+        unsafe {
+            let stops = self.target.CreateGradientStopCollection(
+                &list,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            self.target.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: from,
+                    endPoint: to,
+                },
+                None,
+                &stops,
+            )
+        }
+    }
+
+    fn solid(&self, argb: u32, alpha: f32) -> Result<ID2D1SolidColorBrush> {
+        unsafe { self.target.CreateSolidColorBrush(&color(argb, alpha), None) }
+    }
+
+    fn toolbar(&self, f: &Frame) -> Result<()> {
+        let h = f.hover;
+        let t = &self.target;
+        let outer = pill(4., 2., self.width - 8., self.height - 4., 16.);
+        unsafe {
+            // 极低透明度仅保留歌词区域鼠标命中，锁定时由窗口样式真正穿透。
+            t.FillRoundedRectangle(&outer, &self.solid(0x01000000, 1.)?);
+            if h < 0.001 {
+                return Ok(());
+            }
+            let (bg, border) = if f.light {
+                (0x28f5f8ff, 0x42161b28)
+            } else {
+                (0x360e1320, 0x36ffffff)
+            };
+            t.FillRoundedRectangle(&outer, &self.solid(bg, h)?);
+            t.DrawRoundedRectangle(&outer, &self.solid(border, h)?, 0.85, None);
+            let x = self.width * 0.5 - 80.5;
+            let shape = pill(x, 7., 161., 30., 14.);
+            let style = glass::standalone(f.light);
+            let lens = glass::Lens::new([161., 30.], 14., f.light, glass::Variant::Standalone, 0.);
+            let [blur, depth, opacity, plate] = lens.shadow;
+            let shade = self.solid(0xff000000, 1. - (1. - opacity * plate * h).powf(1. / 12.))?;
+            for i in 0..12 {
+                let z = (i as f32 + 0.5) / 12.;
+                let delta = blur * 0.19 * (z / (1. - z)).ln() - 1.2;
+                let shadow = pill(
+                    x - delta,
+                    7. + depth - delta,
+                    161. + delta * 2.,
+                    30. + delta * 2.,
+                    14. + delta,
+                );
+                t.FillRoundedRectangle(&shadow, &shade);
+            }
+            let start = point(x, 7.);
+            let end = point(x + 161., 37.);
+            t.FillRoundedRectangle(
+                &shape,
+                &self.gradient(start, point(x, 37.), &style.face, h)?,
+            );
+            t.FillRoundedRectangle(&shape, &self.gradient(start, end, &style.sheen, h)?);
+            t.DrawRoundedRectangle(
+                &shape,
+                &self.gradient(start, end, &style.rim, h)?,
+                0.85,
+                None,
+            );
+            let (ink, a) = glass::ink(f.light, false);
+            let pen = self.solid(ink | 0xff000000, a * h)?;
+            for (i, &dx) in super::CENTERS.iter().enumerate() {
+                let idx = if i == 1 && f.playing { 5 } else { i };
+                let (icon, size) = &self.icons[idx];
+                let mid = self.width * 0.5 + dx;
+                if f.pressed == (i + 1) as u8 {
+                    t.FillRoundedRectangle(
+                        &pill(mid - 12., 10., 24., 24., 12.),
+                        &self.solid(style.press, h)?,
+                    );
+                }
+                let mut prior = windows_numerics::Matrix3x2::default();
+                t.GetTransform(&mut prior);
+                let offset = transform(*size / 24., mid - *size * 0.5, 22. - *size * 0.5);
+                t.SetTransform(&(offset * prior));
+                t.FillGeometry(icon, &pen, None);
+                t.SetTransform(&prior);
+            }
+            t.DrawLine(
+                point(x + 94., 15.5),
+                point(x + 94., 28.5),
+                &self.solid(ink | 0xff000000, 0.15 * h)?,
+                1.,
+                None,
+            );
+        }
+        Ok(())
+    }
+
+    // 字体、底色与柔化阴影只在换行时重新栅格化，逐帧只调整波峰所在的渐变层。
+    fn cache_text(&self) -> Result<ID2D1Bitmap> {
+        unsafe {
+            let t = self.target.CreateCompatibleRenderTarget(
+                None,
+                None,
+                None,
+                D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
+            )?;
+            t.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            t.BeginDraw();
+            t.Clear(Some(&rgba(0, 0.)));
+            for (label, y, base, blur, depth, strength) in [
+                (&self.primary, 60., 0xb8c8d4e4, 11., 1.6, 0.82_f32),
+                (&self.translation, 95., 0xe2f0f6ff, 10., 1.5, 0.72_f32),
+            ] {
+                if label.text.is_empty() {
+                    continue;
+                }
+                let x = (self.width - label.width) * 0.5;
+                let y = y - label.height * 0.5;
+                let shade = self.solid(0xff080b12, 1. - (1. - strength).powf(1. / 36.))?;
+                // 在高斯分布上等面积分层采样，减少逐像素读回与通道重排。
+                for i in 0..36 {
+                    let u = (i as f32 + 0.5) / 36.;
+                    let r = blur / 3. * (-2. * u.ln()).sqrt();
+                    let (sin, cos) = (i as f32 * 2.3999631).sin_cos();
+                    t.DrawTextLayout(
+                        point(x + r * cos, y + r * sin + depth),
+                        &label.glyphs,
+                        &shade,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
+                t.DrawTextLayout(
+                    point(x, y),
+                    &label.glyphs,
+                    &self.solid(base, 1.)?,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+            }
+            t.EndDraw(None, None)?;
+            t.GetBitmap()
+        }
+    }
+
+    fn draw(&self, f: &Frame) -> Result<()> {
+        self.toolbar(f)?;
+        if let Some(text) = &self.static_text {
+            unsafe {
+                self.target.DrawBitmap(
+                    text,
+                    None,
+                    1.,
+                    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                    None,
+                );
+            }
+        }
+        let at = point(
+            (self.width - self.primary.width) * 0.5,
+            60. - self.primary.height * 0.5,
+        );
+        let p = f.progress.clamp(0., 1.);
+        if p <= 0.002 {
+            return Ok(());
+        }
+        let front = -0.02 + p * 1.06;
+        let from = point(at.X, at.Y + 0.34 * self.primary.height);
+        let to = point(at.X + self.primary.width, at.Y + 0.66 * self.primary.height);
+        let body = self.gradient(
+            from,
+            to,
+            &[
+                (0., 0xffffffff),
+                (front - 0.09, 0xf6eff8ff),
+                (front - 0.036, 0xffa8ecff),
+                (front, 0xffffffff),
+                (front + 0.028, 0xb0c8dcff),
+                (front + 0.056, 0x00ffffff),
+            ],
+            1.,
+        )?;
+        let intensity = 0.25 + 0.75 * (p * std::f32::consts::PI).sin();
+        let crest = self.gradient(
+            from,
+            to,
+            &[
+                (front - 0.055, 0x008ce6ff),
+                (front, 0xe6ffffff),
+                (front + 0.055, 0x009ee8ff),
+            ],
+            intensity,
+        )?;
+        unsafe {
+            let draw = |pos, b: &ID2D1LinearGradientBrush| {
+                self.target.DrawTextLayout(
+                    pos,
+                    &self.primary.glyphs,
+                    b,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                )
+            };
+            draw(at, &body);
+            let glow = self.gradient(
+                from,
+                to,
+                &[
+                    (front - 0.055, 0x0074d8ff),
+                    (front, 0xff74d8ff),
+                    (front + 0.055, 0x0074d8ff),
+                ],
+                0.17 * intensity,
+            )?;
+            for (dx, dy) in [(-2., 0.), (2., 0.), (0., -2.), (0., 2.)] {
+                draw(point(at.X + dx, at.Y + dy), &glow);
+            }
+            draw(at, &crest);
+        }
+        Ok(())
+    }
+
+    pub fn present(&self, hwnd: HWND, pos: POINT, f: &Frame) -> Result<()> {
+        unsafe {
+            self.target.BeginDraw();
+            self.target.Clear(Some(&rgba(0, 0.)));
+            let result = self.draw(f);
+            self.target.EndDraw(None, None)?;
+            result?;
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            UpdateLayeredWindow(
+                hwnd,
+                None,
+                Some(&pos),
+                Some(&self.size),
+                Some(self.buffer.dc),
+                Some(&POINT::default()),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            )
+        }
+    }
+}

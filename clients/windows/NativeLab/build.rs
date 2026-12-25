@@ -26,22 +26,73 @@ fn compiler() -> PathBuf {
         .expect("请安装带 fxc.exe 的 Windows SDK 或设置 FXC")
 }
 
+// 沿用项目唯一的图标路径表，构建时只提取路径数据，运行时直接使用 Direct2D。
+fn glyphs(out: &std::path::Path) {
+    let src = "../CodaOmni.Windows/Services/Platform/CodaIconFactory.cs";
+    println!("cargo:rerun-if-changed={src}");
+    let cs = fs::read_to_string(src).expect("图标工厂缺失");
+    let mut table = String::from("pub const ICONS:&[(&str,&str)]=&[");
+    let mut count = 0;
+    for entry in cs.split("\n        [\"").skip(1) {
+        let Some((name, entry)) = entry.split_once("\"] = new(") else {
+            continue;
+        };
+        let paths = entry
+            .split("),")
+            .next()
+            .unwrap()
+            .split('"')
+            .filter(|part| part.starts_with("M "))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(!paths.is_empty(), "图标路径为空 {name}");
+        table.push_str(&format!("({name:?},{paths:?}),"));
+        count += 1;
+    }
+    assert!(count >= 48, "图标表未完整解析");
+    table.push_str("];");
+    fs::write(out.join("icons.rs"), table).unwrap();
+}
+
 fn main() {
+    println!("cargo:rerun-if-changed=app.rc");
+    println!("cargo:rerun-if-changed=../CodaOmni.Windows/Assets/app.ico");
+    embed_resource::compile("app.rc", embed_resource::NONE)
+        .manifest_required()
+        .unwrap();
     for key in ["FXC", "WindowsSdkDir", "WindowsSdkVerBinPath"] {
         println!("cargo:rerun-if-env-changed={key}");
     }
     let fxc = compiler();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    glyphs(&out);
+    // 只替换采样入口，几何折射、色散、护字与按压高光直接编译正式版着色器主体。
+    let original = "../CodaOmni.Windows/Assets/Shaders/LightLiquidGlassEffect.fx";
+    println!("cargo:rerun-if-changed={original}");
+    let hlsl = fs::read_to_string(original).expect("找不到液态玻璃共享着色器");
+    let (_, body) = hlsl
+        .split_once("float4 main(float2 uv : TEXCOORD0) : COLOR0")
+        .expect("液态玻璃共享着色器入口已改动，请同步适配");
+    let lens = format!(
+        "float4 refractLens(float2 uv)\n{}",
+        body.replace("tex2D(Input, ", "frosted(")
+    );
+    fs::write(out.join("lens.hlsli"), lens).expect("写入液态玻璃着色器失败");
     let source = "src/gpu/effects.hlsl";
     println!("cargo:rerun-if-changed={source}");
     for (entry, profile) in [
         ("screen", "vs_4_0"),
+        ("prepare", "ps_4_0"),
+        ("horizontal", "ps_4_0"),
+        ("vertical", "ps_4_0"),
         ("glass", "ps_4_0"),
         ("wave", "ps_4_0"),
     ] {
         let status = Command::new(&fxc)
             .args(["/nologo", "/O3", "/WX", "/T", profile, "/E", entry, "/Fo"])
             .arg(out.join(format!("{entry}.cso")))
+            .arg("/I")
+            .arg(&out)
             .arg(source)
             .status()
             .expect("未能调用 FXC");

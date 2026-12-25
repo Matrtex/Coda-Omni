@@ -1,10 +1,11 @@
 // 在同一 D3D11 设备上交替提交 Direct2D 图层、玻璃和主题波纹。
 mod capture;
 mod effects;
+mod surface;
 #[cfg(test)]
 mod tests;
 
-use effects::{Effect, Effects};
+use effects::{Effect, Effects, Pass};
 use std::path::Path;
 use windows::{
     core::{Error, Interface, Result},
@@ -33,6 +34,8 @@ pub struct Gpu {
     device: ID3D11Device,
     commands: ID3D11DeviceContext,
     effects: Effects,
+    scratch: Option<surface::Scratch>,
+    backdrop: Option<surface::Backdrop>,
     scene: Snapshot,
     latest: Snapshot,
     frozen: Option<Snapshot>,
@@ -52,6 +55,15 @@ struct Snapshot {
 
 impl Snapshot {
     fn new(device: &ID3D11Device, width: u32, height: u32) -> Result<Self> {
+        Self::create(device, width, height, D3D11_BIND_FLAG(0))
+    }
+
+    fn create(
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        flags: D3D11_BIND_FLAG,
+    ) -> Result<Self> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,
@@ -59,7 +71,7 @@ impl Snapshot {
             ArraySize: 1,
             Format: FORMAT,
             SampleDesc: SAMPLE,
-            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | flags.0) as u32,
             ..Default::default()
         };
         unsafe {
@@ -173,6 +185,8 @@ impl Gpu {
                 device,
                 commands,
                 effects,
+                scratch: None,
+                backdrop: None,
                 scene,
                 latest,
                 frozen: None,
@@ -195,6 +209,11 @@ impl Gpu {
         &self.adapter
     }
 
+    // 浮层可因封面明暗单独换色，主题波纹只取窗口的全局主题。
+    pub fn set_theme(&mut self, light: bool) {
+        self.light = light;
+    }
+
     pub fn begin(&self) {
         unsafe { self.dc.BeginDraw() };
     }
@@ -204,74 +223,6 @@ impl Gpu {
             self.width as f32 / self.scale,
             self.height as f32 / self.scale,
         ]
-    }
-
-    pub fn glass(
-        &mut self,
-        rect: D2D_RECT_F,
-        radius: f32,
-        light: bool,
-        opacity: f32,
-    ) -> Result<()> {
-        self.light = light;
-        let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
-        let x = |v: f32| (v * self.scale).clamp(0.0, self.width as f32);
-        let y = |v: f32| (v * self.scale).clamp(0.0, self.height as f32);
-        let (left, top) = (x(rect.left).floor(), y(rect.top).floor());
-        let (right, bottom) = (x(rect.right).ceil(), y(rect.bottom).ceil());
-        if opacity <= 0.0 || w <= 0.0 || h <= 0.0 || right <= left || bottom <= top {
-            return Ok(());
-        }
-        let params = Effect {
-            extent: self.extent(),
-            dip_per_pixel: 1.0 / self.scale,
-            light: u8::from(light) as f32,
-            center: [rect.left + w * 0.5, rect.top + h * 0.5],
-            half_size: [w * 0.5, h * 0.5],
-            radius: radius.clamp(0.0, 0.5 * w.min(h)),
-            fade: opacity.min(1.0),
-            ..Default::default()
-        };
-        // 只复制透镜可见区域和模糊核的外扩像素，避免每个胶囊都读取整张画布。
-        let source = D3D11_BOX {
-            left: x(rect.left - 20.0).floor() as u32,
-            top: y(rect.top - 20.0).floor() as u32,
-            right: x(rect.right + 20.0).ceil() as u32,
-            bottom: y(rect.bottom + 20.0).ceil() as u32,
-            front: 0,
-            back: 1,
-        };
-        let viewport = D3D11_VIEWPORT {
-            TopLeftX: left,
-            TopLeftY: top,
-            Width: right - left,
-            Height: bottom - top,
-            MaxDepth: 1.0,
-            ..Default::default()
-        };
-        unsafe {
-            self.dc.EndDraw(None, None)?;
-            self.commands.CopySubresourceRegion(
-                &self.scene.pixels,
-                0,
-                source.left,
-                source.top,
-                0,
-                &self.back,
-                0,
-                Some(&source),
-            );
-            self.effects.draw(
-                &self.commands,
-                &self.target,
-                &self.scene,
-                None,
-                viewport,
-                &params,
-            );
-            self.dc.BeginDraw();
-        }
-        Ok(())
     }
 
     fn composite_wave(&mut self, x: f32, y: f32, progress: f32) -> Result<()> {
@@ -306,7 +257,7 @@ impl Gpu {
                     &self.commands,
                     &self.target,
                     &self.scene,
-                    Some(frozen),
+                    Pass::Wave(frozen),
                     viewport,
                     &params,
                 );
@@ -339,6 +290,7 @@ impl Gpu {
         }
         unsafe { self.swap.Present(1, DXGI_PRESENT(0)).ok()? };
         self.ready = remember;
+        self.end_backdrop_frame();
         Ok(())
     }
 }

@@ -1,0 +1,462 @@
+// 用独占数据目录和 Job Object 管理随附桥接进程，后台任务按用途分组取消。
+use super::{transport::Client, Online, Result};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{BufRead, BufReader},
+    net::{Ipv4Addr, TcpListener},
+    os::windows::{
+        fs::OpenOptionsExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use windows::{
+    core::PCWSTR,
+    Win32::{
+        Foundation::HANDLE,
+        System::{JobObjects::*, Threading::CREATE_NO_WINDOW},
+    },
+};
+
+pub struct Bridge {
+    process: Child,
+    _job: OwnedHandle,
+    _lock: File,
+    live: Arc<AtomicBool>,
+    pub client: Arc<Client>,
+    paged: bool,
+}
+
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        self.live.store(false, Ordering::Release);
+        // 仅结束本实例创建的子进程。异常终止时系统也会在关闭 Job 句柄时回收。
+        let _ = self.process.kill();
+    }
+}
+
+impl Bridge {
+    fn launch(exe: &Path, dir: &Path) -> Result<Self> {
+        if !dir.is_absolute() {
+            return Err("无法确定测试版插件目录，本地曲库仍可用");
+        }
+        if !exe.is_absolute() || !exe.is_file() {
+            return Err("缺少 coda-bridge.exe，请解压完整测试包后点击刷新");
+        }
+        let data = dir.join("bridge");
+        fs::create_dir_all(&data).map_err(|_| "无法创建插件目录")?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .share_mode(0)
+            .open(data.join("instance.lock"))
+            .map_err(|e| match e.raw_os_error() {
+                Some(32 | 33) => "插件服务正由另一测试窗口使用，请关闭该窗口后点击刷新",
+                _ => "测试版插件目录不可写，请检查本机权限后点击刷新",
+            })?;
+        let reservation =
+            TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| "无法分配本机端口")?;
+        let port = reservation
+            .local_addr()
+            .map_err(|_| "无法读取本机端口")?
+            .port();
+        let job = job_object().map_err(|_| "创建插件进程组失败")?;
+        let mut command = Command::new(exe);
+        command
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .current_dir(&data)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .env_clear();
+        // 不继承开发目录、代理令牌、调试变量与正式版的引导配置。
+        for key in [
+            "SystemRoot",
+            "WINDIR",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "LOCALAPPDATA",
+            "APPDATA",
+            "ProgramData",
+        ] {
+            if let Some(val) = std::env::var_os(key) {
+                command.env(key, val);
+            }
+        }
+        command
+            .env("CODA_BRIDGE_HOST", "127.0.0.1")
+            .env("CODA_BRIDGE_PORT", port.to_string())
+            .env("CODA_DATA_DIR", &data)
+            .env("CODA_BRIDGE_READY_SIGNAL", "1");
+        drop(reservation);
+        let mut process = command.spawn().map_err(|_| "未能启动插件服务")?;
+        let assigned = unsafe {
+            AssignProcessToJobObject(HANDLE(job.as_raw_handle()), HANDLE(process.as_raw_handle()))
+        };
+        if assigned.is_err() {
+            let _ = process.kill();
+            return Err("无法托管插件进程");
+        }
+        let stdout = process.stdout.take().ok_or("无法读取插件启动信号")?;
+        let (signal, rx) = mpsc::sync_channel(1);
+        thread::Builder::new()
+            .name("bridge-ready".into())
+            .spawn(move || {
+                let mut signalled = false;
+                for line in BufReader::new(stdout)
+                    .lines()
+                    .map_while(std::result::Result::ok)
+                {
+                    if !signalled && line == "CODA_BRIDGE_READY" {
+                        signalled = true;
+                        let _ = signal.send(());
+                    }
+                }
+            })
+            .map_err(|_| "插件启动线程不可用")?;
+        rx.recv_timeout(Duration::from_secs(15))
+            .map_err(|_| "插件服务未能就绪")?;
+        let live = Arc::new(AtomicBool::new(true));
+        let client = Arc::new(Client::new(port, live.clone()));
+        let mut bridge = Self {
+            process,
+            _job: job,
+            _lock: lock,
+            live,
+            client,
+            paged: false,
+        };
+        let health = bridge.client.get("/api/health")?;
+        if !bridge.alive()
+            || health["engine"] != "rust-quickjs"
+            || health["builtinPlatformCount"] != 0
+            || [
+                "pluginOnlyMode",
+                "alwaysProxyAudio",
+                "recommendStream",
+                "strictSourcePlayback",
+                "nativeAuthV2",
+            ]
+            .iter()
+            .any(|key| health[*key] != true)
+        {
+            return Err("插件服务版本不兼容");
+        }
+        bridge.paged = health["pagedLibrary"] == true && health["strictSourceDetail"] == true;
+        Ok(bridge)
+    }
+
+    fn alive(&mut self) -> bool {
+        matches!(self.process.try_wait(), Ok(None))
+    }
+}
+
+fn job_object() -> windows::core::Result<OwnedHandle> {
+    unsafe {
+        let handle = CreateJobObjectW(None, PCWSTR::null())?;
+        let job = OwnedHandle::from_raw_handle(handle.0);
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            handle,
+            JobObjectExtendedLimitInformation,
+            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&limits) as u32,
+        )?;
+        Ok(job)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Group {
+    Discovery,
+    Snapshot,
+    Sources,
+    Hub,
+    Mutation,
+    Home,
+    Library,
+    Search,
+    Playback,
+    Comments,
+    Image,
+    Login,
+}
+
+pub struct Task {
+    pub http: Arc<Client>,
+    ticket: Arc<AtomicBool>,
+    tx: SyncSender<Event>,
+}
+impl Task {
+    pub fn active(&self) -> bool {
+        self.ticket.load(Ordering::Acquire) && self.http.alive()
+    }
+    pub fn deliver(&self, f: impl FnOnce(&mut Online) + Send + 'static) -> Result<()> {
+        if !self.active() {
+            return Err("请求已取消");
+        }
+        self.tx
+            .send(Event::Data(self.ticket.clone(), Box::new(f)))
+            .map_err(|_| "窗口已关闭")
+    }
+}
+
+enum Event {
+    Ready(Result<Bridge>),
+    Data(Arc<AtomicBool>, Box<dyn FnOnce(&mut Online) + Send>),
+    Done,
+}
+
+type Work = Box<dyn FnOnce() + Send>;
+fn pool(n: usize, size: usize) -> Result<SyncSender<Work>> {
+    let (tx, rx) = mpsc::sync_channel::<Work>(size);
+    let shared = Arc::new(Mutex::new(rx));
+    for _ in 0..n {
+        let jobs = shared.clone();
+        thread::Builder::new()
+            .name("bridge-worker".into())
+            .spawn(move || loop {
+                let Ok(work) = jobs.lock().unwrap_or_else(|e| e.into_inner()).recv() else {
+                    return;
+                };
+                work();
+            })
+            .map_err(|_| "无法启动后台服务")?;
+    }
+    Ok(tx)
+}
+
+struct Engine {
+    exe: PathBuf,
+    tx: SyncSender<Event>,
+    rx: Receiver<Event>,
+    pools: [SyncSender<Work>; 4],
+    pending: usize,
+    tickets: std::collections::HashMap<Group, Arc<AtomicBool>>,
+    bridge: Option<Bridge>,
+}
+impl Drop for Engine {
+    fn drop(&mut self) {
+        for ticket in self.tickets.values() {
+            ticket.store(false, Ordering::Release);
+        }
+    }
+}
+#[derive(Default)]
+pub(super) struct Runtime(Option<Engine>);
+
+impl Online {
+    pub fn start(&mut self, dir: PathBuf) {
+        let Some(exe) = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("coda-bridge.exe")))
+        else {
+            self.status = "无法定位插件服务".into();
+            return;
+        };
+        self.launch(exe, dir);
+    }
+
+    pub(super) fn launch(&mut self, exe: PathBuf, dir: PathBuf) {
+        if self.runtime.0.is_some() {
+            return;
+        }
+        self.status = "正在启动插件服务…".into();
+        self.root = dir.clone();
+        let (tx, rx) = mpsc::sync_channel(48);
+        let start = || -> Result<Engine> {
+            let pools = [pool(3, 24)?, pool(2, 16)?, pool(1, 16)?, pool(2, 24)?];
+            let ready = tx.clone();
+            let program = exe.clone();
+            thread::Builder::new()
+                .name("native-bridge".into())
+                .spawn(move || {
+                    let _ = ready.send(Event::Ready(Bridge::launch(&exe, &dir)));
+                })
+                .map_err(|_| "无法启动后台服务")?;
+            Ok(Engine {
+                exe: program,
+                tx,
+                rx,
+                pools,
+                pending: 1,
+                tickets: Default::default(),
+                bridge: None,
+            })
+        };
+        match start() {
+            Ok(engine) => self.runtime.0 = Some(engine),
+            Err(e) => self.status = e.into(),
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.runtime.0.as_ref().is_some_and(|e| e.pending > 0)
+    }
+
+    #[cfg(test)]
+    pub(super) fn stop_isolated_child(&mut self) {
+        let child = &mut self
+            .runtime
+            .0
+            .as_mut()
+            .unwrap()
+            .bridge
+            .as_mut()
+            .unwrap()
+            .process;
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    fn disconnect(&mut self) {
+        self.runtime.0 = None;
+        for p in self.plugins.iter().filter(|p| p.enabled && !p.lx) {
+            if !self.suspended.contains(&p.id) && !self.invalidated.contains(&p.id) {
+                self.suspended.push(p.id.clone());
+            }
+        }
+        self.proxy.busy = false;
+        self.proxy.probes.clear();
+        self.proxy.message = "插件服务已断开，请刷新配置".into();
+        *self = Self {
+            root: std::mem::take(&mut self.root),
+            selected: std::mem::take(&mut self.selected),
+            plugins: std::mem::take(&mut self.plugins),
+            catalog: std::mem::take(&mut self.catalog),
+            accepted: self.accepted,
+            hub: std::mem::take(&mut self.hub),
+            proxy: std::mem::take(&mut self.proxy),
+            last_restart: self.last_restart,
+            invalidated: std::mem::take(&mut self.invalidated),
+            suspended: std::mem::take(&mut self.suspended),
+            status: "插件服务已退出，请点击刷新重新连接。本地曲库仍可用".into(),
+            ..Default::default()
+        };
+    }
+
+    pub fn poll(&mut self) -> bool {
+        if self
+            .runtime
+            .0
+            .as_mut()
+            .and_then(|e| e.bridge.as_mut())
+            .is_some_and(|b| !b.alive())
+        {
+            let exe = self.runtime.0.as_ref().map(|e| e.exe.clone());
+            self.disconnect();
+            if let Some(program) = exe.filter(|_| {
+                self.last_restart
+                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+            }) {
+                // 仅对已成功启动过的子进程自动重连一次，连续崩溃等待用户主动刷新。
+                self.last_restart = Some(Instant::now());
+                self.launch(program, self.root.clone());
+            }
+            return true;
+        }
+        let mut changed = false;
+        for _ in 0..12 {
+            let Some(engine) = self.runtime.0.as_mut() else {
+                break;
+            };
+            let Ok(event) = engine.rx.try_recv() else {
+                break;
+            };
+            changed = true;
+            match event {
+                Event::Ready(result) => {
+                    engine.pending -= 1;
+                    match result {
+                        Ok(bridge) => {
+                            self.paged = bridge.paged;
+                            engine.bridge = Some(bridge);
+                            self.ready = true;
+                            self.status = "插件服务已就绪".into();
+                            if std::mem::take(&mut self.retry_catalog) {
+                                self.refresh();
+                            } else {
+                                self.sync_plugins();
+                            }
+                        }
+                        Err(e) => {
+                            self.runtime.0 = None;
+                            self.status = e.into();
+                        }
+                    }
+                }
+                Event::Data(ticket, f) if ticket.load(Ordering::Acquire) => f(self),
+                Event::Data(_, _) => (),
+                Event::Done => engine.pending -= 1,
+            }
+        }
+        changed
+    }
+
+    pub(super) fn cancel(&mut self, group: Group) {
+        if let Some(ticket) = self
+            .runtime
+            .0
+            .as_mut()
+            .and_then(|e| e.tickets.remove(&group))
+        {
+            ticket.store(false, Ordering::Release);
+        }
+    }
+
+    pub(super) fn submit(
+        &mut self,
+        group: Group,
+        work: impl FnOnce(&Task) -> Result<()> + Send + 'static,
+    ) -> bool {
+        let Some(engine) = self.runtime.0.as_mut() else {
+            return false;
+        };
+        let Some(bridge) = engine.bridge.as_ref() else {
+            return false;
+        };
+        let task = Task {
+            http: bridge.client.clone(),
+            ticket: engine
+                .tickets
+                .entry(group)
+                .or_insert_with(|| Arc::new(AtomicBool::new(true)))
+                .clone(),
+            tx: engine.tx.clone(),
+        };
+        let lane = match group {
+            Group::Playback => 1,
+            Group::Mutation | Group::Login => 2,
+            Group::Image => 3,
+            _ => 0,
+        };
+        let job = Box::new(move || {
+            if task.active() {
+                if let Err(e) = work(&task) {
+                    let _ = task.deliver(move |o| o.status = e.to_string());
+                }
+            }
+            let _ = task.tx.send(Event::Done);
+        });
+        if engine.pools[lane].try_send(job).is_err() {
+            if group != Group::Image {
+                self.status = "当前任务较多，请稍后重试".into();
+            }
+            return false;
+        }
+        engine.pending += 1;
+        true
+    }
+}

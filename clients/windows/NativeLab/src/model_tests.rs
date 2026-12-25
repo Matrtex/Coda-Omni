@@ -2,7 +2,7 @@
 use super::*;
 #[test]
 fn gain_is_clamped_and_separate_from_seek() {
-    let mut m = Model::new();
+    let mut m = Model::fixture();
     m.register(rect(25., 0., 100., 20.), Action::Volume);
     let time = m.time();
     m.down(30., 5.);
@@ -18,7 +18,7 @@ fn gain_is_clamped_and_separate_from_seek() {
 
 #[test]
 fn seek_is_previewed_and_cancelled_before_switch() {
-    let mut m = Model::new();
+    let mut m = Model::fixture();
     m.register(rect(0., 0., 100., 20.), Action::Seek);
     let before = m.clock;
     m.down(25., 10.);
@@ -40,7 +40,7 @@ fn seek_is_previewed_and_cancelled_before_switch() {
 
 #[test]
 fn wall_freezes_on_wave_and_brakes_before_open() {
-    let mut m = Model::new();
+    let mut m = Model::fixture();
     m.click(Action::Wall);
     m.register(rect(300., 0., 200., 200.), Action::Select(1));
     m.wheel(2., 840.);
@@ -74,7 +74,7 @@ use crate::{media::Track, paint::rect};
 
 #[test]
 fn paused_lrc_click_preserves_milliseconds() {
-    let mut m = Model::new();
+    let mut m = Model::fixture();
     m.media.tracks.push(Track {
         path: "sample.wav".into(),
         title: String::new(),
@@ -82,6 +82,7 @@ fn paused_lrc_click_preserves_milliseconds() {
         album: String::new(),
         duration: 3600.,
     });
+    m.media.queue.push(0);
     m.media.duration = 3600.;
     m.media.lyrics = vec![
         (0.0, "起点".into()),
@@ -99,7 +100,7 @@ fn paused_lrc_click_preserves_milliseconds() {
 #[test]
 fn stationary_large_lists_stop_rendering() {
     for hz in [60., 120., 144., 240.] {
-        let mut m = Model::new();
+        let mut m = Model::fixture();
         m.scroll = 6400000.;
         m.target = m.scroll + 94.;
         for _ in 0..300 {
@@ -121,7 +122,7 @@ fn stationary_large_lists_stop_rendering() {
 #[test]
 fn grab_and_interruption_recover() {
     for (distance, close) in [(0., true), (35., false), (95., false), (96., true)] {
-        let mut m = Model::new();
+        let mut m = Model::fixture();
         m.click(Action::Stage);
         m.tick(0.4);
         m.register(rect(450., 0., 100., 40.), Action::Grab);
@@ -136,7 +137,7 @@ fn grab_and_interruption_recover() {
 
 #[test]
 fn drag_does_not_click_and_sidebar_does_not_pan() {
-    let mut m = Model::new();
+    let mut m = Model::fixture();
     m.click(Action::Wall);
     m.register(rect(0., 0., 120., 40.), Action::Select(0));
     m.register(rect(300., 0., 120., 150.), Action::Select(1));

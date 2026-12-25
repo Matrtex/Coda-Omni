@@ -65,7 +65,13 @@ fn window_messages_drive_real_frames() -> Result<()> {
             };
             match state {
                 0 => {
-                    click(85, 205);
+                    let r = m
+                        .hotspots
+                        .iter()
+                        .find(|(_, a)| *a == Action::Stage)
+                        .unwrap()
+                        .0;
+                    click((r.left + 14.) as i32, (r.top + 14.) as i32);
                 }
                 1 => {
                     assert!(m.stage.open);

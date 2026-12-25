@@ -1,0 +1,315 @@
+// 用稳定曲目下标区分资料库与播放顺序，处理循环、历史、收藏和本机歌单。
+
+use super::Media;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlayMode {
+    #[default]
+    RepeatAll,
+    Shuffle,
+    RepeatOne,
+    Sequence,
+}
+
+impl PlayMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RepeatAll => "列表循环",
+            Self::Shuffle => "随机播放",
+            Self::RepeatOne => "单曲循环",
+            Self::Sequence => "顺序播放",
+        }
+    }
+}
+
+pub struct ListeningRecord {
+    pub track: usize,
+    pub played_at: u64,
+    pub listened_ms: u64,
+    pub completed: bool,
+}
+
+pub struct Playlist {
+    pub name: String,
+    pub tracks: Vec<usize>,
+}
+
+pub(super) fn playlist_name(value: &str) -> Option<String> {
+    let name = value.trim();
+    (!name.is_empty() && !name.chars().any(char::is_control) && name.chars().count() <= 100)
+        .then(|| name.to_owned())
+}
+
+impl Media {
+    pub fn cycle_mode(&mut self) {
+        self.mode = match self.mode {
+            PlayMode::RepeatAll => PlayMode::Shuffle,
+            PlayMode::Shuffle => PlayMode::RepeatOne,
+            PlayMode::RepeatOne => PlayMode::Sequence,
+            PlayMode::Sequence => PlayMode::RepeatAll,
+        };
+        self.mode_changed();
+    }
+
+    pub fn toggle_shuffle(&mut self) {
+        self.mode = if self.mode == PlayMode::Shuffle {
+            PlayMode::RepeatAll
+        } else {
+            PlayMode::Shuffle
+        };
+        self.mode_changed();
+    }
+
+    fn mode_changed(&mut self) {
+        self.status = self.mode.label().into();
+        self.changed();
+    }
+
+    fn edit_queue(&mut self) {
+        self.manual_queue = true;
+        self.changed();
+    }
+
+    pub fn enqueue(&mut self, i: usize) {
+        if !self.available(i) || self.queue.contains(&i) {
+            return;
+        }
+        let empty = self.queue.is_empty();
+        self.queue.push(i);
+        self.edit_queue();
+        if empty {
+            self.select(i);
+        }
+    }
+
+    pub fn play_next(&mut self, i: usize) {
+        if !self.available(i) {
+            return;
+        }
+        if self.queue.is_empty() {
+            self.enqueue(i);
+            return;
+        }
+        if i == self.current {
+            return;
+        }
+        self.queue.retain(|&v| v != i);
+        let pos = self
+            .queue
+            .iter()
+            .position(|&v| v == self.current)
+            .map_or(0, |p| p + 1);
+        self.queue.insert(pos, i);
+        self.edit_queue();
+    }
+
+    pub fn move_queue(&mut self, from: usize, to: usize) {
+        if from < self.queue.len() && to < self.queue.len() && from != to {
+            let i = self.queue.remove(from);
+            self.queue.insert(to, i);
+            self.edit_queue();
+        }
+    }
+
+    pub fn remove_queue(&mut self, i: usize) {
+        let Some(pos) = self.queue.iter().position(|&v| v == i) else {
+            return;
+        };
+        self.queue.remove(pos);
+        self.edit_queue();
+        if self.queue.is_empty() {
+            self.clear_queue();
+        } else if i == self.current {
+            self.select(self.queue[pos.min(self.queue.len() - 1)]);
+        }
+    }
+
+    pub fn clear_queue(&mut self) {
+        self.queue.clear();
+        self.interacted = true;
+        self.reset_track();
+        self.edit_queue();
+        self.status = "已清空播放队列".into();
+    }
+
+    pub fn play_list(&mut self, ids: &[usize], start: usize) {
+        let mut seen = HashSet::new();
+        let queue: Vec<_> = ids
+            .iter()
+            .copied()
+            .filter(|&i| self.available(i) && seen.insert(i))
+            .collect();
+        let Some(&first) = queue.first() else { return };
+        let empty = self.queue.is_empty();
+        self.queue = queue;
+        self.edit_queue();
+        let selected = if seen.contains(&start) { start } else { first };
+        if empty {
+            self.select(selected);
+        }
+        self.play(selected);
+    }
+
+    pub fn play(&mut self, i: usize) {
+        if !self.available(i) {
+            return;
+        }
+        if self.current != i || !self.queue.contains(&i) {
+            self.select(i);
+        }
+        if !self.playing {
+            self.toggle();
+        }
+    }
+
+    pub fn step(&mut self, delta: i32) {
+        if let Some(i) = self.destination(delta, false) {
+            self.select(i);
+        }
+    }
+
+    pub(super) fn destination(&mut self, delta: i32, ended: bool) -> Option<usize> {
+        let n = self.queue.len();
+        if n == 0 || delta == 0 {
+            return None;
+        }
+        if ended && self.mode == PlayMode::RepeatOne {
+            return Some(self.current);
+        }
+        let at = self
+            .queue
+            .iter()
+            .position(|&v| v == self.current)
+            .unwrap_or(0);
+        if delta > 0 && self.mode == PlayMode::Shuffle && n > 1 {
+            // 打乱时从其余 n-1 首中直接抽取，避免连续选中相同曲目。
+            if self.shuffle_seed == 0 {
+                self.shuffle_seed = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(1, |d| (d.as_nanos() as u64) | 1);
+            }
+            let x = &mut self.shuffle_seed;
+            *x ^= *x << 13;
+            *x ^= *x >> 7;
+            *x ^= *x << 17;
+            let other = *x as usize % (n - 1);
+            return Some(self.queue[other + usize::from(other >= at)]);
+        }
+        let next = at as i64 + delta as i64;
+        if self.mode == PlayMode::Sequence && next >= n as i64 {
+            return None;
+        }
+        Some(self.queue[next.rem_euclid(n as i64) as usize])
+    }
+
+    pub fn toggle_favorite(&mut self, i: usize) {
+        if !self.available(i) {
+            return;
+        }
+        if let Some(p) = self.favorites.iter().position(|&v| v == i) {
+            self.favorites.remove(p);
+        } else {
+            self.favorites.insert(0, i);
+        }
+        self.changed();
+    }
+
+    pub(super) fn pause_record(&mut self) {
+        if let Some(t) = self.observed.take() {
+            self.listened += t.elapsed();
+        }
+    }
+
+    pub(super) fn finish_record(&mut self, completed: bool) {
+        self.pause_record();
+        let listened_ms = std::mem::take(&mut self.listened).as_millis() as u64;
+        if listened_ms < 4000 {
+            return;
+        }
+        self.records.insert(
+            0,
+            ListeningRecord {
+                track: self.current,
+                played_at: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64),
+                listened_ms,
+                completed,
+            },
+        );
+        self.records.truncate(1000);
+        self.changed();
+    }
+
+    pub(super) fn remember(&mut self) {
+        self.observed = Some(std::time::Instant::now());
+        self.changed();
+        if self.history.first() != Some(&self.current) {
+            self.history.retain(|&v| v != self.current);
+            self.history.insert(0, self.current);
+            self.history.truncate(1000);
+            self.changed();
+        }
+    }
+
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        self.records.clear();
+        self.observed = None;
+        self.listened = Default::default();
+        self.changed();
+    }
+
+    pub fn create_playlist(&mut self, name: &str) -> Option<usize> {
+        let name = playlist_name(name)?;
+        if self.playlists.iter().any(|p| p.name == name) {
+            return None;
+        }
+        self.playlists.push(Playlist {
+            name,
+            tracks: Vec::new(),
+        });
+        self.changed();
+        Some(self.playlists.len() - 1)
+    }
+
+    pub fn rename_playlist(&mut self, p: usize, name: &str) {
+        let Some(name) = playlist_name(name) else {
+            return;
+        };
+        if p < self.playlists.len() && !self.playlists.iter().any(|list| list.name == name) {
+            self.playlists[p].name = name;
+            self.changed();
+        }
+    }
+
+    pub fn delete_playlist(&mut self, p: usize) {
+        if p < self.playlists.len() {
+            self.playlists.remove(p);
+            self.changed();
+        }
+    }
+
+    pub fn add_to_playlist(&mut self, p: usize, i: usize) {
+        if !self.available(i) {
+            return;
+        }
+        if let Some(list) = self.playlists.get_mut(p) {
+            if !list.tracks.contains(&i) {
+                list.tracks.push(i);
+                self.changed();
+            }
+        }
+    }
+
+    pub fn remove_from_playlist(&mut self, p: usize, i: usize) {
+        if let Some(list) = self.playlists.get_mut(p) {
+            list.tracks.retain(|&v| v != i);
+            self.changed();
+        }
+    }
+}

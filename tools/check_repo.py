@@ -65,21 +65,22 @@ IGNORED_DIR_NAMES = {
 # 非 Web 原生客户端严禁出现的 WebView 套壳特征（正则匹配代码行，忽略注释）
 FORBIDDEN_WEBVIEW_PATTERNS = [
     (re.compile(r'<\s*web-view\b', re.IGNORECASE), '<web-view> 套壳标签'),
-    (re.compile(r'\bWebView2\b'), 'WebView2 套壳控件'),
+    (re.compile(r'\b(?:I?Core)?WebView2(?:_[0-9]+)?\b'), 'WebView2 套壳控件'),
     (re.compile(r'\bWKWebView\b'), 'WKWebView 套壳控件'),
     (re.compile(r'\bandroid\.webkit\.WebView\b'), 'Android WebView 套壳控件'),
     (re.compile(r'\bWeb\s*\(\s*\{'), '鸿蒙 ArkUI Web 套壳组件'),
 ]
 
-# 只有两个隔离的授权弹窗可以使用对应控件，继续禁止注入脚本、提取 Cookie 和开放原生对象。
+# 只有列出的隔离授权弹窗可以使用对应控件，继续禁止注入脚本、提取 Cookie 和开放原生对象。
 AUTH_DIALOGS = {
+    'clients/windows/NativeLab/src/online/plugin_web_auth_window.rs': 'WebView2 套壳控件',
     'clients/windows/CodaOmni.Windows/Views/Dialogs/PluginWebAuthWindow.cs': 'WebView2 套壳控件',
     'clients/android/app/src/main/kotlin/dev/codaomni/android/ui/components/PluginWebAuthDialog.kt':
         'Android WebView 套壳控件',
 }
 AUTH_UNSAFE_ACCESS = re.compile(
-    r'\b(?:ExecuteScriptAsync|AddScriptToExecuteOnDocumentCreatedAsync|AddHostObjectToScript|'
-    r'GetCookiesAsync|getCookie|evaluateJavascript|addJavascriptInterface|loadDataWithBaseURL)\s*\('
+    r'\b(?:ExecuteScript(?:Async)?|AddScriptToExecuteOnDocumentCreated(?:Async)?|AddHostObjectToScript|'
+    r'GetCookies(?:Async)?|getCookie|evaluateJavascript|addJavascriptInterface|loadDataWithBaseURL)\s*\('
 )
 
 # 主仓库严禁内置任何商业音乐平台接口域名（所有商业平台适配器须拆至外部独立插件包按需下载）

@@ -28,9 +28,14 @@ pub struct Pixels {
     pub bgra: Vec<u8>,
 }
 
+pub struct Decoded {
+    pub pixels: Pixels,
+    pub sample: Option<std::sync::Arc<crate::album::Sample>>,
+}
+
 struct Worker {
     requests: SyncSender<(usize, PathBuf)>,
-    results: Receiver<(usize, Option<Pixels>)>,
+    results: Receiver<(usize, Option<Decoded>)>,
 }
 
 #[derive(Default)]
@@ -53,7 +58,6 @@ impl Covers {
         if self.unavailable
             || self.pending.contains(&id)
             || self.missing.contains(&id)
-            || self.visible.len() >= 32
             || self.visible.iter().any(|item| item.0 == id)
         {
             return;
@@ -87,7 +91,11 @@ impl Covers {
         }
     }
 
-    pub fn poll(&mut self) -> Option<(usize, Pixels)> {
+    pub fn missing(&self, id: usize) -> bool {
+        self.unavailable || self.missing.contains(&id)
+    }
+
+    pub fn poll(&mut self) -> Option<(usize, Decoded)> {
         loop {
             if !self.visible.is_empty() {
                 self.pump();
@@ -138,7 +146,17 @@ impl Worker {
                 };
                 if let Ok(factory) = factory {
                     for (id, path) in jobs {
-                        if tx.send((id, load(&factory, &path))).is_err() {
+                        // 哈希键对应一次性墙面与列表缩略图，只有实际曲目才保留舞台采样。
+                        let image = load(&factory, &path).map(|pixels| Decoded {
+                            sample: if id >> 62 == 0 {
+                                crate::album::Sample::from_pixels(&factory, &pixels)
+                                    .map(std::sync::Arc::new)
+                            } else {
+                                None
+                            },
+                            pixels,
+                        });
+                        if tx.send((id, image)).is_err() {
                             break;
                         }
                     }
@@ -184,6 +202,15 @@ fn load(factory: &IWICImagingFactory, path: &Path) -> Option<Pixels> {
     if !meta.is_file() || meta.file_attributes() & 0x400 != 0 || meta.len() > MAX_AUDIO {
         return None;
     }
+    if meta.len() <= MAX_IMAGE as u64 {
+        let mut head = [0; 12];
+        let mut file = File::open(path).ok()?;
+        if file.read_exact(&mut head).is_ok() && decoder_id(&head).is_some() {
+            let mut bytes = head.to_vec();
+            file.take(MAX_IMAGE as u64).read_to_end(&mut bytes).ok()?;
+            return decode(factory, &bytes);
+        }
+    }
     let reader = TagReader {
         file: File::open(path).ok()?,
         remaining: 24 * 1024 * 1024,
@@ -212,15 +239,64 @@ fn decoder_id(bytes: &[u8]) -> Option<windows::core::GUID> {
         Some(CLSID_WICPngDecoder)
     } else if bytes.starts_with(&[255, 216, 255]) {
         Some(CLSID_WICJpegDecoder)
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some(CLSID_WICWebpDecoder)
     } else {
         None
     }
 }
 
-fn decode(factory: &IWICImagingFactory, bytes: &[u8]) -> Option<Pixels> {
+pub(crate) fn decode(factory: &IWICImagingFactory, bytes: &[u8]) -> Option<Pixels> {
     if bytes.len() > MAX_IMAGE {
         return None;
     }
+    decode_frame(factory, bytes).or_else(|| {
+        let clean = strip_app1(bytes)?;
+        decode_frame(factory, &clean)
+    })
+}
+
+// 某些封面的空 Exif 头会触发 WIC 读取失败。仅重试一次，保留扫描开始之后的压缩字节。
+fn strip_app1(bytes: &[u8]) -> Option<Vec<u8>> {
+    if !bytes.starts_with(&[0xff, 0xd8]) {
+        return None;
+    }
+    let (mut at, mut keep) = (2usize, 0usize);
+    let mut clean = Vec::new();
+    loop {
+        let marker = at;
+        if *bytes.get(at)? != 0xff {
+            return None;
+        }
+        while bytes.get(at) == Some(&0xff) {
+            at += 1;
+        }
+        let code = *bytes.get(at)?;
+        at += 1;
+        match code {
+            0xda | 0xd9 => {
+                if keep == 0 {
+                    return None;
+                }
+                clean.extend_from_slice(&bytes[keep..]);
+                return Some(clean);
+            }
+            0x00 | 0xd8 => return None,
+            0x01 | 0xd0..=0xd7 => continue,
+            _ => {}
+        }
+        let length = u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize;
+        if length < 2 || length > bytes.len() - at {
+            return None;
+        }
+        at += length;
+        if code == 0xe1 {
+            clean.extend_from_slice(&bytes[keep..marker]);
+            keep = at;
+        }
+    }
+}
+fn decode_frame(factory: &IWICImagingFactory, bytes: &[u8]) -> Option<Pixels> {
     let id = decoder_id(bytes)?;
     unsafe {
         // 使用明确的系统解码器，流只读且不逃逸，像素复制完成后才释放标签内存。
@@ -330,6 +406,17 @@ mod tests {
     }
 
     #[test]
+    fn empty_exif_retry_keeps_scan_data_and_checks_lengths() {
+        let base = gray_jpeg(3, 2);
+        let mut jpeg = base.clone();
+        jpeg.splice(2..2, b"\xff\xe1\x00\x08Exif\0\0".iter().copied());
+        assert_eq!(strip_app1(&jpeg).unwrap(), base);
+        assert!(strip_app1(&base).is_none());
+        assert!(strip_app1(&jpeg[..8]).is_none());
+        jpeg[4] = 255;
+        assert!(strip_app1(&jpeg).is_none());
+    }
+    #[test]
     fn jpeg_crop_and_dimension_limit() {
         let root = std::env::temp_dir().join(format!("coda-cover-jpeg-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
@@ -342,7 +429,7 @@ mod tests {
         covers.request(1, &too_big);
         covers.request(2, &path);
         let deadline = Instant::now() + Duration::from_secs(5);
-        let (id, cover) = loop {
+        let (id, Decoded { pixels: cover, .. }) = loop {
             if let Some(pair) = covers.poll() {
                 break pair;
             }
@@ -382,7 +469,7 @@ mod tests {
         covers.request(1, &path);
         covers.request(1, &path);
         let deadline = Instant::now() + Duration::from_secs(5);
-        let (id, cover) = loop {
+        let (id, Decoded { pixels: cover, .. }) = loop {
             if let Some(pair) = covers.poll() {
                 break pair;
             }

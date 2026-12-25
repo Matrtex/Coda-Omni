@@ -1,40 +1,38 @@
-# Coda-Omni Windows 原生实验客户端
+# Coda-Omni NativeLab · Windows x64
 
-这个独立程序用于判断能否在不随包分发 .NET 桌面运行时的前提下保留 Windows 体验。基线是 v0.1.15（b2f4595），审计另对照了 29891a7 的交互变更。尚未获准替换 WPF，不接管文件关联、升级、注册表、正式曲库或插件配置。
+这是与正式 WPF 客户端并存的 Rust 原生测试版。首次运行显示空的本地资料库。主界面通过 Win32、Direct2D、DirectWrite 和 D3D11 绘制。音频引擎和 SQLite 曲库已链接进主程序，外部插件在随包提供的本机 Bridge 中运行。
 
-## 快速体验
+## 安装与试用
 
-打开 `CodaNativeLab.exe`。无文件时使用原创风景纹理和静默演示时间轴。点击底栏或按回车进入播放页，按空格推动或暂停演示。拖入自己有权使用的本地音乐或目录可切换到实际曲库，首次导入不会播放。程序不会保存导入记录。
+- 使用带 NativeLab 名称的 Full 离线安装包。默认位置为 `%LOCALAPPDATA%\Programs\Coda-Omni NativeLab`。安装向导使用当前用户自己的卸载项、开始菜单目录和桌面快捷方式。首次安装请选择空目录。
+- 也可以在已解包的 app 目录双击 `CodaNativeLab.exe`。请将同目录的 `coda-bridge.exe` 一起保留。两种启动方式共享测试版用户资料，使用时只开一个实例。
+- 此包未做数字签名。播放器数据保存在 `%LOCALAPPDATA%\CodaNativeLab`。测试版卸载后会保留个人数据。正式版和测试版各自维护曲库及插件登录状态。
+- 如需试验迁移，先在空曲库的「设置与关于」中选择「从旧版目录导入资料」，指定旧版资料目录的副本。迁移器读取本地索引、待导入清单、本地收藏、歌单、历史和部分偏好，只向测试版写入。旧版在线记录、插件和授权不随此操作迁移。
+- 导入自己的本地文件、目录或静音测试文件后，可以关闭再运行，验证列表顺序、收藏、歌单及进度恢复。导入不会自动播放。音频格式支持取决于 Rust 和系统解码器。
+- 外部音乐源需自行选择可信插件。网页授权需要系统已安装的 WebView2 Runtime 和插件运营方提供可用的授权配置。测试包不提供平台密钥、账号或音乐。只在确认信任插件的情况下授权。退出账号、切换身份和卸载会清理相应声源的本机在线条目。临时断连、停用和插件升级保留收藏与列表。
 
-| 操作 | 行为 |
+## 操作
+
+| 入口 | 行为 |
 | --- | --- |
-| 回车 / Esc | 展开或收起舞台 / 退出舞台 |
-| 点击顶端抓手 / 下拉 | 收起 / 达到 96 DIP 时收起，否则回弹 |
-| 空格 / 左右方向键 | 播放暂停 / 上一首和下一首 |
-| 拖动进度条 / 音量条 | 松手提交一次进度 / 调节当前应用音量 |
-| 歌词滚轮、拖动、点击 | 浏览、惯性滑动、定位。播放中结束浏览 2.6 秒后恢复跟随 |
-| 点击右上角按钮或按 T | 在浏览页切换主题，切换中可反向 |
-| 封面墙 / Home | 拖动画面或滚轮浏览，按 Home 回主页 |
+| Ctrl + O 或拖放 | 导入本地音乐，也可以拖入目录 |
+| Ctrl + F、左侧搜索 | 搜索曲目或浏览专辑墙 |
+| 右上角三个圆点 | 悬停展开设置、深浅主题和窗口操作 |
+| 左下角两个图标 | 导入音乐、切换桌面歌词 |
+| 空格、左右方向键 | 播放或暂停、上一首或下一首 |
+| 播放条、回车 | 切换沉浸播放页 |
+| 歌词、顶部抓手 | 点歌词定位，向下拖动抓手退出舞台 |
+| Esc | 关闭弹层、收起舞台或返回上一页 |
+| 插件中心 | 选择外部源、导入插件、管理登录与更新 |
 
-只处理本地路径，按扩展名选择 MP3、FLAC、M4A、WAV、AAC 与 OGG。实际可播范围取决于编解码器。歌词读取同名 UTF-8 LRC。内嵌 JPEG、PNG 由 WIC 在后台按需裁切，最长边 512 像素。遇到超限、损坏或无封面的文件使用占位图。曲库分批使用内存 SQLite，应用退出后不保留。
+## 开发验证
 
-## 复现
-
-在 Windows x64 安装 MSVC Rust 工具链、Visual Studio C++ 构建工具、包含 FXC 的 Windows SDK。在本目录使用 PowerShell。若编译器不在常规 SDK 目录，可用环境变量 `FXC` 指定路径。
+在仓库根目录运行下列命令。依赖 Windows SDK、MSVC、Rust、Python 3.11 以上版本和 Node.js。构建脚本从同仓正式客户端读取品牌图、矢量图标表及玻璃着色器。输出目录需为新目录。
 
 ```powershell
-$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS='-C target-feature=+crt-static'
-cargo fmt --check
-cargo clippy --target x86_64-pc-windows-msvc --locked --all-targets -- -D warnings
-cargo test --target x86_64-pc-windows-msvc --locked -- --include-ignored
-cargo build --release --target x86_64-pc-windows-msvc --locked
-$exe=Resolve-Path 'target/x86_64-pc-windows-msvc/release/CodaNativeLab.exe'
-$dir=Join-Path $env:TEMP ([guid]::NewGuid().ToString('N'))
-Start-Process -FilePath $exe -ArgumentList "--probe `"$dir`"" -WindowStyle Hidden -Wait
-Get-Content (Join-Path $dir 'probe.json')
-python ../../../tools/measure_native_lab.py $exe
+npm run check
+python tools/build_native_lab.py --out-dir clients/windows/NativeLab/target/full-check
 ```
 
-测试中的隐藏窗口和静音 PCM 设备用例要求有可用桌面和音频输出设备。另设 `$env:CODA_LAB_WARP='1'` 后复跑窗口与合成测试可强制软件渲染。测量脚本可附加 `--bridge <Rust桥接程序> --stub <无载荷向导>`，只估算组合体积，不能据此认定已完成 Full 安装。
-
-`--probe` 只接受新目录，使用静默示例保存真实交换链画面。180 帧统计在预热后按固定时间步推进，计时范围为模型更新至 Present 返回，不测显示器实际呈现。详见同目录 AUDIT.md。
+安装器的 native-lab 特性只用于测试版。构建步骤自动执行完整解包与基于旧目录的增量恢复，逐文件比较 SHA-256。默认的正式版打包流程保持独立。
+验证范围见 [迁移审计](AUDIT.md) 和 [液态玻璃对照](GLASS.md)。
