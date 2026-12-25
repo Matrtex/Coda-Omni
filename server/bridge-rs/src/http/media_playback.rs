@@ -24,6 +24,8 @@ pub(crate) struct PlaybackBody {
     allow_cross_source_fallback: bool,
     #[serde(rename = "allowQualityDowngrade")]
     allow_quality_downgrade: Option<bool>,
+    #[serde(default, rename = "preferHighestAvailable")]
+    prefer_highest_available: bool,
 }
 
 fn is_trial_audio(audio: &Value) -> bool {
@@ -123,6 +125,7 @@ async fn resolve_from_single_plugin(
     song: &Value,
     requested: &str,
     allow_downgrade: bool,
+    best_available: bool,
     target_duration_ms: i64,
 ) -> Result<Value, (&'static str, String)> {
     let Some(rt) = st.plugin_manager.get_source_runtime(source_id) else {
@@ -131,7 +134,18 @@ async fn resolve_from_single_plugin(
     if !rt.capabilities.iter().any(|c| c == "playback.audio@1") {
         return Err(("unavailable", format!("{} 未提供音频播放能力", rt.name)));
     }
-    let mut tiers = build_platform_quality_tiers(rt.profile.as_ref(), requested, allow_downgrade);
+    let mut tiers = if best_available {
+        let vip = st.auth_store.get(source_id).and_then(|s| s.membership)
+            .is_some_and(|membership| membership["isVip"] == true);
+        let candidates = super::media_quality::preferred_tiers(rt.profile.as_ref(), requested, vip);
+        if !vip && candidates.as_ref().is_some_and(Vec::is_empty)
+            && super::media_quality::preferred_tiers(rt.profile.as_ref(), requested, true).is_some_and(|v| !v.is_empty()) {
+            return Err(("vip_required", format!("{} 当前可选音质需要平台会员", rt.name)));
+        }
+        candidates.unwrap_or_else(|| build_platform_quality_tiers(None, requested, true))
+    } else {
+        build_platform_quality_tiers(rt.profile.as_ref(), requested, allow_downgrade)
+    };
     // 单曲可以声明平台静态目录之外的专属档位，显式切换时按单曲结果校验。
     if tiers.is_empty() && !allow_downgrade {
         let payload = super::media_quality::resolve_track_qualities_payload(st, source_id, song).await;
@@ -150,6 +164,8 @@ async fn resolve_from_single_plugin(
         song.get("durationMs").and_then(Value::as_i64).unwrap_or(0)
     };
     let mut last_err: Option<String> = None;
+    let mut denied = None;
+    let mut trial = None;
     for (idx, tier) in tiers.into_iter().enumerate() {
         let timeout_ms = if idx == 0 { SINGLE_AUDIO_TIMEOUT_MS } else { FALLBACK_RESOLVE_TIMEOUT_MS };
         let invoked = tokio::time::timeout(
@@ -177,6 +193,10 @@ async fn resolve_from_single_plugin(
                         .filter(|s| !s.trim().is_empty())
                         .map(str::to_string)
                         .unwrap_or(default_msg);
+                    if best_available && matches!(code, "vip_required" | "quality_unsupported" | "login_required" | "unavailable") {
+                        denied = Some((code, msg));
+                        continue;
+                    }
                     return Err((code, msg));
                 }
                 if audio.get("url").and_then(Value::as_str).map(|u| !u.is_empty()).unwrap_or(false) {
@@ -185,12 +205,17 @@ async fn resolve_from_single_plugin(
                         obj.entry("resolvedBy").or_insert_with(|| Value::String(rt.name.clone()));
                     }
                     match probe_audio_stream_validity(st, &audio, effective_dur).await {
+                        AudioProbeStatus::Unusable if best_available => continue,
                         AudioProbeStatus::Unusable => {
                             return Err(("unavailable", format!("{} 返回的音频流无效或受版权限制", rt.name)));
                         }
                         AudioProbeStatus::TrialClip => {
                             if let Some(obj) = audio.as_object_mut() {
                                 obj.insert("isTrial".to_string(), Value::Bool(true));
+                            }
+                            if best_available {
+                                trial.get_or_insert(audio);
+                                continue;
                             }
                             return Ok(audio);
                         }
@@ -199,12 +224,24 @@ async fn resolve_from_single_plugin(
                 }
             }
             Ok(Err(e)) => {
+                if best_available {
+                    let (code, msg) = classify_unavailable_error(&e, &rt.name);
+                    if matches!(code, "drm_protected" | "copyright_restricted" | "region_locked") {
+                        return Err((code, msg));
+                    }
+                }
                 last_err = Some(e);
             }
             Err(_) => {
                 last_err = Some("timeout".to_string());
             }
         }
+    }
+    if let Some(preview) = trial {
+        return Ok(preview);
+    }
+    if let Some(error) = denied {
+        return Err(error);
     }
     Err(classify_unavailable_error(last_err.as_deref().unwrap_or(""), &rt.name))
 }
@@ -233,7 +270,7 @@ async fn resolve_ranked_batch(
         let st_cl = st.clone();
         let req = requested.to_string();
         join_set.spawn(async move {
-            let audio = resolve_from_single_plugin(&st_cl, &cand_id, &hit, &req, false, target_duration_ms).await.ok()?;
+            let audio = resolve_from_single_plugin(&st_cl, &cand_id, &hit, &req, false, false, target_duration_ms).await.ok()?;
             Some((score, cand_id, cand_name, hit, audio))
         });
     }
@@ -405,7 +442,8 @@ pub(crate) async fn resolve_playback(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<PlaybackBody>,
 ) -> Response {
-    let requested = body.quality.unwrap_or_else(|| "lossless".to_string());
+    let best_available = body.prefer_highest_available && body.allow_quality_downgrade.unwrap_or(true);
+    let requested = body.quality.unwrap_or_else(|| if best_available { String::new() } else { "lossless".to_string() });
     let allow_cross = body.allow_cross_source_fallback;
     let allow_downgrade = body.allow_quality_downgrade.unwrap_or(true);
     let source_id = body.song.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
@@ -421,15 +459,17 @@ pub(crate) async fn resolve_playback(
         (false, true) => "strict",
         (false, false) => "exact",
     };
+    let vip = best_available && st.auth_store.get(source_id).and_then(|s| s.membership)
+        .is_some_and(|m| m["isVip"] == true);
     let cache_key = (!source_id.is_empty() && !song_id.is_empty())
-        .then(|| json!(["playback", mode_tag, source_id, song_id, requested]).to_string());
+        .then(|| json!(["playback", mode_tag, source_id, song_id, requested, best_available, vip]).to_string());
 
     if let Some((cached, grant)) = cache_key.as_deref().and_then(|key| st.media_cache.get_scoped(key)) {
         return session.respond(cached, grant, None);
     }
 
     // 1. 严格优先歌曲原来源插件：默认绝不跨平台或切 UGC 翻唱，避免曲目信息与音源错位
-    let primary = resolve_from_single_plugin(&st, source_id, &body.song, &requested, allow_downgrade, target_duration_ms).await;
+    let primary = resolve_from_single_plugin(&st, source_id, &body.song, &requested, allow_downgrade, best_available, target_duration_ms).await;
     match primary {
         Ok(audio) => {
             if !is_trial_audio(&audio) {

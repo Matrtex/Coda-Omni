@@ -110,6 +110,43 @@ pub(crate) fn build_platform_quality_tiers(
     tiers
 }
 
+/// 桌面端按声源配置上限，默认取最高可用档。完整码率表按码率降序，其余保留插件声明的优先顺序。
+pub(super) fn preferred_tiers(profile: Option<&Value>, preferred: &str, vip: bool) -> Option<Vec<String>> {
+    let mut rows = qualities_from_profile(profile);
+    if rows.is_empty() {
+        return None;
+    }
+    let switch = profile.and_then(|p| p["supportsQualitySwitch"].as_bool()) != Some(false);
+    let rated = |q: &Value| q["bitrateKbps"].as_u64().is_some_and(|br| br > 0);
+    if switch {
+        // 有码率的档位按码率排序，无码率的特效档保留插件指定的位置。
+        let mut known: Vec<_> = rows.iter().filter(|q| rated(q)).cloned().collect();
+        known.sort_by_key(|q| std::cmp::Reverse(q["bitrateKbps"].as_u64()));
+        for (slot, value) in rows.iter_mut().filter(|q| rated(q)).zip(known) {
+            *slot = value;
+        }
+    }
+    let mut start = 0;
+    if switch {
+        if let Some(index) = rows.iter().position(|q| q["id"] == preferred) {
+            let selected = &rows[index];
+            // 会员资格不足时重新找最高可用档。无标称码率的特效只表达偏好，不构成码率上限。
+            if vip || selected["requiresVip"] != true {
+                if rated(selected) {
+                    start = index;
+                } else {
+                    rows[..=index].rotate_right(1);
+                }
+            }
+        }
+    }
+    Some(rows.iter().skip(start)
+        .filter(|q| q["available"] != false && (!switch || q["selectable"] != false))
+        .filter(|q| vip || q["requiresVip"] != true)
+        .filter_map(|q| q["id"].as_str().map(String::from))
+        .take(if switch { usize::MAX } else { 1 }).collect())
+}
+
 /// 将插件异常文本归一为结构化不可播原因码与友好提示。
 pub(crate) fn classify_unavailable_error(raw: &str, source_name: &str) -> (&'static str, String) {
     let low = raw.to_ascii_lowercase();
@@ -214,4 +251,54 @@ pub(crate) async fn resolve_track_qualities(
     let source_id = body.song.get("sourceId").and_then(Value::as_str).unwrap_or("");
     let payload = resolve_track_qualities_payload(&st, source_id, &body.song).await;
     ok(payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_and_ceiling_follow_plugin_tiers_without_a_three_attempt_limit() {
+        let profile = json!({"defaultQuality":"studio", "qualities":[
+            {"id":"basic","bitrateKbps":96},
+            {"id":"studio","requiresVip":true,"bitrateKbps":2048},
+            {"id":"high","bitrateKbps":320},
+            {"id":"archive","requiresVip":true,"bitrateKbps":4096},
+            {"id":"unusable","available":false,"bitrateKbps":3000},
+            {"id":"medium","bitrateKbps":192},
+            {"id":"hidden","selectable":false,"bitrateKbps":512},
+            {"id":"licensed","requiresVip":true,"bitrateKbps":1024}
+        ]});
+        let list = |requested: &str, vip| preferred_tiers(Some(&profile), requested, vip).unwrap();
+        assert_eq!(list("", true), ["archive", "studio", "licensed", "high", "medium", "basic"]);
+        assert_eq!(list("", false), ["high", "medium", "basic"]);
+        assert_eq!(list("studio", false), ["high", "medium", "basic"]);
+        assert_eq!(list("medium", true), ["medium", "basic"]);
+        assert_eq!(list("old", false), list("", false));
+        let locked = json!({"qualities":[{"id":"paid","requiresVip":true}]});
+        assert!(preferred_tiers(Some(&locked), "", false).unwrap().is_empty());
+        assert!(preferred_tiers(None, "", false).is_none());
+        let mixed = json!({"qualities":[{"id":"low","bitrateKbps":96},{"id":"special"},{"id":"high","bitrateKbps":320}]});
+        assert_eq!(preferred_tiers(Some(&mixed), "", false).unwrap(), ["high","special","low"]);
+        let fixed = json!({"supportsQualitySwitch":false,"qualities":[{"id":"vip","requiresVip":true}]});
+        assert!(preferred_tiers(Some(&fixed), "", false).unwrap().is_empty());
+        assert_eq!(preferred_tiers(Some(&fixed), "", true).unwrap(), ["vip"]);
+    }
+}
+
+#[test]
+fn special_preference_falls_back_to_the_best_authorized_tier() {
+    let profile = json!({"qualities":[
+        {"id":"basic","bitrateKbps":96},
+        {"id":"high","bitrateKbps":320},
+        {"id":"studio","requiresVip":true,"bitrateKbps":1024},
+        {"id":"spatial","requiresVip":true}
+    ]});
+    let list = |quality: &str, vip| preferred_tiers(Some(&profile), quality, vip).unwrap();
+    assert_eq!(list("spatial", false), ["high", "basic"]);
+    assert_eq!(list("spatial", true), ["spatial", "studio", "high", "basic"]);
+    assert_eq!(list("basic", true), ["basic", "spatial"]);
+    let tail = json!({"qualities":[{"id":"high","bitrateKbps":320},
+        {"id":"member","bitrateKbps":128,"requiresVip":true}]});
+    assert_eq!(preferred_tiers(Some(&tail), "member", false).unwrap(), ["high"]);
 }
