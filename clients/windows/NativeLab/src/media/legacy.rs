@@ -20,18 +20,38 @@ const READ: &str = "旧版资料无法完整读取，请检查所选目录和文
 const DEST: &str = "迁移未完成，请检查新资料目录和剩余空间";
 const NOT_EMPTY: &str = "仅支持将旧版资料迁入空白曲库，现有资料已保留";
 const LIMIT: u64 = 64 * 1024 * 1024;
-const MAX_TRACKS: usize = 250_000;
+pub(super) const MAX_TRACKS: usize = 250_000;
+
+fn opt_string<'de, D>(d: D) -> std::result::Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
+fn opt_i64<'de, D>(d: D) -> std::result::Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<i64>::deserialize(d)?.unwrap_or_default())
+}
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Song {
-    id: String,
-    source_id: String,
-    title: String,
-    artist_text: String,
-    album_name: String,
-    local_path: Option<PathBuf>,
-    duration_ms: u64,
+pub(super) struct Song {
+    #[serde(deserialize_with = "opt_string")]
+    pub(super) id: String,
+    #[serde(deserialize_with = "opt_string")]
+    pub(super) source_id: String,
+    #[serde(deserialize_with = "opt_string")]
+    pub(super) title: String,
+    #[serde(deserialize_with = "opt_string")]
+    pub(super) artist_text: String,
+    #[serde(deserialize_with = "opt_string")]
+    pub(super) album_name: String,
+    pub(super) local_path: Option<PathBuf>,
+    #[serde(deserialize_with = "opt_i64")]
+    pub(super) duration_ms: i64,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +67,8 @@ struct Manifest {
 struct Likes {
     #[serde(rename = "Songs", alias = "songs")]
     songs: Vec<Song>,
+    #[serde(default, rename = "RestoredSources", alias = "restoredSources")]
+    restored_sources: Option<Vec<String>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -113,7 +135,7 @@ impl Media {
     }
 }
 
-fn reader(root: &Path, name: &str) -> Result<Option<BufReader<File>>> {
+pub(super) fn reader(root: &Path, name: &str) -> Result<Option<BufReader<File>>> {
     let file = root.join(name);
     if !file.try_exists().map_err(|_| READ)? {
         return Ok(None);
@@ -135,6 +157,13 @@ fn read<T: DeserializeOwned>(root: &Path, name: &str) -> Result<Option<T>> {
     reader(root, name)?
         .map(|f| serde_json::from_reader(f).map_err(|_| READ))
         .transpose()
+}
+
+pub(super) fn read_restored_sources(root: &Path) -> Result<Vec<String>> {
+    Ok(read::<Likes>(root, "liked-local.json")?
+        .and_then(|l| l.restored_sources)
+        .map(super::legacy_likes::normalize_sources)
+        .unwrap_or_default())
 }
 
 #[derive(Default)]
@@ -214,7 +243,7 @@ impl Catalog {
                     title: StoredStream::text(&s.title),
                     artist: StoredStream::text(&s.artist_text),
                     album: StoredStream::text(&s.album_name),
-                    duration: s.duration_ms as f64 / 1000.,
+                    duration: s.duration_ms.max(0) as f64 / 1000.,
                 });
             return Some(entry.tag.clone());
         }
@@ -228,7 +257,7 @@ impl Catalog {
                 title: s.title,
                 artist: s.artist_text,
                 album: s.album_name,
-                duration: s.duration_ms as f64 / 1000.,
+                duration: s.duration_ms.max(0) as f64 / 1000.,
             },
         )
     }
@@ -278,18 +307,33 @@ impl Catalog {
                 }
             }
         }
-        let liked = if let Some(l) = read::<Likes>(root, "liked-local.json")? {
-            l.songs
+        let (liked, restored_like_sources) = if let Some(l) =
+            read::<Likes>(root, "liked-local.json")?
+        {
+            let restored = if self.online {
+                super::legacy_likes::normalize_sources(l.restored_sources.unwrap_or_default())
+            } else {
+                Vec::new()
+            };
+            (l.songs, restored)
         } else {
             // 早期混排文件无法区分用户主动收藏和旧账号的云端缓存。
-            read::<Vec<Song>>(root, "liked.json")?
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|s| s.source_id.is_empty() || s.source_id.eq_ignore_ascii_case("local"))
-                .collect()
+            (
+                read::<Vec<super::legacy_likes::MaybeSong>>(root, "liked.json")?
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|entry| match entry {
+                        super::legacy_likes::MaybeSong::Song(s) => Some(s),
+                        super::legacy_likes::MaybeSong::Ignore(_) => None,
+                    })
+                    .filter(|s| s.source_id.is_empty() || s.source_id.eq_ignore_ascii_case("local"))
+                    .collect(),
+                Vec::new(),
+            )
         };
         let mut session = Session {
             favorites: liked.into_iter().filter_map(|s| self.song(s)).collect(),
+            restored_like_sources,
             ..Default::default()
         };
         let mut names = HashSet::new();

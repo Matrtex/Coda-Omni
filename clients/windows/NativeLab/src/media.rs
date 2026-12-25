@@ -1,6 +1,7 @@
 // 汇合本机曲库、播放队列和授权音频流，在主线程按帧消费后台导入及歌词结果。
 
 mod legacy;
+mod legacy_likes;
 mod legacy_snapshot;
 mod library;
 mod lyrics;
@@ -83,6 +84,7 @@ pub struct Media {
     pending_stream: Option<usize>,
     revoked_sources: HashSet<String>,
     restored_streams: Vec<(usize, String, String)>,
+    legacy_likes: legacy_likes::LegacyLikes,
     scan: Option<Scan>,
     queued: Vec<PathBuf>,
     reimported: bool,
@@ -214,6 +216,7 @@ impl Media {
                 self.importing = false;
                 self.scan = None;
                 self.profile = None;
+                self.legacy_likes.clear();
                 self.status = format!("{reason}，本次仅使用内存，下次启动重试");
                 let queued = std::mem::take(&mut self.queued);
                 self.import(queued);
@@ -235,7 +238,7 @@ impl Media {
                     self.request_lyrics();
                 }
             }
-            Ok(Event::Session(saved)) => self.begin_session(saved),
+            Ok(Event::Session(saved, recoverable)) => self.begin_session(saved, recoverable),
             Ok(Event::Cached) => self.finish_session(),
             Err(TryRecvError::Empty) => return false,
             done @ (Ok(Event::Failed | Event::Done) | Err(TryRecvError::Disconnected)) => {
@@ -246,6 +249,7 @@ impl Media {
                 if self.restoring {
                     self.restoring = false;
                     self.block_save = true;
+                    self.legacy_likes.clear();
                 }
                 self.importing = false;
                 let queued = std::mem::take(&mut self.queued);

@@ -3,6 +3,8 @@
 use super::*;
 #[path = "handoff_tests.rs"]
 mod handoff_tests;
+#[path = "legacy_likes_tests.rs"]
+mod legacy_likes_tests;
 #[path = "legacy_tests.rs"]
 mod legacy_tests;
 #[path = "lyric_tests.rs"]

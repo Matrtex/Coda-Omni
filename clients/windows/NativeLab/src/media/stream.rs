@@ -26,6 +26,9 @@ pub(super) fn valid_ticket(url: &str) -> bool {
 }
 
 impl Media {
+    pub fn stream_index(&self, key: &str) -> Option<usize> {
+        self.stream_keys.get(key).copied()
+    }
     pub fn prepare_stream(&mut self, key: &str, mut track: Track) -> usize {
         track.path.clear();
         if !track.duration.is_finite() || track.duration < 0. {

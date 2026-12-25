@@ -40,6 +40,8 @@ pub(super) struct Session {
     pub(super) records: Vec<(String, u64, u64, bool)>,
     pub(super) playlists: Vec<(String, Vec<String>)>,
     pub(super) streams: Vec<StoredStream>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) restored_like_sources: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -170,6 +172,7 @@ impl Session {
             && self.records.is_empty()
             && self.playlists.is_empty()
             && self.streams.is_empty()
+            && self.restored_like_sources.is_empty()
             && !self.manual_queue
             && self.volume.unwrap_or(0.85) == 0.85
             && self.mode == PlayMode::RepeatAll
@@ -326,6 +329,7 @@ impl Media {
                 .map(|p| (p.name.clone(), ids(&p.tracks)))
                 .collect(),
             streams: streams.into_iter().map(|(_, s)| s).collect(),
+            restored_like_sources: self.legacy_likes.restored_sources(),
         };
         if let Some(profile) = self.profile.as_mut() {
             profile.last = Instant::now();
@@ -341,12 +345,18 @@ impl Media {
         false
     }
 
-    pub(super) fn begin_session(&mut self, session: Option<Box<Session>>) {
+    pub(super) fn begin_session(
+        &mut self,
+        session: Option<Box<Session>>,
+        recoverable: Vec<super::legacy_likes::RecoverableLike>,
+    ) {
         let Some(saved) = session else {
             self.block_save = true;
+            self.legacy_likes.clear();
             self.status = "本机播放记录损坏，已保留原文件".into();
             return;
         };
+        self.legacy_likes.stage(recoverable);
         if self.gain.is_none() || (self.migrating && !self.unsaved) {
             self.gain = saved
                 .volume
@@ -365,6 +375,8 @@ impl Media {
         let Some(mut saved) = self.pending.take() else {
             return;
         };
+        self.legacy_likes
+            .activate(std::mem::take(&mut saved.restored_like_sources));
         if saved.forget_sources(&self.revoked_sources) {
             self.changed();
         }

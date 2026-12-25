@@ -31,7 +31,10 @@ pub(super) enum Request {
 }
 
 pub(super) enum Event {
-    Session(Option<Box<Session>>),
+    Session(
+        Option<Box<Session>>,
+        Vec<super::legacy_likes::RecoverableLike>,
+    ),
     Rows(Vec<(String, Track)>),
     Recheck(Vec<String>),
     Cached,
@@ -78,7 +81,11 @@ impl Scan {
                             let Some(root) = dir.as_deref() else {
                                 break;
                             };
-                            if let Request::Resume(Some(source)) = &other {
+                            let legacy = match &other {
+                                Request::Resume(source) => source.clone(),
+                                _ => None,
+                            };
+                            if let Some(source) = legacy.as_deref() {
                                 if let Err(reason) = super::legacy::upgrade(root, source) {
                                     if tx.send(Event::UpgradeFailed(reason)).is_err() {
                                         break;
@@ -94,7 +101,7 @@ impl Scan {
                                     continue;
                                 }
                             }
-                            resume(root, &db, &tx, &running)
+                            resume(root, &db, legacy.as_deref(), &tx, &running)
                         }
                     };
                     let event = if work.is_ok() {
@@ -206,9 +213,22 @@ pub(super) fn initialize(db: &Path) -> Result<(), ()> {
     execute(json!({"db":db,"op":"page","limit":1}), &tx).map(|_| ())
 }
 
-fn resume(root: &Path, db: &Path, tx: &Tx, running: &Weak<()>) -> Result<(), ()> {
+fn resume(
+    root: &Path,
+    db: &Path,
+    legacy: Option<&Path>,
+    tx: &Tx,
+    running: &Weak<()>,
+) -> Result<(), ()> {
     super::legacy::finish_pending(root).map_err(|_| ())?;
-    tx.send(Event::Session(Session::read(root)))
+    let session = Session::read(root);
+    let recoverable = match (session.as_deref(), legacy) {
+        (Some(saved), Some(source)) => {
+            super::legacy_likes::scan(root, source, &saved.restored_like_sources)
+        }
+        _ => Vec::new(),
+    };
+    tx.send(Event::Session(session, recoverable))
         .map_err(|_| ())?;
     cached(db, tx, running)?;
     tx.send(Event::Cached).map_err(|_| ())?;
