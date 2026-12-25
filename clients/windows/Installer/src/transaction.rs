@@ -24,9 +24,10 @@ fn move_once(source: &Path, dest: &Path) -> Result<()> {
     }
     .with_context(|| {
         format!(
-            "无法移动 {} 到 {}，请先退出 Coda-Omni。",
+            "无法移动 {} 到 {}，请先退出 {}。",
             source.display(),
-            dest.display()
+            dest.display(),
+            crate::PRODUCT
         )
     })
 }
@@ -218,7 +219,8 @@ pub fn wait_for_exit(path: &Path) -> Result<()> {
             Err(e) => {
                 return Err(e).with_context(|| {
                     format!(
-                        "请退出 Coda-Omni 后重试，文件被占用或不可写：{}",
+                        "请退出 {} 后重试，文件被占用或不可写：{}",
+                        crate::PRODUCT,
                         path.display()
                     )
                 })

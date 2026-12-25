@@ -14,6 +14,9 @@ use anyhow::{bail, ensure, Context, Result};
 use engine::Request;
 use std::{env, io::Write, path::PathBuf, process::ExitCode};
 
+// 产品身份在编译时固定，命令行和安装载荷均不能切换发行通道。
+const PRODUCT: &str = env!("SETUP_PRODUCT");
+
 #[derive(Default)]
 struct Options {
     silent: bool,
@@ -138,7 +141,7 @@ fn main() -> ExitCode {
     match run(options) {
         Ok(exit) => exit,
         Err(error) => {
-            eprintln!("Coda-Omni: {error:#}");
+            eprintln!("{PRODUCT}: {error:#}");
             if !verify {
                 if silent || ci {
                     if let Ok(mut file) = tempfile::Builder::new()

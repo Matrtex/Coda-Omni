@@ -11,7 +11,10 @@ use windows::{
 };
 use windows_registry::{Key, Transaction, CURRENT_USER};
 
-const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Coda-Omni";
+const KEY: &str = concat!(
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\",
+    env!("SETUP_PRODUCT")
+);
 const PUBLISHER: &str = "Coda-Omni Contributors (Noncommercial)";
 
 pub struct Entry {
@@ -37,18 +40,19 @@ pub fn installed() -> Result<Option<Entry>> {
     let path = local(Path::new(&key.get_string("InstallLocation")?))?;
     let cmd = format!("\"{}\" /UNINSTALL", path.join(UNINSTALL).display());
     ensure!(
-        key.get_string("DisplayName")? == "Coda-Omni"
+        key.get_string("DisplayName")? == crate::PRODUCT
             && key.get_string("Publisher")? == PUBLISHER
             && key
                 .get_string("UninstallString")?
                 .eq_ignore_ascii_case(&cmd),
-        "现有卸载项与 Coda-Omni 不匹配，未作更改。"
+        "现有卸载项与 {} 不匹配，未作更改。",
+        crate::PRODUCT
     );
     let digests = match (
         value(&key, "ManifestSHA256")?,
         value(&key, "UninstallerSHA256")?,
     ) {
-        (None, None) => None,
+        (None, None) if !cfg!(feature = "native-lab") => None,
         (Some(manifest), Some(stub)) => Some((manifest, stub)),
         _ => anyhow::bail!("安装记录不完整，未作更改。"),
     };
@@ -69,7 +73,7 @@ pub fn register(dir: &Path, version: &str, size: u64, manifest: &str, stub: &str
         .create()
         .open(KEY)?;
     let cmd = format!("\"{}\" /UNINSTALL", dir.join(UNINSTALL).display());
-    key.set_string("DisplayName", "Coda-Omni")?;
+    key.set_string("DisplayName", crate::PRODUCT)?;
     key.set_string("DisplayVersion", version)?;
     key.set_string("Publisher", PUBLISHER)?;
     key.set_string("InstallLocation", dir.to_str().context("安装目录无效")?)?;

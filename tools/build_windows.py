@@ -70,9 +70,12 @@ def verify(exe: Path, target: Path, expected: dict[str, str], base: Path | None 
         raise ValueError('安装器校验输出与输入包不一致')
 
 
-def package(folder: Path, stub: Path, out: Path, version: str, previous: Path | None = None) -> list[Path]:
+def package(
+    folder: Path, stub: Path, out: Path, version: str, previous: Path | None = None, *, native_lab: bool = False,
+) -> list[Path]:
     out.mkdir(exist_ok=True, parents=True)
-    prefix = f'Coda-Omni-{version}-Windows-x64'
+    product, exe = ('CodaNativeLab', 'CodaNativeLab.exe') if native_lab else ('Coda-Omni', 'CodaOmni.exe')
+    prefix = f'{product}-{version}-Windows-x64'
     full = out / f'{prefix}-Full-Setup.exe'
     manifest = out / f'{prefix}-manifest.json'
     files = hashes(folder)
@@ -90,7 +93,7 @@ def package(folder: Path, stub: Path, out: Path, version: str, previous: Path | 
             raise ValueError('安装清单不一致')
         # 以真实安装器验证缺少未变化文件时的重建路径，无需访问用户安装目录。
         test_base = dict(files)
-        test_base.pop('CodaOmni.exe')
+        test_base.pop(exe)
         make_payload(folder, payload, files, test_base)
         test_patch = temp / 'test-update.exe'
         assemble(stub, payload, test_patch)
@@ -108,10 +111,10 @@ def package(folder: Path, stub: Path, out: Path, version: str, previous: Path | 
     return outputs
 
 
-def bundle_notices(app: Path) -> None:
+def bundle_notices(app: Path, crates: tuple[str, ...] = tuple(CRATES)) -> None:
     # 从锁定的依赖版本收集许可原文，并保留对应源码下载位置，便于离线查阅和复核。
     packages = {}
-    for location in CRATES:
+    for location in crates:
         raw = subprocess.check_output([
             'cargo', 'metadata', '--format-version', '1', '--locked', '--filter-platform', TARGET,
             '--manifest-path', f'{location}/Cargo.toml',

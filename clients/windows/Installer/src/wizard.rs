@@ -2,7 +2,7 @@
 use crate::{
     engine::{self, Request},
     registration::Entry,
-    shell,
+    shell, PRODUCT,
 };
 use anyhow::{ensure, Result};
 use std::{
@@ -12,7 +12,7 @@ use std::{
     sync::mpsc::{self, Receiver, Sender},
 };
 use windows::{
-    core::{w, HRESULT, HSTRING, PCWSTR},
+    core::{HRESULT, HSTRING, PCWSTR},
     Win32::{
         Foundation::{ERROR_CANCELLED, HINSTANCE, HWND, LPARAM, WPARAM},
         Graphics::Gdi::{
@@ -65,7 +65,7 @@ pub fn alert(message: &str) {
         MessageBoxW(
             None,
             &HSTRING::from(message),
-            w!("Coda-Omni"),
+            &HSTRING::from(PRODUCT),
             MB_ICONERROR | MB_OK,
         );
     }
@@ -116,15 +116,15 @@ unsafe fn visible(win: HWND, id: i32, value: bool) {
 
 unsafe fn browse(win: HWND) -> Result<()> {
     let picker: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-    picker.SetTitle(w!("选择 Coda-Omni 安装位置"))?;
+    picker.SetTitle(&HSTRING::from(format!("选择 {PRODUCT} 安装位置")))?;
     picker.SetOptions(picker.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
     match picker.Show(Some(win)) {
         Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Ok(()),
         result => result?,
     }
     let mut path = shell::take_path(picker.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?)?;
-    if !path.ends_with("Coda-Omni") {
-        path.push("Coda-Omni");
+    if !path.ends_with(PRODUCT) {
+        path.push(PRODUCT);
     }
     text(win, LOCATION, &path.to_string_lossy());
     Ok(())
@@ -164,7 +164,7 @@ impl Wizard {
         } else {
             "安装"
         };
-        text(win, HEADING, &format!("{suffix} Coda-Omni  ·  v{version}"));
+        text(win, HEADING, &format!("{suffix} {PRODUCT}  ·  v{version}"));
         text(win, IDOK.0, suffix);
         text(win, LOCATION, &self.request.target.to_string_lossy());
         visible(win, REMOVE, self.removable && !uninstall);
@@ -188,7 +188,7 @@ impl Wizard {
             visible(win, BROWSE, false);
         }
         if uninstall {
-            let _ = SetWindowTextW(win, w!("Coda-Omni  ·  卸载"));
+            let _ = SetWindowTextW(win, &HSTRING::from(format!("{PRODUCT}  ·  卸载")));
             text(
                 win,
                 STATUS,
@@ -224,8 +224,8 @@ impl Wizard {
         if uninstall
             && MessageBoxW(
                 Some(win),
-                w!("确定要卸载 Coda-Omni 吗？个人数据将保留。"),
-                w!("卸载 Coda-Omni"),
+                &HSTRING::from(format!("确定要卸载 {PRODUCT} 吗？个人数据将保留。")),
+                &HSTRING::from(format!("卸载 {PRODUCT}")),
                 MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2,
             ) != IDYES
         {
@@ -248,7 +248,11 @@ impl Wizard {
             let completion = if request.uninstall {
                 Some("卸载已完成。个人数据已保留。")
             } else if !request.restart {
-                Some("安装已完成。现在可以启动 Coda-Omni。")
+                Some(concat!(
+                    "安装已完成。现在可以启动 ",
+                    env!("SETUP_PRODUCT"),
+                    "。"
+                ))
             } else {
                 None
             };
@@ -279,7 +283,7 @@ impl Wizard {
                         MessageBoxW(
                             Some(win),
                             &HSTRING::from(format!("{error:#}")),
-                            w!("Coda-Omni"),
+                            &HSTRING::from(PRODUCT),
                             MB_ICONERROR,
                         );
                     } else {
@@ -287,7 +291,7 @@ impl Wizard {
                             MessageBoxW(
                                 Some(win),
                                 &HSTRING::from(message),
-                                w!("Coda-Omni"),
+                                &HSTRING::from(PRODUCT),
                                 MB_ICONINFORMATION,
                             );
                         }
@@ -333,7 +337,7 @@ unsafe extern "system" fn dialog(win: HWND, message: u32, wp: WPARAM, lp: LPARAM
                 MessageBoxW(
                     Some(win),
                     &HSTRING::from(format!("{error:#}")),
-                    w!("Coda-Omni"),
+                    &HSTRING::from(PRODUCT),
                     MB_ICONERROR,
                 );
             }

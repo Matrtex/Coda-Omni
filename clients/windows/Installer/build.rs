@@ -13,7 +13,30 @@ fn main() {
     }
     let package: serde_json::Value =
         serde_json::from_str(include_str!("../../../package.json")).unwrap();
-    let version = package["version"].as_str().unwrap();
+    let lab = cfg!(feature = "native-lab");
+    let product = if lab {
+        "Coda-Omni NativeLab"
+    } else {
+        "Coda-Omni"
+    };
+    let setup = if lab {
+        "CodaNativeLabSetup.exe"
+    } else {
+        "CodaOmniSetup.exe"
+    };
+    let native_manifest;
+    let version = if lab {
+        println!("cargo:rerun-if-changed=../NativeLab/Cargo.toml");
+        native_manifest = fs::read_to_string("../NativeLab/Cargo.toml").unwrap();
+        native_manifest
+            .lines()
+            .find_map(|line| line.strip_prefix("version = "))
+            .unwrap()
+            .trim_matches('"')
+    } else {
+        package["version"].as_str().unwrap()
+    };
+    println!("cargo:rustc-env=SETUP_PRODUCT={product}");
     let numbers = version
         .split('.')
         .map(|part| part.parse::<u16>().unwrap().to_string())
@@ -24,11 +47,22 @@ fn main() {
     fs::write(
         out.join("version.h"),
         format!(
-            "#define APP_VERSION \"{version}\"\n#define APP_NUMBERS {},0\n",
+            "#define APP_VERSION \"{version}\"\n#define APP_NUMBERS {},0\n#define APP_PRODUCT \"{product}\"\n#define SETUP_FILE \"{setup}\"\n\
+             #define SETUP_TITLE \"{product}  ·  离线安装\"\n\
+             #define SETUP_EXIT \"请先退出正在运行的 {product}。\"\n\
+             #define SETUP_START \"完成后启动 {product}(&L)\"\n\
+             #define SETUP_DESC \"{product} 离线安装与维护\"\n",
             numbers.join(",")
         ),
     )
     .unwrap();
+    let manifest = include_str!("setup.manifest");
+    let identity = if lab {
+        manifest.replace("CodaOmni.Setup", "CodaNativeLab.Setup")
+    } else {
+        manifest.to_owned()
+    };
+    fs::write(out.join("product.manifest"), identity).unwrap();
     embed_resource::compile("setup.rc", embed_resource::ParamsIncludeDirs([out]))
         .manifest_required()
         .unwrap();

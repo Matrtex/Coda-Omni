@@ -12,7 +12,11 @@ use windows::Win32::Storage::FileSystem::{
     FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
-pub const APP: &str = "CodaOmni.exe";
+pub const APP: &str = if cfg!(feature = "native-lab") {
+    "CodaNativeLab.exe"
+} else {
+    "CodaOmni.exe"
+};
 pub const MANIFEST: &str = "coda-manifest.json";
 pub const UNINSTALL: &str = "Uninstall.exe";
 

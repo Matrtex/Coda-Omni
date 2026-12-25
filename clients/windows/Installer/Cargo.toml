@@ -5,6 +5,9 @@ edition = "2021"
 publish = false
 license = "PolyForm-Noncommercial-1.0.0"
 
+[features]
+native-lab = []
+
 [[bin]]
 name = "CodaOmniSetup"
 path = "src/main.rs"

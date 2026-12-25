@@ -33,7 +33,11 @@ impl Exclusive {
             let handle = Self(CreateMutexW(
                 None,
                 false,
-                &HSTRING::from(r"Local\CodaOmni.Setup"),
+                &HSTRING::from(if cfg!(feature = "native-lab") {
+                    r"Local\CodaNativeLab.Setup"
+                } else {
+                    r"Local\CodaOmni.Setup"
+                }),
             )?);
             ensure!(
                 GetLastError() != ERROR_ALREADY_EXISTS,
@@ -82,7 +86,9 @@ fn folder(id: &GUID) -> Result<PathBuf> {
 }
 
 pub fn default_dir() -> Result<PathBuf> {
-    Ok(folder(&FOLDERID_LocalAppData)?.join(r"Programs\Coda-Omni"))
+    Ok(folder(&FOLDERID_LocalAppData)?
+        .join("Programs")
+        .join(crate::PRODUCT))
 }
 
 #[derive(Clone, Copy)]
@@ -152,16 +158,30 @@ pub fn update(batch: &mut Batch, dir: &Path, links: Option<Links>) -> Result<()>
     let menu = links.map(|v| v.menu);
     let desktop = links.map(|v| v.desktop);
     if menu != Some(false) {
-        let folder = folder(&FOLDERID_Programs)?.join("Coda-Omni");
-        change(batch, dir, &folder, "Coda-Omni.lnk", APP, menu)?;
-        change(batch, dir, &folder, "卸载 Coda-Omni.lnk", UNINSTALL, menu)?;
+        let folder = folder(&FOLDERID_Programs)?.join(crate::PRODUCT);
+        change(
+            batch,
+            dir,
+            &folder,
+            &format!("{}.lnk", crate::PRODUCT),
+            APP,
+            menu,
+        )?;
+        change(
+            batch,
+            dir,
+            &folder,
+            &format!("卸载 {}.lnk", crate::PRODUCT),
+            UNINSTALL,
+            menu,
+        )?;
     }
     if desktop != Some(false) {
         change(
             batch,
             dir,
             &folder(&FOLDERID_Desktop)?,
-            "Coda-Omni.lnk",
+            &format!("{}.lnk", crate::PRODUCT),
             APP,
             desktop,
         )?;
