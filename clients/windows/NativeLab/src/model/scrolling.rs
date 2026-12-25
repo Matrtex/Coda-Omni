@@ -108,6 +108,10 @@ impl Scrolling {
     pub fn moving(&self) -> bool {
         self.side_target.is_some() || self.bars.iter().any(|b| b.opacity.active())
     }
+    /// 仅侧栏实际滚动位移需要原生高刷，滚动条淡出微动效由 60 Hz 档位节拍驱动。
+    pub fn high_refresh_moving(&self) -> bool {
+        self.side_target.is_some()
+    }
     pub fn hold_remaining(&self) -> Option<Duration> {
         let now = Instant::now();
         self.bars

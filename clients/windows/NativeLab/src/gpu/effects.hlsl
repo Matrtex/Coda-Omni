@@ -424,3 +424,34 @@ float4 wave(float4 pixel : SV_Position) : SV_Target {
     float3 tint = light ? float3(0.42, 0.80, 1) : float3(0.92, 0.42, 0.78);
     return float4(saturate(rgb + (tint * (lens*0.36 + echo*0.48) + crest) * fade), 1);
 }
+
+// 单通道合成窗口 24 DIP 连续圆角、预烘焙外阴影与暗色亚像素对角描边，省去逐帧 D2D 外壳几何填充。
+float4 chrome(float4 pixel : SV_Position) : SV_Target {
+    float2 posDip = pixel.xy * dipPerPixel;
+    float2 p = posDip - center;
+    float edge = contour(p, halfSize, radius);
+    float cov = cover(edge);
+    float3 rgb = 0;
+    [branch] if (cov > 0) {
+        int2 cpos = clamp(int2(pixel.xy) - int2(backdropOrigin), int2(0, 0), int2(extent) - 1);
+        rgb = scene.Load(int3(cpos, 0)).rgb * cov;
+    }
+    float alpha = cov;
+    [branch] if (cov < 1.0) {
+        float shadowAlpha = auxiliary.Load(int3(pixel.xy, 0)).a * fade;
+        alpha = cov + shadowAlpha * (1.0 - cov);
+    }
+    [branch] if (light < 0.5 && cov > 0 && edge < phase.x + dipPerPixel) {
+        float strokeCov = saturate(cov - cover(edge - phase.x));
+        float2 uv = saturate((p + halfSize) / max(halfSize * 2.0, 1.0));
+        float2 scale = halfSize * halfSize;
+        float t = dot(uv, scale) / max(scale.x + scale.y, 1.0);
+        float sa = (t <= 0.5)
+            ? lerp(phase.y, phase.z, saturate(t * 2.0))
+            : lerp(phase.z, phase.w, saturate((t - 0.5) * 2.0));
+        float a = sa * strokeCov;
+        rgb = a + rgb * (1.0 - a);
+        alpha = a + alpha * (1.0 - a);
+    }
+    return float4(rgb, alpha);
+}

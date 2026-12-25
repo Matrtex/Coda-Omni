@@ -41,10 +41,13 @@ pub struct Interactions {
 }
 impl Interactions {
     pub fn moving(&self) -> bool {
+        self.high_refresh_moving() || self.marquee.moving()
+    }
+    /// 区分交互高刷微动效与纯背景跑马灯：悬停/按压弹簧保持原生高刷，跑马灯允许降档至 60 Hz。
+    pub fn high_refresh_moving(&self) -> bool {
         self.strength > 0.001
             || self.hud > 0.
             || self.volume_idle > 0.
-            || self.marquee.moving()
             || self
                 .active
                 .iter()

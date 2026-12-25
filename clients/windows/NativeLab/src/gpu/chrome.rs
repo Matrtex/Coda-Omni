@@ -1,14 +1,18 @@
-// 将内容画布按正式版 24 DIP 连续圆角、外投影和暗色亚像素描边合成到透明交换链。
+// 单通道 D3D11 着色器将内容画布按正式版 24 DIP 连续圆角、预烘焙外投影与暗色亚像素描边合成到透明交换链。
+use super::effects::{Effect, Effects, Pass};
 use crate::{
-    paint::{rect, rgba, squircle_inset, squircle_path, Rect},
+    paint::{rect, rgba, squircle_path, Rect},
     window_rect::FrameLayout,
 };
 use windows::{
-    core::{Interface, Result},
+    core::{Error, Interface, Result},
     Win32::Graphics::{
         Direct2D::{Common::*, *},
-        Direct3D11::ID3D11Texture2D,
-        Dxgi::{Common::DXGI_FORMAT_B8G8R8A8_UNORM, IDXGISurface},
+        Direct3D11::*,
+        Dxgi::{
+            Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
+            IDXGISurface,
+        },
     },
 };
 use windows_numerics::{Matrix3x2, Vector2};
@@ -27,52 +31,21 @@ pub const DARK_EDGE_STOPS: [(f32, f32); 3] =
 
 pub(super) struct Chrome {
     swap_back: ID3D11Texture2D,
-    present_target: ID2D1Bitmap1,
-    canvas_brush: ID2D1BitmapBrush1,
-    shadow_bitmap: ID2D1Bitmap1,
-    clip_geometry: ID2D1Geometry,
-    stroke_geometry: ID2D1Geometry,
-    stroke_style: ID2D1StrokeStyle,
-    stroke_brush: ID2D1LinearGradientBrush,
+    present_rtv: ID3D11RenderTargetView,
+    shadow_srv: ID3D11ShaderResourceView,
+    layout: FrameLayout,
 }
 
 impl Chrome {
     pub fn new(
+        device: &ID3D11Device,
         dc: &ID2D1DeviceContext,
         swap_back: ID3D11Texture2D,
-        canvas: &ID3D11Texture2D,
         layout: FrameLayout,
     ) -> Result<Self> {
         unsafe {
-            let dpi = layout.dpi as f32;
-            let swap_surface: IDXGISurface = swap_back.cast()?;
-            let present_props = D2D1_BITMAP_PROPERTIES1 {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: dpi,
-                dpiY: dpi,
-                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                ..Default::default()
-            };
-            let present_target =
-                dc.CreateBitmapFromDxgiSurface(&swap_surface, Some(&present_props))?;
-
-            let canvas_surface: IDXGISurface = canvas.cast()?;
-            let canvas_props = D2D1_BITMAP_PROPERTIES1 {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
-                },
-                dpiX: dpi,
-                dpiY: dpi,
-                bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
-                ..Default::default()
-            };
-            let canvas_bitmap =
-                dc.CreateBitmapFromDxgiSurface(&canvas_surface, Some(&canvas_props))?;
-
+            let mut present_rtv = None;
+            device.CreateRenderTargetView(&swap_back, None, Some(&mut present_rtv))?;
             let factory = dc.GetFactory()?;
             let frame_rect = rect(
                 layout.inset_dip,
@@ -80,74 +53,12 @@ impl Chrome {
                 layout.content_w_dip,
                 layout.content_h_dip,
             );
-            let canvas_bm: &ID2D1Bitmap = &canvas_bitmap;
-            let brush_props = D2D1_BITMAP_BRUSH_PROPERTIES1 {
-                extendModeX: D2D1_EXTEND_MODE_CLAMP,
-                extendModeY: D2D1_EXTEND_MODE_CLAMP,
-                interpolationMode: D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-            };
-            let common_props = D2D1_BRUSH_PROPERTIES {
-                opacity: 1.0,
-                transform: Matrix3x2 {
-                    M11: 1.0,
-                    M22: 1.0,
-                    M31: frame_rect.left,
-                    M32: frame_rect.top,
-                    ..Default::default()
-                },
-            };
-            let canvas_brush = dc.CreateBitmapBrush(
-                Some(canvas_bm),
-                Some(&brush_props),
-                Some(&common_props),
-            )?;
-            let clip_geometry = squircle_path(&factory, frame_rect, layout.radius_dip)?;
-            let stroke_geometry =
-                squircle_inset(&factory, frame_rect, layout.radius_dip, STROKE_WIDTH * 0.5)?;
-            let stroke_style = factory.CreateStrokeStyle(
-                &D2D1_STROKE_STYLE_PROPERTIES {
-                    lineJoin: D2D1_LINE_JOIN_ROUND,
-                    ..Default::default()
-                },
-                None,
-            )?;
-
-            let stops_data = DARK_EDGE_STOPS.map(|(position, alpha)| D2D1_GRADIENT_STOP {
-                position,
-                color: rgba(0xffffff, alpha),
-            });
-            let rt: &ID2D1RenderTarget = dc;
-            let stops = rt.CreateGradientStopCollection(
-                &stops_data,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            )?;
-            let stroke_brush = dc.CreateLinearGradientBrush(
-                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                    startPoint: Vector2 {
-                        X: frame_rect.left,
-                        Y: frame_rect.top,
-                    },
-                    endPoint: Vector2 {
-                        X: frame_rect.right,
-                        Y: frame_rect.bottom,
-                    },
-                },
-                None,
-                &stops,
-            )?;
-
-            let shadow_bitmap = build_shadow(dc, &factory, frame_rect, layout)?;
-
+            let shadow_srv = build_shadow(device, dc, &factory, frame_rect, layout)?;
             Ok(Self {
                 swap_back,
-                present_target,
-                canvas_brush,
-                shadow_bitmap,
-                clip_geometry,
-                stroke_geometry,
-                stroke_style,
-                stroke_brush,
+                present_rtv: present_rtv.ok_or_else(Error::empty)?,
+                shadow_srv,
+                layout,
             })
         }
     }
@@ -158,68 +69,90 @@ impl Chrome {
 
     pub fn composite(
         &self,
-        dc: &ID2D1DeviceContext,
-        canvas_target: &ID2D1Bitmap1,
+        commands: &ID3D11DeviceContext,
+        effects: &Effects,
+        canvas_srv: &ID3D11ShaderResourceView,
         light: bool,
-    ) -> Result<()> {
-        unsafe {
-            dc.SetTarget(&self.present_target);
-            dc.SetTransform(&Matrix3x2::identity());
-            dc.BeginDraw();
-            dc.Clear(Some(&D2D1_COLOR_F {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.0,
-            }));
-
-            let shadow_opacity = SHADOW_PLATE_ALPHA
-                * if light {
-                    SHADOW_OPACITY_LIGHT
-                } else {
-                    SHADOW_OPACITY_DARK
-                };
-            dc.DrawBitmap(
-                &self.shadow_bitmap,
-                None,
-                shadow_opacity,
-                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-                None,
-                None,
-            );
-
-            // 直接以位图画刷填充连续圆角几何，消除全窗 PushLayer 离屏遮罩与额外合成开销。
-            dc.FillGeometry(&self.clip_geometry, &self.canvas_brush, None);
-
-            // 浅色主题 WindowFrameEdgeBrush 为 #00FFFFFF，零描边杜绝浅色窗黑边。
-            if !light {
-                dc.DrawGeometry(
-                    &self.stroke_geometry,
-                    &self.stroke_brush,
-                    STROKE_WIDTH,
-                    Some(&self.stroke_style),
-                );
-            }
-
-            let ended = dc.EndDraw(None, None);
-            dc.SetTarget(canvas_target);
-            ended
-        }
+    ) {
+        let shadow_opacity = SHADOW_PLATE_ALPHA
+            * if light {
+                SHADOW_OPACITY_LIGHT
+            } else {
+                SHADOW_OPACITY_DARK
+            };
+        let effect = Effect {
+            extent: [
+                self.layout.content_w_px as f32,
+                self.layout.content_h_px as f32,
+            ],
+            dip_per_pixel: 96.0 / self.layout.dpi as f32,
+            light: u8::from(light) as f32,
+            center: [
+                self.layout.inset_dip + self.layout.content_w_dip * 0.5,
+                self.layout.inset_dip + self.layout.content_h_dip * 0.5,
+            ],
+            half_size: [
+                self.layout.content_w_dip * 0.5,
+                self.layout.content_h_dip * 0.5,
+            ],
+            radius: self.layout.radius_dip,
+            fade: shadow_opacity,
+            backdrop_origin: [self.layout.inset_px as f32, self.layout.inset_px as f32],
+            phase: [
+                STROKE_WIDTH,
+                DARK_EDGE_STOPS[0].1,
+                DARK_EDGE_STOPS[1].1,
+                DARK_EDGE_STOPS[2].1,
+            ],
+            ..Default::default()
+        };
+        let viewport = D3D11_VIEWPORT {
+            Width: self.layout.total_w_px as f32,
+            Height: self.layout.total_h_px as f32,
+            MaxDepth: 1.0,
+            ..Default::default()
+        };
+        effects.draw(
+            commands,
+            &self.present_rtv,
+            Some(canvas_srv),
+            Pass::Chrome(&self.shadow_srv),
+            viewport,
+            &effect,
+        );
     }
 }
 
-// 预渲染满不透明度高斯外阴影缓存，帧间只乘主题系数，零逐帧模糊开销。
+// 预渲染满不透明度高斯外阴影到独立 D3D11 SRV 纹理，帧间由单通道着色器直接采样并乘主题系数。
 unsafe fn build_shadow(
+    device: &ID3D11Device,
     dc: &ID2D1DeviceContext,
     factory: &ID2D1Factory,
     frame_rect: Rect,
     layout: FrameLayout,
-) -> Result<ID2D1Bitmap1> {
+) -> Result<ID3D11ShaderResourceView> {
     let dpi = layout.dpi as f32;
-    let size = D2D_SIZE_U {
-        width: layout.total_w_px,
-        height: layout.total_h_px,
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: layout.total_w_px,
+        Height: layout.total_h_px,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+        ..Default::default()
     };
+    let mut tex = None;
+    device.CreateTexture2D(&desc, None, Some(&mut tex))?;
+    let tex = tex.ok_or_else(Error::empty)?;
+    let mut srv = None;
+    device.CreateShaderResourceView(&tex, None, Some(&mut srv))?;
+    let shadow_srv = srv.ok_or_else(Error::empty)?;
+
+    let surface: IDXGISurface = tex.cast()?;
     let props = D2D1_BITMAP_PROPERTIES1 {
         pixelFormat: D2D1_PIXEL_FORMAT {
             format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -227,10 +160,10 @@ unsafe fn build_shadow(
         },
         dpiX: dpi,
         dpiY: dpi,
-        bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+        bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
         ..Default::default()
     };
-    let shadow_bitmap = dc.CreateBitmap(size, None, 0, &props)?;
+    let shadow_bitmap = dc.CreateBitmapFromDxgiSurface(&surface, Some(&props))?;
 
     let plate_rect = Rect {
         left: frame_rect.left + SHADOW_PLATE_INSET,
@@ -303,7 +236,7 @@ unsafe fn build_shadow(
         dc.SetTarget(None);
     }
     ended?;
-    Ok(shadow_bitmap)
+    Ok(shadow_srv)
 }
 
 #[cfg(test)]

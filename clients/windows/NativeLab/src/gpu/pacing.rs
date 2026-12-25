@@ -15,8 +15,31 @@ const UNTHROTTLED_INTERVAL: Duration = Duration::from_micros(2_000);
 const WAIT_BLOCKED_THRESHOLD: Duration = Duration::from_micros(300);
 /// 异常/无等待句柄路径的绝对截止兜底周期（4.167 ms ≈ 240 Hz）。
 const DEFAULT_FALLBACK_PERIOD: Duration = Duration::from_micros(4_167);
+/// 纯背景微动效（跑马灯、滚动条淡出、唱片墙缓慢漂移、加载条）的低功耗节拍周期（16.667 ms ≈ 60 Hz）。
+pub const LOW_RATE_PERIOD: Duration = Duration::from_micros(16_667);
+/// 高刷显示器 VSync 二分频唤醒提前量：在下一目标 VBlank 前约 0.7 ms 唤醒渲染，避免错帧掉档。
+const VSYNC_LEAD_MARGIN: Duration = Duration::from_micros(700);
 /// 动画期未呈帧时的轻量防空转间隔。
 const SKIPPED_FRAME_GUARD: Duration = Duration::from_millis(2);
+
+/// 按显示器刷新率计算活跃动画的整数 VSync 分频：144/165 Hz 及以下保持原生 VSync，180 Hz+ 自动分频至 ~120 Hz。
+pub fn active_sync_interval(refresh_hz: u32) -> u32 {
+    if refresh_hz >= 180 {
+        ((refresh_hz + 60) / 120).clamp(2, 4)
+    } else {
+        1
+    }
+}
+
+/// 180 Hz+ 高刷显示器返回约 120 Hz 的目标帧周期，确保即使 DWM 忽略 SyncInterval>1 仍稳定在 ~120 Hz。
+pub fn active_ceiling_period(refresh_hz: u32) -> Option<Duration> {
+    if refresh_hz < 180 {
+        return None;
+    }
+    let divisor = active_sync_interval(refresh_hz);
+    let exact_us = (1_000_000u64 * u64::from(divisor)) / u64::from(refresh_hz);
+    Some(Duration::from_micros(exact_us.max(6_500)))
+}
 
 /// DXGI 帧延迟等待对象 RAII 封装，防止初始化中途失败或销毁时泄漏裸句柄。
 #[derive(Default)]
@@ -107,13 +130,15 @@ pub fn pace_frame(last_present: Instant, min_ms: u32) {
     wait_pacing(Duration::from_millis(u64::from(remaining)));
 }
 
-/// 原生刷新率节拍保护器：健康 VSync 路径零额外睡眠；仅在句柄失效或连续无背压空转时启用绝对截止兜底。
+/// 分层刷新率节拍保护器：60/120/144 Hz 走原生 VSync，180 Hz+ 活跃动画稳态限顶 ~120 Hz，纯背景微动效降至 60 Hz。
 pub struct FramePacer {
     period: Duration,
+    active_ceiling: Option<Duration>,
     last_present: Option<Instant>,
     deadline: Option<Instant>,
     fast_streak: u8,
     unhealthy: bool,
+    low_rate: bool,
 }
 
 impl FramePacer {
@@ -124,17 +149,26 @@ impl FramePacer {
     pub fn with_period(period: Duration) -> Self {
         Self {
             period,
+            active_ceiling: None,
             last_present: None,
             deadline: None,
             fast_streak: 0,
             unhealthy: false,
+            low_rate: false,
         }
+    }
+
+    /// 按当前显示器刷新率更新活跃动画上限周期（返回推荐的 DXGI Present SyncInterval）。
+    pub fn set_display_hz(&mut self, refresh_hz: u32) -> u32 {
+        self.active_ceiling = active_ceiling_period(refresh_hz);
+        active_sync_interval(refresh_hz)
     }
 
     pub fn reset_idle(&mut self) {
         self.deadline = None;
         self.fast_streak = 0;
         self.unhealthy = false;
+        self.low_rate = false;
     }
 
     pub fn record_idle_present(&mut self, now: Instant) {
@@ -142,6 +176,15 @@ impl FramePacer {
         self.deadline = None;
         self.fast_streak = 0;
         self.unhealthy = false;
+        self.low_rate = false;
+    }
+
+    /// 新输入触发高刷交互（滚动、悬停、转场）时立刻取消 60 Hz 背景等待，确保零唤醒延迟。
+    pub fn promote_high_refresh(&mut self) {
+        if self.low_rate {
+            self.deadline = None;
+            self.low_rate = false;
+        }
     }
 
     /// 兜底节流生效且尚未到达绝对截止时刻时返回剩余等待时长，离散消息可更新输入但不得提前放行呈帧。
@@ -149,7 +192,8 @@ impl FramePacer {
         self.deadline.and_then(|d| d.checked_duration_since(now)).filter(|d| !d.is_zero())
     }
 
-    /// 结算本帧结果：返回需要补足的等待时长，`None` 表示健康 VSync 路径零额外睡眠。
+    /// 结算本帧结果（高刷默认入口）：返回需要补足的等待时长，`None` 表示健康 VSync 路径零额外睡眠。
+    #[cfg(test)]
     pub fn record_frame(
         &mut self,
         frame_start: Instant,
@@ -157,11 +201,36 @@ impl FramePacer {
         presented: bool,
         wait: WaitOutcome,
     ) -> Option<Duration> {
+        self.record_frame_tiered(frame_start, now, presented, wait, true)
+    }
+
+    /// 分层节拍结算：`high_refresh = true` 走原生高刷 VSync；`false` 对纯背景微动效锁定 60 Hz。
+    pub fn record_frame_tiered(
+        &mut self,
+        frame_start: Instant,
+        now: Instant,
+        presented: bool,
+        wait: WaitOutcome,
+        high_refresh: bool,
+    ) -> Option<Duration> {
         if !presented {
-            let target = now + SKIPPED_FRAME_GUARD;
-            self.deadline = Some(target);
-            return Some(SKIPPED_FRAME_GUARD);
+            let guard = if high_refresh {
+                SKIPPED_FRAME_GUARD
+            } else {
+                LOW_RATE_PERIOD
+            };
+            self.low_rate = !high_refresh;
+            self.deadline = Some(now + guard);
+            return Some(guard);
         }
+        if !high_refresh {
+            self.last_present = Some(now);
+            self.fast_streak = 0;
+            self.unhealthy = false;
+            self.low_rate = true;
+            return self.schedule_with_period(frame_start, now, LOW_RATE_PERIOD);
+        }
+        self.low_rate = false;
         let interval = self.last_present.map(|prev| now.saturating_duration_since(prev));
         let frame_elapsed = now.saturating_duration_since(frame_start);
         self.last_present = Some(now);
@@ -172,13 +241,33 @@ impl FramePacer {
             WaitOutcome::Signaled(d) | WaitOutcome::TimedOut(d) if d >= WAIT_BLOCKED_THRESHOLD
         );
 
+        let effective_period = self.active_ceiling.unwrap_or(self.period);
+
         if handle_broken {
             self.unhealthy = true;
             self.fast_streak = 0;
-            return self.schedule_absolute(frame_start, now);
+            return self.schedule_with_period(frame_start, now, effective_period);
         }
 
-        if wait_blocked || frame_elapsed >= self.period {
+        if let Some(ceil) = self.active_ceiling {
+            let lead_target = ceil.saturating_sub(VSYNC_LEAD_MARGIN);
+            if wait_blocked {
+                self.fast_streak = 0;
+                self.unhealthy = false;
+                if frame_elapsed >= lead_target {
+                    self.deadline = None;
+                    return None;
+                }
+                // DWM 仅等待 1 个 VBlank（如 239 Hz 的 4.184 ms）时补齐至第 2 个 VBlank 前唤醒，稳锁 ~120 Hz。
+                return self.schedule_with_period(frame_start, now, lead_target);
+            }
+            if frame_elapsed >= ceil {
+                self.fast_streak = 0;
+                self.unhealthy = false;
+                self.deadline = None;
+                return None;
+            }
+        } else if wait_blocked || frame_elapsed >= self.period {
             self.fast_streak = 0;
             self.unhealthy = false;
             self.deadline = None;
@@ -187,7 +276,7 @@ impl FramePacer {
 
         if self.unhealthy {
             if frame_elapsed < UNTHROTTLED_INTERVAL {
-                return self.schedule_absolute(frame_start, now);
+                return self.schedule_with_period(frame_start, now, effective_period);
             }
             self.unhealthy = false;
             self.fast_streak = 0;
@@ -201,21 +290,32 @@ impl FramePacer {
             self.fast_streak = self.fast_streak.saturating_add(1);
             if self.fast_streak >= 2 {
                 self.unhealthy = true;
-                return self.schedule_absolute(frame_start, now);
+                return self.schedule_with_period(frame_start, now, effective_period);
             }
         } else {
             self.fast_streak = 0;
+        }
+        if let Some(ceil) = self.active_ceiling {
+            let lead_target = ceil.saturating_sub(VSYNC_LEAD_MARGIN);
+            if frame_elapsed < lead_target {
+                return self.schedule_with_period(frame_start, now, lead_target);
+            }
         }
         self.deadline = None;
         None
     }
 
-    fn schedule_absolute(&mut self, frame_start: Instant, now: Instant) -> Option<Duration> {
+    fn schedule_with_period(
+        &mut self,
+        frame_start: Instant,
+        now: Instant,
+        period: Duration,
+    ) -> Option<Duration> {
         let anchor = self
             .deadline
-            .filter(|&d| frame_start >= d && frame_start.saturating_duration_since(d) < self.period)
+            .filter(|&d| frame_start >= d && frame_start.saturating_duration_since(d) < period)
             .unwrap_or(frame_start);
-        let target = anchor + self.period;
+        let target = anchor + period;
         if target > now {
             self.deadline = Some(target);
             Some(target - now)
@@ -401,5 +501,77 @@ mod tests {
             wait_frame(&WaitableHandle::default(), 5),
             WaitOutcome::InvalidHandle
         );
+    }
+
+    #[test]
+    fn background_micro_animation_paces_at_60hz_and_promotes_immediately_on_interaction() {
+        let mut pacer = FramePacer::new();
+        let t0 = Instant::now();
+        let end = t0 + Duration::from_micros(600);
+        let wait = pacer
+            .record_frame_tiered(
+                t0,
+                end,
+                true,
+                WaitOutcome::Signaled(Duration::from_micros(300)),
+                false,
+            )
+            .expect("纯背景微动效应锁定 60 Hz 节拍");
+        assert_eq!(wait, LOW_RATE_PERIOD - Duration::from_micros(600));
+        assert!(pacer.pending_wait(end + Duration::from_millis(2)).is_some());
+
+        // 交互事件到来后立即升档至原生高刷，不得残留 60 Hz 等待。
+        pacer.promote_high_refresh();
+        assert_eq!(pacer.pending_wait(end + Duration::from_millis(2)), None);
+        let hi_start = end + Duration::from_millis(2);
+        let hi_end = hi_start + Duration::from_micros(4_184);
+        assert_eq!(
+            pacer.record_frame_tiered(
+                hi_start,
+                hi_end,
+                true,
+                WaitOutcome::Signaled(Duration::from_micros(3_200)),
+                true,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn high_refresh_display_caps_active_animations_at_120hz_while_keeping_60_120_144_native() {
+        assert_eq!(active_sync_interval(60), 1);
+        assert_eq!(active_sync_interval(120), 1);
+        assert_eq!(active_sync_interval(144), 1);
+        assert_eq!(active_sync_interval(239), 2);
+        assert_eq!(active_sync_interval(240), 2);
+        assert_eq!(active_sync_interval(360), 3);
+        assert_eq!(active_ceiling_period(144), None);
+
+        let mut pacer = FramePacer::new();
+        assert_eq!(pacer.set_display_hz(239), 2);
+        let t0 = Instant::now();
+        // 情况 A：Present(2, 0) 已等待完整 2 个 VBlank（8.368 ms），零额外睡眠。
+        assert_eq!(
+            pacer.record_frame_tiered(
+                t0,
+                t0 + Duration::from_micros(8_368),
+                true,
+                WaitOutcome::Signaled(Duration::from_micros(7_800)),
+                true,
+            ),
+            None
+        );
+        // 情况 B：DWM 只等待 1 个 VBlank（4.184 ms），补足至第 2 个 VBlank 前 0.7 ms 唤醒（~119.5 Hz）。
+        let t1 = t0 + Duration::from_millis(20);
+        let wait = pacer
+            .record_frame_tiered(
+                t1,
+                t1 + Duration::from_micros(4_184),
+                true,
+                WaitOutcome::Signaled(Duration::from_micros(3_500)),
+                true,
+            )
+            .expect("239 Hz 单 VBlank 呈帧应补足至 ~120 Hz");
+        assert!(wait >= Duration::from_micros(3_000) && wait <= Duration::from_micros(4_200));
     }
 }

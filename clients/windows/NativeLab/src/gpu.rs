@@ -89,6 +89,7 @@ pub struct Gpu {
     frame_stats: FrameStats,
     in_d2d: Cell<bool>,
     frame_push_layers: Cell<u32>,
+    sync_interval: u32,
     profiler: Option<Box<profile::GpuProfiler>>,
 }
 
@@ -275,6 +276,7 @@ impl Gpu {
                 frame_stats: FrameStats::default(),
                 in_d2d: Cell::new(false),
                 frame_push_layers: Cell::new(0),
+                sync_interval: 1,
                 profiler: None,
             })
         }
@@ -298,6 +300,10 @@ impl Gpu {
 
     pub fn eco_glass(&self) -> bool {
         self.eco_glass
+    }
+
+    pub fn set_sync_interval(&mut self, interval: u32) {
+        self.sync_interval = interval.clamp(1, 4);
     }
 
     pub fn is_ready(&self) -> bool {
@@ -473,7 +479,7 @@ impl Gpu {
         capture: Option<&Path>,
         keep_frame: bool,
     ) -> Result<()> {
-        let bmp = self.finish_inner(wave, capture.is_some(), keep_frame, 1)?;
+        let bmp = self.finish_inner(wave, capture.is_some(), keep_frame, self.sync_interval)?;
         if let (Some(path), Some(bytes)) = (capture, bmp) {
             std::fs::write(path, bytes)?;
         }
@@ -530,9 +536,9 @@ impl Gpu {
             self.profile_end(GpuStage::LatestCopy);
             self.frame_stats.latest_copy_bytes += u64::from(self.width) * u64::from(self.height) * 4;
         }
-        if let Some(chrome) = &self.chrome {
+        if let (Some(chrome), Some(canvas_srv)) = (&self.chrome, &self.back_srv) {
             self.profile_begin(GpuStage::ChromeComposite);
-            chrome.composite(&self.dc, &self.canvas_target, self.light)?;
+            chrome.composite(&self.commands, &self.effects, canvas_srv, self.light);
             self.profile_end(GpuStage::ChromeComposite);
         }
         let bytes = if readback {

@@ -374,6 +374,48 @@ impl Model {
                 && self.press.is_none()
                 && self.shell.panel.is_none())
     }
+    /// 分层刷新节拍：滚动、拖拽、交互转场与舞台歌词保持原生高刷；跑马灯、滚动条淡出、唱片墙静置漂移与加载条降至 60 Hz。
+    pub fn high_refresh_animated(&self) -> bool {
+        let s = &self.shell;
+        let shell_high = [
+            &s.chrome,
+            &s.detail_tools,
+            &s.fade,
+            &s.slide,
+            &s.lift,
+            &s.glow,
+            &s.scrub,
+            &s.thumb,
+            &s.stretch,
+            &s.volume,
+            &s.expansion,
+        ]
+        .iter()
+        .any(|v| v.active())
+            || s.droplet.moving()
+            || s.micro.high_refresh_moving()
+            || s.scrolling.high_refresh_moving()
+            || (s.grace > 0. && s.grace < 0.19)
+            || s.flow.moving()
+            || s.scroll_to != s.offset;
+        self.stage.moving()
+            || self.revealing_search()
+            || s.carousels.moving()
+            || shell_high
+            || self.wave.is_some()
+            || self.crossfade < 1.
+            || (self.stage.open
+                && (self.lyrics.moving() || (self.playing() && !self.lines().is_empty())))
+            || self.scroll != self.target
+            || self.press.is_some()
+            || (self.page == Page::Wall
+                && self.mosaic.populated()
+                && !self.stage.open
+                && s.panel.is_none()
+                && (self.velocity.0 != 0.
+                    || self.velocity.1 != 0.
+                    || self.mosaic.hover_animating()))
+    }
     pub fn tick(&mut self, dt: f32) -> bool {
         let running = self.animated();
         self.tick_search(dt);

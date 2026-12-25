@@ -48,7 +48,7 @@ pub(super) fn row_cache_key(
     dpi: u32,
     albums_revision: u64,
 ) -> Option<u64> {
-    let any_motion = m.scroll != m.target || m.shell.carousels.moving();
+    let any_motion = m.scroll != m.target || m.shell.carousels.any_row_moving();
     if !any_motion || m.shell.carousels.row_moving(row) {
         return None;
     }
@@ -96,9 +96,14 @@ pub(super) fn draw_row(
     edges: (bool, bool),
     row_key: Option<u64>,
     strip_key: Option<u64>,
+    fast_motion: bool,
     render: impl FnOnce(&mut Model) -> Result<()>,
 ) -> Result<()> {
     let Some(key) = row_key else {
+        if fast_motion {
+            let light = m.light;
+            return optics::draw_fast_fade(p, bounds, edges, light, || render(m));
+        }
         return optics::draw_cached(p, bounds, edges, strip_key, || render(m));
     };
     let cache = &p.carousel_optics.rows;

@@ -23,6 +23,9 @@ pub(crate) struct Cache {
     output: ID2D1Image,
     strip_stops: ID2D1GradientStopCollection,
     fade_stops: [ID2D1GradientStopCollection; 3],
+    // 动态滚动期间直接在主画布上叠加左右边缘背景渐变，避免逐帧 PushLayer / CommandList / GaussianBlur。
+    motion_left: [ID2D1LinearGradientBrush; 2],
+    motion_right: [ID2D1LinearGradientBrush; 2],
     shade_brush: ID2D1LinearGradientBrush,
     strips: RefCell<Vec<CachedStrip>>,
     pub(crate) rows: super::row_cache::RowCache,
@@ -86,11 +89,41 @@ impl Cache {
                 None,
                 &shade_coll,
             )?;
+            let make_bg_brush = |color: u32, pts: &[(f32, f32)]| -> Result<ID2D1LinearGradientBrush> {
+                let items: Vec<_> = pts
+                    .iter()
+                    .map(|&(position, a)| D2D1_GRADIENT_STOP {
+                        position,
+                        color: rgba(color, a),
+                    })
+                    .collect();
+                let coll =
+                    rt.CreateGradientStopCollection(&items, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+                dc.CreateLinearGradientBrush(
+                    &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                        startPoint: Vector2 { X: 0., Y: 0. },
+                        endPoint: Vector2 { X: 1., Y: 0. },
+                    },
+                    None,
+                    &coll,
+                )
+            };
+            // 下标 0=暗色主题底色，1=浅色主题底色；渐隐曲线与 fade_stops 的左右羽化区间对齐。
+            let motion_left = [
+                make_bg_brush(0x0b0b0d, &[(0., 1.), (1., 0.)])?,
+                make_bg_brush(0xfafafb, &[(0., 1.), (1., 0.)])?,
+            ];
+            let motion_right = [
+                make_bg_brush(0x0b0b0d, &[(0., 0.), (0.545, 119. / 255.), (1., 1.)])?,
+                make_bg_brush(0xfafafb, &[(0., 0.), (0.545, 119. / 255.), (1., 1.)])?,
+            ];
             Ok(Self {
                 blur,
                 output,
                 strip_stops,
                 fade_stops,
+                motion_left,
+                motion_right,
                 shade_brush,
                 strips: RefCell::new(Vec::new()),
                 rows: super::row_cache::RowCache::default(),
@@ -264,6 +297,70 @@ impl Drop for BlurInputGuard<'_> {
             self.0.SetInput(0, None, true);
         }
     }
+}
+
+/// 活跃横向/纵向滚动未命中行缓存时的零 PushLayer 快速路径：硬件裁剪绘制卡片后叠加轻量左右羽化遮罩，停稳后再还原右缘高斯柔焦。
+pub(super) fn draw_fast_fade(
+    p: &Paint,
+    b: Rect,
+    (left, right): (bool, bool),
+    light: bool,
+    render: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let safe_zone = (
+        if left { b.left + 44. } else { f32::NEG_INFINITY },
+        if right { b.right - 112. } else { f32::INFINITY },
+    );
+    let prev_zone = p.set_wave_safe_x(safe_zone);
+    p.clip(b);
+    let result = render();
+    if result.is_ok() {
+        let w = (b.right - b.left).max(0.);
+        let idx = usize::from(light);
+        let cache = &p.carousel_optics;
+        unsafe {
+            if left && w > 1. {
+                let lw = (w * 0.04).max(24.).min(w);
+                let brush = &cache.motion_left[idx];
+                brush.SetStartPoint(Vector2 { X: b.left, Y: b.top });
+                brush.SetEndPoint(Vector2 {
+                    X: b.left + lw,
+                    Y: b.top,
+                });
+                p.dc.FillRectangle(
+                    &Rect {
+                        left: b.left,
+                        top: b.top,
+                        right: b.left + lw,
+                        bottom: b.bottom,
+                    },
+                    brush,
+                );
+            }
+            if right && w > 1. {
+                let rw = (w * 0.11).max(64.).min(w);
+                let x0 = (b.right - rw).max(b.left);
+                let brush = &cache.motion_right[idx];
+                brush.SetStartPoint(Vector2 { X: x0, Y: b.top });
+                brush.SetEndPoint(Vector2 {
+                    X: b.right,
+                    Y: b.top,
+                });
+                p.dc.FillRectangle(
+                    &Rect {
+                        left: x0,
+                        top: b.top,
+                        right: b.right,
+                        bottom: b.bottom,
+                    },
+                    brush,
+                );
+            }
+        }
+    }
+    p.unclip();
+    p.set_wave_safe_x(prev_zone);
+    result
 }
 
 pub(super) fn draw_cached(

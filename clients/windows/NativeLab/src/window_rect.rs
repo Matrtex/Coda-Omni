@@ -85,6 +85,37 @@ fn monitor_info(h: HMONITOR) -> Option<MONITORINFO> {
     unsafe { GetMonitorInfoW(h, &mut m).as_bool().then_some(m) }
 }
 
+/// 查询窗口所在显示器的当前垂直刷新率（Hz）；查询失败时返回 0 以便回退原生单帧 VSync。
+pub fn monitor_refresh_hz(hwnd: HWND) -> u32 {
+    unsafe {
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if mon.is_invalid() {
+            return 0;
+        }
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if !GetMonitorInfoW(mon, &mut info.monitorInfo as *mut _).as_bool() {
+            return 0;
+        }
+        let mut mode = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        if EnumDisplaySettingsW(
+            windows::core::PCWSTR(info.szDevice.as_ptr()),
+            ENUM_CURRENT_SETTINGS,
+            &mut mode,
+        )
+        .as_bool()
+            && mode.dmDisplayFrequency > 1
+        {
+            mode.dmDisplayFrequency
+        } else {
+            0
+        }
+    }
+}
+
 fn centered(r: RECT, dpi: i32) -> RECT {
     let w = (r.right - r.left).min(1300 * dpi / 96);
     let h = (r.bottom - r.top).min(840 * dpi / 96);

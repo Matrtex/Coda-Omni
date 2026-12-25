@@ -119,6 +119,10 @@ impl Mosaic {
     pub fn populated(&self) -> bool {
         self.count > 0
     }
+    /// 唱片墙磁贴悬停放大或角标显隐过渡期间保持高刷，纯静置漂移则降至 60 Hz。
+    pub fn hover_animating(&self) -> bool {
+        self.fade.active() || self.scales.values().any(|t| t.active())
+    }
     pub fn shuffle(&mut self) {
         self.reset();
         self.glide = Default::default();

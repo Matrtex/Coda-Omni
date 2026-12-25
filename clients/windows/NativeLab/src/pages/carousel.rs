@@ -105,10 +105,16 @@ impl Carousels {
         self.rows
             .iter()
             .any(|r| r.value != r.target && r.bounds.is_some())
+            || self.press.is_some_and(|p| p.4)
+    }
+    /// 检测任意横排是否处于惯性滑动或拖拽状态（不依赖当帧已布局的 `bounds`，保证位于滚动行上方的静态行也能命中行缓存）。
+    pub(crate) fn any_row_moving(&self) -> bool {
+        self.rows.iter().any(|r| r.value != r.target) || self.press.is_some_and(|p| p.4)
     }
     pub(crate) fn row_moving(&self, row: Row) -> bool {
         let r = &self.rows[row as usize];
-        r.value != r.target && r.bounds.is_some()
+        (r.value != r.target && r.bounds.is_some())
+            || self.press.is_some_and(|p| p.0 == row as usize && p.4)
     }
     pub(crate) fn row_states(&self) -> [(Option<Rect>, f32); 5] {
         std::array::from_fn(|i| (self.rows[i].bounds, self.rows[i].value))

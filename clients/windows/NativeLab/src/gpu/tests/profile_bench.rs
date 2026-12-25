@@ -529,14 +529,19 @@ fn image_bitmap_brush_renders_distinct_rounded_covers_without_push_layer() -> Re
 }
 
 #[test]
-#[ignore = "在真实 RTX 3070 Ti 以精确 239Hz 节拍连续滚动 2.5s 并实时采样 nvidia-smi GPU% 与功耗"]
+#[ignore = "在真实 RTX 3070 Ti 以 239Hz/120Hz/60Hz 节拍连续滚动并实时采样 nvidia-smi GPU% 与功耗"]
 fn rtx3070ti_nvidia_smi_239hz() -> Result<()> {
     let window = create_composition_window()?;
-    let period = Duration::from_nanos(1_000_000_000 / 239);
-    for (tag, layout, fav) in [
-        ("Home_VScroll_1300x840_239Hz", FrameLayout::new(1300, 840, 96, true, false), false),
-        ("Fav_RealCovers_1920x1080_Max_239Hz", FrameLayout::new(1920, 1080, 96, true, true), true),
+    let l1300 = FrameLayout::new(1300, 840, 96, true, false);
+    let l1080 = FrameLayout::new(1920, 1080, 96, true, true);
+    for (tag, layout, fav, hz, total) in [
+        ("Home_VScroll_1300x840_239Hz", l1300, false, 239u32, 600usize),
+        ("Fav_RealCovers_1920x1080_Max_239Hz", l1080, true, 239, 600),
+        ("Home_VScroll_1300x840_120Hz", l1300, false, 120, 300),
+        ("Fav_RealCovers_1920x1080_Max_120Hz", l1080, true, 120, 300),
+        ("Home_VScroll_1300x840_60Hz", l1300, false, 60, 150),
     ] {
+        let period = Duration::from_nanos(1_000_000_000 / u64::from(hz));
         let mut scene = Scene::new_for_layout(window.0, layout)?;
         seed_covers(&mut scene, 6)?;
         let mut m = if fav {
@@ -555,15 +560,15 @@ fn rtx3070ti_nvidia_smi_239hz() -> Result<()> {
         m.tick(0.0);
         let t_start = Instant::now();
         let mut samples = Vec::new();
-        for step in 0..600usize {
+        for step in 0..total {
             let deadline = t_start + period * (step as u32 + 1);
             if step % 6 == 0 {
                 let dir = if (step / 60) % 2 == 0 { 1.0 } else { -1.0 };
                 m.target = (m.target + dir * 200.0).clamp(60.0, 2000.0);
             }
-            m.tick(1.0 / 239.0);
+            m.tick(1.0 / hz as f32);
             scene.frame(&mut m, None)?;
-            if step == 240 || step == 420 || step == 540 {
+            if step == total * 2 / 5 || step == total * 7 / 10 || step == total * 9 / 10 {
                 if let Ok(out) = Command::new("nvidia-smi")
                     .args([
                         "--query-gpu=utilization.gpu,utilization.memory,power.draw,clocks.gr,pstate",
@@ -585,11 +590,8 @@ fn rtx3070ti_nvidia_smi_239hz() -> Result<()> {
         }
         let elapsed = t_start.elapsed().as_secs_f64();
         eprintln!(
-            "LIVE_239HZ {}: 600 frames in {:.3}s ({:.1} FPS) | nvidia-smi={:?}",
-            tag,
-            elapsed,
-            600.0 / elapsed,
-            samples
+            "LIVE_{}HZ {}: {} frames in {:.3}s ({:.1} FPS) | nvidia-smi={:?}",
+            hz, tag, total, elapsed, total as f64 / elapsed, samples
         );
     }
     Ok(())

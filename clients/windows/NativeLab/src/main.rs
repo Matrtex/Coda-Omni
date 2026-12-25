@@ -291,6 +291,7 @@ fn interactive(
     let mut pacer = gpu::FramePacer::new();
     let mut zero_paced = Instant::now() - Duration::from_millis(16);
     let mut size = (0u32, 0u32, 96u32, false);
+    let mut display_hz = (0u32, Instant::now() - Duration::from_secs(2));
     let mut dwm_light: Option<bool> = None;
     let mut scene: Option<Scene> = None;
     let mut redraw = true;
@@ -447,7 +448,10 @@ fn interactive(
             if resized.is_err() {
                 drop(scene.take());
                 match Scene::new_for_layout(hwnd, layout) {
-                    Ok(next) => scene = Some(next),
+                    Ok(next) => {
+                        scene = Some(next);
+                        display_hz.0 = 0;
+                    }
                     Err(e) if failed => return Err(e),
                     Err(_) => {
                         size = (0, 0, 96, false);
@@ -461,6 +465,17 @@ fn interactive(
             dirty = true;
         }
         let Some(s) = &mut scene else { continue };
+        if display_hz.0 == 0 || display_hz.1.elapsed() >= Duration::from_secs(1) {
+            let hz = window_rect::monitor_refresh_hz(hwnd);
+            display_hz.1 = Instant::now();
+            if hz != display_hz.0 {
+                display_hz.0 = hz;
+                s.gpu.set_sync_interval(pacer.set_display_hz(hz));
+            }
+        }
+        if m.high_refresh_animated() {
+            pacer.promote_high_refresh();
+        }
         if m.animated() {
             if let Some(rem) = pacer.pending_wait(Instant::now()) {
                 gpu::wait_pacing(rem);
@@ -483,23 +498,19 @@ fn interactive(
         match result {
             Ok(false) => {
                 if m.animated() {
-                    if let Some(rem) = pacer.record_frame(
-                        frame_start,
-                        Instant::now(),
-                        false,
-                        gpu::WaitOutcome::Skipped,
-                    ) {
+                    let hi = m.high_refresh_animated();
+                    if let Some(rem) = pacer.record_frame_tiered(frame_start, Instant::now(), false, gpu::WaitOutcome::Skipped, hi) {
                         gpu::wait_pacing(rem);
                     }
                 }
             }
             Ok(true) => {
-                let wait = s.gpu.last_wait();
-                let now = Instant::now();
+                let (wait, now) = (s.gpu.last_wait(), Instant::now());
                 failed = false;
                 observe(&m);
                 if m.animated() {
-                    if let Some(rem) = pacer.record_frame(frame_start, now, true, wait) {
+                    let hi = m.high_refresh_animated();
+                    if let Some(rem) = pacer.record_frame_tiered(frame_start, now, true, wait, hi) {
                         gpu::wait_pacing(rem);
                     }
                 } else {

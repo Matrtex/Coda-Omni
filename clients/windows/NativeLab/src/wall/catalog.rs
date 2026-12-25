@@ -185,7 +185,7 @@ fn fingerprint(m: &Model) -> u64 {
 }
 
 impl Model {
-    pub(super) fn prepare_wall(&mut self) {
+    pub(crate) fn prepare_wall(&mut self) {
         if self.mosaic.source.as_ref() != Some(&self.online.selected) {
             self.mosaic.source = Some(self.online.selected.clone());
             self.mosaic.cursor = 0;

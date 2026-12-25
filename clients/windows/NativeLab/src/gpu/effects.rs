@@ -68,6 +68,7 @@ pub(super) enum Pass<'a> {
         blur: &'a Snapshot,
         shadow: Option<&'a Snapshot>,
     },
+    Chrome(&'a ID3D11ShaderResourceView),
 }
 
 pub(super) struct Effects {
@@ -79,6 +80,7 @@ pub(super) struct Effects {
     triangle: ID3D11VertexShader,
     glass: ID3D11PixelShader,
     glass_blend: ID3D11PixelShader,
+    chrome: ID3D11PixelShader,
     premul_blend: ID3D11BlendState,
     wave: ID3D11PixelShader,
     sampler: ID3D11SamplerState,
@@ -146,6 +148,7 @@ impl Effects {
                 wave: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/wave.cso")))?,
                 glass: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/glass.cso")))?,
                 glass_blend: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/glass_blend.cso")))?,
+                chrome: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/chrome.cso")))?,
                 premul_blend: premul_blend.ok_or_else(Error::empty)?,
                 sampler: sampler.ok_or_else(Error::empty)?,
                 constants: constants.ok_or_else(Error::empty)?,
@@ -175,28 +178,34 @@ impl Effects {
         viewport: D3D11_VIEWPORT,
         effect: &Effect,
     ) {
-        let (shader, t0, aux, blended) = match pass {
-            Pass::Wave(old) => (&self.wave, scene.cloned(), Some(old), false),
+        let (shader, t0, t1, blended) = match pass {
+            Pass::Wave(old) => (&self.wave, scene.cloned(), Some(old.view.clone()), false),
             Pass::Prepare => (&self.prepare, scene.cloned(), None, false),
-            Pass::Horizontal(texture) => (&self.horizontal, None, Some(texture), false),
-            Pass::Vertical(texture) => (&self.vertical, None, Some(texture), false),
-            Pass::Glass(texture) => (&self.glass, scene.cloned(), texture, false),
+            Pass::Horizontal(texture) => (&self.horizontal, None, Some(texture.view.clone()), false),
+            Pass::Vertical(texture) => (&self.vertical, None, Some(texture.view.clone()), false),
+            Pass::Glass(texture) => (
+                &self.glass,
+                scene.cloned(),
+                texture.map(|s| s.view.clone()),
+                false,
+            ),
             Pass::GlassBlend { blur, shadow } => (
                 &self.glass_blend,
                 shadow.map(|s| s.view.clone()),
-                Some(blur),
+                Some(blur.view.clone()),
                 true,
             ),
+            Pass::Chrome(shadow) => (&self.chrome, scene.cloned(), Some(shadow.clone()), false),
         };
-        let views = [
-            t0,
-            aux.map(|s| s.view.clone()),
-            Some(self.grain.clone()),
-        ];
+        let views = [t0, t1, Some(self.grain.clone())];
         unsafe {
             if matches!(
                 pass,
-                Pass::Prepare | Pass::Wave(_) | Pass::Glass(_) | Pass::GlassBlend { .. }
+                Pass::Prepare
+                    | Pass::Wave(_)
+                    | Pass::Glass(_)
+                    | Pass::GlassBlend { .. }
+                    | Pass::Chrome(_)
             ) {
                 ctx.UpdateSubresource(
                     &self.constants,

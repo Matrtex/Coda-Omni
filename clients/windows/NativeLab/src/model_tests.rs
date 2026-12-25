@@ -172,3 +172,40 @@ fn steady_playback_sleeps_off_stage_and_animates_stage_lyrics() {
     m.lines.clear();
     assert!(!m.animated());
 }
+
+#[test]
+fn tiered_cadence_separates_background_micro_animations_from_interactive_high_refresh() {
+    let mut m = Model::fixture();
+    // 1. 滚动条淡出微动效：保持 animated() 唤醒，但不触发 239 Hz 高刷。
+    m.shell.scrolling.bars[0].opacity.step(true, 0.14, 0.14, 0.54);
+    m.shell.scrolling.bars[0].opacity.step(false, 0.016, 0.14, 0.54);
+    assert!(m.animated());
+    assert!(!m.high_refresh_animated());
+
+    // 2. 主动列表滚动立即升级为高刷。
+    m.target = 240.;
+    assert!(m.animated());
+    assert!(m.high_refresh_animated());
+    m.scroll = 240.;
+    m.shell.scrolling.bars[0].opacity = Default::default();
+    assert!(!m.animated());
+
+    // 3. 加载进度指示条与 Toast 提示属于纯背景微动效（60 Hz）。
+    m.shell.busy = true;
+    assert!(m.animated());
+    assert!(!m.high_refresh_animated());
+    m.shell.busy = false;
+    m.shell.notice("已同步");
+    assert!(m.animated());
+    assert!(!m.high_refresh_animated());
+    m.shell.ttl = 0.;
+
+    // 4. 唱片墙静置缓慢漂移降至 60 Hz，而惯性甩动保持原生高刷。
+    m.navigate(Page::Wall);
+    m.prepare_wall();
+    assert!(m.mosaic.populated());
+    assert!(m.animated());
+    assert!(!m.high_refresh_animated());
+    m.velocity = (420., -180.);
+    assert!(m.high_refresh_animated());
+}
