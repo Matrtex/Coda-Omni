@@ -37,6 +37,17 @@ fn key(song: &Song) -> String {
     format!("{}:{}:{}", song.source.len(), song.source, song.id)
 }
 impl Model {
+    pub fn clear_aggregate_saved_search(&mut self) {
+        if self
+            .shell
+            .saved_search
+            .as_ref()
+            .is_some_and(|s| s.source.is_empty() || s.source.eq_ignore_ascii_case("aggregate"))
+        {
+            self.shell.saved_search = None;
+        }
+    }
+
     pub fn restore_search(&mut self) {
         self.shell.fetch = None;
         if let Some(v) = self

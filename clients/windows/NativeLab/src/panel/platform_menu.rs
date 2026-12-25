@@ -7,6 +7,13 @@ const ROW: f32 = 43.;
 const HEADER: f32 = 40.;
 const FOOT: f32 = 36.;
 
+fn can_set_primary(m: &Model, i: usize) -> bool {
+    m.online
+        .plugins
+        .get(i)
+        .is_some_and(|p| p.enabled && !p.lx && m.online.primary_source_id() != Some(p.id.as_str()))
+}
+
 fn anchored(w: f32, h: f32, anchor: Rect, width: f32, height: f32) -> Rect {
     let width = width.min((w - 24.).max(1.));
     let x = (anchor.right - width).clamp(12., (w - width - 12.).max(12.));
@@ -92,6 +99,7 @@ impl Model {
                         cmd @ (Cmd::LoginMethod(_)
                         | Cmd::CopyQr(_)
                         | Cmd::RefreshQr(_)
+                        | Cmd::SetPrimarySource(_)
                         | Cmd::Enable(_)
                         | Cmd::Pop(Panel::RemovePlugin(_))),
                     ) = *action
@@ -149,7 +157,7 @@ impl Scene {
                 278.,
                 HEADER + FOOT + ROW * (p.levels.len() + 1).min(8) as f32,
             ),
-            Panel::PlatformActions => (152., 88.),
+            Panel::PlatformActions => (152., if can_set_primary(m, i) { 126. } else { 88. }),
             _ => return None,
         };
         Some((i, anchored(self.w, self.h, anchor, w, h)))
@@ -185,20 +193,23 @@ impl Scene {
             self.platform_levels(m, i, r)
         } else {
             let enabled = m.online.plugins[i].enabled;
-            for (n, (name, cmd)) in [
-                (
-                    if enabled {
-                        "停用平台"
-                    } else {
-                        "启用平台"
-                    },
-                    Cmd::Enable(i),
-                ),
-                ("卸载插件", Cmd::Pop(Panel::RemovePlugin(i))),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            let danger = if m.light { 0xcc2539 } else { 0xff606e };
+            let primary_col = if m.light { 0xd97706 } else { 0xffb340 };
+            let mut items = Vec::with_capacity(3);
+            if can_set_primary(m, i) {
+                items.push(("设为主音源", Cmd::SetPrimarySource(i), primary_col));
+            }
+            items.push((
+                if enabled {
+                    "停用平台"
+                } else {
+                    "启用平台"
+                },
+                Cmd::Enable(i),
+                c,
+            ));
+            items.push(("卸载插件", Cmd::Pop(Panel::RemovePlugin(i)), danger));
+            for (n, (name, cmd, tint)) in items.into_iter().enumerate() {
                 let item = rect(
                     r.left + 6.,
                     r.top + 6. + n as f32 * 38.,
@@ -208,22 +219,7 @@ impl Scene {
                 let a = Action::Do(cmd);
                 let (face, h, d) = m.effect(Kind::Row, a, item);
                 self.p.fill(face, 12., c, 0.06 * h + 0.1 * d);
-                self.p.text(
-                    name,
-                    face,
-                    13.,
-                    Center,
-                    if n == 1 {
-                        if m.light {
-                            0xcc2539
-                        } else {
-                            0xff606e
-                        }
-                    } else {
-                        c
-                    },
-                    0.94,
-                )?;
+                self.p.text(name, face, 13., Center, tint, 0.94)?;
                 m.register(item, a);
             }
             Ok(())
@@ -401,5 +397,19 @@ mod tests {
         assert_eq!(subtitle(&q), q.detail);
         q.selectable = false;
         assert_eq!(subtitle(&q), "当前不可用");
+    }
+
+    #[test]
+    fn overflow_menu_offers_set_primary_only_for_non_primary_active_sources() {
+        let mut m = Model::new();
+        for (id, enabled) in [("itunes", true), ("alpha", true), ("off", false)] {
+            let mut p = crate::online::Plugin::default();
+            p.id = id.into();
+            p.enabled = enabled;
+            m.online.plugins.push(p);
+        }
+        assert!(!can_set_primary(&m, 0));
+        assert!(can_set_primary(&m, 1));
+        assert!(!can_set_primary(&m, 2));
     }
 }

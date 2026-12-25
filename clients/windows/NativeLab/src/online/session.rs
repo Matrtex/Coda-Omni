@@ -130,6 +130,7 @@ impl Online {
         self.plugin_ver = self.plugin_ver.wrapping_add(1);
         self.quality_state.invalidate_cache();
         self.plugins = next;
+        self.apply_source_order();
         let next_order: Vec<(String, i32)> = self
             .plugins
             .iter()
@@ -178,7 +179,7 @@ impl Online {
             .filter(|p| !p.lx)
             .map(|p| (p.id.clone(), p.order))
             .collect();
-        super::results::sort_plugins(&mut next);
+        super::sort_plugins_by_priority(&mut next, &self.primary_source, &self.source_order);
         self.plugins = next;
         let next_order: Vec<(String, i32)> = self
             .plugins

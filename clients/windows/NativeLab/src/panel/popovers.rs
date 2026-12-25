@@ -137,6 +137,8 @@ pub(super) fn render_sources_body(
     }
     *t += 5.;
 
+    let primary_id = m.online.primary_source_id().map(str::to_owned);
+    let star_col = if light { 0xd97706 } else { 0xffb340 };
     let enabled: Vec<(usize, String, String, bool)> = m
         .online
         .plugins
@@ -149,6 +151,7 @@ pub(super) fn render_sources_body(
         let row = rect(x, *t, w, 34.);
         if row.bottom > start && row.top < r.bottom {
             let selected = id == m.online.selected;
+            let is_primary = primary_id.as_deref() == Some(id.as_str());
             let action = Action::Do(Cmd::Choose(Some(idx)));
             let (_, hover, press) = m.effect(Kind::Row, action, row);
             let face = scaled(row, 1. - 0.015 * press, 0.);
@@ -171,7 +174,8 @@ pub(super) fn render_sources_body(
                 dot,
                 1.,
             );
-            let right_reserve = if logged_in { 58. } else { 26. };
+            let right_reserve =
+                (if logged_in { 58. } else { 26. }) + if is_primary { 16. } else { 0. };
             p.text(
                 &name,
                 rect(
@@ -185,6 +189,27 @@ pub(super) fn render_sources_body(
                 if selected || hover > 0.3 { c } else { sub },
                 if selected { alpha } else { sub_a },
             )?;
+            if is_primary {
+                let star_x = if logged_in {
+                    if selected {
+                        face.right - 74.
+                    } else {
+                        face.right - 60.
+                    }
+                } else if selected {
+                    face.right - 39.
+                } else {
+                    face.right - 24.
+                };
+                p.text(
+                    "\u{e735}",
+                    rect(star_x, face.top, 14., 34.),
+                    10.5,
+                    Icon,
+                    star_col,
+                    0.92,
+                )?;
+            }
             if logged_in {
                 let badge_x = if selected {
                     face.right - 58.

@@ -125,6 +125,8 @@ pub enum Cmd {
     Auth(usize),
     LoginMethod(Option<usize>),
     PlatformActions(usize),
+    SetPrimarySource(usize),
+    MoveSource(usize, i32),
     Accept,
     Remote(usize, bool),
     SongDetail(usize, bool, bool),
@@ -147,6 +149,8 @@ pub struct Prefs {
     pub seconds: f64,
     pub platform_qualities: HashMap<String, String>,
     pub source: String,
+    pub primary_source: String,
+    pub source_order: Vec<String>,
     pub compact: bool,
     pub show_lyrics: bool,
     pub favorites_sort: crate::media::FavoriteSort,
@@ -166,6 +170,8 @@ impl Default for Prefs {
             offset: 0,
             platform_qualities: Default::default(),
             source: String::new(),
+            primary_source: String::new(),
+            source_order: Vec::new(),
             favorites_sort: Default::default(),
         }
     }
@@ -285,6 +291,10 @@ impl Model {
         self.shell.prefs = paths.preferences();
         self.light = !self.shell.prefs.dark;
         self.online.selected.clone_from(&self.shell.prefs.source);
+        self.online.set_source_priority(
+            self.shell.prefs.primary_source.clone(),
+            self.shell.prefs.source_order.clone(),
+        );
         self.media
             .restore_upgrading(paths.local.clone(), paths.legacy);
         if let Some(bridge) = paths.bridge {

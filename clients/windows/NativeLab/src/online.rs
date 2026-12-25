@@ -12,6 +12,7 @@ mod engine;
 mod likes;
 mod pages;
 mod plugin_web_auth_window;
+mod priority;
 mod process;
 mod proxy;
 mod qr;
@@ -24,6 +25,8 @@ mod transport;
 mod updates;
 
 pub use pages::DetailSnapshot;
+pub(crate) use priority::merge_active_order;
+pub use priority::sort_plugins_by_priority;
 pub use quality::QualityOption;
 
 use serde_json::Value;
@@ -235,6 +238,8 @@ pub struct Online {
     pub accepted: bool,
     pub hub: String,
     pub selected: String,
+    primary_source: String,
+    source_order: Vec<String>,
     pub songs: Vec<Song>,
     pub recommend: Vec<Song>,
     pub shelves: Vec<Shelf>,

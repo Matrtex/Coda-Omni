@@ -98,6 +98,94 @@ impl Model {
                     });
                 }
             }
+            SetPrimarySource(index) => {
+                let Some(p) = self
+                    .online
+                    .plugins
+                    .get(index)
+                    .filter(|p| p.enabled && !p.lx)
+                else {
+                    return;
+                };
+                let target_id = p.id.clone();
+                let target_name = if p.name.is_empty() {
+                    p.id.clone()
+                } else {
+                    p.name.clone()
+                };
+                let mut active: Vec<String> = self
+                    .online
+                    .plugins
+                    .iter()
+                    .filter(|pl| pl.enabled && !pl.lx && pl.id != target_id)
+                    .map(|pl| pl.id.clone())
+                    .collect();
+                active.insert(0, target_id.clone());
+                self.shell.prefs.source_order =
+                    crate::online::merge_active_order(&self.shell.prefs.source_order, &active);
+                self.shell.prefs.primary_source = target_id;
+                self.online.set_source_priority(
+                    self.shell.prefs.primary_source.clone(),
+                    self.shell.prefs.source_order.clone(),
+                );
+                self.online.clear_aggregate_search_cache();
+                self.clear_aggregate_saved_search();
+                self.save();
+                if panel == Some(Panel::PlatformActions) {
+                    self.hide_panel();
+                }
+                self.shell
+                    .notice(format!("已将「{target_name}」设为主音源"));
+            }
+            MoveSource(index, delta) => {
+                if delta == 0 {
+                    return;
+                }
+                let active_indices: Vec<usize> = self
+                    .online
+                    .plugins
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, pl)| pl.enabled && !pl.lx)
+                    .map(|(idx, _)| idx)
+                    .collect();
+                let Some(pos) = active_indices.iter().position(|&idx| idx == index) else {
+                    return;
+                };
+                let Some(next_pos) = pos
+                    .checked_add_signed(delta as isize)
+                    .filter(|&n| n < active_indices.len())
+                else {
+                    return;
+                };
+                let mut active_ids: Vec<String> = active_indices
+                    .iter()
+                    .map(|&idx| self.online.plugins[idx].id.clone())
+                    .collect();
+                let moved = active_ids.remove(pos);
+                active_ids.insert(next_pos, moved);
+                self.shell.prefs.source_order =
+                    crate::online::merge_active_order(&self.shell.prefs.source_order, &active_ids);
+                if pos == 0 || next_pos == 0 {
+                    self.shell.prefs.primary_source = active_ids[0].clone();
+                }
+                self.online.set_source_priority(
+                    self.shell.prefs.primary_source.clone(),
+                    self.shell.prefs.source_order.clone(),
+                );
+                self.online.clear_aggregate_search_cache();
+                self.clear_aggregate_saved_search();
+                self.save();
+                if self.shell.focus == Some(Action::Do(MoveSource(index, delta))) {
+                    let can_continue = next_pos
+                        .checked_add_signed(delta as isize)
+                        .is_some_and(|n| n < active_ids.len());
+                    self.shell.focus = Some(Action::Do(MoveSource(
+                        next_pos,
+                        if can_continue { delta } else { -delta },
+                    )));
+                }
+            }
             Prefer(index, level) => {
                 if panel != Some(Panel::PlatformQuality) || self.shell.leaving {
                     return;

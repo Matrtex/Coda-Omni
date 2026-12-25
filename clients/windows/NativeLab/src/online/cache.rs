@@ -99,7 +99,7 @@ impl SearchCache {
         });
     }
 
-    /// 清空跨平台聚合缓存（当平台优先级 order 变更时触发，单平台切片仍可保留）。
+    /// 音源优先级或平台 order 变更时仅失效聚合搜索缓存，保留各单平台缓存切片。
     pub(super) fn clear_aggregate(&mut self) {
         self.entries.retain(|(scope, _), _| scope != "aggregate");
     }
@@ -111,6 +111,10 @@ impl SearchCache {
 }
 
 impl Online {
+    pub fn clear_aggregate_search_cache(&mut self) {
+        self.search_cache.clear_aggregate();
+    }
+
     pub fn restore_results(&mut self, query: String, songs: Vec<Song>, shelves: Vec<Shelf>) {
         self.reset_search();
         self.keyword = query;
@@ -156,15 +160,17 @@ impl Online {
             "albumLimit": 15,
             "offset": 0
         });
-        if !self.selected.is_empty() {
-            request["sourceIds"] = json!([self.selected]);
-        }
         let sources: Vec<String> = self
             .plugins
             .iter()
             .filter(|p| self.available(&p.id))
             .map(|p| p.id.clone())
             .collect();
+        if !self.selected.is_empty() {
+            request["sourceIds"] = json!([self.selected]);
+        } else if !sources.is_empty() {
+            request["sourceIds"] = json!(sources);
+        }
         let expected_kw = kw.clone();
         let cache_scope = scope.clone();
         self.submit(Group::Search, move |task| {
@@ -348,5 +354,22 @@ mod tests {
         assert!(o.search_cache.get("alpha", "song").is_none());
         assert!(o.search_cache.get("aggregate", "song").is_none());
         assert_eq!(o.search_cache.get("beta", "song").unwrap().0[0].id, "keep");
+    }
+
+    #[test]
+    fn clear_aggregate_only_evicts_aggregate_slices() {
+        let mut cache = SearchCache::default();
+        cache.insert("alpha", "jazz", vec![track("alpha", "1")], vec![]);
+        cache.insert("beta", "jazz", vec![track("beta", "2")], vec![]);
+        cache.insert(
+            "aggregate",
+            "jazz",
+            vec![track("alpha", "1"), track("beta", "2")],
+            vec![],
+        );
+        cache.clear_aggregate();
+        assert!(cache.get("aggregate", "jazz").is_none());
+        assert_eq!(cache.get("alpha", "jazz").unwrap().0[0].id, "1");
+        assert_eq!(cache.get("beta", "jazz").unwrap().0[0].id, "2");
     }
 }

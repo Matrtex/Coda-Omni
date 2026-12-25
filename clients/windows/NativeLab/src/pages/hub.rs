@@ -1,40 +1,27 @@
-// 音乐平台中心按声源呈现账号、版本和平台声明的音质，独立于单曲实时切换。
+// 音乐平台中心：分组优先级排序列表、双列可用平台卡片、本地曲库与高级选项。
+mod rows;
+
 use super::*;
-use crate::online::Plugin;
+pub(crate) use rows::selected;
 
-pub(crate) fn selected(p: &Plugin, preference: Option<&String>) -> Option<usize> {
-    let id = preference?;
-    p.levels
-        .iter()
-        .position(|q| q.id == *id && q.available && q.selectable)
-}
+const AVAIL_CARD_H: f32 = 64.;
+const AVAIL_GAP: f32 = 10.;
 
-fn status(plugin: &Plugin) -> String {
-    if !plugin.enabled {
-        "已停用".into()
-    } else if plugin.logged_in {
-        let who = if plugin.nickname.is_empty() {
-            "已登录"
-        } else {
-            &plugin.nickname
-        };
-        if plugin.membership.is_empty() {
-            who.into()
-        } else {
-            format!("{who}  ·  {}", plugin.membership)
-        }
-    } else if plugin.can_login {
-        if plugin.methods().len() == 1 {
-            plugin.auth_hint()
-        } else {
-            "未登录".into()
-        }
+fn available_columns(width: f32) -> (usize, f32) {
+    if width >= 520. {
+        (2, (width - AVAIL_GAP) * 0.5)
     } else {
-        plugin.description.clone()
+        (1, width)
     }
 }
 
 impl Scene {
+    fn right_hint(&self, text: &str, right: f32, top: f32, c: u32, alpha: f32) -> Result<()> {
+        let tw = badges::estimate_text_width(text, 11.5) + 4.;
+        self.p
+            .text(text, rect(right - tw, top, tw, 20.), 11.5, Text, c, alpha)
+    }
+
     pub(super) fn source_page(&mut self, m: &mut Model, top: f32) -> Result<f32> {
         let w = self.w - X - 36.;
         m.shell.platform_anchor = None;
@@ -50,22 +37,16 @@ impl Scene {
                 Variant::Standalone,
             )?;
         }
-        let mut t = top + 56.;
-        let no_sources = m.online.plugins.is_empty() && m.online.catalog.is_empty();
-        if no_sources {
+        let mut t = top + 52.;
+        if m.online.plugins.is_empty() && m.online.catalog.is_empty() {
             water_card(&self.p, m, rect(X, t, w, 53.), 14.)?;
-            self.p.text(
-                if m.online.status.is_empty() {
-                    "暂未获取到社区平台目录，请检查网络代理或展开下方高级选项手动导入。"
-                } else {
-                    &m.online.status
-                },
-                rect(X + 16., t, w - 106., 53.),
-                12.5,
-                Text,
-                c,
-                0.67,
-            )?;
+            let msg = if m.online.status.is_empty() {
+                "暂未获取到社区平台目录，请检查网络代理或展开下方高级选项手动导入。"
+            } else {
+                &m.online.status
+            };
+            self.p
+                .text(msg, rect(X + 16., t, w - 106., 53.), 12.5, Text, c, 0.67)?;
             label(
                 &self.p,
                 m,
@@ -73,125 +54,143 @@ impl Scene {
                 "重试",
                 Cmd::Refresh,
             )?;
-            t += 74.;
+            t += 70.;
         } else {
             let summary = if m.online.status.is_empty() {
-                "管理账号、播放音质和平台插件"
+                "从上到下即为搜索与播放优先级，首位 (★) 自动作为主音源"
             } else {
                 &m.online.status
             };
             self.p
-                .text(summary, rect(X, t - 9., w, 24.), 12.5, Text, c, 0.62)?;
-            t += 32.;
+                .text(summary, rect(X, t - 6., w, 22.), 12.5, Text, c, 0.62)?;
+            t += 28.;
         }
         if !m.online.plugins.is_empty() {
+            let count = m.online.plugins.len();
+            let heading = if w >= 480. {
+                format!("已安装 · 按优先级排序 ({count})")
+            } else {
+                format!("已安装 ({count})")
+            };
             self.p
-                .text("已安装", rect(X, t, 80., 24.), 16., Bold, c, 0.94)?;
+                .text(&heading, rect(X, t, 260., 22.), 15., Bold, c, 0.94)?;
+            if w >= 540. {
+                self.right_hint("点击 ↑/↓ 调序 · ★ 置顶主音源", X + w, t + 1., c, 0.48)?;
+            }
+            t = self.installed_group(m, t + 30., w)? + 18.;
+        }
+        let avail: Vec<usize> = (0..m.online.catalog.len())
+            .filter(|&i| !m.online.catalog[i].installed || m.online.catalog[i].update)
+            .collect();
+        if !avail.is_empty() {
             self.p.text(
-                "默认以当前账号可用的最高音质播放",
-                rect(X + 66., t + 1., w - 70., 24.),
-                12.,
+                &format!("可用平台 ({})", avail.len()),
+                rect(X, t, 200., 22.),
+                15.,
+                Bold,
+                c,
+                0.94,
+            )?;
+            if w >= 500. {
+                self.right_hint("按需下载至本机沙盒", X + w, t + 1., c, 0.48)?;
+            }
+            t = self.available_grid(m, &avail, t + 30., w)? + 16.;
+        }
+        t = self.local_library_section(m, t, w)?;
+        Ok(self.advanced_section(m, t, w)? + 44.)
+    }
+
+    fn available_grid(&mut self, m: &mut Model, avail: &[usize], top: f32, w: f32) -> Result<f32> {
+        let c = ink(m);
+        let (cols, card_w) = available_columns(w);
+        let rows = avail.len().div_ceil(cols);
+        for (slot, &i) in avail.iter().enumerate() {
+            let cx = X + (slot % cols) as f32 * (card_w + AVAIL_GAP);
+            let cy = top + (slot / cols) as f32 * (AVAIL_CARD_H + AVAIL_GAP);
+            if cy + AVAIL_CARD_H < 0. || cy > self.h {
+                continue;
+            }
+            let p = &m.online.catalog[i];
+            let title = if p.update { "更新" } else { "下载" };
+            let (name, url, version, desc) = (
+                p.name.clone(),
+                p.icon.clone(),
+                p.version_badge(),
+                p.description.clone(),
+            );
+            water_card(&self.p, m, rect(cx, cy, card_w, AVAIL_CARD_H), 15.)?;
+            self.platform_logo(m, &url, &name, rect(cx + 12., cy + 14., 36., 36.))?;
+            let text_w = (card_w - 134.).max(20.);
+            self.platform_title(&name, &version, rect(cx + 58., cy + 11., text_w, 20.), c)?;
+            self.p.text(
+                &desc,
+                rect(cx + 58., cy + 33., text_w, 18.),
+                11.,
                 Text,
                 c,
-                0.54,
+                0.56,
             )?;
-            t += 35.;
-            for i in 0..m.online.plugins.len() {
-                t = self.installed_source(m, i, t, w)?;
-            }
-            t += 12.;
+            primary(
+                &self.p,
+                m,
+                rect(cx + card_w - 70., cy + 18., 58., 28.),
+                title,
+                Cmd::Install(i),
+            )?;
         }
-        let count = m
-            .online
-            .catalog
-            .iter()
-            .filter(|p| !p.installed || p.update)
-            .count();
-        if count > 0 {
-            self.p
-                .text("可用平台", rect(X, t, w, 24.), 16., Bold, c, 0.94)?;
-            t += 35.;
-            for i in 0..m.online.catalog.len() {
-                let p = &m.online.catalog[i];
-                if p.installed && !p.update {
-                    continue;
-                }
-                if t + 76. > 0. && t < self.h {
-                    let title = if p.update { "更新" } else { "下载" };
-                    let (name, url, version, desc) = (
-                        p.name.clone(),
-                        p.icon.clone(),
-                        p.version_badge(),
-                        p.description.clone(),
-                    );
-                    water_card(&self.p, m, rect(X, t, w, 76.), 17.)?;
-                    self.platform_logo(m, &url, &name, rect(X + 16., t + 16., 44., 44.))?;
-                    self.platform_title(&name, &version, rect(X + 74., t + 13., w - 190., 25.), c)?;
-                    self.p.text(
-                        &desc,
-                        rect(X + 74., t + 38., w - 190., 23.),
-                        12.,
-                        Text,
-                        c,
-                        0.62,
-                    )?;
-                    primary(
-                        &self.p,
-                        m,
-                        rect(X + w - 94., t + 22., 76., 32.),
-                        title,
-                        Cmd::Install(i),
-                    )?;
-                }
-                t += 86.;
-            }
-            t += 12.;
-        }
+        Ok(top + rows as f32 * (AVAIL_CARD_H + AVAIL_GAP) - AVAIL_GAP)
+    }
+
+    fn local_library_section(&mut self, m: &mut Model, mut t: f32, w: f32) -> Result<f32> {
+        let c = ink(m);
         self.p
-            .text("本地曲库", rect(X, t, w, 24.), 16., Bold, c, 0.94)?;
-        t += 35.;
-        let r = rect(X, t, w, 66.);
-        water_card(&self.p, m, r, 16.)?;
-        self.p.fill(rect(X + 17., t + 14., 38., 38.), 10., c, 0.075);
+            .text("本地曲库", rect(X, t, w, 22.), 15., Bold, c, 0.94)?;
+        t += 30.;
+        let r = rect(X, t, w, 62.);
+        water_card(&self.p, m, r, 15.)?;
+        self.p.fill(rect(X + 14., t + 13., 36., 36.), 9.5, c, 0.075);
         self.p.text(
             "\u{e8b7}",
-            rect(X + 17., t + 14., 38., 38.),
-            19.,
+            rect(X + 14., t + 13., 36., 36.),
+            18.,
             Icon,
             c,
             0.65,
         )?;
         self.p.text(
             "本地无损音乐",
-            rect(X + 69., t + 11., w - 205., 24.),
-            14.,
+            rect(X + 62., t + 11., (w - 170.).max(40.), 22.),
+            13.5,
             Bold,
             c,
             0.96,
         )?;
         self.p.text(
             "FLAC · WAV · M4A · MP3 与同名 LRC 歌词，支持直接拖入窗口",
-            rect(X + 69., t + 34., w - 205., 20.),
-            12.,
+            rect(X + 62., t + 33., (w - 170.).max(40.), 18.),
+            11.5,
             Text,
             c,
-            0.62,
+            0.60,
         )?;
         m.register(r, Action::Library);
-        if t + 66. > 0. && t < self.h {
+        if t + 62. > 0. && t < self.h {
             self.material_button(
                 m,
-                rect(X + w - 92., t + 19., 76., 28.),
+                rect(X + w - 88., t + 17., 74., 28.),
                 "导入音频",
                 Cmd::Files,
                 Variant::Standalone,
             )?;
         }
-        t += 82.;
-        let advanced = rect(X, t, 220., 32.);
+        Ok(t + 76.)
+    }
+
+    fn advanced_section(&mut self, m: &mut Model, mut t: f32, w: f32) -> Result<f32> {
+        let c = ink(m);
         self.p.text(
             "高级选项 · 自定义源与本地导入",
-            rect(X + 4., t, 182., 32.),
+            rect(X + 4., t, 182., 30.),
             12.,
             Text,
             c,
@@ -203,53 +202,54 @@ impl Scene {
             } else {
                 "\u{e70d}"
             },
-            rect(X + 186., t, 14., 32.),
+            rect(X + 186., t, 14., 30.),
             10.,
             Icon,
             c,
             0.53,
         )?;
-        m.register(advanced, Action::Do(Cmd::ToggleAdvanced));
+        m.register(rect(X, t, 220., 30.), Action::Do(Cmd::ToggleAdvanced));
         if m.shell.advanced_sources {
-            t += 41.;
-            water_card(&self.p, m, rect(X, t, w, 68.), 16.)?;
+            t += 38.;
+            water_card(&self.p, m, rect(X, t, w, 64.), 15.)?;
             self.p.text(
                 "插件源",
-                rect(X + 17., t + 10., w - 278., 22.),
+                rect(X + 16., t + 10., (w - 266.).max(40.), 20.),
                 13.,
                 Bold,
                 c,
                 0.9,
             )?;
+            let hub = if m.online.hub.is_empty() {
+                "社区目录"
+            } else {
+                &m.online.hub
+            };
             self.p.text(
-                if m.online.hub.is_empty() {
-                    "社区目录"
-                } else {
-                    &m.online.hub
-                },
-                rect(X + 17., t + 33., w - 278., 22.),
-                12.,
+                hub,
+                rect(X + 16., t + 32., (w - 266.).max(40.), 20.),
+                11.5,
                 Text,
                 c,
-                0.68,
+                0.65,
             )?;
             label(
                 &self.p,
                 m,
-                rect(X + w - 235., t + 18., 107., 32.),
+                rect(X + w - 228., t + 17., 104., 30.),
                 "配置插件源",
                 Cmd::Input(Edit::Hub),
             )?;
             label(
                 &self.p,
                 m,
-                rect(X + w - 118., t + 18., 101., 32.),
+                rect(X + w - 114., t + 17., 100., 30.),
                 "导入插件",
                 Cmd::PluginFile,
             )?;
             t += 64.;
         }
-        Ok(t + 48.)
+        Ok(t)
     }
 
     pub(crate) fn platform_logo(
@@ -269,193 +269,35 @@ impl Scene {
         let tint = badges::accent_for_source(name);
         self.p
             .fill(r, radius, tint, if m.light { 0.15 } else { 0.24 });
-        self.p.text(
-            &badges::artist_initial(name),
-            r,
-            17.,
-            CenterBold,
-            ink(m),
-            0.82,
-        )
+        self.p
+            .text(&badges::artist_initial(name), r, 15.5, CenterBold, ink(m), 0.82)
     }
 
     fn platform_title(&self, name: &str, version: &str, r: Rect, c: u32) -> Result<()> {
         let width = (r.right - r.left).max(10.);
-        let ver = (badges::estimate_text_width(version, 11.5) + 5.).min(width * 0.45);
-        let name_w = (badges::estimate_text_width(name, 15.) + 3.).min((width - ver - 10.).max(8.));
+        let ver = (badges::estimate_text_width(version, 10.5) + 4.).min(width * 0.42);
+        let name_w = (badges::estimate_text_width(name, 13.) + 2.).min((width - ver - 6.).max(8.));
         self.p
-            .text(name, rect(r.left, r.top, name_w, 25.), 15., Bold, c, 0.96)?;
-        self.p.text(
-            version,
-            rect(r.left + name_w + 8., r.top + 1., ver, 25.),
-            11.5,
-            Text,
-            c,
-            0.48,
-        )
-    }
-
-    fn installed_source(&mut self, m: &mut Model, i: usize, t: f32, w: f32) -> Result<f32> {
-        let c = ink(m);
-        let p = &m.online.plugins[i];
-        let end = t + 90.;
-        if t + 80. < 0. || t > self.h {
-            return Ok(end);
-        }
-        let picked = m.shell.editing_source.as_ref() == Some(&p.id);
-        let auth = p.enabled && (p.logged_in || p.can_login);
-        let quality =
-            p.enabled && !p.lx && p.levels.len() > 1 && p.levels.iter().any(|q| q.selectable);
-        let level = selected(p, m.shell.prefs.platform_qualities.get(&p.id)).map_or_else(
-            || "最高可用".to_string(),
-            |index| p.levels[index].label.clone(),
-        );
-        let (name, version, mut logo, detail) =
-            (p.name.clone(), p.version_badge(), p.icon.clone(), status(p));
-        if logo.is_empty() {
-            if let Some(entry) = m.online.catalog.iter().find(|entry| p.belongs_to(entry)) {
-                logo.clone_from(&entry.icon);
-            }
-        }
-        let avatar = p.avatar.clone();
-        let logged = p.logged_in;
-        let enabled = p.enabled;
-        let outer = rect(X, t, w, 80.);
-        water_card(&self.p, m, outer, 17.)?;
-        let cy = t + 40.;
-        let mut right = outer.right - 16.;
-        if w < 540. {
-            right = outer.right - 10.;
-        }
-        let more = rect(right - 32., cy - 16., 32., 32.);
-        let a = Action::Do(Cmd::PlatformActions(i));
-        let open = picked && m.shell.panel == Some(Panel::PlatformActions);
-        if open {
-            m.shell.platform_anchor = Some(more);
-        }
-        let (face, h, d) = m.effect(crate::interactions::Kind::Circle, a, more);
-        self.p.fill(
-            face,
-            18.,
-            c,
-            if open {
-                0.13
-            } else {
-                0.055 + 0.06 * h + 0.05 * d
-            },
-        );
-        let scale = (face.right - face.left) / 32.;
-        for k in [-1., 0., 1.] {
-            let x = (face.left + face.right) * 0.5 + 5. * k * scale;
-            self.p.fill(
-                rect(
-                    x - 1.22 * scale,
-                    cy - 1.22 * scale,
-                    2.44 * scale,
-                    2.44 * scale,
-                ),
-                2.,
-                c,
-                0.85,
-            );
-        }
-        m.register(more, a);
-        right = more.left - 10.;
-        if auth || !enabled {
-            let width = if w >= 540. || (logged && enabled) {
-                84.
-            } else {
-                66.
-            };
-            let r = rect(right - width, cy - 16., width, 32.);
-            if !enabled {
-                label(&self.p, m, r, "启用", Cmd::Enable(i))?;
-            } else if logged {
-                label(&self.p, m, r, "退出登录", Cmd::Auth(i))?;
-            } else {
-                primary(&self.p, m, r, "登录", Cmd::Auth(i))?;
-            }
-            right = r.left - 10.;
-        }
-        if quality {
-            let width = if w < 540. { 114. } else { 154. };
-            let r = rect(right - width, cy - 16., width, 32.);
-            let action = Action::Do(Cmd::PlatformQuality(i));
-            let open = picked && m.shell.panel == Some(Panel::PlatformQuality);
-            if open {
-                m.shell.platform_anchor = Some(r);
-            }
-            let (face, h, d) = m.effect(crate::interactions::Kind::Glass, action, r);
-            self.p.fill(
-                face,
-                18.,
-                c,
-                if open {
-                    0.115
-                } else {
-                    0.044 + 0.046 * h + 0.04 * d
-                },
-            );
-            self.p.edge(face, 18., c, 0.075 + 0.06 * h);
-            let mut left = face.left + 13.;
-            if width > 120. {
-                self.p
-                    .text("音质", rect(left, face.top, 30., 32.), 12., Text, c, 0.55)?;
-                left += 34.;
-            }
+            .text(name, rect(r.left, r.top, name_w, 20.), 13., Bold, c, 0.96)?;
+        if !version.is_empty() && r.left + name_w + 6. < r.right {
             self.p.text(
-                &level,
-                rect(left, face.top, face.right - left - 28., 32.),
-                12.5,
-                Bold,
+                version,
+                rect(r.left + name_w + 6., r.top + 1., ver, 20.),
+                10.5,
+                Text,
                 c,
-                0.95,
+                0.44,
             )?;
-            self.p.text(
-                if open { "\u{e70e}" } else { "chevronDown" },
-                rect(face.right - 25., face.top, 15., 32.),
-                11.,
-                Icon,
-                c,
-                0.64,
-            )?;
-            m.register(r, action);
-            right = r.left - 14.;
         }
-        self.platform_logo(m, &logo, &name, rect(X + 16., cy - 22., 44., 44.))?;
-        let mut left = X + 74.;
-        self.platform_title(
-            &name,
-            &version,
-            rect(left, t + 14., (right - left).max(18.), 25.),
-            c,
-        )?;
-        if logged && enabled {
-            let r = rect(left, t + 44., 16., 16.);
-            let id = self.p.queue_remote(&mut m.online, &avatar);
-            if !avatar.is_empty() && self.p.albums.bitmap(id, false).is_some() {
-                self.p.image(id, r, 8., false, 1.)?;
-                left += 22.;
-            } else {
-                self.p.fill(rect(left, t + 49., 6., 6.), 3., 0x38bc7a, 1.);
-                left += 12.;
-            }
-        }
-        self.p.text(
-            &detail,
-            rect(left, t + 40., (right - left).max(10.), 23.),
-            12.,
-            Text,
-            c,
-            0.64,
-        )?;
-        Ok(end)
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::online::Plugin;
+
     #[test]
     fn each_source_keeps_its_own_preference_and_reset() {
         let mut m = Model::new();
@@ -487,5 +329,11 @@ mod tests {
         m.command(Cmd::Prefer(1, None));
         assert!(!m.shell.prefs.platform_qualities.contains_key("beta"));
         assert_eq!(m.shell.prefs.platform_qualities["alpha"], "basic");
+    }
+
+    #[test]
+    fn available_grid_uses_two_columns_at_desktop_width_and_collapses_when_narrow() {
+        assert_eq!(available_columns(900.), (2, 445.));
+        assert_eq!(available_columns(480.), (1, 480.));
     }
 }

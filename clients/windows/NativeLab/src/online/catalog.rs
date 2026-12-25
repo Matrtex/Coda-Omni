@@ -1,7 +1,7 @@
 // 插件清单先本机后账号，远程目录仅由用户进入插件中心时加载。
 use super::{
-    array, engine::Group, plugin_web_auth_window as auth, string, transport::escape, valid_id,
-    Online, Plugin, Result,
+    array, engine::Group, plugin_web_auth_window as auth, priority::DEFAULT_PLUGIN_ORDER, string,
+    transport::escape, valid_id, Online, Plugin, Result,
 };
 use serde_json::{json, Value};
 use std::{
@@ -131,7 +131,7 @@ impl Online {
                     installed_version: string(&v["installedVersion"]),
                     description: string(&v["description"]),
                     icon: catalog_icon(v, &root["repoUrl"]).unwrap_or_default(),
-                    order: super::results::parse_order(&v["order"], 100),
+                    order: super::results::parse_order(&v["order"], DEFAULT_PLUGIN_ORDER),
                     installed: v["installed"] == true,
                     enabled: v["enabled"] == true,
                     update: v["updateAvailable"] == true,
@@ -146,6 +146,7 @@ impl Online {
         self.updates.catalog_stale = stale;
         self.sync_catalog_state();
         if !stale && super::results::sync_catalog_orders(&mut self.plugins, &self.catalog) {
+            self.apply_source_order();
             self.search_cache.clear_aggregate();
         }
         self.status = if stale {
@@ -394,7 +395,7 @@ pub(super) fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
         if name.is_empty() {
             name = package.clone();
         }
-        let fallback = if row["format"] == "qplug" { 200 } else { 100 };
+        let fallback = if row["format"] == "qplug" { 200 } else { DEFAULT_PLUGIN_ORDER };
         let order = super::results::parse_order(&manifest["order"], fallback);
         let base = Plugin {
             name,
@@ -455,7 +456,7 @@ pub(super) fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
             });
         }
     }
-    super::results::sort_plugins(&mut items);
+    super::sort_plugins_by_priority(&mut items, "", &[]);
     Ok(items)
 }
 

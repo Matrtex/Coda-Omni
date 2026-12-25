@@ -66,6 +66,7 @@ pub(super) fn parse_order(val: &Value, fallback: i32) -> i32 {
 }
 
 /// 按与 Bridge 一致的平台优先级稳定排序：普通声源在前，升序 order，再按名称与 ID 消歧。
+#[cfg(test)]
 pub(super) fn sort_plugins(items: &mut [Plugin]) {
     items.sort_by(|a, b| {
         a.lx.cmp(&b.lx)
@@ -89,9 +90,6 @@ pub(super) fn sync_catalog_orders(plugins: &mut [Plugin], catalog: &[Plugin]) ->
             plugin.order = entry.order;
             changed = true;
         }
-    }
-    if changed {
-        sort_plugins(plugins);
     }
     changed
 }
@@ -288,12 +286,30 @@ fn playlist_shelf_tier(shelf: &Shelf, q: &str) -> u8 {
     text_tier(&shelf.name, q).min(text_tier(&shelf.artist, q))
 }
 
-fn platform_ranks(plugins: &[Plugin]) -> HashMap<String, (i32, usize)> {
+type PlatformRank = (usize, i32, usize);
+
+fn platform_ranks(
+    plugins: &[Plugin],
+    primary_source: &str,
+    source_order: &[String],
+) -> HashMap<String, PlatformRank> {
+    let primary = primary_source.trim();
     let mut map = HashMap::new();
     for (idx, p) in plugins.iter().enumerate() {
         if !p.lx {
+            let user_tier = if !primary.is_empty() && p.enabled && p.id.eq_ignore_ascii_case(primary)
+            {
+                0
+            } else if let Some(pos) = source_order
+                .iter()
+                .position(|id| id.eq_ignore_ascii_case(&p.id))
+            {
+                pos + 1
+            } else {
+                usize::MAX
+            };
             map.entry(p.id.trim().to_ascii_lowercase())
-                .or_insert((p.order, idx));
+                .or_insert((user_tier, p.order, idx));
         }
     }
     map
@@ -301,7 +317,7 @@ fn platform_ranks(plugins: &[Plugin]) -> HashMap<String, (i32, usize)> {
 
 fn merge_ranked<T, K, FKey, FTier>(
     buckets: &HashMap<String, Vec<T>>,
-    ranks: &HashMap<String, (i32, usize)>,
+    ranks: &HashMap<String, PlatformRank>,
     mut key_fn: FKey,
     mut tier_fn: FTier,
     cap: Option<usize>,
@@ -312,21 +328,21 @@ where
     FKey: FnMut(&T) -> K,
     FTier: FnMut(&T) -> u8,
 {
-    let mut sources: Vec<(&String, (i32, usize))> = buckets
+    let mut sources: Vec<(&String, PlatformRank)> = buckets
         .keys()
         .map(|src| {
             let rank = ranks
                 .get(src)
                 .copied()
-                .unwrap_or((UNKNOWN_PLATFORM_ORDER, usize::MAX));
+                .unwrap_or((usize::MAX, UNKNOWN_PLATFORM_ORDER, usize::MAX));
             (src, rank)
         })
         .collect();
     sources.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
 
     let mut seen = HashSet::new();
-    let mut entries: Vec<(u8, usize, i32, usize, String, usize, T)> = Vec::new();
-    for (src, (order, plugin_idx)) in sources {
+    let mut entries: Vec<(u8, usize, PlatformRank, String, usize, T)> = Vec::new();
+    for (src, rank) in sources {
         let Some(items) = buckets.get(src) else {
             continue;
         };
@@ -338,15 +354,7 @@ where
             let tier = tier_fn(item).min(4);
             let slot = tier_slots[tier as usize];
             tier_slots[tier as usize] += 1;
-            entries.push((
-                tier,
-                slot,
-                order,
-                plugin_idx,
-                src.clone(),
-                orig_idx,
-                item.clone(),
-            ));
+            entries.push((tier, slot, rank, src.clone(), orig_idx, item.clone()));
         }
     }
     entries.sort_by(|a, b| {
@@ -355,17 +363,16 @@ where
             .then_with(|| a.2.cmp(&b.2))
             .then_with(|| a.3.cmp(&b.3))
             .then_with(|| a.4.cmp(&b.4))
-            .then_with(|| a.5.cmp(&b.5))
     });
     if let Some(limit) = cap {
         entries.truncate(limit);
     }
-    entries.into_iter().map(|e| e.6).collect()
+    entries.into_iter().map(|e| e.5).collect()
 }
 
 fn rank_shelves_by_kind(
     buckets: &HashMap<String, Vec<Shelf>>,
-    ranks: &HashMap<String, (i32, usize)>,
+    ranks: &HashMap<String, PlatformRank>,
     q: &str,
     tokens: &[&str],
 ) -> Vec<Shelf> {
@@ -420,7 +427,7 @@ impl Online {
         let mut buckets = SearchBuckets::default();
         buckets.push_songs(tracks.to_vec());
         buckets.push_shelves(results.to_vec());
-        let ranks = platform_ranks(&self.plugins);
+        let ranks = platform_ranks(&self.plugins, &self.primary_source, &self.source_order);
         let q = normalize_text(keyword);
         let tokens: Vec<&str> = q.split_whitespace().collect();
         let songs = merge_ranked(
@@ -441,7 +448,7 @@ impl Online {
         }
         self.search_buckets.push_songs(tracks);
         self.search_buckets.push_shelves(results);
-        let ranks = platform_ranks(&self.plugins);
+        let ranks = platform_ranks(&self.plugins, &self.primary_source, &self.source_order);
         let q = normalize_text(&self.keyword);
         let tokens: Vec<&str> = q.split_whitespace().collect();
         self.songs = merge_ranked(

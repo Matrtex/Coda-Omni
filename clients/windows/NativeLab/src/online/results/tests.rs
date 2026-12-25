@@ -321,3 +321,26 @@ fn multi_word_query_dedup_and_reset_behave_deterministically() {
     assert_eq!(o.songs.len(), 1);
     assert_eq!(o.songs[0].id, "4");
 }
+
+#[test]
+fn user_primary_and_source_order_override_manifest_order_with_fallback() {
+    let mut o = Online {
+        plugins: standard_platforms(),
+        keyword: "周杰伦".into(),
+        ..Default::default()
+    };
+    o.set_source_priority("qqmusic".into(), vec!["qqmusic".into(), "kugou".into()]);
+    o.append_results(
+        true,
+        vec![
+            song("kugou", "kg-1", "晴天", "周杰伦", "叶惠美"),
+            song("itunes", "am-1", "七里香", "周杰伦", "七里香"),
+            song("netease", "ne-1", "稻香", "周杰伦", "魔杰座"),
+            song("qqmusic", "qq-1", "夜曲", "周杰伦", "十一月的萧邦"),
+        ],
+        vec![],
+    );
+    let ordered: Vec<&str> = o.songs.iter().map(|s| s.source.as_str()).collect();
+    // 用户指定主音源 qqmusic 与次序 kugou 优先，其余回落到 manifest.order（Apple Music 先于网易云）。
+    assert_eq!(ordered, ["qqmusic", "kugou", "itunes", "netease"]);
+}
