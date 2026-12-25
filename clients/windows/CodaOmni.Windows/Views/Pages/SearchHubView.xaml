@@ -99,6 +99,9 @@
                         </ItemsControl>
                     </WrapPanel>
 
+                    <shell:CodaLoadingIndicator IsCompact="True" Text="正在继续加载其他平台结果…" Margin="2,0,0,12"
+                                                Visibility="{Binding SearchStreamingBannerVisibility}" />
+
                     <!-- 单曲矩阵 -->
                     <StackPanel Visibility="{Binding HasSearchSongsVisibility}" Margin="0,0,0,22">
                         <DockPanel Margin="0,0,0,10">
@@ -198,7 +201,7 @@
                                         <StackPanel HorizontalAlignment="Center">
                                             <Grid Width="104" Height="104" HorizontalAlignment="Center">
                                                 <Grid services:RoundedClipHelper.CornerRadius="52">
-                                                    <Border CornerRadius="52" Background="{DynamicResource InputBgBrush}" Visibility="{Binding FallbackVisibility}">
+                                                    <Border CornerRadius="52" Background="{DynamicResource InputBgBrush}">
                                                         <TextBlock Text="{Binding InitialGlyph}" FontSize="28" FontWeight="Bold"
                                                                    Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>

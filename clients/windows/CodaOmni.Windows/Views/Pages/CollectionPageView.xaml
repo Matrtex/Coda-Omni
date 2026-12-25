@@ -264,8 +264,7 @@
                         <StackPanel HorizontalAlignment="Center">
                             <Grid Width="118" Height="118" HorizontalAlignment="Center">
                                 <Grid services:RoundedClipHelper.CornerRadius="59">
-                                    <Border CornerRadius="59" Background="{DynamicResource InputBgBrush}"
-                                            Visibility="{Binding FallbackVisibility}">
+                                    <Border CornerRadius="59" Background="{DynamicResource InputBgBrush}">
                                         <TextBlock Text="{Binding InitialGlyph}" FontSize="30" FontWeight="Bold"
                                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />

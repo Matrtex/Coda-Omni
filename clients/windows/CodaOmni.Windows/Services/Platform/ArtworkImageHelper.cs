@@ -309,6 +309,22 @@ public static class ArtworkImageHelper
 
     private static BitmapSource? DecodeDetachedBitmap(byte[] buffer, int length, int decodeWidth)
     {
+        try
+        {
+            return DecodeDetachedCore(buffer, length, decodeWidth);
+        }
+        catch (Exception ex) when (ex is NotSupportedException or IOException or FileFormatException
+                                       or System.Runtime.InteropServices.COMException)
+        {
+            // 部分合法 JPEG（如仅含空 Exif\0\0 的 APP1 存根）会触发 WIC StreamRead，剥离 APP1 后重试一次。
+            var sanitized = ArtworkJpegHelper.StripApp1Segments(buffer, length);
+            if (sanitized is null) throw;
+            return DecodeDetachedCore(sanitized, sanitized.Length, decodeWidth);
+        }
+    }
+
+    private static BitmapSource? DecodeDetachedCore(byte[] buffer, int length, int decodeWidth)
+    {
         using var ms = new MemoryStream(buffer, 0, length, writable: false);
         var decoded = new BitmapImage();
         decoded.BeginInit();

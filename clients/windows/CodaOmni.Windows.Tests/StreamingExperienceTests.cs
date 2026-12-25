@@ -136,8 +136,84 @@ internal static class StreamingExperienceTests
             var duplicate = listener.GetContextAsync();
             await Task.Delay(80);
             Check(!duplicate.IsCompleted, "同一张原图不应重复下载");
+
+            // 验证 NDJSON 流式搜索按到达顺序稳定追加，后到高权重源不重排已渲染槽位。
+            var searchVm = new MainViewModel { SuppressSettingsSave = true, BridgeUrl = origin, BridgeOnline = true, SearchPlatformId = "aggregate", SearchKeyword = "王菲" };
+            searchVm.PlatformAccounts.Add(new CodaOmni.Windows.Models.PlatformAccountItem { SourceId = "apple", Name = "Apple", Order = 1 });
+            searchVm.PlatformAccounts.Add(new CodaOmni.Windows.Models.PlatformAccountItem { SourceId = "netease", Name = "网易云", Order = 10 });
+            var firstSearchSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            searchVm.SearchResults.CollectionChanged += (_, _) =>
+            {
+                if (searchVm.SearchResults.Count == 2) firstSearchSeen.TrySetResult();
+            };
+            var searchTask = searchVm.SearchAsync();
+            var searchReq = await duplicate.WaitAsync(deadline.Token);
+            Check(searchReq.Request.Url!.AbsolutePath == "/api/aggregate/search/stream", "搜索应走 NDJSON 流式接口");
+            searchReq.Response.ContentType = "application/x-ndjson";
+            searchReq.Response.SendChunked = true;
+            var neteaseChunk = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+            {
+                sourceId = "netease",
+                sourceName = "网易云",
+                songs = new[]
+                {
+                    new { id = "n1", sourceId = "netease", title = "红豆" },
+                    new { id = "n2", sourceId = "netease", title = "人间" }
+                },
+                artists = new[] { new { id = "a1", sourceId = "netease", name = "王菲" } },
+                albums = new[] { new { id = "al1", sourceId = "netease", name = "唱游" } }
+            }) + "\n");
+            await searchReq.Response.OutputStream.WriteAsync(neteaseChunk);
+            await searchReq.Response.OutputStream.FlushAsync();
+            await firstSearchSeen.Task.WaitAsync(deadline.Token);
+            var lockedSong0 = searchVm.SearchResults[0];
+            var lockedSong1 = searchVm.SearchResults[1];
+            var lockedArtist0 = searchVm.SearchArtists[0];
+            var lockedAlbum0 = searchVm.SearchAlbums[0];
+            Check(searchVm.SearchStreamingBannerVisibility == System.Windows.Visibility.Visible, "流式搜索进行中应显示补全提示");
+            var appleChunk = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+            {
+                sourceId = "apple",
+                sourceName = "Apple",
+                songs = new[] { new { id = "ap1", sourceId = "apple", title = "季候风" } },
+                artists = new[] { new { id = "apa1", sourceId = "apple", name = "王菲" } },
+                albums = new[] { new { id = "apal1", sourceId = "apple", name = "精选" } }
+            }) + "\n");
+            await searchReq.Response.OutputStream.WriteAsync(appleChunk);
+            searchReq.Response.Close();
+            await searchTask.WaitAsync(deadline.Token);
+            Check(searchVm.SearchResults.Count == 3
+                && ReferenceEquals(searchVm.SearchResults[0], lockedSong0)
+                && ReferenceEquals(searchVm.SearchResults[1], lockedSong1)
+                && searchVm.SearchResults[2].SourceId == "apple"
+                && ReferenceEquals(searchVm.SearchArtists[0], lockedArtist0)
+                && searchVm.SearchArtists[1].SourceId == "apple"
+                && ReferenceEquals(searchVm.SearchAlbums[0], lockedAlbum0)
+                && searchVm.SearchAlbums[1].SourceId == "apple",
+                "慢源到达后必须锁死先到槽位并仅在尾部追加");
+            Check(searchVm.SearchStreamingBannerVisibility == System.Windows.Visibility.Collapsed, "流式搜索结束后应隐藏补全提示");
+
+            // 验证含空 APP1 Exif\0\0 存根的合法 JPEG 在 Windows WIC 剥离重试后可正常解码。
+            var jpegEncoder = new System.Windows.Media.Imaging.JpegBitmapEncoder();
+            jpegEncoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(
+                System.Windows.Media.Imaging.BitmapSource.Create(8, 8, 96, 96,
+                    System.Windows.Media.PixelFormats.Bgr32, null, new byte[8 * 8 * 4], 8 * 4)));
+            using var jpegMs = new MemoryStream();
+            jpegEncoder.Save(jpegMs);
+            var cleanJpeg = jpegMs.ToArray();
+            byte[] badApp1 = [0xFF, 0xE1, 0x00, 0x08, (byte)'E', (byte)'x', (byte)'i', (byte)'f', 0x00, 0x00];
+            var badJpeg = new byte[cleanJpeg.Length + badApp1.Length];
+            Buffer.BlockCopy(cleanJpeg, 0, badJpeg, 0, 2);
+            Buffer.BlockCopy(badApp1, 0, badJpeg, 2, badApp1.Length);
+            Buffer.BlockCopy(cleanJpeg, 2, badJpeg, 2 + badApp1.Length, cleanJpeg.Length - 2);
+            var badCoverUrl = $"https://example.invalid/{Guid.NewGuid():N}.jpg";
+            var badCoverTask = ArtworkImageHelper.LoadBitmapAsync(badCoverUrl, 64);
+            var badCoverReq = await Next();
+            badCoverReq.Response.ContentType = "image/jpeg";
+            badCoverReq.Response.Close(badJpeg, false);
+            var decodedBadJpeg = await badCoverTask.WaitAsync(deadline.Token);
+            Check(decodedBadJpeg is { IsFrozen: true, PixelWidth: > 0 }, "含空 APP1 Exif 存根的 JPEG 应自动剥离后成功解码");
             listener.Stop();
-            try { await duplicate; } catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException) { }
         }
         finally
         {
