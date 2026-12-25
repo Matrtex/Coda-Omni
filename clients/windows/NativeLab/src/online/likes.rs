@@ -99,6 +99,10 @@ impl Online {
         rows.retain(|s| s.source == id && !s.id.is_empty());
         let stats = self.likes.totals.entry(id.to_owned()).or_default();
         stats.0 = stats.0.max(total.unwrap_or_default());
+        let base_rank = stats.1;
+        for (offset, song) in rows.iter_mut().enumerate() {
+            song.liked_rank.get_or_insert(base_rank + offset);
+        }
         stats.1 += rows.len();
         self.likes.count += rows.len();
         self.likes.message = format!("已读取 {} 首", self.likes.count);
@@ -305,5 +309,63 @@ mod tests {
         o.source_finished(true);
         o.source_finished(false);
         assert!(o.likes.message.contains("1 个声源"));
+    }
+
+    #[test]
+    fn cross_platform_accept_likes_stamps_ranks_and_interleaves_without_burying() {
+        let mut m = crate::model::Model::new();
+        for id in ["alpha", "beta"] {
+            m.online.plugins.push(super::super::Plugin {
+                id: id.into(),
+                name: id.into(),
+                enabled: true,
+                logged_in: true,
+                has_library: true,
+                owner: "u".into(),
+                epoch: "1".into(),
+                ..Default::default()
+            });
+        }
+        let make = |source: &str, id: &str, liked_at: Option<u64>| Song {
+            source: source.into(),
+            id: id.into(),
+            title: format!("{source}-{id}"),
+            liked_at,
+            ..Default::default()
+        };
+        // alpha 先整批到达 3 首，beta 后到达 2 首（均无精确时间戳）。
+        m.online.accept_likes(
+            "alpha",
+            "u",
+            "1",
+            vec![
+                make("alpha", "a0", None),
+                make("alpha", "a1", None),
+                make("alpha", "a2", None),
+            ],
+            Some(3),
+        );
+        m.online.accept_likes(
+            "beta",
+            "u",
+            "1",
+            vec![make("beta", "b0", None), make("beta", "b1", None)],
+            Some(2),
+        );
+        while m.update_online() {}
+        let ordered: Vec<&str> = m
+            .media
+            .sorted_favorites(
+                crate::media::FavoriteSort::AddedDesc,
+                &m.shell.streams,
+                &m.online.plugins,
+            )
+            .into_iter()
+            .map(|i| m.media.tracks[i].title.as_str())
+            .collect();
+        assert_eq!(
+            ordered,
+            ["alpha-a0", "beta-b0", "alpha-a1", "beta-b1", "alpha-a2"]
+        );
     }
 }

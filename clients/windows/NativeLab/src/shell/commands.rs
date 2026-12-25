@@ -169,6 +169,16 @@ impl Model {
                 self.shell.ranking = true;
             }
             MoreLikes => self.online.more_likes(),
+            FavoritesSort(sort) => {
+                if self.shell.prefs.favorites_sort != sort {
+                    self.shell.prefs.favorites_sort = sort;
+                    self.shell.cached = None;
+                    self.shell.favorites_cache = None;
+                    self.scroll = 0.;
+                    self.target = 0.;
+                    self.save();
+                }
+            }
             PanelThumb | LyricArea | FilterChip(_) => {}
             ArtistInfo => self.shell.show_bio = !self.shell.show_bio,
             FollowArtist => {

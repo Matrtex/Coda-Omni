@@ -56,6 +56,7 @@ pub enum Cmd {
     FilterChip(u64),
     ArtistRanking,
     MoreLikes,
+    FavoritesSort(crate::media::FavoriteSort),
     Scrollbar(bool),
     RememberClose,
     Files,
@@ -148,6 +149,7 @@ pub struct Prefs {
     pub source: String,
     pub compact: bool,
     pub show_lyrics: bool,
+    pub favorites_sort: crate::media::FavoriteSort,
 }
 impl Default for Prefs {
     fn default() -> Self {
@@ -164,6 +166,7 @@ impl Default for Prefs {
             offset: 0,
             platform_qualities: Default::default(),
             source: String::new(),
+            favorites_sort: Default::default(),
         }
     }
 }
@@ -229,6 +232,7 @@ pub struct Shell {
     pub current: Option<(usize, Song)>,
     pub covers: HashMap<usize, String>,
     pub cached: Option<(Page, u64, usize)>,
+    pub(crate) favorites_cache: Option<crate::media::FavoritesCacheKey>,
     pub micro: crate::interactions::Interactions,
     pub selection: Vec<usize>,
     pub pending_files: std::collections::VecDeque<PathBuf>,
@@ -334,6 +338,7 @@ impl Model {
     }
     fn enter_page(&mut self, page: Page) {
         self.shell.cached = None;
+        self.shell.favorites_cache = None;
         self.shell.local_search = None;
         self.shell.carousels = Default::default();
         self.page = page;

@@ -1,5 +1,8 @@
 // 汇合本机曲库、播放队列和授权音频流，在主线程按帧消费后台导入及歌词结果。
 
+mod favorites;
+#[cfg(test)]
+mod favorites_tests;
 mod legacy;
 mod legacy_likes;
 mod legacy_snapshot;
@@ -19,6 +22,8 @@ use library::{Event, Request, Scan};
 use lyrics::{LyricsTask, Source, Word};
 use output::Output;
 use profile::{Profile, Session};
+pub use favorites::{parse_liked_at, FavoriteMeta, FavoriteSort};
+pub(crate) use favorites::FavoritesCacheKey;
 pub use queue::{ListeningRecord, PlayMode, Playlist};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -54,6 +59,8 @@ pub struct Media {
     pub queue: Vec<usize>,
     pub favorites: Vec<usize>,
     pub cloud_likes: HashSet<usize>,
+    pub(crate) favorite_meta: HashMap<usize, FavoriteMeta>,
+    pub favorites_revision: u64,
     pub history: Vec<usize>,
     pub records: Vec<ListeningRecord>,
     observed: Option<Instant>,

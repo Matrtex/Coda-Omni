@@ -162,7 +162,13 @@ fn carousel_in_real_scene() -> Result<()> {
             m.media.favorites = (0..50).collect();
             m.page = Page::Favorites;
             frame(&mut m, "likes")?;
-            assert_eq!(m.hit(300., 245.), Some(Action::Do(Cmd::Play(0))));
+            assert_eq!(
+                m.hit(340., 226.),
+                Some(Action::Do(Cmd::FavoritesSort(
+                    crate::media::FavoriteSort::AddedDesc
+                )))
+            );
+            assert_eq!(m.hit(300., 275.), Some(Action::Do(Cmd::Play(0))));
             m.page = Page::Remote;
             let mut item = m.online.shelves[0].clone();
             item.track_count = Some(506);

@@ -2,6 +2,7 @@
 use super::*;
 use crate::interactions::Kind;
 mod rows;
+mod sort_bar;
 
 fn subtitle(prefix: &str, total: usize, shown: usize, liked: bool) -> String {
     let mut text = if liked {
@@ -167,7 +168,11 @@ impl Scene {
                 self.library_tools(m, rect(x + 130., by, 164., 37.), rect(X, top, w, 148.))?;
             }
         }
-        let mut start = top + 176.;
+        let mut start = if liked {
+            self.favorites_sort_bar(m, top + 168., w)?
+        } else {
+            top + 176.
+        };
         if liked {
             let count = m.media.recoverable_likes(&m.online.selected);
             if count > 0 {

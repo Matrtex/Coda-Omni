@@ -128,6 +128,8 @@ pub struct Song {
     pub source: String,
     pub id: String,
     pub duration: f64,
+    pub liked_at: Option<u64>,
+    pub liked_rank: Option<usize>,
     artist_id: String,
     album_id: String,
     data: Value,

@@ -5,6 +5,7 @@ pub mod bootstrap;
 pub mod desktop_auth;
 pub mod discovery;
 mod image_cache;
+mod liked_time;
 mod media;
 mod media_detail_page;
 mod media_lyrics;

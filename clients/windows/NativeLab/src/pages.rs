@@ -52,6 +52,30 @@ impl Model {
     fn populate(&mut self) {
         let fixture = self.demo();
         let len = self.count();
+        if self.page == Page::Favorites {
+            let fp = crate::media::FavoritesCacheKey {
+                len: self.media.favorites.len(),
+                first: self.media.favorites.first().copied(),
+                last: self.media.favorites.last().copied(),
+                revision: self.media.revision,
+                favorites_revision: self.media.favorites_revision,
+                sort: self.shell.prefs.favorites_sort,
+                streams: self.shell.streams.len(),
+                plugins: self.online.plugins.len(),
+            };
+            if self.shell.favorites_cache == Some(fp)
+                && self.shell.selection.len() == self.media.favorites.len()
+            {
+                return;
+            }
+            self.shell.favorites_cache = Some(fp);
+            self.shell.selection = self.media.sorted_favorites(
+                self.shell.prefs.favorites_sort,
+                &self.shell.streams,
+                &self.online.plugins,
+            );
+            return;
+        }
         let key = (self.page, self.media.revision, len);
         if matches!(self.page, Page::Library | Page::Album(_) | Page::Artist(_))
             && self.shell.cached == Some(key)
@@ -77,7 +101,6 @@ impl Model {
                     .filter(|&i| !media.tracks[i].path.as_os_str().is_empty())
                     .take(16),
             ),
-            Page::Favorites => ids.extend(&media.favorites),
             Page::History => ids.extend(&media.history),
             Page::Report => ids.extend(media.records.iter().map(|r| r.track)),
             Page::Browse(Row::Featured | Row::Albums) => ids.extend(

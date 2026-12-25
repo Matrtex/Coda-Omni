@@ -36,6 +36,8 @@ pub(super) struct Session {
     pub(super) queue: Vec<String>,
     pub(super) manual_queue: bool,
     pub(super) favorites: Vec<String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub(super) favorite_times: HashMap<String, u64>,
     pub(super) history: Vec<String>,
     pub(super) records: Vec<(String, u64, u64, bool)>,
     pub(super) playlists: Vec<(String, Vec<String>)>,
@@ -156,6 +158,7 @@ impl Session {
         let keep = |id: &String| !removed.contains(id);
         self.queue.retain(keep);
         self.favorites.retain(keep);
+        self.favorite_times.retain(|k, _| keep(k));
         self.history.retain(keep);
         self.records.retain(|r| keep(&r.0));
         for (_, ids) in &mut self.playlists {
@@ -168,6 +171,7 @@ impl Session {
         self.current.is_none()
             && self.queue.is_empty()
             && self.favorites.is_empty()
+            && self.favorite_times.is_empty()
             && self.history.is_empty()
             && self.records.is_empty()
             && self.playlists.is_empty()
@@ -317,6 +321,15 @@ impl Media {
                 .filter(|i| !self.cloud_likes.contains(i))
                 .filter_map(key)
                 .collect(),
+            favorite_times: self
+                .favorites
+                .iter()
+                .filter(|i| !self.cloud_likes.contains(i))
+                .filter_map(|i| {
+                    let ts = self.favorite_meta.get(i)?.liked_at.filter(|&t| t > 0)?;
+                    Some((key(i)?, ts))
+                })
+                .collect(),
             history: ids(&self.history),
             records: self
                 .records
@@ -428,6 +441,20 @@ impl Media {
             self.cloud_likes.remove(i);
         }
         merge(&mut self.favorites, permanent);
+        for (tag, ts) in saved.favorite_times {
+            if ts > 0 {
+                if let Some(&i) = by_id.get(tag.as_str()) {
+                    if self.favorites.contains(&i) {
+                        self.favorite_meta
+                            .entry(i)
+                            .or_default()
+                            .liked_at
+                            .get_or_insert(ts);
+                    }
+                }
+            }
+        }
+        self.favorites_revision = self.favorites_revision.wrapping_add(1);
         merge(&mut self.history, indices(saved.history));
         self.history.truncate(1000);
         self.records.extend(saved.records.into_iter().filter_map(

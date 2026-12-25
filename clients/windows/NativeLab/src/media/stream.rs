@@ -187,6 +187,8 @@ impl Media {
         self.queue.retain(keep);
         self.cloud_likes.retain(keep);
         self.favorites.retain(keep);
+        self.favorite_meta.retain(|i, _| keep(i));
+        self.favorites_revision = self.favorites_revision.wrapping_add(1);
         self.history.retain(keep);
         self.records.retain(|s| keep(&s.track));
         for list in &mut self.playlists {

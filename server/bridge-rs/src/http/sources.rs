@@ -1,6 +1,6 @@
 // 已安装插件音源列表查询、启停切换、通用能力调用与云端资料库歌单分组拉取路由。
 
-use super::{auth, err_resp, media, ok, BridgeState};
+use super::{auth, err_resp, liked_time::normalize_liked_at, media, ok, BridgeState};
 use crate::domain::models::{PluginEnableMode, PluginFormat};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -189,6 +189,12 @@ pub(crate) async fn get_source_library(
                 .get("likedSongs")
                 .cloned()
                 .map(&tag_items)
+                .map(|mut list| {
+                    for item in &mut list {
+                        normalize_liked_at(item);
+                    }
+                    list
+                })
                 .unwrap_or_default();
             let albums = obj.get("albums").cloned().map(&tag_items).unwrap_or_default();
             let artists = obj.get("artists").cloned().map(&tag_items).unwrap_or_default();
@@ -224,7 +230,10 @@ pub(crate) async fn get_source_library(
     };
     let manager = &st.plugin_manager;
     let playlists = load(manager.invoke_capability(&id, "library@1", "getUserPlaylists", &[]).await);
-    let liked_songs = load(manager.invoke_capability(&id, "library@1", "getLikedSongs", &[]).await);
+    let mut liked_songs = load(manager.invoke_capability(&id, "library@1", "getLikedSongs", &[]).await);
+    for item in &mut liked_songs {
+        normalize_liked_at(item);
+    }
     let albums = load(manager.invoke_capability(&id, "library@1", "getUserAlbums", &[]).await);
     let artists = load(manager.invoke_capability(&id, "library@1", "getFollowedArtists", &[]).await);
     let recent_songs = load(manager.invoke_capability(&id, "library@1", "getRecentSongs", &[json!(50)]).await);
@@ -273,6 +282,7 @@ fn tag_song_list(val: Value, source_id: &str, source_name: &str) -> Vec<Value> {
                 obj.entry("sourceName")
                     .or_insert_with(|| Value::String(source_name.to_string()));
             }
+            normalize_liked_at(&mut item);
             media::rewrite_item_cover_proxy(&mut item);
             item
         })

@@ -227,6 +227,7 @@ impl Media {
         }
         if added > 0 {
             self.revision = self.revision.wrapping_add(1);
+            self.favorites_revision = self.favorites_revision.wrapping_add(1);
         }
         self.changed();
         added

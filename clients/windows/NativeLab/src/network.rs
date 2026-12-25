@@ -348,7 +348,11 @@ impl Model {
             .favorites
             .iter()
             .filter(|i| !self.media.cloud_likes.contains(i))
-            .filter_map(|i| self.shell.streams.get(i).cloned())
+            .filter_map(|i| {
+                let mut s = self.shell.streams.get(i).cloned()?;
+                s.liked_at = self.media.favorite_meta.get(i).and_then(|m| m.liked_at);
+                Some(s)
+            })
             .collect();
         self.online.sync(push, songs);
     }
@@ -384,24 +388,31 @@ impl Model {
                 .copied()
                 .collect::<std::collections::HashSet<_>>();
             for s in songs {
+                let (liked_at, liked_rank) = (s.liked_at, s.liked_rank);
                 // 先补齐重启后缺失的信息，保留用户手动收藏的本地归属。
                 let i = self.prepare_catalog_song(s);
-                if known.insert(i) {
+                let added = known.insert(i);
+                if added {
                     self.media.favorites.push(i);
                     self.media.cloud_likes.insert(i);
                     if self.online.likes.extend_queue {
                         self.media.enqueue(i);
                     }
                 }
+                self.media.record_favorite_meta(i, liked_at, liked_rank, added);
             }
             dirty = true;
         }
         self.online.complete_favorites_queue();
         if let Some(songs) = self.online.snapshot.take() {
             for s in songs.into_iter().rev() {
+                let liked_at = s.liked_at;
                 let i = self.prepare_catalog_song(s);
                 if !self.media.favorites.contains(&i) {
                     self.media.toggle_favorite(i);
+                }
+                if let Some(ts) = liked_at {
+                    self.media.record_favorite_meta(i, Some(ts), None, false);
                 }
             }
         }
@@ -449,6 +460,8 @@ impl Model {
                 .favorites
                 .retain(|i| !affected.contains(i) || !self.media.cloud_likes.contains(i));
             self.media.cloud_likes.retain(|i| !affected.contains(i));
+            self.media.prune_favorite_meta();
+            self.shell.favorites_cache = None;
             if revoked {
                 self.shell.streams.retain(|_, song| song.source != source);
                 self.media.invalidate_source(&source);

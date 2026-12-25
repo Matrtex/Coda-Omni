@@ -43,10 +43,14 @@ fn update_likes(mut snapshot: Value, liked: &[Song]) -> super::Result<Value> {
         liked
             .iter()
             .map(|s| {
-                json!({
+                let mut row = json!({
                     "id":s.id,"sourceId":s.source,"title":s.title,"artists":s.artist,
                     "albumName":s.album,"durationMs":(s.duration*1000.) as u64
-                })
+                });
+                if let Some(ts) = s.liked_at.filter(|&t| t > 0) {
+                    row["likedAt"] = json!(ts);
+                }
+                row
             })
             .collect(),
     );

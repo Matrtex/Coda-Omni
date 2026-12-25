@@ -212,10 +212,19 @@ impl Media {
         }
         if let Some(p) = self.favorites.iter().position(|&v| v == i) {
             self.cloud_likes.remove(&i);
+            self.favorite_meta.remove(&i);
             self.favorites.remove(p);
         } else {
             self.favorites.insert(0, i);
+            self.favorite_meta.insert(
+                i,
+                super::FavoriteMeta {
+                    liked_at: Some(super::favorites::now_ms()),
+                    source_rank: None,
+                },
+            );
         }
+        self.favorites_revision = self.favorites_revision.wrapping_add(1);
         self.changed();
     }
 
