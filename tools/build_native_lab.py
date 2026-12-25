@@ -11,14 +11,18 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from build_windows import ROOT, TARGET, bundle_notices, digest, package
-from measure_native_lab import inspect_pe
+if __package__:
+    from .build_windows import ROOT, TARGET, bundle_notices, digest, package
+    from .measure_native_lab import inspect_pe
+else:
+    from build_windows import ROOT, TARGET, bundle_notices, digest, package
+    from measure_native_lab import inspect_pe
 
 LAB = ROOT / 'clients/windows/NativeLab'
 TARGET_ROOT = LAB / 'target'
 UNITS = {
     'clients/windows/NativeLab': ('CodaNativeLab.exe', TARGET_ROOT),
-    'server/bridge-rs': ('coda-bridge.exe', TARGET_ROOT / 'bridge-29891a7'),
+    'server/bridge-rs': ('coda-bridge.exe', ROOT / 'server/bridge-rs/target'),
     'clients/windows/Installer': ('CodaOmniSetup.exe', TARGET_ROOT / 'lab-setup'),
 }
 
@@ -70,10 +74,10 @@ def build(out: Path) -> None:
     binaries = {}
     for location, (name, target) in UNITS.items():
         args = ['cargo', 'build', '--release', '--target', TARGET, '--locked', '--target-dir', str(target)]
-        if location == 'clients/windows/Installer':
+        if location in ('clients/windows/Installer', 'clients/windows/NativeLab'):
             args.extend(['--features', 'native-lab'])
         subprocess.run(args, cwd=ROOT / location, env=env, check=True)
-        path = target / TARGET / 'release' / name
+        path = target / TARGET / 'release' / ('CodaOmni.exe' if name == 'CodaNativeLab.exe' else name)
         info = inspect_pe(path.read_bytes())
         if info['clr_directory'] or info['dotnet_imports'] or info['vc_runtime_imports']:
             raise ValueError(f'{name} 带有额外运行库依赖')

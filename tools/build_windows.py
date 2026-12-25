@@ -16,8 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = {
     'server/bridge-rs': 'coda-bridge.exe',
-    'core/native': 'coda_native.dll',
-    'core/library': 'coda_library.dll',
+    'clients/windows/NativeLab': 'CodaOmni.exe',
     'clients/windows/Installer': 'CodaOmniSetup.exe',
 }
 TARGET = 'x86_64-pc-windows-msvc'
@@ -144,24 +143,36 @@ def build_windows(
         env = (os.environ if build_env is None else build_env).copy()
         # 仅为目标平台静态链接 VC 运行库，宿主过程宏须保留动态链接。
         env['CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS'] = '-C target-feature=+crt-static'
+        app.mkdir()
         for location, name in CRATES.items():
             args = ['--target', TARGET, '--locked', '--manifest-path', f'{location}/Cargo.toml']
             if run_tests:
-                subprocess.run(['cargo', 'test', *args], cwd=ROOT, check=True, env=env)
+                subprocess.run(['cargo', 'test', *args, '--', '--test-threads=1'], cwd=ROOT, check=True, env=env)
             subprocess.run(['cargo', 'build', '--release', *args], cwd=ROOT, check=True, env=env)
             binaries[name] = ROOT / location / 'target' / TARGET / 'release' / name
         if run_tests:
-            env.pop('CODA_BRIDGE_EXE', None)
-            subprocess.run([
-                'dotnet', 'run', '--project', 'clients/windows/CodaOmni.Windows.Tests/CodaOmni.Windows.Tests.csproj',
-                '-c', 'Release', f'-p:NativeRelease={TARGET}/release',
-            ], cwd=ROOT, check=True, env=env)
-        subprocess.run([
-            'dotnet', 'publish', 'clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj',
-            '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
-            f'-p:NativeRelease={TARGET}/release', '-p:PublishSingleFile=false', '-p:DebugType=none', '-p:DebugSymbols=false',
-            '-p:EmbeddedBridgeBinaryPath=__NONE__', '-o', str(app),
-        ], cwd=ROOT, check=True)
+            # 用实际发布的子进程测试离线插件、会话隔离、分页和异常退出，不依赖 GPU 或扬声器。
+            bridge_env = {**env, 'TEST_LAB_BRIDGE': str(binaries['coda-bridge.exe'])}
+            subprocess.run(['cargo', 'test', '--locked', '--target', TARGET,
+                            '--manifest-path', 'clients/windows/NativeLab/Cargo.toml',
+                            'online::tests::', '--', '--ignored', '--test-threads=1'],
+                           cwd=ROOT, check=True, env=bridge_env)
+            for unit in ('core/native', 'core/library'):
+                subprocess.run(['cargo', 'test', '--locked', '--target', TARGET,
+                                '--manifest-path', f'{unit}/Cargo.toml'], cwd=ROOT, check=True, env=env)
+        # 正式包只分发播放器与桥接，音频引擎和曲库已静态链接至播放器。
+        if __package__:
+            from .measure_native_lab import inspect_pe
+            from .build_native_lab import check_brand_icon
+        else:
+            from measure_native_lab import inspect_pe
+            from build_native_lab import check_brand_icon
+        for name, binary in binaries.items():
+            info = inspect_pe(binary.read_bytes())
+            if info['clr_directory'] or info['dotnet_imports'] or info['vc_runtime_imports']:
+                raise ValueError(f'{name} 带有额外运行库依赖')
+        check_brand_icon(binaries['CodaOmni.exe'], 101)
+        check_brand_icon(binaries['CodaOmniSetup.exe'], 1)
         stub = binaries.pop('CodaOmniSetup.exe')
         for name, source in binaries.items():
             shutil.copyfile(source, app / name)

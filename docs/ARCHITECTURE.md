@@ -2,7 +2,7 @@
 
 ## 1. 核心架构理念
 1. **每端独立成家，边界干净利落**：7 个顶层目录严格分工（`core/`、`server/`、`apple/`、`clients/`、`miniapps/`、`tools/`、`docs/`），客户端之间零跨目录源码耦合，所有端仅通过标准 Bridge HTTP 协议与本地原生能力交互。
-2. **全端纯原生，零 WebView 套壳**：桌面端（Windows WPF / Linux GTK4）、移动端（Android Compose / Apple SwiftUI）、手表端（Wear OS / watchOS）及小程序/元服务全部采用各自平台官方原生 UI 框架与原生音频管线。
+2. **全端纯原生，零 WebView 套壳**：桌面端（Windows Rust + Win32 / Linux GTK4）、移动端（Android Compose / Apple SwiftUI）、手表端（Wear OS / watchOS）及小程序/元服务全部采用各自平台官方原生 UI 框架与原生音频管线。
 3. **单一行为基线（`core/`）**：将领域模型、音质命名、`.codaplugin` 清单校验、LRC/YRC/TTML 逐字歌词解析、队列洗牌、封面主色量化与听歌报告算法沉淀在 `@coda-omni/core`，作为全端对拍基准。
 4. **合规开箱多平台与扩展沙盒并行**：通过 `server/bridge-rs/src/providers/` 内置网易云音乐、QQ 音乐（QQ 互联 OAuth2 + 微信双通道扫码）、哔哩哔哩音乐、酷狗音乐、Apple 音乐发现五大合规公开适配器与本地离线无损播放，仅访问公开内容与用户本人合法登录权限（严禁破解 DRM / VIP）；完整保留 `.codaplugin` / `.qplug` / 洛雪 `globalThis.lx` 扩展沙盒作为高级实验室能力。
 5. **统一深浅液态玻璃与动态对比度**：全端深色（烟熏黑曜石）与浅色（iPadOS 26 双区折射）各维护唯一一套光学参数基准，并由 `AdaptiveContrast` 动态背景亮度检测组件统一保障高光封面与浅色页面的前景可读性。
@@ -42,7 +42,7 @@ Coda-Omni/
 │   │       ├── styles/             # tokens · layout · controls · cards · surfaces · home · liquid-glass · floating-bar · player · coverflow
 │   │       └── vendor/liquid-glass/# 仅保留实际引用的 WebGL2 光学引擎与主题波浪切换原语
 │   │
-│   ├── windows/                    # .NET 10 WPF 原生桌面端 + DWM Mica
+│   ├── windows/                    # Rust 原生播放器、Win32 安装器及 WPF 对照源
 │   │   ├── CodaOmni.Windows/
 │   │   │   ├── Models/             # MusicModels · LyricModels · AuthModels
 │   │   │   ├── Services/
@@ -117,7 +117,7 @@ Coda-Omni/
 | 平台 | 目录 | UI 框架 | 音频与系统媒体集成 | 与 Bridge 交互边界 |
 | --- | --- | --- | --- | --- |
 | **Web / PWA** | `clients/web/` | React 19 + 原生 CSS Design System | 双轨 `DualDeckAudioEngine`（Crossfade）+ Media Session API | `services/bridge/*` 统一 REST 调用，高频进度由 `PlaybackProgressContext` 隔离 |
-| **Windows** | `clients/windows/` | WPF (.NET 10) + Win11 DWM Mica | `NativeAudioEngine` + 桌面悬浮歌词 + 媒体快捷键 | `Services/Bridge/*` 共享 `BridgeHttpTransport`；`BridgeProcessHost` 支持 `CODA_BRIDGE_EXE` 与单文件内嵌资源 |
+| **Windows** | `clients/windows/` | Rust、Win32、DirectWrite、Direct2D、D3D11 和 DirectComposition | WASAPI、系统解码回退、桌面歌词和媒体快捷键 | 同目录 Bridge 通过 WinHTTP 通信，回环端口由系统分配，控制请求校验会话。详见 [Windows 迁移](WINDOWS_MIGRATION.md) |
 | **Linux** | `clients/linux/` | GTK4 + Libadwaita | GStreamer + MPRIS D-Bus + 桌面歌词窗 | `core/bridge_client.py` 零第三方依赖标准库 HTTP |
 | **Android & Wear OS** | `clients/android/` | Kotlin + Jetpack Compose | Media3 ExoPlayer + `MediaLibraryService` + `OemMediaCompat`（全 8 厂商适配） | `shared/` 共享 `BridgeApiClient`，`PlaybackCoordinator` 隔离状态 |
 | **Apple 全端** | `apple/` | SwiftUI（iOS 15+ / macOS 13+ / watchOS 9+） | `AVPlayer` + `SystemMediaSession`（锁屏/灵动岛/CarPlay） | `Shared/Network/BridgeClient.swift` + `LocalLibraryStore` 本地持久化 |

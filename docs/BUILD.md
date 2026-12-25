@@ -30,7 +30,7 @@ npm run build                        # 构建 core、bridge 与 web 生产产物
 
 ## 2. Windows x64 离线完整版
 
-在 Windows 10/11 安装 MSVC C++ 构建工具、Windows SDK、Rust stable MSVC、.NET 10 SDK 和 Python 3.12 或更高版本。仓库根目录运行下列命令可执行四个 Rust 工程的测试、Windows 行为回归并生成 Full 安装包。构建需要联网获取依赖，安装和本地播放无需联网。
+在 Windows 10/11 安装 MSVC C++ 构建工具、含 fxc 的 Windows SDK、Rust stable MSVC 和 Python 3.12 或更高版本。在仓库根目录运行下列命令，测试播放器、音频引擎、曲库、Bridge 和安装器，生成 Full 安装包。构建需要联网获取依赖，安装和本地播放无需联网。
 
 ```powershell
 python tools/build_windows.py --test --out-dir "$env:TEMP/coda-release"

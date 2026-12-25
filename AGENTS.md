@@ -13,7 +13,7 @@
 | `core/` | 跨端共享无平台依赖核心引擎（`@coda-omni/core`）：`src/{models,plugin,lyrics,player,color,analytics,design}` 与 `test/`。作为所有原生端行为对齐的单一基准规范。 |
 | `server/` | 服务端与插件桥接网关：`bridge/`（`@coda-omni/bridge`，独立 VM 沙盒插件运行时、洛雪脚本兼容层、HTTP Range 音频与封面代理、开放跨端同步快照 API）。 |
 | `apple/` | **Apple 全端纯原生工程（干净室 SwiftUI，严禁复制外部 AGPL/GPL 源码）**：覆盖 `iOS`、`iPadOS`、`iPod touch`（最低 iOS 15.0 + 4 英寸小屏与横屏 Cover Flow 适配）、`macOS` 与 `watchOS`（`Shared/`、`CodaOmniApp/`、`CodaOmniWatch/`、`Config/`、`Tests/`）。 |
-| `clients/` | **非 Apple 全平台纯原生客户端（严禁 WebView / Electron 套壳！）**：`web/`（原生 Web + PWA）、`windows/`（WinUI 3 / WPF .NET 原生）、`linux/`（GTK4 / Qt 原生）、`android/`（Kotlin + Jetpack Compose + Media3 + QuickJS 原生，含 `wear/` Wear OS 模块）。 |
+| `clients/` | **非 Apple 全平台纯原生客户端（严禁 WebView / Electron 套壳！）**：`web/`（原生 Web + PWA）、`windows/`（Rust + Win32 原生，保留 WPF 参考实现）、`linux/`（GTK4 / Qt 原生）、`android/`（Kotlin + Jetpack Compose + Media3 + QuickJS 原生，含 `wear/` Wear OS 模块）。 |
 | `miniapps/` | **全平台原生小程序与轻应用（严禁 WebView 套壳页！）**：`wechat/`（微信小程序原生主源码）、`alipay/` 与 `douyin/`（自动化派生）、`quickapp/`（安卓快应用原生 `.ux`）、`harmonyos-atomic/`（鸿蒙元服务 ArkTS 原生）。 |
 | `tools/` | 构建、联调、派生同步与全仓静态门禁脚本（全小写 `snake_case`）：`check_repo.py`、`dev_web.mjs` 等。 |
 | `docs/` | 工程规范、架构设计、设计系统、插件契约、使用与构建手册及展示素材：`CONVENTIONS.md`、`ARCHITECTURE.md`、`DESIGN_SYSTEM.md`、`PLUGIN_PROTOCOL.md`、`BUILD.md`、`USAGE.md`、`images/`。 |

@@ -12,6 +12,7 @@
 在提交任何 Pull Request 之前，请确认你理解并遵守本仓库的 [PolyForm Noncommercial 1.0.0 许可证](LICENSE) 与 [AGENTS.md](AGENTS.md)：
 - **严禁商用**：本仓库全部源码、设计与资源严格禁止任何形式的直接或间接商业使用。
 - **纯插件零内置与版权红线**：本仓库严格零内置任何商业音乐平台适配器代码、接口域名或商业平台 Logo，仅提供纯净本地离线无损播放与标准 `.codaplugin` / `.qplug` / `globalThis.lx` 隔离沙盒按需下载引擎；严禁破解商业平台 VIP 付费锁、绕过 DRM 加密或人机验证码、伪造越权凭据，也不得提交侵权音频或未获授权的第三方受限源码。
+- Windows 默认构建使用 Rust、Win32 和 Direct2D。WPF 工程保留品牌、矢量资源和历史行为对照，修改播放器后请按 [Windows 验证步骤](docs/WINDOWS_MIGRATION.md) 回归。
 - **全端原生原则**：桌面端、移动端、手表端与小程序/轻应用均采用各平台原生技术栈独立构建，请勿提交 WebView / Electron 套壳实现。仅 Windows 的 PluginWebAuthWindow（含 NativeLab 的独立授权窗）和 Android 的 PluginWebAuthDialog 可在隔离会话中展示插件声明的 HTTPS 授权页，禁止加载业务页面、注入提取脚本、读取网页 Cookie 或向页面开放原生对象。
 
 ### 2. 开发与提交流程（建主题分支 → 提 PR → 合入 `main`）

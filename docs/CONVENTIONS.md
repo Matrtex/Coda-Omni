@@ -23,7 +23,7 @@
 ├── apple/                      # Apple 全端纯原生工程（iOS / iPadOS / iPod touch / macOS / watchOS，最低 iOS 15.0）
 ├── clients/                    # 非 Apple 全端纯原生客户端（严禁任何 WebView / Electron 套壳）
 │   ├── web/                    # Phase 1：原生 Web 端（React 19 + Vite + PWA）
-│   ├── windows/                # Phase 2：WinUI 3 / WPF (.NET) 纯原生桌面端
+│   ├── windows/                # Rust / Win32 原生桌面端，保留 WPF 设计资源
 │   ├── linux/                  # Phase 3：GTK4 / Libadwaita 纯原生桌面端
 │   └── android/                # Phase 4：Kotlin + Jetpack Compose + Media3 + QuickJS（含 wear/）
 ├── miniapps/                   # 全平台原生小程序与轻应用（严禁 WebView 套壳页）
