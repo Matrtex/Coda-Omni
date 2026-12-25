@@ -1,3 +1,23 @@
+## v0.1.16 (2026-12-25)
+
+### 简体中文
+
+- **账号资料库隔离（#49）** 切换音源账号或退出登录后会清空对应平台的资料库缓存，不同账号的「我喜欢」、歌单与歌手收藏不再串号。
+- **喜欢、歌单与歌手增量分页（#49）** 网易云、QQ 音乐与酷狗的喜欢歌曲、歌单详情和歌手作品改为按页增量加载，支持千首级歌单与喜欢列表，并修复非整页对齐时的漏项与提前结束问题。
+- **严格歌手路由（#49）** 歌曲、专辑与歌手页统一使用精确歌手 ID 跳转，避免同名歌手或缺少数字 ID 时进入错误页面。
+- **加载动画与视觉体验（#49）** 统一各端加载动画；Windows 封面流与专辑墙跟随浅色/深色主题切换配色；搜索流式结果稳定追加且不再跳动。
+- **封面兼容与占位修复（#49）** 支持源文件包含空 APP1 Exif 段的 JPEG 封面，并修复歌手头像缺失时的占位显示。
+
+### English
+
+- **Account library isolation (#49)** Switching platform accounts or signing out clears that platform's library cache, so likes, playlists and followed artists no longer mix across accounts.
+- **Incremental paging for likes, playlists and artists (#49)** NetEase Cloud Music, QQ Music and Kugou now load liked songs, playlist tracks and artist works page by page, supporting thousand-track collections and fixing missed items or early stops when pagination is not page-aligned.
+- **Strict artist routing (#49)** Songs, albums and artist pages route with exact artist IDs, avoiding wrong pages for duplicate names or missing numeric IDs.
+- **Loading animation and visual polish (#49)** Unified loading animation across clients; Windows cover flow and album wall now follow light/dark themes; streaming search results append steadily without jumping.
+- **Cover compatibility and placeholder fixes (#49)** JPEG covers containing an empty APP1 Exif segment are now supported, and missing artist avatars show a proper placeholder.
+
+---
+
 ## v0.1.15 (2026-12-24)
 
 ### 简体中文

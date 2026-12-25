@@ -17,7 +17,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
         versionCode = 16
-        versionName = "0.1.15"
+        versionName = "0.1.16"
     }
     buildFeatures {
         compose = true
