@@ -232,6 +232,11 @@ impl Scene {
     }
 
     pub fn bar(&mut self, m: &mut Model) -> Result<()> {
+        let _ = self.bar_static(m, true)?;
+        Ok(())
+    }
+
+    pub fn bar_static(&mut self, m: &mut Model, draw_slider: bool) -> Result<Rect> {
         let f = m.stage.frame;
         let layout = bar_layout(self.w, self.h, f.bar_y, m.shell.lift.v);
         let r = layout.bar;
@@ -390,31 +395,28 @@ impl Scene {
         // 整个交互带保持可命中；拖动开始后沿用按下时的轨道范围。
         m.register(zone, Action::Seek);
         let inset = 37. * frost;
-        if frost > 0. {
-            p.text(
-                &time(m.time()),
-                rect(mid, y + 37.5, 32., 13.5),
-                10.,
-                Center,
-                col,
-                frost * a,
-            )?;
-            p.text(
-                &time(m.duration()),
-                rect(end - 32., y + 37.5, 32., 13.5),
-                10.,
-                Center,
-                col,
-                frost * a,
-            )?;
+        let slider_rect = rect(mid + inset, y + 37.5, end - mid - 2. * inset, 13.5);
+        if draw_slider {
+            if frost > 0. {
+                p.text(
+                    &time(m.time()),
+                    rect(mid, y + 37.5, 32., 13.5),
+                    10.,
+                    Center,
+                    col,
+                    frost * a,
+                )?;
+                p.text(
+                    &time(m.duration()),
+                    rect(end - 32., y + 37.5, 32., 13.5),
+                    10.,
+                    Center,
+                    col,
+                    frost * a,
+                )?;
+            }
+            slider::draw(p, m, slider_rect, Style::Slim, light)?;
         }
-        slider::draw(
-            p,
-            m,
-            rect(mid + inset, y + 37.5, end - mid - 2. * inset, 13.5),
-            Style::Slim,
-            light,
-        )?;
 
         // 右侧三图标：音量胶囊展开时平滑淡出，收起后错峰恢复。
         let volume_open = m.shell.panel == Some(Panel::Volume);
@@ -466,7 +468,7 @@ impl Scene {
                 f.bar_opacity,
             )?;
         }
-        Ok(())
+        Ok(slider_rect)
     }
 }
 

@@ -2,7 +2,6 @@
 use super::{shelves::Item, *};
 use crate::{
     glass,
-    glyphs::draw_wave_indicator,
     interactions::{scaled, Kind},
 };
 use windows::Win32::Graphics::Direct2D::{Common::*, *};
@@ -217,8 +216,7 @@ impl Scene {
                     1.,
                 )?;
             } else if playing {
-                draw_wave_indicator(
-                    &self.p.dc,
+                self.p.draw_or_record_wave(
                     face,
                     m.playing(),
                     m.time(),

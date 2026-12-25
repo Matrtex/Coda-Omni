@@ -32,6 +32,8 @@ cbuffer Optics : register(b1) {
     float2 span;
     uint colorPairs;
     uint shadowPairs;
+    float2 blurScale;
+    float2 blurSpan;
     float4 palette[13];
     float4 weights[132];
 };
@@ -124,26 +126,56 @@ float plateAlpha(float2 p) {
     return alpha * cover(contour(p, halfPlate, max(0, radius - 0.5)));
 }
 
-// 只输入已经画好的背景，阴影和文字不会进入折射采样；半分辨率模式下用双线性完成 2x2 盒滤下采样。
+// 只输入已经画好的背景，阴影和文字不会进入折射采样；半分辨率模式下做 2x2 盒滤下采样。
 float4 prepare(float4 pixel : SV_Position) : SV_Target {
-    float ds = phase.z;
-    float2 pos = pixel.xy * ds + origin;
-    float2 p = pos * dipPerPixel - center;
-    float3 rgb;
-    [branch] if (ds > 1.5) {
-        uint sw, sh;
-        scene.GetDimensions(sw, sh);
-        float2 uv = (pos - backdropOrigin) / float2(sw, sh);
-        rgb = scene.SampleLevel(linearClamp, uv, 0).rgb;
-    } else {
-        rgb = scene.Load(int3(pos - backdropOrigin, 0)).rgb;
+    bool isDroplet = orbMeta.z > 0.5;
+    if (blurScale.x < 0.75) {
+        float2 base = origin + floor(pixel.xy) * 2.0;
+        float2 maxPos = origin + span - 1.0;
+        float3 rgb = 0;
+        float alpha = 0;
+        [unroll] for (int dy = 0; dy < 2; dy++) {
+            [unroll] for (int dx = 0; dx < 2; dx++) {
+                float2 pos = min(base + float2(dx, dy), maxPos);
+                rgb += scene.Load(int3(pos - backdropOrigin, 0)).rgb;
+                float2 posDip = (pos + 0.5) * dipPerPixel;
+                alpha += isDroplet ? dropletPlateAlpha(posDip) : plateAlpha(posDip - center);
+            }
+        }
+        return float4(rgb * 0.25, alpha * 0.25);
     }
-    float alpha = (orbMeta.z > 0.5) ? dropletPlateAlpha(pos * dipPerPixel) : plateAlpha(p);
+    float2 pos = pixel.xy + origin;
+    float2 posDip = pos * dipPerPixel;
+    float3 rgb = scene.Load(int3(pos - backdropOrigin, 0)).rgb;
+    float alpha = isDroplet ? dropletPlateAlpha(posDip) : plateAlpha(posDip - center);
     return float4(rgb, alpha);
 }
 
 float2 textureUV(float2 pixel) {
-    return clamp(pixel, 0.5, span - 0.5) * inverseTexture;
+    return clamp(pixel, 0.5, blurSpan - 0.5) * inverseTexture;
+}
+
+float erfApprox(float x) {
+    float s = sign(x);
+    float a = abs(x);
+    float t = 1.0 / (1.0 + 0.3275911 * a);
+    float y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-a * a);
+    return s * y;
+}
+
+float analyticShadow(float2 p) {
+    float2 ps = p - float2(0.0, floor(shadow.y / dipPerPixel) * dipPerPixel);
+    float2 halfPlate = halfSize - 1.2;
+    float alpha = shadow.w;
+    if (finish.x == 2.0) {
+        float x = saturate(0.5 + ps.x / max(1.0, 2.0 * halfPlate.x));
+        float a = floor(alpha * 255.0 * 0.58) / 255.0;
+        float b = floor(alpha * 255.0 * 0.26) / 255.0;
+        alpha = lerp(lerp(a, b, saturate(x / 0.38)), 0.0, saturate((x - 0.38) / 0.34));
+    }
+    float d = contour(ps, halfPlate, max(0.0, radius - 0.5));
+    float sigma = max(shadow.x / 3.0, dipPerPixel * 0.5);
+    return alpha * 0.5 * (1.0 + erfApprox(d / (1.41421356 * sigma)));
 }
 
 float4 gaussian(float2 localPos, float2 direction) {
@@ -174,12 +206,12 @@ float4 frosted(float2 uv) {
     // 半像素边界向透镜中心取邻，避免浮点舍入在同一条边上交替选中两侧像素。
     float2 tie = sign(0.5 - uv) * 0.0001;
     float2 local = floor(pos / dipPerPixel + 0.5 + tie - phase.xy) + phase.xy;
-    return auxiliary.SampleLevel(linearClamp, textureUV((local + 0.5 - origin) / phase.z), 0);
+    return auxiliary.SampleLevel(linearClamp, textureUV((local + 0.5 - origin) * blurScale), 0);
 }
 
 float4 frostedDip(float2 posDip) {
     float2 local = floor(posDip / dipPerPixel + 0.5 - phase.xy) + phase.xy;
-    return auxiliary.SampleLevel(linearClamp, textureUV((local + 0.5 - origin) / phase.z), 0);
+    return auxiliary.SampleLevel(linearClamp, textureUV((local + 0.5 - origin) * blurScale), 0);
 }
 
 // 复用与 LightLiquidGlassEffect.fx 一致的深浅双模式液态玻璃光学公式，用于黏性合体水珠折射。
@@ -269,36 +301,15 @@ float3 feathered(float3 bg, float2 uv, float edge) {
     return lerp(rgb, 1, rim * cover(finish.w - edge) / 255);
 }
 
-// 无背景模糊的独立表面跳过离屏模糊通道，按连续圆角有向距离与误差函数解析合成投影。
-float analyticShadow(float2 px) {
-    if (shadow.z <= 0 || shadow.w <= 0) {
-        return 0;
-    }
-    float2 sp = (px - float2(0, floor(shadow.y / dipPerPixel))) * dipPerPixel - center;
-    float2 halfPlate = halfSize - 1.2;
-    float dist = contour(sp, halfPlate, max(0, radius - 0.5));
-    float sigma = max(phase.w, dipPerPixel * 0.5);
-    float z = clamp(dist / sigma, -5.0, 5.0);
-    float blurCover = 0.5 + 0.5 * tanh(0.79788456 * (z + 0.044715 * z * z * z));
-    float alpha = shadow.w;
-    if (finish.x == 2.0) {
-        float x = saturate(0.5 + sp.x / max(1.0, 2 * halfPlate.x));
-        float a = floor(alpha * 255 * 0.58) / 255;
-        float b = floor(alpha * 255 * 0.26) / 255;
-        alpha = lerp(lerp(a, b, saturate(x / 0.38)), 0, saturate((x - 0.38) / 0.34));
-    }
-    return alpha * blurCover;
-}
-
 float4 glass(float4 pixel : SV_Position) : SV_Target {
     float2 p = pixel.xy * dipPerPixel - center;
     float3 bg = scene.Load(int3(pixel.xy, 0)).rgb;
     float shadowAlpha;
-    [branch] if (colorPairs == 0) {
-        shadowAlpha = analyticShadow(pixel.xy);
-    } else {
-        float2 shadowUV = textureUV((pixel.xy - origin - float2(0, floor(shadow.y / dipPerPixel))) / phase.z);
+    [branch] if (colorPairs > 0) {
+        float2 shadowUV = textureUV((pixel.xy - origin - float2(0, floor(shadow.y / dipPerPixel))) * blurScale);
         shadowAlpha = auxiliary.SampleLevel(linearClamp, shadowUV, 0).a;
+    } else {
+        shadowAlpha = analyticShadow(p);
     }
     float3 under = bg * (1 - shadowAlpha * shadow.z);
     [branch] if (orbMeta.z > 0.5) {

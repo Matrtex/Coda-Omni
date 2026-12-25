@@ -154,12 +154,14 @@ pub struct Prefs {
     pub compact: bool,
     pub show_lyrics: bool,
     pub favorites_sort: crate::media::FavoriteSort,
+    pub eco_glass: bool,
 }
 impl Default for Prefs {
     fn default() -> Self {
         Self {
             dark: true,
             show_lyrics: true,
+            eco_glass: false,
             tray: false,
             exit: false,
             pinned: false,

@@ -1,6 +1,7 @@
 // 隐藏窗口实测 D2D 与 D3D 交接、玻璃取景、波纹首尾及中断连续性。
 use super::*;
 mod optical;
+mod phase2;
 use crate::glass::Variant;
 use windows::{
     core::w,
@@ -351,7 +352,9 @@ fn framed_chrome_corners_shadow_stroke_grain_and_maximize() -> Result<()> {
         let mut gpu = Gpu::new_framed(window.0, layout)?;
         let paint = crate::paint::Paint::new(gpu.context())?;
         let draw_shell = |gpu: &mut Gpu, light: bool, wave: Option<f32>| -> Result<Vec<u8>> {
+            let wave_arg = wave.map(|k| (layout.content_w_dip - 50.0, 20.0, k));
             gpu.set_theme(light);
+            gpu.prepare_wave(wave_arg);
             gpu.begin();
             paint.clear(if light { 0xfafafb } else { 0x0b0b0d }, 1.0);
             paint.poster_grain(
@@ -375,7 +378,7 @@ fn framed_chrome_corners_shadow_stroke_grain_and_maximize() -> Result<()> {
                 light,
                 if light { 0.044 } else { 0.056 },
             );
-            gpu.finish_and_readback(wave.map(|k| (layout.content_w_dip - 50.0, 20.0, k)), true)
+            gpu.finish_and_readback(wave_arg, true)
         };
 
         let dark = draw_shell(&mut gpu, false, None)?;

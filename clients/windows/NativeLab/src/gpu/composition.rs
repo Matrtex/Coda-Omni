@@ -27,13 +27,17 @@ impl Composition {
             let visual = device.CreateVisual()?;
             visual.SetContent(swap)?;
             target.SetRoot(&visual)?;
-            device.Commit()?;
+            // 延后到首个有效帧 Present 之后再 Commit，避免初始或缩放时向 DWM 提交透明空白帧。
             Ok(Self {
                 visual,
                 target,
                 device,
             })
         }
+    }
+
+    pub fn commit(&self) -> Result<()> {
+        unsafe { self.device.Commit() }
     }
 }
 impl Drop for Composition {

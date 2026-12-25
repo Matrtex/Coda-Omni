@@ -5,7 +5,11 @@ pub(crate) use contour::{squircle_inset, squircle_path, Contours};
 pub(crate) mod lyrics;
 pub(crate) mod lyrics_flow;
 use crate::{art, depth::Depth};
-use std::{cell::RefCell, collections::HashMap, mem::ManuallyDrop};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    mem::ManuallyDrop,
+};
 use windows::{
     core::{w, Interface, Result},
     Win32::Graphics::{
@@ -65,6 +69,10 @@ pub struct Paint {
     pub local_theme: Option<bool>,
     pub(crate) depth: Depth,
     pub(crate) carousel_optics: crate::pages::carousel::optics::Cache,
+    wave_recording: Cell<bool>,
+    wave_blocked: Cell<bool>,
+    wave_safe_x: Cell<(f32, f32)>,
+    wave_spots: RefCell<Vec<(Rect, D2D1_COLOR_F)>>,
     contours: Contours,
     brush: ID2D1SolidColorBrush,
     surfaces: surfaces::Brushes,
@@ -90,6 +98,10 @@ impl Paint {
             Ok(Self {
                 depth: Depth::new(dc)?,
                 carousel_optics: crate::pages::carousel::optics::Cache::new(dc)?,
+                wave_recording: Cell::new(false),
+                wave_blocked: Cell::new(false),
+                wave_safe_x: Cell::new((f32::NEG_INFINITY, f32::INFINITY)),
+                wave_spots: RefCell::new(Vec::new()),
                 dc: dc.clone(),
                 logos: Default::default(),
                 icons: crate::glyphs::Icons::new(dc)?,
@@ -106,6 +118,44 @@ impl Paint {
                 ramp,
             })
         }
+    }
+
+    pub fn begin_wave_capture(&self, enabled: bool) {
+        self.wave_recording.set(enabled);
+        self.wave_blocked.set(false);
+        self.wave_safe_x.set((f32::NEG_INFINITY, f32::INFINITY));
+        self.wave_spots.borrow_mut().clear();
+    }
+
+    pub fn set_wave_safe_x(&self, range: (f32, f32)) -> (f32, f32) {
+        self.wave_safe_x.replace(range)
+    }
+
+    pub fn wave_capture_blocked(&self) -> bool {
+        self.wave_blocked.get()
+    }
+
+    pub fn finish_wave_capture(&self) -> Vec<(Rect, D2D1_COLOR_F)> {
+        self.wave_recording.set(false);
+        self.wave_spots.borrow().clone()
+    }
+
+    pub fn draw_or_record_wave(
+        &self,
+        r: Rect,
+        playing: bool,
+        phase: f32,
+        color: D2D1_COLOR_F,
+    ) -> Result<()> {
+        if playing && self.wave_recording.get() {
+            let (min_x, max_x) = self.wave_safe_x.get();
+            if r.left >= min_x && r.right <= max_x {
+                self.wave_spots.borrow_mut().push((r, color));
+                return Ok(());
+            }
+            self.wave_blocked.set(true);
+        }
+        crate::glyphs::draw_wave_indicator(&self.dc, r, playing, phase, color)
     }
 
     pub fn fill(&self, r: Rect, radius: f32, col: u32, a: f32) {

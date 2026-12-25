@@ -167,7 +167,7 @@ impl Effects {
             Some(self.grain.clone()),
         ];
         unsafe {
-            if matches!(pass, Pass::Prepare | Pass::Wave(_) | Pass::Glass(None)) {
+            if matches!(pass, Pass::Prepare | Pass::Wave(_) | Pass::Glass(_)) {
                 ctx.UpdateSubresource(
                     &self.constants,
                     0,

@@ -503,6 +503,8 @@ impl Model {
                 match i {
                     1 => p.hotkeys = !p.hotkeys,
                     2 => p.compact = !p.compact,
+                    3 => p.show_lyrics = !p.show_lyrics,
+                    4 => p.eco_glass = !p.eco_glass,
                     _ => p.show_lyrics = !p.show_lyrics,
                 }
                 self.save();

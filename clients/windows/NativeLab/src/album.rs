@@ -29,6 +29,7 @@ struct Entry {
 pub struct Albums {
     source: RefCell<Covers>,
     revision: u64,
+    loaded_revision: u64,
     stage: bokeh::Stage,
     loaded: HashMap<usize, Entry>,
     frame: u64,
@@ -97,6 +98,7 @@ impl Paint {
                     bytes,
                 },
             );
+            self.albums.loaded_revision = self.albums.loaded_revision.wrapping_add(1);
             any = true;
         }
         for &id in self.albums.wanted.get_mut().iter() {
@@ -134,6 +136,9 @@ impl Albums {
                 .filter(|&&i| self.bitmap(i, false).is_some())
                 .count(),
         )
+    }
+    pub fn loaded_revision(&self) -> u64 {
+        self.loaded_revision
     }
     pub fn unavailable(&self, id: usize) -> bool {
         self.source.borrow().missing(id)

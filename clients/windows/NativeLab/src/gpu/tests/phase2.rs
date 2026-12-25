@@ -1,0 +1,148 @@
+// 验证第二阶段低功耗 GPU 优化：玻璃模糊脏标记缓存、节能玻璃模式、按需波纹锁存与原地缩放无闪白。
+use super::*;
+use crate::{glass::Variant, paint::{rect, Paint}};
+
+#[test]
+#[ignore = "需要可创建隐藏窗口及 DXGI 交换链的 Windows 会话"]
+fn blur_cache_reuses_and_invalidates_by_version_rect_theme_and_eco() -> Result<()> {
+    let window = create_window()?;
+    let mut gpu = Gpu::new(window.0, 800, 400, 96)?;
+    let p = Paint::new(gpu.context())?;
+    let pill = rect(80., 120., 400., 52.);
+
+    let draw_pill = |gpu: &mut Gpu, ver: u64, light: bool, r: D2D_RECT_F, press: f32| -> Result<Vec<u8>> {
+        gpu.set_theme(light);
+        gpu.begin_with_version(ver);
+        p.clear(if light { 0xfafafb } else { 0x0b0b0d }, 1.);
+        p.fill(rect(160., 100., 120., 100.), 0., 0xe14a6a, 1.);
+        gpu.surface(r, 26., light, 1., Variant::Pill, press)?;
+        gpu.finish_and_readback(None, true)
+    };
+
+    let first = draw_pill(&mut gpu, 100, false, pill, 0.0)?;
+    assert_eq!(gpu.blur_cache_stats(), (0, 1));
+
+    // 同 backdrop_version、同矩形与主题下重复绘制（甚至按压高光变化）零模糊通道直接复用。
+    let second = draw_pill(&mut gpu, 100, false, pill, 0.0)?;
+    assert_eq!(gpu.blur_cache_stats(), (1, 1));
+    assert_eq!(first, second);
+
+    let pressed = draw_pill(&mut gpu, 100, false, pill, 0.45)?;
+    assert_eq!(gpu.blur_cache_stats(), (2, 1));
+    assert_ne!(first, pressed);
+
+    // 背景版本号变化触发重新模糊。
+    let _ = draw_pill(&mut gpu, 101, false, pill, 0.0)?;
+    assert_eq!(gpu.blur_cache_stats(), (2, 2));
+
+    // 主题切换触发重新模糊。
+    let _ = draw_pill(&mut gpu, 101, true, pill, 0.0)?;
+    assert_eq!(gpu.blur_cache_stats(), (2, 3));
+
+    // 矩形移动触发重新模糊。
+    let moved = rect(90., 120., 400., 52.);
+    let _ = draw_pill(&mut gpu, 101, true, moved, 0.0)?;
+    assert_eq!(gpu.blur_cache_stats(), (2, 4));
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要可创建隐藏窗口及 DXGI 交换链的 Windows 会话"]
+fn eco_glass_mode_renders_without_blur_passes_and_supports_all_variants() -> Result<()> {
+    let window = create_window()?;
+    let mut gpu = Gpu::new(window.0, 800, 420, 96)?;
+    let p = Paint::new(gpu.context())?;
+    gpu.set_eco_glass(true);
+    assert!(gpu.eco_glass());
+
+    for light in [true, false] {
+        gpu.set_theme(light);
+        gpu.begin_with_version(1);
+        p.clear(if light { 0xfafafb } else { 0x0b0b0d }, 1.);
+        p.fill(rect(100., 20., 220., 360.), 0., 0x279c79, 1.);
+        gpu.surface(rect(60., 40., 400., 52.), 26., light, 1., Variant::Pill, 0.2)?;
+        gpu.surface(rect(60., 130., 260., 140.), 18., light, 1., Variant::Panel, 0.0)?;
+        gpu.surface(rect(360., 130., 180., 44.), 14., light, 1., Variant::Standalone, 0.5)?;
+        gpu.surface(rect(360., 200., 200., 42.), 11., light, 1., Variant::FeatheredNav, 0.0)?;
+        let bmp = gpu.finish_and_readback(None, true)?;
+        assert_eq!(gpu.blur_cache_stats(), (0, 0), "节能玻璃模式不应执行 D3D11 模糊通道");
+        let center = 54 + 4 * (66 * 800 + 200);
+        let bg = 54 + 4 * (10 * 800 + 10);
+        assert_ne!(&bmp[center..center + 3], &bmp[bg..bg + 3]);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要支持 DirectComposition 的隐藏窗口验证原地缩放无空白帧"]
+fn framed_in_place_resize_and_lazy_wave_preserve_continuity() -> Result<()> {
+    let window = create_composition_window()?;
+    let mut gpu = Gpu::new_framed(window.0, FrameLayout::new(1000, 680, 96, true, false))?;
+    let p = Paint::new(gpu.context())?;
+
+    // 1. 按需锁存波纹首帧：普通帧跳过 latest 全屏复制，波纹首帧与上一帧完全一致。
+    gpu.set_theme(false);
+    gpu.begin();
+    p.clear(0x182436, 1.0);
+    let prev = gpu.finish_and_readback(None, true)?;
+
+    let wave0 = Some((400.0, 200.0, 0.0));
+    gpu.set_theme(true);
+    gpu.prepare_wave(wave0);
+    gpu.begin();
+    p.clear(0xfafafb, 1.0);
+    let first_wave = gpu.finish_and_readback(wave0, true)?;
+    let mid = 54 + 4 * (340 * 1000 + 500);
+    assert_eq!(&prev[mid..mid + 4], &first_wave[mid..mid + 4]);
+
+    // 2. 原地缩放（普通尺寸 -> 新尺寸 -> 最大化 -> 还原）：全程复用同一交换链且首帧即有效内容。
+    for (w, h, dpi, maximized) in [
+        (1180, 760, 96, false),
+        (1280, 800, 96, true),
+        (1040, 700, 120, false),
+    ] {
+        let layout = FrameLayout::new(w, h, dpi, true, maximized);
+        gpu.resize(layout)?;
+        gpu.set_theme(false);
+        gpu.begin();
+        p.clear(0x223344, 1.0);
+        let bmp = gpu.finish_and_readback(None, true)?;
+        let cx = (w / 2) as usize;
+        let cy = (h / 2) as usize;
+        let idx = 54 + 4 * (cy * w as usize + cx);
+        assert_eq!(&bmp[idx..idx + 4], &[0x44, 0x33, 0x22, 255]);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要隐藏窗口验证稳态静态离屏缓存与进度条脏矩形增量刷新"]
+fn static_scene_cache_skips_unchanged_ticks_and_updates_progress_dirty_rect() -> Result<()> {
+    use crate::{
+        model::{Action, Model, Page},
+        view::Scene,
+    };
+    let window = create_composition_window()?;
+    let layout = FrameLayout::new(1300, 840, 96, true, false);
+    let mut scene = Scene::new_for_layout(window.0, layout)?;
+    let mut m = Model::fixture();
+    m.navigate(Page::Settings);
+    m.tick(0.0);
+    m.click(Action::Toggle);
+    assert!(m.playing());
+
+    // 首帧建立静态离屏缓存与玻璃模糊缓存。
+    assert!(scene.frame_interactive(&mut m, false)?);
+    let stats_after_first = scene.gpu.blur_cache_stats();
+    assert!(stats_after_first.1 >= 1);
+
+    // 进度条未移动足够像素时直接跳过提交，零 GPU 工作。
+    assert!(!scene.frame_interactive(&mut m, false)?);
+    assert_eq!(scene.gpu.blur_cache_stats(), stats_after_first);
+
+    // 推进播放进度：走脏矩形增量刷新路径，零新增模糊通道与完整重绘。
+    m.tick(2.0);
+    assert!(scene.frame_interactive(&mut m, false)?);
+    assert_eq!(scene.gpu.blur_cache_stats(), stats_after_first);
+    Ok(())
+}

@@ -103,6 +103,9 @@ pub struct Media {
 }
 
 impl Media {
+    pub fn has_unsaved(&self) -> bool {
+        self.unsaved
+    }
     pub fn import(&mut self, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;

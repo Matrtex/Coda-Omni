@@ -1,8 +1,11 @@
-// 主页、本地列表、专辑墙和播放胶囊共享同一组绘制与点击区域。
+// 主页、本地列表、专辑墙和播放胶囊共享同一组绘制与点击区域，并支持稳态静态离屏缓存与脏矩形进度刷新。
+mod cache;
+
 use crate::{
     gpu::Gpu,
     model::{Action, Model},
     paint::{Font::*, *},
+    slider::{self, Style},
     stage,
     window_rect::FrameLayout,
 };
@@ -14,22 +17,7 @@ pub struct Scene {
     pub gpu: Gpu,
     pub w: f32,
     pub h: f32,
-}
-impl Scene {
-    pub fn new(hwnd: HWND, width: u32, height: u32, dpi: u32) -> Result<Self> {
-        Self::new_for_layout(hwnd, FrameLayout::plain(width, height, dpi))
-    }
-
-    pub fn new_for_layout(hwnd: HWND, layout: FrameLayout) -> Result<Self> {
-        let gpu = Gpu::new_framed(hwnd, layout)?;
-        let p = Paint::new(gpu.context())?;
-        Ok(Self {
-            p,
-            gpu,
-            w: layout.content_w_dip,
-            h: layout.content_h_dip,
-        })
-    }
+    cache: cache::CacheState,
 }
 pub fn time(seconds: f32) -> String {
     let t = seconds as u32;
@@ -68,7 +56,132 @@ pub fn button(
 }
 
 impl Scene {
+    pub fn new(hwnd: HWND, width: u32, height: u32, dpi: u32) -> Result<Self> {
+        Self::new_for_layout(hwnd, FrameLayout::plain(width, height, dpi))
+    }
+
+    pub fn new_for_layout(hwnd: HWND, layout: FrameLayout) -> Result<Self> {
+        let gpu = Gpu::new_framed(hwnd, layout)?;
+        let p = Paint::new(gpu.context())?;
+        Ok(Self {
+            p,
+            gpu,
+            w: layout.content_w_dip,
+            h: layout.content_h_dip,
+            cache: cache::CacheState::default(),
+        })
+    }
+
+    pub fn resize(&mut self, layout: FrameLayout) -> Result<()> {
+        self.gpu.resize(layout)?;
+        self.w = layout.content_w_dip;
+        self.h = layout.content_h_dip;
+        self.cache.reset();
+        Ok(())
+    }
+
+    /// 供探针、测试和同步截图使用，始终提交一帧。
     pub fn frame(&mut self, m: &mut Model, capture: Option<&Path>) -> Result<()> {
+        let _ = self.render_frame(m, capture, false, false, false)?;
+        Ok(())
+    }
+
+    /// 供主窗口消息循环使用：静态缓存命中且进度条像素无变化时直接跳过提交，返回是否实际呈帧。
+    pub fn frame_interactive(&mut self, m: &mut Model, wait_for_frame: bool) -> Result<bool> {
+        self.render_frame(m, None, true, false, wait_for_frame)
+    }
+
+    /// 供 WM_SIZE 同步重绘使用：原地缩放后立即完整绘制并原子 Commit，避免缩放闪白/瞬隐。
+    pub fn frame_sync(&mut self, m: &mut Model) -> Result<()> {
+        let _ = self.render_frame(m, None, false, true, true)?;
+        Ok(())
+    }
+
+    fn render_frame(
+        &mut self,
+        m: &mut Model,
+        capture: Option<&Path>,
+        allow_skip: bool,
+        sync_resize: bool,
+        wait_for_frame: bool,
+    ) -> Result<bool> {
+        self.gpu.set_eco_glass(m.shell.prefs.eco_glass);
+        let eligible = !sync_resize && cache::static_cache_eligible(m);
+        if eligible {
+            let key = cache::static_scene_key(
+                m,
+                &self.p,
+                self.w,
+                self.h,
+                self.gpu.dpi(),
+                self.gpu.eco_glass(),
+            );
+            if self.gpu.static_cache_matches(key) {
+                if let Some(slider_rect) = self.cache.slider_rect {
+                    let progress_q =
+                        cache::quantize_slider_progress(m, slider_rect, self.gpu.scale());
+                    if allow_skip
+                        && capture.is_none()
+                        && self.cache.wave_spots.is_empty()
+                        && self.cache.last_progress_q == Some(progress_q)
+                    {
+                        return Ok(false);
+                    }
+                    if wait_for_frame {
+                        self.gpu.wait_frame(50);
+                    }
+                    self.frame_dirty_progress(m, slider_rect, progress_q, capture)?;
+                    return Ok(true);
+                }
+            }
+        }
+        if wait_for_frame {
+            self.gpu.wait_frame(50);
+        }
+        self.frame_full(m, capture, eligible, sync_resize)?;
+        Ok(true)
+    }
+
+    /// 稳态播放增量更新路径：仅从离屏静态缓存拷贝进度条（及可见声波徽标）脏矩形并局部重绘。
+    fn frame_dirty_progress(
+        &mut self,
+        m: &mut Model,
+        slider_rect: Rect,
+        progress_q: u32,
+        capture: Option<&Path>,
+    ) -> Result<()> {
+        let mut dirty = Vec::with_capacity(1 + self.cache.wave_spots.len());
+        dirty.push(slider_rect);
+        for &(r, _) in &self.cache.wave_spots {
+            dirty.push(r);
+        }
+        self.gpu.restore_static_regions(&dirty)?;
+        self.gpu.begin();
+        self.p.matrix(transform(1., 0., 0.));
+        let hotspot_count = m.hotspots.len();
+        self.p.clip(slider_rect);
+        let draw_res = slider::draw(&self.p, m, slider_rect, Style::Slim, m.light);
+        self.p.unclip();
+        m.hotspots.truncate(hotspot_count);
+        draw_res?;
+        for &(r, color) in &self.cache.wave_spots {
+            self.p.clip(r);
+            let res = crate::glyphs::draw_wave_indicator(&self.p.dc, r, true, m.time(), color);
+            self.p.unclip();
+            res?;
+        }
+        self.cache.last_progress_q = Some(progress_q);
+        self.gpu.set_theme(m.light);
+        self.gpu.finish(None, capture, true)
+    }
+
+    fn frame_full(
+        &mut self,
+        m: &mut Model,
+        capture: Option<&Path>,
+        eligible: bool,
+        sync_resize: bool,
+    ) -> Result<()> {
         m.shell.micro.begin();
         for b in &mut m.shell.scrolling.bars {
             b.edge = None;
@@ -85,7 +198,17 @@ impl Scene {
         }
         self.p.queue_cover(m, m.display_index());
         self.gpu.prepare_wave(m.wave);
-        self.gpu.begin();
+        let backdrop_ver = cache::backdrop_version(
+            &mut self.cache,
+            m,
+            &self.p,
+            self.w,
+            self.h,
+            self.gpu.dpi(),
+            self.gpu.eco_glass(),
+        );
+        self.gpu.begin_with_version(backdrop_ver);
+        self.p.begin_wave_capture(eligible);
         let f = m.stage.frame;
         m.hotspots.clear();
         m.shell.scrollbars = [None; 2];
@@ -93,6 +216,7 @@ impl Scene {
         m.shell.carousels.begin_frame();
         self.p.matrix(transform(1., 0., 0.));
         self.p.clear(if m.light { 0xfafafb } else { 0x0b0b0d }, 1.);
+        let mut deferred_slider: Option<Rect> = None;
         if f.opacity < 1. || f.scale < 1. || f.y.abs() > 0.001 {
             self.home(m)?;
             self.workspace_scroll(m);
@@ -119,7 +243,11 @@ impl Scene {
                 }
             }
             if f.bar_opacity > 0.001 {
-                self.bar(m)?;
+                if eligible {
+                    deferred_slider = Some(self.bar_static(m, false)?);
+                } else {
+                    self.bar(m)?;
+                }
             }
         }
         if m.stage.open {
@@ -128,7 +256,6 @@ impl Scene {
         if f.opacity > 0. {
             let bookmark = m.hotspots.len();
             stage::render(self, m)?;
-            // 正在退场的图层不再吞掉下层点击；入场/拖动时按实际显示坐标命中。
             if !m.stage.open {
                 m.hotspots.truncate(bookmark);
             } else {
@@ -142,7 +269,6 @@ impl Scene {
                 }
             }
         }
-        // 舞台上浮层跟随封面的感知亮度，退出时仍沿用用户原先选择的主题。
         let theme = m.light;
         if m.stage.open {
             m.light = self.p.albums.stage_light(m.display_index());
@@ -190,8 +316,45 @@ impl Scene {
                 self.p.edge(*r, 7., ink(m), 0.68);
             }
         }
+        let wave_spots = self.p.finish_wave_capture();
+        if let Some(slider_rect) = deferred_slider {
+            if !self.p.wave_capture_blocked() {
+                let key = cache::static_scene_key(
+                    m,
+                    &self.p,
+                    self.w,
+                    self.h,
+                    self.gpu.dpi(),
+                    self.gpu.eco_glass(),
+                );
+                self.gpu.capture_static_cache(key)?;
+                self.cache.slider_rect = Some(slider_rect);
+                self.cache.wave_spots = wave_spots.clone();
+                self.cache.last_progress_q = Some(cache::quantize_slider_progress(
+                    m,
+                    slider_rect,
+                    self.gpu.scale(),
+                ));
+            } else {
+                self.gpu.invalidate_static_cache();
+                self.cache.reset();
+            }
+            let hotspot_count = m.hotspots.len();
+            slider::draw(&self.p, m, slider_rect, Style::Slim, m.light)?;
+            m.hotspots.truncate(hotspot_count);
+            for &(r, color) in &wave_spots {
+                crate::glyphs::draw_wave_indicator(&self.p.dc, r, true, m.time(), color)?;
+            }
+        } else {
+            self.gpu.invalidate_static_cache();
+            self.cache.reset();
+        }
         self.gpu.set_theme(m.light);
-        self.gpu.finish(m.wave, capture, !m.stage.open)
+        if sync_resize {
+            self.gpu.finish_sync(!m.stage.open)
+        } else {
+            self.gpu.finish(m.wave, capture, !m.stage.open)
+        }
     }
 }
 

@@ -227,6 +227,29 @@ impl Desktop {
     }
 }
 
+fn quantize_progress(progress: f32, pixel_width: f32) -> u32 {
+    (progress.clamp(0., 1.) * pixel_width.clamp(64., 1024.)).round() as u32
+}
+
+fn quantize_hover(opacity: f32) -> u8 {
+    (opacity.clamp(0., 1.) * 128.).round() as u8
+}
+
+fn timer_interval_ms(hover_moving: bool, active_lyrics: bool, progress: f32, target: f32) -> u32 {
+    if hover_moving {
+        16
+    } else if active_lyrics {
+        // 仅当前句逐字推进中按 ~30fps 刷新；句首/句末静止间歇降到 120ms 等待下一句，避免空帧重绘。
+        if (progress - target).abs() > 0.0005 || (progress > 0.001 && progress < 0.999) {
+            33
+        } else {
+            120
+        }
+    } else {
+        0
+    }
+}
+
 struct Overlay {
     hwnd: HWND,
     canvas: Option<Canvas>,
@@ -237,8 +260,10 @@ struct Overlay {
     from: f32,
     hover_since: Instant,
     frame: Frame,
+    last_progress_q: u32,
+    last_hover_q: u8,
     clock: Instant,
-    timer: bool,
+    timer_ms: u32,
     redraw: bool,
 }
 
@@ -315,8 +340,10 @@ impl Overlay {
                 pressed: 0,
                 hovered: 0,
             },
+            last_progress_q: u32::MAX,
+            last_hover_q: u8::MAX,
             clock: Instant::now(),
-            timer: false,
+            timer_ms: 0,
             redraw: true,
         })
     }
@@ -377,12 +404,26 @@ impl Overlay {
         }
     }
 
-    fn pointer(&mut self, locked: bool, down: u8, active: bool) -> Result<()> {
-        let (hover, to) = if locked {
+    fn set_timer(&mut self, interval_ms: u32) {
+        if self.timer_ms == interval_ms {
+            return;
+        }
+        unsafe {
+            if interval_ms > 0 {
+                SetTimer(Some(self.hwnd), 1, interval_ms, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), 1);
+            }
+        }
+        self.timer_ms = interval_ms;
+    }
+
+    fn pointer(&mut self, locked: bool, down: u8) -> Result<bool> {
+        let to = if locked {
             self.hover = false;
             self.opacity = 0.;
             self.from = 0.;
-            (false, 0.)
+            0.
         } else {
             let mut at = POINT::default();
             let hover = unsafe {
@@ -398,21 +439,9 @@ impl Overlay {
             let p = (self.hover_since.elapsed().as_secs_f32() / duration).min(1.);
             let to = if hover { 1. } else { 0. };
             self.opacity = to + (self.from - to) * (1. - p).powi(3);
-            (hover, to)
+            to
         };
-        let _ = hover;
-        let moving = self.opacity != to || active;
-        if moving != self.timer {
-            unsafe {
-                if moving {
-                    SetTimer(Some(self.hwnd), 1, 16, None);
-                } else {
-                    let _ = KillTimer(Some(self.hwnd), 1);
-                }
-            }
-            self.timer = moving;
-        }
-        Ok(())
+        Ok(self.opacity != to)
     }
 
     fn update(
@@ -431,8 +460,10 @@ impl Overlay {
         if moved {
             self.save_anchor(bounds);
         }
-        self.pointer(locked, down, m.playing() && !m.lines().is_empty())?;
+        let hover_moving = self.pointer(locked, down)?;
+        let active_lyrics = m.playing() && !m.lines().is_empty();
         if down == 6 {
+            self.set_timer(timer_interval_ms(hover_moving, active_lyrics, 0.5, 0.5));
             return Ok(());
         }
         let (work, mon_dpi) = monitor_work_and_dpi(self.anchor);
@@ -453,9 +484,12 @@ impl Overlay {
         if reset {
             self.canvas = Some(Canvas::new(dpi, limit)?);
         }
-        let canvas = self.canvas.as_mut().ok_or_else(Error::empty)?;
         let (line, translation, target) = current(m);
-        let changed = canvas.measure(line, translation)?;
+        let (changed, canvas_size) = {
+            let canvas = self.canvas.as_mut().ok_or_else(Error::empty)?;
+            let changed = canvas.measure(line, translation)?;
+            (changed, canvas.size)
+        };
         let progress = next_progress(
             self.frame.progress,
             target,
@@ -463,35 +497,32 @@ impl Overlay {
             changed,
             m.playing(),
         );
-        let pos = clamp(self.anchor, canvas.size, work, dpi);
+        self.set_timer(timer_interval_ms(hover_moving, active_lyrics, progress, target));
+        let pos = clamp(self.anchor, canvas_size, work, dpi);
         let hovered = if !locked && self.hover { hover_btn } else { 0 };
         let state_changed = self.frame.light != m.light
             || self.frame.playing != m.playing()
             || self.frame.pressed != down
             || self.frame.hovered != hovered;
-        if !reset
-            && !moved
-            && !changed
-            && !self.redraw
-            && !state_changed
-            && self.frame.progress == progress
-            && self.frame.hover == self.opacity
+        let progress_q = quantize_progress(progress, canvas_size.cx as f32);
+        let hover_q = quantize_hover(self.opacity);
+        let unchanged = !reset && !moved && !changed && !self.redraw && !state_changed;
+        if unchanged
+            && self.last_progress_q == progress_q
+            && self.last_hover_q == hover_q
             && pos.x == bounds.left
             && pos.y == bounds.top
         {
             return Ok(());
         }
-        if !changed
-            && !reset
-            && !moved
-            && !self.redraw
-            && !state_changed
-            && self.clock.elapsed() < Duration::from_millis(12)
-        {
+        let min_gap = if hover_moving { 14 } else { 30 };
+        if unchanged && self.clock.elapsed() < Duration::from_millis(min_gap) {
             return Ok(());
         }
         self.clock = Instant::now();
         self.redraw = false;
+        self.last_progress_q = progress_q;
+        self.last_hover_q = hover_q;
         self.frame = Frame {
             progress,
             hover: self.opacity,
@@ -500,6 +531,7 @@ impl Overlay {
             pressed: down,
             hovered,
         };
+        let canvas = self.canvas.as_ref().ok_or_else(Error::empty)?;
         canvas.present(self.hwnd, pos, &self.frame)?;
         if reset || display_changed {
             unsafe {
@@ -521,7 +553,7 @@ impl Overlay {
 impl Drop for Overlay {
     fn drop(&mut self) {
         unsafe {
-            if self.timer {
+            if self.timer_ms > 0 {
                 let _ = KillTimer(Some(self.hwnd), 1);
             }
             let _ = DestroyWindow(self.hwnd);

@@ -105,6 +105,14 @@ impl Carousels {
             .iter()
             .any(|r| r.value != r.target && r.bounds.is_some())
     }
+    pub fn hash_state(&self, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        for r in &self.rows {
+            r.value.to_bits().hash(h);
+            r.target.to_bits().hash(h);
+        }
+        self.collection_filter.hash(h);
+    }
     pub fn tick(&mut self, dt: f32, vertical: bool) {
         if vertical {
             self.vertical = Some(Instant::now())

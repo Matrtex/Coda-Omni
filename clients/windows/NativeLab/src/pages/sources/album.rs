@@ -255,8 +255,7 @@ impl Scene {
             // Col 0: 38px 编号或当前播放音浪。
             let num_r = rect(X + 10., y, 32., 50.);
             if current {
-                crate::glyphs::draw_wave_indicator(
-                    &self.p.dc,
+                self.p.draw_or_record_wave(
                     num_r,
                     m.playing(),
                     m.time(),

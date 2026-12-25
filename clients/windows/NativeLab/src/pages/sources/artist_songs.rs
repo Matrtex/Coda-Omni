@@ -216,8 +216,7 @@ impl Scene {
 
             let num_r = rect(X + 8., y, 30., 52.);
             if current {
-                crate::glyphs::draw_wave_indicator(
-                    &self.p.dc,
+                self.p.draw_or_record_wave(
                     num_r,
                     m.playing(),
                     m.time(),

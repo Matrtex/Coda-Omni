@@ -404,8 +404,12 @@ impl Model {
             self.up(0., 0., true);
         }
         if self.running {
-            self.clock = (self.clock + dt).rem_euclid(self.duration());
-            dirty = true;
+            let duration = self.duration();
+            if duration > 0. {
+                let next = (self.clock + dt).rem_euclid(duration);
+                dirty |= next != self.clock;
+                self.clock = next;
+            }
         }
         self.stage.tick(dt);
         if let Some((_, _, ref mut k)) = self.wave {

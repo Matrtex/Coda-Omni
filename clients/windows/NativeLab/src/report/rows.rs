@@ -1,7 +1,6 @@
 // 渲染听歌报告页「最近播放记录」空态卡与 54px 液态行微交互、平台徽标和时长列。
 use super::X;
 use crate::{
-    glyphs::draw_wave_indicator,
     interactions::Kind,
     model::{Action, Model},
     pages::badges::estimate_text_width,
@@ -74,7 +73,8 @@ impl Scene {
         }
         if active && m.playing() {
             self.p.fill(r, 8., 0x090a0e, 0.46);
-            draw_wave_indicator(&self.p.dc, r, true, m.time(), rgba(0xffffff, 0.96))?;
+            self.p
+                .draw_or_record_wave(r, true, m.time(), rgba(0xffffff, 0.96))?;
         }
         Ok(())
     }

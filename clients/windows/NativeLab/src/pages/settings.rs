@@ -381,7 +381,7 @@ impl Scene {
 
         self.draw_section_title(m, top, "更多偏好与窗口行为")?;
         let card_top = top + SECTION_HEAD_H;
-        let card_h = stacked_card_height(4);
+        let card_h = stacked_card_height(5);
         if !visible_in_viewport(card_top, card_top + card_h, self.h) {
             return Ok(card_top + card_h + SECTION_GAP);
         }
@@ -411,6 +411,12 @@ impl Scene {
                 "在支持双语或罗马音的歌词中同步显示翻译与音译",
                 m.shell.prefs.show_lyrics,
                 Cmd::Preferences(3),
+            ),
+            (
+                "节能玻璃模式",
+                "以轻量磨砂替代多通道实时折射模糊，适合核显、低配电脑与电池续航场景",
+                m.shell.prefs.eco_glass,
+                Cmd::Preferences(4),
             ),
         ];
         for (i, (title, desc, value, cmd)) in rows.into_iter().enumerate() {
@@ -564,5 +570,19 @@ mod tests {
         assert!(visible_in_viewport(-10., 20., 840.));
         assert!(visible_in_viewport(820., 860., 840.));
         assert!(visible_in_viewport(178., 446., 840.));
+    }
+
+    #[test]
+    fn eco_glass_preference_defaults_false_and_persists() {
+        let mut m = Model::new();
+        assert!(!m.shell.prefs.eco_glass);
+        m.command(Cmd::Preferences(4));
+        assert!(m.shell.prefs.eco_glass);
+        let json = serde_json::to_string(&m.shell.prefs).unwrap();
+        let parsed: crate::shell::Prefs = serde_json::from_str(&json).unwrap();
+        assert!(parsed.eco_glass);
+        // 旧版配置缺少 eco_glass 字段时默认回退 false，保留独显完整液态玻璃。
+        let legacy: crate::shell::Prefs = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.eco_glass);
     }
 }

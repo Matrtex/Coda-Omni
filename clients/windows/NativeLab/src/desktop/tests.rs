@@ -125,6 +125,19 @@ fn desktop_lock_stays_active_when_requested_and_toolbar_lock_sets_notice() {
 }
 
 #[test]
+fn quantized_progress_and_adaptive_timer_skip_empty_repaints() {
+    // 极微小子像素抖动归入同一量化桶，避免无意义 60fps 空重绘。
+    assert_eq!(quantize_progress(0.5000, 300.), quantize_progress(0.5004, 300.));
+    assert_ne!(quantize_progress(0.50, 300.), quantize_progress(0.51, 300.));
+    // 悬停过渡 16ms，稳态逐字推进 33ms，句末/句首静止间歇 120ms，暂停停表 0ms。
+    assert_eq!(timer_interval_ms(true, true, 0.5, 0.5), 16);
+    assert_eq!(timer_interval_ms(false, true, 0.4, 0.45), 33);
+    assert_eq!(timer_interval_ms(false, true, 1.0, 1.0), 120);
+    assert_eq!(timer_interval_ms(false, true, 0.0, 0.0), 120);
+    assert_eq!(timer_interval_ms(false, false, 0.5, 0.5), 0);
+}
+
+#[test]
 #[ignore = "需要 Windows 分层窗和 DirectWrite，始终隐藏"]
 fn layered_window_draws_both_themes_and_does_not_post_quit() -> Result<()> {
     let mut win = Overlay::open(None)?;

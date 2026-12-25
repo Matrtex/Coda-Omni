@@ -209,6 +209,55 @@ impl Song {
     }
 }
 
+impl Online {
+    pub fn hash_ui(&self, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        self.ready.hash(h);
+        self.accepted.hash(h);
+        self.has_more.hash(h);
+        self.discovery_pending.hash(h);
+        self.plugin_ver.hash(h);
+        self.account_ver.hash(h);
+        self.selected.hash(h);
+        self.status.hash(h);
+        self.hub.hash(h);
+        self.explore_topic.hash(h);
+        self.explore_seed.hash(h);
+        self.update_count().hash(h);
+        self.release.busy.hash(h);
+        self.release.message.hash(h);
+        self.release.notes.hash(h);
+        self.plugins.len().hash(h);
+        for p in &self.plugins {
+            p.id.hash(h);
+            p.enabled.hash(h);
+            p.logged_in.hash(h);
+            p.update.hash(h);
+            p.nickname.hash(h);
+        }
+        self.catalog.len().hash(h);
+        self.songs.len().hash(h);
+        self.recommend.len().hash(h);
+        self.shelves.len().hash(h);
+        self.discovery.len().hash(h);
+        self.results.len().hash(h);
+        self.hot_words.len().hash(h);
+        self.likes.pending.hash(h);
+        self.likes.message.hash(h);
+        self.proxy.address().hash(h);
+        self.proxy.busy.hash(h);
+        self.proxy.dirty.hash(h);
+        self.proxy.message.hash(h);
+        self.proxy.effective.hash(h);
+        self.proxy.probes.len().hash(h);
+        self.direct.is_some().hash(h);
+        self.playing_card
+            .as_ref()
+            .map(|s| (&s.source, &s.id))
+            .hash(h);
+    }
+}
+
 pub struct Playback {
     pub url: String,
     pub song: Song,

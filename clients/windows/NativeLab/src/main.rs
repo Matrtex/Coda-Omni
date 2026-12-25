@@ -36,10 +36,11 @@ mod stage;
 mod view;
 mod wall;
 mod widgets;
+mod window_loop;
 mod window_rect;
 
 use model::{Action, Model};
-use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, time::Instant};
+use std::{ffi::OsString, path::PathBuf, time::Instant};
 use view::Scene;
 use windows::{
     core::{w, Error, Result, HSTRING},
@@ -114,6 +115,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             );
         }
         WM_ERASEBKGND => return LRESULT(1),
+        WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => {
+            window_loop::handle_wm_size(hwnd);
+        }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let _ = BeginPaint(hwnd, &mut ps);
@@ -133,25 +137,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     LRESULT(0)
 }
 
-fn dropped(wp: WPARAM) -> Vec<PathBuf> {
-    unsafe {
-        let drop = HDROP(wp.0 as *mut _);
-        let mut paths = Vec::new();
-        for i in 0..DragQueryFileW(drop, u32::MAX, None) {
-            let len = DragQueryFileW(drop, i, None);
-            if len == 0 {
-                continue;
-            }
-            let mut wide = vec![0; len as usize + 1];
-            let count = DragQueryFileW(drop, i, Some(&mut wide));
-            if count > 0 {
-                paths.push(OsString::from_wide(&wide[..count as usize]).into());
-            }
-        }
-        DragFinish(drop);
-        paths
-    }
-}
 fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32, inset: f32) -> bool {
     let scale = 96. / dpi as f32;
     let x = msg.lParam.0 as i16 as f32 * scale - inset;
@@ -262,7 +247,7 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32, inset: f32) -> 
             }
             m.wheel(rows, h)
         }
-        WM_DROPFILES => m.import_paths(dropped(msg.wParam)),
+        WM_DROPFILES => m.import_paths(window_loop::dropped_files(msg.wParam)),
         WM_KEYDOWN if msg.lParam.0 & (1 << 30) == 0 => match VIRTUAL_KEY(msg.wParam.0 as u16) {
             key if platform::keyboard(m, key) => {}
             VK_ESCAPE => {
@@ -315,9 +300,8 @@ fn interactive(
         if visible {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         }
-        // 暂停且没有动画时只轮询后台导入，不提交空帧。
-        SetTimer(Some(hwnd), 1, 85, None);
     }
+    let mut timer = window_loop::TimerDriver::new();
     let mut msg = MSG::default();
     let mut last = Instant::now();
     let mut paced_at = Instant::now();
@@ -327,19 +311,31 @@ fn interactive(
     let mut redraw = true;
     let mut failed = false;
     let mut hidden_since: Option<Instant> = None;
+    let framed = platform::CUSTOM.get();
     loop {
         let mut dirty = redraw;
         let mut client = RECT::default();
         unsafe {
-            if !redraw {
-                let inactive = !m.animated()
-                    || IsIconic(hwnd).as_bool()
-                    || (visible && !IsWindowVisible(hwnd).as_bool());
-                if inactive {
-                    WaitMessage()?;
-                } else {
-                    gpu::pace_frame(paced_at, 16);
-                }
+            let hidden = IsIconic(hwnd).as_bool() || (visible && !IsWindowVisible(hwnd).as_bool());
+            let background_active = m.media.importing
+                || m.shell.busy
+                || m.shell.resolve.is_some()
+                || m.media.sleep_left() > 0;
+            timer.sync(
+                hwnd,
+                window_loop::desired_timer(
+                    hidden,
+                    scene.is_some(),
+                    m.animated(),
+                    m.playing(),
+                    background_active,
+                    m.media.has_unsaved(),
+                ),
+            );
+            if !redraw && (!m.animated() || hidden) {
+                WaitMessage()?;
+            } else if !redraw && m.animated() && !hidden {
+                gpu::pace_frame(paced_at, 16);
             }
             // 按消息到达前的状态结算时间，避免空闲计时器的等待被算进新动画首帧。
             // 最小化期间继续消化曲库批次与播放状态，避免后台有界队列停摆。
@@ -369,7 +365,7 @@ fn interactive(
                 }
                 if msg.hwnd == hwnd {
                     let input_dpi = GetDpiForWindow(hwnd).max(96);
-                    let input_inset = if platform::CUSTOM.get() && !IsZoomed(hwnd).as_bool() {
+                    let input_inset = if framed && !IsZoomed(hwnd).as_bool() {
                         (window_rect::SHADOW_MARGIN * input_dpi as f32 / 96.).round() * 96.
                             / input_dpi as f32
                     } else {
@@ -386,7 +382,19 @@ fn interactive(
                 }
                 release_idle_capture(hwnd, &m);
                 let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
+                let mut resize_ctx = window_loop::ResizeContext {
+                    hwnd,
+                    visible,
+                    framed,
+                    m: &mut m,
+                    scene: &mut scene,
+                    size: &mut size,
+                    host: &mut host,
+                    redraw: &mut redraw,
+                };
+                window_loop::with_resize_context(&mut resize_ctx, || {
+                    DispatchMessageW(&msg);
+                });
             }
             if dirty {
                 // 先置入新输入的动画目标，避免空闲等待计时器吞掉悬浮与弹层的开头。
@@ -415,6 +423,7 @@ fn interactive(
                     drop(scene.take());
                 }
                 last = Instant::now();
+                paced_at = Instant::now();
                 continue;
             }
             if hidden_since.take().is_some() {
@@ -422,7 +431,6 @@ fn interactive(
             }
             GetClientRect(hwnd, &mut client)?;
         }
-        let framed = platform::CUSTOM.get();
         if dwm_light != Some(m.light) {
             unsafe {
                 window_rect::apply_dwm_chrome(hwnd, !m.light, framed);
@@ -440,32 +448,41 @@ fn interactive(
             continue;
         }
         if size != now || scene.is_none() {
-            drop(scene.take());
             m.wave = None;
             m.up(0., 0., true);
             size = now;
             m.shell.maximized = now.3;
             let layout = window_rect::FrameLayout::new(size.0, size.1, size.2, framed, size.3);
-            scene = Some(Scene::new_for_layout(hwnd, layout)?);
+            let resized = if let Some(s) = scene.as_mut() {
+                s.resize(layout)
+            } else {
+                Err(Error::empty())
+            };
+            if resized.is_err() {
+                drop(scene.take());
+                scene = Some(Scene::new_for_layout(hwnd, layout)?);
+            }
             dirty = true;
         }
         let Some(s) = &mut scene else { continue };
         let result = s.p.poll_covers(&m).and_then(|changed| {
             if dirty || changed {
-                if visible {
-                    s.gpu.wait_frame(50);
+                let presented = s.frame_interactive(&mut m, visible)?;
+                if presented {
+                    window_rect::remember_controls(&m);
                 }
-                paced_at = Instant::now();
-                s.frame(&mut m, None)?;
-                window_rect::remember_controls(&m);
-                Ok(true)
+                Ok(presented)
             } else {
                 Ok(false)
             }
         });
         match result {
-            Ok(false) => paced_at = Instant::now(),
+            Ok(false) => {
+                paced_at = Instant::now();
+                continue;
+            }
             Ok(true) => {
+                paced_at = Instant::now();
                 failed = false;
                 observe(&m);
             }
@@ -484,67 +501,13 @@ fn run(args: Vec<OsString>, probe: bool) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
-        let class = if probe {
-            w!("CodaOmni.FrameProbe")
-        } else if cfg!(feature = "native-lab") {
-            w!("CodaNativeLab.Window")
-        } else {
-            w!("CodaOmni.Window")
-        };
+        let class = window_loop::window_class(probe);
         // 只串行化查找和创建窗口，探针使用单独的窗口类，不会被误唤醒。
         let startup = (!probe).then(instance::Startup::enter).transpose()?;
-        if !probe && args.is_empty() {
-            if let Ok(existing) = FindWindowW(class, &HSTRING::from(env!("APP_PRODUCT"))) {
-                let _ = ShowWindowAsync(
-                    existing,
-                    if IsIconic(existing).as_bool() {
-                        SW_RESTORE
-                    } else {
-                        SW_SHOW
-                    },
-                );
-                let _ = SetForegroundWindow(existing);
-                return Ok(());
-            }
+        if !probe && args.is_empty() && window_loop::focus_existing(class) {
+            return Ok(());
         }
-        let wc = WNDCLASSW {
-            style: CS_DBLCLKS,
-            hInstance: instance,
-            lpszClassName: class,
-            lpfnWndProc: Some(procedure),
-            hIcon: platform::app_icon()?,
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            ..Default::default()
-        };
-        if RegisterClassW(&wc) == 0 {
-            return Err(Error::from_thread());
-        }
-        let dpi = GetDpiForSystem().max(96) as i32;
-        platform::CUSTOM.set(!probe);
-        let bounds = window_rect::initial(dpi);
-        let hwnd = CreateWindowExW(
-            if probe {
-                WINDOW_EX_STYLE::default()
-            } else {
-                WS_EX_NOREDIRECTIONBITMAP
-            },
-            class,
-            &HSTRING::from(env!("APP_PRODUCT")),
-            WS_POPUP
-                | WS_SYSMENU
-                | WS_MINIMIZEBOX
-                | WS_MAXIMIZEBOX
-                | WS_CLIPCHILDREN
-                | WS_THICKFRAME,
-            bounds.left,
-            bounds.top,
-            bounds.right - bounds.left,
-            bounds.bottom - bounds.top,
-            None,
-            None,
-            Some(instance),
-            None,
-        )?;
+        let hwnd = window_loop::create_window(instance, class, Some(procedure), probe)?;
         drop(startup);
         window_rect::apply_dwm_chrome(hwnd, true, !probe);
         if probe {

@@ -158,15 +158,15 @@ fn steady_playback_sleeps_off_stage_and_animates_stage_lyrics() {
     m.click(Action::Toggle);
     assert!(m.playing());
     // 非舞台稳态播放不进入高帧率空转，改由低频定时器按需刷新进度。
-    assert!(!m.animated());
-    assert!(m.tick(0.085));
+    assert!(!m.animated(), "非舞台稳态播放不应强制进入高帧率动画循环");
+    assert!(m.tick(0.085), "演示播放推进时钟时应标记脏帧");
 
     // 打开播放舞台后，过渡阶段与有词播放阶段需要保持高帧率流畅渲染。
     m.click(Action::Stage);
     assert!(m.animated());
-    m.tick(0.5);
+    m.tick(0.6);
     assert!(m.stage.open && !m.stage.moving());
-    assert!(m.animated());
+    assert!(m.animated(), "舞台打开且存在同步歌词播放时应保持流畅高帧率");
 
     // 无歌词曲目在舞台稳态播放时同样可回落低频定时器。
     m.lines.clear();

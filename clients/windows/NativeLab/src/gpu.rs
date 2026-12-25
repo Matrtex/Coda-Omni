@@ -1,15 +1,21 @@
-// 在同一 D3D11 设备上交替提交 Direct2D 图层、玻璃、主题波纹与透明圆角窗口外壳。
+// 在同一 D3D11 设备上交替提交 Direct2D 图层、玻璃、离屏静态缓存、原地缩放与透明圆角窗口外壳。
+mod blur_cache;
 mod capture;
 mod chrome;
 mod composition;
+mod eco;
 mod effects;
+mod pacing;
 mod surface;
+mod targets;
 #[cfg(test)]
 mod tests;
 
+pub use pacing::pace_frame;
+
 use crate::window_rect::FrameLayout;
 use effects::{Effect, Effects, Pass};
-use std::{path::Path, time::Instant};
+use std::path::Path;
 use windows::{
     core::{Error, Interface, Result},
     Win32::{
@@ -20,8 +26,6 @@ use windows::{
             Direct3D11::*,
             Dxgi::{Common::*, *},
         },
-        System::Threading::WaitForSingleObjectEx,
-        UI::WindowsAndMessaging::{MsgWaitForMultipleObjectsEx, MWMO_INPUTAVAILABLE, QS_ALLINPUT},
     },
 };
 
@@ -30,6 +34,7 @@ const SAMPLE: DXGI_SAMPLE_DESC = DXGI_SAMPLE_DESC {
     Count: 1,
     Quality: 0,
 };
+const SWAP_FLAGS: u32 = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32;
 
 pub struct Gpu {
     dc: ID2D1DeviceContext,
@@ -38,24 +43,30 @@ pub struct Gpu {
     back: ID3D11Texture2D,
     chrome: Option<chrome::Chrome>,
     swap: IDXGISwapChain1,
-    frame_waitable: Option<HANDLE>,
-    _composition: Option<composition::Composition>,
+    frame_waitable: HANDLE,
+    composition: Option<composition::Composition>,
+    pending_commit: bool,
     device: ID3D11Device,
     commands: ID3D11DeviceContext,
     effects: Effects,
     scratch: Option<surface::Scratch>,
     backdrop: Option<surface::Backdrop>,
+    blur_cache: blur_cache::BlurCache,
+    static_cache: Option<targets::StaticSurface>,
     scene: Snapshot,
     latest: Snapshot,
     frozen: Option<Snapshot>,
     transition: Option<(bool, [f32; 2], f32)>,
     ready: bool,
-    canvas_valid: bool,
     adapter: String,
     width: u32,
     height: u32,
+    dpi: u32,
     scale: f32,
     light: bool,
+    eco_glass: bool,
+    backdrop_version: u64,
+    framed: bool,
 }
 
 struct Snapshot {
@@ -102,22 +113,6 @@ thread_local! { static SOFTWARE:std::cell::Cell<bool>=const{std::cell::Cell::new
 
 pub fn recover_on_software() {
     SOFTWARE.set(true);
-}
-
-// 活动动画按目标帧预算让出 CPU，同时保留对新窗口输入消息的即时唤醒。
-pub fn pace_frame(since: Instant, budget_ms: u32) {
-    let elapsed_ms = since.elapsed().as_millis();
-    let remaining = u64::from(budget_ms).saturating_sub(elapsed_ms as u64);
-    if remaining > 0 {
-        unsafe {
-            let _ = MsgWaitForMultipleObjectsEx(
-                None,
-                remaining as u32,
-                QS_ALLINPUT,
-                MWMO_INPUTAVAILABLE,
-            );
-        }
-    }
 }
 
 impl Gpu {
@@ -181,7 +176,6 @@ impl Gpu {
             let width = layout.content_w_px;
             let height = layout.content_h_px;
             let dpi = layout.dpi;
-            dc.SetDpi(dpi as f32, dpi as f32);
             let scene = Snapshot::new(&device, width, height)?;
             let latest = Snapshot::new(&device, width, height)?;
             let desc = DXGI_SWAP_CHAIN_DESC1 {
@@ -197,7 +191,7 @@ impl Gpu {
                 } else {
                     DXGI_ALPHA_MODE_IGNORE
                 },
-                Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32,
+                Flags: SWAP_FLAGS,
                 ..Default::default()
             };
             let (swap, composition) = if layout.framed {
@@ -209,73 +203,46 @@ impl Gpu {
                 factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
                 (swap, None)
             };
-            let frame_waitable = swap.cast::<IDXGISwapChain2>().ok().and_then(|swap2| {
-                let _ = swap2.SetMaximumFrameLatency(1);
-                let handle = swap2.GetFrameLatencyWaitableObject();
-                (!handle.is_invalid()).then_some(handle)
-            });
-            let swap_back: ID3D11Texture2D = swap.GetBuffer(0)?;
-            let (back, chrome, canvas_alpha) = if layout.has_chrome() {
-                let canvas_desc = D3D11_TEXTURE2D_DESC {
-                    Width: width,
-                    Height: height,
-                    MipLevels: 1,
-                    ArraySize: 1,
-                    Format: FORMAT,
-                    SampleDesc: SAMPLE,
-                    BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
-                    ..Default::default()
-                };
-                let mut canvas_tex = None;
-                device.CreateTexture2D(&canvas_desc, None, Some(&mut canvas_tex))?;
-                let canvas = canvas_tex.ok_or_else(Error::empty)?;
-                let chrome = chrome::Chrome::new(&dc, swap_back, &canvas, layout)?;
-                (canvas, Some(chrome), D2D1_ALPHA_MODE_IGNORE)
-            } else if layout.framed {
-                (swap_back, None, D2D1_ALPHA_MODE_PREMULTIPLIED)
-            } else {
-                (swap_back, None, D2D1_ALPHA_MODE_IGNORE)
-            };
-            let mut target = None;
-            device.CreateRenderTargetView(&back, None, Some(&mut target))?;
-            let surface: IDXGISurface = back.cast()?;
-            let props = D2D1_BITMAP_PROPERTIES1 {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: FORMAT,
-                    alphaMode: canvas_alpha,
-                },
-                dpiX: dpi as f32,
-                dpiY: dpi as f32,
-                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                ..Default::default()
-            };
-            let canvas_target = dc.CreateBitmapFromDxgiSurface(&surface, Some(&props))?;
-            dc.SetTarget(&canvas_target);
+            let frame_waitable = swap
+                .cast::<IDXGISwapChain2>()
+                .and_then(|s2| {
+                    s2.SetMaximumFrameLatency(1)?;
+                    Ok(s2.GetFrameLatencyWaitableObject())
+                })
+                .unwrap_or_default();
+            let (back, chrome, target, canvas_target) =
+                targets::bind_targets(&device, &dc, &swap, layout)?;
             Ok(Self {
                 dc,
                 canvas_target,
-                target: target.ok_or_else(Error::empty)?,
+                target,
                 back,
                 chrome,
                 swap,
                 frame_waitable,
-                _composition: composition,
+                pending_commit: composition.is_some(),
+                composition,
                 device,
                 commands,
                 effects,
                 scratch: None,
                 backdrop: None,
+                blur_cache: blur_cache::BlurCache::default(),
+                static_cache: None,
                 scene,
                 latest,
                 frozen: None,
                 transition: None,
                 ready: false,
-                canvas_valid: false,
                 adapter,
                 width,
                 height,
+                dpi,
                 scale: dpi as f32 / 96.0,
                 light: false,
+                eco_glass: false,
+                backdrop_version: 1,
+                framed: layout.framed,
             })
         }
     }
@@ -288,30 +255,57 @@ impl Gpu {
         &self.adapter
     }
 
+    pub fn dpi(&self) -> u32 {
+        self.dpi
+    }
+
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    pub fn eco_glass(&self) -> bool {
+        self.eco_glass
+    }
+
+    pub fn set_eco_glass(&mut self, eco: bool) {
+        if self.eco_glass != eco {
+            self.eco_glass = eco;
+            self.blur_cache.clear();
+            self.static_cache = None;
+            if eco {
+                self.scratch = None;
+                self.backdrop = None;
+            }
+        }
+    }
+
+    pub fn wait_frame(&self, timeout_ms: u32) {
+        pacing::wait_frame(self.frame_waitable, timeout_ms);
+    }
+
     // 浮层可因封面明暗单独换色，主题波纹只取窗口的全局主题。
     pub fn set_theme(&mut self, light: bool) {
         self.light = light;
     }
 
-    // 独立画布在 FLIP_DISCARD Present 后仍保留上一帧，仅在波纹真正启动时按需锁存。
-    pub fn prepare_wave(&mut self, wave: Option<(f32, f32, f32)>) {
-        if wave.is_some() && !self.ready && self.canvas_valid && self.chrome.is_some() {
-            unsafe { self.commands.CopyResource(&self.latest.pixels, &self.back) };
-            self.ready = true;
-        }
+    pub fn begin(&mut self) {
+        // 默认每帧推进背景版本号，显式调用 set_backdrop_version 的场景可跨帧复用玻璃模糊。
+        self.backdrop_version = self.backdrop_version.wrapping_add(1);
+        unsafe { self.dc.BeginDraw() };
     }
 
-    // 与 Present 1:1 配对等待交换链帧延迟信号，防止高刷屏或合成链无限堆积未呈现帧。
-    pub fn wait_frame(&self, timeout_ms: u32) {
-        if let Some(handle) = self.frame_waitable {
+    pub fn begin_with_version(&mut self, backdrop_version: u64) {
+        self.backdrop_version = backdrop_version;
+        unsafe { self.dc.BeginDraw() };
+    }
+
+    /// 带外壳独立画布在 Present 后持久保留上一帧，仅在波纹启动首帧按需锁存，省去每帧全屏复制。
+    pub fn prepare_wave(&mut self, wave: Option<(f32, f32, f32)>) {
+        if self.chrome.is_some() && self.ready && wave.is_some() && self.transition.is_none() {
             unsafe {
-                let _ = WaitForSingleObjectEx(handle, timeout_ms, false);
+                self.commands.CopyResource(&self.latest.pixels, &self.back);
             }
         }
-    }
-
-    pub fn begin(&self) {
-        unsafe { self.dc.BeginDraw() };
     }
 
     fn extent(&self) -> [f32; 2] {
@@ -368,10 +362,16 @@ impl Gpu {
         capture: Option<&Path>,
         keep_frame: bool,
     ) -> Result<()> {
-        let bmp = self.finish_inner(wave, capture.is_some(), keep_frame)?;
+        let bmp = self.finish_inner(wave, capture.is_some(), keep_frame, 1)?;
         if let (Some(path), Some(bytes)) = (capture, bmp) {
             std::fs::write(path, bytes)?;
         }
+        Ok(())
+    }
+
+    /// 同步缩放首帧立即呈现并在 Present 之后原子提交 DirectComposition，避免白屏或瞬时消失。
+    pub fn finish_sync(&mut self, keep_frame: bool) -> Result<()> {
+        let _ = self.finish_inner(None, false, keep_frame, 0)?;
         Ok(())
     }
 
@@ -381,8 +381,13 @@ impl Gpu {
         wave: Option<(f32, f32, f32)>,
         keep_frame: bool,
     ) -> Result<Vec<u8>> {
-        self.finish_inner(wave, true, keep_frame)?
+        self.finish_inner(wave, true, keep_frame, 1)?
             .ok_or_else(Error::empty)
+    }
+
+    #[cfg(test)]
+    pub(super) fn blur_cache_stats(&self) -> (u64, u64) {
+        (self.blur_cache.hits, self.blur_cache.misses)
     }
 
     fn finish_inner(
@@ -390,6 +395,7 @@ impl Gpu {
         wave: Option<(f32, f32, f32)>,
         readback: bool,
         keep_frame: bool,
+        sync_interval: u32,
     ) -> Result<Option<Vec<u8>>> {
         unsafe { self.dc.EndDraw(None, None)? };
         if let Some((x, y, k)) = wave.filter(|_| self.ready) {
@@ -398,27 +404,37 @@ impl Gpu {
             self.transition = None;
             self.frozen = None;
         }
-        // 独立离屏画布跨帧保留内容，常规浏览免去每帧全屏复制；最大化/测试无外壳时保留快照。
-        let remember = readback || wave.is_some() || (keep_frame && self.chrome.is_none());
-        if remember {
+        let has_chrome = self.chrome.is_some();
+        let remember = keep_frame || readback || wave.is_some();
+        // 带外壳的独立画布在 Present 后仍保留内容，常规帧跳过全屏复制；最大化/无外壳或波纹帧按需更新 latest。
+        let copy_latest = if has_chrome {
+            wave.is_some()
+        } else {
+            remember
+        };
+        if copy_latest {
             unsafe { self.commands.CopyResource(&self.latest.pixels, &self.back) };
         }
         if let Some(chrome) = &self.chrome {
             chrome.composite(&self.dc, &self.canvas_target, self.light)?;
         }
-        // 在 FLIP_DISCARD Present 之前读回呈现表面，避免呈现后后台缓冲内容被丢弃。
         let bytes = if readback {
             let source = self
                 .chrome
                 .as_ref()
-                .map_or(&self.latest.pixels, |c| c.swap_back());
+                .map_or(&self.back, |c| c.swap_back());
             Some(capture::bmp(&self.device, &self.commands, source)?)
         } else {
             None
         };
-        unsafe { self.swap.Present(1, DXGI_PRESENT(0)).ok()? };
+        unsafe { self.swap.Present(sync_interval, DXGI_PRESENT(0)).ok()? };
+        if self.pending_commit {
+            if let Some(comp) = &self.composition {
+                comp.commit()?;
+            }
+            self.pending_commit = false;
+        }
         self.ready = remember;
-        self.canvas_valid = keep_frame && self.chrome.is_some();
         self.end_backdrop_frame();
         Ok(bytes)
     }
@@ -426,17 +442,17 @@ impl Gpu {
 
 impl Drop for Gpu {
     fn drop(&mut self) {
-        // 释放窗口表面引用，使缩放与切换最大化后可为同一个 HWND 重新创建交换链。
         self.chrome = None;
-        if let Some(handle) = self.frame_waitable.take() {
-            unsafe {
-                let _ = CloseHandle(handle);
-            }
-        }
+        self.static_cache = None;
+        self.blur_cache.clear();
         unsafe {
             self.dc.SetTarget(None);
             self.commands.ClearState();
             self.commands.Flush();
+            if !self.frame_waitable.is_invalid() {
+                let _ = CloseHandle(self.frame_waitable);
+                self.frame_waitable = HANDLE::default();
+            }
         }
     }
 }
