@@ -93,20 +93,49 @@ impl Online {
             .retain(|s| !s.account || sources.iter().any(|(id, _, _)| id == &s.source));
         for (id, owner, epoch) in sources {
             self.submit(Group::Library, move |task| {
-                let root = task.http.get(&format!(
-                    "/api/sources/{}/library?summary=true",
-                    escape(&id)
-                ))?;
-                if !root["playlists"].is_array() {
-                    return Err("云端歌单暂不可用");
+                let path = format!("/api/sources/{}/library?summary=true", escape(&id));
+                let mut fetched = task.http.get(&path);
+                if fetched.is_err() && task.active() {
+                    // 启动并发抖动时短退避重试一次，避免瞬时 502 导致侧栏歌单空白或误报全局错误。
+                    std::thread::sleep(std::time::Duration::from_millis(600));
+                    if task.active() {
+                        fetched = task.http.get(&path);
+                    }
                 }
-                if !string(&root["error"]).is_empty() {
-                    return Err("无法同步云端资料库");
+                let Ok(root) = fetched else {
+                    // 保留已缓存歌单；若该平台尚无歌单，至少保底展示「我喜欢的音乐」入口而不弹通用报错。
+                    return task.deliver(move |o| {
+                        let same_session = o.plugins.iter().any(|p| {
+                            p.id == id
+                                && p.enabled
+                                && !p.lx
+                                && p.logged_in
+                                && p.has_library
+                                && p.owner == owner
+                                && p.epoch == epoch
+                        });
+                        if o.available(&id)
+                            && same_session
+                            && !o.shelves.iter().any(|s| s.account && s.source == id)
+                        {
+                            o.shelves.push(Shelf {
+                                name: "我喜欢的音乐".into(),
+                                kind: "liked".into(),
+                                source: id,
+                                account: true,
+                                ..Default::default()
+                            });
+                            o.content_rev = o.content_rev.wrapping_add(1);
+                        }
+                    });
+                };
+                if !root["playlists"].is_array() || !string(&root["error"]).is_empty() {
+                    return Ok(());
                 }
                 let mut shelves = shelves(&root, &id, true);
                 let has_playlist = shelves.iter().any(|s| s.kind == "playlist");
                 if array(&root["playlists"]).next().is_some() && !has_playlist {
-                    return Err("云端歌单格式异常");
+                    return Ok(());
                 }
                 shelves.insert(
                     0,

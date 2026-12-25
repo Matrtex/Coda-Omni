@@ -71,6 +71,7 @@ pub struct Media {
     pub playlists: Vec<Playlist>,
     playlist_match_cache: std::cell::RefCell<queue::PlaylistMatchCache>,
     pub mode: PlayMode,
+    mode_from_prefs: bool,
     player: Option<Output>,
     quality_switch: Option<quality::QualitySwitch>,
     switched_quality: Option<String>,

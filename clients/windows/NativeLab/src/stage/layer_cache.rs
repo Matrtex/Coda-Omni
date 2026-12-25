@@ -43,14 +43,20 @@ impl StageLayerCache {
         self.entry = None;
     }
 
+    pub(super) fn pointer_over_hotspot(&self, x: f32, y: f32) -> bool {
+        self.entry
+            .as_ref()
+            .is_some_and(|e| e.hotspots.iter().any(|(r, _)| inside(*r, x, y)))
+    }
+
     #[cfg(test)]
     pub fn stats(&self) -> (u64, u64) {
         (self.hits.get(), self.misses.get())
     }
 }
 
-/// 仅当舞台完全展开静止、无液态水珠/模态面板/切歌过渡且光幕稳态时启用静态层缓存。
-pub(super) fn eligible(m: &Model, p: &Paint, layered: bool) -> bool {
+/// 仅当舞台完全展开静止、无液态水珠/面板/悬停按压微动效且光标未落在静态按钮上时启用离屏缓存。
+pub(super) fn eligible(m: &Model, p: &Paint, layered: bool, cache: &StageLayerCache) -> bool {
     let f = m.stage.frame;
     m.stage.open
         && !layered
@@ -60,6 +66,9 @@ pub(super) fn eligible(m: &Model, p: &Paint, layered: bool) -> bool {
         && m.wave.is_none()
         && !m.shell.droplet.visible()
         && m.shell.panel.is_none()
+        && !m.captured()
+        && !m.shell.micro.high_refresh_moving()
+        && !cache.pointer_over_hotspot(m.cursor.0, m.cursor.1)
         && !p.albums.stage_backdrop_fading()
 }
 
@@ -229,7 +238,10 @@ pub(super) fn render_cached_static(
         dc.GetTransform(&mut prev_transform);
         dc.SetTarget(&bitmap);
         dc.SetTransform(&Matrix3x2::identity());
+        // 烘焙静息底图时强制关闭悬停/按压态，杜绝播放/暂停按钮圆底被固化进缓存位图。
+        m.shell.micro.set_resting_bake(true);
         let res = draw_static_layer(&scene.p, m, w, h, layout, theme, id, current);
+        m.shell.micro.set_resting_bake(false);
         dc.SetTarget(&original);
         dc.SetTransform(&prev_transform);
         res?;
@@ -265,4 +277,56 @@ pub(super) fn render_cached_static(
         .misses
         .set(scene.stage_cache.misses.get().saturating_add(1));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stage_layer_cache_bypasses_hover_and_click_so_play_pill_never_sticks() {
+        let mut m = Model::new();
+        m.stage.open = true;
+        m.stage.frame.scale = 1.0;
+        m.stage.frame.y = 0.0;
+        m.crossfade = 1.0;
+        let layout = StageLayout::compute(1300., 840.);
+        let play_rect = rect(layout.transport_cx - 24., layout.controls_y - 24., 48., 48.);
+        let cx = layout.transport_cx;
+        let cy = layout.controls_y;
+
+        // 1. 悬停并点击播放键时：产生微动效，缓存条件必须立即退出以实时绘制，且不把圆底烘焙进缓存。
+        let step = |m: &mut Model, dt: f32| {
+            m.motion_tick(dt);
+            m.shell.micro.begin();
+            m.hotspots.clear();
+            m.register(play_rect, Action::Toggle);
+            m.effect(Kind::Circle, Action::Toggle, play_rect)
+        };
+        step(&mut m, 0.);
+        m.pointer(cx, cy);
+        let (_, hover_on, _) = step(&mut m, 0.08);
+        assert!(hover_on > 0.1);
+        assert!(m.shell.micro.high_refresh_moving());
+        // 即使刚调用过 begin()，hash_hover 仍能感知真实悬停态变化。
+        let mut h1 = std::hash::DefaultHasher::new();
+        m.shell.micro.hash_hover(cx, cy, &mut h1);
+        m.down(cx, cy);
+        let _ = step(&mut m, 0.05);
+        m.up(cx, cy, false);
+        // 松手并移开指针后，悬停圆底平滑衰减至 0，随后恢复静息态（可重新命中干净底图缓存）。
+        m.pointer(20., 20.);
+        let mut h2 = std::hash::DefaultHasher::new();
+        m.shell.micro.hash_hover(20., 20., &mut h2);
+        assert_ne!(std::hash::Hasher::finish(&h1), std::hash::Hasher::finish(&h2));
+        let (_, hover_after, press_after) = step(&mut m, 0.40);
+        assert_eq!((hover_after, press_after), (0., 0.));
+        assert!(!m.shell.micro.high_refresh_moving());
+        // 烘焙静息底图时 effect 必须强制返回零悬停/零按压。
+        m.pointer(cx, cy);
+        m.shell.micro.set_resting_bake(true);
+        let (_, bake_h, bake_p) = m.effect(Kind::Circle, Action::Toggle, play_rect);
+        m.shell.micro.set_resting_bake(false);
+        assert_eq!((bake_h, bake_p), (0., 0.));
+    }
 }

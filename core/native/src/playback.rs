@@ -316,7 +316,7 @@ impl<S: Source, B: OutputBackend> Session<S, B> {
             Ok(_) | Err(BackendError::Fatal) => return Err(()),
             Err(BackendError::Recoverable) => return Ok(()),
         };
-        let capacity = (new_format.sample_rate as usize / 2) * new_format.channels;
+        let capacity = (new_format.sample_rate as usize * 3) * new_format.channels;
         let (tx, rx) = RingBuffer::<f32>::new(capacity);
         let signal = Arc::new(StreamSignal::default());
         self.state.clear_reset();
@@ -499,13 +499,26 @@ where
     if !state.running() {
         return Ok(());
     }
-    let samples = make_uniform(decoder.clone(), initial_format).map_err(|_| ())?;
+    let mut samples = make_uniform(decoder.clone(), initial_format).map_err(|_| ())?;
     let total = samples.total_duration().unwrap_or_default().as_millis() as u64;
     state.set_duration_ms(total);
     state.set_clock(initial_format.sample_rate, 0, NO_SEEK, false);
 
-    let init_capacity = (initial_format.sample_rate as usize / 2) * initial_format.channels;
-    let (init_tx, init_rx) = RingBuffer::<f32>::new(init_capacity);
+    let init_capacity = (initial_format.sample_rate as usize * 3) * initial_format.channels;
+    let (mut init_tx, init_rx) = RingBuffer::<f32>::new(init_capacity);
+    let block_len = initial_format.channels * 1024;
+    let mut block = Vec::with_capacity(block_len);
+    let prefill_target = ((initial_format.sample_rate as usize / 5) * initial_format.channels).min(init_capacity);
+    let mut exhausted = false;
+    while !exhausted && state.running() && (init_capacity - init_tx.slots()) < prefill_target {
+        let take = block_len.min(init_tx.slots());
+        if take < initial_format.channels { break; }
+        block.clear();
+        block.extend(samples.by_ref().take(take));
+        exhausted = block.len() < take;
+        block.truncate(block.len() / initial_format.channels * initial_format.channels);
+        if block.is_empty() || init_tx.push_entire_slice(&block).is_err() { break; }
+    }
     let init_signal = Arc::new(StreamSignal::default());
     let init_stream = backend
         .open(initial_format, init_rx, state, &init_signal)
@@ -535,14 +548,14 @@ where
             tx: init_tx,
             signal: init_signal,
             capacity: init_capacity,
-            block_len: initial_format.channels * 1024,
+            block_len,
             suspended: start_paused,
             needs_ack_gen: None,
             last_callbacks: state.callback_count(),
             last_callback_at: Instant::now(),
         }),
-        block: Vec::with_capacity(initial_format.channels * 1024),
-        exhausted: false,
+        block,
+        exhausted,
         pending_rewind: false,
         recovery: RecoveryState::new(),
     };

@@ -14,6 +14,20 @@ pub(super) struct QualitySwitch {
     quality: String,
     deadline: Instant,
     pub(super) target: Option<u64>,
+    reseek_attempts: u8,
+}
+
+/// 判断切音质预解码时钟是否偏离过大需要重新定位（仅允许一次重定位，避免在线 Range 拉取耗时造成无限循环）。
+pub(super) fn should_reseek_candidate(
+    target: Option<u64>,
+    sample_ms: u64,
+    now_ms: u64,
+    reseek_attempts: u8,
+) -> bool {
+    if target.is_none() {
+        return true;
+    }
+    reseek_attempts == 0 && sample_ms.abs_diff(now_ms) > 800
 }
 
 impl Media {
@@ -36,6 +50,7 @@ impl Media {
             quality,
             deadline: Instant::now() + TIMEOUT,
             target: None,
+            reseek_attempts: 0,
         });
     }
 
@@ -90,7 +105,10 @@ impl Media {
             self.quality_switch = Some(next);
             return false;
         }
-        if next.target.is_none() || sample.position_ms.abs_diff(now) > 140 {
+        if should_reseek_candidate(next.target, sample.position_ms, now, next.reseek_attempts) {
+            if next.target.is_some() {
+                next.reseek_attempts = next.reseek_attempts.saturating_add(1);
+            }
             if now > 0 || sample.position_ms > 140 {
                 next.player.seek(now);
             }
@@ -98,11 +116,11 @@ impl Media {
             self.quality_switch = Some(next);
             return false;
         }
-        // 暂停时严格定位，播放时允许一个设备回调内的相位差，避免再清空已预热的缓冲。
+        // 暂停时严格定位，播放时若偏差在 350ms 内保留已预热缓冲，超限时仅做一次最终对齐。
         if !self.playing {
             next.player.set_paused(true);
-        }
-        if !self.playing || sample.position_ms.abs_diff(now) > 20 {
+            next.player.seek(now);
+        } else if sample.position_ms.abs_diff(now) > 350 {
             next.player.seek(now);
         }
         if next.player.snapshot().state != READY {

@@ -6,6 +6,7 @@ mod cache;
 mod card_queue;
 mod catalog;
 mod challenge;
+mod comments;
 mod content;
 mod discovery;
 mod engine;
@@ -387,6 +388,9 @@ pub struct Online {
     pub local_notes: Vec<String>,
     pub comment_total: usize,
     pub comments_latest: bool,
+    pub comments_has_more: bool,
+    pub comments_loading_more: bool,
+    comment_cursor: Option<comments::CommentCursor>,
     pub qualities: Vec<String>,
     pub quality_options: Vec<QualityOption>,
     pub supports_quality_switch: bool,

@@ -217,13 +217,7 @@ impl Renderer {
                     None,
                 );
             }
-            let vol_icon = if state.volume <= 0.001 {
-                "volumeMute"
-            } else if state.volume < 0.5 {
-                "volumeLow"
-            } else {
-                "volumeHigh"
-            };
+            let vol_icon = crate::widgets::volume_icon_key(state.volume);
             c.draw_icon(
                 vol_icon,
                 l.mute,

@@ -157,6 +157,8 @@ pub struct Prefs {
     pub favorites_sort: crate::media::FavoriteSort,
     pub eco_glass: bool,
     pub animation_fps: crate::gpu::AnimationFps,
+    pub play_mode: Option<crate::media::PlayMode>,
+    pub search_history: Vec<String>,
 }
 impl Default for Prefs {
     fn default() -> Self {
@@ -166,6 +168,7 @@ impl Default for Prefs {
             offset: 0, platform_qualities: Default::default(), source: String::new(),
             primary_source: String::new(), source_order: Vec::new(),
             favorites_sort: Default::default(), animation_fps: Default::default(),
+            play_mode: None, search_history: Vec::new(),
         }
     }
 }
@@ -298,6 +301,9 @@ impl Model {
         );
         self.media
             .restore_upgrading(paths.local.clone(), paths.legacy);
+        if let Some(mode) = self.shell.prefs.play_mode {
+            self.media.set_initial_mode(mode);
+        }
         if let Some(bridge) = paths.bridge {
             self.online.start(bridge);
         }
@@ -312,6 +318,7 @@ impl Model {
         }
         self.shell.prefs.source.clone_from(&self.online.selected);
         self.shell.prefs.dark = !self.light;
+        self.shell.prefs.play_mode = Some(self.media.mode);
         if let Some(dir) = &self.shell.folder {
             let path = dir.join("preferences.json");
             if let Ok(v) = serde_json::to_vec(&self.shell.prefs) {

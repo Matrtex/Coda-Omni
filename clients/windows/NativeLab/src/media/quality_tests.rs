@@ -146,6 +146,16 @@ fn no_active_player_or_local_stream_cannot_queue_a_switch() {
 }
 
 #[test]
+fn quality_reseek_handles_remote_drift_without_looping_and_resyncs_user_seek() {
+    // 首次 READY 必须触发定位；普通远端 Range 耗时漂移（如 350ms）直接交接不死循环。
+    assert!(quality::should_reseek_candidate(None, 0, 30_000, 0));
+    assert!(!quality::should_reseek_candidate(Some(30_000), 30_050, 30_400, 0));
+    // 预解码期间用户大幅拖动进度条（>800ms）允许重定位一次，之后收敛交接。
+    assert!(quality::should_reseek_candidate(Some(30_000), 30_050, 45_000, 0));
+    assert!(!quality::should_reseek_candidate(Some(45_000), 45_050, 46_200, 1));
+}
+
+#[test]
 #[ignore = "回环 HTTP 与本机静音设备，验证 206 和 200 的音质切换"]
 fn switch_waits_for_pcm_keeps_latest_seek_pause_and_records() {
     let server = Server::new();

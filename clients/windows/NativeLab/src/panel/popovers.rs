@@ -567,5 +567,30 @@ pub(super) fn render_comments_body(
         }
         *t += 84.;
     }
+    if m.online.comments_loading_more || m.online.comments_has_more {
+        if *t < r.bottom && *t + 30. > start {
+            p.text(
+                if m.online.comments_loading_more {
+                    "正在加载更多评论…"
+                } else {
+                    "下滑加载更多评论"
+                },
+                rect(x, *t + 4., w, 24.),
+                12.,
+                Center,
+                sub,
+                sub_a,
+            )?;
+        }
+        *t += 34.;
+    }
+    let est_limit = (*t + m.shell.offset - (r.bottom - 10.)).max(0.);
+    if !m.online.comments.is_empty()
+        && m.online.comments_has_more
+        && !m.online.comments_loading_more
+        && (est_limit <= 1. || m.shell.offset >= est_limit - 160.)
+    {
+        m.online.more_comments();
+    }
     Ok(())
 }

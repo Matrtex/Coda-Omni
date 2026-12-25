@@ -377,7 +377,7 @@ impl Media {
                 .map(|v| v.clamp(0., 1.));
             self.before_mute = saved.before_mute.filter(|v| *v > 0.01 && *v <= 1.);
         }
-        if !self.unsaved {
+        if !self.unsaved && !self.mode_from_prefs {
             self.mode = saved.mode;
         }
         self.pending = Some(saved);

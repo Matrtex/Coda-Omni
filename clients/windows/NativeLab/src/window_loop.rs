@@ -222,6 +222,7 @@ pub fn timer_for_loop(hidden: bool, scene: Option<&Scene>, m: &Model) -> MainTim
         let wake = [
             m.shell.micro.marquee.dwell_remaining(),
             m.shell.scrolling.hold_remaining(),
+            m.mosaic.suggest.debounce_pending(),
         ]
         .into_iter()
         .flatten()

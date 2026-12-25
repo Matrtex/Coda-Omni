@@ -111,6 +111,46 @@ impl SearchCache {
 }
 
 impl Online {
+    /// 从已缓存的搜索切片中提取即时本地联想项（不触发额外网络请求）。
+    pub(crate) fn suggest_from_cache(&self, query: &str) -> Vec<(String, String, &'static str)> {
+        let low = query.trim().to_lowercase();
+        if low.is_empty() {
+            return Vec::new();
+        }
+        let now = Instant::now();
+        let mut out = Vec::new();
+        for ((_, kw), slice) in &self.search_cache.entries {
+            if slice.expires_at <= now {
+                continue;
+            }
+            if kw.contains(&low) {
+                out.push((kw.clone(), String::new(), "缓存"));
+            }
+            for song in slice.songs.iter().take(12) {
+                if song.title.to_lowercase().contains(&low) {
+                    out.push((song.title.clone(), song.artist.clone(), "歌曲"));
+                }
+                if song.artist.to_lowercase().contains(&low) {
+                    out.push((song.artist.clone(), String::new(), "歌手"));
+                }
+            }
+            for shelf in slice.results.iter().take(8) {
+                if shelf.name.to_lowercase().contains(&low) {
+                    let tag = match shelf.kind.as_str() {
+                        "artist" => "歌手",
+                        "album" => "专辑",
+                        _ => "歌单",
+                    };
+                    out.push((shelf.name.clone(), shelf.artist.clone(), tag));
+                }
+            }
+            if out.len() >= 32 {
+                break;
+            }
+        }
+        out
+    }
+
     pub fn clear_aggregate_search_cache(&mut self) {
         self.search_cache.clear_aggregate();
     }

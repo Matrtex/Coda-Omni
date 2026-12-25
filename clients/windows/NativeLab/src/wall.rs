@@ -1,6 +1,7 @@
 // 搜索页的无限唱片墙、悬停信息、按需取图和独立声源范围控制。
 mod catalog;
 mod hot;
+pub(crate) mod suggest;
 pub(crate) use catalog::valid_album;
 pub mod hub;
 use hub::SearchHubPalette;
@@ -86,6 +87,7 @@ pub struct Mosaic {
     pub(crate) hot_strip: Option<Rect>,
     pub(crate) hot_rects: Vec<(usize, Rect)>,
     pub(crate) clear_rect: Option<Rect>,
+    pub(crate) suggest: suggest::SuggestState,
     pool: Vec<catalog::Album>,
     stamp: Option<u64>,
     seed: u32,

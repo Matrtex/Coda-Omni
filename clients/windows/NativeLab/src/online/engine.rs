@@ -1,5 +1,9 @@
 // 用独占数据目录和 Job Object 管理随附桥接进程，后台任务按用途分组取消。
-use super::{process::Child, transport::Client, Online, Result};
+use super::{
+    process::Child,
+    transport::{CancelToken, Client},
+    Online, Result,
+};
 use std::{
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader},
@@ -163,6 +167,7 @@ pub enum Group {
     Library,
     Search,
     Playback,
+    Lyrics,
     Comments,
     Image,
     PriorityImage,
@@ -170,13 +175,13 @@ pub enum Group {
 }
 
 pub struct Task {
-    pub http: Arc<Client>,
-    ticket: Arc<AtomicBool>,
+    pub http: Client,
+    ticket: Arc<CancelToken>,
     tx: SyncSender<Event>,
 }
 impl Task {
     pub fn active(&self) -> bool {
-        self.ticket.load(Ordering::Acquire) && self.http.alive()
+        self.ticket.is_active() && self.http.alive()
     }
     pub fn deliver(&self, f: impl FnOnce(&mut Online) + Send + 'static) -> Result<()> {
         if !self.active() {
@@ -192,7 +197,7 @@ impl Task {
 
 enum Event {
     Ready(Result<Bridge>),
-    Data(Arc<AtomicBool>, Box<dyn FnOnce(&mut Online) + Send>),
+    Data(Arc<CancelToken>, Box<dyn FnOnce(&mut Online) + Send>),
     Done(Group, u64),
 }
 
@@ -219,20 +224,20 @@ struct Engine {
     exe: PathBuf,
     tx: SyncSender<Event>,
     rx: Receiver<Event>,
-    pools: [SyncSender<Work>; 6],
+    pools: [SyncSender<Work>; 8],
     pending: usize,
     starting: bool,
     images: usize,
     logins: usize,
     group_pending: std::collections::HashMap<Group, usize>,
     group_gen: std::collections::HashMap<Group, u64>,
-    tickets: std::collections::HashMap<Group, Arc<AtomicBool>>,
+    tickets: std::collections::HashMap<Group, Arc<CancelToken>>,
     bridge: Option<Bridge>,
 }
 impl Drop for Engine {
     fn drop(&mut self) {
         for ticket in self.tickets.values() {
-            ticket.store(false, Ordering::Release);
+            ticket.cancel();
         }
     }
 }
@@ -261,10 +266,12 @@ impl Online {
         let start = || -> Result<Engine> {
             let pools = [
                 pool(6, 64)?,
-                pool(2, 16)?,
+                pool(3, 16)?,
                 pool(1, 16)?,
                 pool(8, 96)?,
                 pool(1, 4)?,
+                pool(2, 16)?,
+                pool(4, 32)?,
                 pool(2, 16)?,
             ];
             let ready = tx.clone();
@@ -453,7 +460,7 @@ impl Online {
                         }
                     }
                 }
-                Event::Data(ticket, f) if ticket.load(Ordering::Acquire) => f(self),
+                Event::Data(ticket, f) if ticket.is_active() => f(self),
                 Event::Data(_, _) => (),
                 Event::Done(group, generation) => {
                     engine.pending -= 1;
@@ -480,7 +487,7 @@ impl Online {
             *next = next.wrapping_add(1);
             engine.group_pending.insert(group, 0);
             if let Some(ticket) = engine.tickets.remove(&group) {
-                ticket.store(false, Ordering::Release);
+                ticket.cancel();
             }
         }
     }
@@ -497,13 +504,14 @@ impl Online {
             return false;
         };
         let generation = engine.group_gen.get(&group).copied().unwrap_or(0);
+        let ticket = engine
+            .tickets
+            .entry(group)
+            .or_insert_with(|| Arc::new(CancelToken::new()))
+            .clone();
         let task = Task {
-            http: bridge.client.clone(),
-            ticket: engine
-                .tickets
-                .entry(group)
-                .or_insert_with(|| Arc::new(AtomicBool::new(true)))
-                .clone(),
+            http: bridge.client.with_cancel(ticket.clone()),
+            ticket,
             tx: engine.tx.clone(),
         };
         let lane = match group {
@@ -513,6 +521,10 @@ impl Online {
             Group::Login => 4,
             Group::Image => 3,
             Group::PriorityImage => 5,
+            // 搜索、详情、评论与音质查询使用独立交互通道，不被后台首页/资料库拖慢。
+            Group::Search | Group::Comments | Group::Qualities => 6,
+            // 歌词解析独立于起播通道，切歌时永不阻塞音频地址解析。
+            Group::Lyrics => 7,
             _ => 0,
         };
         let job = Box::new(move || {

@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use super::playback_session::PlaybackSession;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Deserialize)]
 pub(crate) struct PlaybackBody {
@@ -33,9 +33,13 @@ fn is_trial_audio(audio: &Value) -> bool {
 }
 
 const SINGLE_AUDIO_TIMEOUT_MS: u64 = 4_500;
+const OVERSEAS_AUDIO_TIMEOUT_MS: u64 = 8_500;
 const FALLBACK_SEARCH_TIMEOUT_MS: u64 = 2_800;
-const FALLBACK_RESOLVE_TIMEOUT_MS: u64 = 3_200;
-const AUDIO_HEAD_PROBE_TIMEOUT_MS: u64 = 1_800;
+const FALLBACK_RESOLVE_TIMEOUT_MS: u64 = 3_000;
+const OVERSEAS_FALLBACK_RESOLVE_TIMEOUT_MS: u64 = 5_500;
+const AUDIO_HEAD_PROBE_TIMEOUT_MS: u64 = 1_200;
+const OVERSEAS_HEAD_PROBE_TIMEOUT_MS: u64 = 2_200;
+const MAX_TIERS_PER_PLAYBACK: usize = 4;
 
 
 enum AudioProbeStatus {
@@ -44,57 +48,8 @@ enum AudioProbeStatus {
     Unusable,
 }
 
-/// 轻量 HEAD 校验远端音频流：拦截返回「仅在某平台播放」语音提示（<280KB）或未标注试听的短片段，同时对不支持 HEAD/本地测例保持放行。
-async fn probe_audio_stream_validity(
-    st: &BridgeState,
-    audio: &Value,
-    target_duration_ms: i64,
-) -> AudioProbeStatus {
-    if is_trial_audio(audio) {
-        return AudioProbeStatus::TrialClip;
-    }
-    let Some(url) = audio.get("url").and_then(|v| v.as_str()) else {
-        return AudioProbeStatus::Unusable;
-    };
-    let lower = url.to_ascii_lowercase();
-    if !lower.starts_with("http://") && !lower.starts_with("https://") {
-        return AudioProbeStatus::Valid;
-    }
-    if lower.contains("://127.0.0.1")
-        || lower.contains("://localhost")
-        || lower.contains(".example.")
-        || lower.contains(".invalid")
-        || lower.contains(".m3u8")
-        || lower.contains(".mpd")
-    {
-        return AudioProbeStatus::Valid;
-    }
-    let client = st.http_for_url(url);
-    let mut req = client
-        .head(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        )
-        .timeout(Duration::from_millis(AUDIO_HEAD_PROBE_TIMEOUT_MS));
-    if let Some(hdrs) = audio.get("headers").and_then(|v| v.as_object()) {
-        for (k, v) in hdrs {
-            if let Some(s) = v.as_str() {
-                req = req.header(k.as_str(), s);
-            }
-        }
-    }
-    let Ok(resp) = req.send().await else {
-        return AudioProbeStatus::Valid;
-    };
-    let code = resp.status().as_u16();
-    if matches!(code, 403 | 404 | 410) {
-        return AudioProbeStatus::Unusable;
-    }
-    if code >= 400 {
-        return AudioProbeStatus::Valid;
-    }
-    if let Some(ct) = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) {
+fn classify_probe_headers(headers: &reqwest::header::HeaderMap, target_duration_ms: i64) -> AudioProbeStatus {
+    if let Some(ct) = headers.get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) {
         let ct_low = ct.to_ascii_lowercase();
         if ct_low.contains("mpegurl") || ct_low.contains("dash+xml") {
             return AudioProbeStatus::Valid;
@@ -103,20 +58,93 @@ async fn probe_audio_stream_validity(
             return AudioProbeStatus::Unusable;
         }
     }
-    let content_len = resp
-        .headers()
-        .get(reqwest::header::CONTENT_LENGTH)
+    let content_len = headers
+        .get(reqwest::header::CONTENT_RANGE)
         .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse::<u64>().ok())
+        .and_then(|s| s.rsplit('/').next())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&n| n > 0)
+        .or_else(|| {
+            headers
+                .get(reqwest::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<u64>().ok())
+        })
         .unwrap_or(0);
     if content_len > 0 && is_suspiciously_short_audio_bytes(content_len, target_duration_ms) {
-        return if content_len < 280_000 {
-            AudioProbeStatus::Unusable
-        } else {
-            AudioProbeStatus::TrialClip
-        };
+        return if content_len < 280_000 { AudioProbeStatus::Unusable } else { AudioProbeStatus::TrialClip };
     }
     AudioProbeStatus::Valid
+}
+
+/// 轻量校验远端音频流：支持海外代理，并在 HEAD 返回 403/405 时改用 Range 0-1 探测，避免误杀仅允许 GET 的签名 CDN。
+async fn probe_audio_stream_validity(
+    st: &BridgeState,
+    audio: &Value,
+    target_duration_ms: i64,
+    overseas: bool,
+) -> AudioProbeStatus {
+    if is_trial_audio(audio) {
+        return AudioProbeStatus::TrialClip;
+    }
+    let Some(url) = audio.get("url").and_then(|v| v.as_str()) else {
+        return AudioProbeStatus::Unusable;
+    };
+    let lower = url.to_ascii_lowercase();
+    if (!lower.starts_with("http://") && !lower.starts_with("https://"))
+        || lower.contains("://127.0.0.1")
+        || lower.contains("://localhost")
+        || lower.contains(".example.")
+        || lower.contains(".invalid")
+        || lower.contains(".m3u8")
+        || lower.contains(".mpd")
+    {
+        return AudioProbeStatus::Valid;
+    }
+    let client = st.network.client_for_plugin(overseas, url);
+    let timeout = Duration::from_millis(if overseas { OVERSEAS_HEAD_PROBE_TIMEOUT_MS } else { AUDIO_HEAD_PROBE_TIMEOUT_MS });
+    let apply_headers = |mut req: reqwest::RequestBuilder| {
+        req = req
+            .header(reqwest::header::USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+            .timeout(timeout);
+        if let Some(hdrs) = audio.get("headers").and_then(|v| v.as_object()) {
+            for (k, v) in hdrs {
+                if let Some(s) = v.as_str() {
+                    req = req.header(k.as_str(), s);
+                }
+            }
+        }
+        req
+    };
+    let Ok(resp) = apply_headers(client.head(url)).send().await else {
+        return AudioProbeStatus::Valid;
+    };
+    let code = resp.status().as_u16();
+    if matches!(code, 404 | 410) {
+        return AudioProbeStatus::Unusable;
+    }
+    if matches!(code, 403 | 405) {
+        let Ok(range_resp) = apply_headers(client.get(url)).header(reqwest::header::RANGE, "bytes=0-1").send().await else {
+            return AudioProbeStatus::Valid;
+        };
+        let rcode = range_resp.status().as_u16();
+        if matches!(rcode, 403 | 404 | 410) {
+            return AudioProbeStatus::Unusable;
+        }
+        return if rcode >= 400 { AudioProbeStatus::Valid } else { classify_probe_headers(range_resp.headers(), target_duration_ms) };
+    }
+    if code >= 400 { AudioProbeStatus::Valid } else { classify_probe_headers(resp.headers(), target_duration_ms) }
+}
+
+fn bound_quality_tiers(mut tiers: Vec<String>) -> Vec<String> {
+    if tiers.len() > MAX_TIERS_PER_PLAYBACK {
+        let last = tiers.pop();
+        tiers.truncate(MAX_TIERS_PER_PLAYBACK - 1);
+        if let Some(tail) = last.filter(|t| !tiers.contains(t)) {
+            tiers.push(tail);
+        }
+    }
+    tiers
 }
 
 async fn resolve_from_single_plugin(
@@ -158,16 +186,24 @@ async fn resolve_from_single_plugin(
     if tiers.is_empty() {
         return Err(("quality_unsupported", format!("{} 当前曲目不支持所选音质", rt.name)));
     }
-    let effective_dur = if target_duration_ms > 0 {
-        target_duration_ms
-    } else {
-        song.get("durationMs").and_then(Value::as_i64).unwrap_or(0)
-    };
+    if best_available { tiers = bound_quality_tiers(tiers); }
+    let effective_dur = if target_duration_ms > 0 { target_duration_ms } else { song.get("durationMs").and_then(Value::as_i64).unwrap_or(0) };
+    let started = Instant::now();
+    let total_budget = Duration::from_millis(if rt.overseas { 15_000 } else { 8_500 });
+    let first_timeout_ms = if rt.overseas { OVERSEAS_AUDIO_TIMEOUT_MS } else { SINGLE_AUDIO_TIMEOUT_MS };
+    let next_timeout_ms = if rt.overseas { OVERSEAS_FALLBACK_RESOLVE_TIMEOUT_MS } else { FALLBACK_RESOLVE_TIMEOUT_MS };
     let mut last_err: Option<String> = None;
     let mut denied = None;
     let mut trial = None;
+    let mut trial_retried = false;
+    let mut unavailable_retried = false;
+    let mut consecutive_timeouts = 0u8;
+    let total_tiers = tiers.len();
     for (idx, tier) in tiers.into_iter().enumerate() {
-        let timeout_ms = if idx == 0 { SINGLE_AUDIO_TIMEOUT_MS } else { FALLBACK_RESOLVE_TIMEOUT_MS };
+        if idx > 0 && started.elapsed() >= total_budget {
+            break;
+        }
+        let timeout_ms = if idx == 0 { first_timeout_ms } else { next_timeout_ms };
         let invoked = tokio::time::timeout(
             Duration::from_millis(timeout_ms),
             st.plugin_manager.invoke_capability(
@@ -180,6 +216,7 @@ async fn resolve_from_single_plugin(
         .await;
         match invoked {
             Ok(Ok(mut audio)) => {
+                consecutive_timeouts = 0;
                 if audio.get("unavailable").and_then(Value::as_bool) == Some(true) {
                     let raw = audio
                         .get("reason")
@@ -193,7 +230,12 @@ async fn resolve_from_single_plugin(
                         .filter(|s| !s.trim().is_empty())
                         .map(str::to_string)
                         .unwrap_or(default_msg);
-                    if best_available && matches!(code, "vip_required" | "quality_unsupported" | "login_required" | "unavailable") {
+                    if best_available && matches!(code, "vip_required" | "quality_unsupported") {
+                        denied = Some((code, msg));
+                        continue;
+                    }
+                    if best_available && code == "unavailable" && !unavailable_retried && idx + 1 < total_tiers {
+                        unavailable_retried = true;
                         denied = Some((code, msg));
                         continue;
                     }
@@ -201,10 +243,16 @@ async fn resolve_from_single_plugin(
                 }
                 if audio.get("url").and_then(Value::as_str).map(|u| !u.is_empty()).unwrap_or(false) {
                     if let Some(obj) = audio.as_object_mut() {
-                        obj.entry("quality").or_insert_with(|| Value::String(tier));
+                        let missing_or_same_case = obj
+                            .get("quality")
+                            .and_then(Value::as_str)
+                            .map_or(true, |q| q.trim().is_empty() || q.trim().eq_ignore_ascii_case(&tier));
+                        if missing_or_same_case {
+                            obj.insert("quality".to_string(), Value::String(tier));
+                        }
                         obj.entry("resolvedBy").or_insert_with(|| Value::String(rt.name.clone()));
                     }
-                    match probe_audio_stream_validity(st, &audio, effective_dur).await {
+                    match probe_audio_stream_validity(st, &audio, effective_dur, rt.overseas).await {
                         AudioProbeStatus::Unusable if best_available => continue,
                         AudioProbeStatus::Unusable => {
                             return Err(("unavailable", format!("{} 返回的音频流无效或受版权限制", rt.name)));
@@ -215,6 +263,10 @@ async fn resolve_from_single_plugin(
                             }
                             if best_available {
                                 trial.get_or_insert(audio);
+                                if trial_retried {
+                                    break;
+                                }
+                                trial_retried = true;
                                 continue;
                             }
                             return Ok(audio);
@@ -224,9 +276,13 @@ async fn resolve_from_single_plugin(
                 }
             }
             Ok(Err(e)) => {
+                consecutive_timeouts = 0;
                 if best_available {
                     let (code, msg) = classify_unavailable_error(&e, &rt.name);
-                    if matches!(code, "drm_protected" | "copyright_restricted" | "region_locked") {
+                    if matches!(
+                        code,
+                        "drm_protected" | "copyright_restricted" | "region_locked" | "login_required"
+                    ) {
                         return Err((code, msg));
                     }
                 }
@@ -234,6 +290,10 @@ async fn resolve_from_single_plugin(
             }
             Err(_) => {
                 last_err = Some("timeout".to_string());
+                consecutive_timeouts += 1;
+                if consecutive_timeouts >= 2 {
+                    break;
+                }
             }
         }
     }

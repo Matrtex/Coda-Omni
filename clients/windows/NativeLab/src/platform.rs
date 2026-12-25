@@ -220,9 +220,10 @@ impl Host {
             m.mosaic.cancel_hot();
             return false;
         };
+        let hwnd = self.hwnd;
         let point = || {
-            let scale = 96. / GetDpiForWindow(self.hwnd).max(96) as f32;
-            let inset = margin(self.hwnd) as f32;
+            let scale = 96. / GetDpiForWindow(hwnd).max(96) as f32;
+            let inset = margin(hwnd) as f32;
             (
                 (msg.lParam.0 as i16 as f32 - inset) * scale,
                 ((msg.lParam.0 >> 16) as i16 as f32 - inset) * scale,
@@ -267,6 +268,10 @@ impl Host {
             SendMessageW(field.hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
             return true;
         }
+        if let Some(handled) = self.handle_search_key(msg, m) {
+            return handled;
+        }
+        let field = self.field.as_ref().unwrap();
         if msg.hwnd == field.hwnd
             && msg.message == WM_KEYDOWN
             && [VK_ESCAPE.0, VK_RETURN.0].contains(&(msg.wParam.0 as u16))
@@ -283,26 +288,10 @@ impl Host {
             return false;
         } else if field.kind == Edit::Search {
             let (x, y) = point();
-            if m.mosaic.begin_hot(x, y) {
-                let _ = SetCapture(self.hwnd);
-                return true;
-            } else if m.mosaic.clear_button_hit(x, y) {
-                m.clear_search_hub();
-                let _ = SetWindowTextW(field.hwnd, w!(""));
-                m.mosaic.set_draft_empty(Some(true));
-                return true;
-            } else if m.hit(x, y) == Some(Action::Do(Cmd::Input(Edit::Search))) {
-                let _ = SetFocus(Some(field.hwnd));
-                return true;
-            } else {
-                self.field = None;
-                m.shell.edit = None;
-                m.mosaic.set_draft_empty(None);
-                let _ = SetFocus(Some(self.hwnd));
-                return false;
-            }
+            return self.handle_search_click(x, y, m);
         }
         m.mosaic.set_draft_empty(None);
+        m.mosaic.suggest.clear();
         self.field = None;
         m.shell.edit = None;
         let _ = SetFocus(Some(self.hwnd));

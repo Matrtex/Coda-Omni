@@ -1,9 +1,13 @@
-// 仅连接本次拉起的回环服务，禁止重定向、环境代理和自动认证，逐行交付 NDJSON。
+// 仅连接本次拉起的回环服务，复用会话与连接池并支持真正关闭句柄取消，逐行交付 NDJSON。
 use super::Result;
 use serde_json::Value;
 use std::{
     ffi::c_void,
     ptr::null_mut,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use windows::{
@@ -11,27 +15,181 @@ use windows::{
     Win32::Networking::WinHttp::*,
 };
 
+struct ActiveRequest {
+    handle: Mutex<Option<usize>>,
+}
+
+impl ActiveRequest {
+    fn new(raw: *mut c_void) -> Result<Arc<Self>> {
+        if raw.is_null() {
+            Err("无法创建本机请求")
+        } else {
+            Ok(Arc::new(Self {
+                handle: Mutex::new(Some(raw as usize)),
+            }))
+        }
+    }
+
+    fn raw(&self) -> Option<*mut c_void> {
+        self.handle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(|ptr| ptr as *mut c_void)
+    }
+
+    fn close(&self) {
+        if let Some(raw) = self.handle.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            unsafe {
+                let _ = WinHttpCloseHandle(raw as *mut c_void);
+            }
+        }
+    }
+}
+
+impl Drop for ActiveRequest {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// 分组取消令牌：标记失效并立即关闭所有在途 WinHTTP 请求句柄，释放阻塞线程与回环连接。
+pub struct CancelToken {
+    active: AtomicBool,
+    in_flight: Mutex<Vec<Arc<ActiveRequest>>>,
+}
+
+impl Default for CancelToken {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self {
+            active: AtomicBool::new(true),
+            in_flight: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    pub fn cancel(&self) {
+        self.active.store(false, Ordering::Release);
+        let handles = {
+            let mut list = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *list)
+        };
+        for req in handles {
+            req.close();
+        }
+    }
+
+    fn register(&self, req: &Arc<ActiveRequest>) -> bool {
+        let mut list = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.is_active() {
+            drop(list);
+            req.close();
+            return false;
+        }
+        list.push(req.clone());
+        true
+    }
+
+    fn unregister(&self, req: &Arc<ActiveRequest>) {
+        let mut list = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        list.retain(|item| !Arc::ptr_eq(item, req));
+    }
+}
+
+struct SharedInternet(*mut c_void);
+unsafe impl Send for SharedInternet {}
+unsafe impl Sync for SharedInternet {}
+
+impl Drop for SharedInternet {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                let _ = WinHttpCloseHandle(self.0);
+            }
+        }
+    }
+}
+
+struct ClientInner {
+    port: u16,
+    session_token: String,
+    live: Arc<AtomicBool>,
+    // 先释放 connection 再释放 session，保持 WinHTTP 句柄父子关闭顺序。
+    connection: Option<SharedInternet>,
+    session: Option<SharedInternet>,
+}
+
+impl ClientInner {
+    fn new(port: u16, live: Arc<AtomicBool>, session_token: String) -> Self {
+        let (session, connection) = unsafe {
+            let sess = WinHttpOpen(
+                w!("Coda-Omni/Windows"),
+                WINHTTP_ACCESS_TYPE_NO_PROXY,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                0,
+            );
+            if sess.is_null() {
+                (None, None)
+            } else {
+                let _ = WinHttpSetTimeouts(sess, 1000, 1000, 10_000, 35_000);
+                let conn = WinHttpConnect(sess, w!("127.0.0.1"), port, 0);
+                if conn.is_null() {
+                    let _ = WinHttpCloseHandle(sess);
+                    (None, None)
+                } else {
+                    (Some(SharedInternet(sess)), Some(SharedInternet(conn)))
+                }
+            }
+        };
+        Self {
+            port,
+            session_token,
+            live,
+            connection,
+            session,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct Client {
     pub port: u16,
-    session: String,
-    live: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    inner: Arc<ClientInner>,
+    cancel: Option<Arc<CancelToken>>,
 }
 
 impl Client {
-    pub fn new(
-        port: u16,
-        live: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        session: String,
-    ) -> Self {
+    pub fn new(port: u16, live: Arc<AtomicBool>, session: String) -> Self {
         Self {
             port,
-            live,
-            session,
+            inner: Arc::new(ClientInner::new(port, live, session)),
+            cancel: None,
+        }
+    }
+
+    pub fn with_cancel(&self, cancel: Arc<CancelToken>) -> Self {
+        Self {
+            port: self.port,
+            inner: self.inner.clone(),
+            cancel: Some(cancel),
         }
     }
 
     pub fn alive(&self) -> bool {
-        self.live.load(std::sync::atomic::Ordering::Acquire)
+        self.inner.live.load(Ordering::Acquire)
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.as_ref().is_some_and(|t| !t.is_active())
     }
 
     pub fn get(&self, path: &str) -> Result<Value> {
@@ -107,6 +265,9 @@ impl Client {
         receive_ms: i32,
         mut deliver: impl FnMut(&[u8]) -> Result<()>,
     ) -> Result<()> {
+        if self.cancelled() {
+            return Err("请求已取消");
+        }
         if !self.alive()
             || !path.starts_with("/api/")
             || path.len() > 32760
@@ -120,64 +281,92 @@ impl Client {
         } else {
             "Content-Type: application/json; charset=utf-8\r\n"
         };
-        let headers: Vec<u16> = format!("{headers}X-Coda-Session: {}\r\n", self.session)
+        let headers: Vec<u16> = format!("{headers}X-Coda-Session: {}\r\n", self.inner.session_token)
             .encode_utf16()
             .collect();
         let start = Instant::now();
         let err = "连接插件服务失败或已超时";
-        unsafe {
-            let session = Internet::new(WinHttpOpen(
-                w!("Coda-Omni/Windows"),
-                WINHTTP_ACCESS_TYPE_NO_PROXY,
-                PCWSTR::null(),
-                PCWSTR::null(),
-                0,
-            ))?;
-            WinHttpSetTimeouts(session.0, 1000, 1000, 10000, receive_ms).map_err(|_| err)?;
-            let connection =
-                Internet::new(WinHttpConnect(session.0, w!("127.0.0.1"), self.port, 0))?;
-            let request = Internet::new(WinHttpOpenRequest(
-                connection.0,
+        let Some(conn) = self.inner.connection.as_ref() else {
+            return Err("无法创建本机请求");
+        };
+        let _ = self.inner.session.as_ref();
+        let _ = self.inner.port;
+
+        let req = unsafe {
+            ActiveRequest::new(WinHttpOpenRequest(
+                conn.0,
                 &HSTRING::from(method),
                 &HSTRING::from(path),
                 PCWSTR::null(),
                 PCWSTR::null(),
                 std::ptr::null(),
                 WINHTTP_FLAG_ESCAPE_DISABLE | WINHTTP_FLAG_ESCAPE_DISABLE_QUERY,
-            ))?;
+            ))?
+        };
+        if let Some(token) = self.cancel.as_ref() {
+            if !token.register(&req) {
+                return Err("请求已取消");
+            }
+        }
+        struct Unregister<'a>(Option<&'a CancelToken>, &'a Arc<ActiveRequest>);
+        impl Drop for Unregister<'_> {
+            fn drop(&mut self) {
+                if let Some(t) = self.0 {
+                    t.unregister(self.1);
+                }
+            }
+        }
+        let _unreg = Unregister(self.cancel.as_deref(), &req);
+
+        let cancel_or = |fallback: &'static str| {
+            if self.cancelled() {
+                "请求已取消"
+            } else {
+                fallback
+            }
+        };
+
+        unsafe {
+            let Some(hreq) = req.raw() else {
+                return Err("请求已取消");
+            };
+            WinHttpSetTimeouts(hreq, 1000, 1000, 10_000, receive_ms).map_err(|_| cancel_or(err))?;
             let disabled = WINHTTP_DISABLE_REDIRECTS
                 | WINHTTP_DISABLE_AUTHENTICATION
                 | WINHTTP_DISABLE_COOKIES;
             WinHttpSetOption(
-                Some(request.0),
+                Some(hreq),
                 WINHTTP_OPTION_DISABLE_FEATURE,
                 Some(&disabled.to_ne_bytes()),
             )
-            .map_err(|_| err)?;
-            if !self.alive() {
-                return Err(err);
+            .map_err(|_| cancel_or(err))?;
+            if !self.alive() || self.cancelled() {
+                return Err(cancel_or(err));
             }
             WinHttpSendRequest(
-                request.0,
+                hreq,
                 Some(&headers),
                 (!body.is_empty()).then(|| body.as_ptr().cast()),
                 length,
                 length,
                 0,
             )
-            .map_err(|_| err)?;
-            WinHttpReceiveResponse(request.0, null_mut()).map_err(|_| err)?;
+            .map_err(|_| cancel_or(err))?;
+            WinHttpReceiveResponse(hreq, null_mut()).map_err(|_| cancel_or(err))?;
+            if self.cancelled() {
+                return Err("请求已取消");
+            }
             let mut status = 0u32;
             let mut size = 4;
             WinHttpQueryHeaders(
-                request.0,
+                hreq,
                 WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                 PCWSTR::null(),
                 Some((&mut status as *mut u32).cast()),
                 &mut size,
                 null_mut(),
             )
-            .map_err(|_| err)?;
+            .map_err(|_| cancel_or(err))?;
             if !(200..300).contains(&status) {
                 return Err(match status {
                     401 | 403 if path == "/api/health" => "本机插件服务验证未通过，请重启应用",
@@ -185,6 +374,7 @@ impl Client {
                     404 => "当前音乐源不支持此操作",
                     413 => "上传内容过大",
                     429 => "请求频繁，请稍后重试",
+                    504 => "音乐源响应超时，请稍后重试",
                     _ => "操作未完成，请检查插件、网络或账号状态",
                 });
             }
@@ -196,24 +386,30 @@ impl Client {
                 Duration::from_secs(65)
             };
             loop {
+                if self.cancelled() {
+                    return Err("请求已取消");
+                }
                 if !self.alive() || start.elapsed() > max_total {
                     return Err(err);
                 }
                 let mut available = 0;
-                WinHttpQueryDataAvailable(request.0, &mut available).map_err(|_| err)?;
+                WinHttpQueryDataAvailable(hreq, &mut available).map_err(|_| cancel_or(err))?;
                 if available == 0 {
                     break;
                 }
                 let mut read = 0;
                 WinHttpReadData(
-                    request.0,
+                    hreq,
                     buf.as_mut_ptr().cast(),
                     available.min(buf.len() as u32),
                     &mut read,
                 )
-                .map_err(|_| err)?;
+                .map_err(|_| cancel_or(err))?;
                 if read == 0 {
                     break;
+                }
+                if self.cancelled() {
+                    return Err("请求已取消");
                 }
                 total += read as usize;
                 if total > limit {
@@ -241,24 +437,6 @@ pub fn escape(input: &str) -> String {
         }
     }
     encoded
-}
-
-struct Internet(*mut c_void);
-impl Internet {
-    fn new(raw: *mut c_void) -> Result<Self> {
-        if raw.is_null() {
-            Err("无法创建本机请求")
-        } else {
-            Ok(Self(raw))
-        }
-    }
-}
-impl Drop for Internet {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = WinHttpCloseHandle(self.0);
-        }
-    }
 }
 
 #[derive(Default)]

@@ -53,6 +53,12 @@ pub(super) fn playlist_name(value: &str) -> Option<String> {
 }
 
 impl Media {
+    /// 启动时优先应用 preferences.json 中持久化的播放模式，不被旧会话覆盖。
+    pub fn set_initial_mode(&mut self, mode: PlayMode) {
+        self.mode = mode;
+        self.mode_from_prefs = true;
+    }
+
     pub fn cycle_mode(&mut self) {
         self.mode = match self.mode {
             PlayMode::RepeatAll => PlayMode::Shuffle,

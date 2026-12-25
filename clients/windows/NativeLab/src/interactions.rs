@@ -92,14 +92,11 @@ impl Interactions {
             .iter()
             .any(|e| e.seen && inside(e.r, old.0, old.1) != inside(e.r, new.0, new.1))
     }
-    /// 仅哈希当前悬停或处于活动态的语义交互状态，消除原始光标像素坐标对静态缓存键的抖动。
+    /// 仅哈希当前悬停或处于活动态的语义交互状态，消除原始光标像素坐标对静态缓存键的抖动（`begin()` 已裁剪过期条目）。
     pub fn hash_hover(&self, x: f32, y: f32, h: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.marquee.hash_state(h);
         for (idx, e) in self.active.iter().enumerate() {
-            if !e.seen {
-                continue;
-            }
             let over = inside(e.r, x, y);
             if over || e.hover.v > 0.001 || e.press.v > 0.001 {
                 (

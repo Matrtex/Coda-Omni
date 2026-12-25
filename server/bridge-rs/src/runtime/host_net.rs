@@ -301,22 +301,34 @@ async fn run_coda_fetch(
         req = req.body(bytes);
     }
 
-    let res = req.send().await.map_err(|e| ("network", format!("网络请求失败: {e}")))?;
-    let status = res.status().as_u16();
-    let status_text = res.status().canonical_reason().unwrap_or("").to_string();
-    let res_url = res.url().to_string();
-    let redirected = res_url != final_url;
-
-    let mut out_headers = Map::new();
-    let mut set_cookies = Vec::new();
-    for (k, v) in res.headers() {
-        if let Ok(vs) = v.to_str() {
-            if k.as_str().eq_ignore_ascii_case("set-cookie") {
-                set_cookies.push(vs.to_string());
+    let state_io = state.clone();
+    let final_url_io = final_url.clone();
+    let (status, status_text, res_url, out_headers, set_cookies, body) = state
+        .network
+        .run_io(async move {
+            let res = req
+                .send()
+                .await
+                .map_err(|e| ("network", format!("网络请求失败: {e}")))?;
+            let status = res.status().as_u16();
+            let status_text = res.status().canonical_reason().unwrap_or("").to_string();
+            let res_url = res.url().to_string();
+            let mut out_headers = Map::new();
+            let mut set_cookies = Vec::new();
+            for (k, v) in res.headers() {
+                if let Ok(vs) = v.to_str() {
+                    if k.as_str().eq_ignore_ascii_case("set-cookie") {
+                        set_cookies.push(vs.to_string());
+                    }
+                    out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
+                }
             }
-            out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
-        }
-    }
+            let body = state_io.body_budget.read(res).await?;
+            Ok((status, status_text, res_url, out_headers, set_cookies, body))
+        })
+        .await
+        .map_err(|e| ("network", e))??;
+    let redirected = res_url != final_url_io;
     if use_cookies && !set_cookies.is_empty() {
         if let Ok(mut jar) = state.cookie_jar.lock() {
             jar.ingest_set_cookie_headers(&res_url, &set_cookies);
@@ -324,7 +336,6 @@ async fn run_coda_fetch(
         }
     }
 
-    let body = state.body_budget.read(res).await?;
     Ok((json!({
         "status": status,
         "statusText": status_text,
@@ -384,21 +395,32 @@ async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, 
         req = req.body(bytes);
     }
 
-    let res = req.send().await.map_err(|e| ("network", format!("QPlayer HTTP 请求失败: {e}")))?;
-    let status = res.status().as_u16();
-    let final_url = res.url().to_string();
-    let mut out_headers = Map::new();
-    let mut set_cookies = Vec::new();
-    for (k, v) in res.headers() {
-        if let Ok(vs) = v.to_str() {
-            if k.as_str().eq_ignore_ascii_case("set-cookie") {
-                set_cookies.push(Value::String(vs.to_string()));
-            } else {
-                out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
+    let state_io = state.clone();
+    let (status, final_url, out_headers, set_cookies, body) = state
+        .network
+        .run_io(async move {
+            let res = req
+                .send()
+                .await
+                .map_err(|e| ("network", format!("QPlayer HTTP 请求失败: {e}")))?;
+            let status = res.status().as_u16();
+            let final_url = res.url().to_string();
+            let mut out_headers = Map::new();
+            let mut set_cookies = Vec::new();
+            for (k, v) in res.headers() {
+                if let Ok(vs) = v.to_str() {
+                    if k.as_str().eq_ignore_ascii_case("set-cookie") {
+                        set_cookies.push(Value::String(vs.to_string()));
+                    } else {
+                        out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
+                    }
+                }
             }
-        }
-    }
-    let body = state.body_budget.read(res).await?;
+            let body = state_io.body_budget.read(res).await?;
+            Ok((status, final_url, out_headers, set_cookies, body))
+        })
+        .await
+        .map_err(|e| ("network", e))??;
     let bytes = &body.bytes;
     let include_b64 = args.get("includeBase64").and_then(|v| v.as_bool()).unwrap_or(false);
     let mut payload = json!({
@@ -452,15 +474,26 @@ async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'
             req = req.json(b);
         }
     }
-    let res = req.send().await.map_err(|e| ("network", format!("LX 请求失败: {e}")))?;
-    let status = res.status().as_u16();
-    let mut out_headers = Map::new();
-    for (k, v) in res.headers() {
-        if let Ok(vs) = v.to_str() {
-            out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
-        }
-    }
-    let body = state.body_budget.read(res).await?;
+    let state_io = state.clone();
+    let (status, out_headers, body) = state
+        .network
+        .run_io(async move {
+            let res = req
+                .send()
+                .await
+                .map_err(|e| ("network", format!("LX 请求失败: {e}")))?;
+            let status = res.status().as_u16();
+            let mut out_headers = Map::new();
+            for (k, v) in res.headers() {
+                if let Ok(vs) = v.to_str() {
+                    out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
+                }
+            }
+            let body = state_io.body_budget.read(res).await?;
+            Ok((status, out_headers, body))
+        })
+        .await
+        .map_err(|e| ("network", e))??;
     let text = String::from_utf8_lossy(&body.bytes);
     let parsed: Value = serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text.into_owned()));
     Ok(json!({ "statusCode": status, "headers": out_headers, "body": parsed }))

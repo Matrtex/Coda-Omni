@@ -256,18 +256,33 @@ impl Model {
             }
             Quality(i) => {
                 let requested = self.online.qualities.get(i).cloned().unwrap_or_default();
-                if let Some((id, song)) = self
+                if requested.is_empty() {
+                    self.hide_panel();
+                    return;
+                }
+                let active_id = self.index();
+                let current_song = self
                     .shell
                     .current
                     .as_ref()
-                    .filter(|(id, _)| *id == self.index() && self.media.queue.contains(id))
-                {
-                    if requested.is_empty() {
-                        return;
+                    .filter(|(id, _)| *id == active_id && self.media.queue.contains(id))
+                    .map(|(id, song)| (*id, song.clone()))
+                    .or_else(|| {
+                        self.media
+                            .queue
+                            .contains(&active_id)
+                            .then(|| self.shell.streams.get(&active_id).cloned())
+                            .flatten()
+                            .map(|song| (active_id, song))
+                    });
+                if let Some((id, song)) = current_song {
+                    if self.online.current_quality_id.eq_ignore_ascii_case(&requested) {
+                        self.shell.notice("已是当前音质");
+                    } else {
+                        self.media.cancel_quality();
+                        self.shell.resolve = Some((id, Some(requested.clone())));
+                        self.online.resolve_song(song, &requested, true);
                     }
-                    self.media.cancel_quality();
-                    self.shell.resolve = Some((*id, Some(requested.clone())));
-                    self.online.resolve_song(song.clone(), &requested, true);
                 }
                 self.hide_panel();
             }
@@ -521,7 +536,10 @@ impl Model {
             dirty = true;
         }
         if let Some(quality) = self.media.take_quality() {
+            let label = crate::stage::localized_quality_label(&quality, "").to_owned();
             self.online.current_quality_id.clone_from(&quality);
+            self.shell.bump_ui_rev();
+            self.shell.notice(format!("已切换至{label}"));
             // 舞台切换只影响当前曲目，平台偏好由插件中心维护。
             dirty = true;
         }

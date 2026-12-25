@@ -50,7 +50,7 @@ pub fn render(scene: &mut Scene, m: &mut Model) -> Result<()> {
     let layout = StageLayout::compute(w, h);
 
     // 稳态仅歌词动效期间复用静态舞台离屏层（背景光幕 + 银盐柔光 + 左栏封面与曲目 + 静息底控）。
-    if layer_cache::eligible(m, p, layered) && scene.overlay_bounds(m).is_none() {
+    if layer_cache::eligible(m, p, layered, &scene.stage_cache) && scene.overlay_bounds(m).is_none() {
         layer_cache::render_cached_static(scene, m, &layout, theme, id, current)?;
         lyrics::render_right_column(&scene.p, m, &layout, theme, base, current, h)?;
         dock::render_bottom_progress(&scene.p, m, &layout, theme, current, 1.0)?;

@@ -329,6 +329,7 @@ impl Model {
                 if !self.online.songs.is_empty() {
                     if shuffle && self.media.mode != crate::media::PlayMode::Shuffle {
                         self.media.toggle_shuffle();
+                        self.save();
                     }
                     let use_shuffle =
                         shuffle || self.media.mode == crate::media::PlayMode::Shuffle;
@@ -408,6 +409,7 @@ impl Model {
             Theme => self.click(Action::Theme),
             Mode => {
                 self.media.cycle_mode();
+                self.save();
                 self.shell.notice(self.media.mode.label());
             }
             Mute => self.media.toggle_mute(),

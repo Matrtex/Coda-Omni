@@ -1,5 +1,9 @@
 // 全局网络与代理管理模块：支持跟随系统代理（Windows/macOS/环境变量）、自定义 HTTP/SOCKS5 代理、智能分流与零重启实时生效及测速。
 
+use super::network_sys::{
+    build_http_client, detect_system_proxy_fresh, is_loopback_url, local_loopback_override,
+};
+pub use super::network_sys::{detect_system_proxy, is_overseas_host};
 use super::{err_resp, ok, BridgeState};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -8,9 +12,18 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
+
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,6 +114,7 @@ pub struct NetworkProxyManager {
     config: RwLock<NetworkProxyConfig>,
     direct_client: reqwest::Client,
     proxied_client: RwLock<reqwest::Client>,
+    io_handle: RwLock<Option<tokio::runtime::Handle>>,
 }
 
 impl NetworkProxyManager {
@@ -122,7 +136,34 @@ impl NetworkProxyManager {
             config: RwLock::new(loaded),
             direct_client,
             proxied_client: RwLock::new(proxied_client),
+            io_handle: RwLock::new(tokio::runtime::Handle::try_current().ok()),
         })
+    }
+
+    /// 绑定主多线程 Tokio 运行时句柄，确保所有共享 reqwest 连接都在同一 I/O 运行时上驱动与复用。
+    pub fn bind_io_handle(&self, handle: tokio::runtime::Handle) {
+        if let Ok(mut guard) = self.io_handle.write() {
+            if guard.is_none() {
+                *guard = Some(handle);
+            }
+        }
+    }
+
+    /// 在主多线程 Tokio 运行时上执行网络异步任务；调用方取消或丢弃时立即中止对应任务。
+    pub async fn run_io<F, T>(&self, fut: F) -> Result<T, String>
+    where
+        F: Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let handle = self.io_handle.read().ok().and_then(|g| g.clone());
+        if let Some(rt) = handle {
+            let mut guard = AbortOnDrop(rt.spawn(fut));
+            (&mut guard.0)
+                .await
+                .map_err(|e| format!("网络 I/O 任务中断: {e}"))
+        } else {
+            Ok(fut.await)
+        }
     }
 
     pub fn current_config(&self) -> NetworkProxyConfig {
@@ -161,6 +202,9 @@ impl NetworkProxyManager {
     }
 
     pub fn client_for_plugin(&self, overseas: bool, raw_url: &str) -> reqwest::Client {
+        if is_loopback_url(raw_url) {
+            return self.direct_client.clone();
+        }
         if overseas || is_overseas_host(raw_url) {
             self.overseas_client()
         } else {
@@ -177,6 +221,8 @@ impl NetworkProxyManager {
     ) -> Result<reqwest::Client, String> {
         let mut builder = reqwest::Client::builder()
             .user_agent("Coda-Omni/0.1 (Noncommercial)")
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(20))
             .no_proxy();
         if !follow_redirects || insecure_local_tls {
             builder = builder.redirect(reqwest::redirect::Policy::none());
@@ -187,14 +233,19 @@ impl NetworkProxyManager {
             if let Some((host, addr)) = local_loopback_override(raw_url) {
                 builder = builder.resolve(&host, addr);
             }
-        } else {
+        } else if !is_loopback_url(raw_url) {
             let cfg = self.current_config();
             let should_proxy = cfg.mode != "direct"
                 && (cfg.scope == "global" || overseas || is_overseas_host(raw_url));
             if should_proxy {
                 if let Some(proxy_url) = resolve_effective_proxy_url(&cfg) {
-                    let proxy = reqwest::Proxy::all(&proxy_url)
+                    let mut proxy = reqwest::Proxy::all(&proxy_url)
                         .map_err(|e| format!("代理地址无效 ({proxy_url}): {e}"))?;
+                    if let Some(no_proxy) =
+                        reqwest::NoProxy::from_string("localhost,127.0.0.1,::1,0.0.0.0")
+                    {
+                        proxy = proxy.no_proxy(Some(no_proxy));
+                    }
                     builder = builder.proxy(proxy);
                 }
             }
@@ -205,6 +256,9 @@ impl NetworkProxyManager {
     }
 
     pub fn client_for_url(&self, raw_url: &str) -> reqwest::Client {
+        if is_loopback_url(raw_url) {
+            return self.direct_client.clone();
+        }
         if is_overseas_host(raw_url) {
             self.overseas_client()
         } else {
@@ -215,6 +269,9 @@ impl NetworkProxyManager {
     pub fn update_config(&self, incoming: NetworkProxyConfig) -> Result<NetworkProxyConfig, String> {
         let cfg = incoming.normalized();
         cfg.validate()?;
+        if cfg.mode == "system" {
+            let _ = detect_system_proxy_fresh();
+        }
         let effective = resolve_effective_proxy_url(&cfg);
         let new_client = build_http_client(effective.as_deref())?;
         if let Ok(mut guard) = self.proxied_client.write() {
@@ -232,6 +289,7 @@ impl NetworkProxyManager {
     pub fn refresh_system_proxy(&self) {
         let cfg = self.current_config();
         if cfg.mode == "system" {
+            let _ = detect_system_proxy_fresh();
             let effective = resolve_effective_proxy_url(&cfg);
             if let Ok(client) = build_http_client(effective.as_deref()) {
                 if let Ok(mut guard) = self.proxied_client.write() {
@@ -242,32 +300,7 @@ impl NetworkProxyManager {
     }
 }
 
-pub fn is_overseas_host(raw_url: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(raw_url) else {
-        return false;
-    };
-    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-    host == "github.com"
-        || host.ends_with(".github.com")
-        || host.ends_with(".githubusercontent.com")
-        || host == "cloudflare.com"
-        || host.ends_with(".cloudflare.com")
-}
-
-fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
-        .user_agent("Coda-Omni/0.1 (Noncommercial)")
-        .no_proxy();
-    if let Some(raw) = proxy_url.filter(|s| !s.trim().is_empty()) {
-        let proxy = reqwest::Proxy::all(raw)
-            .map_err(|e| format!("代理地址无效 ({raw}): {e}"))?;
-        builder = builder.proxy(proxy);
-    }
-    builder
-        .build()
-        .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))
-}
-
+/// 解析当前生效的代理地址。
 pub fn resolve_effective_proxy_url(cfg: &NetworkProxyConfig) -> Option<String> {
     match cfg.mode.as_str() {
         "direct" => None,
@@ -292,89 +325,6 @@ pub fn resolve_effective_proxy_url(cfg: &NetworkProxyConfig) -> Option<String> {
             Some(format!("{scheme}://{auth}{}:{}", cfg.host, cfg.port))
         }
         _ => detect_system_proxy(),
-    }
-}
-
-fn normalize_detected_proxy(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed.contains("://") {
-        return Some(trimmed.to_string());
-    }
-    // 处理 Windows 多协议格式："http=127.0.0.1:7890;https=127.0.0.1:7890;socks=127.0.0.1:7891"
-    if trimmed.contains('=') {
-        let mut chosen_https = None;
-        let mut chosen_http = None;
-        let mut chosen_socks = None;
-        for part in trimmed.split(';') {
-            let Some((k, v)) = part.trim().split_once('=') else { continue };
-            let val = v.trim();
-            if val.is_empty() { continue; }
-            match k.trim().to_ascii_lowercase().as_str() {
-                "https" => chosen_https = Some(format!("http://{val}")),
-                "http" => chosen_http = Some(format!("http://{val}")),
-                "socks" | "socks5" => chosen_socks = Some(format!("socks5h://{val}")),
-                _ => {}
-            }
-        }
-        return chosen_https.or(chosen_http).or(chosen_socks);
-    }
-    Some(format!("http://{trimmed}"))
-}
-
-/// 探测本机系统代理（优先环境变量，再读取 Windows Internet Settings 注册表或 macOS scutil）。
-pub fn detect_system_proxy() -> Option<String> {
-    for key in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"] {
-        if let Ok(val) = std::env::var(key) {
-            if let Some(norm) = normalize_detected_proxy(&val) {
-                return Some(norm);
-            }
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(win_proxy) = detect_windows_registry_proxy() {
-            return Some(win_proxy);
-        }
-    }
-    None
-}
-
-#[cfg(target_os = "windows")]
-fn detect_windows_registry_proxy() -> Option<String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = std::process::Command::new("reg")
-        .args([
-            "query",
-            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut enabled = false;
-    let mut server = String::new();
-    for line in text.lines() {
-        let t = line.trim();
-        if t.starts_with("ProxyEnable") && (t.contains("0x1") || t.ends_with(" 1")) {
-            enabled = true;
-        } else if t.starts_with("ProxyServer") {
-            let parts: Vec<&str> = t.split_whitespace().collect();
-            if parts.len() >= 3 {
-                server = parts[2..].join(" ");
-            }
-        }
-    }
-    if enabled && !server.is_empty() {
-        normalize_detected_proxy(&server)
-    } else {
-        None
     }
 }
 
@@ -507,43 +457,10 @@ pub(crate) async fn test_proxy_connectivity(
     }))
 }
 
-/// 强制将 HTTPS `localhost` 与 `localhost.*` 的本机快捷协议域名直连到 127.0.0.1，避免 Fake-IP 代理干扰或 DNS 重绑定风险。
-fn local_loopback_override(raw_url: &str) -> Option<(String, std::net::SocketAddr)> {
-    let parsed = reqwest::Url::parse(raw_url).ok()?;
-    if parsed.scheme() != "https" {
-        return None;
-    }
-    let host = parsed.host_str()?.to_ascii_lowercase();
-    if host == "localhost" || host.starts_with("localhost.") {
-        let port = parsed.port_or_known_default().unwrap_or(443);
-        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-        return Some((host, addr));
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    #[test]
-    fn local_loopback_override_pins_https_localhost_subdomains_only() {
-        let (host, addr) = local_loopback_override("https://localhost.example.test:4301/check")
-            .expect("should pin localhost subdomain");
-        assert_eq!(host, "localhost.example.test");
-        assert_eq!(addr, std::net::SocketAddr::from(([127, 0, 0, 1], 4301)));
-
-        let (plain_host, plain_addr) =
-            local_loopback_override("https://localhost/ping").expect("should pin localhost");
-        assert_eq!(plain_host, "localhost");
-        assert_eq!(plain_addr.port(), 443);
-
-        assert!(local_loopback_override("http://localhost:4301/check").is_none());
-        assert!(local_loopback_override("http://localhost.example.test:4301/check").is_none());
-        assert!(local_loopback_override("https://example.test:4301/check").is_none());
-        assert!(local_loopback_override("https://127.0.0.1:4301/check").is_none());
-    }
 
     #[tokio::test]
     async fn insecure_local_tls_client_blocks_3xx_redirects() {

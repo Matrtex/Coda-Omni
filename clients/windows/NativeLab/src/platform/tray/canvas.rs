@@ -23,7 +23,7 @@ use windows::{
 use windows_numerics::{Matrix3x2, Vector2};
 
 pub const ACCENT_ROSE: u32 = 0xfa2d48;
-const ICON_KEYS: [&str; 20] = [
+const ICON_KEYS: [&str; 21] = [
     "musicNote",
     "liked",
     "prev",
@@ -32,6 +32,7 @@ const ICON_KEYS: [&str; 20] = [
     "next",
     "volumeMute",
     "volumeLow",
+    "volumeMid",
     "volumeHigh",
     "repeatAll",
     "repeatOne",
@@ -194,11 +195,7 @@ impl Canvas {
             target.BindDC(buffer.dc, &bounds)?;
             let mut icons = HashMap::with_capacity(ICON_KEYS.len());
             for key in ICON_KEYS {
-                let d = glyphs::ICONS
-                    .iter()
-                    .find(|(k, _)| *k == key)
-                    .ok_or_else(Error::empty)?
-                    .1;
+                let d = glyphs::icon_path(key).ok_or_else(Error::empty)?;
                 icons.insert(key, glyphs::path(&d2d, d)?);
             }
             Ok(Self {

@@ -25,6 +25,7 @@ pub struct ProxyTicket {
     pub url: String,
     pub headers: HashMap<String, String>,
     pub expires_at: i64,
+    pub overseas: bool,
     scope: Scope,
 }
 
@@ -36,10 +37,16 @@ pub struct ProxyTicketStore {
 
 impl ProxyTicketStore {
     pub fn issue(&self, url: String, headers: HashMap<String, String>) -> String {
-        self.issue_scoped(url, headers, Scope::default())
+        self.issue_scoped_overseas(url, headers, Scope::default(), false)
     }
 
-    pub(super) fn issue_scoped(&self, url: String, headers: HashMap<String, String>, scope: Scope) -> String {
+    pub(super) fn issue_scoped_overseas(
+        &self,
+        url: String,
+        headers: HashMap<String, String>,
+        scope: Scope,
+        overseas: bool,
+    ) -> String {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let now = now_ms();
         if let Ok(mut map) = self.entries.lock() {
@@ -60,6 +67,7 @@ impl ProxyTicketStore {
                     url,
                     headers,
                     expires_at: now + TICKET_TTL_MS,
+                    overseas,
                     scope,
                 },
             );
@@ -150,12 +158,11 @@ async fn stream_proxy_with_state(
     allow_cors: bool,
     is_head: bool,
 ) -> Response {
-    let preview_url = ticket_param
+    let (preview_url, overseas) = ticket_param
         .and_then(|tid| st.proxy_tickets.resolve(tid))
-        .map(|t| t.url)
-        .or_else(|| url_param.map(|s| s.to_string()))
-        .unwrap_or_default();
-    let client = st.http_for_url(&preview_url);
+        .map(|t| (t.url, t.overseas))
+        .unwrap_or_else(|| (url_param.unwrap_or_default().to_string(), false));
+    let client = st.network.client_for_plugin(overseas, &preview_url);
     stream_proxy_inner(
         &client,
         &st.proxy_tickets,
@@ -268,20 +275,28 @@ async fn stream_proxy_inner(
     if !scope.current() {
         return json_err(StatusCode::NOT_FOUND, "代理会话已结束", allow_cors);
     }
-    let upstream_timeout = if is_image {
-        Duration::from_secs(10)
+    // 音频流仅约束建连与响应头超时（15s），不设整条流总时长上限，依赖底层 read_timeout 防死连接。
+    let mut req = if is_head {
+        client.head(&target_url)
     } else {
-        Duration::from_secs(30)
+        client.get(&target_url)
+    }
+    .headers(upstream_headers);
+    if is_image {
+        req = req.timeout(Duration::from_secs(12));
+    }
+    let send_result = if is_image {
+        req.send().await.map_err(|e| format!("上游流代理失败: {e}"))
+    } else {
+        match tokio::time::timeout(Duration::from_secs(15), req.send()).await {
+            Ok(Ok(r)) => Ok(r),
+            Ok(Err(e)) => Err(format!("上游流代理失败: {e}")),
+            Err(_) => Err("上游音频响应头超时".to_string()),
+        }
     };
-    let upstream = match client
-        .get(&target_url)
-        .headers(upstream_headers)
-        .timeout(upstream_timeout)
-        .send()
-        .await
-    {
+    let upstream = match send_result {
         Ok(r) => r,
-        Err(e) => return json_err(StatusCode::BAD_GATEWAY, &format!("上游流代理失败: {e}"), allow_cors),
+        Err(msg) => return json_err(StatusCode::BAD_GATEWAY, &msg, allow_cors),
     };
 
     if !scope.current() {

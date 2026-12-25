@@ -291,6 +291,25 @@ pub(super) fn render_comments(
             }
             t += row_h;
         }
+        if m.online.comments_loading_more || m.online.comments_has_more {
+            let footer_h = 34.;
+            if t + footer_h > clip.top && t < clip.bottom {
+                let text = if m.online.comments_loading_more {
+                    "正在加载更多评论…"
+                } else {
+                    "下滑加载更多评论"
+                };
+                p.text(
+                    text,
+                    rect(x, t + 4., w, 24.),
+                    12.,
+                    Center,
+                    theme.muted,
+                    theme.small,
+                )?;
+            }
+            t += footer_h;
+        }
         t += 16.;
     }
     if masked {
@@ -301,6 +320,14 @@ pub(super) fn render_comments(
     let limit = (t + m.shell.offset - clip.bottom).max(0.);
     m.shell.panel_limit = limit;
     m.shell.scroll_to = m.shell.scroll_to.min(limit);
+    if interactive
+        && !m.online.comments.is_empty()
+        && m.online.comments_has_more
+        && !m.online.comments_loading_more
+        && (limit <= 1. || m.shell.offset >= limit - 160.)
+    {
+        m.online.more_comments();
+    }
     clamp_clipped_hotspots(&mut m.hotspots, cursor, clip);
     draw_overlay_scrollbar(p, m, clip, limit, theme, interactive);
 

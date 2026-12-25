@@ -78,7 +78,17 @@ impl<'a> PlaybackSession<'a> {
                 scope.clone(),
             );
         }
-        attach_proxy_ticket(self.st, &mut audio, scope.clone());
+        let provider_id = audio
+            .get("matchedSourceId")
+            .and_then(Value::as_str)
+            .unwrap_or(self.source);
+        let overseas = self
+            .st
+            .plugin_manager
+            .get_source_runtime(provider_id)
+            .map(|rt| rt.overseas)
+            .unwrap_or(false);
+        attach_proxy_ticket(self.st, &mut audio, scope.clone(), overseas);
         let mut payload = json!({
             "status":if trial {"trial_only"} else {"playable"},
             "audio":audio,
@@ -100,7 +110,7 @@ impl<'a> PlaybackSession<'a> {
     }
 }
 
-fn attach_proxy_ticket(st: &BridgeState, audio: &mut Value, scope: Scope) {
+fn attach_proxy_ticket(st: &BridgeState, audio: &mut Value, scope: Scope, overseas: bool) {
     let Some(obj) = audio.as_object_mut() else {
         return;
     };
@@ -122,7 +132,7 @@ fn attach_proxy_ticket(st: &BridgeState, audio: &mut Value, scope: Scope) {
             }
         }
     }
-    let ticket = st.proxy_tickets.issue_scoped(url, map, scope);
+    let ticket = st.proxy_tickets.issue_scoped_overseas(url, map, scope, overseas);
     obj.insert(
         "proxiedUrl".to_string(),
         Value::String(format!("/api/proxy/audio?ticket={ticket}")),

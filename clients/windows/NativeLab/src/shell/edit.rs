@@ -29,10 +29,13 @@ impl Model {
             Edit::Search => {
                 self.shell.fetch = None;
                 self.shell.saved_search = None;
+                self.mosaic.suggest.clear();
                 if text.is_empty() {
                     self.clear_search_hub();
                     return;
                 }
+                crate::wall::suggest::record_history(&mut self.shell.prefs.search_history, text);
+                self.save();
                 self.shell.search_section = 0;
                 self.shell.query = text.to_owned();
                 self.navigate(Page::Search);

@@ -21,13 +21,28 @@ pub fn response(m: &Model, r: Rect, a: Action) -> f32 {
     }
 }
 
+/// 按音量四档返回动态图标码位：静音/0%、低(1–33%)、中(34–66%)、高(67–100%)。
 pub fn volume_glyph(vol: f32) -> &'static str {
-    if vol <= 0.001 {
-        "\u{e74f}"
-    } else if vol < 0.5 {
-        "\u{e992}"
+    let pct = if vol.is_finite() {
+        (vol.clamp(0., 1.) * 100.).round() as u32
     } else {
-        "\u{e995}"
+        0
+    };
+    match pct {
+        0 => "\u{e74f}",
+        1..=33 => "\u{e992}",
+        34..=66 => "\u{e993}",
+        _ => "\u{e995}",
+    }
+}
+
+/// 供托盘等直接按矢量键绘制的组件复用的四档动态音量图标键名。
+pub fn volume_icon_key(vol: f32) -> &'static str {
+    match volume_glyph(vol) {
+        "\u{e74f}" => "volumeMute",
+        "\u{e992}" => "volumeLow",
+        "\u{e993}" => "volumeMid",
+        _ => "volumeHigh",
     }
 }
 
@@ -128,8 +143,9 @@ struct BarLayout {
 
 fn mode_button_style(light: bool, active: bool) -> (u32, f32, f32) {
     let (col, primary_a) = glass::ink(light, false);
+    // 底部胶囊播放模式键仅以清晰图标对比度区分，不铺常驻实心圆形底纹，悬停由 circle_button 提供反馈。
     if active {
-        (col, primary_a, if light { 0.09 } else { 0.15 })
+        (col, primary_a, 0.)
     } else {
         (col, if light { 0.72 } else { 0.74 }, 0.)
     }
@@ -511,16 +527,21 @@ mod tests {
             assert_eq!(seq_col, act_col);
             assert!(seq_a >= 0.70, "顺序模式图标不得发灰过淡");
             assert_eq!(seq_bg, 0.);
-            assert!(act_a > seq_a && act_bg > 0.05, "激活模式需明显高亮");
+            assert_eq!(act_bg, 0., "非顺序模式不应叠加常驻实心圆底");
+            assert!(act_a > seq_a, "激活模式图标需保持更清晰对比度");
         }
     }
 
     #[test]
-    fn volume_glyph_follows_mute_low_high_thresholds() {
+    fn volume_glyph_follows_mute_low_mid_high_thresholds() {
         assert_eq!(volume_glyph(0.), "\u{e74f}");
-        assert_eq!(volume_glyph(0.0005), "\u{e74f}");
-        assert_eq!(volume_glyph(0.25), "\u{e992}");
-        assert_eq!(volume_glyph(0.5), "\u{e995}");
+        assert_eq!(volume_glyph(0.004), "\u{e74f}");
+        assert_eq!(volume_glyph(0.01), "\u{e992}");
+        assert_eq!(volume_glyph(0.33), "\u{e992}");
+        assert_eq!(volume_glyph(0.34), "\u{e993}");
+        assert_eq!(volume_glyph(0.66), "\u{e993}");
+        assert_eq!(volume_glyph(0.67), "\u{e995}");
         assert_eq!(volume_glyph(1.0), "\u{e995}");
+        assert_eq!(volume_icon_key(0.5), "volumeMid");
     }
 }

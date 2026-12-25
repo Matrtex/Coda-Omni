@@ -18,7 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 pub(crate) const NO_SEEK: u64 = u64::MAX;
-const MAX_CONCURRENT_WORKERS: usize = 6;
+const MAX_CONCURRENT_WORKERS: usize = 12;
 static ACTIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
 pub const OPENING: u32 = 0;
 pub const READY: u32 = 1;

@@ -204,6 +204,7 @@ impl Model {
         self.shell.carousels = Default::default();
         self.mosaic.draft_empty = None;
         self.mosaic.hot_offset = 0.;
+        self.mosaic.suggest.clear();
         self.online.search("");
         if self.page != Page::Wall {
             self.navigate(Page::Wall);
@@ -425,6 +426,7 @@ impl crate::view::Scene {
             input_empty,
             showing_results,
         )?;
+        self.draw_search_suggestions(m, box_rect)?;
 
         if !showing_results && m.mosaic.count > 0 {
             let shuffle = shuffle_rect(self.w, self.h);

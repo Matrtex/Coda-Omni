@@ -1,8 +1,5 @@
 // 平台能力与单曲动态音质解析、30 秒缓存、播放优先与切换失败保护。
-use super::{
-    array, engine::Group, normalize_image_url, string, valid_id, CommentItem, Online, Playback,
-    Result, Song,
-};
+use super::{engine::Group, string, valid_id, Online, Playback, Result, Song};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -54,6 +51,10 @@ impl QualityState {
 
     pub(super) fn take_error(&mut self) -> Option<String> {
         self.error.take()
+    }
+
+    pub(super) fn matches_or_empty(&self, active_key: &str) -> bool {
+        self.song_key.is_empty() || self.song_key == active_key
     }
 
     fn is_fresh(&self, song_key: &str, context: &(u64, u64, String)) -> bool {
@@ -276,10 +277,17 @@ impl Online {
                     url,
                     lrc: o.lyrics.take().unwrap_or_default(),
                 });
-            })?;
-            if switching || !task.active() {
-                return Ok(());
-            }
+                if !switching {
+                    o.fetch_lyrics(key_for_audio, lyrics_request);
+                }
+            })
+        });
+    }
+
+    /// 歌词解析使用独立 Group::Lyrics 通道，避免慢速歌词上游阻塞起播与切歌。
+    fn fetch_lyrics(&mut self, active_key: String, lyrics_request: Value) {
+        self.cancel(Group::Lyrics);
+        self.submit(Group::Lyrics, move |task| {
             let Ok(root) = task.http.post(
                 "/api/lyrics/resolve",
                 &json!({
@@ -391,6 +399,7 @@ impl Online {
 
     pub fn cancel_playback(&mut self) {
         self.cancel(Group::Playback);
+        self.cancel(Group::Lyrics);
         self.cancel(Group::Comments);
         self.cancel(Group::Qualities);
         self.playing_source.clear();
@@ -400,6 +409,9 @@ impl Online {
         self.comments.clear();
         self.local_notes.clear();
         self.comment_total = 0;
+        self.comments_has_more = false;
+        self.comments_loading_more = false;
+        self.comment_cursor = None;
         self.qualities.clear();
         self.quality_options.clear();
         self.supports_quality_switch = false;
@@ -417,72 +429,6 @@ impl Online {
         } else {
             None
         }
-    }
-}
-
-pub(super) fn parse_comments(root: &Value) -> Vec<CommentItem> {
-    let pick = |vals: &[&Value]| vals.iter().map(|v| string(v)).find(|s| !s.is_empty());
-    array(&root["items"])
-        .filter_map(|row| {
-            let body = pick(&[&row["content"], &row["text"]])?;
-            let author = pick(&[
-                &row["user"]["nickname"],
-                &row["user"]["name"],
-                &row["author"],
-                &row["nickname"],
-            ])
-            .unwrap_or_else(|| "听友".into());
-            let avatar = [
-                &row["user"]["avatarUrl"],
-                &row["user"]["avatar"],
-                &row["user"]["avatar_url"],
-                &row["user"]["picUrl"],
-                &row["avatarUrl"],
-                &row["avatar"],
-                &row["userPic"],
-                &row["picUrl"],
-            ]
-            .into_iter()
-            .map(|v| normalize_image_url(&string(v)))
-            .find(|s| !s.is_empty())
-            .unwrap_or_default();
-            Some(CommentItem {
-                author,
-                avatar,
-                body,
-            })
-        })
-        .take(100)
-        .collect()
-}
-
-impl Online {
-    pub fn comments(&mut self, song: Song, latest: bool) {
-        self.cancel(Group::Comments);
-        self.comments.clear();
-        let active_key = song_key(&song);
-        self.submit(Group::Comments, move |task| {
-            let root = task.http.post(
-                "/api/comments",
-                &json!({
-                    "song": song.request(),
-                    "sort": if latest { "latest" } else { "hot" },
-                    "limit": 25,
-                    "offset": 0
-                }),
-            )?;
-            let total = root["total"]
-                .as_u64()
-                .and_then(|n| usize::try_from(n).ok())
-                .unwrap_or_default();
-            let items = parse_comments(&root);
-            task.deliver(move |o| {
-                if o.quality_state.song_key.is_empty() || o.quality_state.song_key == active_key {
-                    o.comment_total = total.max(items.len());
-                    o.comments = items;
-                }
-            })
-        });
     }
 }
 
@@ -570,29 +516,5 @@ mod tests {
         assert!(ticket(&row, 56000, "test", "").is_ok());
         row["audio"]["proxiedUrl"] = json!("http://example.invalid/audio");
         assert!(ticket(&row, 56000, "test", "").is_err());
-    }
-
-    #[test]
-    fn parse_comments_preserves_user_avatars_and_normalizes_urls() {
-        let root = json!({
-            "items": [
-                {
-                    "user": { "nickname": "听友甲", "avatarUrl": "//img.example.test/a.jpg" },
-                    "content": "前奏真绝"
-                },
-                {
-                    "author": "听友乙",
-                    "userPic": "http://img.example.test/{size}/b.jpg",
-                    "content": "单曲循环"
-                }
-            ]
-        });
-        let parsed = parse_comments(&root);
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].author, "听友甲");
-        assert_eq!(parsed[0].avatar, "https://img.example.test/a.jpg");
-        assert_eq!(parsed[0].body, "前奏真绝");
-        assert_eq!(parsed[1].author, "听友乙");
-        assert_eq!(parsed[1].avatar, "http://img.example.test/400/b.jpg");
     }
 }

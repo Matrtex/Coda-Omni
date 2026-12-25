@@ -14,6 +14,24 @@ use windows::{
 use windows_numerics::{Matrix3x2, Vector2};
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 
+/// 补充中档单波动态音量矢量轮廓（与 CodaIconFactory 的 speaker.wave.1.fill 几何完全对齐）。
+const VOLUME_MID_PATH: &str = concat!(
+    "M 4.2,9.4 H 7.4 L 12.1,5.2 C 12.8,4.6 13.8,5.1 13.8,6.0 V 18.0 ",
+    "C 13.8,18.9 12.8,19.4 12.1,18.8 L 7.4,14.6 H 4.2 C 3.3,14.6 2.6,13.9 2.6,13.0 ",
+    "V 11.0 C 2.6,10.1 3.3,9.4 4.2,9.4 Z ",
+    "M 16.5,8.2 C 17.8,9.2 18.6,10.5 18.6,12.0 C 18.6,13.5 17.8,14.8 16.5,15.8 ",
+    "C 16.0,16.1 15.3,16.0 15.0,15.5 C 14.7,15.0 14.8,14.4 15.3,14.0 ",
+    "C 16.1,13.5 16.5,12.8 16.5,12.0 C 16.5,11.2 16.1,10.5 15.3,10.0 ",
+    "C 14.8,9.6 14.7,9.0 15.0,8.5 C 15.3,8.0 16.0,7.9 16.5,8.2 Z"
+);
+
+pub fn icon_path(key: &str) -> Option<&'static str> {
+    if key == "volumeMid" {
+        return Some(VOLUME_MID_PATH);
+    }
+    ICONS.iter().find(|&&(k, _)| k == key).map(|&(_, d)| d)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolvedGlyph {
     pub key: &'static str,
@@ -22,6 +40,12 @@ pub struct ResolvedGlyph {
 
 /// 将应用内全部图标码位或原版 CodaIconFactory 键名解析为共享矢量轮廓，避免回退系统细线字体。
 pub fn resolve(s: &str) -> Option<ResolvedGlyph> {
+    if s == "volumeMid" {
+        return Some(ResolvedGlyph {
+            key: "volumeMid",
+            flip_y: false,
+        });
+    }
     if let Some(&(key, _)) = ICONS.iter().find(|&&(k, _)| k == s) {
         return Some(ResolvedGlyph { key, flip_y: false });
     }
@@ -50,6 +74,7 @@ pub fn resolve(s: &str) -> Option<ResolvedGlyph> {
         "\u{e8b1}" => ("shuffle", false),
         "\u{e8ab}" => ("sequence", false),
         "\u{e992}" => ("volumeLow", false),
+        "\u{e993}" => ("volumeMid", false),
         "\u{e995}" => ("volumeHigh", false),
         "\u{e8fd}" => ("queue", false),
         "\u{e90a}" => ("comments", false),
@@ -295,11 +320,7 @@ impl Icons {
         if let Some(existing) = self.shapes.borrow().get(key) {
             return Ok(existing.clone());
         }
-        let d = ICONS
-            .iter()
-            .find(|&&(k, _)| k == key)
-            .map(|&(_, d)| d)
-            .expect("已解析的图标键缺失路径定义");
+        let d = icon_path(key).expect("已解析的图标键缺失路径定义");
         let built = path(&self.factory, d)?;
         self.shapes.borrow_mut().insert(key, built.clone());
         Ok(built)
