@@ -1,0 +1,152 @@
+// 检查界面事件组合与精度边界，避免只覆盖单个插值器。
+use super::*;
+#[test]
+fn gain_is_clamped_and_separate_from_seek() {
+    let mut m = Model::new();
+    m.register(rect(25., 0., 100., 20.), Action::Volume);
+    let time = m.time();
+    m.down(30., 5.);
+    m.pointer(101., 7.);
+    assert_eq!(m.media.volume(), 0.76);
+    m.pointer(250., 4.);
+    assert_eq!(m.media.volume(), 1.);
+    m.pointer(0., 4.);
+    m.up(0., 4., false);
+    assert_eq!(m.media.volume(), 0.);
+    assert_eq!(m.time(), time);
+}
+
+#[test]
+fn seek_is_previewed_and_cancelled_before_switch() {
+    let mut m = Model::new();
+    m.register(rect(0., 0., 100., 20.), Action::Seek);
+    let before = m.clock;
+    m.down(25., 10.);
+    m.pointer(33., 10.);
+    assert_ne!(m.time(), before);
+    assert_eq!(m.clock, before);
+    m.click(Action::Step(1));
+    m.pointer(75., 10.);
+    m.up(75., 10., false);
+    assert!(!m.captured());
+    assert_eq!(m.time(), 0.);
+    m.down(25., 10.);
+    m.up(70., 10., true);
+    assert_eq!(m.time(), 0.);
+    m.down(40., 10.);
+    m.up(75., 10., false);
+    assert_eq!(m.time(), m.duration() * 0.75);
+}
+
+#[test]
+fn wall_freezes_on_wave_and_brakes_before_open() {
+    let mut m = Model::new();
+    m.click(Action::Wall);
+    m.register(rect(300., 0., 200., 200.), Action::Select(1));
+    m.wheel(2., 840.);
+    m.down(320., 20.);
+    m.up(320., 20., false);
+    assert!(!m.stage.open);
+    m.down(320., 20.);
+    for x in [322., 320., 322., 320.] {
+        m.pointer(x, 20.);
+    }
+    m.up(320., 20., false);
+    assert!(!m.stage.open);
+    m.down(320., 20.);
+    m.pointer(388., 50.);
+    m.click(Action::Theme);
+    let origin = m.wall;
+    m.down(320., 20.);
+    m.pointer(402., 10.);
+    m.up(402., 10., false);
+    m.wheel(1., 840.);
+    m.tick(0.1);
+    assert!(!m.captured());
+    assert_eq!(m.wall, origin);
+    assert_eq!(m.velocity, (0., 0.));
+    m.tick(0.9);
+    m.down(320., 20.);
+    m.up(320., 20., false);
+    assert!(m.stage.open);
+}
+use crate::{media::Track, paint::rect};
+
+#[test]
+fn paused_lrc_click_preserves_milliseconds() {
+    let mut m = Model::new();
+    m.media.tracks.push(Track {
+        path: "sample.wav".into(),
+        title: String::new(),
+        artist: String::new(),
+        album: String::new(),
+        duration: 3600.,
+    });
+    m.media.duration = 3600.;
+    m.media.lyrics = vec![
+        (0.0, "起点".into()),
+        (1.010, "长度".into()),
+        (1202.003, "时间".into()),
+    ];
+    for i in [1, 2, 0] {
+        m.click(Action::Lyric(i));
+        assert_eq!(m.active(), i);
+        assert_eq!(m.media.position, m.lines()[i].0);
+        assert!(!m.playing());
+    }
+}
+
+#[test]
+fn stationary_large_lists_stop_rendering() {
+    for hz in [60., 120., 144., 240.] {
+        let mut m = Model::new();
+        m.scroll = 6400000.;
+        m.target = m.scroll + 94.;
+        for _ in 0..300 {
+            m.tick(1. / hz);
+        }
+        assert_eq!(m.scroll, m.target);
+        assert!(!m.animated());
+        let mut lyrics = Lyrics::default();
+        lyrics.reset(540000.);
+        lyrics.set_playing(false);
+        lyrics.wheel(1., 93.6);
+        for _ in 0..900 {
+            lyrics.tick(1. / hz, 0., 560000.);
+        }
+        assert!(!lyrics.moving());
+    }
+}
+
+#[test]
+fn grab_and_interruption_recover() {
+    for (distance, close) in [(0., true), (35., false), (95., false), (96., true)] {
+        let mut m = Model::new();
+        m.click(Action::Stage);
+        m.tick(0.4);
+        m.register(rect(450., 0., 100., 40.), Action::Grab);
+        m.down(500., 15.);
+        m.pointer(500., 15. + distance);
+        m.up(500., 15. + distance, false);
+        m.tick(0.4);
+        assert_eq!(m.stage.open, !close);
+        assert!(!m.stage.moving());
+    }
+}
+
+#[test]
+fn drag_does_not_click_and_sidebar_does_not_pan() {
+    let mut m = Model::new();
+    m.click(Action::Wall);
+    m.register(rect(0., 0., 120., 40.), Action::Select(0));
+    m.register(rect(300., 0., 120., 150.), Action::Select(1));
+    m.down(2., 2.);
+    m.pointer(56., 30.);
+    m.up(56., 30., false);
+    assert_eq!(m.wall, (0., 0.));
+    m.down(310., 20.);
+    m.pointer(380., 100.);
+    m.up(380., 100., false);
+    assert_ne!(m.wall, (0., 0.));
+    assert!(!m.stage.open);
+}
