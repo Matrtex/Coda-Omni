@@ -218,11 +218,22 @@ pub fn timer_for_loop(hidden: bool, scene: Option<&Scene>, m: &Model) -> MainTim
         loading,
         m.media.has_unsaved(),
     );
-    if !hidden && !matches!(base, MainTimer::Off) {
+    let skip_rem = m.shell.auto_skip.remaining();
+    if hidden {
+        if let Some(rem) = skip_rem {
+            let ms = (rem.as_millis() as u32).clamp(50, 500);
+            if matches!(base, MainTimer::Off) || ms < base.millis() {
+                return MainTimer::WakeMs(ms);
+            }
+        }
+        return base;
+    }
+    if !matches!(base, MainTimer::Off) {
         let wake = [
             m.shell.micro.marquee.dwell_remaining(),
             m.shell.scrolling.hold_remaining(),
             m.mosaic.suggest.debounce_pending(),
+            skip_rem,
         ]
         .into_iter()
         .flatten()
@@ -408,11 +419,8 @@ impl TimerDriver {
 pub struct ResizeContext<'a> {
     pub hwnd: HWND,
     pub visible: bool,
-    pub framed: bool,
     pub m: &'a mut Model,
-    pub scene: &'a mut Option<Scene>,
     pub size: &'a mut (u32, u32, u32, bool),
-    pub host: &'a mut platform::Host,
     pub redraw: &'a mut bool,
 }
 
@@ -447,7 +455,8 @@ impl Drop for InResizeGuard {
     }
 }
 
-/// 缩放重建或同步呈帧失败时销毁已损坏的 Scene，重置尺寸与重绘标志以触发主循环软渲染兜底。
+/// 缩放重建失败时销毁已损坏的 Scene，重置尺寸与重绘标志以触发主循环软渲染兜底。
+#[cfg(test)]
 fn reset_after_resize_failure<T>(
     scene: &mut Option<T>,
     size: &mut (u32, u32, u32, bool),
@@ -458,7 +467,7 @@ fn reset_after_resize_failure<T>(
     *redraw = true;
 }
 
-/// 在 DispatchMessageW 期间暴露单线程缩放上下文，确保模态拖拽边框触发的 WM_SIZE 立即同步重绘。
+/// 在 DispatchMessageW 期间暴露单线程缩放上下文，仅记录目标尺寸变化并标记重绘，避免在 WndProc 栈内阻塞 Present。
 pub fn with_resize_context<R>(ctx: &mut ResizeContext<'_>, f: impl FnOnce() -> R) -> R {
     let raw = std::ptr::from_mut(ctx).cast::<ResizeContext<'static>>();
     let prev = RESIZE_CTX.replace(raw);
@@ -466,7 +475,7 @@ pub fn with_resize_context<R>(ctx: &mut ResizeContext<'_>, f: impl FnOnce() -> R
     f()
 }
 
-/// 在 WM_SIZE 同步原地缩放交换链并立即绘制一帧，随后才 Commit DirectComposition，消除闪烁/黑帧。
+/// 在 WM_SIZE 仅更新最大化状态与脏标志，将 ResizeBuffers/Present 合并交由主循环单帧节拍调度。
 pub fn handle_wm_size(hwnd: HWND) {
     let Some(_in_resize) = InResizeGuard::enter() else {
         return;
@@ -489,32 +498,10 @@ pub fn handle_wm_size(hwnd: HWND) {
                     GetDpiForWindow(hwnd).max(96),
                     IsZoomed(hwnd).as_bool(),
                 );
-                if *ctx.size != now || ctx.scene.is_none() {
+                if *ctx.size != now {
                     ctx.m.wave = None;
                     ctx.m.shell.maximized = now.3;
-                    let layout =
-                        window_rect::FrameLayout::new(now.0, now.1, now.2, ctx.framed, now.3);
-                    let ready = if let Some(s) = ctx.scene.as_mut() {
-                        s.resize(layout).is_ok()
-                    } else if let Ok(s) = Scene::new_for_layout(hwnd, layout) {
-                        *ctx.scene = Some(s);
-                        true
-                    } else {
-                        false
-                    };
-                    if !ready {
-                        reset_after_resize_failure(ctx.scene, ctx.size, ctx.redraw);
-                        return;
-                    }
-                    *ctx.size = now;
-                    let presented = ctx.scene.as_mut().is_some_and(|s| s.frame_sync(ctx.m).is_ok());
-                    if presented {
-                        window_rect::remember_controls(ctx.m);
-                        let _ = ctx.host.sync_search(ctx.m);
-                        *ctx.redraw = false;
-                    } else {
-                        reset_after_resize_failure(ctx.scene, ctx.size, ctx.redraw);
-                    }
+                    *ctx.redraw = true;
                 }
             }
         }

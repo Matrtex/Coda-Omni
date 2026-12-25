@@ -60,13 +60,15 @@ impl Model {
         }
         if matches!(
             c,
-            Play(_)
-                | QueuePlay(_)
-                | Remote(..)
-                | Clear
-                | PlayLocalList(_)
-                | PlayShelf(..)
-                | PlayDiscovery(_)
+            Play(_) | PlayAll | QueuePlay(_) | Remote(..) | Clear | Remove(_)
+                | PlayLocalList(_) | PlayShelf(..) | PlayDiscovery(_) | FlowPlay
+        ) {
+            self.shell.auto_skip.cancel();
+        }
+        if matches!(
+            c,
+            Play(_) | QueuePlay(_) | Remote(..) | Clear
+                | PlayLocalList(_) | PlayShelf(..) | PlayDiscovery(_)
         ) {
             self.shell.flow.cancel_play();
         }
@@ -245,7 +247,7 @@ impl Model {
             ReleaseNotes | CopyQr(_) => self.shell.pending = Some(c),
             RefreshQr(id) => self.online.refresh_qr(id),
             DesktopUpdate(refresh) => self.online.update_desktop(refresh),
-            SyncLikes => self.online.sync_likes(),
+            SyncLikes => self.online.sync_likes_sorted(self.shell.prefs.favorites_sort),
             ReviewOldLikes(show) => {
                 self.shell.old_likes_scope = show.then(|| self.online.selected.clone())
             }
@@ -298,6 +300,15 @@ impl Model {
                     self.scroll = 0.;
                     self.target = 0.;
                     self.save();
+                    if self.online.ready
+                        && self.online.can_sync_likes()
+                        && (self.online.has_more_likes()
+                            || self.online.likes.pending > 0
+                            || self.online.likes.server_sorted)
+                    {
+                        self.media.clear_cloud_favorites();
+                        self.online.reload_likes_for_sort(sort);
+                    }
                 }
             }
             PanelThumb | LyricArea | FilterChip(_) => {}
@@ -358,6 +369,11 @@ impl Model {
                     && !self.shell.droplet.leaving
                 {
                     self.request_qualities();
+                } else if self.shell.droplet.active
+                    == Some(crate::stage::droplet::StageDroplet::Tools)
+                    && !self.shell.droplet.leaving
+                {
+                    self.prefetch_stage_comment_count();
                 }
             }
             CloseDroplet => self.shell.droplet.close(),

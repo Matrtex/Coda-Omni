@@ -289,6 +289,59 @@ module.exports.activate = function (coda) {
     assert_eq!(leg_artist["hasMore"], true);
     assert_eq!(leg_artist["items"].as_array().unwrap().len(), 2);
 
+    // 7. 跨平台聚合排序分页 /api/favorites/liked-songs 与单源 ?sort=titleAsc / addedAsc 稳定切片。
+    let sorted_single: Value = http
+        .get(format!("{base}/api/sources/legacy/liked-songs?offset=0&limit=3&sort=addedAsc"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sorted_single["sorted"], true);
+    assert_eq!(sorted_single["sort"], "addedAsc");
+    assert_eq!(sorted_single["total"], 5);
+    assert_eq!(sorted_single["items"][0]["id"], "l5");
+    assert_eq!(sorted_single["items"][1]["id"], "l4");
+
+    let fav_p1: Value = http
+        .get(format!(
+            "{base}/api/favorites/liked-songs?offset=0&limit=4&sort=titleAsc&sources=paged,legacy"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(fav_p1["sorted"], true);
+    assert_eq!(fav_p1["total"], 11);
+    assert_eq!(fav_p1["hasMore"], true);
+    assert_eq!(fav_p1["nextOffset"], 4);
+    let fav_p2: Value = http
+        .get(format!(
+            "{base}/api/favorites/liked-songs?offset=4&limit=10&sort=titleAsc&sources=paged,legacy"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(fav_p2["hasMore"], false);
+    let mut titles: Vec<String> = fav_p1["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(fav_p2["items"].as_array().unwrap().iter())
+        .map(|v| v["title"].as_str().unwrap().to_lowercase())
+        .collect();
+    assert_eq!(titles.len(), 11);
+    let mut expected = titles.clone();
+    expected.sort();
+    assert_eq!(titles, expected, "跨平台分页拼接结果必须严格保持全局歌名升序");
+    titles.clear();
+
     server.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }

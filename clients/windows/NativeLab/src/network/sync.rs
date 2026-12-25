@@ -2,6 +2,53 @@
 use super::*;
 
 impl Model {
+    pub(super) fn ingest_likes_pages(&mut self) -> bool {
+        let mut dirty = false;
+        let was_extending = self.online.likes.extend_queue;
+        let server_sorted = self.online.likes.server_sorted
+            && self.online.likes.sort == self.shell.prefs.favorites_sort;
+        for _ in 0..4 {
+            let Some(songs) = self.online.take_likes() else {
+                break;
+            };
+            let mut known = self
+                .media
+                .favorites
+                .iter()
+                .copied()
+                .collect::<std::collections::HashSet<_>>();
+            for s in songs {
+                let (liked_at, liked_rank) = (s.liked_at, s.liked_rank);
+                // 先补齐重启后缺失的信息，保留用户手动收藏的本地归属。
+                let i = self.prepare_catalog_song(s);
+                let added = known.insert(i);
+                if added {
+                    self.media.favorites.push(i);
+                    self.media.cloud_likes.insert(i);
+                    if self.online.likes.extend_queue && server_sorted {
+                        self.media.enqueue(i);
+                    }
+                }
+                self.media
+                    .record_favorite_meta(i, liked_at, liked_rank, added);
+            }
+            dirty = true;
+        }
+        self.online.complete_favorites_queue();
+        // 旧版未排序 Bridge 续载完成后，按当前排序一次性对齐播放队列（保留当前曲目与插播队列）。
+        if was_extending && !self.online.likes.extend_queue && !server_sorted {
+            let sorted = self.media.sorted_favorites(
+                self.shell.prefs.favorites_sort,
+                &self.shell.streams,
+                &self.online.plugins,
+            );
+            self.media.sync_favorites_queue(&sorted);
+            self.shell.favorites_cache = None;
+            dirty = true;
+        }
+        dirty
+    }
+
     pub fn sync_favorites(&mut self, push: bool) {
         let songs = self
             .media

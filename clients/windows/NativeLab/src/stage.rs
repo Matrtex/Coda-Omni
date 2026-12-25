@@ -13,6 +13,8 @@ mod tests;
 mod theme;
 
 pub(crate) use controls::{localized_quality_label, play_mode_glyph};
+#[cfg(test)]
+pub(crate) use controls::comment_badge_text as comment_badge_text_for_test;
 pub(crate) use inline::inline_panel;
 pub(crate) use layer_cache::StageLayerCache;
 
@@ -49,17 +51,13 @@ pub fn render(scene: &mut Scene, m: &mut Model) -> Result<()> {
     p.stage_palette(light)?;
     let layout = StageLayout::compute(w, h);
 
-    // 稳态仅歌词动效期间（含静息展开态水珠）复用静态舞台离屏层，避免 120Hz 全屏重绘光幕与封面。
+    // 稳态仅歌词与底控动效期间复用静态舞台离屏层，底控按钮与音量微气泡实时叠绘零击穿。
     if layer_cache::eligible(m, p, layered, &scene.stage_cache) && scene.overlay_bounds(m).is_none() {
-        let dim = if m.shell.droplet.active_if_visible().is_some() {
-            0.72
-        } else {
-            1.0
-        };
         layer_cache::render_cached_static(scene, m, &layout, theme, id, current)?;
         lyrics::render_right_column(&scene.p, m, &layout, theme, base, current, h)?;
-        dock::render_bottom_progress(&scene.p, m, &layout, theme, current, dim)?;
+        dock::render_bottom_dock(&scene.p, m, &layout, theme, id, current)?;
         scene.p.matrix(transform(1., 0., 0.));
+        render_stage_volume_hud(scene, m, &layout, light)?;
         if m.shell.droplet.visible() {
             droplet::render_droplet(scene, m, &layout, theme, id, current)?;
         }
@@ -168,6 +166,9 @@ pub fn render(scene: &mut Scene, m: &mut Model) -> Result<()> {
         p.pop();
     }
     p.matrix(transform(1., 0., 0.));
+    if m.stage.open && !layered && (f.scale - 1.0).abs() < 0.001 && f.y.abs() < 0.5 {
+        render_stage_volume_hud(scene, m, &layout, light)?;
+    }
     // 按需凝结液态玻璃水珠在图层与剪裁栈完全平衡后渲染，静息态零 GPU 表面与零模糊开销。
     if m.stage.open
         && !layered
@@ -178,6 +179,29 @@ pub fn render(scene: &mut Scene, m: &mut Model) -> Result<()> {
         droplet::render_droplet(scene, m, &layout, theme, id, current)?;
     }
     Ok(())
+}
+
+/// 舞台滚轮调节音量时在右下角音量图标正上方浮现与底栏一致的极简百分比微气泡。
+fn render_stage_volume_hud(
+    scene: &mut Scene,
+    m: &Model,
+    layout: &StageLayout,
+    light: bool,
+) -> Result<()> {
+    if m.shell.droplet.active_if_visible() == Some(droplet::StageDroplet::Volume)
+        || m.shell.micro.hud <= 0.
+    {
+        return Ok(());
+    }
+    let vcx = (layout.volume_trigger.left + layout.volume_trigger.right) * 0.5;
+    scene.volume_hud_centered(
+        m.media.volume(),
+        light,
+        vcx,
+        layout.volume_trigger.top + 8.,
+        m.shell.micro.hud,
+        1.0,
+    )
 }
 
 // 保留切歌打断时的混合权重，从上一帧而非上一首原图开始新过渡。

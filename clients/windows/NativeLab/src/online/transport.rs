@@ -1,9 +1,13 @@
-// 仅连接本次拉起的回环服务，复用会话与连接池并支持真正关闭句柄取消，逐行交付 NDJSON。
+// 仅连接本次拉起的回环服务：采用安全 TCP HTTP/1.1 与有界取消线程池，零跨线程句柄悬空且支持 404 不可用原因透传。
+#[path = "transport_http.rs"]
+mod http;
+
 use super::Result;
+use http::{HttpReader, Lines};
 use serde_json::Value;
 use std::{
-    ffi::c_void,
-    ptr::null_mut,
+    io::Write,
+    net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc, Mutex, OnceLock,
@@ -11,106 +15,62 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use windows::{
-    core::{w, HSTRING, PCWSTR},
-    Win32::Networking::WinHttp::*,
-};
 
-struct ActiveRequest {
-    handle: Mutex<Option<usize>>,
-}
+const CANCEL_POOL_WORKERS: usize = 4;
+const MAX_ERROR_BODY_BYTES: usize = 4096;
 
-impl ActiveRequest {
-    fn new(raw: *mut c_void) -> Result<Arc<Self>> {
-        if raw.is_null() {
-            Err("无法创建本机请求")
-        } else {
-            Ok(Arc::new(Self {
-                handle: Mutex::new(Some(raw as usize)),
-            }))
-        }
-    }
-
-    fn raw(&self) -> Option<*mut c_void> {
-        self.handle
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .map(|ptr| ptr as *mut c_void)
-    }
-
-    fn close(&self) {
-        if let Some(raw) = self.handle.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            unsafe {
-                let _ = WinHttpCloseHandle(raw as *mut c_void);
+fn cancel_pool() -> Option<&'static mpsc::Sender<Vec<Arc<TcpStream>>>> {
+    static TX: OnceLock<Option<mpsc::Sender<Vec<Arc<TcpStream>>>>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Vec<Arc<TcpStream>>>();
+        let shared = Arc::new(Mutex::new(rx));
+        let mut spawned = 0usize;
+        for _ in 0..CANCEL_POOL_WORKERS {
+            let jobs = shared.clone();
+            if thread::Builder::new()
+                .name("http-cancel".into())
+                .spawn(move || loop {
+                    let Ok(streams) = jobs.lock().unwrap_or_else(|e| e.into_inner()).recv() else {
+                        return;
+                    };
+                    for stream in streams {
+                        let _ = stream.shutdown(Shutdown::Both);
+                    }
+                })
+                .is_ok()
+            {
+                spawned += 1;
             }
         }
-    }
-}
-
-impl Drop for ActiveRequest {
-    fn drop(&mut self) {
-        self.close();
-    }
-}
-
-enum CloseJob {
-    Requests(Vec<Arc<ActiveRequest>>),
-    Internet(usize),
-}
-
-fn close_worker() -> Option<&'static mpsc::Sender<CloseJob>> {
-    static TX: OnceLock<Option<mpsc::Sender<CloseJob>>> = OnceLock::new();
-    TX.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<CloseJob>();
-        thread::Builder::new()
-            .name("winhttp-cancel".into())
-            .spawn(move || {
-                for job in rx {
-                    match job {
-                        CloseJob::Requests(list) => {
-                            for req in list {
-                                req.close();
-                            }
-                        }
-                        CloseJob::Internet(raw) => unsafe {
-                            let _ = WinHttpCloseHandle(raw as *mut c_void);
-                        },
-                    }
-                }
-            })
-            .ok()
-            .map(|_| tx)
+        (spawned > 0).then_some(tx)
     })
     .as_ref()
 }
 
-fn close_requests_async(handles: Vec<Arc<ActiveRequest>>) {
-    if handles.is_empty() {
+fn shutdown_streams_async(mut streams: Vec<Arc<TcpStream>>) {
+    if streams.is_empty() {
         return;
     }
-    if let Some(tx) = close_worker() {
-        let _ = tx.send(CloseJob::Requests(handles));
-    }
-}
-
-fn close_internet_async(raw: *mut c_void) {
-    if raw.is_null() {
-        return;
-    }
-    if let Some(tx) = close_worker() {
-        if tx.send(CloseJob::Internet(raw as usize)).is_ok() {
-            return;
+    if let Some(tx) = cancel_pool() {
+        match tx.send(streams) {
+            Ok(()) => return,
+            Err(mpsc::SendError(returned)) => streams = returned,
         }
     }
-    unsafe {
-        let _ = WinHttpCloseHandle(raw);
-    }
+    // 绝不在调用/UI 线程同步执行关闭回退，兜底派发独立短命线程。
+    let _ = thread::Builder::new()
+        .name("http-cancel-fb".into())
+        .spawn(move || {
+            for stream in streams {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        });
 }
 
-/// 分组取消令牌：标记失效并异步关闭在途 WinHTTP 请求句柄，严禁在 UI 线程同步阻塞等待网络 I/O。
+/// 分组取消令牌：标记失效并异步 shutdown 在途回环连接，保证零 UAF 且绝不阻塞 UI 线程。
 pub struct CancelToken {
     active: AtomicBool,
-    in_flight: Mutex<Vec<Arc<ActiveRequest>>>,
+    in_flight: Mutex<Vec<Arc<TcpStream>>>,
 }
 
 impl Default for CancelToken {
@@ -133,40 +93,27 @@ impl CancelToken {
 
     pub fn cancel(&self) {
         self.active.store(false, Ordering::Release);
-        let handles = {
+        let streams = {
             let mut list = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             std::mem::take(&mut *list)
         };
-        close_requests_async(handles);
+        shutdown_streams_async(streams);
     }
 
-    fn register(&self, req: &Arc<ActiveRequest>) -> bool {
+    fn register(&self, stream: &Arc<TcpStream>) -> bool {
         let mut list = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
         if !self.is_active() {
             drop(list);
-            req.close();
+            shutdown_streams_async(vec![stream.clone()]);
             return false;
         }
-        list.push(req.clone());
+        list.push(stream.clone());
         true
     }
 
-    fn unregister(&self, req: &Arc<ActiveRequest>) {
+    fn unregister(&self, stream: &Arc<TcpStream>) {
         let mut list = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-        list.retain(|item| !Arc::ptr_eq(item, req));
-    }
-}
-
-struct SharedInternet(*mut c_void);
-unsafe impl Send for SharedInternet {}
-unsafe impl Sync for SharedInternet {}
-
-impl Drop for SharedInternet {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            close_internet_async(self.0);
-            self.0 = null_mut();
-        }
+        list.retain(|item| !Arc::ptr_eq(item, stream));
     }
 }
 
@@ -174,42 +121,6 @@ struct ClientInner {
     port: u16,
     session_token: String,
     live: Arc<AtomicBool>,
-    // 先释放 connection 再释放 session，保持 WinHTTP 句柄父子关闭顺序。
-    connection: Option<SharedInternet>,
-    session: Option<SharedInternet>,
-}
-
-impl ClientInner {
-    fn new(port: u16, live: Arc<AtomicBool>, session_token: String) -> Self {
-        let (session, connection) = unsafe {
-            let sess = WinHttpOpen(
-                w!("Coda-Omni/Windows"),
-                WINHTTP_ACCESS_TYPE_NO_PROXY,
-                PCWSTR::null(),
-                PCWSTR::null(),
-                0,
-            );
-            if sess.is_null() {
-                (None, None)
-            } else {
-                let _ = WinHttpSetTimeouts(sess, 1000, 1000, 10_000, 35_000);
-                let conn = WinHttpConnect(sess, w!("127.0.0.1"), port, 0);
-                if conn.is_null() {
-                    let _ = WinHttpCloseHandle(sess);
-                    (None, None)
-                } else {
-                    (Some(SharedInternet(sess)), Some(SharedInternet(conn)))
-                }
-            }
-        };
-        Self {
-            port,
-            session_token,
-            live,
-            connection,
-            session,
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -221,9 +132,15 @@ pub struct Client {
 
 impl Client {
     pub fn new(port: u16, live: Arc<AtomicBool>, session: String) -> Self {
+        // 提前预热取消线程池，避免首次取消产生线程初始化开销。
+        let _ = cancel_pool();
         Self {
             port,
-            inner: Arc::new(ClientInner::new(port, live, session)),
+            inner: Arc::new(ClientInner {
+                port,
+                session_token: session,
+                live,
+            }),
             cancel: None,
         }
     }
@@ -252,6 +169,30 @@ impl Client {
         self.json("POST", path, payload)
     }
 
+    /// 供起播/切音质路径使用：保留 Bridge 在 404/4xx JSON 中返回的真实不可用说明，避免被误报为“不支持此操作”。
+    pub fn post_with_error_body(
+        &self,
+        path: &str,
+        payload: &Value,
+    ) -> std::result::Result<Value, String> {
+        let body = encode(payload).map_err(str::to_owned)?;
+        let mut bytes = Vec::new();
+        let mut error_body = Vec::new();
+        match self.read_inner("POST", path, &body, 16 << 20, 35_000, Some(&mut error_body), |chunk| {
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        }) {
+            Ok(()) => serde_json::from_slice(&bytes).map_err(|_| "服务响应格式无效".to_owned()),
+            Err(fallback) => {
+                if let Some(msg) = extract_playback_error_message(&error_body) {
+                    Err(msg)
+                } else {
+                    Err(fallback.to_owned())
+                }
+            }
+        }
+    }
+
     pub fn json(&self, method: &str, path: &str, payload: &Value) -> Result<Value> {
         self.send(method, path, &encode(payload)?)
     }
@@ -274,7 +215,7 @@ impl Client {
         receive_ms: i32,
     ) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
-        self.read(method, path, body, limit, receive_ms, |chunk| {
+        self.read_inner(method, path, body, limit, receive_ms, None, |chunk| {
             bytes.extend_from_slice(chunk);
             Ok(())
         })?;
@@ -293,12 +234,13 @@ impl Client {
             .transpose()?
             .unwrap_or_default();
         let mut lines = Lines::default();
-        self.read(
+        self.read_inner(
             if body.is_empty() { "GET" } else { "POST" },
             path,
             &body,
             32 << 20,
             35_000,
+            None,
             |chunk| lines.push(chunk, &mut deliver),
         )?;
         lines.push(b"\n", &mut deliver)?;
@@ -308,13 +250,15 @@ impl Client {
         Ok(())
     }
 
-    fn read(
+    #[allow(clippy::too_many_arguments)]
+    fn read_inner(
         &self,
         method: &str,
         path: &str,
         body: &[u8],
         limit: usize,
         receive_ms: i32,
+        error_out: Option<&mut Vec<u8>>,
         mut deliver: impl FnMut(&[u8]) -> Result<()>,
     ) -> Result<()> {
         if self.cancelled() {
@@ -327,49 +271,9 @@ impl Client {
         {
             return Err("桥接地址无效或服务已退出");
         }
-        let length = u32::try_from(body.len()).map_err(|_| "上传内容过大")?;
-        let headers = if path == "/api/plugins/install-zip" {
-            "Content-Type: application/octet-stream\r\n"
-        } else {
-            "Content-Type: application/json; charset=utf-8\r\n"
-        };
-        let headers: Vec<u16> = format!("{headers}X-Coda-Session: {}\r\n", self.inner.session_token)
-            .encode_utf16()
-            .collect();
+        let _length = u32::try_from(body.len()).map_err(|_| "上传内容过大")?;
         let start = Instant::now();
         let err = "连接插件服务失败或已超时";
-        let Some(conn) = self.inner.connection.as_ref() else {
-            return Err("无法创建本机请求");
-        };
-        let _ = self.inner.session.as_ref();
-        let _ = self.inner.port;
-
-        let req = unsafe {
-            ActiveRequest::new(WinHttpOpenRequest(
-                conn.0,
-                &HSTRING::from(method),
-                &HSTRING::from(path),
-                PCWSTR::null(),
-                PCWSTR::null(),
-                std::ptr::null(),
-                WINHTTP_FLAG_ESCAPE_DISABLE | WINHTTP_FLAG_ESCAPE_DISABLE_QUERY,
-            ))?
-        };
-        if let Some(token) = self.cancel.as_ref() {
-            if !token.register(&req) {
-                return Err("请求已取消");
-            }
-        }
-        struct Unregister<'a>(Option<&'a CancelToken>, &'a Arc<ActiveRequest>);
-        impl Drop for Unregister<'_> {
-            fn drop(&mut self) {
-                if let Some(t) = self.0 {
-                    t.unregister(self.1);
-                }
-            }
-        }
-        let _unreg = Unregister(self.cancel.as_deref(), &req);
-
         let cancel_or = |fallback: &'static str| {
             if self.cancelled() {
                 "请求已取消"
@@ -378,99 +282,140 @@ impl Client {
             }
         };
 
-        unsafe {
-            let Some(hreq) = req.raw() else {
+        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.inner.port);
+        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+            .map_err(|_| cancel_or(err))?;
+        let _ = stream.set_nodelay(true);
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+        // 采用短读切片超时配合总截止时间，保证 Windows 上异步取消在 <=150ms 内可靠中断挂起请求。
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(120)));
+        let stream = Arc::new(stream);
+        if let Some(token) = self.cancel.as_ref() {
+            if !token.register(&stream) {
                 return Err("请求已取消");
-            };
-            WinHttpSetTimeouts(hreq, 1000, 1000, 10_000, receive_ms).map_err(|_| cancel_or(err))?;
-            let disabled = WINHTTP_DISABLE_REDIRECTS
-                | WINHTTP_DISABLE_AUTHENTICATION
-                | WINHTTP_DISABLE_COOKIES;
-            WinHttpSetOption(
-                Some(hreq),
-                WINHTTP_OPTION_DISABLE_FEATURE,
-                Some(&disabled.to_ne_bytes()),
-            )
-            .map_err(|_| cancel_or(err))?;
-            if !self.alive() || self.cancelled() {
-                return Err(cancel_or(err));
-            }
-            WinHttpSendRequest(
-                hreq,
-                Some(&headers),
-                (!body.is_empty()).then(|| body.as_ptr().cast()),
-                length,
-                length,
-                0,
-            )
-            .map_err(|_| cancel_or(err))?;
-            WinHttpReceiveResponse(hreq, null_mut()).map_err(|_| cancel_or(err))?;
-            if self.cancelled() {
-                return Err("请求已取消");
-            }
-            let mut status = 0u32;
-            let mut size = 4;
-            WinHttpQueryHeaders(
-                hreq,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                PCWSTR::null(),
-                Some((&mut status as *mut u32).cast()),
-                &mut size,
-                null_mut(),
-            )
-            .map_err(|_| cancel_or(err))?;
-            if !(200..300).contains(&status) {
-                return Err(match status {
-                    401 | 403 if path == "/api/health" => "本机插件服务验证未通过，请重启应用",
-                    401 | 403 => "平台未授权，请先登录或检查权限",
-                    404 => "当前音乐源不支持此操作",
-                    413 => "上传内容过大",
-                    429 => "请求频繁，请稍后重试",
-                    504 => "音乐源响应超时，请稍后重试",
-                    _ => "操作未完成，请检查插件、网络或账号状态",
-                });
-            }
-            let mut buf = [0u8; 32768];
-            let mut total = 0usize;
-            let max_total = if receive_ms < 30_000 {
-                Duration::from_millis((receive_ms.max(1000) as u64) + 5_000)
-            } else {
-                Duration::from_secs(65)
-            };
-            loop {
-                if self.cancelled() {
-                    return Err("请求已取消");
-                }
-                if !self.alive() || start.elapsed() > max_total {
-                    return Err(err);
-                }
-                let mut available = 0;
-                WinHttpQueryDataAvailable(hreq, &mut available).map_err(|_| cancel_or(err))?;
-                if available == 0 {
-                    break;
-                }
-                let mut read = 0;
-                WinHttpReadData(
-                    hreq,
-                    buf.as_mut_ptr().cast(),
-                    available.min(buf.len() as u32),
-                    &mut read,
-                )
-                .map_err(|_| cancel_or(err))?;
-                if read == 0 {
-                    break;
-                }
-                if self.cancelled() {
-                    return Err("请求已取消");
-                }
-                total += read as usize;
-                if total > limit {
-                    return Err("服务返回内容过大");
-                }
-                deliver(&buf[..read as usize])?;
             }
         }
-        Ok(())
+        struct Unregister<'a>(Option<&'a CancelToken>, &'a Arc<TcpStream>);
+        impl Drop for Unregister<'_> {
+            fn drop(&mut self) {
+                if let Some(t) = self.0 {
+                    t.unregister(self.1);
+                }
+            }
+        }
+        let _unreg = Unregister(self.cancel.as_deref(), &stream);
+
+        let content_type = if path == "/api/plugins/install-zip" {
+            "application/octet-stream"
+        } else {
+            "application/json; charset=utf-8"
+        };
+        let header = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nContent-Type: {content_type}\r\nX-Coda-Session: {}\r\nContent-Length: {}\r\n\r\n",
+            self.inner.port,
+            self.inner.session_token,
+            body.len()
+        );
+        (&*stream)
+            .write_all(header.as_bytes())
+            .map_err(|_| cancel_or(err))?;
+        if !body.is_empty() {
+            (&*stream).write_all(body).map_err(|_| cancel_or(err))?;
+        }
+        if !self.alive() || self.cancelled() {
+            return Err(cancel_or(err));
+        }
+
+        let max_total = if receive_ms < 30_000 {
+            Duration::from_millis((receive_ms.max(1000) as u64) + 5_000)
+        } else {
+            Duration::from_secs(65)
+        };
+        let mut reader = HttpReader::new(stream.clone(), start, max_total);
+        let head = reader
+            .read_headers(&|| self.cancelled(), &|| self.alive())
+            .map_err(cancel_or)?;
+
+        if !(200..300).contains(&head.status) {
+            let mut err_buf = Vec::new();
+            let _ = reader.read_body(
+                &head,
+                MAX_ERROR_BODY_BYTES,
+                &|| self.cancelled(),
+                &|| self.alive(),
+                |chunk| {
+                    let room = MAX_ERROR_BODY_BYTES.saturating_sub(err_buf.len());
+                    if room > 0 {
+                        err_buf.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                    }
+                    Ok(())
+                },
+            );
+            let mapped = map_http_error(head.status, path, &err_buf);
+            if let Some(out) = error_out {
+                *out = err_buf;
+            }
+            return Err(mapped);
+        }
+
+        if head.status == 204 || method.eq_ignore_ascii_case("HEAD") {
+            return Ok(());
+        }
+        reader.read_body(
+            &head,
+            limit,
+            &|| self.cancelled(),
+            &|| self.alive(),
+            &mut deliver,
+        )
+    }
+}
+
+fn extract_playback_error_message(body: &[u8]) -> Option<String> {
+    let val: Value = serde_json::from_slice(body).ok()?;
+    let is_unavailable = val.get("status").and_then(Value::as_str) == Some("unavailable");
+    let msg = val
+        .get("message")
+        .and_then(Value::as_str)
+        .or_else(|| val.get("error").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    if !is_unavailable && msg.eq_ignore_ascii_case("Not Found") {
+        return None;
+    }
+    let clean: String = msg.chars().filter(|c| !c.is_control()).take(160).collect();
+    (!clean.is_empty()).then_some(clean)
+}
+
+pub(super) fn map_http_error(status: u16, path: &str, body: &[u8]) -> &'static str {
+    if status == 404 {
+        if let Ok(val) = serde_json::from_slice::<Value>(body) {
+            if val.get("status").and_then(Value::as_str) == Some("unavailable")
+                || path.starts_with("/api/playback/")
+                    && (val.get("message").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
+                        || val.get("error").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()))
+            {
+                return match val.get("reason").and_then(Value::as_str).unwrap_or("") {
+                    "vip_required" => "该曲目需要平台会员才能播放",
+                    "copyright_restricted" => "该曲目因版权限制暂无法播放",
+                    "region_locked" => "该曲目在当前地区暂不可播放",
+                    "drm_protected" => "该曲目受数字版权保护，暂无法播放",
+                    "login_required" => "请先登录该音乐平台后播放",
+                    "quality_unsupported" => "当前曲目暂不支持所选音质",
+                    "source_not_installed" => "该音源未安装或已停用",
+                    _ => "该曲目暂无法播放",
+                };
+            }
+        }
+        return "当前音乐源不支持此操作";
+    }
+    match status {
+        401 | 403 if path == "/api/health" => "本机插件服务验证未通过，请重启应用",
+        401 | 403 => "平台未授权，请先登录或检查权限",
+        413 => "上传内容过大",
+        429 => "请求频繁，请稍后重试",
+        504 => "音乐源响应超时，请稍后重试",
+        _ => "操作未完成，请检查插件、网络或账号状态",
     }
 }
 
@@ -491,78 +436,6 @@ pub fn escape(input: &str) -> String {
     encoded
 }
 
-#[derive(Default)]
-struct Lines {
-    partial: Vec<u8>,
-    seen: usize,
-    failed: bool,
-}
-
-impl Lines {
-    fn push(
-        &mut self,
-        mut chunk: &[u8],
-        deliver: &mut impl FnMut(Value) -> Result<()>,
-    ) -> Result<()> {
-        while !chunk.is_empty() {
-            let end = chunk
-                .iter()
-                .position(|&b| b == b'\n')
-                .unwrap_or(chunk.len());
-            if self.partial.len() + end > 8 << 20 {
-                return Err("单个音乐源响应过大");
-            }
-            self.partial.extend_from_slice(&chunk[..end]);
-            if end == chunk.len() {
-                break;
-            }
-            chunk = &chunk[end + 1..];
-            if !self.partial.iter().all(u8::is_ascii_whitespace) {
-                match serde_json::from_slice::<Value>(&self.partial) {
-                    Ok(row) if row.is_object() && row["failed"] != true => {
-                        deliver(row)?;
-                        self.seen += 1;
-                    }
-                    _ => self.failed = true,
-                }
-            }
-            self.partial.clear();
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn split_utf8_bad_source_and_missing_newline() {
-        let data = "{\"sourceId\":\"中文\"}\r\nbad\n{\"failed\":true}\n{\"sourceId\":\"late\"}";
-        let mut lines = Lines::default();
-        let mut received = Vec::new();
-        for part in data.as_bytes().chunks(2).chain([b"\n".as_slice()]) {
-            lines
-                .push(part, &mut |v| {
-                    received.push(v);
-                    Ok(())
-                })
-                .unwrap();
-        }
-        assert!(lines.failed);
-        assert_eq!(received.len(), 2);
-        assert_eq!(received[0]["sourceId"], "中文");
-        assert_eq!(received[1]["sourceId"], "late");
-        assert_eq!(escape("a/中文?&#"), "a%2F%E4%B8%AD%E6%96%87%3F%26%23");
-    }
-
-    #[test]
-    fn cancel_token_flips_immediately_and_offloads_cleanup_without_blocking() {
-        let token = CancelToken::new();
-        assert!(token.is_active());
-        let start = Instant::now();
-        token.cancel();
-        assert!(!token.is_active());
-        assert!(start.elapsed() < Duration::from_millis(50));
-        assert!(close_worker().is_some());
-    }
-}
+#[path = "transport_tests.rs"]
+mod tests;

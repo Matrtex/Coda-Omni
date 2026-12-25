@@ -249,6 +249,7 @@ impl Model {
     }
     pub fn click(&mut self, a: Action) {
         if matches!(a, Action::Step(_) | Action::Toggle | Action::Select(_)) {
+            self.shell.auto_skip.cancel();
             self.online.cancel_pending_card();
             self.shell.flow.cancel_play();
         }
@@ -290,6 +291,7 @@ impl Model {
                 self.stage.set_open(!self.stage.open);
                 if self.stage.open {
                     self.request_qualities();
+                    self.prefetch_stage_comment_count();
                 }
             }
             Action::Grab => {
@@ -332,6 +334,7 @@ impl Model {
                     }
                 }
                 self.stage.set_open(true);
+                self.prefetch_stage_comment_count();
             }
             Action::Lyric(i) => {
                 if let Some((t, _)) = self.lines().get(i) {
@@ -432,12 +435,22 @@ impl Model {
         let old = self.index();
         let sleeping = self.media.sleep_left() > 0;
         let mut dirty = self.media.poll();
+        if self.media.take_playback_ready() {
+            self.shell.auto_skip.reset_streak();
+        }
+        if let Some((idx, reason)) = self.media.take_terminal_failure() {
+            if idx == self.index() {
+                self.schedule_auto_skip(reason);
+                dirty = true;
+            }
+        }
         if sleeping && self.media.sleep_left() == 0 {
             self.cancel_resolution();
             self.online.stop_card_queue();
             self.shell.flow.cancel_play();
         }
         dirty |= self.update_shell(dt);
+        dirty |= self.poll_auto_skip();
         if old != self.index() {
             self.online.local_notes.clear();
             self.up(0., 0., true);

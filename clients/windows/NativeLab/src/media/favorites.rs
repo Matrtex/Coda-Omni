@@ -74,6 +74,16 @@ impl FavoriteSort {
             Self::PlatformDefault => "按平台",
         }
     }
+
+    pub const fn query_param(self) -> &'static str {
+        match self {
+            Self::AddedDesc => "addedDesc",
+            Self::AddedAsc => "addedAsc",
+            Self::TitleAsc => "titleAsc",
+            Self::ArtistAsc => "artistAsc",
+            Self::PlatformDefault => "platform",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -298,6 +308,17 @@ impl Media {
     pub fn prune_favorite_meta(&mut self) {
         let active: HashSet<usize> = self.favorites.iter().copied().collect();
         self.favorite_meta.retain(|i, _| active.contains(i));
+        self.favorites_revision = self.favorites_revision.wrapping_add(1);
+    }
+
+    /// 切换云端排序重载第一页前仅清空云端同步项，完整保留本地手动收藏。
+    pub fn clear_cloud_favorites(&mut self) {
+        if self.cloud_likes.is_empty() {
+            return;
+        }
+        let cloud = std::mem::take(&mut self.cloud_likes);
+        self.favorites.retain(|id| !cloud.contains(id));
+        self.favorite_meta.retain(|id, _| !cloud.contains(id));
         self.favorites_revision = self.favorites_revision.wrapping_add(1);
     }
 

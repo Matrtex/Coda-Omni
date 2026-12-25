@@ -399,14 +399,8 @@ impl Overlay {
         }
         self.anchor = next;
         if let Some(file) = &self.file {
-            if let Some(parent) = file.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let temp = file.with_extension("tmp");
             if let Ok(bytes) = serde_json::to_vec(&(self.anchor.x, self.anchor.y)) {
-                if fs::write(&temp, bytes).is_ok() {
-                    let _ = fs::rename(&temp, file);
-                }
+                crate::async_save::save_atomic(file.clone(), bytes);
             }
         }
     }

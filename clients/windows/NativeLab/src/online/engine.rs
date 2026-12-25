@@ -262,11 +262,12 @@ impl Online {
         }
         self.status = "正在启动插件服务…".into();
         self.root = dir.clone();
+        self.start_disk_cache_index();
         let (tx, rx) = mpsc::sync_channel(128);
         let start = || -> Result<Engine> {
             let pools = [
                 pool(6, 64)?,
-                pool(3, 16)?,
+                pool(6, 24)?,
                 pool(1, 16)?,
                 pool(8, 96)?,
                 pool(1, 4)?,
@@ -406,6 +407,7 @@ impl Online {
     }
 
     pub fn poll(&mut self) -> bool {
+        let mut changed = self.poll_disk_index();
         if self
             .runtime
             .0
@@ -425,7 +427,6 @@ impl Online {
             }
             return true;
         }
-        let mut changed = false;
         for _ in 0..48 {
             let Some(engine) = self.runtime.0.as_mut() else {
                 break;

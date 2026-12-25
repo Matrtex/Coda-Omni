@@ -1,16 +1,20 @@
-// 优先走 Rust 解码与原生音频回调，本地解码失败时切到 Windows 系统媒体引擎。
+// 优先走 Rust 解码与原生音频回调，本地解码失败时在独立后台线程运行 Windows 系统媒体引擎。
 
 use super::{library::local, stream::valid_ticket};
 use coda_native::audio::{Player, Snapshot, ENDED, FAILED, OPENING, READY};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 use windows::core::{Result, HSTRING};
 use windows::Foundation::{TimeSpan, TypedEventHandler, Uri};
 use windows::Media::Core::MediaSource;
-use windows::Media::Playback::{MediaPlaybackSession, MediaPlayer};
+use windows::Media::Playback::MediaPlayer;
 use windows::Storage::StorageFile;
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+const NO_SEEK: u64 = u64::MAX;
 
 pub(super) enum Output {
     Native(Player, Option<String>),
@@ -34,16 +38,13 @@ impl Output {
         if !ticket.map_or_else(|| local(path), valid_ticket) {
             return None;
         }
-        SystemPlayer::open(path, ticket).ok().map(Self::Windows)
+        SystemPlayer::open(path, ticket).map(Self::Windows)
     }
 
     pub fn snapshot(&mut self) -> Snapshot {
         match self {
             Self::Native(p, _) => p.snapshot(),
-            Self::Windows(p) => p.sample().unwrap_or_else(|_| Snapshot {
-                state: FAILED,
-                ..Default::default()
-            }),
+            Self::Windows(p) => p.snapshot(),
         }
     }
 
@@ -54,41 +55,75 @@ impl Output {
         let clamped = volume.clamp(0., 1.);
         match self {
             Self::Native(p, _) => p.set_volume(clamped),
-            Self::Windows(p) => {
-                let _ = p.player.SetVolume(clamped as f64);
-            }
+            Self::Windows(p) => p.set_volume(clamped),
         }
     }
 
     pub fn set_paused(&mut self, paused: bool) {
         match self {
             Self::Native(p, _) => p.set_paused(paused),
-            Self::Windows(p) => {
-                p.paused = paused;
-                if p.opened && p.play().is_err() {
-                    p.state.store(FAILED, Ordering::Release);
-                }
-            }
+            Self::Windows(p) => p.set_paused(paused),
         }
     }
 
     pub fn seek(&mut self, millis: u64) {
         match self {
             Self::Native(p, _) => p.seek(millis),
-            Self::Windows(p) => p.seek = Some(millis),
+            Self::Windows(p) => p.seek(millis),
         }
     }
 }
 
+struct SystemShared {
+    state: AtomicU32,
+    position_ms: AtomicU64,
+    duration_ms: AtomicU64,
+    volume_bits: AtomicU32,
+    paused: AtomicBool,
+    stopped: AtomicBool,
+    seek_ms: AtomicU64,
+    wake_lock: Mutex<u64>,
+    wake: Condvar,
+}
+
+impl SystemShared {
+    fn new() -> Self {
+        Self {
+            state: AtomicU32::new(OPENING),
+            position_ms: AtomicU64::new(0),
+            duration_ms: AtomicU64::new(0),
+            volume_bits: AtomicU32::new(0.0f32.to_bits()),
+            paused: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            seek_ms: AtomicU64::new(NO_SEEK),
+            wake_lock: Mutex::new(0),
+            wake: Condvar::new(),
+        }
+    }
+
+    fn notify(&self) {
+        let mut seq = self.wake_lock.lock().unwrap_or_else(|e| e.into_inner());
+        *seq = seq.wrapping_add(1);
+        self.wake.notify_all();
+    }
+
+    fn wait(&self, seen: &mut u64, timeout: Duration) {
+        let guard = self.wake_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if *guard != *seen {
+            *seen = *guard;
+            return;
+        }
+        let (next, _) = self
+            .wake
+            .wait_timeout(guard, timeout)
+            .unwrap_or_else(|e| e.into_inner());
+        *seen = *next;
+    }
+}
+
+/// 后台隔离的 WinRT MediaPlayer 句柄：UI 线程仅读写原子状态，析构零阻塞。
 pub(super) struct SystemPlayer {
-    player: MediaPlayer,
-    clock: MediaPlaybackSession,
-    state: Arc<AtomicU32>,
-    cancelled: Arc<AtomicBool>,
-    started: Instant,
-    paused: bool,
-    opened: bool,
-    seek: Option<u64>,
+    shared: Arc<SystemShared>,
 }
 
 fn mark_terminal(state: &AtomicU32, next: u32) {
@@ -102,125 +137,236 @@ fn mark_terminal(state: &AtomicU32, next: u32) {
 }
 
 impl SystemPlayer {
-    fn open(path: &Path, ticket: Option<&str>) -> Result<Self> {
-        let player = MediaPlayer::new()?;
-        player.SetAutoPlay(false)?;
-        // 等待用户音量或换流正式接管，预解码期间绝不能按系统默认音量输出。
-        player.SetVolume(0.)?;
-        let _ = player.CommandManager().and_then(|c| c.SetIsEnabled(false));
-        let clock = player.PlaybackSession()?;
-        let state = Arc::new(AtomicU32::new(OPENING));
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let opened = state.clone();
-        let opened_cancel = cancelled.clone();
-        player.MediaOpened(&TypedEventHandler::new(move |_, _| {
-            if !opened_cancel.load(Ordering::Acquire) {
-                let _ =
-                    opened.compare_exchange(OPENING, READY, Ordering::AcqRel, Ordering::Acquire);
-            }
-            Ok(())
-        }))?;
-        let ended = state.clone();
-        let ended_cancel = cancelled.clone();
-        player.MediaEnded(&TypedEventHandler::new(move |_, _| {
-            if !ended_cancel.load(Ordering::Acquire) {
-                mark_terminal(&ended, ENDED);
-            }
-            Ok(())
-        }))?;
-        let failed = state.clone();
-        let failed_cancel = cancelled.clone();
-        player.MediaFailed(&TypedEventHandler::new(move |_, _| {
-            if !failed_cancel.load(Ordering::Acquire) {
-                mark_terminal(&failed, FAILED);
-            }
-            Ok(())
-        }))?;
-        if let Some(ticket) = ticket {
-            let uri = Uri::CreateUri(&HSTRING::from(ticket))?;
-            let source = MediaSource::CreateFromUri(&uri)?;
-            player.SetSource(&source)?;
-        } else {
-            // 保留 Windows 文件路径语义，避免 #、% 和非 ASCII 文件名被 URI 解析器改写。
-            let native = path
-                .to_string_lossy()
-                .trim_start_matches(r"\\?\")
-                .replace('/', "\\");
-            let request = StorageFile::GetFileFromPathAsync(&HSTRING::from(native))?;
-            let target = player.clone();
-            let completion = state.clone();
-            let pending_cancel = cancelled.clone();
-            request.when(move |file| {
-                if pending_cancel.load(Ordering::Acquire)
-                    || completion.load(Ordering::Acquire) != OPENING
-                {
-                    return;
+    fn open(path: &Path, ticket: Option<&str>) -> Option<Self> {
+        let shared = Arc::new(SystemShared::new());
+        let bg = shared.clone();
+        let path_owned = path.to_path_buf();
+        let ticket_owned = ticket.map(str::to_owned);
+        thread::Builder::new()
+            .name("coda-sys-audio".into())
+            .spawn(move || {
+                let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
+                if run_system_worker(&bg, &path_owned, ticket_owned.as_deref()).is_err() {
+                    mark_terminal(&bg.state, FAILED);
                 }
-                let open = file
-                    .and_then(|f| MediaSource::CreateFromStorageFile(&f))
-                    .and_then(|s| target.SetSource(&s));
-                if open.is_err() {
-                    mark_terminal(&completion, FAILED);
+                if com_ok {
+                    unsafe { CoUninitialize() };
                 }
-            })?;
-        }
-        Ok(Self {
-            player,
-            clock,
-            state,
-            cancelled,
-            started: Instant::now(),
-            paused: false,
-            opened: false,
-            seek: None,
-        })
+            })
+            .ok()?;
+        Some(Self { shared })
     }
 
-    fn play(&self) -> Result<()> {
-        if self.paused {
-            self.player.Pause()
+    fn snapshot(&self) -> Snapshot {
+        let state = self.shared.state.load(Ordering::Acquire);
+        let pending_seek = self.shared.seek_ms.load(Ordering::Acquire);
+        let position_ms = if pending_seek != NO_SEEK {
+            pending_seek
         } else {
-            self.player.Play()
-        }
-    }
-
-    fn sample(&mut self) -> Result<Snapshot> {
-        let mut state = self.state.load(Ordering::Acquire);
-        if state == OPENING && self.started.elapsed() > Duration::from_secs(15) {
-            self.cancelled.store(true, Ordering::Release);
-            mark_terminal(&self.state, FAILED);
-            state = self.state.load(Ordering::Acquire);
-        }
-        let mut position_ms = self.seek.unwrap_or(0);
-        let mut duration_ms = 0;
-        if state == READY {
-            if let Some(ms) = self.seek.take() {
-                let capped = ms.min(i64::MAX as u64 / 10_000) as i64;
-                self.clock.SetPosition(TimeSpan {
-                    Duration: capped.saturating_mul(10_000),
-                })?;
-                position_ms = capped as u64;
-            } else {
-                position_ms = self.clock.Position()?.Duration.max(0) as u64 / 10_000;
-            }
-            if !self.opened {
-                self.opened = true;
-                self.play()?;
-            }
-            duration_ms = self.clock.NaturalDuration()?.Duration.max(0) as u64 / 10_000;
-        }
-        Ok(Snapshot {
+            self.shared.position_ms.load(Ordering::Acquire)
+        };
+        let duration_ms = self.shared.duration_ms.load(Ordering::Acquire);
+        Snapshot {
             state,
             position_ms,
             duration_ms,
-        })
+        }
+    }
+
+    fn set_volume(&self, volume: f32) {
+        self.shared
+            .volume_bits
+            .store(volume.to_bits(), Ordering::Release);
+        self.shared.notify();
+    }
+
+    fn set_paused(&self, paused: bool) {
+        self.shared.paused.store(paused, Ordering::Release);
+        self.shared.notify();
+    }
+
+    fn seek(&self, millis: u64) {
+        self.shared.seek_ms.store(millis, Ordering::Release);
+        self.shared.notify();
     }
 }
 
 impl Drop for SystemPlayer {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
-        let _ = self.player.Pause();
-        let _ = self.player.Close();
+        // 严禁在 UI STA 线程同步调用 MediaPlayer::Close()，仅翻转原子退出标记并唤醒后台销毁。
+        self.shared.stopped.store(true, Ordering::Release);
+        self.shared.notify();
+    }
+}
+
+fn run_system_worker(shared: &Arc<SystemShared>, path: &Path, ticket: Option<&str>) -> Result<()> {
+    let player = MediaPlayer::new()?;
+    struct PlayerCloser(MediaPlayer);
+    impl Drop for PlayerCloser {
+        fn drop(&mut self) {
+            let _ = self.0.Pause();
+            let _ = self.0.Close();
+        }
+    }
+    let _closer = PlayerCloser(player.clone());
+
+    player.SetAutoPlay(false)?;
+    // 等待用户音量或换流正式接管，预解码期间绝不能按系统默认音量输出。
+    player.SetVolume(0.)?;
+    let _ = player.CommandManager().and_then(|c| c.SetIsEnabled(false));
+    let clock = player.PlaybackSession()?;
+
+    let opened_shared = shared.clone();
+    player.MediaOpened(&TypedEventHandler::new(move |_, _| {
+        if !opened_shared.stopped.load(Ordering::Acquire) {
+            let _ = opened_shared.state.compare_exchange(
+                OPENING,
+                READY,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+            opened_shared.notify();
+        }
+        Ok(())
+    }))?;
+    let ended_shared = shared.clone();
+    player.MediaEnded(&TypedEventHandler::new(move |_, _| {
+        if !ended_shared.stopped.load(Ordering::Acquire) {
+            mark_terminal(&ended_shared.state, ENDED);
+            ended_shared.notify();
+        }
+        Ok(())
+    }))?;
+    let failed_shared = shared.clone();
+    player.MediaFailed(&TypedEventHandler::new(move |_, _| {
+        if !failed_shared.stopped.load(Ordering::Acquire) {
+            mark_terminal(&failed_shared.state, FAILED);
+            failed_shared.notify();
+        }
+        Ok(())
+    }))?;
+
+    if shared.stopped.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    if let Some(ticket) = ticket {
+        let uri = Uri::CreateUri(&HSTRING::from(ticket))?;
+        let source = MediaSource::CreateFromUri(&uri)?;
+        player.SetSource(&source)?;
+    } else {
+        // 保留 Windows 文件路径语义，避免 #、% 和非 ASCII 文件名被 URI 解析器改写。
+        let native = path
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .replace('/', "\\");
+        let request = StorageFile::GetFileFromPathAsync(&HSTRING::from(native))?;
+        let target = player.clone();
+        let pending_shared = shared.clone();
+        request.when(move |file| {
+            if pending_shared.stopped.load(Ordering::Acquire)
+                || pending_shared.state.load(Ordering::Acquire) != OPENING
+            {
+                return;
+            }
+            let open = file
+                .and_then(|f| MediaSource::CreateFromStorageFile(&f))
+                .and_then(|s| target.SetSource(&s));
+            if open.is_err() {
+                mark_terminal(&pending_shared.state, FAILED);
+                pending_shared.notify();
+            }
+        })?;
+    }
+
+    let started = Instant::now();
+    let mut applied_volume_bits = 0.0f32.to_bits();
+    let mut applied_paused: Option<bool> = None;
+    let mut seen_seq = 0u64;
+
+    while !shared.stopped.load(Ordering::Acquire) {
+        let mut state = shared.state.load(Ordering::Acquire);
+        if state == OPENING && started.elapsed() > Duration::from_secs(15) {
+            mark_terminal(&shared.state, FAILED);
+            break;
+        }
+        let vol_bits = shared.volume_bits.load(Ordering::Acquire);
+        if vol_bits != applied_volume_bits {
+            let vol = f32::from_bits(vol_bits).clamp(0., 1.);
+            let _ = player.SetVolume(vol as f64);
+            applied_volume_bits = vol_bits;
+        }
+        if state == READY {
+            let pending_seek = shared.seek_ms.swap(NO_SEEK, Ordering::AcqRel);
+            if pending_seek != NO_SEEK {
+                let capped = pending_seek.min(i64::MAX as u64 / 10_000) as i64;
+                if clock
+                    .SetPosition(TimeSpan {
+                        Duration: capped.saturating_mul(10_000),
+                    })
+                    .is_err()
+                {
+                    mark_terminal(&shared.state, FAILED);
+                    break;
+                }
+                shared.position_ms.store(capped as u64, Ordering::Release);
+            } else if let Ok(pos) = clock.Position() {
+                let ms = pos.Duration.max(0) as u64 / 10_000;
+                shared.position_ms.store(ms, Ordering::Release);
+            }
+            if let Ok(dur) = clock.NaturalDuration() {
+                let ms = dur.Duration.max(0) as u64 / 10_000;
+                if ms > 0 {
+                    shared.duration_ms.store(ms, Ordering::Release);
+                }
+            }
+            let want_paused = shared.paused.load(Ordering::Acquire);
+            if applied_paused != Some(want_paused) {
+                let res = if want_paused {
+                    player.Pause()
+                } else {
+                    player.Play()
+                };
+                if res.is_err() {
+                    mark_terminal(&shared.state, FAILED);
+                    break;
+                }
+                applied_paused = Some(want_paused);
+            }
+        }
+        state = shared.state.load(Ordering::Acquire);
+        if matches!(state, ENDED | FAILED) {
+            break;
+        }
+        let poll_interval = if state == READY && !shared.paused.load(Ordering::Acquire) {
+            Duration::from_millis(25)
+        } else {
+            Duration::from_millis(80)
+        };
+        shared.wait(&mut seen_seq, poll_interval);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_player_handle_drop_is_non_blocking_atomic_flip() {
+        let shared = Arc::new(SystemShared::new());
+        let handle = SystemPlayer {
+            shared: shared.clone(),
+        };
+        handle.set_volume(0.6);
+        handle.set_paused(true);
+        handle.seek(12_345);
+        let snap = handle.snapshot();
+        assert_eq!(snap.state, OPENING);
+        assert_eq!(snap.position_ms, 12_345);
+        assert!(!shared.stopped.load(Ordering::Acquire));
+        let start = Instant::now();
+        drop(handle);
+        assert!(shared.stopped.load(Ordering::Acquire));
+        assert!(start.elapsed() < Duration::from_millis(10));
     }
 }

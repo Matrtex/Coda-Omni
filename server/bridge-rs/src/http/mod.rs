@@ -4,6 +4,7 @@ pub mod auth;
 pub mod bootstrap;
 pub mod desktop_auth;
 pub mod discovery;
+mod favorites_sort;
 mod image_cache;
 mod liked_time;
 mod media;
@@ -201,6 +202,7 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/sources/{id}/invoke", post(sources::invoke_source))
         .route("/api/sources/{id}/library", get(sources::get_source_library))
         .route("/api/sources/{id}/liked-songs", get(sources::get_source_liked_songs_page))
+        .route("/api/favorites/liked-songs", get(favorites_sort::get_favorites_liked_songs_page))
         .route("/api/auth/summary", get(auth::get_auth_summary))
         .route("/api/sources/{id}/auth/state", get(auth::get_source_auth_state))
         .route("/api/sources/{id}/auth/qr/create", post(auth::create_qr_login))
@@ -293,6 +295,7 @@ async fn health(State(st): State<Arc<BridgeState>>) -> Response {
         "playlistGrouping": true,
         "strictSourcePlayback": true,
         "pagedLibrary": true,
+        "sortedFavorites": true,
         "strictSourceDetail": true,
         "platformProfiles": true,
         "builtinPlatformCount": 0,

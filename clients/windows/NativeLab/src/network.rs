@@ -347,6 +347,29 @@ impl Model {
             self.online.refresh_qualities(song.clone());
         }
     }
+    /// 仅在播放舞台展开时异步预取当前曲目评论总数，非舞台态零请求。
+    pub fn prefetch_stage_comment_count(&mut self) {
+        if !self.stage.open {
+            return;
+        }
+        let active = self.index();
+        let song = self
+            .shell
+            .current
+            .as_ref()
+            .filter(|(id, _)| *id == active)
+            .map(|(_, s)| s.clone())
+            .or_else(|| {
+                self.media
+                    .queue
+                    .contains(&active)
+                    .then(|| self.shell.streams.get(&active).cloned())
+                    .flatten()
+            });
+        if let Some(song) = song {
+            self.online.prefetch_comment_count(song);
+        }
+    }
     pub fn request_comments(&mut self, latest: bool) {
         self.online.comments_latest = latest;
         self.online.comment_total = 0;
@@ -362,7 +385,7 @@ impl Model {
             self.online.comments.clear();
         }
     }
-    fn prepare_catalog_song(&mut self, mut song: Song) -> usize {
+    pub(super) fn prepare_catalog_song(&mut self, mut song: Song) -> usize {
         let identity = key(&song);
         if let Some(previous) = self
             .media
@@ -402,33 +425,7 @@ impl Model {
         self.online
             .refill_card_queue(&self.media.queue, self.media.current);
         let mut dirty = self.online.poll();
-        for _ in 0..4 {
-            let Some(songs) = self.online.take_likes() else {
-                break;
-            };
-            let mut known = self
-                .media
-                .favorites
-                .iter()
-                .copied()
-                .collect::<std::collections::HashSet<_>>();
-            for s in songs {
-                let (liked_at, liked_rank) = (s.liked_at, s.liked_rank);
-                // 先补齐重启后缺失的信息，保留用户手动收藏的本地归属。
-                let i = self.prepare_catalog_song(s);
-                let added = known.insert(i);
-                if added {
-                    self.media.favorites.push(i);
-                    self.media.cloud_likes.insert(i);
-                    if self.online.likes.extend_queue {
-                        self.media.enqueue(i);
-                    }
-                }
-                self.media.record_favorite_meta(i, liked_at, liked_rank, added);
-            }
-            dirty = true;
-        }
-        self.online.complete_favorites_queue();
+        dirty |= self.ingest_likes_pages();
         if let Some(songs) = self.online.snapshot.take() {
             for s in songs.into_iter().rev() {
                 let liked_at = s.liked_at;
@@ -497,15 +494,19 @@ impl Model {
             }
         }
         if let Some(error) = self.online.take_quality_error() {
-            if self
-                .shell
-                .resolve
-                .as_ref()
-                .is_some_and(|(_, q)| q.is_some())
-            {
+            if self.shell.resolve.as_ref().is_some_and(|(_, q)| q.is_some()) {
                 self.shell.resolve = None;
             }
             self.shell.notice(error);
+            dirty = true;
+        }
+        if let Some((err_key, error)) = self.online.take_playback_error() {
+            if self.shell.resolve.as_ref().is_some_and(|(_, q)| q.is_none())
+                || self.shell.streams.get(&self.index()).is_some_and(|s| key(s) == err_key)
+            {
+                self.shell.resolve = None;
+                self.schedule_auto_skip(error);
+            }
             dirty = true;
         }
         if let Some(p) = self.online.take_playback() {
@@ -536,6 +537,7 @@ impl Model {
                     self.shell.current = Some((i, song));
                     if self.stage.open {
                         self.request_qualities();
+                        self.prefetch_stage_comment_count();
                     }
                     if self.shell.panel == Some(Panel::Comments) && !self.shell.leaving {
                         self.request_comments(self.online.comments_latest);

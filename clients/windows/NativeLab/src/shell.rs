@@ -1,4 +1,5 @@
 // 页面导航、可逆弹层动画、曲目操作与配置持久化。
+pub(crate) mod auto_skip;
 mod commands;
 mod edit;
 mod navigation;
@@ -187,6 +188,7 @@ pub struct Shell {
     flow_wheel: f64,
     pub carousels: crate::pages::carousel::Carousels,
     pub resolve: Option<(usize, Option<String>)>,
+    pub auto_skip: auto_skip::AutoSkipState,
     pub fetch: Option<crate::network::Fetch>,
     pub saved_search: Option<crate::network::SearchState>,
     pub edit: Option<Edit>,
@@ -322,10 +324,7 @@ impl Model {
         if let Some(dir) = &self.shell.folder {
             let path = dir.join("preferences.json");
             if let Ok(v) = serde_json::to_vec(&self.shell.prefs) {
-                let temp = path.with_extension("tmp");
-                if std::fs::write(&temp, v).is_ok() {
-                    let _ = std::fs::rename(temp, path);
-                }
+                crate::async_save::save_atomic(path, v);
             }
         }
     }
@@ -379,7 +378,8 @@ impl Model {
             self.stage.set_open(false);
         }
         if page == Page::Favorites && self.online.likes.message.is_empty() {
-            self.online.load_first_likes();
+            self.online
+                .load_first_likes_sorted(self.shell.prefs.favorites_sort);
         }
         if page == Page::Discover {
             self.shell.fetch = None;

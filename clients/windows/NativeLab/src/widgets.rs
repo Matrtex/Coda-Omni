@@ -226,6 +226,25 @@ impl Scene {
         Ok(())
     }
 
+    /// 绘制调节音量时浮现于指定中心点正上方的极简数值微气泡（供播放舞台滚轮音量复用）。
+    pub fn volume_hud_centered(
+        &mut self,
+        volume: f32,
+        light: bool,
+        center_x: f32,
+        anchor_top: f32,
+        hud_ttl: f32,
+        opacity: f32,
+    ) -> Result<()> {
+        if hud_ttl <= 0. || opacity <= 0.001 {
+            return Ok(());
+        }
+        let text = format!("{:.0}%", volume * 100.);
+        let w = (text.len() as f32 * 6.5 + 16.).max(36.);
+        let right = (center_x + w * 0.5).clamp(w + 12., (self.w - 12.).max(w + 12.));
+        self.volume_hud(volume, light, right, anchor_top, hud_ttl, opacity)
+    }
+
     /// 绘制调节音量时浮现于右侧上方的极简数值微气泡（对齐 FloatingPlayerBarView VolumeHudPill）。
     pub fn volume_hud(
         &mut self,

@@ -94,3 +94,49 @@ fn handle_wheel_marks_dirty_on_track_menu_hwheel_and_routes_stage_quality_drople
     assert!(handle_wheel(&mut m, 1.0, 840., false, false));
     assert!(m.shell.droplet.scroll_to > 0.);
 }
+
+#[test]
+fn stage_wheel_on_volume_icon_adjusts_volume_triggers_hud_and_returns_to_idle() {
+    use crate::{
+        model::Action,
+        shell::Cmd,
+        stage::{droplet::StageDroplet, layout::StageLayout},
+    };
+    let mut m = Model::fixture();
+    m.click(Action::Stage);
+    for _ in 0..35 {
+        m.tick(0.02);
+    }
+    assert!(m.stage.open && !m.stage.moving() && !m.playing());
+    let layout = StageLayout::compute(1300., 840.);
+    m.hotspots.clear();
+    m.register(
+        layout.volume_trigger,
+        Action::Do(Cmd::StageDroplet(StageDroplet::Volume)),
+    );
+    m.cursor = (
+        (layout.volume_trigger.left + layout.volume_trigger.right) * 0.5,
+        (layout.volume_trigger.top + layout.volume_trigger.bottom) * 0.5,
+    );
+    let before = m.media.volume();
+    assert!(handle_wheel(&mut m, -1.0, 840., false, false));
+    assert!(m.media.volume() > before);
+    assert!(m.shell.micro.hud > 0.9);
+    assert!(m.animated());
+
+    // 约 1 秒后微气泡自然淡出归零，静止舞台不再产生任何空闲重绘。
+    for _ in 0..70 {
+        m.tick(0.02);
+    }
+    assert_eq!(m.shell.micro.hud, 0.0);
+    assert!(!m.animated());
+}
+
+#[test]
+fn comment_badge_formats_exact_hundreds_thousands_and_ten_thousands() {
+    assert_eq!(crate::stage::comment_badge_text_for_test(0), None);
+    assert_eq!(crate::stage::comment_badge_text_for_test(88).as_deref(), Some("88"));
+    assert_eq!(crate::stage::comment_badge_text_for_test(1200).as_deref(), Some("999+"));
+    assert_eq!(crate::stage::comment_badge_text_for_test(12_345).as_deref(), Some("1.2万"));
+    assert_eq!(crate::stage::comment_badge_text_for_test(150_000).as_deref(), Some("9.9万+"));
+}

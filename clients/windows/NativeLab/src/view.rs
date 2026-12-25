@@ -151,8 +151,10 @@ impl Scene {
         self.render_frame(m, None, true, false, wait_for_frame)
     }
 
-    /// 供 WM_SIZE 同步重绘使用：原地缩放后立即完整绘制并原子 Commit，避免缩放闪白或等待阻塞。
+    #[allow(dead_code)]
+    /// 供缩放同步重绘路径使用：先尝试非阻塞平衡帧延迟信号量，再原地提交一帧。
     pub fn frame_sync(&mut self, m: &mut Model) -> Result<()> {
+        let _ = self.gpu.wait_frame(0);
         let _ = self.render_frame(m, None, false, true, false)?;
         Ok(())
     }

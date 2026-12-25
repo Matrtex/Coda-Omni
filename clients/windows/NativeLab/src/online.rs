@@ -393,6 +393,8 @@ pub struct Online {
     pub comments_has_more: bool,
     pub comments_loading_more: bool,
     comment_cursor: Option<comments::CommentCursor>,
+    comment_count_cache: std::collections::HashMap<String, usize>,
+    comment_count_requested: Option<String>,
     pub qualities: Vec<String>,
     pub quality_options: Vec<QualityOption>,
     pub supports_quality_switch: bool,

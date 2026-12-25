@@ -33,6 +33,7 @@ pub(super) struct QualityState {
     refresh_after: Option<Instant>,
     playback_fallback: Vec<QualityOption>,
     error: Option<String>,
+    playback_error: Option<(String, String)>,
 }
 
 impl QualityState {
@@ -42,6 +43,7 @@ impl QualityState {
         self.refresh_after = None;
         self.playback_fallback.clear();
         self.error = None;
+        self.playback_error = None;
     }
 
     pub(super) fn invalidate_cache(&mut self) {
@@ -51,6 +53,10 @@ impl QualityState {
 
     pub(super) fn take_error(&mut self) -> Option<String> {
         self.error.take()
+    }
+
+    pub(super) fn take_playback_error(&mut self) -> Option<(String, String)> {
+        self.playback_error.take()
     }
 
     pub(super) fn matches_or_empty(&self, active_key: &str) -> bool {
@@ -169,6 +175,10 @@ impl Online {
         self.quality_state.take_error()
     }
 
+    pub fn take_playback_error(&mut self) -> Option<(String, String)> {
+        self.quality_state.take_playback_error()
+    }
+
     pub fn play(&mut self, song: Song, quality: &str) {
         self.resolve_song(song, quality, false);
     }
@@ -182,6 +192,7 @@ impl Online {
         } else {
             self.cancel_playback();
         }
+        let active_key = song_key(&song);
         if !self
             .plugins
             .iter()
@@ -190,11 +201,12 @@ impl Online {
             self.status = "该音源已停用或被移除".into();
             if switching {
                 self.quality_state.error = Some(self.status.clone());
+            } else if self.ready {
+                self.quality_state.playback_error = Some((active_key, self.status.clone()));
             }
             return;
         }
         let source_id = song.source.clone();
-        let active_key = song_key(&song);
         self.playing_source.clone_from(&source_id);
         self.quality_state.song_key.clone_from(&active_key);
         let requested = quality.trim().to_string();
@@ -204,7 +216,7 @@ impl Online {
         self.status = if switching { "正在切换音质…" } else { "" }.into();
         self.submit(Group::Playback, move |task| {
             let automatic = requested.is_empty();
-            let root = match task.http.post(
+            let root = match task.http.post_with_error_body(
                 "/api/playback/resolve",
                 &json!({
                     "song": payload,
@@ -216,14 +228,16 @@ impl Online {
             ) {
                 Ok(v) => v,
                 Err(e) => {
-                    if switching {
-                        let _ = task.deliver(move |o| {
-                            if o.quality_state.song_key == active_key {
-                                o.quality_state.error = Some(e.to_string());
+                    let _ = task.deliver(move |o| {
+                        if o.quality_state.song_key == active_key {
+                            if switching {
+                                o.quality_state.error = Some(e);
+                            } else {
+                                o.quality_state.playback_error = Some((active_key, e));
                             }
-                        });
-                    }
-                    return Err(e);
+                        }
+                    });
+                    return Ok(());
                 }
             };
             let url = match ticket(
@@ -234,14 +248,17 @@ impl Online {
             ) {
                 Ok(u) => u,
                 Err(e) => {
-                    if switching {
-                        let _ = task.deliver(move |o| {
-                            if o.quality_state.song_key == active_key {
-                                o.quality_state.error = Some(e.to_string());
+                    let msg = e.to_string();
+                    let _ = task.deliver(move |o| {
+                        if o.quality_state.song_key == active_key {
+                            if switching {
+                                o.quality_state.error = Some(msg);
+                            } else {
+                                o.quality_state.playback_error = Some((active_key, msg));
                             }
-                        });
-                    }
-                    return Err(e);
+                        }
+                    });
+                    return Ok(());
                 }
             };
             let has_qualities = root["availableQualities"].is_array();
@@ -424,6 +441,7 @@ impl Online {
         self.comments_has_more = false;
         self.comments_loading_more = false;
         self.comment_cursor = None;
+        self.comment_count_requested = None;
         self.qualities.clear();
         self.quality_options.clear();
         self.supports_quality_switch = false;

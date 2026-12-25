@@ -77,9 +77,14 @@ pub(super) fn has_quality_menu(m: &Model, remote: bool) -> bool {
     remote && m.online.supports_quality_switch && !m.online.qualities.is_empty()
 }
 
-pub(super) fn comment_badge_text(count: usize) -> Option<String> {
+pub(crate) fn comment_badge_text(count: usize) -> Option<String> {
     if count == 0 {
         None
+    } else if count >= 100_000 {
+        Some("9.9万+".into())
+    } else if count >= 10_000 {
+        let tenths = count / 1_000;
+        Some(format!("{}.{}万", tenths / 10, tenths % 10))
     } else if count > 999 {
         Some("999+".into())
     } else {

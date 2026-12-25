@@ -6,7 +6,11 @@ mod sort_bar;
 
 fn subtitle(prefix: &str, total: usize, shown: usize, liked: bool) -> String {
     if liked {
-        return format!("共 {total} 首喜欢的曲目");
+        let mut text = format!("共 {total} 首喜欢的曲目");
+        if total > shown && shown > 0 {
+            text += &format!(" · 已加载 {shown} 首");
+        }
+        return text;
     }
     let mut text = format!("{prefix} · {total} 首");
     if total > shown {
@@ -71,7 +75,8 @@ impl Scene {
         let remote = m.page == Page::Remote;
         let liked = m.page == Page::Favorites;
         if liked && m.online.likes.message.is_empty() {
-            m.online.load_first_likes();
+            m.online
+                .load_first_likes_sorted(m.shell.prefs.favorites_sort);
         }
         let w = self.w - X - 36.;
         let top = if liked {
@@ -354,7 +359,11 @@ impl Scene {
 }
 #[test]
 fn summary_distinguishes_page_size_and_total() {
-    assert_eq!(subtitle("", 1288, 50, true), "共 1288 首喜欢的曲目");
+    assert_eq!(
+        subtitle("", 1288, 50, true),
+        "共 1288 首喜欢的曲目 · 已加载 50 首"
+    );
+    assert_eq!(subtitle("", 1288, 1288, true), "共 1288 首喜欢的曲目");
     assert_eq!(
         subtitle("音乐 · 创建的歌单", 506, 50, false),
         "音乐 · 创建的歌单 · 506 首 · 已加载 50 首"

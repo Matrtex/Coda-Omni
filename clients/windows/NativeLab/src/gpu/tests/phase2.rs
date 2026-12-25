@@ -365,6 +365,18 @@ fn hstrip_and_stage_layer_caches_build_lazily_hit_and_invalidate() -> Result<()>
     assert_eq!(s_misses, 1, "稳态舞台动画应仅懒构建 1 次静态底图");
     assert_eq!(s_hits, 5, "后续 5 帧舞台歌词动画应全部命中静态底图缓存");
 
+    // 切换播放/暂停、调节音量与循环模式不得击穿静态底图缓存，且播控图标实时更新。
+    let before_transient = scene.stage_cache.stats();
+    m.click(Action::Toggle);
+    m.media.set_volume(0.45);
+    m.media.cycle_mode();
+    m.tick(0.016);
+    scene.frame(&mut m, None)?;
+    let after_transient = scene.stage_cache.stats();
+    assert_eq!(after_transient.1, before_transient.1, "播放/音量/模式变化不得重建舞台静态底图");
+    assert_eq!(after_transient.0, before_transient.0 + 1, "播放/音量/模式变化应持续命中静态底图");
+    m.click(Action::Toggle);
+
     // 切歌并收敛后必须重建静态底图，不得残留旧封面。
     m.click(Action::Step(1));
     for _ in 0..25 {

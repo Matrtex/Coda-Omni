@@ -299,13 +299,28 @@ pub(super) fn render_tools_droplet(
             icon_a,
         )?;
         if let Some(b) = badge {
+            let text_w: f32 = b
+                .chars()
+                .map(|c| if c.is_ascii() { 5.2 } else { 8.4 })
+                .sum();
+            let pill_w = (text_w + 8.).clamp(16., (face.right - face.left - 6.).max(16.));
+            let pill = rect(face.right - pill_w - 3., face.top + 3., pill_w, 13.5);
+            let pill_bg = if active { fg } else { 0x5e9eff };
+            let pill_a = if active {
+                if light { 0.16 } else { 0.24 }
+            } else if light {
+                0.15
+            } else {
+                0.24
+            };
+            p.fill(pill, 6.75, pill_bg, pill_a * dim);
             p.text(
                 &b,
-                rect(face.right - 26., face.top + 3., 23., 12.),
-                8.5,
+                pill,
+                8.2,
                 CenterBold,
-                sub,
-                sub_a * 0.9 * dim,
+                if active { fg } else if light { 0x1e5fd6 } else { 0xd8e8ff },
+                0.95 * dim,
             )?;
         }
         if interactive && enabled {

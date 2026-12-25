@@ -557,7 +557,15 @@ impl Gpu {
         self.profile_end(GpuStage::FrameTotal);
         self.profile_begin(GpuStage::Present);
         let present_start = std::time::Instant::now();
-        unsafe { self.swap.Present(sync_interval, DXGI_PRESENT(0)).ok()? };
+        let timed_out = matches!(self.last_wait.get(), WaitOutcome::TimedOut(_));
+        let (interval, flags) = if timed_out { (0, DXGI_PRESENT_DO_NOT_WAIT) } else { (sync_interval, DXGI_PRESENT(0)) };
+        let present_hr = unsafe { self.swap.Present(interval, flags) };
+        if timed_out && present_hr == DXGI_ERROR_WAS_STILL_DRAWING {
+            self.profile_end(GpuStage::Present);
+            self.end_backdrop_frame();
+            return Ok(None);
+        }
+        present_hr.ok()?;
         let cpu_present_us = present_start.elapsed().as_secs_f64() * 1_000_000.0;
         self.profile_end(GpuStage::Present);
         if let Some(p) = &self.profiler {

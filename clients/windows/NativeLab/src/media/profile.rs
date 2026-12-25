@@ -1,6 +1,7 @@
 // 用户数据目录独占写入，按 SQLite 稳定标识保存可恢复状态，网络票据仅在进程内使用。
 
-use super::library::{local, regular, Request, Scan};
+use super::library::{regular, Request, Scan};
+pub(super) use super::profile_worker::Profile;
 use super::queue::playlist_name;
 use super::{ListeningRecord, Media, PlayMode, Playlist, Track, SCANNING};
 use serde::{Deserialize, Serialize};
@@ -8,22 +9,10 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 const MAX_SESSION: u64 = 32 * 1024 * 1024;
-
-pub(super) struct Profile {
-    pub dir: PathBuf,
-    sender: Option<SyncSender<Session>>,
-    worker: Option<JoinHandle<()>>,
-    failed: Arc<AtomicBool>,
-    last: Instant,
-    _lock: File,
-}
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -225,52 +214,6 @@ impl Session {
     }
 }
 
-impl Profile {
-    fn open(dir: PathBuf) -> io::Result<Self> {
-        if !local(&dir) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        fs::create_dir_all(&dir)?;
-        if !regular(&dir).is_some_and(|m| m.is_dir()) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let lock = File::options()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(dir.join("profile.lock"))?;
-        lock.try_lock()?;
-        let failed = Arc::new(AtomicBool::new(false));
-        let error = failed.clone();
-        let (sender, rx) = sync_channel::<Session>(1);
-        let root = dir.clone();
-        let worker = thread::Builder::new()
-            .name("coda-lab-save".into())
-            .spawn(move || {
-                for state in rx {
-                    error.store(state.write(&root).is_err(), Ordering::Release);
-                }
-            })?;
-        Ok(Self {
-            dir,
-            sender: Some(sender),
-            worker: Some(worker),
-            failed,
-            last: Instant::now(),
-            _lock: lock,
-        })
-    }
-}
-
-impl Drop for Profile {
-    fn drop(&mut self) {
-        self.sender.take();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-    }
-}
-
 impl Media {
     // 仅交互式客户端显式开启，探针、测试和无权限环境沿用纯内存模式。
     #[cfg(test)]
@@ -371,14 +314,8 @@ impl Media {
         };
         if let Some(profile) = self.profile.as_mut() {
             profile.last = Instant::now();
-            if let Some(sender) = &profile.sender {
-                let sent = if shutdown {
-                    sender.send(state).is_ok()
-                } else {
-                    sender.try_send(state).is_ok()
-                };
-                self.unsaved = !sent;
-            }
+            profile.enqueue(state);
+            self.unsaved = false;
         }
         false
     }
@@ -558,7 +495,7 @@ impl Drop for Media {
                 if let Some(mut saved) = self.pending.take().or_else(|| Session::read(&profile.dir))
                 {
                     if saved.forget_sources(&self.revoked_sources) {
-                        let _ = saved.write(&profile.dir);
+                        profile.enqueue(*saved);
                     }
                 }
             }

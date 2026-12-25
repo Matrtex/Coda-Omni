@@ -312,3 +312,48 @@ fn session_round_trip_preserves_local_favorite_timestamps() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sync_favorites_queue_aligns_order_while_preserving_current_and_play_next() {
+    let mut media = Media::default();
+    let mut streams = HashMap::new();
+    let a = add_stream(&mut media, &mut streams, "netease", "1", "Alpha", "A");
+    let b = add_stream(&mut media, &mut streams, "kugou", "2", "Bravo", "B");
+    let c = add_stream(&mut media, &mut streams, "netease", "3", "Charlie", "C");
+    let d = add_stream(&mut media, &mut streams, "kugou", "4", "Delta", "D");
+
+    media.play_list(&[c, a], c);
+    media.play_next(d);
+    assert_eq!(media.current, c);
+    // 队列对齐到全局排序 [a, b, c, d]，但仍保留当前曲目 c 与其后的手动插播 d。
+    media.sync_favorites_queue(&[a, b, c, d]);
+    assert_eq!(media.current, c);
+    let pos_c = media.queue.iter().position(|&id| id == c).unwrap();
+    assert_eq!(media.queue[pos_c + 1], d);
+    assert_eq!(media.queue, vec![a, b, c, d]);
+}
+
+#[test]
+fn clear_cloud_favorites_preserves_local_owned_items() {
+    let mut media = Media::default();
+    let mut streams = HashMap::new();
+    let local = media.tracks.len();
+    media.tracks.push(Track {
+        path: PathBuf::from(r"C:\music\local.flac"),
+        title: "Local".into(),
+        artist: "Me".into(),
+        album: "Album".into(),
+        duration: 180.,
+    });
+    let cloud = add_stream(&mut media, &mut streams, "netease", "9", "Cloud", "Singer");
+    media.toggle_favorite(local);
+    media.favorites.push(cloud);
+    media.cloud_likes.insert(cloud);
+    media.record_favorite_meta(cloud, None, Some(0), true);
+
+    media.clear_cloud_favorites();
+    assert_eq!(media.favorites, vec![local]);
+    assert!(media.cloud_likes.is_empty());
+    assert!(media.favorite_meta.contains_key(&local));
+    assert!(!media.favorite_meta.contains_key(&cloud));
+}

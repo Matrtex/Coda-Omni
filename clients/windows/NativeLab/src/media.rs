@@ -10,6 +10,7 @@ mod library;
 mod lyrics;
 mod output;
 mod profile;
+mod profile_worker;
 mod quality;
 mod queue;
 mod stream;
@@ -75,6 +76,8 @@ pub struct Media {
     player: Option<Output>,
     quality_switch: Option<quality::QualitySwitch>,
     switched_quality: Option<String>,
+    terminal_failure: Option<(usize, String)>,
+    playback_ready: bool,
     started: bool,
     gain: Option<f32>,
     before_mute: Option<f32>,
@@ -107,9 +110,9 @@ pub struct Media {
 }
 
 impl Media {
-    pub fn has_unsaved(&self) -> bool {
-        self.unsaved
-    }
+    pub fn has_unsaved(&self) -> bool { self.unsaved }
+    pub fn take_terminal_failure(&mut self) -> Option<(usize, String)> { self.terminal_failure.take() }
+    pub fn take_playback_ready(&mut self) -> bool { std::mem::take(&mut self.playback_ready) }
     pub fn import(&mut self, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;
@@ -166,6 +169,7 @@ impl Media {
             self.position = position;
             if !self.started && self.playing {
                 self.started = true;
+                self.playback_ready = true;
                 self.remember();
                 dirty = true;
             }
@@ -201,14 +205,17 @@ impl Media {
                 return true;
             }
         }
-        self.status = if snapshot.state == ENDED {
+        let msg = if snapshot.state == ENDED {
             "已播放完毕"
         } else if self.streams.contains_key(&self.current) {
             "音频流不可用，请重新选择曲目"
         } else {
             "无法播放，请检查文件格式和输出设备"
+        };
+        self.status = msg.into();
+        if snapshot.state == FAILED {
+            self.terminal_failure = Some((self.current, msg.into()));
         }
-        .into();
         self.changed();
         true
     }
@@ -568,30 +575,17 @@ impl Media {
         self.sleep = (self.remaining > 0)
             .then(|| Instant::now() + Duration::from_secs(self.remaining as u64 * 60));
     }
-
-    pub fn sleep_left(&self) -> u32 {
-        self.remaining
-    }
-
+    pub fn sleep_left(&self) -> u32 { self.remaining }
     fn poll_sleep(&mut self) -> bool {
-        let Some(deadline) = self.sleep else {
-            return false;
-        };
-        let left = deadline
-            .saturating_duration_since(Instant::now())
-            .as_millis()
-            .div_ceil(60_000) as u32;
-        if left == self.remaining {
-            return false;
-        }
+        let Some(deadline) = self.sleep else { return false; };
+        let left = deadline.saturating_duration_since(Instant::now()).as_millis().div_ceil(60_000) as u32;
+        if left == self.remaining { return false; }
         self.remaining = left;
         if left == 0 {
             self.sleep = None;
             self.cancel_quality();
             self.pending_stream = None;
-            if self.playing {
-                self.toggle();
-            }
+            if self.playing { self.toggle(); }
             self.status = "睡眠定时结束，已自动暂停播放".into();
         }
         true

@@ -244,6 +244,49 @@ impl Media {
         self.play(selected);
     }
 
+    /// 按最终排序结果补齐并重排喜欢播放队列，严格保留当前曲目与用户手动插播顺序。
+    pub fn sync_favorites_queue(&mut self, sorted: &[usize]) {
+        if self.queue.is_empty() || sorted.is_empty() {
+            return;
+        }
+        let mut seen = HashSet::new();
+        let mut next_queue = Vec::with_capacity(sorted.len().max(self.queue.len()));
+        for &id in sorted {
+            if self.available(id) && seen.insert(id) {
+                next_queue.push(id);
+            }
+        }
+        for &id in &self.queue {
+            if self.available(id) && seen.insert(id) {
+                next_queue.push(id);
+            }
+        }
+        if next_queue.is_empty() {
+            return;
+        }
+        // 将手动「下一首播放」条目保留在当前曲目之后，不破坏用户插播。
+        if !self.play_next_queue.is_empty() && seen.contains(&self.current) {
+            let manual: Vec<usize> = self
+                .play_next_queue
+                .iter()
+                .copied()
+                .filter(|&id| id != self.current && seen.contains(&id))
+                .collect();
+            if !manual.is_empty() {
+                next_queue.retain(|id| !manual.contains(id));
+                if let Some(pos) = next_queue.iter().position(|&id| id == self.current) {
+                    for (offset, id) in manual.into_iter().enumerate() {
+                        next_queue.insert(pos + 1 + offset, id);
+                    }
+                }
+            }
+        }
+        if next_queue != self.queue {
+            self.queue = next_queue;
+            self.edit_queue();
+        }
+    }
+
     pub fn play(&mut self, i: usize) {
         if !self.available(i) {
             return;
@@ -260,6 +303,23 @@ impl Media {
         if let Some(i) = self.destination(delta, false) {
             self.select(i);
         }
+    }
+
+    /// 判断当前队列是否存在可自动切换的下一首（顺序播放到达队尾时返回 false）。
+    pub fn has_next_track(&self) -> bool {
+        let n = self.queue.len();
+        if n <= 1 || self.mode == PlayMode::RepeatOne {
+            return false;
+        }
+        if self.mode == PlayMode::Sequence {
+            let at = self
+                .queue
+                .iter()
+                .position(|&v| v == self.current)
+                .unwrap_or(0);
+            return at + 1 < n;
+        }
+        true
     }
 
     pub(super) fn destination(&mut self, delta: i32, ended: bool) -> Option<usize> {

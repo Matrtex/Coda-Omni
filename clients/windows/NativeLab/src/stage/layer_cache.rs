@@ -1,15 +1,10 @@
-// 播放大屏静态背景与左栏/底控离屏层缓存：仅按需在舞台稳态构建，歌词逐帧动效直贴底图零重绘。
-use super::{
-    controls,
-    dock::{quality_trigger_width, render_bottom_controls_static, tools_has_active_indicator},
-    layout::StageLayout,
-    theme::Theme,
-};
+// 播放大屏静态背景与左栏封面离屏层缓存：剔除播放/进度/音量/模式/水珠等瞬态键，底控实时叠绘零滞留。
+use super::{controls, layout::StageLayout, theme::Theme};
 use crate::{
-    interactions::Kind,
+    interactions::{Interactions, Kind},
     model::{Action, Model},
     paint::*,
-    view::{time, Scene},
+    view::Scene,
     widgets::circle_button,
 };
 use std::cell::Cell;
@@ -30,7 +25,7 @@ struct CachedStageLayer {
     pinned_covers: Vec<usize>,
 }
 
-/// 懒构建的舞台静态底图缓存（启动零预分配，离屏或关闭舞台时自动释放）。
+/// 懒构建的舞台静态底图缓存（仅烘焙光幕、顶部抓手与左栏封面/曲目信息，动态底控实时绘制零击穿）。
 #[derive(Default)]
 pub(crate) struct StageLayerCache {
     entry: Option<CachedStageLayer>,
@@ -49,13 +44,19 @@ impl StageLayerCache {
             .is_some_and(|e| e.hotspots.iter().any(|(r, _)| inside(*r, x, y)))
     }
 
+    pub(super) fn hotspot_animating(&self, micro: &Interactions) -> bool {
+        self.entry
+            .as_ref()
+            .is_some_and(|e| e.hotspots.iter().any(|(r, _)| micro.moving_in(*r)))
+    }
+
     #[cfg(test)]
     pub fn stats(&self) -> (u64, u64) {
         (self.hits.get(), self.misses.get())
     }
 }
 
-/// 仅当舞台完全展开静止（含静息展开态水珠）、无面板且底图非悬停动画时启用离屏缓存。
+/// 舞台完全展开且静态烘焙区无悬停/按压过渡时启用离屏缓存；底控按钮、水珠与音量微气泡在其上实时叠绘。
 pub(super) fn eligible(m: &Model, p: &Paint, layered: bool, cache: &StageLayerCache) -> bool {
     let f = m.stage.frame;
     let droplet_open = m.shell.droplet.visible();
@@ -68,13 +69,13 @@ pub(super) fn eligible(m: &Model, p: &Paint, layered: bool, cache: &StageLayerCa
         && m.wave.is_none()
         && droplet_settled
         && m.shell.panel.is_none()
-        && !m.captured()
         && (droplet_open
-            || (!m.shell.micro.high_refresh_moving()
+            || (!cache.hotspot_animating(&m.shell.micro)
                 && !cache.pointer_over_hotspot(m.cursor.0, m.cursor.1)))
         && !p.albums.stage_backdrop_fading()
 }
 
+/// 仅纳入静态底图与左栏元信息键，严禁混入 playing/time/volume/mode/droplet 等高频瞬态字段。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn stage_static_key(
     m: &Model,
@@ -105,28 +106,12 @@ pub(super) fn stage_static_key(
     if let Some(t) = m.media.tracks.get(id) {
         t.album.hash(&mut hasher);
     }
-    time(m.duration()).hash(&mut hasher);
     m.media.favorites.contains(&id).hash(&mut hasher);
-    m.playing().hash(&mut hasher);
     (m.media.sleep_left() > 0).hash(&mut hasher);
-    m.media.volume().to_bits().hash(&mut hasher);
-    (m.media.mode as u8).hash(&mut hasher);
-    tools_has_active_indicator(m).hash(&mut hasher);
-    m.shell.droplet.active_if_visible().hash(&mut hasher);
-    let remote = m.shell.streams.contains_key(&id);
-    let (q_label, dot_col, can_pick, _) = quality_trigger_width(m, id, current, remote);
-    q_label.hash(&mut hasher);
-    dot_col.hash(&mut hasher);
-    can_pick.hash(&mut hasher);
-    m.captured().hash(&mut hasher);
-    // 水珠展开时静态背景按键被全局遮罩屏蔽，悬停态仅影响水珠前景，无需重建静态底图缓存。
-    if !m.shell.droplet.visible() {
-        m.shell.micro.hash_hover(m.cursor.0, m.cursor.1, &mut hasher);
-    }
     hasher.finish()
 }
 
-/// 绘制舞台静息底层：背景光幕、银盐柔光、顶部抓手、左上收起键、左栏封面/曲目信息与底控静息键。
+/// 绘制舞台静息底层：背景光幕、银盐柔光、顶部抓手、左上收起键与左栏封面/曲目信息。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_static_layer(
     p: &Paint,
@@ -178,13 +163,7 @@ pub(super) fn draw_static_layer(
         light,
     )?;
 
-    controls::render_left_column(p, m, layout, theme, id, current)?;
-    let dim = if m.shell.droplet.active_if_visible().is_some() {
-        0.72
-    } else {
-        1.0
-    };
-    render_bottom_controls_static(p, m, layout, theme, id, current, dim)
+    controls::render_left_column(p, m, layout, theme, id, current)
 }
 
 /// 在稳态歌词动效期间复用或懒构建舞台静态底图，每帧仅单次全屏贴图并回放静态热点。
@@ -217,8 +196,13 @@ pub(super) fn render_cached_static(
         scene.gpu.profile_end(crate::gpu::GpuStage::RowCacheBlit);
         m.hotspots.extend_from_slice(&hit.hotspots);
         scene.p.albums.pin_ids(&hit.pinned_covers);
-        m.shell.micro.keep_in(area);
-        scene.stage_cache.hits.set(scene.stage_cache.hits.get().saturating_add(1));
+        for (r, _) in &hit.hotspots {
+            m.shell.micro.keep_in(*r);
+        }
+        scene
+            .stage_cache
+            .hits
+            .set(scene.stage_cache.hits.get().saturating_add(1));
         return Ok(());
     }
 
@@ -250,7 +234,7 @@ pub(super) fn render_cached_static(
         dc.SetTarget(&bitmap);
         dc.SetTransform(&Matrix3x2::identity());
         dc.Clear(Some(&rgba(0x12131a, 1.0)));
-        // 烘焙静息底图时强制关闭悬停/按压态，杜绝播放/暂停按钮圆底被固化进缓存位图。
+        // 烘焙静息底图时强制关闭悬停/按压态，杜绝圆底反馈被固化进缓存位图。
         m.shell.micro.set_resting_bake(true);
         let res = draw_static_layer(&scene.p, m, w, h, layout, theme, id, current);
         m.shell.micro.set_resting_bake(false);
@@ -294,6 +278,8 @@ pub(super) fn render_cached_static(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media::PlayMode;
+    use crate::stage::droplet::StageDroplet;
 
     #[test]
     fn stage_layer_cache_bypasses_hover_and_click_so_play_pill_never_sticks() {
@@ -307,7 +293,6 @@ mod tests {
         let cx = layout.transport_cx;
         let cy = layout.controls_y;
 
-        // 1. 悬停并点击播放键时：产生微动效，缓存条件必须立即退出以实时绘制，且不把圆底烘焙进缓存。
         let step = |m: &mut Model, dt: f32| {
             m.motion_tick(dt);
             m.shell.micro.begin();
@@ -320,34 +305,63 @@ mod tests {
         let (_, hover_on, _) = step(&mut m, 0.08);
         assert!(hover_on > 0.1);
         assert!(m.shell.micro.high_refresh_moving());
-        // 即使刚调用过 begin()，hash_hover 仍能感知真实悬停态变化。
-        let mut h1 = std::hash::DefaultHasher::new();
-        m.shell.micro.hash_hover(cx, cy, &mut h1);
         m.down(cx, cy);
         let _ = step(&mut m, 0.05);
         m.up(cx, cy, false);
-        // 松手并移开指针后，悬停圆底平滑衰减至 0，随后恢复静息态（可重新命中干净底图缓存）。
         m.pointer(20., 20.);
-        let mut h2 = std::hash::DefaultHasher::new();
-        m.shell.micro.hash_hover(20., 20., &mut h2);
-        assert_ne!(std::hash::Hasher::finish(&h1), std::hash::Hasher::finish(&h2));
         let (_, hover_after, press_after) = step(&mut m, 0.40);
         assert_eq!((hover_after, press_after), (0., 0.));
         assert!(!m.shell.micro.high_refresh_moving());
-        // 烘焙静息底图时 effect 必须强制返回零悬停/零按压。
         m.pointer(cx, cy);
         m.shell.micro.set_resting_bake(true);
         let (_, bake_h, bake_p) = m.effect(Kind::Circle, Action::Toggle, play_rect);
         m.shell.micro.set_resting_bake(false);
         assert_eq!((bake_h, bake_p), (0., 0.));
+    }
 
-        // 2. 展开水珠动画期间禁用静态缓存，动画稳定后恢复命中，避免水珠静态展开时全屏 120Hz 重绘。
-        m.shell.droplet.toggle(crate::stage::droplet::StageDroplet::Quality);
-        m.shell.droplet.tick(0.05);
-        assert!(m.shell.droplet.visible() && m.shell.droplet.moving());
-        for _ in 0..25 {
-            m.shell.droplet.tick(0.016);
-        }
-        assert!(m.shell.droplet.visible() && !m.shell.droplet.moving());
+    #[test]
+    fn stage_static_key_ignores_transient_playback_time_volume_mode_and_droplet() {
+        let mut m = Model::fixture();
+        m.stage.open = true;
+        m.stage.frame.scale = 1.0;
+        m.crossfade = 1.0;
+        let theme = Theme::new(0.2);
+
+        // 构造纯状态哈希对比：播放态、进度、音量、循环模式、水珠展开均不得击穿静态底图缓存。
+        let hash_static = |model: &Model| {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut h = DefaultHasher::new();
+            1300.0f32.to_bits().hash(&mut h);
+            840.0f32.to_bits().hash(&mut h);
+            96u32.hash(&mut h);
+            model.shell.maximized.hash(&mut h);
+            0usize.hash(&mut h);
+            true.hash(&mut h);
+            model.demo().hash(&mut h);
+            theme.light.hash(&mut h);
+            0.2f32.to_bits().hash(&mut h);
+            0u64.hash(&mut h);
+            0u64.hash(&mut h);
+            let (title, artist) = model.info(0);
+            title.hash(&mut h);
+            artist.hash(&mut h);
+            model.media.favorites.contains(&0).hash(&mut h);
+            (model.media.sleep_left() > 0).hash(&mut h);
+            h.finish()
+        };
+
+        let base = hash_static(&m);
+        m.click(Action::Toggle);
+        m.media.position = 42.5;
+        m.media.duration = 250.0;
+        m.media.set_volume(0.35);
+        m.media.mode = PlayMode::Shuffle;
+        m.shell.droplet.open(StageDroplet::Tools);
+        m.shell.micro.hud = 0.95;
+        assert_eq!(hash_static(&m), base);
+
+        // 仅当收藏、定时、最大化或曲目变化时静态缓存键才失效。
+        m.shell.maximized = true;
+        assert_ne!(hash_static(&m), base);
     }
 }

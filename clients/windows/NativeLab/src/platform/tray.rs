@@ -5,6 +5,7 @@ mod input;
 mod layout;
 mod popup;
 mod render;
+mod tooltip;
 
 use crate::{
     desktop::Desktop,
@@ -403,6 +404,7 @@ pub struct Tray {
     tooltip: String,
     last_track: Option<(usize, u64, usize)>,
     last_context_open: Option<Instant>,
+    tip_worker: tooltip::TooltipWorker,
 }
 
 impl Tray {
@@ -420,7 +422,8 @@ impl Tray {
             self.attached = Shell_NotifyIconW(NIM_ADD, &add_data(hwnd, &tip)).as_bool();
         }
         if self.attached {
-            self.tooltip = tip;
+            self.tooltip = tip.clone();
+            self.tip_worker.seed_confirmed(&tip);
         }
         self.attached
     }
@@ -430,21 +433,17 @@ impl Tray {
             return;
         }
         let key = (m.display_index(), m.media.revision, m.count());
-        if self.last_track == Some(key) {
+        let track_changed = self.last_track != Some(key);
+        if !track_changed && !self.tip_worker.retry_due(&self.tooltip) {
             return;
         }
         self.last_track = Some(key);
         let tip = tooltip_text(m);
-        if tip == self.tooltip {
+        if !track_changed && tip == self.tooltip && !self.tip_worker.retry_due(&tip) {
             return;
         }
-        unsafe {
-            if Shell_NotifyIconW(NIM_MODIFY, &tip_data(hwnd, &tip)).as_bool() {
-                self.tooltip = tip;
-            } else {
-                self.last_track = None;
-            }
-        }
+        self.tooltip = tip.clone();
+        self.tip_worker.schedule(hwnd, tip);
     }
 
     pub unsafe fn restore(&mut self, hwnd: HWND) {
@@ -460,6 +459,8 @@ impl Tray {
             self.attached = false;
             self.attempted = false;
             let _ = ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            self.tip_worker.seed_confirmed(&tip);
         }
     }
 
@@ -509,6 +510,7 @@ impl Tray {
 
     pub unsafe fn delete(&mut self, hwnd: HWND) {
         if self.attached {
+            self.tip_worker.clear_pending();
             let _ = Shell_NotifyIconW(NIM_DELETE, &base_data(hwnd));
             self.attached = false;
             self.tooltip.clear();

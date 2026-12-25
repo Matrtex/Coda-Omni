@@ -1,6 +1,14 @@
 // 已安装插件音源列表查询、启停切换、通用能力调用与云端资料库歌单分组拉取路由。
 
-use super::{auth, err_resp, liked_time::normalize_liked_at, media, ok, BridgeState};
+use super::{
+    auth, err_resp,
+    favorites_sort::{
+        load_full_source_liked_songs, slice_sorted_page, sort_liked_songs, LikedSort,
+        LIKED_CACHE_TTL_SECS,
+    },
+    liked_time::normalize_liked_at,
+    media, ok, BridgeState,
+};
 use crate::domain::models::{PluginEnableMode, PluginFormat};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -11,8 +19,6 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
-
-const LIKED_CACHE_TTL_SECS: u64 = 180;
 
 pub(crate) async fn list_sources(State(st): State<Arc<BridgeState>>) -> Response {
     ok(json!({ "sources": st.plugin_manager.list_sources() }))
@@ -260,9 +266,11 @@ pub(crate) struct LikedSongsPageQuery {
     limit: Option<usize>,
     #[serde(default)]
     refresh: bool,
+    #[serde(default)]
+    sort: Option<String>,
 }
 
-fn tag_song_list(val: Value, source_id: &str, source_name: &str) -> Vec<Value> {
+pub(crate) fn tag_song_list(val: Value, source_id: &str, source_name: &str) -> Vec<Value> {
     let arr = match val {
         Value::Array(list) => list,
         Value::Object(mut obj) => ["items", "songs", "tracks"]
@@ -289,7 +297,7 @@ fn tag_song_list(val: Value, source_id: &str, source_name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// 分页拉取指定平台「我喜欢的音乐」：现代插件直接按页读取，旧插件自动切片回退并按 auth_epoch 隔离缓存。
+/// 分页拉取指定平台「我喜欢的音乐」：支持可选 sort 参数全局排序后切片，旧调用保持原生分页路径。
 pub(crate) async fn get_source_liked_songs_page(
     State(st): State<Arc<BridgeState>>,
     Path(id): Path<String>,
@@ -301,17 +309,60 @@ pub(crate) async fn get_source_liked_songs_page(
     let src_name = rt.name.clone();
     let offset = query.offset;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let sort_opt = LikedSort::parse(query.sort.as_deref());
     let scope = st.auth_store.scope(&id);
     let epoch = st.auth_store.get(&id).map(|s| s.updated_at).unwrap_or(0);
     if query.refresh {
         st.media_cache.remove_prefix(&format!("liked:{id}:"));
+        st.media_cache.remove_prefix("fav_sorted:");
     }
-    let page_key = format!("liked:{id}:{epoch}:page:{offset}:{limit}");
+    let sort_tag = sort_opt.map_or("native", LikedSort::as_str);
+    let page_key = format!("liked:{id}:{epoch}:page:{sort_tag}:{offset}:{limit}");
     if let Some(cached) = st.media_cache.get(&page_key) {
         return ok(cached);
     }
 
-    // 优先调用插件原生分页方法 library@1.getLikedSongsPage(offset, limit)
+    // 显式要求排序时，在内存中一次性完成全量排序并缓存，再按 offset/limit 切片。
+    if let Some(sort_mode) = sort_opt {
+        let sorted_key = format!("liked:{id}:{epoch}:sorted:{}", sort_mode.as_str());
+        let sorted_all = if let Some(Value::Array(cached)) = st.media_cache.get(&sorted_key) {
+            cached
+        } else {
+            let full = match load_full_source_liked_songs(&st, &id, &src_name, epoch, &scope).await {
+                Ok(list) => list,
+                Err(msg) => return err_resp(StatusCode::BAD_GATEWAY, msg),
+            };
+            let sorted = sort_liked_songs(full, sort_mode, std::slice::from_ref(&id));
+            st.media_cache.insert_scoped(
+                sorted_key,
+                Value::Array(sorted.clone()),
+                Duration::from_secs(LIKED_CACHE_TTL_SECS),
+                scope.clone(),
+            );
+            sorted
+        };
+        let (slice, total, start, end, has_more) = slice_sorted_page(&sorted_all, offset, limit);
+        let payload = json!({
+            "sourceId": id,
+            "items": slice,
+            "total": total,
+            "offset": start,
+            "limit": limit,
+            "nextOffset": end,
+            "hasMore": has_more,
+            "sort": sort_mode.as_str(),
+            "sorted": true,
+        });
+        st.media_cache.insert_scoped(
+            page_key,
+            payload.clone(),
+            Duration::from_secs(LIKED_CACHE_TTL_SECS),
+            scope.clone(),
+        );
+        return super::scoped_response(&scope, payload);
+    }
+
+    // 未指定 sort 时保留原生分页直通路径。
     if let Ok(raw) = st
         .plugin_manager
         .invoke_capability(
@@ -354,61 +405,21 @@ pub(crate) async fn get_source_liked_songs_page(
                 "nextOffset": next_offset,
                 "hasMore": has_more,
             });
-            st.media_cache
-                .insert_scoped(page_key, payload.clone(), Duration::from_secs(LIKED_CACHE_TTL_SECS), scope.clone());
+            st.media_cache.insert_scoped(
+                page_key,
+                payload.clone(),
+                Duration::from_secs(LIKED_CACHE_TTL_SECS),
+                scope.clone(),
+            );
             return super::scoped_response(&scope, payload);
         }
     }
 
-    // 旧插件自动回退：缓存完整喜爱列表 180s 后按 offset/limit 切片返回一致分页结构
-    let full_key = format!("liked:{id}:{epoch}:full");
-    let full_items = if let Some(Value::Array(cached_all)) = st.media_cache.get(&full_key) {
-        cached_all
-    } else {
-        let valid_page = |val: &Value| {
-            val.is_array() || ["items", "songs", "tracks"].iter().any(|k| val[*k].is_array())
-        };
-        let fetched = if let Ok(raw_liked) = st
-            .plugin_manager
-            .invoke_capability(&id, "library@1", "getLikedSongs", &[])
-            .await
-        {
-            if valid_page(&raw_liked) {
-                Some(tag_song_list(raw_liked, &id, &src_name))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let all = match fetched {
-            Some(list) => list,
-            None => match st
-                .plugin_manager
-                .invoke_capability(&id, "library@1", "getUserLibrary", &[])
-                .await
-            {
-                Ok(full) => match full.get("likedSongs") {
-                    Some(v) if valid_page(v) => tag_song_list(v.clone(), &id, &src_name),
-                    _ if full.as_object().is_some_and(|o| o.contains_key("playlists")) => Vec::new(),
-                    _ => return err_resp(StatusCode::BAD_GATEWAY, "暂时无法获取喜欢的歌曲"),
-                },
-                Err(_) => return err_resp(StatusCode::BAD_GATEWAY, "暂时无法获取喜欢的歌曲"),
-            },
-        };
-        st.media_cache.insert_scoped(
-            full_key,
-            Value::Array(all.clone()),
-            Duration::from_secs(LIKED_CACHE_TTL_SECS),
-            scope.clone(),
-        );
-        all
+    let full_items = match load_full_source_liked_songs(&st, &id, &src_name, epoch, &scope).await {
+        Ok(list) => list,
+        Err(msg) => return err_resp(StatusCode::BAD_GATEWAY, msg),
     };
-
-    let total = full_items.len();
-    let start = offset.min(total);
-    let end = start.saturating_add(limit).min(total);
-    let slice = full_items[start..end].to_vec();
+    let (slice, total, start, end, has_more) = slice_sorted_page(&full_items, offset, limit);
     let payload = json!({
         "sourceId": id,
         "items": slice,
@@ -416,9 +427,13 @@ pub(crate) async fn get_source_liked_songs_page(
         "offset": start,
         "limit": limit,
         "nextOffset": end,
-        "hasMore": end < total,
+        "hasMore": has_more,
     });
-    st.media_cache
-        .insert_scoped(page_key, payload.clone(), Duration::from_secs(LIKED_CACHE_TTL_SECS), scope.clone());
+    st.media_cache.insert_scoped(
+        page_key,
+        payload.clone(),
+        Duration::from_secs(LIKED_CACHE_TTL_SECS),
+        scope.clone(),
+    );
     super::scoped_response(&scope, payload)
 }

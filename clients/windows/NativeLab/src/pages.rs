@@ -68,12 +68,47 @@ impl Model {
             {
                 return;
             }
+            let server_sorted = self.online.likes.server_sorted
+                && self.online.likes.sort == self.shell.prefs.favorites_sort;
+            let paging_active = self.online.likes.pending > 0
+                || self.online.has_pending_likes_pages()
+                || self.online.has_more_likes();
+            // 兼容旧版未排序 Bridge：点击播放触发 extend_queue 期间冻结可见行顺序，分页完成后统一落位。
+            if !server_sorted
+                && self.online.likes.extend_queue
+                && paging_active
+                && self.shell.favorites_cache.is_some()
+            {
+                return;
+            }
             self.shell.favorites_cache = Some(fp);
-            self.shell.selection = self.media.sorted_favorites(
-                self.shell.prefs.favorites_sort,
-                &self.shell.streams,
-                &self.online.plugins,
-            );
+            if server_sorted {
+                // Bridge 已在全平台内存排好全局顺序，逐页只追加新曲目，绝不打乱/逆序可见行。
+                if self.media.cloud_likes.len() == self.media.favorites.len() {
+                    self.shell.selection = self.media.favorites.clone();
+                } else {
+                    let mut seen: std::collections::HashSet<usize> =
+                        std::collections::HashSet::with_capacity(self.media.favorites.len());
+                    let mut next = Vec::with_capacity(self.media.favorites.len());
+                    for &id in &self.media.favorites {
+                        if !self.media.cloud_likes.contains(&id) && seen.insert(id) {
+                            next.push(id);
+                        }
+                    }
+                    for &id in &self.media.favorites {
+                        if self.media.cloud_likes.contains(&id) && seen.insert(id) {
+                            next.push(id);
+                        }
+                    }
+                    self.shell.selection = next;
+                }
+            } else {
+                self.shell.selection = self.media.sorted_favorites(
+                    self.shell.prefs.favorites_sort,
+                    &self.shell.streams,
+                    &self.online.plugins,
+                );
+            }
             return;
         }
         let key = (self.page, self.media.revision, len);

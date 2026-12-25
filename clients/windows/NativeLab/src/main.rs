@@ -3,6 +3,7 @@
 
 mod album;
 mod art;
+mod async_save;
 mod covers;
 mod depth;
 mod desktop;
@@ -133,6 +134,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_NCCALCSIZE if platform::CUSTOM.get() => return window_rect::nc_calc_size(hwnd, wp, lp),
         WM_WINDOWPOSCHANGING if platform::CUSTOM.get() => {
             window_rect::clamp_window_pos(hwnd, &mut *(lp.0 as *mut WINDOWPOS));
+            return DefWindowProcW(hwnd, msg, wp, lp);
         }
         WM_QUERYENDSESSION if platform::CUSTOM.get() => return LRESULT(1),
         WM_ENDSESSION if wp.0 != 0 && platform::CUSTOM.get() => PostQuitMessage(0),
@@ -324,6 +326,7 @@ fn interactive(
                 if msg.message == WM_QUIT {
                     if visible {
                         m.save();
+                        async_save::flush_bounded(Duration::from_millis(500));
                     }
                     return Ok(());
                 }
@@ -366,14 +369,7 @@ fn interactive(
                 release_idle_capture(hwnd, &m);
                 let _ = TranslateMessage(&msg);
                 let mut resize_ctx = window_loop::ResizeContext {
-                    hwnd,
-                    visible,
-                    framed,
-                    m: &mut m,
-                    scene: &mut scene,
-                    size: &mut size,
-                    host: &mut host,
-                    redraw: &mut redraw,
+                    hwnd, visible, m: &mut m, size: &mut size, redraw: &mut redraw,
                 };
                 window_loop::with_resize_context(&mut resize_ctx, || {
                     DispatchMessageW(&msg);
@@ -403,6 +399,7 @@ fn interactive(
                 dirty |= desktop.sync(&mut m);
                 if !IsWindow(Some(hwnd)).as_bool() {
                     m.save();
+                    async_save::flush_bounded(Duration::from_millis(500));
                     return Ok(());
                 }
             }
