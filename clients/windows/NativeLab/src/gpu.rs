@@ -33,10 +33,7 @@ use windows::{
 };
 
 const FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
-const SAMPLE: DXGI_SAMPLE_DESC = DXGI_SAMPLE_DESC {
-    Count: 1,
-    Quality: 0,
-};
+const SAMPLE: DXGI_SAMPLE_DESC = DXGI_SAMPLE_DESC { Count: 1, Quality: 0 };
 const SWAP_FLAGS: u32 = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -282,49 +279,17 @@ impl Gpu {
         }
     }
 
-    pub fn context(&self) -> &ID2D1DeviceContext {
-        &self.dc
-    }
-
-    pub fn adapter(&self) -> &str {
-        &self.adapter
-    }
-
-    pub fn dpi(&self) -> u32 {
-        self.dpi
-    }
-
-    pub fn scale(&self) -> f32 {
-        self.scale
-    }
-
-    pub fn eco_glass(&self) -> bool {
-        self.eco_glass
-    }
-
-    pub fn set_sync_interval(&mut self, interval: u32) {
-        self.sync_interval = interval.clamp(1, 4);
-    }
-
-    pub fn is_ready(&self) -> bool {
-        self.ready
-    }
-
-    pub fn has_chrome(&self) -> bool {
-        self.chrome.is_some()
-    }
-
-    pub fn frame_stats(&self) -> FrameStats {
-        self.frame_stats
-    }
-
-    pub fn reset_surface_right_probe(&mut self) {
-        self.max_surface_right_px = 0;
-    }
-
-    pub fn max_surface_right_dip(&self) -> f32 {
-        self.max_surface_right_px as f32 / self.scale
-    }
+    pub fn context(&self) -> &ID2D1DeviceContext { &self.dc }
+    pub fn adapter(&self) -> &str { &self.adapter }
+    pub fn dpi(&self) -> u32 { self.dpi }
+    pub fn scale(&self) -> f32 { self.scale }
+    pub fn eco_glass(&self) -> bool { self.eco_glass }
+    pub fn set_sync_interval(&mut self, interval: u32) { self.sync_interval = interval.clamp(1, 4); }
+    pub fn is_ready(&self) -> bool { self.ready }
+    pub fn has_chrome(&self) -> bool { self.chrome.is_some() }
+    pub fn frame_stats(&self) -> FrameStats { self.frame_stats }
+    pub fn reset_surface_right_probe(&mut self) { self.max_surface_right_px = 0; }
+    pub fn max_surface_right_dip(&self) -> f32 { self.max_surface_right_px as f32 / self.scale }
 
     pub fn invalidate_blur_region(&mut self, area: D2D_RECT_F, pad: f32) {
         let region = self.crop(area, pad);
@@ -482,18 +447,19 @@ impl Gpu {
         wave: Option<(f32, f32, f32)>,
         capture: Option<&Path>,
         keep_frame: bool,
-    ) -> Result<()> {
-        let bmp = self.finish_inner(wave, capture.is_some(), keep_frame, self.sync_interval)?;
+    ) -> Result<bool> {
+        let (presented, bmp) =
+            self.finish_inner(wave, capture.is_some(), keep_frame, self.sync_interval)?;
         if let (Some(path), Some(bytes)) = (capture, bmp) {
             std::fs::write(path, bytes)?;
         }
-        Ok(())
+        Ok(presented)
     }
 
     /// 同步缩放首帧立即呈现并在 Present 之后原子提交 DirectComposition，避免白屏或瞬时消失。
-    pub fn finish_sync(&mut self, keep_frame: bool) -> Result<()> {
-        let _ = self.finish_inner(None, false, keep_frame, 0)?;
-        Ok(())
+    pub fn finish_sync(&mut self, keep_frame: bool) -> Result<bool> {
+        let (presented, _) = self.finish_inner(None, false, keep_frame, 0)?;
+        Ok(presented)
     }
 
     #[cfg(test)]
@@ -503,6 +469,7 @@ impl Gpu {
         keep_frame: bool,
     ) -> Result<Vec<u8>> {
         self.finish_inner(wave, true, keep_frame, 1)?
+            .1
             .ok_or_else(Error::empty)
     }
 
@@ -517,7 +484,7 @@ impl Gpu {
         readback: bool,
         keep_frame: bool,
         sync_interval: u32,
-    ) -> Result<Option<Vec<u8>>> {
+    ) -> Result<(bool, Option<Vec<u8>>)> {
         unsafe { self.dc.EndDraw(None, None)? };
         self.in_d2d.set(false);
         if let Some((x, y, k)) = wave.filter(|_| self.ready) {
@@ -529,11 +496,7 @@ impl Gpu {
         let has_chrome = self.chrome.is_some();
         let remember = keep_frame || readback || wave.is_some();
         // 带外壳的独立画布在 Present 后仍保留内容，常规帧跳过全屏复制；最大化/无外壳或波纹帧按需更新 latest。
-        let copy_latest = if has_chrome {
-            wave.is_some()
-        } else {
-            remember
-        };
+        let copy_latest = if has_chrome { wave.is_some() } else { remember };
         if copy_latest {
             self.profile_begin(GpuStage::LatestCopy);
             unsafe { self.commands.CopyResource(&self.latest.pixels, &self.back) };
@@ -546,10 +509,7 @@ impl Gpu {
             self.profile_end(GpuStage::ChromeComposite);
         }
         let bytes = if readback {
-            let source = self
-                .chrome
-                .as_ref()
-                .map_or(&self.back, |c| c.swap_back());
+            let source = self.chrome.as_ref().map_or(&self.back, |c| c.swap_back());
             Some(capture::bmp(&self.device, &self.commands, source)?)
         } else {
             None
@@ -557,13 +517,22 @@ impl Gpu {
         self.profile_end(GpuStage::FrameTotal);
         self.profile_begin(GpuStage::Present);
         let present_start = std::time::Instant::now();
-        let timed_out = matches!(self.last_wait.get(), WaitOutcome::TimedOut(_));
-        let (interval, flags) = if timed_out { (0, DXGI_PRESENT_DO_NOT_WAIT) } else { (sync_interval, DXGI_PRESENT(0)) };
+        // 等待未干净信号（超时/无效句柄/失败）时强制非阻塞 Present，防止驱动/DWM 死等拖死 UI 线程。
+        let non_blocking = matches!(
+            self.last_wait.get(),
+            WaitOutcome::TimedOut(_) | WaitOutcome::InvalidHandle | WaitOutcome::Failed
+        );
+        let (interval, flags) = if non_blocking {
+            (0, DXGI_PRESENT_DO_NOT_WAIT)
+        } else {
+            (sync_interval, DXGI_PRESENT(0))
+        };
+        crate::watchdog::set_phase(crate::watchdog::Phase::FramePresent);
         let present_hr = unsafe { self.swap.Present(interval, flags) };
-        if timed_out && present_hr == DXGI_ERROR_WAS_STILL_DRAWING {
+        if non_blocking && present_hr == DXGI_ERROR_WAS_STILL_DRAWING {
             self.profile_end(GpuStage::Present);
             self.end_backdrop_frame();
-            return Ok(None);
+            return Ok((false, None));
         }
         present_hr.ok()?;
         let cpu_present_us = present_start.elapsed().as_secs_f64() * 1_000_000.0;
@@ -572,6 +541,7 @@ impl Gpu {
             p.end_frame(cpu_present_us, self.frame_stats, self.frame_push_layers.get());
         }
         if self.pending_commit {
+            crate::watchdog::set_phase(crate::watchdog::Phase::DCompCommit);
             if let Some(comp) = &self.composition {
                 comp.commit()?;
             }
@@ -579,7 +549,7 @@ impl Gpu {
         }
         self.ready = remember;
         self.end_backdrop_frame();
-        Ok(bytes)
+        Ok((true, bytes))
     }
 }
 

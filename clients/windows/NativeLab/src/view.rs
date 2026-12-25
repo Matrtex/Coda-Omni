@@ -195,18 +195,20 @@ impl Scene {
                         return Ok(false);
                     }
                     if wait_for_frame {
+                        crate::watchdog::set_phase(crate::watchdog::Phase::WaitFrame);
                         self.gpu.wait_frame(50);
                     }
-                    self.frame_dirty_progress(m, slider_rect, progress_q, capture)?;
-                    return Ok(true);
+                    crate::watchdog::set_phase(crate::watchdog::Phase::FrameRender);
+                    return self.frame_dirty_progress(m, slider_rect, progress_q, capture);
                 }
             }
         }
         if wait_for_frame {
+            crate::watchdog::set_phase(crate::watchdog::Phase::WaitFrame);
             self.gpu.wait_frame(50);
         }
-        self.frame_full(m, capture, eligible, sync_resize)?;
-        Ok(true)
+        crate::watchdog::set_phase(crate::watchdog::Phase::FrameRender);
+        self.frame_full(m, capture, eligible, sync_resize)
     }
 
     /// 稳态播放增量更新路径：仅从离屏静态缓存拷贝进度条（及可见声波徽标）脏矩形并局部重绘。
@@ -216,7 +218,7 @@ impl Scene {
         slider_rect: Rect,
         progress_q: u32,
         capture: Option<&Path>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut dirty = Vec::with_capacity(1 + self.cache.wave_spots.len());
         dirty.push(slider_rect);
         for &(r, _) in &self.cache.wave_spots {
@@ -252,7 +254,7 @@ impl Scene {
         capture: Option<&Path>,
         eligible: bool,
         sync_resize: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         m.shell.micro.begin();
         for b in &mut m.shell.scrolling.bars {
             b.edge = None;

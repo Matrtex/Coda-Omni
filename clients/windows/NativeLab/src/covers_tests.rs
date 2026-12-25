@@ -217,3 +217,41 @@ fn priority_requests_jump_ahead_of_normal_visible_queue() {
     }
     assert_eq!(covers.visible.front().map(|x| x.0), Some(20));
 }
+
+#[test]
+fn not_found_file_reports_self_heal_without_poisoning_missing_set() {
+    let root = std::env::temp_dir().join(format!("coda-cover-notfound-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir(&root).unwrap();
+    let ghost = root.join("evicted-cover.jpg");
+    let corrupt = root.join("corrupt.jpg");
+    fs::write(&corrupt, b"\xff\xd8\xff\x00not-a-valid-jpeg").unwrap();
+
+    let mut covers = Covers::default();
+    covers.begin();
+    covers.request(513, &ghost);
+    covers.request(514, &corrupt);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut not_found = None;
+    while Instant::now() < deadline {
+        if let Some(item) = covers.take_not_found() {
+            not_found = Some(item);
+        }
+        if not_found.is_some() && !covers.has_pending() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(not_found, Some((513, ghost)));
+    assert!(
+        !covers.missing(513),
+        "磁盘缓存文件 NotFound 绝不得永久拉黑曲目 ID"
+    );
+    assert!(
+        covers.missing(514),
+        "真正损坏的图片仍应记录为 missing 避免死循环重试"
+    );
+    assert_eq!(covers.shutdown_and_join(), DECODE_WORKERS);
+    fs::remove_dir_all(&root).unwrap();
+}

@@ -18,6 +18,8 @@ const WAIT_BLOCKED_THRESHOLD: Duration = Duration::from_micros(300);
 const DEFAULT_FALLBACK_PERIOD: Duration = Duration::from_micros(4_167);
 /// 纯背景微动效（跑马灯、滚动条淡出、唱片墙缓慢漂移、加载条）的低功耗节拍周期（16.667 ms ≈ 60 Hz）。
 pub const LOW_RATE_PERIOD: Duration = Duration::from_micros(16_667);
+/// 窗口失焦（后台播放舞台歌词等）时的柔和低频节拍周期（33.333 ms ≈ 30 Hz），聚焦或输入时立即提频。
+pub const UNFOCUSED_PERIOD: Duration = Duration::from_micros(33_333);
 /// 高刷显示器 VSync 二分频唤醒提前量：在下一目标 VBlank 前约 0.7 ms 唤醒渲染，避免错帧掉档。
 const VSYNC_LEAD_MARGIN: Duration = Duration::from_micros(700);
 /// 动画期未呈帧时的轻量防空转间隔。
@@ -203,6 +205,7 @@ pub struct FramePacer {
     fast_streak: u8,
     unhealthy: bool,
     low_rate: bool,
+    foreground: bool,
 }
 
 impl FramePacer {
@@ -220,7 +223,16 @@ impl FramePacer {
             fast_streak: 0,
             unhealthy: false,
             low_rate: false,
+            foreground: true,
         }
+    }
+
+    /// 同步窗口前后台聚焦态：重新回到前台时立刻解除低频等待，保证交互与切回零延迟。
+    pub fn set_foreground(&mut self, foreground: bool) {
+        if foreground && !self.foreground {
+            self.promote_high_refresh();
+        }
+        self.foreground = foreground;
     }
 
     /// 按当前显示器刷新率与动画帧率档位即时更新限顶周期并返回推荐 DXGI SyncInterval。
@@ -281,7 +293,7 @@ impl FramePacer {
         self.record_frame_tiered(frame_start, now, presented, wait, true)
     }
 
-    /// 分层节拍结算：`high_refresh = true` 走原生高刷 VSync；`false` 对纯背景微动效锁定 60 Hz。
+    /// 分层节拍结算：`high_refresh = true` 走原生高刷 VSync；`false` 降至 60 Hz；窗口失焦时进一步降至 30 Hz。
     pub fn record_frame_tiered(
         &mut self,
         frame_start: Instant,
@@ -291,14 +303,23 @@ impl FramePacer {
         high_refresh: bool,
     ) -> Option<Duration> {
         if !presented {
-            let guard = if high_refresh {
+            let guard = if !self.foreground {
+                UNFOCUSED_PERIOD
+            } else if high_refresh {
                 SKIPPED_FRAME_GUARD
             } else {
                 LOW_RATE_PERIOD
             };
-            self.low_rate = !high_refresh;
+            self.low_rate = !self.foreground || !high_refresh;
             self.deadline = Some(now + guard);
             return Some(guard);
+        }
+        if !self.foreground {
+            self.last_present = Some(now);
+            self.fast_streak = 0;
+            self.unhealthy = false;
+            self.low_rate = true;
+            return self.schedule_with_period(frame_start, now, UNFOCUSED_PERIOD);
         }
         if !high_refresh {
             self.last_present = Some(now);

@@ -349,6 +349,9 @@ impl Model {
             self.previous = old;
             self.crossfade = 0.;
             self.lyrics.reset(self.active() as f32 * ROW);
+            if self.stage.open && !self.media.has_pending_stream() {
+                self.prefetch_stage_comment_count();
+            }
         }
     }
     fn seek_to(&mut self, t: f64) {
@@ -458,6 +461,9 @@ impl Model {
             self.previous = old;
             self.crossfade = 0.;
             self.lyrics.reset(self.active() as f32 * ROW);
+            if self.stage.open && !self.media.has_pending_stream() {
+                self.prefetch_stage_comment_count();
+            }
         }
         if pending_lyrics && !self.media.lyrics.is_empty() {
             self.lyrics.reset(self.active() as f32 * ROW);

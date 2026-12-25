@@ -224,7 +224,7 @@ struct Engine {
     exe: PathBuf,
     tx: SyncSender<Event>,
     rx: Receiver<Event>,
-    pools: [SyncSender<Work>; 8],
+    pools: [SyncSender<Work>; 7],
     pending: usize,
     starting: bool,
     images: usize,
@@ -265,15 +265,15 @@ impl Online {
         self.start_disk_cache_index();
         let (tx, rx) = mpsc::sync_channel(128);
         let start = || -> Result<Engine> {
+            // 精简常驻 bridge-worker 总数至 16 条（浏览2/播放4/变更1/图片4/高优图2/搜索评论音质2/歌词1），登录按需拉起。
             let pools = [
-                pool(6, 64)?,
-                pool(6, 24)?,
+                pool(2, 64)?,
+                pool(4, 24)?,
                 pool(1, 16)?,
-                pool(8, 96)?,
-                pool(1, 4)?,
+                pool(4, 96)?,
                 pool(2, 16)?,
-                pool(4, 32)?,
-                pool(2, 16)?,
+                pool(2, 32)?,
+                pool(1, 16)?,
             ];
             let ready = tx.clone();
             let program = exe.clone();
@@ -515,19 +515,6 @@ impl Online {
             ticket,
             tx: engine.tx.clone(),
         };
-        let lane = match group {
-            Group::Playback => 1,
-            Group::Mutation => 2,
-            // 用户授权可能长时间等待输入，不得占用插件与代理变更的工作线程。
-            Group::Login => 4,
-            Group::Image => 3,
-            Group::PriorityImage => 5,
-            // 搜索、详情、评论与音质查询使用独立交互通道，不被后台首页/资料库拖慢。
-            Group::Search | Group::Comments | Group::Qualities => 6,
-            // 歌词解析独立于起播通道，切歌时永不阻塞音频地址解析。
-            Group::Lyrics => 7,
-            _ => 0,
-        };
         let job = Box::new(move || {
             if task.active() {
                 if let Err(e) = work(&task) {
@@ -537,11 +524,35 @@ impl Online {
             let _ = task.tx.send(Event::Done(group, generation));
             crate::window_loop::notify_async_ready();
         });
-        if engine.pools[lane].try_send(job).is_err() {
-            if !matches!(group, Group::Image | Group::PriorityImage) {
-                self.status = "当前任务较多，请稍后重试".into();
+        if group == Group::Login {
+            // 用户授权按需启动独立短生命周期线程，不常驻占位且与变更通道完全隔离。
+            if engine.logins >= 4
+                || thread::Builder::new()
+                    .name("bridge-login".into())
+                    .spawn(job)
+                    .is_err()
+            {
+                self.status = "当前登录任务较多，请稍后重试".into();
+                return false;
             }
-            return false;
+        } else {
+            let lane = match group {
+                Group::Playback => 1,
+                Group::Mutation => 2,
+                Group::Image => 3,
+                Group::PriorityImage => 4,
+                // 搜索、详情、评论与音质查询使用独立交互通道，不被后台首页/资料库拖慢。
+                Group::Search | Group::Comments | Group::Qualities => 5,
+                // 歌词解析独立于起播通道，切歌时永不阻塞音频地址解析。
+                Group::Lyrics => 6,
+                _ => 0,
+            };
+            if engine.pools[lane].try_send(job).is_err() {
+                if !matches!(group, Group::Image | Group::PriorityImage) {
+                    self.status = "当前任务较多，请稍后重试".into();
+                }
+                return false;
+            }
         }
         engine.pending += 1;
         *engine.group_pending.entry(group).or_default() += 1;

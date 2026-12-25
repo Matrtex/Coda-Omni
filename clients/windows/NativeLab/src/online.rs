@@ -198,6 +198,10 @@ impl Shelf {
     }
 }
 impl Song {
+    pub(super) fn has_extra(&self) -> bool {
+        self.data.as_object().is_some_and(|m| !m.is_empty())
+    }
+
     pub fn artist_shelf(&self) -> Option<Shelf> {
         let primary = self
             .artist
@@ -329,6 +333,7 @@ impl Online {
         self.discovery.len().hash(h);
         self.results.len().hash(h);
         self.hot_words.len().hash(h);
+        self.comment_total.hash(h);
         self.likes.pending.hash(h);
         self.likes.message.hash(h);
         self.proxy.address().hash(h);

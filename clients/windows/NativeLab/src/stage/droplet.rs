@@ -239,18 +239,16 @@ pub(super) fn render_droplet(
     let orb_a = fade.clamp(0., 1.);
     match kind {
         StageDroplet::Quality => {
-            let cy = (pose.orb.top + pose.orb.bottom) * 0.5;
-            p.fill(rect(pose.orb.left + 9., cy - 3.25, 6.5, 6.5), 3.25, dot_col, orb_a);
-            let text_left = pose.orb.left + 21.;
+            let text_left = pose.orb.left + 11.;
             p.text(
                 &q_label,
                 rect(
                     text_left,
                     pose.orb.top,
-                    (pose.orb.right - text_left - 16.).max(1.),
+                    (pose.orb.right - text_left - 18.).max(1.),
                     pose.orb.bottom - pose.orb.top,
                 ),
-                11.5,
+                11.,
                 Bold,
                 fg,
                 fg_a * orb_a,
@@ -259,7 +257,7 @@ pub(super) fn render_droplet(
                 p.text(
                     "\u{e70d}",
                     rect(
-                        pose.orb.right - 16.,
+                        pose.orb.right - 19.,
                         pose.orb.top + 0.5,
                         11.,
                         pose.orb.bottom - pose.orb.top,

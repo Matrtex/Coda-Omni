@@ -129,7 +129,7 @@ fn switch_channels_quality_and_cancel() -> WinResult<()> {
         let key = first | (1usize << 62);
         while scene.p.albums.bitmap(key, false).is_none() {
             scene.frame(&mut m, None)?;
-            scene.p.poll_covers(&m)?;
+            scene.p.poll_covers(&mut m)?;
             assert!(t.elapsed() < Duration::from_secs(5) && !scene.p.albums.unavailable(key));
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -279,7 +279,7 @@ pub(in crate::online) fn capture_catalog(online: Online) -> WinResult<()> {
         let begin = Instant::now();
         loop {
             scene.frame(&mut m, None)?;
-            scene.p.poll_covers(&m)?;
+            scene.p.poll_covers(&mut m)?;
             let (asked, loaded) = scene.p.albums.coverage();
             assert!(asked > 0);
             if loaded == asked {

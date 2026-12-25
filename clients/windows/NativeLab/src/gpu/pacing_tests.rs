@@ -275,3 +275,27 @@ fn animation_fps_modes_switch_immediately_and_deserialize_tolerantly() {
     assert_eq!(parsed_native, AnimationFps::Native);
     assert_eq!(parsed_unknown, AnimationFps::Fps120);
 }
+
+#[test]
+fn unfocused_window_throttles_stage_to_30hz_and_promotes_immediately_on_focus() {
+    let mut pacer = FramePacer::new();
+    pacer.set_pacing(239, AnimationFps::Fps120);
+    pacer.set_foreground(false);
+    let t0 = Instant::now();
+    let end = t0 + Duration::from_millis(2);
+    let wait = pacer
+        .record_frame_tiered(
+            t0,
+            end,
+            true,
+            WaitOutcome::Signaled(Duration::from_millis(1)),
+            true,
+        )
+        .expect("失焦态高刷动画应降频至 ~30 Hz 节拍");
+    assert!(wait >= Duration::from_millis(30) && wait <= UNFOCUSED_PERIOD);
+    assert!(pacer.pending_wait(end + Duration::from_millis(1)).is_some());
+
+    // 重新获得前台焦点时立即解除低频等待，零延迟恢复高刷。
+    pacer.set_foreground(true);
+    assert_eq!(pacer.pending_wait(end + Duration::from_millis(1)), None);
+}

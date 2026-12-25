@@ -116,11 +116,11 @@ impl StageLayout {
         }
     }
 
-    /// 底部左侧音源/音质裸文字触发区，宽度自动受限于中央播控左缘，避免小窗挤压重叠。
+    /// 底部左侧 28 DIP 磨砂音质微胶囊触发区，垂直居中于控制行并自动受限于中央播控左缘。
     pub fn quality_trigger(&self, width: f32) -> Rect {
         let max_w = (self.transport_cx - self.transport_step - 32. - self.body_left).max(72.);
         let w = width.clamp(72., max_w);
-        rect(self.body_left - 4., self.controls_y - 18., w, 36.)
+        rect(self.body_left, self.controls_y - 14., w, 28.)
     }
 
     /// 音质水珠浮层：宽 224 DIP，向上锚定在进度条时间戳上方 10 DIP；空间允许时让开封面底缘与曲名区。

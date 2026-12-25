@@ -36,7 +36,9 @@ mod slider;
 mod stage;
 mod view;
 mod wall;
+mod watchdog;
 mod widgets;
+mod window_input;
 mod window_loop;
 mod window_rect;
 
@@ -65,17 +67,22 @@ thread_local! {
 mod event_tests;
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    watchdog::set_last_msg(msg);
+    watchdog::set_phase(watchdog::Phase::WndProc);
     match msg {
         WM_SETCURSOR if (lp.0 as u16 as u32) == HTCLIENT && wp.0 == hwnd.0 as usize => {
             platform::cursor::apply();
             return LRESULT(1);
         }
-        WM_ACTIVATE if (wp.0 & 0xffff) == WA_CLICKACTIVE as usize => {
-            signin::active::raise_any(true);
-        }
-        WM_ACTIVATE if (wp.0 & 0xffff) == WA_INACTIVE as usize => {
-            window_loop::mark_capture_lost();
-            let _ = PostMessageW(Some(hwnd), CAPTURE_LOST, WPARAM(0), LPARAM(0));
+        WM_ACTIVATE => {
+            let mode = (wp.0 & 0xffff) as u32;
+            window_loop::set_foreground(mode != WA_INACTIVE);
+            if mode == WA_CLICKACTIVE {
+                signin::active::raise_any(true);
+            } else if mode == WA_INACTIVE {
+                window_loop::mark_capture_lost();
+                let _ = PostMessageW(Some(hwnd), CAPTURE_LOST, WPARAM(0), LPARAM(0));
+            }
         }
         WM_KILLFOCUS if window_loop::is_external_focus(hwnd, wp) => {
             window_loop::mark_capture_lost();
@@ -136,6 +143,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             window_rect::clamp_window_pos(hwnd, &mut *(lp.0 as *mut WINDOWPOS));
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
+        WM_WINDOWPOSCHANGED => {
+            window_loop::check_monitor_changed(hwnd);
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        WM_DISPLAYCHANGE => {
+            window_loop::mark_display_refresh_dirty();
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
         WM_QUERYENDSESSION if platform::CUSTOM.get() => return LRESULT(1),
         WM_ENDSESSION if wp.0 != 0 && platform::CUSTOM.get() => PostQuitMessage(0),
         WM_CLOSE if platform::CUSTOM.get() => {
@@ -144,6 +159,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         platform::TRAY => platform::tray_callback(hwnd, wp, lp),
         WM_GETMINMAXINFO => window_rect::limits(hwnd, &mut *(lp.0 as *mut MINMAXINFO)),
         WM_DPICHANGED => {
+            window_loop::mark_display_refresh_dirty();
             let r = &*(lp.0 as *const RECT);
             let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
@@ -167,95 +183,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
     LRESULT(0)
-}
-
-fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, w: f32, h: f32, inset: f32) -> bool {
-    let scale = 96. / dpi as f32;
-    let x = msg.lParam.0 as i16 as f32 * scale - inset;
-    let y = (msg.lParam.0 >> 16) as i16 as f32 * scale - inset;
-    match msg.message {
-        platform::CLOSE => m.command(shell::Cmd::Close),
-        window_loop::NC_MAXIMIZE => m.command(shell::Cmd::Maximize),
-        WM_HOTKEY => match msg.wParam.0 {
-            81 => m.click(Action::Toggle),
-            82 => m.click(Action::Step(-1)),
-            83 => m.click(Action::Step(1)),
-            _ => return false,
-        },
-        WM_RBUTTONUP => platform::menu(m, x, y),
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-            m.shell.focus = None;
-            m.down(x, y);
-            unsafe {
-                if m.captured() {
-                    let _ = SetCapture(hwnd);
-                } else {
-                    window_loop::arm_mouse_leave(hwnd, &mut m.shell.scrolling.tracking);
-                }
-            }
-        }
-        WM_MOUSEMOVE | NC_HOVER_MOVE => {
-            if msg.message == WM_MOUSEMOVE
-                && (!m.captured() || (x >= 0. && y >= 0. && x < w && y < h))
-            {
-                unsafe { window_loop::arm_mouse_leave(hwnd, &mut m.shell.scrolling.tracking) };
-            }
-            let changed = m.pointer(x, y);
-            platform::cursor::update(m);
-            return changed;
-        }
-        windows::Win32::UI::Controls::WM_MOUSELEAVE | POINTER_LEAVE => {
-            m.leave_pointer(false);
-            if !m.captured() {
-                platform::cursor::reset();
-            }
-        }
-        WM_LBUTTONUP => {
-            if m.finish_pointer_up(x, y, w, h) {
-                platform::cursor::reset();
-            } else {
-                unsafe { window_loop::arm_mouse_leave(hwnd, &mut m.shell.scrolling.tracking) };
-                platform::cursor::update(m);
-            }
-        }
-        CAPTURE_LOST => {
-            let _ = window_loop::take_capture_lost();
-            m.leave_pointer(true);
-            platform::cursor::reset();
-        }
-        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
-            let horizontal = msg.message == WM_MOUSEHWHEEL;
-            let delta = (msg.wParam.0 >> 16) as i16 as f32;
-            let rows = if horizontal { delta / 120. } else { -delta / 120. };
-            let mut pt = POINT {
-                x: msg.lParam.0 as i16 as i32,
-                y: (msg.lParam.0 >> 16) as i16 as i32,
-            };
-            if !unsafe { ScreenToClient(hwnd, &mut pt) }.as_bool() {
-                return false;
-            }
-            m.cursor = (pt.x as f32 * scale - inset, pt.y as f32 * scale - inset);
-            return window_loop::handle_wheel(m, rows, h, horizontal, msg.wParam.0 & 4 != 0);
-        }
-        WM_DROPFILES => m.import_paths(window_loop::dropped_files(msg.wParam)),
-        WM_KEYDOWN if msg.lParam.0 & (1 << 30) == 0 => match VIRTUAL_KEY(msg.wParam.0 as u16) {
-            key if platform::keyboard(m, key) => {}
-            VK_ESCAPE => {
-                m.up(0., 0., true);
-                m.escape();
-            }
-            VK_RETURN => m.click(Action::Stage),
-            VK_SPACE => m.click(Action::Toggle),
-            VK_RIGHT => m.click(Action::Step(1)),
-            VK_LEFT => m.click(Action::Step(-1)),
-            VK_T if !m.stage.open => m.click(Action::Theme),
-            VK_HOME if !m.stage.open => m.click(Action::Home),
-            _ => return false,
-        },
-        WM_PAINT | WM_DISPLAYCHANGE => {}
-        _ => return false,
-    }
-    true
 }
 
 fn release_idle_capture(hwnd: HWND, m: &Model) {
@@ -292,13 +219,14 @@ fn interactive(
         }
     }
     let _wake = window_loop::WakeGuard::new(hwnd);
+    let _watchdog = visible.then(watchdog::WatchdogGuard::start);
     let mut timer = window_loop::TimerDriver::new();
     let mut msg = MSG::default();
     let mut last = Instant::now();
     let mut pacer = gpu::FramePacer::new();
     let mut zero_paced = Instant::now() - Duration::from_millis(16);
     let mut size = (0u32, 0u32, 96u32, false);
-    let mut display_hz = (0u32, Instant::now() - Duration::from_secs(2));
+    let mut display_hz = 0u32;
     let mut applied_fps: Option<gpu::AnimationFps> = None;
     let mut dwm_light: Option<bool> = None;
     let mut scene: Option<Scene> = None;
@@ -306,23 +234,36 @@ fn interactive(
     let mut failed = false;
     let mut hidden_since: Option<Instant> = None;
     let framed = platform::CUSTOM.get();
+    window_loop::mark_display_refresh_dirty();
     loop {
         let mut dirty = redraw;
         let mut async_woke = false;
         let mut client = RECT::default();
+        let fg;
         unsafe {
-            let hidden = IsIconic(hwnd).as_bool() || (visible && !IsWindowVisible(hwnd).as_bool());
+            let iconic = IsIconic(hwnd).as_bool();
+            let hidden = iconic || (visible && !IsWindowVisible(hwnd).as_bool());
+            fg = !hidden && window_loop::is_foreground(hwnd);
+            pacer.set_foreground(fg);
+            watchdog::heartbeat();
+            watchdog::set_context(m.stage.open, m.playing(), fg, iconic);
             timer.sync(hwnd, window_loop::timer_for_loop(hidden, scene.as_ref(), &m));
             if !redraw && (hidden || !m.animated()) {
                 pacer.reset_idle();
-                WaitMessage()?;
+                watchdog::set_phase(watchdog::Phase::IdleWait);
+                watchdog::set_sleeping(true);
+                let wait_res = WaitMessage();
+                watchdog::set_sleeping(false);
+                wait_res?;
             }
             // 按消息到达前的状态结算时间，避免空闲计时器的等待被算进新动画首帧。
-            // 最小化期间继续消化曲库批次与播放状态，避免后台有界队列停摆。
+            watchdog::set_phase(watchdog::Phase::Tick);
             dirty |= m.tick(last.elapsed().as_secs_f32().min(0.1));
             last = Instant::now();
             release_idle_capture(hwnd, &m);
+            watchdog::set_phase(watchdog::Phase::PeekDispatch);
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                watchdog::set_last_msg(msg.message);
                 if msg.message == WM_QUIT {
                     if visible {
                         m.save();
@@ -359,7 +300,7 @@ fn interactive(
                         0.
                     };
                     let (sw, sh) = scene.as_ref().map_or((1300., 840.), |s| (s.w, s.h));
-                    if input(hwnd, &msg, &mut m, input_dpi, sw, sh, input_inset) {
+                    if window_input::dispatch(hwnd, &msg, &mut m, input_dpi, sw, sh, input_inset) {
                         dirty = true;
                     }
                     if msg.message == windows::Win32::UI::Controls::WM_MOUSELEAVE {
@@ -382,20 +323,23 @@ fn interactive(
                 dirty = true;
             }
             if async_woke {
-                dirty |= m.update_online()
-                    | m.media.poll()
+                watchdog::set_phase(watchdog::Phase::PollOnline);
+                dirty |= m.update_online();
+                watchdog::set_phase(watchdog::Phase::PollMedia);
+                dirty |= m.media.poll()
                     | m.online.has_deferred_covers()
                     | scene.as_ref().is_some_and(|s| s.p.albums.needs_hydration_frame());
             }
             if dirty {
-                // 先置入新输入的动画目标，避免空闲等待计时器吞掉悬浮与弹层的开头。
                 m.update_surface_animation(0.);
             }
             if visible {
                 let shown = IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool();
                 m.online.check_updates_if_due(shown);
+                watchdog::set_phase(watchdog::Phase::HostSync);
                 host.sync(&mut m);
                 dirty |= host.sync_search(&mut m);
+                watchdog::set_phase(watchdog::Phase::DesktopSync);
                 dirty |= desktop.sync(&mut m);
                 if !IsWindow(Some(hwnd)).as_bool() {
                     m.save();
@@ -446,17 +390,15 @@ fn interactive(
             size = now;
             m.shell.maximized = now.3;
             let layout = window_rect::FrameLayout::new(size.0, size.1, size.2, framed, size.3);
-            let resized = if let Some(s) = scene.as_mut() {
-                s.resize(layout)
-            } else {
-                Err(Error::empty())
-            };
+            watchdog::set_phase(watchdog::Phase::SceneResize);
+            let resized = if let Some(s) = scene.as_mut() { s.resize(layout) } else { Err(Error::empty()) };
             if resized.is_err() {
                 drop(scene.take());
+                watchdog::set_phase(watchdog::Phase::SceneCreate);
                 match Scene::new_for_layout(hwnd, layout) {
                     Ok(next) => {
                         scene = Some(next);
-                        display_hz.0 = 0;
+                        display_hz = 0;
                         applied_fps = None;
                     }
                     Err(e) if failed => return Err(e),
@@ -473,30 +415,31 @@ fn interactive(
         }
         let Some(s) = &mut scene else { continue };
         let wanted_fps = m.shell.prefs.animation_fps;
-        if display_hz.0 == 0 || display_hz.1.elapsed() >= Duration::from_secs(1) {
+        if display_hz == 0 || window_loop::take_display_refresh_dirty() {
             let hz = window_rect::monitor_refresh_hz(hwnd);
-            display_hz.1 = Instant::now();
-            if hz != display_hz.0 {
-                display_hz.0 = hz;
+            if hz != display_hz {
+                display_hz = hz;
                 applied_fps = None;
             }
         }
         if applied_fps != Some(wanted_fps) {
-            s.gpu.set_sync_interval(pacer.set_pacing(display_hz.0, wanted_fps));
+            s.gpu.set_sync_interval(pacer.set_pacing(display_hz, wanted_fps));
             applied_fps = Some(wanted_fps);
         }
-        if m.high_refresh_animated() {
+        if fg && m.high_refresh_animated() {
             pacer.promote_high_refresh();
         }
         if m.animated() && !m.wave.is_some_and(|w| w.2 == 0.) {
             if let Some(rem) = pacer.pending_wait(Instant::now()) {
+                watchdog::set_phase(watchdog::Phase::PacerWait);
                 gpu::wait_pacing(rem);
                 redraw = dirty;
                 continue;
             }
         }
         let frame_start = Instant::now();
-        let result = s.p.poll_covers(&m).and_then(|changed| {
+        watchdog::set_phase(watchdog::Phase::PollCovers);
+        let result = s.p.poll_covers(&mut m).and_then(|changed| {
             if dirty || changed {
                 let presented = s.frame_interactive(&mut m, visible)?;
                 if presented {
@@ -510,8 +453,9 @@ fn interactive(
         match result {
             Ok(false) => {
                 if m.animated() {
-                    let hi = m.high_refresh_animated();
+                    let hi = fg && m.high_refresh_animated();
                     if let Some(rem) = pacer.record_frame_tiered(frame_start, Instant::now(), false, gpu::WaitOutcome::Skipped, hi) {
+                        watchdog::set_phase(watchdog::Phase::PacerWait);
                         gpu::wait_pacing(rem);
                     }
                 }
@@ -521,8 +465,9 @@ fn interactive(
                 failed = false;
                 observe(&m);
                 if m.animated() {
-                    let hi = m.high_refresh_animated();
+                    let hi = fg && m.high_refresh_animated();
                     if let Some(rem) = pacer.record_frame_tiered(frame_start, now, true, wait, hi) {
+                        watchdog::set_phase(watchdog::Phase::PacerWait);
                         gpu::wait_pacing(rem);
                     }
                 } else {

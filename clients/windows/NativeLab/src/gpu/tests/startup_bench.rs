@@ -110,7 +110,7 @@ fn run_once(hwnd: HWND, layout: FrameLayout, dir: &Path) -> Result<StartupSample
     let mut prev_rev = scene.p.albums.loaded_revision();
 
     let tf1 = Instant::now();
-    let _ = scene.p.poll_covers(&m)?;
+    let _ = scene.p.poll_covers(&mut m)?;
     scene.frame(&mut m, None)?;
     let first_frame_ms = tf1.elapsed().as_secs_f64() * 1000.0;
     let rev1 = scene.p.albums.loaded_revision();
@@ -122,7 +122,7 @@ fn run_once(hwnd: HWND, layout: FrameLayout, dir: &Path) -> Result<StartupSample
     for _ in 2..=10 {
         std::thread::sleep(Duration::from_millis(8));
         let tf = Instant::now();
-        let _ = scene.p.poll_covers(&m)?;
+        let _ = scene.p.poll_covers(&mut m)?;
         scene.frame(&mut m, None)?;
         let ms = tf.elapsed().as_secs_f64() * 1000.0;
         let rev = scene.p.albums.loaded_revision();

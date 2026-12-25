@@ -11,6 +11,7 @@ use windows::{
     core::{w, Error, Result, HSTRING, PCWSTR},
     Win32::{
         Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM},
+        Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST},
         UI::{
             HiDpi::{GetDpiForSystem, GetDpiForWindow},
             Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT},
@@ -29,6 +30,38 @@ pub const NC_MAXIMIZE: u32 = WM_APP + 9;
 thread_local! {
     static PENDING_CAPTURE_LOST: Cell<bool> = const { Cell::new(false) };
     static NC_MAX_PRESSED: Cell<bool> = const { Cell::new(false) };
+    static FOREGROUND: Cell<bool> = const { Cell::new(true) };
+    static DISPLAY_REFRESH_DIRTY: Cell<bool> = const { Cell::new(true) };
+    static LAST_MONITOR: Cell<isize> = const { Cell::new(0) };
+}
+
+/// 更新主窗口前台聚焦状态（由 WM_ACTIVATE 与主循环前景校验驱动）。
+pub fn set_foreground(active: bool) {
+    FOREGROUND.set(active);
+}
+
+/// 读取当前窗口是否处于前台激活态；在消息间隙同步校验 GetForegroundWindow 防止遗漏焦点切换。
+pub unsafe fn is_foreground(hwnd: HWND) -> bool {
+    let actual = GetForegroundWindow() == hwnd;
+    FOREGROUND.set(actual);
+    actual
+}
+
+/// 标记显示器刷新率需重新查询（仅在启动、WM_DISPLAYCHANGE、WM_DPICHANGED 或跨屏移动时触发，彻底消除 1Hz 轮询）。
+pub fn mark_display_refresh_dirty() {
+    DISPLAY_REFRESH_DIRTY.set(true);
+}
+
+pub fn take_display_refresh_dirty() -> bool {
+    DISPLAY_REFRESH_DIRTY.replace(false)
+}
+
+/// 在 WM_WINDOWPOSCHANGED 中用低开销 MonitorFromWindow 检测跨屏迁移，仅切换显示器时标记刷新率失效。
+pub unsafe fn check_monitor_changed(hwnd: HWND) {
+    let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST).0 as isize;
+    if mon != 0 && LAST_MONITOR.replace(mon) != mon {
+        DISPLAY_REFRESH_DIRTY.set(true);
+    }
 }
 
 /// 记录非客户区最大化按钮（HTMAXBUTTON）按下态，确保 WS_POPUP 无标题栏窗口松手时可靠触发最大化/还原。

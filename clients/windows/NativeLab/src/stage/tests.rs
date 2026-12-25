@@ -440,7 +440,7 @@ fn adaptive_backdrop_on_silent_files() -> Result<()> {
         scene.frame(&mut m, None)?;
         let begin = Instant::now();
         while scene.p.albums.bitmap(id, true).is_none() {
-            scene.p.poll_covers(&m)?;
+            scene.p.poll_covers(&mut m)?;
             assert!(begin.elapsed().as_secs() < 10);
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -450,7 +450,7 @@ fn adaptive_backdrop_on_silent_files() -> Result<()> {
         assert_eq!(scene.p.albums.stage_light(id), bright);
         if bright {
             std::thread::sleep(Duration::from_millis(335));
-            scene.p.poll_covers(&m)?;
+            scene.p.poll_covers(&mut m)?;
         }
         frame(
             &mut scene,
@@ -487,7 +487,7 @@ fn adaptive_backdrop_on_silent_files() -> Result<()> {
     m.command(Cmd::Clear);
     m.click(Action::Stage);
     m.tick(0.5);
-    scene.p.poll_covers(&m)?;
+    scene.p.poll_covers(&mut m)?;
     frame(&mut scene, &mut m, "stage-empty.bmp")?;
     assert_eq!(m.display_index(), usize::MAX);
     assert!(!m.playing());

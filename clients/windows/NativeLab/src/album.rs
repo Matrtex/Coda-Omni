@@ -168,7 +168,7 @@ impl Paint {
             src.request(id, path);
         }
     }
-    pub fn poll_covers(&mut self, m: &Model) -> Result<bool> {
+    pub fn poll_covers(&mut self, m: &mut Model) -> Result<bool> {
         let budget = if self.albums.frame <= STARTUP_SLICE_FRAMES {
             STARTUP_UPLOAD_BUDGET
         } else {
@@ -176,6 +176,15 @@ impl Paint {
         };
         let mut uploaded = 0usize;
         let mut any = false;
+        while let Some((id, missing_path)) = self.albums.source.get_mut().take_not_found() {
+            if m.online.invalidate_missing_cache_path(&missing_path) {
+                // 远程磁盘缓存文件被淘汰或外删：剔除陈旧索引后触发下帧自动重下，绝不拉黑。
+                self.albums.pending_meta.get_mut().remove(&id);
+                any = true;
+            } else {
+                self.albums.source.get_mut().mark_missing(id);
+            }
+        }
         while uploaded < budget {
             let Some((id, crate::covers::Decoded { pixels, sample })) =
                 self.albums.source.get_mut().poll()

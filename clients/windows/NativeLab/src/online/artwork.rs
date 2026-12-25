@@ -1,18 +1,18 @@
 // 同一封面 URL 合并为一次请求，并用后台一次性内存索引驱动有界磁盘缓存（UI 线程零 NTFS 系统调用）。
+#[path = "artwork_cache.rs"]
+mod disk;
+
 use super::{engine::Group, transport::escape, Online};
+use disk::{cache_stem_for_sized, scan_disk_cache_dir, store, store_cached};
+#[cfg(test)]
+use disk::{cache_stem_for, prune_disk_cache_with_limits, PruneGuard, MAX_DISK_CACHE_FILES};
 use std::{
-    collections::{hash_map::DefaultHasher, HashMap},
-    fs::{self, File, OpenOptions},
-    hash::{Hash, Hasher},
-    io::Write,
-    os::windows::fs::OpenOptionsExt,
+    collections::HashMap,
+    fs::File,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver},
-    },
+    sync::mpsc::{self, Receiver},
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 /// 封面请求尺寸档位：小缩略图走轻量 CDN 档加速列表/侧栏/头像加载，大图保持原始高清。
@@ -91,57 +91,6 @@ enum State {
 const IMAGE_DOWNLOAD_TIMEOUT_MS: i32 = 12_000;
 const IMAGE_RETRY_COOLDOWN: Duration = Duration::from_secs(12);
 const PRIORITY_RETRY_COOLDOWN: Duration = Duration::from_secs(3);
-const MAX_DISK_CACHE_FILES: usize = 256;
-const MAX_DISK_CACHE_FILE_BYTES: u64 = 8 << 20;
-const CACHE_EXTENSIONS: [&str; 5] = ["jpg", "png", "webp", "gif", "bmp"];
-
-static PRUNING: AtomicBool = AtomicBool::new(false);
-
-struct PruneGuard;
-
-impl PruneGuard {
-    fn try_acquire() -> Option<Self> {
-        PRUNING
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .ok()
-            .map(|_| Self)
-    }
-}
-
-impl Drop for PruneGuard {
-    fn drop(&mut self) {
-        PRUNING.store(false, Ordering::Release);
-    }
-}
-
-fn scan_disk_cache_dir(dir: &Path) -> HashMap<String, (PathBuf, usize)> {
-    let mut index = HashMap::new();
-    let Ok(entries) = fs::read_dir(dir) else {
-        return index;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-            continue;
-        };
-        if !CACHE_EXTENSIONS
-            .iter()
-            .any(|allowed| ext.eq_ignore_ascii_case(allowed))
-        {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if meta.is_file() && meta.len() > 0 && meta.len() <= MAX_DISK_CACHE_FILE_BYTES {
-            index.insert(stem.to_owned(), (path, meta.len() as usize));
-        }
-    }
-    index
-}
 
 impl Online {
     /// 在后台线程一次性扫描 artwork-cache/ 构建内存索引，彻底消除 UI 线程逐帧 symlink_metadata 风暴。
@@ -214,10 +163,39 @@ impl Online {
     }
 
     pub fn cover_failed(&self, url: &str) -> bool {
-        matches!(
-            self.images.items.get(url).map(|e| &e.state),
-            Some(State::Failed(_))
-        )
+        if self.cover_ready(url) {
+            return false;
+        }
+        let mut saw_failed = false;
+        for &size in CoverSize::Thumb160.reuse_candidates() {
+            let key = item_key_for(url, size);
+            match self.images.items.get(&key).map(|e| &e.state) {
+                Some(State::Downloading { .. }) => return false,
+                Some(State::Failed(_)) => saw_failed = true,
+                _ => {}
+            }
+        }
+        saw_failed
+    }
+
+    /// 当 WIC 解码遭遇磁盘缓存文件缺失（NotFound）时自愈：剔除陈旧内存索引与就绪项并触发重下。
+    pub fn invalidate_missing_cache_path(&mut self, missing_path: &Path) -> bool {
+        let in_cache_dir = !self.images.disk_index_root.as_os_str().is_empty()
+            && missing_path.starts_with(&self.images.disk_index_root);
+        let stem = missing_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(str::to_owned);
+        let removed_index = stem
+            .as_deref()
+            .and_then(|s| self.images.disk_index.remove(s))
+            .is_some();
+        let removed_item = self.images.evict_ready_path(missing_path, stem.as_deref());
+        if in_cache_dir || removed_index || removed_item {
+            self.images.revision = self.images.revision.wrapping_add(1);
+            return true;
+        }
+        false
     }
 
     pub fn cover_ready(&self, url: &str) -> bool {
@@ -321,13 +299,14 @@ impl Online {
         };
         let deliver_key = key.clone();
         if self.submit(group, move |task| {
-            let (state, indexed) = match task
+            let (state, indexed, pruned) = match task
                 .http
                 .download_with_timeout("GET", &request, &[], 8 << 20, IMAGE_DOWNLOAD_TIMEOUT_MS)
                 .ok()
             {
                 Some(data) => {
-                    if let Some((path, bytes)) = store_cached(&cache_dir, &cache_stem, &data, serial)
+                    if let Some((path, bytes, pruned)) =
+                        store_cached(&cache_dir, &cache_stem, &data, serial)
                     {
                         (
                             State::Ready {
@@ -336,18 +315,23 @@ impl Online {
                                 _handle: None,
                             },
                             Some((cache_stem, path, bytes)),
+                            pruned,
                         )
                     } else {
                         (
                             store(&temp_dir, &data, serial)
                                 .unwrap_or_else(|| State::Failed(Instant::now())),
                             None,
+                            Vec::new(),
                         )
                     }
                 }
-                None => (State::Failed(Instant::now()), None),
+                None => (State::Failed(Instant::now()), None, Vec::new()),
             };
             task.deliver(move |o| {
+                if !pruned.is_empty() {
+                    o.images.evict_pruned_stems(&pruned);
+                }
                 if let Some((stem, path, bytes)) = indexed {
                     o.images.disk_index.insert(stem, (path, bytes));
                 }
@@ -368,6 +352,50 @@ impl Images {
     pub(super) fn clear_downloading(&mut self) {
         self.items
             .retain(|_, e| !matches!(e.state, State::Downloading { priority: false }));
+    }
+
+    pub(super) fn evict_pruned_stems(&mut self, stems: &[String]) {
+        for stem in stems {
+            let removed_path = self.disk_index.remove(stem).map(|(p, _)| p);
+            let mut freed = 0usize;
+            self.items.retain(|_, e| {
+                let drop_it = match &e.state {
+                    State::Ready { path, size, .. } => {
+                        let matched = removed_path.as_ref().is_some_and(|p| p == path)
+                            || path.file_stem().and_then(|s| s.to_str()) == Some(stem.as_str());
+                        if matched {
+                            freed += *size;
+                        }
+                        matched
+                    }
+                    _ => false,
+                };
+                !drop_it
+            });
+            self.bytes = self.bytes.saturating_sub(freed);
+        }
+    }
+
+    fn evict_ready_path(&mut self, target: &Path, stem: Option<&str>) -> bool {
+        let mut freed = 0usize;
+        let mut removed = false;
+        self.items.retain(|_, e| {
+            let drop_it = match &e.state {
+                State::Ready { path, size, .. } => {
+                    let matched = path == target
+                        || stem.is_some_and(|s| path.file_stem().and_then(|x| x.to_str()) == Some(s));
+                    if matched {
+                        freed += *size;
+                        removed = true;
+                    }
+                    matched
+                }
+                _ => false,
+            };
+            !drop_it
+        });
+        self.bytes = self.bytes.saturating_sub(freed);
+        removed
     }
 
     fn update(&mut self, key: String, state: State) {
@@ -463,122 +491,6 @@ fn route_sized(url: &str, size: CoverSize) -> Option<String> {
     } else {
         None
     }
-}
-
-fn detect_extension(data: &[u8]) -> Option<&'static str> {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("png")
-    } else if data.starts_with(b"\xff\xd8\xff") {
-        Some("jpg")
-    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
-        Some("webp")
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some("gif")
-    } else if data.starts_with(b"BM") {
-        Some("bmp")
-    } else {
-        None
-    }
-}
-
-fn cache_stem_for_sized(url: &str, size: CoverSize) -> String {
-    let base = cache_stem_for(url);
-    match size.size_param() {
-        Some(s) => format!("{base}-s{s}"),
-        None => base,
-    }
-}
-
-fn cache_stem_for(url: &str) -> String {
-    let normalized = super::normalize_image_url(url);
-    let mut h1 = DefaultHasher::new();
-    0x636f_6461_5f61u64.hash(&mut h1);
-    normalized.hash(&mut h1);
-    let mut h2 = DefaultHasher::new();
-    0x6f6d_6e69_5f62u64.hash(&mut h2);
-    normalized.len().hash(&mut h2);
-    normalized.hash(&mut h2);
-    format!("c-{:016x}{:016x}", h1.finish(), h2.finish())
-}
-
-fn prune_disk_cache(dir: &Path) {
-    let Some(_guard) = PruneGuard::try_acquire() else {
-        return;
-    };
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut files: Vec<(SystemTime, PathBuf)> = entries
-        .flatten()
-        .filter_map(|e| {
-            let meta = e.metadata().ok()?;
-            if !meta.is_file() {
-                return None;
-            }
-            let stamp = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-            Some((stamp, e.path()))
-        })
-        .collect();
-    if files.len() <= MAX_DISK_CACHE_FILES {
-        return;
-    }
-    files.sort_unstable_by_key(|(t, _)| *t);
-    let excess = files.len() - MAX_DISK_CACHE_FILES;
-    for (_, path) in files.into_iter().take(excess) {
-        let _ = fs::remove_file(path);
-    }
-}
-
-fn store_cached(dir: &Path, stem: &str, data: &[u8], serial: u64) -> Option<(PathBuf, usize)> {
-    if data.is_empty() || data.len() as u64 > MAX_DISK_CACHE_FILE_BYTES {
-        return None;
-    }
-    let extension = detect_extension(data)?;
-    fs::create_dir_all(dir).ok()?;
-    let target = dir.join(format!("{stem}.{extension}"));
-    let tmp = dir.join(format!(
-        "{stem}-{}-{serial:016x}.tmp",
-        std::process::id()
-    ));
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&tmp)
-        .ok()?;
-    if file.write_all(data).is_err() {
-        drop(file);
-        let _ = fs::remove_file(&tmp);
-        return None;
-    }
-    drop(file);
-    if fs::rename(&tmp, &target).is_err() {
-        let _ = fs::remove_file(&tmp);
-        if !target.is_file() {
-            return None;
-        }
-    }
-    if serial.is_multiple_of(32) {
-        prune_disk_cache(dir);
-    }
-    Some((target, data.len()))
-}
-
-fn store(dir: &Path, data: &[u8], serial: u64) -> Option<State> {
-    let extension = detect_extension(data)?;
-    fs::create_dir_all(dir).ok()?;
-    let path = dir.join(format!("{}-{serial:016x}.{extension}", std::process::id()));
-    let mut handle = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .custom_flags(0x04000000)
-        .open(&path)
-        .ok()?;
-    handle.write_all(data).ok()?;
-    Some(State::Ready {
-        path,
-        size: data.len(),
-        _handle: Some(handle),
-    })
 }
 
 #[cfg(test)]

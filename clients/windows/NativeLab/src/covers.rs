@@ -40,6 +40,13 @@ pub struct Decoded {
     pub sample: Option<Arc<crate::album::Sample>>,
 }
 
+enum LoadError {
+    NotFound,
+    Invalid,
+}
+
+type JobResult = (usize, PathBuf, Result<Decoded, LoadError>);
+
 /// 每条解码工作线程独立的 COM 生命周期守卫，确保在 WIC 工厂释放后再调用 CoUninitialize。
 struct ComGuard;
 
@@ -59,7 +66,7 @@ impl Drop for ComGuard {
 
 struct Worker {
     requests: Option<SyncSender<(usize, PathBuf)>>,
-    results: Option<Receiver<(usize, Option<Decoded>)>>,
+    results: Option<Receiver<JobResult>>,
     handles: Vec<JoinHandle<()>>,
 }
 
@@ -77,6 +84,7 @@ pub struct Covers {
     pending: HashSet<usize>,
     visible: VecDeque<(usize, PathBuf)>,
     ready: VecDeque<(usize, Decoded)>,
+    not_found: VecDeque<(usize, PathBuf)>,
     missing: HashSet<usize>,
     order: VecDeque<usize>,
     unavailable: bool,
@@ -162,6 +170,24 @@ impl Covers {
             && (!self.pending.is_empty() || !self.visible.is_empty() || !self.ready.is_empty())
     }
 
+    pub fn mark_missing(&mut self, id: usize) {
+        if self.missing.contains(&id) {
+            return;
+        }
+        if self.order.len() >= MAX_MISSES {
+            if let Some(expired) = self.order.pop_front() {
+                self.missing.remove(&expired);
+            }
+        }
+        self.missing.insert(id);
+        self.order.push_back(id);
+    }
+
+    pub fn take_not_found(&mut self) -> Option<(usize, PathBuf)> {
+        self.drain_results();
+        self.not_found.pop_front()
+    }
+
     fn drain_results(&mut self) {
         loop {
             if !self.visible.is_empty() {
@@ -171,18 +197,13 @@ impl Covers {
                 break;
             };
             match results.try_recv() {
-                Ok((id, image)) => {
+                Ok((id, path, outcome)) => {
                     self.pending.remove(&id);
-                    if let Some(image) = image {
-                        self.ready.push_back((id, image));
-                    } else {
-                        if self.order.len() >= MAX_MISSES {
-                            if let Some(expired) = self.order.pop_front() {
-                                self.missing.remove(&expired);
-                            }
-                        }
-                        self.missing.insert(id);
-                        self.order.push_back(id);
+                    match outcome {
+                        Ok(image) => self.ready.push_back((id, image)),
+                        // 文件不存在（如磁盘缓存被淘汰）不得永久污染 missing，交由上层清理陈旧索引并重下。
+                        Err(LoadError::NotFound) => self.not_found.push_back((id, path)),
+                        Err(LoadError::Invalid) => self.mark_missing(id),
                     }
                 }
                 Err(TryRecvError::Empty) => break,
@@ -231,7 +252,7 @@ impl Worker {
             );
         });
         let (requests, jobs) = sync_channel::<(usize, PathBuf)>(CHANNEL_CAPACITY);
-        let (tx, results) = sync_channel::<(usize, Option<Decoded>)>(CHANNEL_CAPACITY);
+        let (tx, results) = sync_channel::<JobResult>(CHANNEL_CAPACITY);
         let shared_jobs = Arc::new(Mutex::new(jobs));
         let mut handles = Vec::with_capacity(DECODE_WORKERS);
         for index in 0..DECODE_WORKERS {
@@ -258,7 +279,7 @@ impl Worker {
                             break;
                         };
                         // 哈希键对应一次性墙面与列表缩略图，只有实际曲目才保留舞台采样。
-                        let image = load(&factory, &path).map(|pixels| Decoded {
+                        let outcome = load(&factory, &path).map(|pixels| Decoded {
                             sample: if id >> 62 == 0 {
                                 crate::album::Sample::from_pixels(&factory, &pixels).map(Arc::new)
                             } else {
@@ -266,7 +287,7 @@ impl Worker {
                             },
                             pixels,
                         });
-                        if out_tx.send((id, image)).is_err() {
+                        if out_tx.send((id, path, outcome)).is_err() {
                             break;
                         }
                         crate::window_loop::notify_async_ready();
@@ -307,46 +328,62 @@ impl Seek for TagReader {
     }
 }
 
-fn load(factory: &IWICImagingFactory, path: &Path) -> Option<Pixels> {
+fn load(factory: &IWICImagingFactory, path: &Path) -> Result<Pixels, LoadError> {
     if !path.is_absolute()
         || !matches!(path.components().next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
     {
-        return None;
+        return Err(LoadError::Invalid);
     }
-    let meta = path.symlink_metadata().ok()?;
+    let meta = match path.symlink_metadata() {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(LoadError::NotFound),
+        Err(_) => return Err(LoadError::Invalid),
+    };
     if !meta.is_file() || meta.file_attributes() & 0x400 != 0 || meta.len() > MAX_AUDIO {
-        return None;
+        return Err(LoadError::Invalid);
     }
     if meta.len() <= MAX_IMAGE as u64 {
         let mut head = [0; 12];
-        let mut file = File::open(path).ok()?;
+        let mut file = match File::open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(LoadError::NotFound),
+            Err(_) => return Err(LoadError::Invalid),
+        };
         if file.read_exact(&mut head).is_ok() && decoder_id(&head).is_some() {
             let mut bytes = head.to_vec();
-            file.take(MAX_IMAGE as u64).read_to_end(&mut bytes).ok()?;
-            return decode(factory, &bytes);
+            file.take(MAX_IMAGE as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|_| LoadError::Invalid)?;
+            return decode(factory, &bytes).ok_or(LoadError::Invalid);
         }
     }
+    let file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(LoadError::NotFound),
+        Err(_) => return Err(LoadError::Invalid),
+    };
     let reader = TagReader {
-        file: File::open(path).ok()?,
+        file,
         remaining: 24 * 1024 * 1024,
     };
     let tags = Probe::new(BufReader::new(reader))
         .guess_file_type()
-        .ok()?
+        .map_err(|_| LoadError::Invalid)?
         .options(
             ParseOptions::new()
                 .read_properties(false)
                 .read_cover_art(true),
         )
         .read()
-        .ok()?;
+        .map_err(|_| LoadError::Invalid)?;
     let picture = tags
         .tags()
         .iter()
         .flat_map(|tag| tag.pictures())
         .filter(|pic| pic.data().len() <= MAX_IMAGE && decoder_id(pic.data()).is_some())
-        .min_by_key(|pic| pic.pic_type() != PictureType::CoverFront)?;
-    decode(factory, picture.data())
+        .min_by_key(|pic| pic.pic_type() != PictureType::CoverFront)
+        .ok_or(LoadError::Invalid)?;
+    decode(factory, picture.data()).ok_or(LoadError::Invalid)
 }
 
 fn decoder_id(bytes: &[u8]) -> Option<windows::core::GUID> {

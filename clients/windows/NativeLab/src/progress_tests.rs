@@ -162,7 +162,7 @@ fn four_k_covers_reach_every_requested_slot() -> Result<()> {
             let (wanted, seen) = scene.p.albums.coverage();
             let start = Instant::now();
             while scene.p.albums.coverage().1 < wanted && start.elapsed().as_secs() < 22 {
-                if scene.p.poll_covers(&m)? {
+                if scene.p.poll_covers(&mut m)? {
                     scene.frame(&mut m, None)?;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(3));

@@ -46,6 +46,21 @@ fn parse_bool_flag(raw: Option<&str>) -> bool {
     })
 }
 
+fn parse_total(raw: &Value) -> Option<u64> {
+    for key in ["total", "totalCount", "total_count", "commentCount", "comment_count"] {
+        if let Some(v) = raw.get(key) {
+            if let Some(n) = v
+                .as_u64()
+                .or_else(|| v.as_i64().filter(|&n| n >= 0).map(|n| n as u64))
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+            {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
 enum CommentFetch {
     Unsupported,
     Failed,
@@ -126,10 +141,7 @@ async fn invoke_comments_on_source(
     for item in &mut items {
         rewrite_item_cover_proxy(item);
     }
-    let total = raw
-        .get("total")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(items.len() as u64);
+    let total = parse_total(&raw).unwrap_or(items.len() as u64);
     let has_more = raw
         .get("hasMore")
         .and_then(|v| v.as_bool())
@@ -254,12 +266,13 @@ pub(crate) async fn get_track_comments(
         "album": q.album.as_deref().unwrap_or(""),
     });
 
+    let allow_fallback = parse_bool_flag(q.allow_cross_source_fallback.as_deref());
     match invoke_comments_on_source(&st, &source_id, &song, sort, limit, offset).await {
         CommentFetch::Ok {
             items,
             total,
             has_more,
-        } => {
+        } if total > 0 || !items.is_empty() || !allow_fallback => {
             let out_items = if count_only || limit == 0 {
                 Vec::new()
             } else {
@@ -274,7 +287,7 @@ pub(crate) async fn get_track_comments(
                 "supported": true,
                 "countOnly": count_only,
             });
-            if count_only {
+            if count_only && total > 0 {
                 st.media_cache.insert(
                     count_cache_key,
                     payload.clone(),
@@ -283,38 +296,48 @@ pub(crate) async fn get_track_comments(
             }
             ok(payload)
         }
-        CommentFetch::Failed => ok(json!({
-            "sourceId": source_id,
-            "trackId": track_id,
-            "items": [],
-            "total": 0,
-            "hasMore": false,
-            "supported": source_supports_comments(&st, &source_id),
-            "countOnly": count_only,
-        })),
-        CommentFetch::Unsupported => {
-            if !count_only && parse_bool_flag(q.allow_cross_source_fallback.as_deref()) {
+        other => {
+            if allow_fallback {
                 if let Some((items, total, has_more)) =
                     resolve_cross_source_comments(&st, &source_id, &song, sort, limit, offset).await
                 {
-                    return ok(json!({
+                    let out_items = if count_only || limit == 0 {
+                        Vec::new()
+                    } else {
+                        items
+                    };
+                    let payload = json!({
                         "sourceId": source_id,
                         "trackId": track_id,
-                        "items": items,
+                        "items": out_items,
                         "total": total,
-                        "hasMore": has_more,
+                        "hasMore": if count_only { total > 0 } else { has_more },
                         "supported": true,
-                        "countOnly": false,
-                    }));
+                        "countOnly": count_only,
+                    });
+                    if count_only && total > 0 {
+                        st.media_cache.insert(
+                            count_cache_key,
+                            payload.clone(),
+                            Duration::from_secs(COMMENT_COUNT_CACHE_TTL_SECS),
+                        );
+                    }
+                    return ok(payload);
                 }
             }
+            let supported = match other {
+                CommentFetch::Unsupported => false,
+                CommentFetch::Ok { .. } | CommentFetch::Failed => {
+                    source_supports_comments(&st, &source_id)
+                }
+            };
             ok(json!({
                 "sourceId": source_id,
                 "trackId": track_id,
                 "items": [],
                 "total": 0,
                 "hasMore": false,
-                "supported": false,
+                "supported": supported,
                 "countOnly": count_only,
             }))
         }
@@ -367,23 +390,24 @@ pub(crate) async fn resolve_comments(
     } = invoke_comments_on_source(&st, &source_id, &body.song, &sort, limit, offset).await
     {
         if count_only {
-            let payload = json!({
-                "items": [],
-                "total": total,
-                "hasMore": total > 0,
-                "supported": true,
-                "countOnly": true,
-            });
-            if let Some(key) = count_cache_key {
-                st.media_cache.insert(
-                    key,
-                    payload.clone(),
-                    Duration::from_secs(COMMENT_COUNT_CACHE_TTL_SECS),
-                );
+            if total > 0 {
+                let payload = json!({
+                    "items": [],
+                    "total": total,
+                    "hasMore": true,
+                    "supported": true,
+                    "countOnly": true,
+                });
+                if let Some(key) = count_cache_key {
+                    st.media_cache.insert(
+                        key,
+                        payload.clone(),
+                        Duration::from_secs(COMMENT_COUNT_CACHE_TTL_SECS),
+                    );
+                }
+                return ok(payload);
             }
-            return ok(payload);
-        }
-        if !items.is_empty() || limit <= 1 || total > 0 {
+        } else if !items.is_empty() || limit <= 1 || total > 0 {
             return ok(json!({
                 "items": items,
                 "total": total,
@@ -393,17 +417,27 @@ pub(crate) async fn resolve_comments(
         }
     }
 
-    if !count_only {
-        if let Some((items, total, has_more)) =
-            resolve_cross_source_comments(&st, &source_id, &body.song, &sort, limit, offset).await
-        {
-            return ok(json!({
-                "items": items,
-                "total": total,
-                "hasMore": has_more,
-                "supported": true,
-            }));
+    if let Some((items, total, has_more)) =
+        resolve_cross_source_comments(&st, &source_id, &body.song, &sort, limit, offset).await
+    {
+        let out_items = if count_only { Vec::new() } else { items };
+        let payload = json!({
+            "items": out_items,
+            "total": total,
+            "hasMore": if count_only { total > 0 } else { has_more },
+            "supported": true,
+            "countOnly": count_only,
+        });
+        if count_only && total > 0 {
+            if let Some(key) = count_cache_key {
+                st.media_cache.insert(
+                    key,
+                    payload.clone(),
+                    Duration::from_secs(COMMENT_COUNT_CACHE_TTL_SECS),
+                );
+            }
         }
+        return ok(payload);
     }
 
     ok(json!({
@@ -413,4 +447,18 @@ pub(crate) async fn resolve_comments(
         "supported": primary_supported,
         "countOnly": count_only,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_total_handles_numeric_string_and_alias_fields() {
+        assert_eq!(parse_total(&json!({"total": 12345})), Some(12345));
+        assert_eq!(parse_total(&json!({"total": "9876"})), Some(9876));
+        assert_eq!(parse_total(&json!({"totalCount": 420})), Some(420));
+        assert_eq!(parse_total(&json!({"commentCount": "77"})), Some(77));
+        assert_eq!(parse_total(&json!({"items": []})), None);
+    }
 }

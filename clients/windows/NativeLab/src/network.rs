@@ -313,12 +313,7 @@ impl Model {
         self.online.open(item);
     }
     pub fn prepare_remote(&mut self, i: usize, recommend: bool) -> Option<usize> {
-        let song = if recommend {
-            self.online.recommend.get(i)
-        } else {
-            self.online.songs.get(i)
-        }?
-        .clone();
+        let song = if recommend { self.online.recommend.get(i) } else { self.online.songs.get(i) }?.clone();
         let id = self.media.prepare_stream(&key(&song), track(&song));
         self.media.set_stream_cover(id, &song.cover);
         self.shell.set_cover(id, song.cover.clone());
@@ -326,16 +321,8 @@ impl Model {
         Some(id)
     }
     pub fn remote_liked(&self, i: usize, recommend: bool) -> bool {
-        let song = if recommend {
-            self.online.recommend.get(i)
-        } else {
-            self.online.songs.get(i)
-        };
-        song.is_some_and(|s| {
-            self.media
-                .stream_index(&key(s))
-                .is_some_and(|id| self.media.favorites.contains(&id))
-        })
+        let song = if recommend { self.online.recommend.get(i) } else { self.online.songs.get(i) };
+        song.is_some_and(|s| self.media.stream_index(&key(s)).is_some_and(|id| self.media.favorites.contains(&id)))
     }
     pub fn request_qualities(&mut self) {
         if let Some((_, song)) = self
@@ -372,16 +359,11 @@ impl Model {
     }
     pub fn request_comments(&mut self, latest: bool) {
         self.online.comments_latest = latest;
-        self.online.comment_total = 0;
         self.shell.scroll_to = 0.;
-        if let Some((_, song)) = self
-            .shell
-            .current
-            .as_ref()
-            .filter(|(id, _)| *id == self.index())
-        {
+        if let Some((_, song)) = self.shell.current.as_ref().filter(|(id, _)| *id == self.index()) {
             self.online.comments(song.clone(), latest);
         } else {
+            self.online.comment_total = 0;
             self.online.comments.clear();
         }
     }
@@ -420,6 +402,9 @@ impl Model {
                     .get(&song.source)
                     .map_or("", String::as_str);
                 self.online.play(song.clone(), preferred);
+                if self.stage.open {
+                    self.prefetch_stage_comment_count();
+                }
             }
         }
         self.online
@@ -564,6 +549,9 @@ impl Model {
                 self.media.apply_lyrics(&lrc);
                 dirty = true;
             }
+        }
+        if self.stage.open && self.online.ready {
+            self.prefetch_stage_comment_count();
         }
         let busy = self.online.loading_foreground(
             self.page,

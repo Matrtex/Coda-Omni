@@ -12,7 +12,7 @@ use crate::{
     media::PlayMode,
     model::{Action, Model},
     paint::{Font::*, *},
-    shell::{Cmd, Panel},
+    shell::Cmd,
     slider::{self, Style},
     view::time,
     widgets::volume_glyph,
@@ -66,7 +66,7 @@ pub(super) fn draw_ellipsis(
     }
 }
 
-/// 估算左侧音源/音质裸触发文字宽度，供静息裸文字与按需凝结水珠共用同一锚点。
+/// 估算左侧音源/音质微胶囊宽度，供静息 28 DIP 磨砂微胶囊与按需凝结水珠共用同一锚点。
 pub(super) fn quality_trigger_width(
     m: &Model,
     id: usize,
@@ -84,23 +84,17 @@ pub(super) fn quality_trigger_width(
     };
     let text_w: f32 = label
         .chars()
-        .map(|c| if c.is_ascii() { 6.6 } else { 11.4 })
+        .map(|c| if c.is_ascii() { 6.3 } else { 11.0 })
         .sum();
-    let extra = 26. + if can_pick { 16. } else { 4. };
-    (label, dot_col, can_pick, (text_w + extra).max(76.))
+    let extra = 22. + if can_pick { 15. } else { 0. };
+    (label, dot_col, can_pick, (text_w + extra).max(72.))
 }
 
-/// 判断聚合工具箱内是否存在非默认激活态（用于给「⋯」叠加极轻状态微点）。
+/// 判断聚合工具箱内是否存在非默认激活态（默认列表循环 RepeatAll 不点亮蓝点）。
 pub(super) fn tools_has_active_indicator(m: &Model) -> bool {
-    let panel_open = matches!(m.shell.panel, Some(Panel::Queue | Panel::Comments))
-        && !m.shell.leaving;
-    panel_open
-        || m.shell.prefs.desktop
+    m.shell.prefs.desktop
         || m.shell.prefs.offset != 0
-        || matches!(
-            m.media.mode,
-            PlayMode::Shuffle | PlayMode::RepeatOne | PlayMode::RepeatAll
-        )
+        || matches!(m.media.mode, PlayMode::Shuffle | PlayMode::RepeatOne)
 }
 
 pub(super) fn render_bottom_progress(
@@ -169,26 +163,29 @@ pub(super) fn render_bottom_controls_static(
         light,
     )?;
 
-    // 2. 左侧：音源 + 音质裸文字触发链（无常驻框；点击按需凝结液态玻璃音质水珠）。
+    // 2. 左侧：28 DIP 轻量磨砂微胶囊（零 GPU 模糊成本，单色对齐右侧音量与「⋯」，点击凝结音质水珠）。
     let remote = m.shell.streams.contains_key(&id);
-    let (label, dot_col, can_pick, trigger_w) = quality_trigger_width(m, id, current, remote);
+    let (label, _dot_col, can_pick, trigger_w) = quality_trigger_width(m, id, current, remote);
     let q_rect = layout.quality_trigger(trigger_w);
     if droplet_active != Some(StageDroplet::Quality) {
         let action = Action::Do(Cmd::StageDroplet(StageDroplet::Quality));
         let (face, hover, press) = if can_pick {
             let (_, h, pr) = m.effect(Kind::Quality, action, q_rect);
-            (scaled(q_rect, 1. + 0.03 * h - 0.04 * pr, 0.), h, pr)
+            (scaled(q_rect, 1. + 0.025 * h - 0.035 * pr, 0.), h, pr)
         } else {
             (q_rect, 0., 0.)
         };
-        if can_pick && (hover > 0.001 || press > 0.001) {
-            let feedback = (if light { 0.06 } else { 0.09 }) * hover + 0.05 * press;
-            p.fill(face, (face.bottom - face.top) * 0.5, hover_tint, feedback);
-        }
-        let cy = (face.top + face.bottom) * 0.5;
-        p.fill(rect(face.left + 8., cy - 3.25, 6.5, 6.5), 3.25, dot_col, dim);
-        let text_left = face.left + 20.;
-        let chevron_space = if can_pick { 16. } else { 4. };
+        let rad = (face.bottom - face.top) * 0.5;
+        let fill_a = (if light { 0.055 } else { 0.075 })
+            + (if light { 0.055 } else { 0.075 }) * hover
+            + 0.04 * press;
+        let edge_a = (if light { 0.10 } else { 0.14 })
+            + (if light { 0.08 } else { 0.10 }) * hover
+            + 0.06 * press;
+        p.fill(face, rad, hover_tint, fill_a * dim);
+        p.edge(face, rad, hover_tint, edge_a * dim);
+        let text_left = face.left + 11.;
+        let chevron_space = if can_pick { 18. } else { 11. };
         stage_text(
             p,
             &label,
@@ -198,7 +195,7 @@ pub(super) fn render_bottom_controls_static(
                 (face.right - text_left - chevron_space).max(1.),
                 face.bottom - face.top,
             ),
-            11.5,
+            11.,
             Text,
             if hover > 0.25 { ink } else { theme.sub },
             ((theme.secondary + 0.2 * hover).min(1.)) * dim,
@@ -208,11 +205,11 @@ pub(super) fn render_bottom_controls_static(
             stage_text(
                 p,
                 "\u{e70e}",
-                rect(face.right - 16., face.top + 0.5, 11., face.bottom - face.top),
+                rect(face.right - 19., face.top + 0.5, 11., face.bottom - face.top),
                 9.5,
                 Icon,
-                theme.sub,
-                theme.secondary * 0.85 * dim,
+                if hover > 0.25 { ink } else { theme.sub },
+                ((theme.secondary * 0.88) + 0.12 * hover).min(1.) * dim,
                 light,
             )?;
             m.register(q_rect, action);

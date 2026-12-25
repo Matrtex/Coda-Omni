@@ -399,7 +399,6 @@ unsafe fn build_menu(m: &Model, desktop_locked: bool) -> windows::core::Result<H
 
 #[derive(Default)]
 pub struct Tray {
-    attached: bool,
     attempted: bool,
     tooltip: String,
     last_track: Option<(usize, u64, usize)>,
@@ -409,7 +408,7 @@ pub struct Tray {
 
 impl Tray {
     pub fn ensure_attached(&mut self, hwnd: HWND, m: &Model, force_retry: bool) -> bool {
-        if self.attached {
+        if self.tip_worker.is_attached() {
             self.sync_tooltip(hwnd, m);
             return true;
         }
@@ -418,18 +417,12 @@ impl Tray {
         }
         self.attempted = true;
         let tip = tooltip_text(m);
-        unsafe {
-            self.attached = Shell_NotifyIconW(NIM_ADD, &add_data(hwnd, &tip)).as_bool();
-        }
-        if self.attached {
-            self.tooltip = tip.clone();
-            self.tip_worker.seed_confirmed(&tip);
-        }
-        self.attached
+        self.tooltip = tip.clone();
+        self.tip_worker.request_attach(hwnd, tip, false, force_retry)
     }
 
     pub fn sync_tooltip(&mut self, hwnd: HWND, m: &Model) {
-        if !self.attached {
+        if !self.tip_worker.is_attached() {
             return;
         }
         let key = (m.display_index(), m.media.revision, m.count());
@@ -447,7 +440,7 @@ impl Tray {
     }
 
     pub unsafe fn restore(&mut self, hwnd: HWND) {
-        if !self.attached {
+        if !self.attempted && !self.tip_worker.is_attached() {
             return;
         }
         let tip = if self.tooltip.is_empty() {
@@ -455,13 +448,7 @@ impl Tray {
         } else {
             self.tooltip.clone()
         };
-        if !Shell_NotifyIconW(NIM_ADD, &add_data(hwnd, &tip)).as_bool() {
-            self.attached = false;
-            self.attempted = false;
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        } else {
-            self.tip_worker.seed_confirmed(&tip);
-        }
+        let _ = self.tip_worker.request_attach(hwnd, tip, true, false);
     }
 
     pub unsafe fn handle_event(
@@ -509,12 +496,9 @@ impl Tray {
     }
 
     pub unsafe fn delete(&mut self, hwnd: HWND) {
-        if self.attached {
-            self.tip_worker.clear_pending();
-            let _ = Shell_NotifyIconW(NIM_DELETE, &base_data(hwnd));
-            self.attached = false;
-            self.tooltip.clear();
-        }
+        self.tip_worker.request_delete(hwnd);
+        self.attempted = false;
+        self.tooltip.clear();
     }
 }
 

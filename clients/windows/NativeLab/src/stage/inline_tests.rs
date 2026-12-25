@@ -492,3 +492,33 @@ fn stage_cover_has_no_click_to_pause_and_quality_label_never_flashes_auto() {
     assert_eq!(m.hit(cover_cx, cover_cy), None);
     assert_eq!(m.hit(layout.transport_cx, layout.controls_y), Some(Action::Toggle));
 }
+
+#[test]
+fn tools_indicator_ignores_default_repeat_all_and_quality_capsule_is_28dip_centered() {
+    use crate::media::PlayMode;
+    let mut m = Model::new();
+    // 默认列表循环 RepeatAll 与顺序播放 Sequence 不应点亮「⋯」蓝点。
+    assert_eq!(m.media.mode, PlayMode::RepeatAll);
+    assert!(!dock::tools_has_active_indicator(&m));
+    m.media.mode = PlayMode::Sequence;
+    assert!(!dock::tools_has_active_indicator(&m));
+
+    // 仅随机、单曲循环、桌面歌词或非零歌词偏移才点亮蓝点。
+    m.media.mode = PlayMode::Shuffle;
+    assert!(dock::tools_has_active_indicator(&m));
+    m.media.mode = PlayMode::RepeatOne;
+    assert!(dock::tools_has_active_indicator(&m));
+    m.media.mode = PlayMode::RepeatAll;
+    m.shell.prefs.desktop = true;
+    assert!(dock::tools_has_active_indicator(&m));
+    m.shell.prefs.desktop = false;
+    m.shell.prefs.offset = 2;
+    assert!(dock::tools_has_active_indicator(&m));
+
+    // 底部左侧音质微胶囊高 28 DIP 且严格居中于 controls_y。
+    let layout = StageLayout::compute(1300., 840.);
+    let q = layout.quality_trigger(140.);
+    assert_eq!(q.bottom - q.top, 28.);
+    assert!(((q.top + q.bottom) * 0.5 - layout.controls_y).abs() < 1e-3);
+    assert_eq!(q.left, layout.body_left);
+}

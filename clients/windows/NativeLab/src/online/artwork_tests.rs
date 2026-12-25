@@ -1,5 +1,6 @@
 // 远程封面代理白名单、内存磁盘索引预热与并发淘汰守卫测试。
 use super::*;
+use std::fs;
 
 #[test]
 fn only_images_reach_the_proxy() {
@@ -94,7 +95,7 @@ fn disk_cache_hydrates_from_background_index_without_ui_syscalls() {
     let data = b"\x89PNG\r\n\x1a\npayload";
     let cache_dir = dir.join("artwork-cache");
     let stem = cache_stem_for(url);
-    let (saved_path, size) = store_cached(&cache_dir, &stem, data, 1).unwrap();
+    let (saved_path, size, _) = store_cached(&cache_dir, &stem, data, 1).unwrap();
     assert!(saved_path.is_file());
     assert_eq!(size, data.len());
 
@@ -166,7 +167,7 @@ fn size_aware_cache_keys_isolate_thumbs_and_reuse_larger_cached_images() {
     let _ = fs::remove_dir_all(&dir);
     let cache_dir = dir.join("artwork-cache");
     let thumb_data = b"\x89PNG\r\n\x1a\nthumb160";
-    let (thumb_path, _) = store_cached(&cache_dir, &thumb_stem, thumb_data, 1).unwrap();
+    let (thumb_path, _, _) = store_cached(&cache_dir, &thumb_stem, thumb_data, 1).unwrap();
 
     let mut online = Online {
         root: dir.clone(),
@@ -186,11 +187,72 @@ fn size_aware_cache_keys_isolate_thumbs_and_reuse_larger_cached_images() {
 
     // 2. 当 Full 原图落盘后，Thumb160 / Card300 / Full 均可直接复用高清原图且互不覆盖。
     let full_data = b"\x89PNG\r\n\x1a\nfull-hi-res-image";
-    let (full_path, full_size) = store_cached(&cache_dir, &full_stem, full_data, 2).unwrap();
+    let (full_path, full_size, _) = store_cached(&cache_dir, &full_stem, full_data, 2).unwrap();
     online.images.disk_index.insert(full_stem, (full_path.clone(), full_size));
     assert_eq!(online.cover(url), Some(full_path.clone()));
     assert_eq!(online.cover_sized(url, CoverSize::Card300), Some(full_path.clone()));
     assert_eq!(online.cover_sized(url, CoverSize::Thumb160), Some(full_path));
     assert!(thumb_path.is_file());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn prune_disk_cache_evicts_disk_index_and_missing_path_self_heals() {
+    const { assert!(MAX_DISK_CACHE_FILES >= 1024) };
+    let dir = std::env::temp_dir().join(format!("coda-art-prune-sync-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let cache_dir = dir.join("artwork-cache");
+    let url_a = "https://example.invalid/cover/shuixingji.jpg";
+    let url_b = "https://example.invalid/cover/qimeidi.jpg";
+    let url_c = "https://example.invalid/cover/meihaoshiwu.jpg";
+    let stem_a = cache_stem_for_sized(url_a, CoverSize::Full);
+    let stem_b = cache_stem_for_sized(url_b, CoverSize::Thumb160);
+    let stem_c = cache_stem_for_sized(url_c, CoverSize::Thumb160);
+    let png = b"\x89PNG\r\n\x1a\npayload-data";
+    let (path_a, sz_a, _) = store_cached(&cache_dir, &stem_a, png, 1).unwrap();
+    thread::sleep(Duration::from_millis(20));
+    let (path_b, sz_b, _) = store_cached(&cache_dir, &stem_b, png, 2).unwrap();
+    thread::sleep(Duration::from_millis(20));
+    let (path_c, sz_c, _) = store_cached(&cache_dir, &stem_c, png, 3).unwrap();
+
+    let mut online = Online {
+        root: dir.clone(),
+        ready: false,
+        ..Default::default()
+    };
+    online.images.disk_index_root = cache_dir.clone();
+    online.images.disk_index_loaded = true;
+    online.images.disk_index.insert(stem_a.clone(), (path_a.clone(), sz_a));
+    online.images.disk_index.insert(stem_b.clone(), (path_b.clone(), sz_b));
+    online.images.disk_index.insert(stem_c.clone(), (path_c.clone(), sz_c));
+    assert_eq!(online.cover_sized(url_a, CoverSize::Thumb160), Some(path_a.clone()));
+    assert!(online.cover_ready(url_a));
+
+    // 1. 淘汰最旧的 1 份文件后，返回被删 stem 并同步清理 disk_index 与 items。
+    let removed = prune_disk_cache_with_limits(&cache_dir, 2, 1 << 20);
+    assert_eq!(removed, vec![stem_a.clone()]);
+    online.images.evict_pruned_stems(&removed);
+    assert!(!online.images.disk_index.contains_key(&stem_a));
+    assert!(!online.cover_ready(url_a));
+    assert_eq!(online.cover_sized(url_a, CoverSize::Thumb160), None);
+    assert!(online.images.disk_index.contains_key(&stem_b));
+
+    // 2. 若某缓存文件被外部删除导致 WIC NotFound，自愈接口清理陈旧条目并递增 revision。
+    let _ = fs::remove_file(&path_b);
+    let rev_before = online.images.revision();
+    assert_eq!(online.cover_sized(url_b, CoverSize::Thumb160), Some(path_b.clone()));
+    assert!(online.invalidate_missing_cache_path(&path_b));
+    assert!(!online.images.disk_index.contains_key(&stem_b));
+    assert!(!online.cover_ready(url_b));
+    assert!(online.images.revision() > rev_before);
+
+    // 3. cover_failed 兼容尺寸后缀键，且在任一档位就绪时不误报失败。
+    online.images.update(
+        item_key_for(url_a, CoverSize::Thumb160),
+        State::Failed(Instant::now()),
+    );
+    assert!(online.cover_failed(url_a));
+    assert_eq!(online.cover_sized(url_c, CoverSize::Thumb160), Some(path_c));
+    assert!(!online.cover_failed(url_c));
     let _ = fs::remove_dir_all(&dir);
 }
