@@ -204,7 +204,11 @@ fn monitor_work_and_dpi(anchor: POINT, owner: HWND) -> (RECT, u32) {
 
 fn ensure_class() -> Result<(HINSTANCE, windows::core::PCWSTR)> {
     let instance: HINSTANCE = unsafe { GetModuleHandleW(None)? }.into();
-    let class = w!("CodaNativeLab.TrayMenu");
+    let class = if crate::product::LAB {
+        w!("CodaNativeLab.TrayMenu")
+    } else {
+        w!("CodaOmni.TrayMenu")
+    };
     let wc = WNDCLASSW {
         hInstance: instance,
         lpszClassName: class,
@@ -309,23 +313,7 @@ pub(super) unsafe fn show(
             let _ = PostMessageW(Some(owner), crate::platform::CLOSE, msg.wParam, msg.lParam);
             break;
         }
-        if msg.hwnd == owner
-            && msg.message == WM_KEYDOWN
-            && matches!(
-                VIRTUAL_KEY(msg.wParam.0 as u16),
-                VK_MEDIA_NEXT_TRACK | VK_MEDIA_PREV_TRACK | VK_MEDIA_PLAY_PAUSE | VK_MEDIA_STOP
-            )
-        {
-            if msg.lParam.0 & (1 << 30) == 0 {
-                match VIRTUAL_KEY(msg.wParam.0 as u16) {
-                    VK_MEDIA_NEXT_TRACK => m.click(Action::Step(1)),
-                    VK_MEDIA_PREV_TRACK => m.click(Action::Step(-1)),
-                    VK_MEDIA_PLAY_PAUSE => m.click(Action::Toggle),
-                    key => {
-                        crate::platform::keyboard(m, key);
-                    }
-                }
-            }
+        if crate::platform::media_key(&msg, m) {
             continue;
         }
         if msg.message == WM_HOTKEY {

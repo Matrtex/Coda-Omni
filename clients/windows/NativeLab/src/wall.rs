@@ -1,5 +1,6 @@
 // 搜索页的无限唱片墙、悬停信息、按需取图和独立声源范围控制。
 mod catalog;
+mod hot;
 pub(crate) use catalog::valid_album;
 pub mod hub;
 use hub::SearchHubPalette;
@@ -20,10 +21,7 @@ use crate::{
     view::{ink, Scene},
 };
 use layout::{Cell, Lattice, TILE};
-use std::{
-    collections::{HashMap, HashSet},
-    hash::{DefaultHasher, Hash, Hasher},
-};
+use std::collections::{HashMap, HashSet};
 use windows::{
     core::Result,
     Win32::Graphics::Direct2D::{Common::D2D1_GRADIENT_STOP, *},
@@ -80,12 +78,14 @@ pub struct Mosaic {
     pub library_only: bool,
     pub glide: motion::Glide,
     pub(crate) draft_empty: Option<bool>,
+    pub(crate) search_blurred: bool,
+    hot_press: Option<hot::Press>,
+    pub(crate) reveal: hot::Reveal,
     pub(crate) hot_offset: f32,
     pub(crate) hot_max: f32,
     pub(crate) hot_strip: Option<Rect>,
     pub(crate) hot_rects: Vec<(usize, Rect)>,
     pub(crate) clear_rect: Option<Rect>,
-    pub(crate) last_online_query: String,
     pool: Vec<catalog::Album>,
     stamp: Option<u64>,
     seed: u32,
@@ -242,32 +242,55 @@ impl Scene {
                     w.caption = Some(id);
                     w.scales.entry(cell).or_default();
                 }
-                let item = &w.pool[id];
-                let image = if let Some(s) = &item.online {
-                    let mut hash = DefaultHasher::new();
-                    s.cover.hash(&mut hash);
-                    let key = hash.finish() as usize | (1usize << (usize::BITS - 1));
-                    if let Some(path) = m.online.cover(&s.cover) {
-                        self.p.queue_path(key, &path);
-                    }
-                    key
-                } else {
-                    let key = item.local.unwrap();
-                    if let Some(t) = m.media.tracks.get(key) {
-                        self.p.queue_path(key, &t.path);
-                    }
-                    key
-                };
+                let image = self.request_tile(&w.pool[id], &mut m.online, &m.media);
                 let scale = 1. + w.scales.get(&cell).map_or(0., |t| t.v * 0.045);
                 self.draw_album(r, image, scale, pal)?;
                 m.hotspots.push((hit, Action::WallAlbum(id)));
                 w.discover(row, column);
             }
         }
+        // 先投递屏内资源，再预取正式版相同的 260 DIP 边带。边带不绘制、不注册点击。
+        let margin = 260.;
+        let first = ((-dy - margin) / TILE).floor() as i32;
+        let last = ((self.h - dy + margin) / TILE).floor() as i32;
+        for row in first..=last {
+            let x0 = dx + layout::offset(row, w.seed);
+            let left = ((-margin - x0) / TILE).floor() as i32;
+            let right = ((area.right - area.left + margin - x0) / TILE).floor() as i32;
+            for column in left..=right {
+                let x = x0 + column as f32 * TILE;
+                if row >= first_row
+                    && row <= last_row
+                    && x + TILE > 0.
+                    && x < area.right - area.left
+                {
+                    continue;
+                }
+                let cell = (row, column);
+                let id = *w.assigned.entry(cell).or_insert_with(|| lattice.at(cell));
+                self.request_tile(&w.pool[id], &mut m.online, &m.media);
+            }
+        }
         w.hover = hover;
         Ok(())
     }
 
+    fn request_tile(
+        &self,
+        item: &catalog::Album,
+        online: &mut crate::online::Online,
+        media: &crate::media::Media,
+    ) -> usize {
+        if let Some(s) = &item.online {
+            self.p.queue_remote(online, &s.cover)
+        } else {
+            let key = item.local.expect("本地唱片必须保留曲目编号");
+            if let Some(t) = media.tracks.get(key) {
+                self.p.queue_path(key, &t.path);
+            }
+            key
+        }
+    }
     fn draw_album(&self, r: Rect, key: usize, scale: f32, pal: SearchHubPalette) -> Result<()> {
         let bitmap = self.p.albums.bitmap(key, false);
         let (mut width, mut height) = (TILE * scale, TILE * scale);

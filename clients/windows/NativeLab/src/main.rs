@@ -11,6 +11,7 @@ mod frost;
 mod glass;
 mod glyphs;
 mod gpu;
+mod instance;
 mod interactions;
 mod media;
 mod model;
@@ -59,6 +60,10 @@ mod event_tests;
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_SETCURSOR if (lp.0 as u16 as u32) == HTCLIENT && wp.0 == hwnd.0 as usize => {
+            platform::cursor::apply();
+            return LRESULT(1);
+        }
         WM_CTLCOLOREDIT => return platform::edit_brush(wp),
         WM_APPCOMMAND => {
             let command = (lp.0 >> 16) & 0xfff;
@@ -87,6 +92,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
         WM_NCCALCSIZE if platform::CUSTOM.get() => return LRESULT(0),
+        WM_QUERYENDSESSION if platform::CUSTOM.get() => return LRESULT(1),
+        WM_ENDSESSION if wp.0 != 0 && platform::CUSTOM.get() => PostQuitMessage(0),
         WM_CLOSE if platform::CUSTOM.get() => {
             let _ = PostMessageW(Some(hwnd), platform::CLOSE, WPARAM(0), LPARAM(0));
         }
@@ -186,7 +193,28 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32, inset: f32) -> 
                 }
             }
         }
-        WM_MOUSEMOVE => return m.pointer(x, y),
+        WM_MOUSEMOVE => {
+            if !m.shell.scrolling.tracking {
+                let mut event = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                m.shell.scrolling.tracking = unsafe { TrackMouseEvent(&mut event).is_ok() };
+            }
+            let changed = m.pointer(x, y);
+            platform::cursor::update(m);
+            return changed;
+        }
+        windows::Win32::UI::Controls::WM_MOUSELEAVE => {
+            m.shell.scrolling.tracking = false;
+            if !m.captured() {
+                m.cursor = (-1000., -1000.);
+                platform::cursor::reset();
+                m.mosaic.glide.hover(false);
+            }
+        }
         WM_LBUTTONUP => {
             m.up(x, y, false);
         }
@@ -210,7 +238,10 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32, inset: f32) -> 
             if m.shell.edit == Some(shell::Edit::Search)
                 && m.mosaic.hot_strip_contains(m.cursor.0, m.cursor.1)
             {
-                m.mosaic.scroll_hot_words(rows * 78.);
+                m.mosaic.scroll_hot_words(rows * 140.);
+                return true;
+            }
+            if m.carousel_wheel(rows, h, horizontal || msg.wParam.0 & 4 != 0) {
                 return true;
             }
             if horizontal && m.shell.panel.is_none() && !m.stage.open {
@@ -232,7 +263,11 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32, inset: f32) -> 
                 return true;
             }
             if m.shell.panel.is_none()
-                && ((m.stage.open && !matches!(area, Some(Action::Lyric(_))))
+                && ((m.stage.open
+                    && !matches!(
+                        area,
+                        Some(Action::Lyric(_) | Action::Do(shell::Cmd::LyricArea))
+                    ))
                     || (!m.stage.open && m.wave.is_some()))
             {
                 return false;
@@ -247,9 +282,9 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32, inset: f32) -> 
                 m.escape();
             }
             VK_RETURN => m.click(Action::Stage),
-            VK_SPACE | VK_MEDIA_PLAY_PAUSE => m.click(Action::Toggle),
-            VK_RIGHT | VK_MEDIA_NEXT_TRACK => m.click(Action::Step(1)),
-            VK_LEFT | VK_MEDIA_PREV_TRACK => m.click(Action::Step(-1)),
+            VK_SPACE => m.click(Action::Toggle),
+            VK_RIGHT => m.click(Action::Step(1)),
+            VK_LEFT => m.click(Action::Step(-1)),
             VK_T if !m.stage.open => m.click(Action::Theme),
             VK_HOME if !m.stage.open => m.click(Action::Home),
             _ => return false,
@@ -326,7 +361,7 @@ fn interactive(
                     }
                     return Ok(());
                 }
-                if host.editing(&msg, &mut m) {
+                if platform::media_key(&msg, &mut m) || host.editing(&msg, &mut m) {
                     dirty = true;
                     continue;
                 }
@@ -358,17 +393,6 @@ fn interactive(
                     );
                 }
                 release_idle_capture(hwnd, &m);
-                if msg.message == WM_KEYDOWN
-                    && matches!(
-                        VIRTUAL_KEY(msg.wParam.0 as u16),
-                        VK_MEDIA_NEXT_TRACK
-                            | VK_MEDIA_PREV_TRACK
-                            | VK_MEDIA_PLAY_PAUSE
-                            | VK_MEDIA_STOP
-                    )
-                {
-                    continue;
-                }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -463,11 +487,29 @@ fn run(args: Vec<OsString>, probe: bool) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
-        let class = if cfg!(feature = "native-lab") {
+        let class = if probe {
+            w!("CodaOmni.FrameProbe")
+        } else if cfg!(feature = "native-lab") {
             w!("CodaNativeLab.Window")
         } else {
             w!("CodaOmni.Window")
         };
+        // 只串行化查找和创建窗口，探针使用单独的窗口类，不会被误唤醒。
+        let startup = (!probe).then(instance::Startup::enter).transpose()?;
+        if !probe && args.is_empty() {
+            if let Ok(existing) = FindWindowW(class, &HSTRING::from(env!("APP_PRODUCT"))) {
+                let _ = ShowWindowAsync(
+                    existing,
+                    if IsIconic(existing).as_bool() {
+                        SW_RESTORE
+                    } else {
+                        SW_SHOW
+                    },
+                );
+                let _ = SetForegroundWindow(existing);
+                return Ok(());
+            }
+        }
         let wc = WNDCLASSW {
             style: CS_DBLCLKS,
             hInstance: instance,
@@ -506,6 +548,7 @@ fn run(args: Vec<OsString>, probe: bool) -> Result<()> {
             Some(instance),
             None,
         )?;
+        drop(startup);
         window_rect::apply_dwm_chrome(hwnd, true, !probe);
         if probe {
             let path = args

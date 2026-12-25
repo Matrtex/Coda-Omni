@@ -1,0 +1,77 @@
+// 绘制品牌、更新徽标与平台选择器，顶部固定区不参与歌单滚动。
+use super::*;
+impl Scene {
+    pub(super) fn sidebar_top(&mut self, m: &mut Model, top: f32) -> Result<()> {
+        let light = m.light;
+        let c = ink(m);
+        self.sidebar_backdrop(rect(0., 0., 239.2, top), light);
+
+        // 1. 顶部纯净品牌标识与插件更新徽标。
+        let updates = {
+            let n = m.online.update_count();
+            if n > 0 {
+                n
+            } else {
+                m.online.catalog.iter().filter(|p| p.update).count()
+            }
+        };
+        self.p.logo(rect(20., 16., 30., 30.), light)?;
+        let title_w = if updates != 0 { 92. } else { 161. };
+        self.p.text(
+            "Coda-Omni",
+            rect(59., 15., title_w, 31.),
+            15.5,
+            Bold,
+            c,
+            0.97,
+        )?;
+        m.register(
+            rect(14., 10., if updates != 0 { 138. } else { 210. }, 38.),
+            Action::Home,
+        );
+        if updates != 0 {
+            let badge = if m.online.update_count() > 0 {
+                m.online.update_badge()
+            } else {
+                format!("{updates} 更新")
+            };
+            label(
+                &self.p,
+                m,
+                rect(152., 18., 74., 25.),
+                &badge,
+                Cmd::Go(Page::Sources),
+            )?;
+        }
+
+        // 收起时只显示当前声源，登录状态与选中标记留在展开菜单。
+        if !m.online.plugins.is_empty() {
+            let hy = cloud::SOURCE_HEADER_Y;
+            self.p
+                .text("音乐声源", rect(20., hy, 120., 18.), 10.5, Bold, c, 0.52)?;
+            self.p
+                .text("管理", rect(180., hy, 44., 18.), 10.5, Center, c, 0.62)?;
+            m.register(rect(176., hy, 48., 21.), Action::Do(Cmd::Go(Page::Sources)));
+
+            let py = cloud::SOURCE_PILL_Y;
+            let r = rect(16., py, 208., 36.);
+            let a = Action::Do(Cmd::Pop(Panel::Sources));
+            self.gpu
+                .surface(r, 18., light, 1., Variant::Pill, response(m, r, a))?;
+            let name = m
+                .online
+                .plugins
+                .iter()
+                .find(|p| p.enabled && p.id == m.online.selected)
+                .map_or("全部声源", |p| p.name.as_str());
+            self.p
+                .text("\u{e80a}", rect(27., py, 18., 36.), 14., Icon, c, 0.93)?;
+            self.p
+                .text(name, rect(54., py, 142., 36.), 13., Bold, c, 0.93)?;
+            self.p
+                .text("\u{e70d}", rect(194., py, 20., 36.), 10., Icon, c, 0.62)?;
+            m.register(r, a);
+        }
+        Ok(())
+    }
+}

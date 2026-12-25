@@ -47,6 +47,12 @@ fn discovering_records_preserves_visible_cells_and_deduplicates_urls() {
     assert_eq!(m.mosaic.pool.len(), 71);
     assert_eq!(m.mosaic.assigned[&(0, 0)], 0);
     assert_eq!(m.mosaic.pool[0].title, first);
+    m.mosaic.assigned.insert((1, 1), 1);
+    let next = m.mosaic.pool[1].title.clone();
+    m.online.shelves.retain(|item| item.name != first);
+    m.prepare_wall();
+    assert!(!m.mosaic.assigned.contains_key(&(0, 0)));
+    assert_eq!(m.mosaic.pool[m.mosaic.assigned[&(1, 1)]].title, next);
     m.click(Action::LibraryScope(true));
     m.prepare_wall();
     assert!(m.mosaic.pool.is_empty());
@@ -124,4 +130,19 @@ fn responsive_search_bar_and_clear_hub_behavior() {
     assert!(!m.apply_hot_word(9));
     m.submit(Edit::Search, "晴天");
     assert_eq!(m.shell.query, "晴天");
+}
+
+impl Mosaic {
+    pub(crate) fn visible_local_keys(&self, m: &Model) -> std::collections::HashSet<usize> {
+        m.hotspots
+            .iter()
+            .filter_map(|(_, a)| {
+                if let Action::WallAlbum(i) = a {
+                    self.pool[*i].local
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
 }

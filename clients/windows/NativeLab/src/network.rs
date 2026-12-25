@@ -1,4 +1,5 @@
 // 从插件运行时接收增量结果，保持播放、封面和异步歌词与当前曲目绑定。
+mod card;
 use crate::paint::Rect;
 use crate::view::Scene;
 use crate::{
@@ -6,10 +7,7 @@ use crate::{
     model::{Model, Page},
     shell::{Cmd, Panel},
 };
-use std::{
-    hash::{DefaultHasher, Hash, Hasher},
-    path::PathBuf,
-};
+use std::path::PathBuf;
 use windows::core::Result;
 
 use crate::online::{Shelf, Song};
@@ -90,14 +88,31 @@ impl Model {
         match c {
             Choose(id) => {
                 self.shell.saved_search = None;
+                self.shell.search_section = 0;
+                let before = self.online.selected.clone();
                 self.online.select(id);
+                if before != self.online.selected
+                    && matches!(self.page, Page::Remote | Page::Browse(_))
+                {
+                    self.navigate(Page::Home);
+                    self.clear_detail_history();
+                }
+                self.shell.carousels = Default::default();
                 self.hide_panel();
-                if self.page == Page::Search && !self.shell.query.is_empty() {
+                if self.page == Page::Search
+                    && !self.mosaic.library_only
+                    && !self.shell.query.is_empty()
+                {
                     self.online.search(&self.shell.query);
                 }
             }
             More => {
                 self.online.more();
+            }
+            Refresh if self.page == Page::Discover && self.online.ready => {
+                self.online.explore(true);
+                self.shell.search_section = 0;
+                self.target = 0.;
             }
             Refresh => self.online.refresh(),
             Install(i) => {
@@ -113,13 +128,19 @@ impl Model {
                 self.hide_panel();
             }
             Enable(i) => {
+                if self.shell.panel == Some(Panel::PlatformActions) {
+                    self.hide_panel();
+                }
                 self.online.toggle(i);
             }
             Auth(i) => {
                 if self.online.plugins.get(i).is_some_and(|p| p.logged_in) {
                     self.online.logout(i);
                 } else {
-                    self.online.login(i);
+                    self.online.login(i, self.light);
+                    if self.online.sign_in.is_some() {
+                        self.show_panel(Panel::Qr);
+                    }
                 }
             }
             Accept => {
@@ -177,6 +198,9 @@ impl Model {
                     });
                 }
                 if let Some(id) = selected {
+                    if !recommend && self.page == Page::Remote {
+                        self.online.remember_card(self.shell.detail.clone());
+                    }
                     self.cancel_resolution();
                     self.media.play_list(&ids, id);
                 }
@@ -239,7 +263,6 @@ impl Model {
             return;
         };
         self.shell.fetch = None;
-        self.shell.shelf_start = 0;
         if self.page == Page::Search {
             self.shell.saved_search = Some(SearchState {
                 query: self.shell.query.clone(),
@@ -249,9 +272,34 @@ impl Model {
                 songs: std::mem::take(&mut self.online.songs),
             });
         }
-        self.shell.heading = item.name.clone();
-        self.online.open(item);
         self.navigate(Page::Remote);
+        self.shell.heading = item.name.clone();
+        self.shell.detail = Some(item.clone());
+        self.online.open(item);
+    }
+    pub fn prepare_remote(&mut self, i: usize, recommend: bool) -> Option<usize> {
+        let song = if recommend {
+            self.online.recommend.get(i)
+        } else {
+            self.online.songs.get(i)
+        }?
+        .clone();
+        let id = self.media.prepare_stream(&key(&song), track(&song));
+        self.shell.covers.insert(id, song.cover.clone());
+        self.shell.streams.insert(id, song);
+        Some(id)
+    }
+    pub fn remote_liked(&self, i: usize, recommend: bool) -> bool {
+        let song = if recommend {
+            self.online.recommend.get(i)
+        } else {
+            self.online.songs.get(i)
+        };
+        song.is_some_and(|s| {
+            self.media
+                .stream_index(&key(s))
+                .is_some_and(|id| self.media.favorites.contains(&id))
+        })
     }
     pub fn request_qualities(&mut self) {
         if let Some((_, song)) = self
@@ -278,6 +326,22 @@ impl Model {
             self.online.comments.clear();
         }
     }
+    fn prepare_catalog_song(&mut self, mut song: Song) -> usize {
+        let identity = key(&song);
+        if let Some(previous) = self
+            .media
+            .stream_index(&identity)
+            .and_then(|id| self.shell.streams.get(&id))
+        {
+            song.fill_missing(previous);
+        }
+        let id = self.media.prepare_stream(&identity, track(&song));
+        if !song.cover.is_empty() {
+            self.shell.covers.insert(id, song.cover.clone());
+        }
+        self.shell.streams.insert(id, song);
+        id
+    }
     pub fn sync_favorites(&mut self, push: bool) {
         let songs = self
             .media
@@ -291,15 +355,26 @@ impl Model {
     pub fn update_online(&mut self) -> bool {
         for (i, source, id) in self.media.take_restored_streams() {
             if let Some(t) = self.media.tracks.get(i) {
-                self.shell.streams.insert(i, Song::restored(source, id, t));
+                self.shell
+                    .streams
+                    .entry(i)
+                    .or_insert_with(|| Song::restored(source, id, t));
             }
         }
         if let Some(i) = self.media.take_pending_stream() {
             if let Some(song) = self.shell.streams.get(&i) {
                 self.shell.resolve = Some((i, None));
-                self.online.play(song.clone(), &self.shell.prefs.quality);
+                let preferred = self
+                    .shell
+                    .prefs
+                    .platform_qualities
+                    .get(&song.source)
+                    .map_or("", String::as_str);
+                self.online.play(song.clone(), preferred);
             }
         }
+        self.online
+            .refill_card_queue(&self.media.queue, self.media.current);
         let mut dirty = self.online.poll();
         if let Some(songs) = self.online.take_likes() {
             let mut known = self
@@ -309,20 +384,22 @@ impl Model {
                 .copied()
                 .collect::<std::collections::HashSet<_>>();
             for s in songs {
-                let i = self.media.prepare_stream(&key(&s), track(&s));
+                // 先补齐重启后缺失的信息，保留用户手动收藏的本地归属。
+                let i = self.prepare_catalog_song(s);
                 if known.insert(i) {
-                    self.shell.covers.insert(i, s.cover.clone());
-                    self.shell.streams.insert(i, s);
                     self.media.favorites.push(i);
                     self.media.cloud_likes.insert(i);
+                    if self.online.likes.extend_queue {
+                        self.media.enqueue(i);
+                    }
                 }
             }
             dirty = true;
         }
+        self.online.complete_favorites_queue();
         if let Some(songs) = self.online.snapshot.take() {
             for s in songs.into_iter().rev() {
-                let i = self.media.prepare_stream(&key(&s), track(&s));
-                self.shell.streams.insert(i, s);
+                let i = self.prepare_catalog_song(s);
                 if !self.media.favorites.contains(&i) {
                     self.media.toggle_favorite(i);
                 }
@@ -335,6 +412,7 @@ impl Model {
             .or_else(|| self.online.take_suspended_source().map(|s| (s, false)))
         {
             self.shell.saved_search = None;
+            self.clear_detail_history();
             self.shell.fetch = None;
             self.shell.cached = None;
             let ids: Vec<_> = self
@@ -388,20 +466,25 @@ impl Model {
             if self.page == Page::Flow {
                 self.reset_flow();
             }
-            if self.page == Page::Remote {
+            if matches!(self.page, Page::Remote | Page::Browse(_)) {
                 self.navigate(Page::Home);
+                self.clear_detail_history();
             }
             self.hide_panel();
             dirty = true;
         }
+        dirty |= self.consume_card_page();
         if dirty {
             self.grow_queue();
         }
-        if self.online.qr.is_some() && self.shell.panel != Some(Panel::Qr) {
-            self.show_panel(Panel::Qr);
-            dirty = true;
-        } else if self.online.qr.is_none() && self.shell.panel == Some(Panel::Qr) {
+        if self.shell.panel == Some(Panel::Qr)
+            && !self.shell.leaving
+            && !self.online.sign_in.as_ref().is_some_and(|s| {
+                self.online.ready && self.online.plugins.iter().any(|p| s.matches(p))
+            })
+        {
             self.hide_panel();
+            dirty = true;
         }
         if self.online.accepted && self.online.ready {
             if self.shell.panel == Some(Panel::Disclaimer) {
@@ -454,14 +537,16 @@ impl Model {
                     if self.stage.open {
                         self.request_qualities();
                     }
+                    if self.shell.panel == Some(Panel::Comments) && !self.shell.leaving {
+                        self.request_comments(self.online.comments_latest);
+                    }
                 }
             }
             dirty = true;
         }
         if let Some(quality) = self.media.take_quality() {
             self.online.current_quality_id.clone_from(&quality);
-            self.shell.prefs.quality = quality;
-            self.save();
+            // 舞台切换只影响当前曲目，平台偏好由插件中心维护。
             dirty = true;
         }
         if let Some(lrc) = self.online.take_lyrics() {
@@ -492,14 +577,7 @@ impl Model {
 }
 impl Scene {
     pub fn remote_image(&self, m: &mut Model, url: &str, r: Rect, radius: f32) -> Result<()> {
-        let mut hash = DefaultHasher::new();
-        url.hash(&mut hash);
-        let id = hash.finish() as usize | (1usize << (usize::BITS - 1));
-        if !url.is_empty() {
-            if let Some(path) = m.online.cover(url) {
-                self.p.queue_path(id, &path);
-            }
-        }
+        let id = self.p.queue_remote(&mut m.online, url);
         self.p.image(id, r, radius, false, 1.)
     }
 }

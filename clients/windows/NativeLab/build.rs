@@ -1,4 +1,5 @@
 // 用 Windows SDK 的 FXC 将 Windows 客户端的着色器预编译成字节码。
+mod build_glass;
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn compiler() -> PathBuf {
@@ -94,6 +95,7 @@ fn main() {
     }
     let fxc = compiler();
     glyphs(&out);
+    build_glass::generate(&out);
     // 只替换采样入口，几何折射、色散、护字与按压高光直接编译正式版着色器主体。
     let original = "../CodaOmni.Windows/Assets/Shaders/LightLiquidGlassEffect.fx";
     println!("cargo:rerun-if-changed={original}");

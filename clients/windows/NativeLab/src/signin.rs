@@ -2,6 +2,8 @@
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Method {
     Web,
+    Local,
+    Account(usize, String),
     Qr(String, String),
     Sms,
     Password,
@@ -11,6 +13,8 @@ pub(crate) enum Method {
 impl Method {
     pub fn label(&self) -> String {
         match self {
+            Self::Local => "本机快捷登录".into(),
+            Self::Account(_, name) => name.clone(),
             Self::Web => "网页授权".into(),
             Self::Qr(_, label) if label.is_empty() => "扫码登录".into(),
             Self::Qr(_, label) => format!("扫码 · {label}"),
@@ -25,6 +29,8 @@ type Result<T> = std::result::Result<T, &'static str>;
 pub(crate) enum Choice {
     Web,
     Qr(String),
+    Local,
+    Account(usize),
     Done,
 }
 

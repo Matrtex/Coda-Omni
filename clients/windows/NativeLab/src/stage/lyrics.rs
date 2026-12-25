@@ -86,6 +86,49 @@ pub(super) fn render_right_column(
     current: bool,
     h: f32,
 ) -> Result<()> {
+    render_right_column_ex(p, m, layout, theme, base, current, h, 1., true)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_right_column_ex(
+    p: &Paint,
+    m: &mut Model,
+    layout: &StageLayout,
+    theme: Theme,
+    base: Matrix3x2,
+    current: bool,
+    h: f32,
+    opacity: f32,
+    interactive: bool,
+) -> Result<()> {
+    let opacity = opacity.clamp(0., 1.);
+    if opacity <= 0.001 {
+        return Ok(());
+    }
+    let faded_layer = opacity < 0.999;
+    if faded_layer {
+        let mut bounds = layout.right_column(h);
+        bounds.left = (bounds.left - 64.).max(0.);
+        p.layer(bounds, 0., opacity)?;
+    }
+    let result = render_lyrics_inner(p, m, layout, theme, base, current, h, interactive);
+    if faded_layer {
+        p.pop();
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_lyrics_inner(
+    p: &Paint,
+    m: &mut Model,
+    layout: &StageLayout,
+    theme: Theme,
+    base: Matrix3x2,
+    current: bool,
+    h: f32,
+    interactive: bool,
+) -> Result<()> {
     let f = m.stage.frame;
     let ink = theme.ink;
     let light = theme.light;
@@ -100,7 +143,11 @@ pub(super) fn render_right_column(
         for (n, step) in [-1, 1].into_iter().enumerate() {
             let r = rect(end_x - 134. + n as f32 * 67., h - 61., 62., 28.);
             let action = Action::Do(Cmd::Offset(step));
-            let (_, hover, press) = m.effect(Kind::Button, action, r);
+            let (_, hover, press) = if interactive {
+                m.effect(Kind::Button, action, r)
+            } else {
+                (r, 0., 0.)
+            };
             let face = scaled(r, 1. + 0.032 * hover - 0.065 * press, -1.2 * hover);
             p.fill(
                 face,
@@ -116,7 +163,9 @@ pub(super) fn render_right_column(
                 theme.sub,
                 (theme.secondary + 0.2 * hover).min(1.),
             )?;
-            m.register(r, action);
+            if interactive {
+                m.register(r, action);
+            }
         }
         if offset != 0. {
             p.text(
@@ -155,6 +204,9 @@ pub(super) fn render_right_column(
         return Ok(());
     }
 
+    if interactive {
+        m.register(viewport, Action::Do(Cmd::LyricArea));
+    }
     let flow = p.lyrics_flow(
         column_w,
         m.shell.prefs.show_lyrics,
@@ -191,8 +243,10 @@ pub(super) fn render_right_column(
             alpha = 1.;
             blur = 0.;
         }
-        if let Some(hit) = row.hit_rect(lx, end_x, center, viewport) {
-            m.register(hit, Action::Lyric(i));
+        if interactive {
+            if let Some(hit) = row.hit_rect(lx, end_x, center, viewport) {
+                m.register(hit, Action::Lyric(i));
+            }
         }
         let secondary = m.media.secondary.get(i) == Some(&true);
         let inset = if secondary { SECONDARY_INSET } else { 0. };

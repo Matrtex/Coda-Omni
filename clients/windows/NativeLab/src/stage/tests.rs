@@ -1,4 +1,6 @@
 // 用隔离的内嵌封面静音样本与真实状态机回归检查舞台布局、抓手拖动、音量进度、逐字歌词与切歌滚动。
+#[path = "inline_tests.rs"]
+mod inline_tests;
 #[path = "lyrics_tests.rs"]
 mod lyrics_tests;
 use super::{controls, layout::StageLayout, lyrics, *};

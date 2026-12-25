@@ -52,9 +52,17 @@ fn digest(s: &str) -> bool {
 }
 
 impl Offer {
+    fn full_for(&self, delta: &Self) -> bool {
+        delta.name.ends_with(".codadelta")
+            && self.name.ends_with("-Full-Setup.exe")
+            && self.version == delta.version
+    }
     fn parse(data: &Value, current: &str) -> Result<Option<Self>> {
         if data["ok"] != true || data["currentVersion"] != current {
             return Err(CHECK);
+        }
+        if data["status"] == "offline" {
+            return Err("暂时无法连接更新服务，请检查网络后重试");
         }
         let latest = data["latestVersion"].as_str().ok_or(CHECK)?;
         let newer = version(latest).ok_or(CHECK)? > version(current).ok_or(CHECK)?;
@@ -139,6 +147,57 @@ impl Offer {
     }
 }
 
+fn install(task: &super::engine::Task, package: &Offer, dir: &Path) -> Result<Release> {
+    let payload = json!({"url":package.url,"assetName":package.name,"version":package.version});
+    if task.http.post("/api/update/download", &payload)?["ok"] != true {
+        return Err("下载失败，请重新检查更新");
+    }
+    let start = Instant::now();
+    let mut previous = u64::MAX;
+    while task.active() && start.elapsed() < Duration::from_secs(320) {
+        std::thread::sleep(Duration::from_millis(350));
+        let status = task.http.get("/api/update/status")?;
+        if status["assetName"] != package.name || status["version"] != package.version {
+            return Err(BAD);
+        }
+        if status["state"] == "downloading" {
+            let percent = status["downloadedBytes"]
+                .as_u64()
+                .unwrap_or(0)
+                .min(package.size)
+                * 100
+                / package.size;
+            if percent != previous {
+                previous = percent;
+                task.deliver(move |o| o.release.message = format!("正在下载更新  {percent}%"))?;
+            }
+            continue;
+        }
+        if status["state"] != "ready" {
+            return Err("下载中断，请重新检查更新");
+        }
+        let (_guard, path) = package.verified(dir, &status)?;
+        let exe = std::env::current_exe().map_err(|_| FAILED)?;
+        let folder = exe.parent().ok_or(FAILED)?;
+        if !task.active() || !folder.join("coda-manifest.json").is_file() {
+            return Err(FAILED);
+        }
+        let mut arg = std::ffi::OsString::from("/DIR=");
+        arg.push(folder);
+        std::process::Command::new(path)
+            .arg("/SILENT")
+            .arg("/RESTART")
+            .arg(arg)
+            .spawn()
+            .map_err(|_| FAILED)?;
+        return Ok(Release {
+            exit: true,
+            message: "校验通过，正在重启…".into(),
+            ..Default::default()
+        });
+    }
+    Err("下载超时，请重新检查更新")
+}
 impl Release {
     pub fn action(&self) -> &'static str {
         if self.busy {
@@ -218,58 +277,22 @@ impl Online {
                     }
                     return Ok(ready);
                 };
-                let payload =
-                    json!({"url":package.url,"assetName":package.name,"version":package.version});
-                if task.http.post("/api/update/download", &payload)?["ok"] != true {
-                    return Err("下载失败，请重新检查更新");
+                let attempt = |package: &Offer| install(task, package, &dir);
+                let original = attempt(&package);
+                if original.is_ok() || !task.active() || !package.name.ends_with(".codadelta") {
+                    return original;
                 }
-                let start = Instant::now();
-                let mut previous = u64::MAX;
-                while task.active() && start.elapsed() < Duration::from_secs(320) {
-                    std::thread::sleep(Duration::from_millis(350));
-                    let status = task.http.get("/api/update/status")?;
-                    if status["assetName"] != package.name || status["version"] != package.version {
-                        return Err(BAD);
-                    }
-                    if status["state"] == "downloading" {
-                        let percent = status["downloadedBytes"]
-                            .as_u64()
-                            .unwrap_or(0)
-                            .min(package.size)
-                            * 100
-                            / package.size;
-                        if percent != previous {
-                            previous = percent;
-                            task.deliver(move |o| {
-                                o.release.message = format!("正在下载更新  {percent}%")
-                            })?;
-                        }
-                        continue;
-                    }
-                    if status["state"] != "ready" {
-                        return Err("下载中断，请重新检查更新");
-                    }
-                    let (_guard, path) = package.verified(&dir, &status)?;
-                    let exe = std::env::current_exe().map_err(|_| FAILED)?;
-                    let folder = exe.parent().ok_or(FAILED)?;
-                    if !task.active() || !folder.join("coda-manifest.json").is_file() {
-                        return Err(FAILED);
-                    }
-                    let mut arg = std::ffi::OsString::from("/DIR=");
-                    arg.push(folder);
-                    std::process::Command::new(path)
-                        .arg("/SILENT")
-                        .arg("/RESTART")
-                        .arg(arg)
-                        .spawn()
-                        .map_err(|_| FAILED)?;
-                    return Ok(Release {
-                        exit: true,
-                        message: "校验通过，正在重启…".into(),
-                        ..Default::default()
-                    });
+                let data = task.http.get(&format!(
+                    "/api/update/check?platform=windows&currentVersion={VERSION}&delta=false"
+                ))?;
+                let full = Offer::parse(&data, VERSION)?.ok_or(BAD)?;
+                if !full.full_for(&package) {
+                    return Err(BAD);
                 }
-                Err("下载超时，请重新检查更新")
+                task.deliver(|o| {
+                    o.release.message = "增量更新未完成，正在下载同版本完整安装包…".into()
+                })?;
+                attempt(&full)
             };
             let result = process();
             task.deliver(move |o| {
@@ -299,6 +322,30 @@ mod tests {
         json!({"ok":true,"hasUpdate":true,"currentVersion":"1.2.3","latestVersion":"1.2.4",
             "assetName":name,"assetSize":3,"assetUrl":format!("{ORIGIN}/v1.2.4/{name}"),
             "assetSha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"})
+    }
+    #[test]
+    fn fallback_is_same_release_full_only() {
+        let delta = Offer::parse(
+            &candidate(&format!("from-{}.codadelta", "d".repeat(64))),
+            "1.2.3",
+        )
+        .unwrap()
+        .unwrap();
+        let mut full = Offer::parse(&candidate("Full-Setup.exe"), "1.2.3")
+            .unwrap()
+            .unwrap();
+        assert!(full.full_for(&delta));
+        assert!(!delta.full_for(&delta));
+        full.version = "1.2.5".into();
+        assert!(!full.full_for(&delta));
+    }
+    #[test]
+    fn offline_does_not_claim_up_to_date() {
+        let mut result =
+            json!({"ok":true,"currentVersion":"1.2.3","latestVersion":"1.2.3","status":"offline"});
+        assert!(Offer::parse(&result, "1.2.3").is_err());
+        result["status"] = json!("up_to_date");
+        assert!(Offer::parse(&result, "1.2.3").unwrap().is_none());
     }
     #[test]
     fn rejects_wrong_version_path_digest_or_project() {

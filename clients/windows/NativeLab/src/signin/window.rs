@@ -1,79 +1,71 @@
-// 独立 Win32 登录方式选择框，使用原生掩码编辑器，后台提交时继续响应窗口消息。
+// 原生插件登录与本机账号确认窗口，使用系统掩码编辑器，后台提交期间继续处理窗口消息。
+mod layout;
+mod paint;
 use super::{Choice, Input, Method, Result};
+use layout::*;
+use paint::Canvas;
 use std::{
+    cell::Cell,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 use windows::{
-    core::{w, Result as WinResult, HSTRING, PCWSTR},
+    core::{w, Error, Result as WinResult, HSTRING},
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{
+            GetLastError, COLORREF, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT,
+            WPARAM,
+        },
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::{EM_EMPTYUNDOBUFFER, EM_SETLIMITTEXT},
-            HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem},
-            Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus, VK_ESCAPE, VK_RETURN},
+            Controls::{
+                DRAWITEMSTRUCT, EM_EMPTYUNDOBUFFER, EM_SETLIMITTEXT, EM_SETPASSWORDCHAR, EM_SETSEL,
+                MEASUREITEMSTRUCT, WM_MOUSELEAVE,
+            },
+            HiDpi::*,
+            Input::KeyboardAndMouse::*,
             WindowsAndMessaging::*,
         },
     },
 };
-
-const SELECT: i32 = 101;
-const SEND: i32 = 102;
 const SUBMIT: i32 = 1;
 const CANCEL: i32 = 2;
+const COUNTRY: i32 = 100;
+const ACCOUNT: i32 = 101;
+const SECRET: i32 = 102;
+const LIST: i32 = 103;
+const SEND: i32 = 104;
+const PASTE: i32 = 105;
 const CLOSED: &str = "已取消登录";
 const FAILED: &str = "无法打开登录窗口";
+const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_CLIPCHILDREN.0);
 
-unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if msg == WM_CLOSE || msg == WM_COMMAND {
-        let id = if msg == WM_CLOSE {
-            CANCEL
-        } else {
-            (w.0 & 0xffff) as i32
-        };
-        let action = (w.0 >> 16) as u32;
-        if (id == SELECT && action == CBN_SELCHANGE)
-            || (matches!(id, CANCEL | SUBMIT | SEND) && action == BN_CLICKED)
-        {
-            SetWindowLongPtrW(h, GWLP_USERDATA, id as isize);
-        }
-        return LRESULT(0);
-    }
-    DefWindowProcW(h, msg, w, l)
-}
-
-struct Host(HWND, HFONT);
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        unsafe {
-            if IsWindow(Some(self.0)).as_bool() {
-                let _ = DestroyWindow(self.0);
-            }
-            let _ = DeleteObject(self.1.into());
-        }
-    }
+struct View {
+    layout: Layout,
+    canvas: Canvas,
+    name: String,
+    identity: String,
+    accounts: Vec<String>,
+    action: Cell<i32>,
+    hovered: Cell<HWND>,
+    focus: Cell<HWND>,
+    tooltip: Cell<HWND>,
+    details: HSTRING,
+    invalid: Cell<i32>,
+    font: Cell<HFONT>,
+    dpi: Cell<u32>,
 }
 
 struct Form {
-    host: Host,
-    modes: HWND,
-    account: HWND,
-    account_label: HWND,
-    country: HWND,
-    secret: HWND,
-    secret_label: HWND,
-    sms: HWND,
-    explanation: HWND,
-    status: HWND,
-    confirm: HWND,
+    hwnd: HWND,
+    view: Box<View>,
 }
 
 unsafe fn set(h: HWND, s: &str) {
     let _ = SetWindowTextW(h, &HSTRING::from(s));
+    let _ = InvalidateRect(Some(h), None, false);
 }
 
 unsafe fn text(h: HWND) -> String {
@@ -85,230 +77,254 @@ unsafe fn text(h: HWND) -> String {
     result
 }
 
-unsafe fn show(h: HWND, visible: bool) {
-    let _ = ShowWindow(h, if visible { SW_SHOWNA } else { SW_HIDE });
+unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let Some(v) = (GetWindowLongPtrW(h, GWLP_USERDATA) as *const View).as_ref() else {
+        return DefWindowProcW(h, msg, w, l);
+    };
+    match msg {
+        WM_CLOSE => v.action.set(CANCEL),
+        WM_ACTIVATE if w.0 as u16 == WA_INACTIVE as u16 => {
+            let focus = GetFocus();
+            if IsChild(h, focus).as_bool() {
+                v.focus.set(focus);
+            }
+        }
+        WM_ACTIVATE if IsWindowEnabled(v.focus.get()).as_bool() => {
+            let _ = SetFocus(Some(v.focus.get()));
+        }
+        WM_COMMAND => {
+            let id = (w.0 & 0xffff) as i32;
+            let code = (w.0 >> 16) as u32;
+            if code == BN_CLICKED && matches!(id, CANCEL | SUBMIT | SEND | PASTE) {
+                v.action.set(id);
+            } else if matches!(code, EN_SETFOCUS | EN_KILLFOCUS) {
+                let _ = InvalidateRect(Some(h), None, false);
+            } else if code == EN_CHANGE && v.invalid.replace(0) != 0 {
+                if let Ok(notice) = GetDlgItem(Some(h), NOTICE) {
+                    set(notice, v.layout.hint);
+                }
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = (l.0 as i16 as i32, (l.0 >> 16) as i16 as i32);
+            for c in v.layout.controls.iter().filter(|c| c.edit()) {
+                let [left, top, width, height] = c.area.map(|d| px(d, v.dpi.get()));
+                if (left..left + width).contains(&x) && (top..top + height).contains(&y) {
+                    if let Ok(child) = GetDlgItem(Some(h), c.id) {
+                        let _ = SetFocus(Some(child));
+                    }
+                }
+            }
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(h, &mut ps);
+            let _ = v.draw_body(h, dc);
+            let _ = EndPaint(h, &ps);
+        }
+        WM_PRINTCLIENT => {
+            let _ = v.draw_body(h, HDC(w.0 as *mut _));
+        }
+        WM_DRAWITEM if l.0 != 0 => {
+            let _ = v.draw_item(&*(l.0 as *const DRAWITEMSTRUCT));
+            return LRESULT(1);
+        }
+        WM_MEASUREITEM if w.0 == LIST as usize && l.0 != 0 => {
+            (*(l.0 as *mut MEASUREITEMSTRUCT)).itemHeight = px(ROW, v.dpi.get()) as u32;
+            return LRESULT(1);
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX | WM_CTLCOLORBTN => {
+            let edit = msg == WM_CTLCOLOREDIT
+                || (msg == WM_CTLCOLORSTATIC
+                    && matches!(
+                        GetDlgCtrlID(HWND(l.0 as *mut _)),
+                        ACCOUNT | COUNTRY | SECRET
+                    ));
+            return v.canvas.brush(HDC(w.0 as *mut _), edit);
+        }
+        WM_DPICHANGED if l.0 != 0 => {
+            let rect = *(l.0 as *const RECT);
+            if v.resize(h, (w.0 as u16 as u32).max(96), rect, false)
+                .is_err()
+            {
+                v.action.set(CANCEL);
+            }
+        }
+        _ => return DefWindowProcW(h, msg, w, l),
+    }
+    LRESULT(0)
+}
+
+impl Drop for Form {
+    fn drop(&mut self) {
+        unsafe {
+            if IsWindow(Some(self.hwnd)).as_bool() {
+                self.clear();
+                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
+                let _ = DestroyWindow(self.hwnd);
+            }
+            if !self.view.font.get().is_invalid() {
+                let _ = DeleteObject(self.view.font.get().into());
+            }
+        }
+    }
 }
 
 impl Form {
-    unsafe fn new(name: &str, identity: &str, methods: &[Method]) -> WinResult<Self> {
-        let class = w!("CodaNativeLabSignIn");
+    unsafe fn new(name: &str, identity: &str, methods: &[Method], light: bool) -> WinResult<Self> {
+        let class = if crate::product::LAB {
+            w!("CodaNativeLabSignIn")
+        } else {
+            w!("CodaOmniSignIn")
+        };
         let instance = GetModuleHandleW(None)?;
-        RegisterClassW(&WNDCLASSW {
+        if RegisterClassW(&WNDCLASSW {
             hInstance: instance.into(),
             lpszClassName: class,
             hIcon: crate::platform::app_icon()?,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
             lpfnWndProc: Some(proc),
             ..Default::default()
+        }) == 0
+            && GetLastError() != ERROR_CLASS_ALREADY_EXISTS
+        {
+            return Err(Error::from_thread());
+        }
+        let (work, dpi) = work_area()?;
+        let method = methods.first().ok_or_else(Error::empty)?;
+        let layout = Layout::new(method, methods.len());
+        let view = Box::new(View {
+            canvas: Canvas::new(light, layout.icon)?,
+            layout,
+            name: name.to_string(),
+            identity: identity.to_string(),
+            accounts: methods
+                .iter()
+                .filter_map(|m| match m {
+                    Method::Account(_, label) => Some(label.clone()),
+                    _ => None,
+                })
+                .collect(),
+            action: Cell::new(0),
+            hovered: Cell::default(),
+            focus: Cell::default(),
+            tooltip: Cell::default(),
+            details: HSTRING::from(format!("{name}\n{identity}")),
+            invalid: Cell::new(0),
+            font: Cell::default(),
+            dpi: Cell::new(dpi),
         });
-        let dpi = GetDpiForSystem().max(96);
-        let px = |dip: i32| (dip * dpi as i32 + 48) / 96;
-        let style = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-        let mut r = RECT {
-            right: px(468),
-            bottom: px(370),
-            ..Default::default()
-        };
-        AdjustWindowRectExForDpi(&mut r, style, false, WINDOW_EX_STYLE::default(), dpi)?;
-        let mut area = RECT::default();
-        SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            Some((&mut area as *mut RECT).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
-        )?;
-        let (width, height) = (r.right - r.left, r.bottom - r.top);
-        let h = CreateWindowExW(
+        let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             class,
             w!("Coda-Omni  ·  插件登录"),
-            style,
-            area.left + (area.right - area.left - width).max(0) / 2,
-            area.top + (area.bottom - area.top - height).max(0) / 2,
-            width,
-            height,
+            STYLE,
+            work.left,
+            work.top,
+            1,
+            1,
             None,
             None,
             Some(instance.into()),
             None,
         )?;
-        let font = CreateFontW(
-            -px(14),
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
-            0,
-            w!("Microsoft YaHei UI"),
+        let form = Self { hwnd, view };
+        // View 装箱后地址固定。销毁 HWND 前解除关联，回调只借用共享引用。
+        SetWindowLongPtrW(
+            hwnd,
+            GWLP_USERDATA,
+            std::ptr::from_ref(&*form.view) as isize,
         );
-        let host = Host(h, font);
-        let child = |cls: PCWSTR,
-                     title: &str,
-                     id: i32,
-                     style: WINDOW_STYLE,
-                     pos: [i32; 4]|
-         -> WinResult<HWND> {
-            let [x, y, w, hgt] = pos.map(px);
-            let c = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                cls,
-                &HSTRING::from(title),
-                WS_CHILD | WS_VISIBLE | style,
-                x,
-                y,
-                w,
-                hgt,
-                Some(h),
-                Some(HMENU(id as usize as *mut _)),
-                Some(instance.into()),
-                None,
-            )?;
-            SendMessageW(c, WM_SETFONT, Some(WPARAM(font.0 as usize)), None);
-            Ok(c)
-        };
-        let label = |s: &str, pos| child(w!("STATIC"), s, 0, WINDOW_STYLE(0x80), pos);
-        let edit = |pwd: bool, limit: usize, pos| -> WinResult<HWND> {
-            let e = child(
-                w!("EDIT"),
-                "",
-                0,
-                WS_TABSTOP
-                    | WS_BORDER
-                    | WINDOW_STYLE((ES_AUTOHSCROLL | if pwd { ES_PASSWORD } else { 0 }) as u32),
-                pos,
-            )?;
-            SendMessageW(e, EM_SETLIMITTEXT, Some(WPARAM(limit)), None);
-            Ok(e)
-        };
-        label(name, [22, 17, 424, 23])?;
-        label(identity, [22, 42, 424, 23])?;
-        label("登录方式", [22, 84, 81, 24])?;
-        let modes = child(
-            w!("COMBOBOX"),
-            "",
-            SELECT,
-            WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
-            [107, 79, 338, 256],
-        )?;
-        for method in methods {
-            let label = HSTRING::from(method.label());
-            SendMessageW(
-                modes,
-                CB_ADDSTRING,
-                None,
-                Some(LPARAM(label.as_ptr() as isize)),
-            );
+        crate::window_rect::apply_dwm_chrome(hwnd, !light, false);
+        for c in &form.view.layout.controls {
+            c.create(hwnd)?;
         }
-        SendMessageW(modes, CB_SETCURSEL, Some(WPARAM(0)), None);
-        let account_label = label("账号", [22, 130, 79, 24])?;
-        let country = edit(false, 5, [107, 124, 53, 29])?;
-        let account = edit(false, 256, [169, 124, 276, 29])?;
-        let secret_label = label("密码", [22, 175, 79, 24])?;
-        let secret = edit(true, 65536, [107, 169, 338, 29])?;
-        let sms = child(
-            w!("BUTTON"),
-            "获取验证码",
-            SEND,
-            WS_TABSTOP,
-            [317, 212, 128, 31],
-        )?;
-        let explanation = label("", [22, 216, 287, 61])?;
-        let status = label("", [22, 279, 423, 26])?;
-        child(
-            w!("BUTTON"),
-            "取消",
-            CANCEL,
-            WS_TABSTOP,
-            [213, 317, 105, 32],
-        )?;
-        let confirm = child(
-            w!("BUTTON"),
-            "继续",
-            SUBMIT,
-            WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
-            [328, 317, 117, 32],
-        )?;
-        Ok(Self {
-            host,
-            modes,
-            account,
-            account_label,
-            country,
-            secret,
-            secret_label,
-            sms,
-            explanation,
-            status,
-            confirm,
-        })
+        if let Ok(list) = GetDlgItem(Some(hwnd), LIST) {
+            for label in &form.view.accounts {
+                let label = HSTRING::from(label);
+                if SendMessageW(
+                    list,
+                    LB_ADDSTRING,
+                    None,
+                    Some(LPARAM(label.as_ptr() as isize)),
+                )
+                .0 < 0
+                {
+                    return Err(Error::from_thread());
+                }
+            }
+            SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None);
+        }
+        form.view
+            .resize(hwnd, GetDpiForWindow(hwnd).max(96), work, true)?;
+        Ok(form)
+    }
+
+    unsafe fn field(&self, id: i32) -> HWND {
+        GetDlgItem(Some(self.hwnd), id).unwrap_or_default()
     }
 
     unsafe fn clear(&self) {
-        set(self.secret, "");
-        SendMessageW(self.secret, EM_EMPTYUNDOBUFFER, None, None);
+        if let Ok(secret) = GetDlgItem(Some(self.hwnd), SECRET) {
+            set(secret, "");
+            SendMessageW(secret, EM_EMPTYUNDOBUFFER, None, None);
+        }
     }
 
-    unsafe fn setup(&self, m: &Method) {
-        self.clear();
-        let sms = *m == Method::Sms;
-        let account = matches!(m, Method::Sms | Method::Password);
-        let input = account || *m == Method::Manual;
-        for h in [self.account, self.country, self.account_label] {
-            show(h, account);
+    unsafe fn status(&self, message: &str, invalid: i32) {
+        self.view.invalid.set(invalid);
+        if invalid != 0 {
+            let _ = SetFocus(Some(self.field(invalid)));
         }
-        for h in [self.secret, self.secret_label] {
-            show(h, input);
+        set(self.field(NOTICE), message);
+        let _ = InvalidateRect(Some(self.hwnd), None, false);
+    }
+
+    unsafe fn busy(&self, loading: bool) {
+        for id in [COUNTRY, ACCOUNT, SECRET, SUBMIT, PASTE, SEND] {
+            if let Ok(field) = GetDlgItem(Some(self.hwnd), id) {
+                let _ = EnableWindow(field, !loading);
+            }
         }
-        show(self.sms, sms);
-        set(self.status, "");
-        set(self.country, "86");
-        let _ = EnableWindow(self.country, !sms);
-        set(self.account_label, if sms { "手机号" } else { "账号" });
         set(
-            self.secret_label,
-            match m {
-                Method::Sms => "验证码",
-                Method::Password => "密码",
-                _ => "凭据",
-            },
+            self.field(CANCEL),
+            if loading { "关闭窗口" } else { "取消" },
         );
-        let (hint, button) = match m {
-            Method::Web => ("请在独立授权页中完成登录。", "打开授权页"),
-            Method::Qr(..) => ("请在对应应用中扫码确认。", "显示二维码"),
-            Method::Sms => ("验证码由所选插件发送。仅向可信插件提交资料。", "验证并登录"),
-            Method::Password => (
-                "区号和账号请分别填写。所选插件将收到你的密码，仅向可信插件提交。",
-                "登录",
-            ),
-            Method::Manual => (
-                "仅填写该插件支持的授权凭据。请勿填写账号密码，凭据将交给所选插件。",
-                "验证凭据",
-            ),
-        };
-        set(self.explanation, hint);
-        set(self.confirm, button);
     }
 
-    unsafe fn busy(&self, m: &Method, loading: bool) {
-        for h in [self.modes, self.account, self.secret, self.confirm] {
-            let _ = EnableWindow(h, !loading);
+    unsafe fn key(&self, key: VIRTUAL_KEY) -> Option<i32> {
+        let focus = GetFocus();
+        match key {
+            VK_ESCAPE => Some(CANCEL),
+            VK_A if GetKeyState(VK_CONTROL.0 as i32) < 0
+                && matches!(GetDlgCtrlID(focus), ACCOUNT | SECRET | COUNTRY) =>
+            {
+                SendMessageW(focus, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+                Some(0)
+            }
+            VK_RETURN => Some(match GetDlgCtrlID(focus) {
+                SEND => SEND,
+                PASTE => PASTE,
+                CANCEL => CANCEL,
+                _ => SUBMIT,
+            }),
+            VK_TAB => {
+                let reverse = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                if let Ok(next) = GetNextDlgTabItem(self.hwnd, Some(focus), reverse) {
+                    let _ = SetFocus(Some(next));
+                }
+                Some(0)
+            }
+            _ => None,
         }
-        let _ = EnableWindow(self.country, !loading && *m != Method::Sms);
     }
 
     unsafe fn action(&self) -> Result<i32> {
-        let h = self.host.0;
         let mut msg = MSG::default();
         for _ in 0..48 {
-            let action = SetWindowLongPtrW(h, GWLP_USERDATA, 0) as i32;
+            let action = self.view.action.take();
             if action != 0 {
                 return Ok(action);
             }
@@ -318,27 +334,77 @@ impl Form {
             if msg.message == WM_QUIT {
                 return Err(CLOSED);
             }
-            if msg.message == WM_KEYDOWN
-                && !crate::platform::composing(msg.hwnd)
-                && SendMessageW(self.modes, CB_GETDROPPEDSTATE, None, None).0 == 0
+            if matches!(msg.message, WM_MOUSEMOVE | WM_MOUSELEAVE)
+                && matches!(GetDlgCtrlID(msg.hwnd), SEND | CANCEL | PASTE | SUBMIT)
             {
-                if msg.wParam.0 == VK_ESCAPE.0 as usize {
-                    return Ok(CANCEL);
-                }
-                if msg.wParam.0 == VK_RETURN.0 as usize {
-                    return Ok(match GetDlgCtrlID(GetFocus()) {
-                        SEND => SEND,
-                        CANCEL => CANCEL,
-                        _ => SUBMIT,
-                    });
+                let hovered = &self.view.hovered;
+                if msg.message == WM_MOUSEMOVE && hovered.get() != msg.hwnd {
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: msg.hwnd,
+                        ..Default::default()
+                    };
+                    if TrackMouseEvent(&mut track).is_ok() {
+                        hovered.set(msg.hwnd);
+                        let _ = InvalidateRect(Some(msg.hwnd), None, false);
+                    }
+                } else if msg.message == WM_MOUSELEAVE {
+                    if hovered.get() == msg.hwnd {
+                        hovered.set(HWND::default());
+                    }
+                    let _ = InvalidateRect(Some(msg.hwnd), None, false);
                 }
             }
-            if !IsDialogMessageW(h, &msg).as_bool() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
+            if msg.message == WM_KEYDOWN && !crate::platform::composing(msg.hwnd) {
+                if let Some(action) = self.key(VIRTUAL_KEY(msg.wParam.0 as u16)) {
+                    return Ok(action);
+                }
             }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
         Ok(0)
+    }
+
+    unsafe fn input(&self, method: &Method, send_sms: bool) -> Option<Input> {
+        let mut input = Input {
+            method: method.clone(),
+            send_sms,
+            account: if *method == Method::Manual {
+                String::new()
+            } else {
+                text(self.field(ACCOUNT))
+            },
+            secret: if send_sms {
+                String::new()
+            } else {
+                text(self.field(SECRET))
+            },
+            country: if *method == Method::Password {
+                text(self.field(COUNTRY))
+            } else {
+                "86".into()
+            },
+        };
+        if let Err(err) = input.validate() {
+            let id = match method {
+                Method::Sms if super::number(&input.account).is_err() => ACCOUNT,
+                Method::Password if input.account.trim().is_empty() => ACCOUNT,
+                Method::Password
+                    if input.secret.len() <= 65536
+                        && !input.secret.chars().any(char::is_control)
+                        && !input.secret.trim().is_empty() =>
+                {
+                    COUNTRY
+                }
+                _ => SECRET,
+            };
+            self.status(err, id);
+            None
+        } else {
+            Some(input)
+        }
     }
 
     unsafe fn run(
@@ -348,27 +414,33 @@ impl Form {
         send: mpsc::SyncSender<Input>,
         recv: mpsc::Receiver<Result<()>>,
     ) -> Result<Choice> {
-        let mut selected = methods.first().ok_or(FAILED)?;
-        self.setup(selected);
-        let _ = ShowWindow(self.host.0, SW_SHOWNORMAL);
-        let _ = SetFocus(Some(self.modes));
-        let mut pending = None;
+        let method = methods.first().ok_or(FAILED)?;
+        let start = match method {
+            Method::Account(..) => LIST,
+            Method::Manual => SECRET,
+            _ => ACCOUNT,
+        };
+        let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
+        let _ = SetFocus(Some(self.field(start)));
+        let mut pending = None::<bool>;
         let mut cooldown = None::<Instant>;
         let mut last = None;
-        while active() && IsWindow(Some(self.host.0)).as_bool() {
+        let mut closed = false;
+        while active() && IsWindow(Some(self.hwnd)).as_bool() {
             if let Some(sms) = pending {
                 match recv.try_recv() {
+                    Ok(Ok(())) if !sms => return Ok(Choice::Done),
+                    Ok(_) if closed => return Err(CLOSED),
                     Ok(reply) => {
-                        self.busy(selected, false);
+                        self.busy(false);
                         pending = None;
                         match reply {
-                            Ok(()) if sms => {
+                            Ok(()) => {
                                 cooldown = Some(Instant::now());
-                                set(self.status, "验证码已发送，请在上方填写");
-                                let _ = SetFocus(Some(self.secret));
+                                self.status("验证码已发送，请输入收到的短信验证码。", 0);
+                                let _ = SetFocus(Some(self.field(SECRET)));
                             }
-                            Ok(()) => return Ok(Choice::Done),
-                            Err(err) => set(self.status, err),
+                            Err(err) => self.status(err, if sms { ACCOUNT } else { SECRET }),
                         }
                     }
                     Err(mpsc::TryRecvError::Empty) => (),
@@ -377,60 +449,59 @@ impl Form {
             }
             let seconds = cooldown.map_or(0, |at| 60u64.saturating_sub(at.elapsed().as_secs()));
             let clickable = pending.is_none() && seconds == 0;
-            if last != Some((seconds, clickable)) {
+            if *method == Method::Sms && last != Some((seconds, clickable)) {
                 last = Some((seconds, clickable));
-                let _ = EnableWindow(self.sms, clickable);
-                let title = if seconds == 0 {
-                    "获取验证码".into()
-                } else {
-                    format!("{seconds}s 后重发")
-                };
-                set(self.sms, &title);
+                let sms = self.field(SEND);
+                let _ = EnableWindow(sms, clickable);
+                set(
+                    sms,
+                    &if seconds == 0 {
+                        "获取验证码".into()
+                    } else {
+                        format!("{seconds} 秒后重发")
+                    },
+                );
             }
             let action = self.action()?;
-            if pending.is_some() {
-                if action == CANCEL {
-                    set(self.status, "请求已提交，正在等待插件确认…");
+            if action == CANCEL {
+                if pending.is_none() {
+                    return Err(CLOSED);
                 }
-            } else if action == CANCEL {
-                return Err(CLOSED);
-            } else if action == SELECT {
-                let idx = SendMessageW(self.modes, CB_GETCURSEL, None, None).0 as usize;
-                selected = methods.get(idx).ok_or(FAILED)?;
-                self.setup(selected);
-            } else if action == SUBMIT || (action == SEND && clickable && *selected == Method::Sms)
-            {
-                match selected {
-                    Method::Web => return Ok(Choice::Web),
-                    Method::Qr(channel, _) => return Ok(Choice::Qr(channel.clone())),
-                    _ => (),
-                }
-                let mut input = Input {
-                    method: selected.clone(),
-                    send_sms: action == SEND,
-                    account: text(self.account),
-                    secret: if action == SEND {
-                        String::new()
-                    } else {
-                        text(self.secret)
-                    },
-                    country: text(self.country),
-                };
-                if let Err(e) = input.validate() {
-                    set(self.status, e);
-                } else {
-                    self.clear();
-                    self.busy(selected, true);
-                    set(
-                        self.status,
-                        if input.send_sms {
-                            "正在发送验证码…"
-                        } else {
-                            "正在验证…"
-                        },
-                    );
-                    pending = Some(input.send_sms);
-                    send.try_send(input).map_err(|_| FAILED)?;
+                // 请求已交给插件，立即关闭界面。若登录已完成，仍让主窗口刷新账号。
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+                closed = true;
+            } else if pending.is_none() {
+                if action == PASTE && *method == Method::Manual {
+                    let secret = self.field(SECRET);
+                    let _ = SetFocus(Some(secret));
+                    SendMessageW(secret, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+                    SendMessageW(secret, WM_PASTE, None, None);
+                    SendMessageW(secret, EM_EMPTYUNDOBUFFER, None, None);
+                } else if action == SUBMIT
+                    || (action == SEND && clickable && *method == Method::Sms)
+                {
+                    if start == LIST {
+                        let idx =
+                            SendMessageW(self.field(LIST), LB_GETCURSEL, None, None).0 as usize;
+                        return match methods.get(idx) {
+                            Some(Method::Account(index, _)) => Ok(Choice::Account(*index)),
+                            _ => Err("请选择可用账号"),
+                        };
+                    }
+                    if let Some(input) = self.input(method, action == SEND) {
+                        self.clear();
+                        self.busy(true);
+                        self.status(
+                            if input.send_sms {
+                                "正在发送验证码…"
+                            } else {
+                                "正在验证…"
+                            },
+                            0,
+                        );
+                        pending = Some(input.send_sms);
+                        send.try_send(input).map_err(|_| FAILED)?;
+                    }
                 }
             }
             thread::sleep(Duration::from_millis(16));
@@ -443,17 +514,24 @@ pub(crate) fn choose(
     name: &str,
     identity: &str,
     methods: &[Method],
+    light: bool,
     active: impl Fn() -> bool,
     submit: impl Fn(Input) -> Result<()> + Send,
 ) -> Result<Choice> {
+    if !active() {
+        return Err(CLOSED);
+    }
     match methods {
         [Method::Web] => return Ok(Choice::Web),
         [Method::Qr(channel, _)] => return Ok(Choice::Qr(channel.clone())),
+        [Method::Local] => return Ok(Choice::Local),
         [] => return Err("插件未提供可用的授权方式"),
-        _ => (),
+        [Method::Sms | Method::Password | Method::Manual] => (),
+        _ if methods.iter().all(|m| matches!(m, Method::Account(..))) => (),
+        _ => return Err("请重新选择登录方式"),
     }
-    let form = unsafe { Form::new(name, identity, methods) }.map_err(|_| FAILED)?;
-    thread::scope(|scope| {
+    let form = unsafe { Form::new(name, identity, methods, light) }.map_err(|_| FAILED)?;
+    thread::scope(move |scope| {
         let (send, queue) = mpsc::sync_channel(1);
         let (results, recv) = mpsc::sync_channel(1);
         thread::Builder::new()
@@ -471,27 +549,4 @@ pub(crate) fn choose(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn hidden_signin_controls_are_masked_and_cleared() {
-        unsafe {
-            let modes = [
-                Method::Qr("one".into(), "通道一".into()),
-                Method::Sms,
-                Method::Password,
-                Method::Manual,
-            ];
-            let f = Form::new("本地模拟插件", "demo", &modes).unwrap();
-            assert!(!IsWindowVisible(f.host.0).as_bool());
-            assert_eq!(SendMessageW(f.modes, CB_GETCOUNT, None, None).0, 4);
-            f.setup(&modes[2]);
-            assert_ne!(GetWindowLongW(f.secret, GWL_STYLE) & ES_PASSWORD, 0);
-            set(f.secret, "测试占位字符");
-            f.setup(&modes[3]);
-            assert!(text(f.secret).is_empty());
-            SendMessageW(f.host.0, WM_CLOSE, None, None);
-            assert_eq!(f.action().unwrap(), CANCEL);
-        }
-    }
-}
+mod tests;

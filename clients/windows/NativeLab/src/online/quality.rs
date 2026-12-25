@@ -209,7 +209,8 @@ impl Online {
                 "/api/playback/resolve",
                 &json!({
                     "song": payload,
-                    "quality": if automatic { "lossless" } else { &requested },
+                    "quality": requested,
+                    "preferHighestAvailable": !switching,
                     "allowCrossSourceFallback": false,
                     "allowQualityDowngrade": automatic || !switching
                 }),

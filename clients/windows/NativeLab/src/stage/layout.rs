@@ -87,4 +87,10 @@ impl StageLayout {
         let width = (label.len() as f32 * 6.8 + 4.).max(28.);
         rect(self.right - width, self.top + 85., width, 22.)
     }
+
+    /// 右栏完整内容区域，与 WPF NowPlayingPageView Grid.Column="2" 及底栏下缘齐平。
+    pub fn right_column(&self, h: f32) -> Rect {
+        let left = self.lx - 12.;
+        rect(left, 52., (self.end_x - left).max(1.), (h - 86.).max(1.))
+    }
 }

@@ -1,10 +1,14 @@
 // 双栏播放舞台的切歌混合、顶部抓手、左右栏调度与背景取景隔离。
 mod controls;
+mod inline;
+mod inline_comments;
 pub mod layout;
 mod lyrics;
 #[cfg(test)]
 mod tests;
 mod theme;
+
+pub(crate) use inline::inline_panel;
 
 use crate::{
     interactions::Kind,
@@ -85,7 +89,51 @@ pub fn render(scene: &mut Scene, m: &mut Model) -> Result<()> {
 
     let layout = StageLayout::compute(w, h);
     controls::render_left_column(p, m, &layout, theme, id, current, h)?;
-    lyrics::render_right_column(p, m, &layout, theme, base, current, h)?;
+    if let Some(panel) = inline_panel(m) {
+        let fade = m.shell.fade.v.clamp(0., 1.);
+        let slide = m.shell.slide.v.clamp(0., 1.);
+        if m.shell.leaving {
+            let lyrics_alpha = (1. - fade).clamp(0., 1.);
+            lyrics::render_right_column_ex(
+                p,
+                m,
+                &layout,
+                theme,
+                base,
+                current,
+                h,
+                lyrics_alpha,
+                fade < 0.5,
+            )?;
+            inline::render_right_panel(
+                p,
+                m,
+                &layout,
+                theme,
+                panel,
+                current,
+                h,
+                fade,
+                8. * (1. - slide),
+                false,
+            )?;
+        } else {
+            inline::render_right_panel(
+                p,
+                m,
+                &layout,
+                theme,
+                panel,
+                current,
+                h,
+                fade,
+                12. * (1. - slide),
+                true,
+            )?;
+        }
+    } else {
+        lyrics::render_right_column(p, m, &layout, theme, base, current, h)?;
+    }
 
     if layered {
         p.pop();

@@ -1,5 +1,8 @@
 // 页面导航、可逆弹层动画、曲目操作与配置持久化。
 mod commands;
+mod edit;
+mod navigation;
+mod tween;
 use crate::{
     model::{Action, Model, Page},
     online::Song,
@@ -7,11 +10,14 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf};
+pub use tween::Tween;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Panel {
     Quit,
     Qr,
+    PlatformQuality,
+    PlatformActions,
     Queue,
     Sources,
     Volume,
@@ -42,6 +48,13 @@ pub enum Cmd {
     Pop(Panel),
     Dismiss,
     Block,
+    LyricArea,
+    PanelThumb,
+    FilterChip(u64),
+    ArtistRanking,
+    MoreLikes,
+    Scrollbar(bool),
+    RememberClose,
     Files,
     Folder,
     Migrate,
@@ -61,6 +74,9 @@ pub enum Cmd {
     ClearHistory,
     Play(usize),
     PlayAll,
+    PlayLocalList(usize),
+    PlayShelf(usize, bool),
+    PlayDiscovery(usize),
     Add(usize, usize),
     RemoveFrom(usize, usize),
     Delete(usize),
@@ -73,21 +89,38 @@ pub enum Cmd {
     Close,
     Exit,
     Policy(u8),
-    Prefer(u8),
+    Prefer(usize, Option<usize>),
+    PlatformQuality(usize),
+    ToggleGroup(usize),
+    HotWord(usize),
     SyncLikes,
+    ReviewOldLikes(bool),
+    RestoreOldLikes,
     Sync(bool),
     DesktopUpdate(bool),
+    ReleaseNotes,
+    CopyQr(usize),
+    RefreshQr(usize),
     More,
-    Shift(i32),
+    ReloadDetail,
+    ArtistInfo,
+    FollowArtist,
+    DiscoveryAlbum(usize),
+    SearchSection(u8),
+    DetailPlay(bool),
+    RemoteFavorite(usize, bool),
     Sleep(u32),
     Flow(i32),
     FlowPlay,
     Choose(Option<usize>),
     Refresh,
+    ToggleAdvanced,
     Install(usize),
     Uninstall(usize),
     Enable(usize),
     Auth(usize),
+    LoginMethod(Option<usize>),
+    PlatformActions(usize),
     Accept,
     Remote(usize, bool),
     SongDetail(usize, bool, bool),
@@ -97,7 +130,7 @@ pub enum Cmd {
     Comments(bool),
     Preferences(u8),
 }
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub offset: i32,
@@ -108,42 +141,40 @@ pub struct Prefs {
     pub desktop: bool,
     pub hotkeys: bool,
     pub seconds: f64,
-    pub quality: String,
+    pub platform_qualities: HashMap<String, String>,
     pub source: String,
     pub compact: bool,
     pub show_lyrics: bool,
 }
-#[derive(Default)]
-pub struct Tween {
-    pub v: f32,
-    start: f32,
-    target: f32,
-    t: f32,
-}
-impl Tween {
-    pub fn step(&mut self, on: bool, dt: f32, enter: f32, exit: f32) {
-        let goal = if on { 1. } else { 0. };
-        if goal != self.target {
-            self.target = goal;
-            self.start = self.v;
-            self.t = 0.;
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            dark: true,
+            show_lyrics: true,
+            tray: false,
+            exit: false,
+            pinned: false,
+            desktop: false,
+            hotkeys: false,
+            compact: false,
+            seconds: 0.,
+            offset: 0,
+            platform_qualities: Default::default(),
+            source: String::new(),
         }
-        if self.v == goal {
-            return;
-        }
-        self.t = (self.t + dt / if on { enter } else { exit }).min(1.);
-        self.v = goal + (self.start - goal) * (1. - self.t).powi(3);
-    }
-    pub fn active(&self) -> bool {
-        self.target != self.v
     }
 }
 #[derive(Default)]
 pub struct Shell {
     pub maximized: bool,
+    pub detail_tools: Tween,
+    pub detail_zone: Option<Rect>,
+    pub advanced_sources: bool,
+    pub editing_source: Option<String>,
+    pub platform_anchor: Option<Rect>,
+    pub collapsed_groups: std::collections::HashSet<String>,
     flow_wheel: f64,
-    pub shelf_start: usize,
-    pub shelf_max: usize,
+    pub carousels: crate::pages::carousel::Carousels,
     pub resolve: Option<(usize, Option<String>)>,
     pub fetch: Option<crate::network::Fetch>,
     pub saved_search: Option<crate::network::SearchState>,
@@ -151,7 +182,14 @@ pub struct Shell {
     pub force_tray: bool,
     pub folder: Option<PathBuf>,
     pub prefs: Prefs,
-    pub back: Vec<Page>,
+    pub back: Vec<navigation::Previous>,
+    pub search_section: u8,
+    pub detail: Option<crate::online::Shelf>,
+    pub show_bio: bool,
+    pub ranking: bool,
+    pub panel_thumb: Option<crate::view::ScrollThumb>,
+    pub old_likes_scope: Option<String>,
+    pub followed: std::collections::HashSet<(String, String)>,
     pub panel: Option<Panel>,
     pub leaving: bool,
     pub fade: Tween,
@@ -171,11 +209,14 @@ pub struct Shell {
     pub panel_limit: f32,
     pub offset: f32,
     pub scroll_to: f32,
+    pub(crate) scrolling: crate::model::scrolling::Scrolling,
     pub side_offset: f32,
     pub side_limit: f32,
+    pub scrollbars: [Option<crate::view::ScrollThumb>; 2],
+    pub remember_close: bool,
     pub pending: Option<Cmd>,
     pub query: String,
-    pub local_search: Option<(String, u64, usize, usize, usize)>,
+    pub local_search: Option<(String, crate::pages::HitRevision)>,
     pub heading: String,
     pub toast: String,
     pub ttl: f32,
@@ -197,6 +238,7 @@ impl Shell {
     pub fn moving(&self) -> bool {
         [
             &self.chrome,
+            &self.detail_tools,
             &self.fade,
             &self.slide,
             &self.lift,
@@ -210,6 +252,7 @@ impl Shell {
         .iter()
         .any(|v| v.active())
             || self.micro.moving()
+            || self.scrolling.moving()
             || self.ttl > 0.
             || self.grace > 0. && self.grace < 0.19
             || self.flow.moving()
@@ -279,15 +322,21 @@ impl Model {
         }
     }
     pub fn navigate(&mut self, page: Page) {
-        if page != self.page {
-            if self.shell.back.len() > 31 {
-                self.shell.back.remove(0);
-            }
-            self.shell.back.push(self.page);
+        if page != self.page || page == Page::Remote {
+            self.remember_page();
         }
+        self.enter_page(page);
+    }
+    fn enter_page(&mut self, page: Page) {
         self.shell.cached = None;
         self.shell.local_search = None;
+        self.shell.carousels = Default::default();
         self.page = page;
+        self.shell.show_bio = false;
+        self.shell.ranking = false;
+        self.shell.detail_tools = Tween::default();
+        self.shell.detail_zone = None;
+        self.shell.old_likes_scope = None;
         self.shell.flow_wheel = 0.;
         self.shell.focus = None;
         self.scroll = 0.;
@@ -295,6 +344,13 @@ impl Model {
         self.hide_panel();
         if self.stage.open {
             self.stage.set_open(false);
+        }
+        if page == Page::Favorites && self.online.likes.message.is_empty() {
+            self.online.load_first_likes();
+        }
+        if page == Page::Discover {
+            self.shell.fetch = None;
+            self.online.explore(false);
         }
         if page == Page::Settings {
             self.online.load_proxy();
@@ -308,52 +364,11 @@ impl Model {
             self.shell.flow.suspend();
         }
     }
-    pub fn submit(&mut self, kind: Edit, text: &str) {
-        let text = text.trim();
-        match kind {
-            Edit::Note(id) if self.index() == id && !text.is_empty() => {
-                self.online
-                    .local_notes
-                    .insert(0, format!("我的听歌笔记 · 仅本机可见    {text}"));
-                self.shell.scroll_to = 0.;
-                self.shell.notice("已添加本机听歌笔记");
-            }
-            Edit::Search => {
-                self.shell.fetch = None;
-                self.shell.saved_search = None;
-                if text.is_empty() {
-                    self.clear_search_hub();
-                    return;
-                }
-                self.shell.query = text.to_owned();
-                self.navigate(Page::Search);
-                self.shell.shelf_start = 0;
-                if !self.mosaic.library_only {
-                    self.online.search(text);
-                }
-            }
-            Edit::Create if !text.is_empty() => {
-                if let Some(p) = self.media.create_playlist(text) {
-                    if let Some(Panel::Add(i)) = self.shell.panel {
-                        self.media.add_to_playlist(p, i);
-                    }
-                    self.navigate(Page::Playlist(p));
-                } else {
-                    self.shell.notice("请使用其他歌单名称");
-                }
-            }
-            Edit::Rename(p) if !text.is_empty() => {
-                self.media.rename_playlist(p, text);
-            }
-            Edit::Proxy => self.online.set_proxy_url(text),
-            Edit::Hub => {
-                self.online.configure(text);
-            }
-            _ => {}
-        }
-    }
     pub fn show_panel(&mut self, p: Panel) {
         if self.shell.panel != Some(p) {
+            if self.shell.panel == Some(Panel::Qr) && self.online.sign_in.is_some() {
+                self.online.cancel_login();
+            }
             self.shell.fade = Tween::default();
             self.shell.slide = Tween::default();
             self.shell.offset = 0.;
@@ -363,6 +378,9 @@ impl Model {
         self.shell.panel = Some(p);
         self.shell.leaving = false;
         self.shell.focus = None;
+        if p == Panel::Quit {
+            self.shell.remember_close = false;
+        }
         if p == Panel::Quality {
             self.request_qualities();
         }
@@ -371,6 +389,9 @@ impl Model {
         }
     }
     pub fn hide_panel(&mut self) {
+        if self.shell.panel == Some(Panel::Qr) && self.online.sign_in.is_some() {
+            self.online.cancel_login();
+        }
         if self.shell.panel.is_some() {
             self.shell.leaving = true;
         }
@@ -394,7 +415,8 @@ impl Model {
             return false;
         }
         if self.cursor.0 < 240. && self.cursor.0 >= 0. {
-            s.side_offset = (s.side_offset + rows * 64.).clamp(0., s.side_limit);
+            let target = s.scrolling.side_target.unwrap_or(s.side_offset);
+            s.scrolling.side_target = Some((target + rows * 64.).clamp(0., s.side_limit));
             return true;
         }
         if self.page == Page::Flow {
@@ -431,12 +453,23 @@ impl Model {
     }
 
     pub fn update_surface_animation(&mut self, dt: f32) -> bool {
-        let mut dirty = false;
+        let mut dirty = self.scroll_frame(dt);
         self.motion_tick(dt);
         let hovering = self.hit(self.cursor.0, self.cursor.1);
         let seek = self.pressed(Action::Seek);
         let volume = self.pressed(Action::Volume);
+        let chrome_free = self.shell.panel.is_none() || crate::stage::inline_panel(self).is_some();
         let s = &mut self.shell;
+        s.detail_tools.step(
+            self.page == Page::Remote
+                && !self.stage.open
+                && s.panel.is_none()
+                && s.detail_zone
+                    .is_some_and(|r| inside(r, self.cursor.0, self.cursor.1)),
+            dt,
+            0.18,
+            0.16,
+        );
         let hovered = s
             .bar
             .is_some_and(|r| inside(r, self.cursor.0, self.cursor.1))
@@ -444,13 +477,13 @@ impl Model {
             && s.panel.is_none();
         if s.area
             .is_some_and(|r| inside(r, self.cursor.0, self.cursor.1))
-            && s.panel.is_none()
+            && chrome_free
         {
             s.grace = 0.19;
         } else {
             s.grace = (s.grace - dt).max(0.);
         }
-        s.chrome.step(s.grace > 0., dt, 0.27, 0.18);
+        s.chrome.spring(s.grace > 0., dt, 0.27, 0.18, 0.24);
         s.lift.step(hovered, dt, 0.26, 0.22);
         s.glow.step(hovered, dt, 0.24, 0.22);
         s.thumb
@@ -468,23 +501,25 @@ impl Model {
         let shown = s.panel.is_some() && !s.leaving;
         if s.panel == Some(Panel::Volume) {
             s.fade.step(shown, dt, 0.14, 0.105);
-            s.slide.step(shown, dt, 0.25, 0.175);
+            s.slide.spring(shown, dt, 0.25, 0.175, 0.18);
         } else if s.panel == Some(Panel::Flip) {
             s.fade.step(shown, dt, 0.22, 0.18);
             s.slide.step(shown, dt, 0.26, 0.18);
         } else {
             s.fade.step(shown, dt, 0.19, 0.155);
-            s.slide.step(shown, dt, 0.23, 0.155);
+            let amp = match s.panel {
+                Some(Panel::Sources) => 0.24,
+                Some(Panel::Quality) => 0.34,
+                _ => 0.,
+            };
+            s.slide.spring(shown, dt, 0.23, 0.155, amp);
         }
         if s.leaving && s.fade.v == 0. && s.slide.v == 0. {
             s.panel = None;
+            s.platform_anchor = None;
+            s.editing_source = None;
             s.leaving = false;
             dirty = true;
-        }
-        let previous = s.offset;
-        s.offset += (s.scroll_to - s.offset) * (1. - (-17. * dt).exp());
-        if (s.scroll_to - s.offset).abs() < 0.1 || (dt > 0. && s.offset == previous) {
-            s.offset = s.scroll_to;
         }
         s.ttl = (s.ttl - dt).max(0.);
         s.flow.tick(dt);
@@ -508,4 +543,14 @@ fn high_resolution_flow_scroll_retains_fractional_steps() {
     assert_eq!(m.shell.flow_wheel, -90.);
     m.scroll_overlay(0.75);
     assert_eq!(m.shell.flow_wheel, 0.);
+}
+
+impl Model {
+    pub fn preferred_quality(&self) -> &str {
+        self.shell
+            .streams
+            .get(&self.index())
+            .and_then(|song| self.shell.prefs.platform_qualities.get(&song.source))
+            .map_or("", String::as_str)
+    }
 }

@@ -328,7 +328,11 @@ impl Overlay {
         let anchor = resolve_anchor(saved, work, 96);
         let hwnd = unsafe {
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
-            let class = w!("CodaNativeLab.DesktopLyrics");
+            let class = if crate::product::LAB {
+                w!("CodaNativeLab.DesktopLyrics")
+            } else {
+                w!("CodaOmni.DesktopLyrics")
+            };
             let wc = WNDCLASSW {
                 hInstance: instance,
                 lpszClassName: class,

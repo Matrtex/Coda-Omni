@@ -1,4 +1,5 @@
 // 在新建临时目录中启动真实 Bridge，仅安装本地自制的离线元数据插件。
+pub(super) mod platform_ui;
 use super::*;
 use serde_json::json;
 use std::{
@@ -6,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn drain(o: &mut Online) {
+pub(super) fn drain(o: &mut Online) {
     let start = Instant::now();
     while o.busy() {
         assert!(start.elapsed() < Duration::from_secs(25), "{}", o.status);
@@ -16,8 +17,19 @@ fn drain(o: &mut Online) {
 }
 
 fn fixture(qr: bool) -> Vec<u8> {
+    fixture_channels(qr, false)
+}
+fn fixture_channels(qr: bool, multi: bool) -> Vec<u8> {
     let manifest = json!({"coda":1,"id":"test-package","name":"离线测试","version":"1.0.0",
-        "main":"index.js","sources":[{"id":"lab-source","name":"离线测试"}]})
+    "main":"index.js","sources":[{"id":"lab-source","name":"离线测试",
+    "profile":{"supportsQualitySwitch":true,"qualities":[
+        {"id":"master","label":"母带","requiresVip":true},
+        {"id":"studio","label":"录音室","requiresVip":true},
+        {"id":"hd","label":"高清","requiresVip":true},
+        {"id":"plus","label":"增强"},
+        {"id":"preview","label":"试听"},
+        {"id":"basic","label":"标准"}
+    ]}}]})
     .to_string();
     let script = r#"
 module.exports.activate = c => {
@@ -33,7 +45,11 @@ module.exports.activate = c => {
       'coda.comments@1': { getComments: () => ({comments:[{content:'测试评论'}]}) },
       'lyrics@1': { getLyrics: () => ({lrc:'[00:00]测试行', translation:'[00:00]测试译文'}) },
       'playback.audio@1': {
-        getAudioSource: (song, quality) => ({url:'https://example.invalid/test',quality})
+        getAudioSource: (song, quality) => {
+          if (quality === 'plus') return {unavailable:true,reason:'vip_required'};
+          if (quality === 'preview') return {url:'https://example.invalid/sample',quality,isTrial:true};
+          return {url:'https://example.invalid/test',quality};
+        }
       },
       'auth@1': {
         webLoginAuthorizeUrl: 'https://example.invalid/auth',
@@ -50,6 +66,11 @@ module.exports.activate = c => {
             .replace("restoreSession: () => false", "logout: () => true")
     } else {
         script.to_string()
+    };
+    let script = if multi {
+        script.replace("createQr:()=>", "qrChannels:[{id:'one',label:'移动端扫码'},{id:'two',label:'桌面端扫码'}],passwordLogin:()=>({ok:false}),createQr:()=>")
+    } else {
+        script
     };
     zip(&[
         ("plugin.json", manifest.as_bytes()),
@@ -103,7 +124,7 @@ fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     buffer
 }
 
-struct TempDir(PathBuf);
+pub(super) struct TempDir(pub(super) PathBuf);
 impl Drop for TempDir {
     fn drop(&mut self) {
         for _ in 0..20 {
@@ -132,6 +153,20 @@ fn isolated_offline_plugin_lifecycle() {
     assert!(o.ready, "{}", o.status);
     assert!(o.plugins.is_empty());
     o.verify_isolation();
+    // 用可释放的授权等待模拟用户没有关闭登录窗，确认代理与插件变更仍能独立完成。
+    let (unblock, wait) = std::sync::mpsc::channel();
+    let (notify, received) = std::sync::mpsc::channel();
+    assert!(o.submit(engine::Group::Login, move |_| {
+        let _ = wait.recv_timeout(Duration::from_secs(5));
+        Ok(())
+    }));
+    assert!(o.submit(engine::Group::Mutation, move |_| {
+        let _ = notify.send(());
+        Ok(())
+    }));
+    received.recv_timeout(Duration::from_secs(2)).unwrap();
+    unblock.send(()).unwrap();
+    drain(&mut o);
     let mut second = Online::default();
     second.launch(exe, temp.0.clone());
     drain(&mut second);
@@ -144,6 +179,7 @@ fn isolated_offline_plugin_lifecycle() {
     assert!(o.accepted, "{}", o.status);
     assert_eq!(o.plugins.len(), 1, "{}", o.status);
     assert_eq!(o.plugins[0].id, "lab-source");
+    assert_eq!(o.plugins[0].levels.len(), 6);
     assert!(o.plugins[0].can_login, "{}", o.status);
     assert_eq!(o.recommend.len(), 1, "{}", o.status);
     assert_eq!(o.shelves.len(), 1);
@@ -153,9 +189,11 @@ fn isolated_offline_plugin_lifecycle() {
     drain(&mut o);
     assert_eq!(o.songs.len(), 1, "{}", o.status);
     assert_eq!(o.songs[0].title, "新结果");
+    o.selected = "different-active-filter".into();
     o.open(o.shelves[0].clone());
     drain(&mut o);
     assert_eq!(o.songs.len(), 1, "{}", o.status);
+    o.selected = "lab-source".to_string();
     let song = o.songs[0].clone();
     assert_eq!(song.title, "离线测试");
     o.sync(true, vec![song.clone()]);
@@ -175,6 +213,7 @@ fn isolated_offline_plugin_lifecycle() {
     o.comments(song, true);
     drain(&mut o);
     let p = o.take_playback().unwrap_or_else(|| panic!("{}", o.status));
+    assert_eq!(o.current_quality_id, "basic");
     assert!(p.url.starts_with("http://127.0.0.1:"));
     assert!(p.url.contains("/api/proxy/audio?ticket="));
     assert!(p.lrc.contains("测试译文"));
@@ -194,7 +233,7 @@ fn isolated_offline_plugin_lifecycle() {
     o.import(path);
     drain(&mut o);
     assert!(o.plugins[0].can_login && o.plugins[0].auth_hint() == "扫码登录");
-    o.login(0);
+    o.login(0, false);
     let start = Instant::now();
     while o.qr.is_none() && o.busy() && start.elapsed() < Duration::from_secs(5) {
         o.poll();
@@ -206,8 +245,22 @@ fn isolated_offline_plugin_lifecycle() {
             .1
             .clone();
     assert!(fs::read(&qr).unwrap().starts_with(b"\x89PNG"));
+    let first = o.qr.as_ref().unwrap().0;
+    o.refresh_qr(first + 1);
+    assert!(!o.refreshing_qr());
+    o.refresh_qr(first);
+    assert!(o.refreshing_qr());
+    let t = Instant::now();
+    while o.refreshing_qr() && t.elapsed() < Duration::from_secs(5) {
+        o.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (next, new_path) = o.qr.clone().expect("刷新扫码登录");
+    assert_ne!(next, first);
+    assert!(!qr.exists() && new_path.exists());
     o.cancel_login();
     drain(&mut o);
+    assert!(!new_path.exists());
     assert!(!qr.exists());
     assert!(!o.plugins[0].logged_in);
 }
@@ -269,6 +322,8 @@ module.exports.activate = c => {
       }
     },
     'auth@1':{
+      detectLocalAccounts:()=>({supported:true,protocolAvailable:true,sessionToken:'temporary',accounts:[{uin:'11111',nickname:'甲'},{uin:'22222',nickname:'乙'}]}),
+      localQuickLogin:request=>{requireMock(request.uin==='22222'&&request.sessionToken==='temporary');return result();},
       qrChannels:[{id:'first',label:'一'},{id:'second',label:'二'}],
       createQr: channel => {
         requireMock(channel === 'second');
@@ -327,9 +382,10 @@ fn simulated_login_methods_and_interrupted_bridge() {
     assert_eq!(o.plugins.len(), 1, "{}", o.status);
     assert_eq!(
         o.plugins[0].auth_hint(),
-        "扫码 · 一 / 扫码 · 二 / 短信验证 / 账号密码 / 手动凭据"
+        "扫码 · 一 / 扫码 · 二 / 本机快捷登录 / 短信验证 / 账号密码 / 手动凭据"
     );
     for method in [
+        Method::Local,
         Method::Sms,
         Method::Password,
         Method::Manual,
@@ -347,6 +403,11 @@ fn simulated_login_methods_and_interrupted_bridge() {
                 country: code.into(),
             };
             match &method {
+                Method::Local => access::local_login(task, &p, |methods| {
+                    assert_eq!(methods.len(), 2);
+                    assert!(!methods[1].label().contains("temporary"));
+                    Ok(1)
+                })?,
                 Method::Sms => {
                     access::submit(task, &p, make(true, "13800000000", "", "86"))?;
                     access::submit(task, &p, make(false, "13800000000", "1234", "86"))?;
@@ -371,6 +432,15 @@ fn simulated_login_methods_and_interrupted_bridge() {
         assert_eq!(o.plugins[0].avatar, "https://images.example.test/avatar");
         assert!(o.take_invalidated_source().is_none());
         if o.last_restart.is_none() {
+            o.load_first_likes();
+            drain(&mut o);
+            assert_eq!(o.take_likes().unwrap().len(), 47);
+            assert!(o.take_likes().is_none());
+            o.more_likes();
+            drain(&mut o);
+            let next = o.take_likes().unwrap();
+            assert_eq!(next[0].id, "test-47");
+            assert_eq!(next.len(), 47);
             o.sync_likes();
             drain(&mut o);
             let mut ids = Vec::new();

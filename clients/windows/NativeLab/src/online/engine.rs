@@ -150,6 +150,7 @@ fn job_object() -> windows::core::Result<OwnedHandle> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Group {
+    CardQueue,
     Update,
     Likes,
     Qualities,
@@ -215,9 +216,10 @@ struct Engine {
     exe: PathBuf,
     tx: SyncSender<Event>,
     rx: Receiver<Event>,
-    pools: [SyncSender<Work>; 4],
+    pools: [SyncSender<Work>; 5],
     pending: usize,
     images: usize,
+    logins: usize,
     tickets: std::collections::HashMap<Group, Arc<AtomicBool>>,
     bridge: Option<Bridge>,
 }
@@ -251,7 +253,13 @@ impl Online {
         self.root = dir.clone();
         let (tx, rx) = mpsc::sync_channel(48);
         let start = || -> Result<Engine> {
-            let pools = [pool(3, 24)?, pool(2, 16)?, pool(1, 16)?, pool(2, 24)?];
+            let pools = [
+                pool(3, 24)?,
+                pool(2, 16)?,
+                pool(1, 16)?,
+                pool(2, 24)?,
+                pool(1, 4)?,
+            ];
             let ready = tx.clone();
             let program = exe.clone();
             thread::Builder::new()
@@ -267,6 +275,7 @@ impl Online {
                 pools,
                 pending: 1,
                 images: 0,
+                logins: 0,
                 tickets: Default::default(),
                 bridge: None,
             })
@@ -281,7 +290,7 @@ impl Online {
         self.runtime
             .0
             .as_ref()
-            .is_some_and(|e| e.pending > e.images)
+            .is_some_and(|e| e.pending > e.images + e.logins)
     }
 
     pub fn busy(&self) -> bool {
@@ -395,6 +404,9 @@ impl Online {
                 Event::Data(_, _) => (),
                 Event::Done(group) => {
                     engine.pending -= 1;
+                    if group == Group::Login {
+                        engine.logins -= 1;
+                    }
                     if group == Group::Image {
                         engine.images -= 1;
                     }
@@ -437,7 +449,9 @@ impl Online {
         };
         let lane = match group {
             Group::Playback => 1,
-            Group::Mutation | Group::Login => 2,
+            Group::Mutation => 2,
+            // 用户授权可能长时间等待输入，不得占用插件与代理变更的工作线程。
+            Group::Login => 4,
             Group::Image => 3,
             _ => 0,
         };
@@ -456,6 +470,9 @@ impl Online {
             return false;
         }
         engine.pending += 1;
+        if group == Group::Login {
+            engine.logins += 1;
+        }
         if group == Group::Image {
             engine.images += 1;
         }

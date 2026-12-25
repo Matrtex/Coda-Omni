@@ -16,6 +16,11 @@ pub(super) struct Theme {
     pub secondary: f32,
     pub small: f32,
     pub badge: f32,
+    pub surface: f32,
+    pub surface_strong: f32,
+    pub divider: f32,
+    pub border: f32,
+    pub active_sort: f32,
 }
 
 impl Theme {
@@ -30,6 +35,11 @@ impl Theme {
                 secondary: 184. / 255.,
                 small: 124. / 255.,
                 badge: 42. / 255.,
+                surface: 28. / 255.,
+                surface_strong: 42. / 255.,
+                divider: 22. / 255.,
+                border: 34. / 255.,
+                active_sort: 44. / 255.,
             };
         }
         let lum = if lum >= 0.84 { 0.88 } else { lum };
@@ -44,6 +54,11 @@ impl Theme {
             secondary: alpha(158., 182.),
             small: alpha(116., 138.),
             badge: 18. / 255.,
+            surface: 18. / 255.,
+            surface_strong: 30. / 255.,
+            divider: 24. / 255.,
+            border: 0.,
+            active_sort: 28. / 255.,
         }
     }
     pub(super) fn scrim(&self, p: &Paint, r: Rect) -> Result<()> {

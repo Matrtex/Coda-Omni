@@ -30,7 +30,11 @@ fn update_likes(mut snapshot: Value, liked: &[Song]) -> super::Result<Value> {
     if snapshot["version"] != 1 {
         return Err("无法识别快照版本，已保留原有快照");
     }
-    snapshot["deviceId"] = json!("windows-native-lab");
+    snapshot["deviceId"] = json!(if crate::product::LAB {
+        "windows-native-lab"
+    } else {
+        "windows"
+    });
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();

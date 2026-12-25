@@ -1,7 +1,7 @@
 // 正在播放舞台左栏：封面淡入、标题操作、音质胶囊、五键播控、音量条与底栏模式切换。
 use super::{layout::StageLayout, theme::Theme};
 use crate::{
-    interactions::Kind,
+    interactions::{scaled, Kind},
     media::PlayMode,
     model::{Action, Model, Page},
     paint::{Font::*, *},
@@ -27,7 +27,7 @@ pub(super) fn quality_badge_text(m: &Model, remote: bool) -> String {
     let current_id = if !m.online.current_quality_id.is_empty() {
         m.online.current_quality_id.as_str()
     } else {
-        m.shell.prefs.quality.as_str()
+        m.preferred_quality()
     };
     if !current_id.is_empty() {
         if let Some(opt) = m
@@ -108,12 +108,18 @@ pub(super) fn render_left_column(
     let right = layout.right;
     let span = layout.span;
     let (title, artist) = m.info(id);
-    let sub = m
+    let sub_text = m
         .media
         .tracks
         .get(id)
         .filter(|t| !t.album.is_empty() && !t.artist.is_empty())
-        .map(|t| format!("{} · {}", t.artist, t.album));
+        .map(|t| format!("{} · {}", t.artist, t.album))
+        .unwrap_or_else(|| artist.to_owned());
+    let has_artist = m
+        .media
+        .tracks
+        .get(id)
+        .is_some_and(|t| !t.artist.trim().is_empty());
     let subtitle = rect(x, top + 29., (span - 75.).max(1.), 22.);
     p.text(
         title,
@@ -123,20 +129,21 @@ pub(super) fn render_left_column(
         ink,
         theme.primary,
     )?;
-    p.text(
-        sub.as_deref().unwrap_or(artist),
-        subtitle,
-        13.5,
-        Text,
-        theme.sub,
-        theme.secondary,
-    )?;
-    if m.media
-        .tracks
-        .get(id)
-        .is_some_and(|t| !t.artist.trim().is_empty())
-    {
-        m.register(subtitle, Action::Do(Cmd::Go(Page::Artist(id))));
+    if has_artist {
+        let artist_action = Action::Do(Cmd::Go(Page::Artist(id)));
+        let (_, sub_hover, sub_press) = m.effect(Kind::Button, artist_action, subtitle);
+        let sub_alpha = (theme.secondary + 0.22 * sub_hover - 0.14 * sub_press).clamp(0., 1.);
+        p.text(
+            &sub_text,
+            subtitle,
+            13.5,
+            Text,
+            if sub_hover > 0.25 { ink } else { theme.sub },
+            sub_alpha,
+        )?;
+        m.register(subtitle, artist_action);
+    } else {
+        p.text(&sub_text, subtitle, 13.5, Text, theme.sub, theme.secondary)?;
     }
     if current {
         let liked = m.media.favorites.contains(&id);
@@ -162,15 +169,8 @@ pub(super) fn render_left_column(
     }
     let sleep_rect = rect(right - 34., top + 7., 34., 34.);
     let sleep_on = m.media.sleep_left() > 0;
-    if sleep_on {
-        p.fill(
-            sleep_rect,
-            17.,
-            ink,
-            if light { 24. / 255. } else { 40. / 255. },
-        );
-    }
-    circle_button(
+    let active_bg = if light { 24. / 255. } else { 40. / 255. };
+    stage_circle_button(
         p,
         m,
         Action::Do(Cmd::Pop(Panel::Sleep)),
@@ -184,6 +184,8 @@ pub(super) fn render_left_column(
         },
         16.,
         hover_tint,
+        ink,
+        if sleep_on { active_bg } else { 0. },
         light,
     )?;
 
@@ -218,12 +220,18 @@ pub(super) fn render_left_column(
         let quality_w = text_w + if can_pick { 14. } else { 0. };
         let quality = layout.quality_badge(quality_w);
         let quality_action = Action::Do(Cmd::Pop(Panel::Quality));
-        let visual = if can_pick {
-            m.effect(Kind::Quality, quality_action, quality).0
+        let (visual, q_hover, q_press) = if can_pick {
+            let (_, h, pr) = m.effect(Kind::Quality, quality_action, quality);
+            (scaled(quality, 1. + 0.07 * h - 0.06 * pr, 0.), h, pr)
         } else {
-            quality
+            (quality, 0., 0.)
         };
-        p.fill(visual, 9., ink, theme.badge);
+        p.fill(
+            visual,
+            9.,
+            ink,
+            (theme.badge + 0.055 * q_hover + 0.04 * q_press).min(0.45),
+        );
         p.text(
             &quality_text,
             Rect {
@@ -281,7 +289,6 @@ pub(super) fn render_left_column(
     }
     let mode = m.media.mode;
     let edge = layout.transport_edge;
-    let active_bg = if light { 24. / 255. } else { 40. / 255. };
     let (active_col, active_a) = if light {
         (0x3a3a3c, 220. / 255.)
     } else {
@@ -307,10 +314,7 @@ pub(super) fn render_left_column(
         ),
     ] {
         let face = rect(pos - 18., center - 18., 36., 36.);
-        if active {
-            p.fill(face, 18., ink, active_bg);
-        }
-        circle_button(
+        stage_circle_button(
             p,
             m,
             Action::Do(cmd),
@@ -320,6 +324,8 @@ pub(super) fn render_left_column(
             if active { active_a } else { idle_a },
             16.,
             hover_tint,
+            ink,
+            if active { active_bg } else { 0. },
             light,
         )?;
     }
@@ -379,12 +385,34 @@ pub(super) fn render_left_column(
     let comments_open = m.shell.panel == Some(Panel::Comments) && !m.shell.leaving;
     let queue_open = m.shell.panel == Some(Panel::Queue) && !m.shell.leaving;
     let lyrics_active = !comments_open && !queue_open;
+    let panel_fade = m.shell.fade.v.clamp(0., 1.);
+    let active_weight = |panel: Panel| -> f32 {
+        if m.shell.panel != Some(panel) {
+            0.
+        } else if m.shell.leaving {
+            panel_fade
+        } else {
+            0.25 + 0.75 * panel_fade
+        }
+    };
+    let comments_w = active_weight(Panel::Comments);
+    let queue_w = active_weight(Panel::Queue);
+    let lyrics_w = if matches!(m.shell.panel, Some(Panel::Comments | Panel::Queue)) {
+        if m.shell.leaving {
+            (1. - panel_fade).clamp(0., 1.)
+        } else {
+            (1. - comments_w.max(queue_w)).clamp(0., 1.)
+        }
+    } else {
+        1.
+    };
     let mode_buttons = [
         (
             right - 124.,
             "\u{e90a}",
             Cmd::Pop(Panel::Comments),
             comments_open,
+            comments_w,
             current,
         ),
         (
@@ -392,6 +420,7 @@ pub(super) fn render_left_column(
             "\u{e8fd}",
             Cmd::Pop(Panel::Queue),
             queue_open,
+            queue_w,
             true,
         ),
         (
@@ -403,18 +432,16 @@ pub(super) fn render_left_column(
                 Cmd::Block
             },
             lyrics_active,
+            lyrics_w,
             true,
         ),
     ];
-    for (idx, (pos, glyph, c, active, visible)) in mode_buttons.into_iter().enumerate() {
+    for (idx, (pos, glyph, c, active, weight, visible)) in mode_buttons.into_iter().enumerate() {
         if !visible {
             continue;
         }
         let face = rect(pos, h - 66., 34., 32.);
-        if active {
-            p.fill(face, 16., ink, active_bg);
-        }
-        circle_button(
+        stage_circle_button(
             p,
             m,
             Action::Do(c),
@@ -428,6 +455,8 @@ pub(super) fn render_left_column(
             },
             16.,
             hover_tint,
+            ink,
+            active_bg * weight,
             light,
         )?;
         if idx == 0 {
@@ -439,9 +468,48 @@ pub(super) fn render_left_column(
                 let bw = (badge.len() as f32 * 5.6 + 10.).max(18.);
                 let br = rect(face.right - 6., face.top - 5., bw, 14.);
                 p.fill(br, 7., ink, theme.badge);
-                p.text(&badge, br, 9., Bold, ink, theme.primary)?;
+                p.text(&badge, br, 9., CenterBold, ink, theme.primary)?;
             }
         }
     }
     Ok(())
+}
+
+/// 舞台圆角图标键：将激活底色、悬停微提亮与按压回缩合入单次弹性变换。
+#[allow(clippy::too_many_arguments)]
+fn stage_circle_button(
+    p: &Paint,
+    m: &mut Model,
+    action: Action,
+    r: Rect,
+    glyph: &str,
+    color: u32,
+    alpha: f32,
+    size: f32,
+    hover_tint: u32,
+    active_tint: u32,
+    active_alpha: f32,
+    light: bool,
+) -> Result<()> {
+    m.register(r, action);
+    let (_, hover, press) = m.effect(Kind::Button, action, r);
+    let scale = 1. + 0.11 * hover - 0.10 * press;
+    let face = scaled(r, scale, 0.);
+    let radius = (face.bottom - face.top) * 0.5;
+    if active_alpha > 0.001 {
+        p.fill(face, radius, active_tint, active_alpha);
+    }
+    if hover > 0.001 || press > 0.001 {
+        let base_hover = if light { 0.055 } else { 0.085 };
+        let feedback = (base_hover * hover + 0.06 * press) * alpha.max(0.65);
+        p.fill(face, radius, hover_tint, feedback);
+    }
+    p.text(
+        glyph,
+        face,
+        size * scale,
+        Icon,
+        color,
+        (alpha + 0.12 * hover).min(1.),
+    )
 }

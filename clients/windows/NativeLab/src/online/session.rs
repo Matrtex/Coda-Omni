@@ -12,6 +12,8 @@ impl Online {
         self.discovery.clear();
         self.discovery_pending = false;
         self.hot_words.clear();
+        self.hot_requested = None;
+        self.explore_topic.clear();
     }
 
     pub fn take_suspended_source(&mut self) -> Option<String> {
@@ -27,6 +29,7 @@ impl Online {
     }
 
     fn release_runtime(&mut self, id: &str) {
+        self.release_card_source(id);
         self.clear_discovery();
         self.search_cache.remove_source(id);
         self.cancel(Group::Snapshot);
@@ -54,6 +57,7 @@ impl Online {
             p.avatar.clear();
             p.nickname.clear();
             p.membership.clear();
+            p.vip = false;
             p.logged_in = false;
         }
         if !self.invalidated.iter().any(|x| x == id) {
@@ -102,6 +106,7 @@ impl Online {
             p.logged_in = old.logged_in;
             p.nickname.clone_from(&old.nickname);
             p.avatar.clone_from(&old.avatar);
+            p.vip = old.vip;
             p.membership.clone_from(&old.membership);
             p.description.clone_from(&old.description);
             p.icon.clone_from(&old.icon);

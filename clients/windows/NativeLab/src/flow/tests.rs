@@ -1,4 +1,4 @@
-// 验证翻阅运动、选中身份、透视方向和台面倒影接缝。
+// 验证封面流 3D 构图、短距轻雾倒影、弹簧滑轨、拖拽惯性、微动画、元信息与设备渲染。
 use super::*;
 
 #[test]
@@ -23,6 +23,39 @@ fn camera_keeps_deck_handedness_and_mirror_contact() {
 }
 
 #[test]
+fn workspace_1040x882_matches_wpf_composition_metrics() {
+    // 对应右侧工作区 1040×882（总窗口 1280×882）：正面唱片顶 131、底 481、宽 350、叠片间距约 98，
+    // 底部标题中心 y=696，控制按钮中心 y=761。
+    let layout = page_layout(1280., 882.);
+    let front = camera(layout.stage, 0., false);
+    let (left, top) = project(&front, 14., 14.);
+    let (right, bottom) = project(&front, 370., 370.);
+    assert!((top - 131.4).abs() < 1.0, "front top={top}");
+    assert!((bottom - 481.7).abs() < 1.0, "front bottom={bottom}");
+    assert!(
+        ((right - left) - 350.4).abs() < 1.2,
+        "front width={}",
+        right - left
+    );
+
+    let side1 = project(&camera(layout.stage, 1., false), 192., 192.).0;
+    let side2 = project(&camera(layout.stage, 2., false), 192., 192.).0;
+    let spacing = side2 - side1;
+    assert!((spacing - 97.3).abs() < 2.0, "side spacing={spacing}");
+
+    let title_cy = (layout.title.top + layout.title.bottom) * 0.5;
+    let controls_cy = (layout.controls.play.top + layout.controls.play.bottom) * 0.5;
+    assert!((title_cy - 696.).abs() < 0.5, "title_cy={title_cy}");
+    assert!(
+        (controls_cy - 761.).abs() < 0.5,
+        "controls_cy={controls_cy}"
+    );
+    assert!((layout.controls.play.left - layout.controls.prev.right - 10.).abs() < 0.1);
+    assert!((layout.controls.flip.left - layout.controls.play.right - 10.).abs() < 0.1);
+    assert!((layout.controls.next.left - layout.controls.flip.right - 10.).abs() < 0.1);
+}
+
+#[test]
 fn moving_clamps_and_detaches_pending_open() {
     let mut m = Model::fixture();
     m.reset_flow();
@@ -44,6 +77,133 @@ fn moving_clamps_and_detaches_pending_open() {
     assert!(!f.moving());
     m.reset_flow();
     assert_eq!(m.shell.flow.active, 5);
+}
+
+#[test]
+fn rapid_wheel_spring_boundary_rebound_and_drag_inertia_work() {
+    let mut m = Model::fixture();
+    m.reset_flow();
+    let f = &mut m.shell.flow;
+    f.width = 1040.;
+    f.active = 0;
+    f.visual = 0.;
+
+    // 边界处继续向越界方向滚动应触发轻柔橡胶回弹并最终归零。
+    f.change(-1);
+    assert_eq!(f.active, 0);
+    assert!(f.moving());
+    let mut min_visual = 0.0f32;
+    for _ in 0..90 {
+        f.tick(1. / 120.);
+        min_visual = min_visual.min(f.visual);
+    }
+    assert!(
+        min_visual < -0.04 && min_visual > -0.35,
+        "min_visual={min_visual}"
+    );
+    assert!((f.visual - 0.).abs() < 0.01 && !f.moving());
+
+    // 连续快速滚轮步进应积累动量并产生柔和的末段缓震回弹。
+    f.change(1);
+    f.tick(0.03);
+    f.change(1);
+    f.tick(0.03);
+    f.change(1);
+    assert_eq!(f.active, 3);
+    assert!(f.motion.velocity > 3.0);
+    let mut peak = 0.0f32;
+    for _ in 0..120 {
+        f.tick(1. / 120.);
+        peak = peak.max(f.visual);
+    }
+    assert!(peak > 3.005 && peak < 3.25, "spring settle peak={peak}");
+    assert!(!f.moving());
+
+    // 多帧拖拽抛滑释放后应沿抛滑方向惯性落点，拖过边界应产生橡胶阻尼并回弹。
+    for _ in 0..5 {
+        f.drag(-45.);
+        f.tick(1. / 120.);
+    }
+    f.release();
+    assert!(f.active >= 4);
+    for _ in 0..140 {
+        f.tick(1. / 120.);
+    }
+    assert!(!f.moving());
+    let max_idx = (f.items.len() - 1) as f32;
+    f.active = f.items.len() - 1;
+    f.visual = max_idx;
+    f.drag(-300.);
+    assert!(f.visual > max_idx && f.visual <= max_idx + 0.35);
+    f.release();
+    for _ in 0..120 {
+        f.tick(1. / 120.);
+    }
+    assert_eq!(f.active, f.items.len() - 1);
+    assert!((f.visual - max_idx).abs() < 0.005);
+}
+
+#[test]
+fn button_card_and_text_micro_animations_settle_cleanly() {
+    let mut m = Model::fixture();
+    m.reset_flow();
+    let f = &mut m.shell.flow;
+    f.motion.sync_buttons([
+        (false, false),
+        (true, false),
+        (false, false),
+        (false, false),
+    ]);
+    assert!(f.moving());
+    let mut max_scale = 1.0f32;
+    for _ in 0..45 {
+        f.tick(1. / 120.);
+        max_scale = max_scale.max(f.motion.buttons[1].pose(true).scale);
+    }
+    // BackEase 悬停放大应略微超过目标 1.035 后回落至 1.035。
+    assert!(max_scale > 1.035, "max_scale={max_scale}");
+    let settled = f.motion.buttons[1].pose(true);
+    assert!((settled.scale - 1.035).abs() < 0.002);
+    assert!((settled.dy + 1.5).abs() < 0.05);
+
+    // 按压态轻缩至约 0.96。
+    f.motion
+        .sync_buttons([(false, false), (true, true), (false, false), (false, false)]);
+    for _ in 0..24 {
+        f.tick(1. / 120.);
+    }
+    assert!(f.motion.buttons[1].pose(true).scale < 0.97);
+
+    // 卡片悬停微动效和切卡文字淡滑过渡均能在短时间内稳定收敛。
+    f.motion.sync_card_pointer(Some(3), None);
+    f.change(1);
+    assert!(f.motion.text.active());
+    for _ in 0..120 {
+        f.tick(1. / 120.);
+    }
+    assert!(!f.motion.text.active());
+    assert!(f.motion.card_pose(3).hover > 0.98);
+    assert!(!f.moving());
+
+    // 卡片按压保持与释放后均须完全停止渲染，不残留空转动画。
+    f.motion.sync_card_pointer(Some(3), Some(3));
+    assert!(f.moving());
+    for _ in 0..30 {
+        f.tick(1. / 120.);
+    }
+    assert!(!f.moving(), "卡片按压稳定后应停止渲染");
+    f.motion.sync_card_pointer(None, None);
+    f.motion.sync_buttons([
+        (false, false),
+        (false, false),
+        (false, false),
+        (false, false),
+    ]);
+    assert!(f.moving());
+    for _ in 0..45 {
+        f.tick(1. / 120.);
+    }
+    assert!(!f.moving(), "释放悬停与按压后应彻底停止渲染");
 }
 
 #[test]
@@ -85,9 +245,18 @@ fn stage_and_fallback_materials_follow_light_and_dark_themes() {
     let dark_stage = materials::stage_palette(false);
     assert_eq!(light_stage.floor_rgb, 0x141518);
     assert_eq!(dark_stage.floor_rgb, 0xffffff);
-    assert!(light_stage.horizon_alpha > 0.);
+    assert_eq!(light_stage.horizon_alpha, 0.);
     assert_eq!(dark_stage.horizon_alpha, 0.);
     assert!(light_stage.glow_opacity < dark_stage.glow_opacity);
+    assert_eq!(light_stage.mist_rgb, 0xfafafb);
+    assert_eq!(dark_stage.mist_rgb, 0x0b0b0d);
+
+    let light_fade = materials::reflection_fade_stops(true);
+    let dark_fade = materials::reflection_fade_stops(false);
+    // 短距轻柔倒影：接缝处浅色低于深色，距底边约 60px 前完全归零。
+    assert!(light_fade[6].1 < dark_fade[6].1 && dark_fade[6].1 <= 48);
+    assert!(light_fade[1].0 >= 0.80 && light_fade[1].1 == 0);
+    assert!(dark_fade[1].0 >= 0.80 && dark_fade[1].1 == 0);
 
     let light_card = materials::fallback_palette(true);
     let dark_card = materials::fallback_palette(false);
@@ -100,8 +269,84 @@ fn stage_and_fallback_materials_follow_light_and_dark_themes() {
 }
 
 #[test]
+fn deck_meta_includes_platform_group_count_and_29_card_budget() {
+    use crate::online::{Plugin, Shelf};
+    let mut m = Model::new();
+    let mut plugin = Plugin::default();
+    plugin.id = "cloud-a".into();
+    plugin.name = "测试平台".into();
+    plugin.enabled = true;
+    m.online.plugins.push(plugin);
+
+    let mut liked = Shelf::default();
+    liked.id = "liked-1".into();
+    liked.name = "我喜欢的音乐".into();
+    liked.kind = "liked".into();
+    liked.source = "cloud-a".into();
+    liked.account = true;
+    liked.track_count = Some(42);
+    m.online.shelves.push(liked);
+
+    for i in 0..10 {
+        let mut s = Shelf::default();
+        s.id = format!("upl-{i}");
+        s.name = format!("自建歌单{i}");
+        s.kind = "playlist".into();
+        s.source = "cloud-a".into();
+        s.account = true;
+        s.group = if i == 0 {
+            "创建的歌单".into()
+        } else {
+            String::new()
+        };
+        s.track_count = Some(10 + i as u64);
+        m.online.shelves.push(s);
+    }
+    for i in 0..12 {
+        let mut rpl = Shelf::default();
+        rpl.id = format!("rpl-{i}");
+        rpl.name = format!("推荐歌单{i}");
+        rpl.kind = "playlist".into();
+        rpl.source = "cloud-a".into();
+        rpl.account = false;
+        rpl.track_count = Some(20 + i as u64);
+        m.online.shelves.push(rpl);
+
+        let mut alb = Shelf::default();
+        alb.id = format!("alb-{i}");
+        alb.name = format!("推荐专辑{i}");
+        alb.kind = "album".into();
+        alb.source = "cloud-a".into();
+        alb.artist = format!("歌手{i}");
+        alb.track_count = Some(8);
+        m.online.shelves.push(alb);
+    }
+    m.reset_flow();
+    assert_eq!(m.shell.flow.items.len(), 29);
+    assert_eq!(
+        m.shell.flow.items[0].meta_line(0, 29),
+        "测试平台 · 红心收藏 · 42 首 · 1 / 29"
+    );
+    assert_eq!(
+        m.shell.flow.items[1].meta_line(1, 29),
+        "测试平台 · 创建的歌单 · 10 首 · 2 / 29"
+    );
+    assert_eq!(
+        m.shell.flow.items[2].meta_line(2, 29),
+        "测试平台 · 创建的歌单 · 11 首 · 3 / 29"
+    );
+    assert_eq!(
+        m.shell.flow.items[9].meta_line(9, 29),
+        "测试平台 · 精选歌单 · 20 首 · 10 / 29"
+    );
+    assert_eq!(
+        m.shell.flow.items[19].meta_line(19, 29),
+        "测试平台 · 歌手0 · 8 首 · 20 / 29"
+    );
+}
+
+#[test]
 fn reflection_optics_controls_layout_and_cloud_liked_deck_align() {
-    // 90° 倒影光学高度比例与正式端 ReflectionHeight / (QuadHalfExtent * 2) 一致。
     assert!(((REFLECTION / SIZE) - (0.78 / 2.28)).abs() < 0.0001);
     let controls = control_layout(770., 701.);
     assert!(controls.prev.right < controls.play.left);
@@ -165,13 +410,42 @@ fn projected_textures_and_flip_on_device() -> Result<()> {
     };
     frame(&mut scene, &mut model, "coverflow.bmp")?;
     assert_eq!(model.hit(770., 300.), Some(Action::Do(Cmd::Flow(0))));
+    // 验证真实渲染管线下的悬停、按压、拖拽、松手均能完全停止渲染。
+    model.pointer(770., 300.);
+    frame(&mut scene, &mut model, "hover.bmp")?;
+    for _ in 0..45 {
+        model.tick(1. / 120.);
+    }
+    assert!(!model.shell.flow.moving(), "悬停收敛后应停止渲染");
+    model.down(770., 300.);
+    frame(&mut scene, &mut model, "press.bmp")?;
+    for _ in 0..24 {
+        model.tick(1. / 120.);
+    }
+    assert!(!model.shell.flow.moving(), "按压收敛后应停止渲染");
+    model.pointer(650., 300.);
+    model.tick(1. / 120.);
+    model.pointer(560., 300.);
+    model.up(560., 300., false);
+    model.pointer(-1., -1.);
+    frame(&mut scene, &mut model, "after-drag.bmp")?;
+    for _ in 0..150 {
+        model.tick(1. / 120.);
+    }
+    assert!(!model.shell.flow.moving(), "拖拽释放后应停止渲染");
+    assert!(!model.animated(), "封面流静止后整窗不应空转渲染");
+    model.shell.flow.active = 3;
+    model.shell.flow.visual = 3.;
+    model.shell.flow.suspend();
+
     model.command(Cmd::Flow(1));
     model.tick(0.05);
     frame(&mut scene, &mut model, "moving.bmp")?;
-    for _ in 0..80 {
+    for _ in 0..100 {
         model.tick(1. / 120.);
     }
     assert_eq!(model.shell.flow.active, 4);
+    assert!(!model.shell.flow.moving(), "滚轮切换收敛后应停止渲染");
     model.command(Cmd::Flow(0));
     for _ in 0..45 {
         model.tick(1. / 120.);
@@ -179,10 +453,19 @@ fn projected_textures_and_flip_on_device() -> Result<()> {
     assert_eq!(model.shell.panel, Some(Panel::Flip));
     frame(&mut scene, &mut model, "flipped.bmp")?;
     assert_eq!(model.hit(695., 221.), Some(Action::Do(Cmd::Play(4))));
+    for (x, cmd) in [
+        (628., Cmd::Flow(-1)),
+        (714., Cmd::FlowPlay),
+        (836., Cmd::Dismiss),
+        (912., Cmd::Flow(1)),
+    ] {
+        assert_eq!(model.hit(x, 717.), Some(Action::Do(cmd)));
+    }
     model.command(Cmd::Dismiss);
     for _ in 0..45 {
         model.tick(1. / 120.);
     }
+    assert!(!model.animated(), "翻转关闭后应停止渲染");
     drop(scene);
     let mut resized = Scene::new(window.0, 1950, 1260, 144)?;
     model.light = false;

@@ -62,7 +62,7 @@ fn in_out(t: f32) -> f32 {
 }
 
 // 对应 WPF BackEase 的 EaseOut 方向，保留末端小幅回弹。
-fn back(t: f32, amplitude: f32) -> f32 {
+pub(crate) fn back(t: f32, amplitude: f32) -> f32 {
     let u = 1.0 - t;
     out(t) + amplitude * u * (PI * t).sin()
 }

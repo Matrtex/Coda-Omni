@@ -1,6 +1,7 @@
 // 声源选择、动态音质与播放列表/评论等浮层内容绘制，对齐原生 WPF 布局与选中态。
 use crate::{
     glass, glyphs,
+    interactions::{scaled, Kind},
     model::{Action, Model, Page},
     paint::{Font::*, *},
     shell::Cmd,
@@ -22,7 +23,7 @@ pub(super) fn build_quality_rows(m: &Model) -> Vec<QualityRow> {
     let active_id = if !m.online.current_quality_id.is_empty() {
         m.online.current_quality_id.as_str()
     } else {
-        m.shell.prefs.quality.as_str()
+        m.preferred_quality()
     };
     if !m.online.quality_options.is_empty() {
         return m
@@ -93,39 +94,42 @@ pub(super) fn render_sources_body(
     let is_all =
         m.online.selected.is_empty() || m.online.selected.eq_ignore_ascii_case("aggregate");
 
-    // 全部声源聚合选项（35px 整行可点 + 选中底纹 + 对勾）。
+    // 全部声源聚合选项（35px 整行可点 + 选中底纹 + 悬停按压微动效 + 对勾）。
     let all_row = rect(x, *t, w, 35.);
     if all_row.bottom > start && all_row.top < r.bottom {
+        let action = Action::Do(Cmd::Choose(None));
+        let (_, hover, press) = m.effect(Kind::Row, action, all_row);
+        let face = scaled(all_row, 1. - 0.015 * press, 0.);
         if is_all {
-            p.fill(all_row, 11., sel_tint, sel_alpha);
+            p.fill(face, 11., sel_tint, sel_alpha);
         }
-        if inside(all_row, m.cursor.0, m.cursor.1) {
-            p.fill(all_row, 11., c, hover_alpha);
+        if hover > 0.001 || press > 0.001 {
+            p.fill(face, 11., c, hover_alpha * hover + 0.045 * press);
         }
         p.text(
             "\u{e80a}",
-            rect(x + 10., *t, 14.5, 35.),
+            rect(face.left + 10., face.top, 14.5, 35.),
             14.5,
             Icon,
-            if is_all { c } else { sub },
+            if is_all || hover > 0.3 { c } else { sub },
             if is_all { alpha } else { sub_a },
         )?;
         p.text(
             "全部声源",
-            rect(x + 33.5, *t, (w - 58.).max(1.), 35.),
+            rect(face.left + 33.5, face.top, (w - 58.).max(1.), 35.),
             12.5,
             if is_all { Bold } else { Text },
-            if is_all { c } else { sub },
+            if is_all || hover > 0.3 { c } else { sub },
             if is_all { alpha } else { sub_a },
         )?;
         if is_all {
             glyphs::draw_checkmark(
                 &p.dc,
-                rect(all_row.right - 23., *t + 12.5, 11., 10.),
+                rect(face.right - 23., face.top + 12.5, 11., 10.),
                 rgba(c, alpha),
             )?;
         }
-        m.register(all_row, Action::Do(Cmd::Choose(None)));
+        m.register(all_row, action);
     }
     *t += 39.;
     if *t > start && *t < r.bottom {
@@ -145,11 +149,14 @@ pub(super) fn render_sources_body(
         let row = rect(x, *t, w, 34.);
         if row.bottom > start && row.top < r.bottom {
             let selected = id == m.online.selected;
+            let action = Action::Do(Cmd::Choose(Some(idx)));
+            let (_, hover, press) = m.effect(Kind::Row, action, row);
+            let face = scaled(row, 1. - 0.015 * press, 0.);
             if selected {
-                p.fill(row, 11., sel_tint, sel_alpha);
+                p.fill(face, 11., sel_tint, sel_alpha);
             }
-            if inside(row, m.cursor.0, m.cursor.1) {
-                p.fill(row, 11., c, hover_alpha);
+            if hover > 0.001 || press > 0.001 {
+                p.fill(face, 11., c, hover_alpha * hover + 0.045 * press);
             }
             let dot = if logged_in {
                 0x22c55e
@@ -158,25 +165,35 @@ pub(super) fn render_sources_body(
             } else {
                 0x9ca3af
             };
-            p.fill(rect(x + 13., *t + 13.75, 6.5, 6.5), 3.25, dot, 1.);
+            p.fill(
+                rect(face.left + 13., face.top + 13.75, 6.5, 6.5),
+                3.25,
+                dot,
+                1.,
+            );
             let right_reserve = if logged_in { 58. } else { 26. };
             p.text(
                 &name,
-                rect(x + 29.5, *t, (w - 29.5 - right_reserve).max(1.), 34.),
+                rect(
+                    face.left + 29.5,
+                    face.top,
+                    (w - 29.5 - right_reserve).max(1.),
+                    34.,
+                ),
                 12.5,
                 if selected { Bold } else { Text },
-                if selected { c } else { sub },
+                if selected || hover > 0.3 { c } else { sub },
                 if selected { alpha } else { sub_a },
             )?;
             if logged_in {
                 let badge_x = if selected {
-                    row.right - 58.
+                    face.right - 58.
                 } else {
-                    row.right - 44.
+                    face.right - 44.
                 };
                 p.text(
                     "已登录",
-                    rect(badge_x, *t, 34., 34.),
+                    rect(badge_x, face.top, 34., 34.),
                     10.,
                     Center,
                     0x22c55e,
@@ -186,11 +203,11 @@ pub(super) fn render_sources_body(
             if selected {
                 glyphs::draw_checkmark(
                     &p.dc,
-                    rect(row.right - 23., *t + 12., 11., 10.),
+                    rect(face.right - 23., face.top + 12., 11., 10.),
                     rgba(c, alpha),
                 )?;
             }
-            m.register(row, Action::Do(Cmd::Choose(Some(idx))));
+            m.register(row, action);
         }
         *t += 36.;
     }
@@ -215,21 +232,37 @@ pub(super) fn render_quality_body(
         if row.bottom > start && row.top < r.bottom {
             let can_click = item.cmd_index.is_some();
             let opacity = if can_click { 1. } else { 0.45 };
+            let (face, hover, press) = if let Some(cmd_idx) = item.cmd_index {
+                let (_, h, pr) = m.effect(Kind::Row, Action::Do(Cmd::Quality(cmd_idx)), row);
+                (scaled(row, 1. - 0.015 * pr, 0.), h, pr)
+            } else {
+                (row, 0., 0.)
+            };
             if item.selected {
-                p.fill(row, 10., c, if light { 0.08 } else { 0.13 });
-            } else if can_click && inside(row, m.cursor.0, m.cursor.1) {
-                p.fill(row, 10., c, if light { 0.055 } else { 0.085 });
+                p.fill(
+                    face,
+                    10.,
+                    c,
+                    (if light { 0.08 } else { 0.13 }) + 0.04 * hover + 0.03 * press,
+                );
+            } else if can_click && (hover > 0.001 || press > 0.001) {
+                p.fill(
+                    face,
+                    10.,
+                    c,
+                    (if light { 0.055 } else { 0.085 }) * hover + 0.045 * press,
+                );
             }
             let text_x = if item.selected {
                 p.fill(
-                    rect(x + 10., *t + 11.75, 5.5, 5.5),
+                    rect(face.left + 10., face.top + 11.75, 5.5, 5.5),
                     2.75,
                     c,
                     alpha * opacity,
                 );
-                x + 23.5
+                face.left + 23.5
             } else {
-                x + 10.
+                face.left + 10.
             };
             let right_w = if item.right.is_empty() {
                 0.
@@ -238,7 +271,12 @@ pub(super) fn render_quality_body(
             };
             p.text(
                 &item.label,
-                rect(text_x, *t, (row.right - text_x - right_w - 8.).max(1.), 29.),
+                rect(
+                    text_x,
+                    face.top,
+                    (face.right - text_x - right_w - 8.).max(1.),
+                    29.,
+                ),
                 12.5,
                 if item.selected { Bold } else { Text },
                 c,
@@ -247,7 +285,7 @@ pub(super) fn render_quality_body(
             if !item.right.is_empty() {
                 p.text(
                     &item.right,
-                    rect(row.right - right_w - 8., *t, right_w, 29.),
+                    rect(face.right - right_w - 8., face.top, right_w, 29.),
                     10.5,
                     Center,
                     sub,
@@ -316,13 +354,21 @@ pub(super) fn render_queue_body(
         let i = m.media.queue[j];
         let y = *t + j as f32 * 56.;
         let row = rect(x, y, w, 54.);
-        let hover = inside(row, m.cursor.0, m.cursor.1);
+        let row_action = Action::Do(Cmd::QueuePlay(i));
+        let (_, row_hover, row_press) = m.effect(Kind::Row, row_action, row);
+        let face = scaled(row, 1. - 0.014 * row_press, 0.);
+        let hover = inside(row, m.cursor.0, m.cursor.1) || row_hover > 0.25;
         let is_current = i == m.index();
-        if hover || is_current {
-            p.fill(row, 9., c, if is_current { 0.085 } else { 0.055 });
+        let bg_a = if is_current {
+            0.085 + 0.04 * row_hover + 0.03 * row_press
+        } else {
+            0.055 * row_hover + 0.045 * row_press
+        };
+        if bg_a > 0.001 {
+            p.fill(face, 9., c, bg_a);
         }
-        m.register(row, Action::Do(Cmd::QueuePlay(i)));
-        let cover = rect(x + 4., y + 7., 40., 40.);
+        m.register(row, row_action);
+        let cover = rect(face.left + 4., face.top + 7., 40., 40.);
         p.image(i, cover, 8., false, 1.)?;
         if is_current {
             p.fill(cover, 8., 0x000000, 106. / 255.);
@@ -342,10 +388,10 @@ pub(super) fn render_queue_body(
             .map(|tr| tr.duration as f32)
             .unwrap_or(0.);
         let trailing = if hover { 100. } else { 72. };
-        let text_w = (w - 54. - trailing).max(1.);
+        let text_w = (face.right - face.left - 54. - trailing).max(1.);
         p.text(
             title,
-            rect(x + 54., y + 7., text_w, 20.),
+            rect(face.left + 54., face.top + 7., text_w, 20.),
             13.,
             Bold,
             if is_current { 0xfa2d48 } else { c },
@@ -353,7 +399,7 @@ pub(super) fn render_queue_body(
         )?;
         p.text(
             sub_line.as_deref().unwrap_or(artist),
-            rect(x + 54., y + 28., text_w, 18.),
+            rect(face.left + 54., face.top + 28., text_w, 18.),
             11.,
             Text,
             sub,
@@ -365,7 +411,7 @@ pub(super) fn render_queue_body(
                     p,
                     m,
                     Action::Do(Cmd::Move(j, -1)),
-                    rect(x + w - 88., y + 14., 26., 26.),
+                    rect(face.right - 88., face.top + 14., 26., 26.),
                     "\u{e70e}",
                     sub,
                     sub_a,
@@ -379,7 +425,7 @@ pub(super) fn render_queue_body(
                     p,
                     m,
                     Action::Do(Cmd::Move(j, 1)),
-                    rect(x + w - 60., y + 14., 26., 26.),
+                    rect(face.right - 60., face.top + 14., 26., 26.),
                     "\u{e70d}",
                     sub,
                     sub_a,
@@ -391,7 +437,7 @@ pub(super) fn render_queue_body(
         } else if dur > 0. {
             p.text(
                 &time(dur),
-                rect(x + w - 68., y + 15., 36., 24.),
+                rect(face.right - 68., face.top + 15., 36., 24.),
                 11.,
                 Center,
                 sub,
@@ -402,7 +448,7 @@ pub(super) fn render_queue_body(
             p,
             m,
             Action::Do(Cmd::Remove(i)),
-            rect(x + w - 30., y + 15., 24., 24.),
+            rect(face.right - 30., face.top + 15., 24., 24.),
             "\u{e711}",
             sub,
             sub_a,

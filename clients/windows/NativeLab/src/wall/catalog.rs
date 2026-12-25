@@ -272,25 +272,35 @@ impl Model {
                 h.finish()
             });
         } else {
-            let same = |a: &Album, b: &Album| {
-                a.local == b.local
-                    && a.title == b.title
-                    && a.artist == b.artist
-                    && a.online.as_ref().map(|s| (&s.source, &s.id))
-                        == b.online.as_ref().map(|s| (&s.source, &s.id))
+            // 热门专辑窗口滚动淘汰、推荐来源扩充时，只解绑确实消失的唱片。
+            // 同一专辑的展示名变化不应改变格子，标题也不能用作跨声源的身份键。
+            let same = |a: &Album, b: &Album| match (&a.online, &b.online) {
+                (Some(a), Some(b)) => a.source == b.source && a.id == b.id,
+                (None, None) => a.local == b.local,
+                _ => false,
             };
             let mut kept = Vec::with_capacity(pool.len());
-            for old in &wall.pool {
+            let mut indices = vec![None; wall.pool.len()];
+            for (old_index, old) in wall.pool.iter().enumerate() {
                 if let Some(pos) = pool.iter().position(|item| same(item, old)) {
+                    indices[old_index] = Some(kept.len());
                     kept.push(pool.remove(pos));
-                } else {
-                    // 资料库发生删除或资源失效时丢弃旧命中，不允许错开相同索引的新专辑。
-                    wall.assigned.clear();
-                    wall.caption = None;
-                    wall.hover = None;
-                    wall.scales.clear();
                 }
             }
+            wall.assigned.retain(|_, id| {
+                if let Some(n) = indices.get(*id).copied().flatten() {
+                    *id = n;
+                    true
+                } else {
+                    false
+                }
+            });
+            wall.caption = wall
+                .caption
+                .and_then(|id| indices.get(id).copied().flatten());
+            wall.hover = wall.hover.filter(|cell| wall.assigned.contains_key(cell));
+            wall.scales
+                .retain(|cell, _| wall.assigned.contains_key(cell));
             kept.append(&mut pool);
             pool = kept;
         }
@@ -341,9 +351,7 @@ impl Model {
             return;
         };
         if let Some(s) = &item.online {
-            self.shell.heading.clone_from(&s.name);
-            self.online.open(s.clone());
-            self.navigate(Page::Remote);
+            self.open_remote_detail(Some(s.clone()));
         } else if let Some(id) = item.local {
             if self.demo() {
                 self.click(Action::Select(id));
@@ -360,4 +368,37 @@ fn filter_rejects_collections_and_empty_album_names() {
     assert!(!clean("原创榜", "音乐人", true));
     assert!(!clean("第一张", "", true));
     assert!(clean("第一张", "乐手", true));
+}
+
+#[test]
+fn wall_detail_replaces_old_header_and_restores_nested_history() {
+    let mut m = Model::new();
+    m.navigate(Page::Wall);
+    let album = |name: &str| {
+        let mut item = Shelf::default();
+        item.name = name.into();
+        item.id = name.into();
+        item.source = "fixture".into();
+        item.kind = "album".into();
+        item
+    };
+    m.shell.detail = Some(album("old"));
+    m.mosaic.pool.push(Album {
+        title: "first".into(),
+        artist: "singer".into(),
+        local: None,
+        online: Some(album("first")),
+    });
+    m.open_wall_album(0);
+    assert_eq!(m.page, Page::Remote);
+    assert_eq!(m.shell.detail.as_ref().unwrap().id, "first");
+    m.online.results.push(album("second"));
+    m.scroll = 80.;
+    m.command(crate::shell::Cmd::Shelf(0, true));
+    m.command(crate::shell::Cmd::Back);
+    assert_eq!(m.shell.detail.as_ref().unwrap().id, "first");
+    assert_eq!(m.scroll, 80.);
+    assert_eq!(m.online.results[0].id, "second");
+    m.command(crate::shell::Cmd::Back);
+    assert_eq!(m.page, Page::Wall);
 }

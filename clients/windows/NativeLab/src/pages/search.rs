@@ -1,18 +1,31 @@
-// 搜索工作区结果视图：平台筛选胶囊、流式追加提示、方案 A 单曲矩阵与资料库检索。
+// 搜索工作区结果视图：液态玻璃平台筛选胶囊、流式补全提示、单曲展开与三段式结果。
+mod matrix;
+#[cfg(test)]
+mod tests;
 use super::{
-    badges::{estimate_text_width, resolve_badge, responsive_columns, should_show_badge},
+    badges::{estimate_text_width, resolve_badge},
     X,
 };
 use crate::{
     glass::Variant,
+    interactions::Kind,
     model::{Action, Model, Page},
-    paint::{inside, rect, Font::*},
+    paint::{rect, Font::*},
     shell::Cmd,
-    view::{ink, time, Scene},
-    widgets::response,
+    view::{ink, Scene},
 };
+#[cfg(test)]
+pub(super) use matrix::visible_song_count;
+pub(in crate::pages) use matrix::SongRowItem;
 use std::collections::HashSet;
 use windows::core::Result;
+
+pub(in crate::pages) const SECTION_ALL: u8 = 0;
+pub(in crate::pages) const SECTION_SONGS: u8 = 1;
+pub(in crate::pages) const SECTION_ARTISTS: u8 = 2;
+pub(in crate::pages) const SECTION_ALBUMS: u8 = 3;
+pub(in crate::pages) const SECTION_PLAYLISTS: u8 = 4;
+pub(in crate::pages) const SECTION_EXPAND_SONGS: u8 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SearchBanner {
@@ -20,12 +33,6 @@ pub(crate) enum SearchBanner {
     StreamingAppend,
     EmptyResults,
     None,
-}
-
-#[derive(Clone, Copy)]
-enum SongEntry {
-    Local(usize),
-    Online(usize),
 }
 
 pub(crate) fn is_empty_search_query(query: &str) -> bool {
@@ -55,7 +62,7 @@ pub(crate) fn search_banner_state(
 /// 严格按非空关键词过滤本地与红心曲目，空查询不倾倒全量曲库。
 pub(crate) fn matching_library_tracks(m: &Model, query: &str) -> Vec<usize> {
     let q = query.trim().to_lowercase();
-    if q.is_empty() {
+    if q.is_empty() || (!m.mosaic.library_only && !m.online.selected.is_empty()) {
         return Vec::new();
     }
     let mut seen = HashSet::with_capacity(m.media.favorites.len());
@@ -71,7 +78,10 @@ pub(crate) fn matching_library_tracks(m: &Model, query: &str) -> Vec<usize> {
         let Some(t) = m.media.tracks.get(id) else {
             continue;
         };
-        if t.path.as_os_str().is_empty() && !m.shell.streams.contains_key(&id) {
+        // 聚合页只追加本地音频。资料库可再命中已收藏的在线歌曲，不展示播放缓存。
+        if t.path.as_os_str().is_empty()
+            && !(m.mosaic.library_only && seen.contains(&id) && m.shell.streams.contains_key(&id))
+        {
             continue;
         }
         if [&t.title, &t.artist, &t.album]
@@ -134,32 +144,38 @@ pub(crate) fn search_status_summary(
     }
 }
 
+#[derive(PartialEq)]
+pub(crate) struct HitRevision {
+    tracks: u64,
+    rows: usize,
+    favorites: usize,
+    streams: usize,
+    library: bool,
+    aggregate: bool,
+}
+
 impl Model {
-    // 只有关键词、资料库或声源记录变化时才重建命中列表。动画与滚动沿用上次结果。
+    // 只有关键词、资料库或声源范围变化时才重建命中列表。动画与滚动沿用上次结果。
     pub(super) fn update_search_hits(&mut self, query: &str) -> bool {
         let media = &self.media;
-        let revision = (
-            media.revision,
-            media.tracks.len(),
-            media.favorites.len(),
-            self.shell.streams.len(),
-        );
+        let revision = HitRevision {
+            tracks: media.revision,
+            rows: media.tracks.len(),
+            favorites: media.favorites.len(),
+            streams: self.shell.streams.len(),
+            library: self.mosaic.library_only,
+            aggregate: self.online.selected.is_empty(),
+        };
         if self
             .shell
             .local_search
             .as_ref()
-            .is_some_and(|(q, a, b, c, d)| q == query && (*a, *b, *c, *d) == revision)
+            .is_some_and(|(q, saved)| q == query && *saved == revision)
         {
             return false;
         }
         self.shell.selection = matching_library_tracks(self, query);
-        self.shell.local_search = Some((
-            query.to_owned(),
-            revision.0,
-            revision.1,
-            revision.2,
-            revision.3,
-        ));
+        self.shell.local_search = Some((query.to_owned(), revision));
         true
     }
 }
@@ -174,21 +190,14 @@ impl Scene {
         }
 
         let query = m.shell.query.trim().to_owned();
-        if !m.mosaic.library_only
-            && m.mosaic.last_online_query != query
-            && m.online.songs.is_empty()
-            && m.online.results.is_empty()
-            && !m.shell.busy
-        {
-            m.mosaic.last_online_query.clone_from(&query);
-            m.online.search(&query);
-        } else if !m.mosaic.library_only {
-            m.mosaic.last_online_query.clone_from(&query);
-        }
-
+        m.online.ensure_query(&query, m.mosaic.library_only);
         m.update_search_hits(&query);
         let local_count = m.shell.selection.len();
-        let local_playlists = matching_library_playlists(m, &query);
+        let local_playlists = if m.mosaic.library_only {
+            matching_library_playlists(m, &query)
+        } else {
+            Vec::new()
+        };
 
         let mut artists = Vec::new();
         let mut albums = Vec::new();
@@ -242,6 +251,26 @@ impl Scene {
         )?;
         t += 44.;
 
+        let section = if m.mosaic.library_only
+            && matches!(m.shell.search_section, SECTION_ARTISTS | SECTION_ALBUMS)
+        {
+            SECTION_ALL
+        } else {
+            m.shell.search_section
+        };
+        let single_section = matches!(section, SECTION_SONGS..=SECTION_PLAYLISTS);
+        let songs_expanded = matches!(section, SECTION_SONGS | SECTION_EXPAND_SONGS);
+        let show = |id| section == SECTION_ALL || section == SECTION_EXPAND_SONGS || section == id;
+        if single_section {
+            crate::widgets::label(
+                &self.p,
+                m,
+                rect(X, t, 106., 28.),
+                "全部结果",
+                Cmd::SearchSection(SECTION_ALL),
+            )?;
+            t += 38.;
+        }
         if !m.mosaic.library_only {
             t = self.platform_filter_chips(m, t, w)?;
             let has_any = total_online_songs > 0
@@ -274,28 +303,59 @@ impl Scene {
                 SearchBanner::None => {}
             }
 
-            if total_online_songs > 0 {
-                t = self.search_song_matrix(m, t, w, "单曲", total_online_songs, true)?;
+            if show(SECTION_SONGS) && total_online_songs > 0 {
+                t = self.search_song_matrix(
+                    m,
+                    t,
+                    w,
+                    "单曲",
+                    total_online_songs,
+                    true,
+                    songs_expanded,
+                    section == SECTION_SONGS,
+                )?;
             }
-            if !artists.is_empty() {
-                t = self.search_artist_row(m, t, w, &artists)?;
+            if show(SECTION_ARTISTS) && !artists.is_empty() {
+                t = self.search_artist_row(m, t, w, &artists, section == SECTION_ARTISTS)?;
             }
-            if !albums.is_empty() {
-                t = self.search_album_grid(m, t, w, "专辑", &albums)?;
+            if show(SECTION_ALBUMS) && !albums.is_empty() {
+                t = self.search_album_grid(m, t, w, "专辑", &albums, section == SECTION_ALBUMS)?;
             }
-            if !playlists.is_empty() {
-                t = self.search_album_grid(m, t, w, "歌单", &playlists)?;
+            if show(SECTION_PLAYLISTS) && !playlists.is_empty() {
+                t = self.search_album_grid(
+                    m,
+                    t,
+                    w,
+                    "歌单",
+                    &playlists,
+                    section == SECTION_PLAYLISTS,
+                )?;
             }
         } else {
             let has_any = local_count > 0 || !local_playlists.is_empty();
             if !has_any {
                 t = self.search_empty_state(m, t, w)?;
             } else {
-                if local_count > 0 {
-                    t = self.search_song_matrix(m, t, w, "资料库单曲", local_count, false)?;
+                if show(SECTION_SONGS) && local_count > 0 {
+                    t = self.search_song_matrix(
+                        m,
+                        t,
+                        w,
+                        "资料库单曲",
+                        local_count,
+                        false,
+                        songs_expanded,
+                        section == SECTION_SONGS,
+                    )?;
                 }
-                if !local_playlists.is_empty() {
-                    t = self.search_local_playlists(m, t, w, &local_playlists)?;
+                if show(SECTION_PLAYLISTS) && !local_playlists.is_empty() {
+                    t = self.search_local_playlists(
+                        m,
+                        t,
+                        w,
+                        &local_playlists,
+                        section == SECTION_PLAYLISTS,
+                    )?;
                 }
             }
         }
@@ -304,7 +364,13 @@ impl Scene {
         self.search_controls(m, true)
     }
 
-    fn platform_filter_chips(&self, m: &mut Model, mut t: f32, w: f32) -> Result<f32> {
+    /// 跨搜索结果与新发现页共用的液态玻璃平台筛选胶囊行，支持流体微弹与按压发光。
+    pub(in crate::pages) fn platform_filter_chips(
+        &mut self,
+        m: &mut Model,
+        mut t: f32,
+        w: f32,
+    ) -> Result<f32> {
         let enabled: Vec<(usize, String, String, String)> = m
             .online
             .plugins
@@ -323,77 +389,15 @@ impl Scene {
         if enabled.is_empty() {
             return Ok(t);
         }
-        let mut x = X;
-        let max_x = X + w;
+        let mut x = X + 2.;
+        let max_x = X + w - 2.;
         let row_h = 30.;
-        let draw_chip = |this: &Self,
-                         m: &mut Model,
-                         x: &mut f32,
-                         t: &mut f32,
-                         label: &str,
-                         icon_url: Option<(&str, &str)>,
-                         active: bool,
-                         cmd: Cmd|
-         -> Result<()> {
-            let icon_w = if icon_url.is_some() { 21. } else { 0. };
-            let chip_w = (estimate_text_width(label, 12.) + 26. + icon_w).clamp(52., 180.);
-            if *x + chip_w > max_x && *x > X {
-                *x = X;
-                *t += row_h + 8.;
-            }
-            let r = rect(*x, *t, chip_w, row_h);
-            let act = Action::Do(cmd);
-            let hover = response(m, r, act);
-            let (bg_col, bg_a, fg_col, fg_a) = if active {
-                if m.light {
-                    (0x161820, 0.96, 0xffffff, 1.)
-                } else {
-                    (0xf4f6fa, 0.96, 0x0e0f12, 1.)
-                }
-            } else if m.light {
-                (0xffffff, 0.88 + 0.12 * hover, 0x141518, 0.82)
-            } else {
-                (0xffffff, 0.08 + 0.07 * hover, 0xffffff, 0.86)
-            };
-            this.p.fill(r, 15., bg_col, bg_a);
-            this.p.edge(
-                r,
-                15.,
-                if m.light { 0x000000 } else { 0xffffff },
-                if active { 0.14 } else { 0.09 },
-            );
-            let text_x = if let Some((src_id, url)) = icon_url {
-                let badge = resolve_badge(src_id, &m.online.plugins);
-                this.source_mark(
-                    m,
-                    rect(r.left + 10., r.top + 7.5, 15., 15.),
-                    4.,
-                    url,
-                    badge.dot_color,
-                    7.,
-                )?;
-                r.left + 30.
-            } else {
-                r.left + 10.
-            };
-            this.p.text(
-                label,
-                rect(text_x, r.top, (r.right - text_x - 10.).max(1.), row_h),
-                12.,
-                if icon_url.is_some() { Text } else { Center },
-                fg_col,
-                fg_a,
-            )?;
-            m.register(r, act);
-            *x += chip_w + 8.;
-            Ok(())
-        };
-
-        draw_chip(
-            self,
+        self.draw_platform_chip(
             m,
             &mut x,
             &mut t,
+            max_x,
+            row_h,
             "综合",
             None,
             m.online.selected.is_empty(),
@@ -401,185 +405,169 @@ impl Scene {
         )?;
         for (idx, id, label, icon_url) in enabled {
             let active = m.online.selected.eq_ignore_ascii_case(&id);
-            draw_chip(
-                self,
+            self.draw_platform_chip(
                 m,
                 &mut x,
                 &mut t,
+                max_x,
+                row_h,
                 &label,
                 Some((&id, &icon_url)),
                 active,
                 Cmd::Choose(Some(idx)),
             )?;
         }
-        Ok(t + row_h + 16.)
+        Ok(t + row_h + 18.)
     }
 
-    pub(super) fn section_title(
-        &self,
-        m: &Model,
-        t: f32,
-        title: &str,
-        trailing: Option<&str>,
+    #[allow(clippy::too_many_arguments)]
+    fn draw_platform_chip(
+        &mut self,
+        m: &mut Model,
+        x: &mut f32,
+        t: &mut f32,
+        max_x: f32,
+        row_h: f32,
+        label: &str,
+        icon_url: Option<(&str, &str)>,
+        active: bool,
+        cmd: Cmd,
     ) -> Result<()> {
-        let c = ink(m);
-        let title_w = estimate_text_width(title, 19.) + 6.;
-        self.p
-            .text(title, rect(X, t, title_w, 28.), 19., Bold, c, 0.95)?;
-        self.p.text(
-            "\u{e76c}",
-            rect(X + title_w + 2., t + 2., 14., 26.),
-            11.5,
-            Icon,
-            c,
-            0.44,
-        )?;
-        if let Some(right_text) = trailing {
-            let w = self.w - X - 36.;
-            self.p.text(
-                right_text,
-                rect(X + w - 104., t + 2., 104., 24.),
-                12.,
-                Center,
-                c,
-                0.56,
-            )?;
+        let icon_w = if icon_url.is_some() { 21. } else { 0. };
+        let pad_x = if icon_url.is_some() { 24. } else { 30. };
+        let chip_w = (estimate_text_width(label, 12.) + pad_x + icon_w).clamp(54., 184.);
+        if *x + chip_w > max_x && *x > X + 2. {
+            *x = X + 2.;
+            *t += row_h + 8.;
         }
+        let r = rect(*x, *t, chip_w, row_h);
+        *x += chip_w + 8.;
+        if r.bottom <= 0. || r.top >= self.h {
+            return Ok(());
+        }
+        let act = Action::Do(cmd);
+        let (face, hover, press) = m.effect(Kind::Glass, act, r);
+        let glow = 0.72 * hover * (1. - press) + 0.95 * press;
+        if active {
+            let (bg_col, bg_a, edge_col, edge_a, fg_col) = if m.light {
+                (0x161820, 0.95 - 0.05 * press, 0x000000, 0.14, 0xffffff)
+            } else {
+                (0xf4f6fa, 0.95 - 0.05 * press, 0xffffff, 0.16, 0x0e0f12)
+            };
+            self.p.fill(face, 15., bg_col, bg_a);
+            self.p.edge(face, 15., edge_col, edge_a);
+            self.draw_chip_content(m, face, label, icon_url, fg_col, 1., true)?;
+        } else {
+            self.gpu
+                .surface(face, 15., m.light, 1., Variant::Standalone, glow)?;
+            self.draw_chip_content(m, face, label, icon_url, ink(m), 0.86 + 0.12 * hover, false)?;
+        }
+        m.register(r, act);
         Ok(())
     }
 
-    fn search_song_matrix(
+    #[allow(clippy::too_many_arguments)]
+    fn draw_chip_content(
+        &self,
+        m: &mut Model,
+        face: crate::paint::Rect,
+        label: &str,
+        icon_url: Option<(&str, &str)>,
+        fg_col: u32,
+        fg_a: f32,
+        active: bool,
+    ) -> Result<()> {
+        let h = face.bottom - face.top;
+        if let Some((src_id, url)) = icon_url {
+            let badge = resolve_badge(src_id, &m.online.plugins);
+            self.source_mark(
+                m,
+                rect(face.left + 11., face.top + (h - 15.) * 0.5, 15., 15.),
+                4.,
+                url,
+                badge.dot_color,
+                7.,
+            )?;
+            self.p.text(
+                label,
+                rect(
+                    face.left + 31.,
+                    face.top,
+                    (face.right - face.left - 41.).max(1.),
+                    h,
+                ),
+                12.,
+                if active { Bold } else { Text },
+                fg_col,
+                fg_a,
+            )
+        } else {
+            self.p.text(
+                label,
+                face,
+                12.,
+                if active { CenterBold } else { Center },
+                fg_col,
+                fg_a,
+            )
+        }
+    }
+
+    /// 渲染带悬停箭头滑移的区块标题及右侧可选折叠/展开操作链接。
+    pub(in crate::pages) fn section_title_action(
         &self,
         m: &mut Model,
         t: f32,
-        w: f32,
-        heading: &str,
-        count: usize,
-        allow_badge: bool,
-    ) -> Result<f32> {
-        let cols = responsive_columns(w + 18., 340., 2, 4);
-        let gap = 16.;
-        let col_w = (w - gap * (cols - 1) as f32) / cols as f32;
-        let count_hint = (count > cols * 4).then(|| format!("共 {} 首", count));
-        self.section_title(m, t, heading, count_hint.as_deref())?;
-
-        let start = t + 38.;
-        let row_h = 56.;
-        let rows = count.div_ceil(cols);
-        let show_badge = allow_badge && should_show_badge(&m.online.selected);
+        title: &str,
+        section: u8,
+        trailing: Option<&str>,
+        trailing_cmd: Option<Cmd>,
+    ) -> Result<()> {
         let c = ink(m);
+        let title_w = estimate_text_width(title, 19.) + 6.;
+        let header = rect(X, t, title_w + 26., 28.);
+        let header_act = Action::Do(Cmd::SearchSection(section));
+        let (_, hover, press) = m.effect(Kind::Button, header_act, header);
+        self.p.text(
+            title,
+            rect(X, t, title_w, 28.),
+            19.,
+            Bold,
+            c,
+            0.95 - 0.08 * press,
+        )?;
+        self.p.text(
+            "\u{e76c}",
+            rect(X + title_w + 2. + 3. * hover, t + 2., 14., 26.),
+            11.5,
+            Icon,
+            c,
+            0.44 + 0.34 * hover,
+        )?;
+        m.register(header, header_act);
 
-        let first = ((-start / row_h).floor().max(0.) as usize).min(rows);
-        let end = (((self.h - start) / row_h).ceil().max(0.) as usize).min(rows);
-        for r_idx in first..end {
-            let y = start + r_idx as f32 * row_h;
-            if y + row_h < 0. || y > self.h {
-                continue;
-            }
-            for c_idx in 0..cols {
-                let pos = r_idx * cols + c_idx;
-                if pos >= count {
-                    break;
+        if let Some(right_text) = trailing {
+            let w = (self.w - X - 36.).max(280.);
+            let btn_w = (estimate_text_width(right_text, 12.) + 20.).clamp(52., 136.);
+            let btn_r = rect(X + w - btn_w, t + 2., btn_w, 24.);
+            if let Some(cmd) = trailing_cmd {
+                let act = Action::Do(cmd);
+                let (face, h, p) = m.effect(Kind::Button, act, btn_r);
+                if h > 0.001 || p > 0.001 {
+                    self.p.fill(
+                        face,
+                        12.,
+                        c,
+                        (if m.light { 0.055 } else { 0.085 }) * h + 0.05 * p,
+                    );
                 }
-                let entry = if let Some(&local) = m.shell.selection.get(pos) {
-                    SongEntry::Local(local)
-                } else {
-                    SongEntry::Online(pos - m.shell.selection.len())
-                };
-                let x = X + c_idx as f32 * (col_w + gap);
-                let cell = rect(x, y, col_w, 54.);
-                let (title, subtitle, duration, badge, action, cover) = match entry {
-                    SongEntry::Local(id) => {
-                        let (title, artist) = m.info(id);
-                        let album = m.media.tracks.get(id).map_or("", |t| t.album.as_str());
-                        let dur = m.media.tracks.get(id).map_or(0., |t| t.duration as f32);
-                        let sub = if album.is_empty() {
-                            artist.to_owned()
-                        } else {
-                            format!("{artist} · {album}")
-                        };
-                        let badge = show_badge.then(|| resolve_badge("local", &m.online.plugins));
-                        (
-                            title.to_owned(),
-                            sub,
-                            dur,
-                            badge,
-                            Action::Do(Cmd::Play(id)),
-                            Ok(id),
-                        )
-                    }
-                    SongEntry::Online(idx) => {
-                        let song = &m.online.songs[idx];
-                        let sub = if song.album.is_empty() {
-                            song.artist.clone()
-                        } else {
-                            format!("{} · {}", song.artist, song.album)
-                        };
-                        let badge =
-                            show_badge.then(|| resolve_badge(&song.source, &m.online.plugins));
-                        (
-                            song.title.clone(),
-                            sub,
-                            song.duration as f32,
-                            badge,
-                            Action::Do(Cmd::Remote(idx, false)),
-                            Err(song.cover.clone()),
-                        )
-                    }
-                };
-                if inside(cell, m.cursor.0, m.cursor.1) {
-                    self.p.fill(cell, 10., c, if m.light { 0.04 } else { 0.07 });
-                }
-                let art_r = rect(x + 2., y + 6., 42., 42.);
-                match cover {
-                    Ok(local_id) => {
-                        self.p.queue_cover(m, local_id);
-                        self.p.image(local_id, art_r, 8., false, 1.)?;
-                    }
-                    Err(url) => self.remote_image(m, &url, art_r, 8.)?,
-                }
-                let mut right = x + col_w - 4.;
-                let dur_w = 38.;
-                self.p.text(
-                    &time(duration),
-                    rect(right - dur_w, y, dur_w, 54.),
-                    11.,
-                    Center,
-                    c,
-                    0.46,
-                )?;
-                right -= dur_w + 4.;
-                if let Some(ref b) = badge {
-                    let bw = self.song_badge(m, right, y + 27., b)?;
-                    right -= bw + 6.;
-                }
-                let text_x = x + 52.;
-                let text_w = (right - text_x).max(32.);
-                self.p.text(
-                    &title,
-                    rect(text_x, y + 8., text_w, 19.),
-                    13.,
-                    Bold,
-                    c,
-                    0.94,
-                )?;
-                self.p.text(
-                    &subtitle,
-                    rect(text_x, y + 28., text_w, 17.),
-                    11.,
-                    Text,
-                    c,
-                    0.60,
-                )?;
-                self.p.fill(
-                    rect(text_x, y + 53.3, (col_w - 52.).max(1.), 0.65),
-                    0.,
-                    c,
-                    if m.light { 0.05 } else { 0.08 },
-                );
-                m.register(cell, action);
+                self.p
+                    .text(right_text, face, 12., Center, c, 0.64 + 0.30 * h)?;
+                m.register(btn_r, act);
+            } else {
+                self.p.text(right_text, btn_r, 12., Center, c, 0.56)?;
             }
         }
-        Ok(start + rows as f32 * row_h + 20.)
+        Ok(())
     }
 }

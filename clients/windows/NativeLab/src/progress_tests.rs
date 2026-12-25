@@ -53,7 +53,7 @@ fn quality_and_pending_removal_do_not_rewrite_playback() {
     assert!(m.shell.resolve.is_some());
     m.online.qualities.push("high".into());
     m.command(Cmd::Quality(0));
-    assert!(m.shell.prefs.quality.is_empty());
+    assert!(m.shell.prefs.platform_qualities.is_empty());
     m.command(Cmd::Remove(0));
     assert!(m.shell.resolve.is_none());
     assert!(m.media.queue.is_empty());
@@ -171,6 +171,41 @@ fn four_k_covers_reach_every_requested_slot() -> Result<()> {
             println!("{w}x{h} @ {dpi} DIP, initial={seen}, loaded={loaded}/{requested}");
             assert!(requested > 0);
             assert_eq!(requested, loaded);
+            if w == 1300 {
+                // 先暂停所有新解码。连续往返拖拽经过预取带，屏内任何格子都不能退回占位图。
+                let initial = m.mosaic.visible_local_keys(&m);
+                assert!(initial.len() > 12);
+                assert!(requested > initial.len(), "未在可视范围外请求封面");
+                m.down(790., 400.);
+                for step in [1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1, 0] {
+                    m.pointer(790. - step as f32 * 40., 400. + step as f32 * 31.);
+                    scene.frame(&mut m, None)?;
+                    let keys = m.mosaic.visible_local_keys(&m);
+                    assert!(!keys.is_empty());
+                    for id in keys {
+                        assert!(
+                            scene.p.albums.bitmap(id, false).is_some(),
+                            "连续拖拽第 {step} 步丢失封面 {id}"
+                        );
+                    }
+                }
+                m.up(790., 400., true);
+                assert_eq!(m.mosaic.visible_local_keys(&m), initial);
+                assert_eq!(m.page, Page::Wall);
+                m.wheel(1., 840.);
+                for _ in 0..12 {
+                    m.tick(1. / 120.);
+                    scene.frame(&mut m, None)?;
+                    assert!(m.mosaic.visible_local_keys(&m).iter().all(|&id| scene
+                        .p
+                        .albums
+                        .bitmap(id, false)
+                        .is_some()));
+                }
+                m.down(790., 400.);
+                m.up(790., 400., true);
+                m.wall = (0., 0.);
+            }
             if dpi == 96 && w > 3000 {
                 assert!(requested > 48);
             }

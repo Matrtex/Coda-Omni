@@ -53,7 +53,6 @@ impl Paths {
 struct Legacy {
     is_light_theme: bool,
     close_behavior: String,
-    preferred_quality: String,
     selected_platform_id: String,
     #[serde(rename = "DesktopLyricsCenterX")]
     center: Option<f64>,
@@ -91,9 +90,6 @@ impl Legacy {
             exit: self.close_behavior == "exit",
             ..Default::default()
         };
-        if valid(&self.preferred_quality) {
-            prefs.quality = self.preferred_quality;
-        }
         if valid(&self.selected_platform_id) && self.selected_platform_id != "aggregate" {
             prefs.source = self.selected_platform_id;
         }
@@ -127,10 +123,9 @@ mod tests {
         std::fs::write(&path, r#"{"CloseBehavior":"minimize","PreferredQuality":"lossless.plus","SelectedPlatformId":"sample","ProxyPassword":"ignore-me"}"#).unwrap();
         let p = app.preferences();
         assert!(p.dark && p.tray && !p.exit);
-        assert_eq!(
-            (p.quality.as_str(), p.source.as_str()),
-            ("lossless.plus", "sample")
-        );
+        assert_eq!(p.source, "sample");
+        assert!(p.platform_qualities.is_empty());
+        assert!(!serde_json::to_string(&p).unwrap().contains("lossless.plus"));
         assert!(!serde_json::to_string(&p).unwrap().contains("ignore-me"));
         let file = app.local.join("preferences.json");
         std::fs::write(&file, r#"{"exit":true}"#).unwrap();

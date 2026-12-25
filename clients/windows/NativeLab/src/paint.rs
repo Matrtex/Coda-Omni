@@ -1,5 +1,6 @@
 // Direct2D 画笔、连续圆角裁切、DirectWrite 字形与逐字高亮。
 mod contour;
+mod surfaces;
 pub(crate) use contour::{squircle_inset, squircle_path, Contours};
 pub(crate) mod lyrics;
 pub(crate) mod lyrics_flow;
@@ -49,6 +50,9 @@ pub enum Font {
     Text,
     Bold,
     Center,
+    CenterBold,
+    Paragraph,
+    CardTitle,
     Icon,
 }
 type LayoutKey = (String, Font, u32, u32, u32);
@@ -62,6 +66,7 @@ pub struct Paint {
     pub(crate) depth: Depth,
     contours: Contours,
     brush: ID2D1SolidColorBrush,
+    surfaces: surfaces::Brushes,
     factory: IDWriteFactory,
     cache: RefCell<HashMap<LayoutKey, IDWriteTextLayout>>,
     lyrics: lyrics::LyricsPaint,
@@ -91,6 +96,7 @@ impl Paint {
                 local_theme: None,
                 contours: Contours::new(dc.GetFactory()?),
                 brush: dc.CreateSolidColorBrush(&rgba(0, 1.), None)?,
+                surfaces: surfaces::Brushes::new(dc)?,
                 factory,
                 cache: RefCell::default(),
                 lyrics,
@@ -204,10 +210,12 @@ impl Paint {
         unsafe {
             let family = if font == Font::Icon {
                 w!("Segoe MDL2 Assets")
+            } else if s.is_ascii() {
+                w!("Segoe UI Variable Text")
             } else {
                 w!("Microsoft YaHei UI")
             };
-            let weight = if font == Font::Bold {
+            let weight = if matches!(font, Font::Bold | Font::CenterBold | Font::CardTitle) {
                 DWRITE_FONT_WEIGHT_BOLD
             } else {
                 DWRITE_FONT_WEIGHT_NORMAL
@@ -223,7 +231,35 @@ impl Paint {
             )?;
             fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            if matches!(font, Font::Icon | Font::Center) {
+            if matches!(font, Font::Text | Font::Bold) {
+                fmt.SetTrimming(
+                    &DWRITE_TRIMMING {
+                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                        ..Default::default()
+                    },
+                    &self.factory.CreateEllipsisTrimmingSign(&fmt)?,
+                )?;
+            }
+            if font == Font::CardTitle {
+                fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
+                fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+                fmt.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 17., 13.)?;
+                fmt.SetTrimming(
+                    &DWRITE_TRIMMING {
+                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                        ..Default::default()
+                    },
+                    &self.factory.CreateEllipsisTrimmingSign(&fmt)?,
+                )?;
+            }
+            if font == Font::Paragraph {
+                fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+                fmt.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 20., 15.)?;
+            }
+            if matches!(
+                font,
+                Font::Icon | Font::Center | Font::CenterBold | Font::Paragraph
+            ) {
                 fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?
             }
             let text: Vec<_> = s.encode_utf16().collect();
@@ -240,7 +276,7 @@ impl Paint {
         if s.is_empty() || r.right <= r.left {
             return Ok(());
         }
-        if font == Font::Icon && self.icons.draw(&self.dc, s, r, size, rgba(col, a))? {
+        if font == Font::Icon && self.icons.draw(&self.dc, s, r, size, rgba(col, a), false)? {
             return Ok(());
         }
         let layout = self.layout(s, font, size, r)?;

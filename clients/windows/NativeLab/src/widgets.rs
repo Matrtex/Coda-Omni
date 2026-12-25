@@ -31,6 +31,37 @@ pub fn volume_glyph(vol: f32) -> &'static str {
     }
 }
 
+pub fn water_card(p: &Paint, m: &Model, r: Rect, radius: f32) -> Result<()> {
+    p.water(r, radius, m.light, 0.7)
+}
+
+pub fn primary(p: &Paint, m: &mut Model, r: Rect, text: &str, cmd: Cmd) -> Result<()> {
+    let action = Action::Do(cmd);
+    let (face, hover, pressed) = m.effect(Kind::Button, action, r);
+    let (bg, fg) = if m.light {
+        (0x141518, 0xffffff)
+    } else {
+        (0xf4f5f8, 0x0e0f12)
+    };
+    p.fill(
+        face,
+        (face.bottom - face.top) * 0.5,
+        bg,
+        1. - 0.08 * hover - 0.1 * pressed,
+    );
+    p.text(
+        text,
+        face,
+        (if r.bottom - r.top < 30. { 12. } else { 13. }) * (face.right - face.left)
+            / (r.right - r.left).max(1.),
+        CenterBold,
+        fg,
+        1.,
+    )?;
+    m.register(r, action);
+    Ok(())
+}
+
 pub fn label(p: &Paint, m: &mut Model, r: Rect, s: &str, c: Cmd) -> Result<()> {
     let a = Action::Do(c);
     let col = ink(m);
@@ -41,7 +72,14 @@ pub fn label(p: &Paint, m: &mut Model, r: Rect, s: &str, c: Cmd) -> Result<()> {
         col,
         0.055 + k * 0.06 + pressed * 0.08,
     );
-    p.text(s, r, 12.5, Center, col, 0.91)?;
+    p.text(
+        s,
+        face,
+        12.5 * (face.right - face.left) / (r.right - r.left).max(1.),
+        Center,
+        col,
+        0.91,
+    )?;
     m.register(r, a);
     Ok(())
 }
@@ -65,9 +103,8 @@ pub fn circle_button(
     light: bool,
 ) -> Result<()> {
     m.register(r, action);
-    let (_, hover, press) = m.effect(Kind::Button, action, r);
-    let scale = 1. + 0.11 * hover - 0.10 * press;
-    let face = scaled(r, scale, 0.);
+    let (face, hover, _) = m.effect(Kind::Circle, action, r);
+    let scale = (face.right - face.left) / (r.right - r.left).max(1.);
     if hover > 0.001 {
         let hover_alpha = if light { 0.055 } else { 0.085 } * hover * alpha;
         p.fill(
@@ -146,17 +183,17 @@ impl Scene {
         let (face, hover, press) = m.effect(Kind::Glass, a, r);
         self.gpu.surface(
             face,
-            (face.bottom - face.top) * 0.5,
+            16.,
             m.light,
             1.,
             variant,
-            (0.45 * hover + 0.55 * press).min(1.),
+            0.68 * hover * (1. - press) + 0.95 * press,
         )?;
         let (col, alpha) = glass::ink(m.light, false);
         self.p.text(
             s,
             face,
-            13. * (1. + 0.032 * hover - 0.067 * press),
+            13. * (face.right - face.left) / (r.right - r.left).max(1.),
             Center,
             col,
             alpha,
@@ -183,10 +220,14 @@ impl Scene {
         let w = (text.len() as f32 * 6.5 + 16.).max(36.);
         let dy = 4. * (1. - (hud_ttl / 0.14).min(1.));
         let hud = rect(right - w, anchor_top - 29. + dy, w, 20.);
-        self.gpu
-            .surface(hud, 8., light, a, Variant::Standalone, 0.)?;
         let (col, alpha) = glass::ink(light, false);
-        self.p.text(&text, hud, 10., Bold, col, alpha * a)?;
+        self.p.layer(hud, 0., a)?;
+        let result = self
+            .p
+            .volume_bubble(hud, light)
+            .and_then(|_| self.p.text(&text, hud, 10., CenterBold, col, alpha));
+        self.p.pop();
+        result?;
         Ok(())
     }
 
@@ -262,17 +303,26 @@ impl Scene {
         let area = rect(mid, y + 3., end - mid, 35.);
         p.frost_info(area, light, frost, || {
             let cover = rect(mid, y + 4.5, 32., 32.);
+            let artwork = |bounds: Rect| {
+                if selected == usize::MAX
+                    || (p.local_theme.is_some() && p.albums.bitmap(selected, false).is_none())
+                {
+                    let (tint, bg, alpha) = if light {
+                        (0x1a1b1f, 0, 9.)
+                    } else {
+                        (0xffffff, 0xffffff, 18.)
+                    };
+                    p.fill(bounds, 7.5, bg, alpha / 255.);
+                    p.text("\u{e8d6}", bounds, 13., Icon, tint, tertiary_alpha)
+                } else {
+                    p.image(selected, bounds, 7.5, false, 1.)
+                }
+            };
             let (_, raw_hover, _) = m.effect(Kind::Cover, Action::Stage, cover);
             let hover = if frost > 0.01 { 0. } else { raw_hover };
             if hover > 0.001 {
                 p.layer(cover, 7.5, 1.)?;
-                p.image(
-                    selected,
-                    scaled(cover, 1. + 0.045 * hover, 0.),
-                    0.,
-                    false,
-                    1.,
-                )?;
+                artwork(scaled(cover, 1. + 0.045 * hover, 0.))?;
                 p.fill(cover, 7.5, 0x0a0c12, 90. / 255. * hover);
                 p.text(
                     "\u{e740}",
@@ -284,11 +334,15 @@ impl Scene {
                 )?;
                 p.pop();
             } else {
-                p.image(selected, cover, 7.5, false, 1.)?;
+                artwork(cover)?;
             }
-            let (title, artist) = m.info(selected);
+            let (title, artist) = if selected == usize::MAX {
+                ("选一首音乐开始聆听", "全平台通用音乐")
+            } else {
+                m.info(selected)
+            };
             let sub_line = bar_subtitle(m, selected);
-            let text_w = (end - mid - 41. - if selected != usize::MAX { 28. } else { 0. }).max(1.);
+            let text_w = (end - mid - 69.).max(1.);
             p.text(
                 title,
                 rect(mid + 41., y + 4.5, text_w, 17.),
@@ -305,7 +359,16 @@ impl Scene {
                 sub,
                 b,
             )?;
-            if selected != usize::MAX {
+            if selected == usize::MAX {
+                p.text(
+                    "\u{eb52}",
+                    rect(end - 22., y + 10., 22., 22.),
+                    13.,
+                    Icon,
+                    col,
+                    0.42,
+                )?;
+            } else {
                 let liked = m.media.favorites.contains(&selected);
                 circle_button(
                     p,

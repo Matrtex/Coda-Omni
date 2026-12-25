@@ -19,7 +19,36 @@ pub struct Cursor {
     refresh: bool,
 }
 
+pub struct DetailSnapshot {
+    songs: Vec<super::Song>,
+    results: Vec<Shelf>,
+    cursor: Option<Cursor>,
+    total: Option<usize>,
+    paused: bool,
+}
+
 impl Online {
+    pub fn detail_snapshot(&self) -> Option<DetailSnapshot> {
+        // 超长列表回退时重新请求，避免历史栈长期保留大批歌曲和封面地址。
+        let size = self.songs.len() + self.results.len();
+        if size == 0 || size > 500 {
+            return None;
+        }
+        Some(DetailSnapshot {
+            songs: self.songs.clone(),
+            results: self.results.clone(),
+            cursor: self.cursor.clone(),
+            total: self.page_total,
+            paused: self.paging_paused,
+        })
+    }
+    pub fn restore_detail(&mut self, data: DetailSnapshot) {
+        self.restore_results(String::new(), data.songs, data.results);
+        self.has_more = data.cursor.is_some();
+        self.cursor = data.cursor;
+        self.page_total = data.total;
+        self.paging_paused = data.paused;
+    }
     pub(super) fn session_token(&self, source: &str) -> Option<(String, String)> {
         self.plugins
             .iter()
@@ -68,6 +97,12 @@ impl Online {
         self.more();
     }
 
+    pub fn has_album_cursor(&self) -> bool {
+        self.cursor.as_ref().is_some_and(|c| c.albums.is_some())
+    }
+    pub fn paging(&self) -> bool {
+        self.cursor.is_some() && !self.has_more
+    }
     pub fn can_prefetch(&self) -> bool {
         self.has_more && !self.paging_paused
     }

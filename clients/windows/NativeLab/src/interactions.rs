@@ -7,6 +7,11 @@ use crate::{
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Button,
+    Circle,
+    ArtistPlay,
+    ArtistSide,
+    Caption,
+    Nav,
     Glass,
     Album,
     Card,
@@ -22,6 +27,7 @@ struct Entry {
     hover: Tween,
     press: Tween,
     seen: bool,
+    pulse: f32,
 }
 #[derive(Default)]
 pub struct Interactions {
@@ -40,12 +46,18 @@ impl Interactions {
             || self
                 .active
                 .iter()
-                .any(|e| e.hover.active() || e.press.active())
+                .any(|e| e.hover.active() || e.press.active() || e.pulse > 0.)
     }
     pub fn begin(&mut self) {
         self.active.retain(|e| e.seen);
         for e in &mut self.active {
             e.seen = false;
+        }
+    }
+    // 快速点击的按下和抬起可能落在同一次消息泵，至少保留一次按压的可见时间。
+    pub fn pulse(&mut self, a: Action) {
+        for e in self.active.iter_mut().filter(|e| e.action == a) {
+            e.pulse = 0.085;
         }
     }
     pub fn interrupt(&mut self, id: usize, t: f32) {
@@ -97,17 +109,24 @@ impl Model {
                 hover: Tween::default(),
                 press: Tween::default(),
                 seen: true,
+                pulse: 0.,
             });
             (0., 0.)
         };
+        let push = |expand: f32, down: f32| (1. + expand * h) * (1. - d) + down * d;
         let (factor, dy) = match kind {
-            Kind::Button => (1. + 0.035 * h - 0.075 * d, 0.),
-            Kind::Glass => (1. + 0.032 * h - 0.067 * d, -1.2 * h),
-            Kind::Album => (1. + 0.034 * h, -4.5 * h),
-            Kind::Card => (1. + 0.028 * h, -5.5 * h),
-            Kind::Row => (1. + 0.012 * h, -1.2 * h),
+            Kind::Button => (push(0.035, 0.96), -1.5 * h * (1. - d)),
+            Kind::Circle => (push(0.11, 0.90), 0.),
+            Kind::ArtistPlay => (push(0.08, 0.92), 0.),
+            Kind::ArtistSide => (push(0.09, 0.92), 0.),
+            Kind::Caption => (push(0.08, 0.91), 0.),
+            Kind::Nav => (push(0., 0.975), 0.),
+            Kind::Glass => (push(0.032, 0.965), -1.2 * h * (1. - d)),
+            Kind::Album => (push(0.034, 0.97), -4.5 * h * (1. - d)),
+            Kind::Card => (push(0.028, 0.97), -5.5 * h * (1. - d)),
+            Kind::Row => (push(0.012, 0.985), -1.2 * h * (1. - d)),
             Kind::Grab => (1. + 0.18 * h, 0.),
-            Kind::Quality => (1. + 0.07 * h, 0.),
+            Kind::Quality => (push(0.07, 0.93), 0.),
             Kind::Cover => (0.76 + 0.24 * h, 0.),
         };
         (scaled(r, factor, dy), h, d)
@@ -116,7 +135,14 @@ impl Model {
         let press = self
             .hotspots
             .iter()
+            .rev()
             .find_map(|(_, a)| self.pressed(*a).then_some(*a));
+        let top = self
+            .hotspots
+            .iter()
+            .rev()
+            .find(|(r, _)| inside(*r, self.cursor.0, self.cursor.1));
+        let inline = crate::stage::inline_panel(self).is_some();
         let volume = self.media.volume();
         let mut close = false;
         let s = &mut self.shell;
@@ -147,29 +173,92 @@ impl Model {
         micro.strength = (micro.strength - dt * 4.6).max(0.);
         let f = self.stage.frame;
         for e in &mut micro.active {
-            let (enter, exit) = match e.kind {
-                Kind::Album => (0.30, 0.24),
-                Kind::Card => (0.32, 0.26),
-                Kind::Grab => (0.22, 0.20),
-                Kind::Quality | Kind::Cover => (0.22, 0.18),
-                _ => (0.26, 0.22),
+            let (enter, exit, amplitude) = match e.kind {
+                Kind::Album => (0.30, 0.24, 0.34),
+                Kind::Card => (0.32, 0.26, 0.32),
+                Kind::Grab => (0.22, 0.20, 0.28),
+                Kind::Quality | Kind::Cover => (0.22, 0.18, 0.30),
+                Kind::Row => (0.26, 0.22, 0.28),
+                Kind::Circle => (0.24, 0.20, 0.44),
+                Kind::ArtistPlay | Kind::ArtistSide => (0.22, 0.18, 0.38),
+                Kind::Caption => (0.24, 0.18, 0.38),
+                Kind::Nav => (0.24, 0.20, 0.30),
+                Kind::Glass => (0.25, 0.20, 0.34),
+                Kind::Button => (0.26, 0.22, 0.36),
             };
             let mut x = self.cursor.0;
             let mut y = self.cursor.1;
-            if self.stage.open && s.panel.is_none() {
+            if self.stage.open && (s.panel.is_none() || inline) {
                 if let Some(area) = s.area {
                     x = (x - area.right * 0.5 * (1. - f.scale)) / f.scale;
                     y = (y - (s.bar.map_or(0., |r| r.bottom + 16.)) * 0.5 * (1. - f.scale) - f.y)
                         / f.scale;
                 }
             }
-            let hot =
-                inside(e.r, x, y) && e.seen && self.hotspots.iter().any(|(_, a)| *a == e.action);
-            e.hover.step(hot, dt, enter, exit);
-            e.press.step(hot && press == Some(e.action), dt, 0.1, 0.18);
+            // 子按钮接管点击时，父卡片仍保持抬升，避免悬停目标反复消失。
+            let hot = inside(e.r, x, y)
+                && e.seen
+                && top.is_some_and(|(r, a)| {
+                    *a == e.action
+                        || (matches!(e.kind, Kind::Row | Kind::Card | Kind::Album)
+                            && r.left >= e.r.left
+                            && r.right <= e.r.right
+                            && r.top >= e.r.top
+                            && r.bottom <= e.r.bottom
+                            && r.right - r.left < e.r.right - e.r.left)
+                });
+            e.hover.spring(hot, dt, enter, exit, amplitude);
+            let pressed = hot && (press == Some(e.action) || e.pulse > 0.);
+            e.press.step(
+                pressed,
+                dt,
+                if matches!(
+                    e.kind,
+                    Kind::Circle | Kind::Caption | Kind::ArtistPlay | Kind::ArtistSide
+                ) {
+                    0.09
+                } else {
+                    0.1
+                },
+                0.18,
+            );
+            e.pulse = if hot { (e.pulse - dt).max(0.) } else { 0. };
         }
         if close {
             self.hide_panel();
         }
     }
+}
+
+#[test]
+fn quick_click_rebounds_and_dragging_away_releases_the_button() {
+    use crate::shell::Cmd;
+    let mut m = Model::new();
+    let r = rect(280., 10., 40., 40.);
+    let a = Action::Do(Cmd::Block);
+    let frame = |m: &mut Model, dt: f32| {
+        m.motion_tick(dt);
+        m.shell.micro.begin();
+        m.hotspots.clear();
+        m.register(r, a);
+        let (face, _, press) = m.effect(Kind::Circle, a, r);
+        (face.right - face.left, press)
+    };
+    frame(&mut m, 0.);
+    m.pointer(300., 30.);
+    let peak = frame(&mut m, 0.16).0;
+    let rest = frame(&mut m, 0.10).0;
+    assert!(peak > rest && (rest - 44.4).abs() < 0.02);
+    m.down(300., 30.);
+    m.up(300., 30., false);
+    assert!(frame(&mut m, 0.075).0 < 36.2);
+    frame(&mut m, 0.02);
+    assert!((frame(&mut m, 0.2).0 - rest).abs() < 0.01);
+    m.down(300., 30.);
+    frame(&mut m, 0.10);
+    m.pointer(440., 30.);
+    m.up(440., 30., false);
+    let (idle, down) = frame(&mut m, 0.3);
+    assert_eq!((idle, down), (40., 0.));
+    assert!(!m.shell.micro.moving());
 }

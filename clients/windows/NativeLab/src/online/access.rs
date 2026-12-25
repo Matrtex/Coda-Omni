@@ -46,6 +46,7 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
     p.nickname.clear();
     p.avatar.clear();
     p.membership.clear();
+    p.vip = false;
     p.description.clear();
     p.icon.clear();
     p.can_login = false;
@@ -87,6 +88,7 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
         if p.avatar.is_empty() {
             p.avatar = image(&a["profile"]["avatar"]);
         }
+        p.vip = a["membership"]["isVip"] == true;
         p.membership = plain(&string(&a["membership"]["label"]), 64);
     }
     p.has_library = a["hasLibrary"] == true;
@@ -121,6 +123,9 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
             p.methods.push(Method::Qr(String::new(), String::new()));
         }
     }
+    if a["localQuick"] == true {
+        p.methods.push(Method::Local);
+    }
     if a["sms"] == true {
         p.methods.push(Method::Sms);
     }
@@ -134,7 +139,7 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
     true
 }
 
-fn verify(task: &Task, expected: &Plugin) -> Result<()> {
+pub(super) fn verify(task: &Task, expected: &Plugin) -> Result<()> {
     if !task.active() {
         return Err("已取消登录");
     }
@@ -179,6 +184,10 @@ enum Body<'a> {
         phone: &'a str,
         country_code: &'a str,
         password: &'a str,
+    },
+    Local {
+        uin: &'a str,
+        session_token: &'a str,
     },
     Credential {
         cookie: &'a str,
@@ -253,17 +262,19 @@ pub(super) fn submit(task: &Task, plugin: &Plugin, mut input: Input) -> Result<(
     post(task, plugin, route, body)
 }
 
-fn authorize(task: &Task, dir: &Path, plugin: &Plugin) -> Result<()> {
+fn authorize(task: &Task, dir: &Path, plugin: &Plugin, method: &Method, light: bool) -> Result<()> {
     verify(task, plugin)?;
     let name = plain(&plugin.name, 65);
-    let identity = plain(
-        &format!("来源  {}    ·    插件  {}", plugin.id, plugin.package),
-        130,
+    let identity = format!(
+        "来源  {}\n插件  {}",
+        plain(&plugin.id, 256),
+        plain(&plugin.package, 256)
     );
     let choice = signin::choose(
         &name,
         &identity,
-        &plugin.methods,
+        std::slice::from_ref(method),
+        light,
         || task.active(),
         |input| submit(task, plugin, input),
     )?;
@@ -283,16 +294,118 @@ fn authorize(task: &Task, dir: &Path, plugin: &Plugin) -> Result<()> {
                 },
             )
         }
-        Choice::Qr(channel) => {
-            verify(task, plugin)?;
-            qr::login(task, dir, plugin, &channel)
-        }
+        Choice::Qr(channel) => qr::login(task, dir, plugin, &channel),
+        Choice::Local => local_login(task, plugin, |methods| {
+            match signin::choose(
+                &name,
+                &identity,
+                methods,
+                light,
+                || task.active(),
+                |_| Err("请选择账号"),
+            )? {
+                Choice::Account(i) => Ok(i),
+                _ => Err("已取消登录"),
+            }
+        }),
+        Choice::Account(_) => Err("请重新选择登录方式"),
         Choice::Done => Ok(()),
     }
 }
 
+// 仅在用户主动选择快捷登录后查询插件。临时会话留在当前任务内，界面只接收账号标签和下标。
+pub(super) fn local_login(
+    task: &Task,
+    plugin: &Plugin,
+    choose: impl FnOnce(&[Method]) -> Result<usize>,
+) -> Result<()> {
+    if !plugin.methods.contains(&Method::Local) {
+        return Err("该插件未声明快捷登录");
+    }
+    verify(task, plugin)?;
+    let row = task.http.get(&format!(
+        "/api/sources/{}/auth/local-accounts",
+        escape(&plugin.id)
+    ))?;
+    let token = row["sessionToken"].as_str().unwrap_or("");
+    if row["supported"] != true
+        || row["protocolAvailable"] != true
+        || token.trim().is_empty()
+        || token.len() > 8192
+    {
+        return Err("本机授权不可用，请选择其他方式");
+    }
+    let mut ids = Vec::new();
+    let mut options = Vec::new();
+    for account in array(&row["accounts"]).take(32) {
+        let Some(id) = account["uin"].as_str().filter(|v| valid_id(v)) else {
+            continue;
+        };
+        if ids.contains(&id) {
+            continue;
+        }
+        let name = plain(&string(&account["nickname"]), 36);
+        let suffix = id
+            .chars()
+            .rev()
+            .take(4)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<String>();
+        options.push(Method::Account(
+            ids.len(),
+            format!("{name}  ·  尾号 {suffix}"),
+        ));
+        ids.push(id);
+    }
+    if ids.is_empty() || !task.active() {
+        return Err("未找到可授权的本机账号");
+    }
+    let index = choose(&options)?;
+    let id = ids.get(index).ok_or("请选择可用账号")?;
+    post(
+        task,
+        plugin,
+        "local-quick",
+        Body::Local {
+            uin: id,
+            session_token: token,
+        },
+    )
+}
+// 保存打开时的插件身份和渠道，切换时不能让重排后的索引指向另一个平台。
+pub struct SignIn {
+    pub plugin: Plugin,
+    pub method: Option<usize>,
+    pub error: Option<&'static str>,
+    pub scanned: bool,
+}
+
+impl SignIn {
+    fn new(plugin: Plugin) -> Self {
+        Self {
+            plugin,
+            method: None,
+            error: None,
+            scanned: false,
+        }
+    }
+    pub fn matches(&self, p: &Plugin) -> bool {
+        p.enabled
+            && !p.logged_in
+            && p.can_login
+            && !p.lx
+            && self.plugin.id == p.id
+            && self.plugin.package == p.package
+            && self.plugin.version == p.version
+            && self.plugin.methods == p.methods
+            && self.plugin.entry == p.entry
+    }
+}
+
 impl Online {
-    pub fn login(&mut self, index: usize) {
+    pub fn login(&mut self, index: usize, light: bool) {
         if !self.ready {
             self.status = "插件服务尚未就绪，请稍后刷新".into();
             return;
@@ -300,29 +413,75 @@ impl Online {
         let Some(plugin) = self
             .plugins
             .get(index)
-            .filter(|p| p.enabled && p.can_login && !p.logged_in && !p.lx)
+            .filter(|p| p.enabled && p.can_login && !p.logged_in && !p.lx && !p.methods.is_empty())
             .cloned()
         else {
             self.status = "该插件未提供可用的登录方式".into();
             return;
         };
         self.cancel_login();
+        let first = plugin
+            .methods
+            .iter()
+            .position(|m| matches!(m, Method::Qr(..)))
+            .or_else(|| (plugin.methods.len() == 1).then_some(0));
+        self.sign_in = Some(SignIn::new(plugin));
+        if let Some(i) = first {
+            self.select_login(Some(i), light);
+        }
+    }
+
+    pub fn select_login(&mut self, index: Option<usize>, light: bool) {
+        let Some(view) = self.sign_in.as_ref() else {
+            return;
+        };
+        if !self.ready || !self.plugins.iter().any(|p| view.matches(p)) {
+            self.cancel_login();
+            self.status = "平台状态已更新，请重新登录".into();
+            return;
+        }
+        let plugin = view.plugin.clone();
+        if index.is_some_and(|i| i >= plugin.methods.len()) {
+            return;
+        }
+        self.cancel_login();
+        let Some(i) = index else {
+            self.sign_in = Some(SignIn::new(plugin));
+            self.status.clear();
+            return;
+        };
+        let method = plugin.methods[i].clone();
+        if matches!(method, Method::Qr(..)) {
+            let mut view = SignIn::new(plugin.clone());
+            view.method = Some(i);
+            self.sign_in = Some(view);
+        }
         self.status = "正在准备登录…".into();
         let dir = self.root.join("login");
-        self.submit(Group::Login, move |task| {
-            let result = authorize(task, &dir, &plugin);
+        if !self.submit(Group::Login, move |task| {
+            let result = authorize(task, &dir, &plugin, &method, light);
             task.deliver(move |o| {
                 o.qr = None;
                 o.qr_file = None;
+                o.qr_refresh = None;
                 match result {
                     Ok(()) => {
+                        o.sign_in = None;
                         o.suspend(&plugin.id);
                         o.mutated("登录成功");
                     }
-                    Err(e) => o.status = e.into(),
+                    Err(e) => {
+                        if let Some(view) = &mut o.sign_in {
+                            view.error = Some(e);
+                        }
+                        o.status = e.into();
+                    }
                 }
             })
-        });
+        }) {
+            self.sign_in = None;
+            self.status = "无法启动登录，请稍后重试".into();
+        }
     }
 }
 #[cfg(test)]
@@ -351,13 +510,16 @@ mod tests {
         assert!(account(&mut p, &state));
         assert_eq!(
             p.auth_hint(),
-            "网页授权 / 扫码 · 应用扫码 / 扫码 · 网页扫码 / 短信验证 / 账号密码 / 手动凭据"
+            "网页授权 / 扫码 · 应用扫码 / 扫码 · 网页扫码 / 本机快捷登录 / 短信验证 / 账号密码 / 手动凭据"
         );
         assert!(p.can_login);
         assert!(p
             .methods
             .contains(&Method::Qr("two".into(), "网页扫码".into())));
-        let unsupported = summary(json!({"loggedIn":false,"supported":true,"localQuick":true,
+        let local_only = summary(json!({"loggedIn":false,"supported":true,"localQuick":true}));
+        assert!(account(&mut p, &local_only));
+        assert!(p.can_login && p.methods == [Method::Local]);
+        let unsupported = summary(json!({"loggedIn":false,"supported":true,"localQuick":false,
             "webLoginAuthorizeUrl":"http://example.test", "qr":true,"qrChannels":[{"id":".."}]}));
         assert!(account(&mut p, &unsupported));
         assert!(!p.can_login);

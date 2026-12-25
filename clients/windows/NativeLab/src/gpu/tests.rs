@@ -1,5 +1,6 @@
 // 隐藏窗口实测 D2D 与 D3D 交接、玻璃取景、波纹首尾及中断连续性。
 use super::*;
+mod optical;
 use crate::glass::Variant;
 use windows::{
     core::w,
@@ -168,7 +169,7 @@ fn glass_chart(gpu: &mut Gpu, light: bool) -> Result<Vec<u8>> {
         (rect(58., 40., 644., 52.), 26., Variant::Pill, 0.0),
         (rect(58., 164., 304., 156.), 22., Variant::Panel, 0.0),
         (rect(438., 164., 264., 156.), 16., Variant::Panel, 0.7),
-        (rect(58., 396., 34., 34.), 17., Variant::Chip, 0.6),
+        (rect(58., 396., 34., 34.), 17., Variant::Pill, 0.6),
         (rect(152., 386., 220., 54.), 18., Variant::Standalone, 0.45),
         (rect(454., 386., 240., 54.), 18., Variant::FeatheredNav, 0.0),
     ] {

@@ -1,4 +1,6 @@
 // 汇合曲库、声源与播放视图状态，统一处理鼠标、键盘和时间轴。
+mod input;
+pub(crate) mod scrolling;
 mod seek;
 use crate::{
     media::Media,
@@ -53,6 +55,7 @@ pub enum Page {
     Album(usize),
     Artist(usize),
     Collection,
+    Browse(crate::pages::carousel::Row),
     Remote,
 }
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -234,6 +237,7 @@ impl Model {
     }
     pub fn click(&mut self, a: Action) {
         if matches!(a, Action::Step(_) | Action::Toggle | Action::Select(_)) {
+            self.online.cancel_pending_card();
             self.shell.flow.cancel_play();
         }
         let old = self.index();
@@ -244,10 +248,8 @@ impl Model {
             Action::Do(c) => self.command(c),
             Action::WallAlbum(i) => self.open_wall_album(i),
             Action::LibraryScope(local) => {
-                self.mosaic.library_only = local;
-                self.mosaic.shuffle();
-                self.wall = (0., 0.);
                 self.velocity = (0., 0.);
+                self.switch_search_scope(local);
             }
             Action::Wall if self.page == Page::Wall => {
                 self.mosaic.shuffle();
@@ -264,6 +266,7 @@ impl Model {
             Action::Theme => {
                 self.velocity = (0., 0.);
                 self.light = !self.light;
+                self.save();
                 self.wave = Some((self.cursor.0.max(0.), self.cursor.1.max(0.), 0.));
             }
             Action::Stage => {
@@ -276,7 +279,10 @@ impl Model {
                     self.request_qualities();
                 }
             }
-            Action::Grab => self.stage.set_open(false),
+            Action::Grab => {
+                self.hide_panel();
+                self.stage.set_open(false);
+            }
             Action::Toggle => {
                 if self.demo() {
                     self.running = !self.running
@@ -336,170 +342,17 @@ impl Model {
         }
         self.lyrics.reset(self.active() as f32 * ROW);
     }
-    pub fn pressed(&self, a: Action) -> bool {
-        self.press.as_ref().is_some_and(|p| p.action == a)
-    }
-    pub fn captured(&self) -> bool {
-        self.press.is_some()
-    }
-    pub fn down(&mut self, x: f32, y: f32) {
-        self.cursor = (x, y);
-        if let Some(action) = self.hit(x, y) {
-            let wall = self.page == Page::Wall
-                && !self.stage.open
-                && x >= 240.
-                && matches!(
-                    action,
-                    Action::Pan | Action::Select(_) | Action::WallAlbum(_)
-                );
-            if wall && self.wave.is_some() {
-                return;
-            }
-            let stop_only = wall && self.velocity.0.hypot(self.velocity.1) > 100.;
-            if wall {
-                self.mosaic.glide.start(x, y);
-                self.velocity = (0., 0.);
-            }
-            self.press = Some(Input {
-                action,
-                origin: (x, y),
-                last: (x, y),
-                at: Instant::now(),
-                dragging: false,
-                distance: 0.,
-                wall,
-                stop_only,
-            });
-            match action {
-                Action::Seek => {
-                    self.seek = self
-                        .hotspots
-                        .iter()
-                        .rev()
-                        .find(|(_, a)| *a == Action::Seek)
-                        .map(|(r, _)| *r);
-                    self.scrub(x);
-                }
-                Action::Lyric(_) => self.lyrics.start_drag(y),
-                Action::Volume => self.volume(x),
-                _ => {}
-            }
-        }
-    }
-    pub fn pointer(&mut self, x: f32, y: f32) -> bool {
-        let prev = self.hit(self.cursor.0, self.cursor.1);
-        self.cursor = (x, y);
-        let Some(p) = &mut self.press else {
-            if self.page == Page::Wall && self.wave.is_none() && !self.stage.open {
-                self.mosaic
-                    .glide
-                    .hover(matches!(self.hit(x, y), Some(Action::WallAlbum(_))));
-                return true;
-            }
-            return prev != self.hit(x, y) || self.shell.bar.is_some_and(|r| inside(r, x, y));
-        };
-        let dt = p.at.elapsed().as_secs_f32().max(0.001);
-        let (dx, dy) = (x - p.last.0, y - p.last.1);
-        if matches!(p.action, Action::Seek | Action::Volume) {
-            self.shell.micro.strength = (dx.abs() / dt / 1100.).min(1.);
-        }
-        p.at = Instant::now();
-        p.last = (x, y);
-        let travel = y - p.origin.1;
-        p.distance += dx.hypot(dy);
-        p.dragging |= if p.wall {
-            p.distance >= 7.
-        } else if matches!(p.action, Action::Lyric(_)) {
-            travel.abs() >= 5.
-        } else {
-            travel.abs().max((x - p.origin.0).abs()) >= 6.
-        };
-        match p.action {
-            Action::Grab if p.dragging => self.stage.drag(travel),
-            Action::Do(crate::shell::Cmd::Flow(_)) if p.dragging => {
-                self.shell.flow.drag(dx);
-            }
-            Action::Lyric(_) => self.lyrics.drag(y, dt),
-            Action::Seek => self.scrub(x),
-            Action::Volume => self.volume(x),
-            _ if p.wall
-                && p.dragging
-                && self.page == Page::Wall
-                && self.wave.is_none()
-                && !self.stage.open =>
-            {
-                self.wall.0 += dx;
-                self.wall.1 += dy;
-                self.mosaic.glide.sample(x, y);
-            }
-            _ => {}
-        }
-        true
-    }
-    pub fn up(&mut self, x: f32, y: f32, cancel: bool) {
-        let Some(p) = self.press.take() else { return };
-        if matches!(p.action, Action::Do(crate::shell::Cmd::Flow(_))) && p.dragging {
-            self.shell.flow.release();
-        }
-        if p.action == Action::Grab {
-            self.stage
-                .release(!cancel && p.dragging && y - p.origin.1 >= 96.);
-        }
-        if matches!(p.action, Action::Lyric(_)) {
-            self.lyrics.end_drag();
-        }
-        if p.wall {
-            if p.dragging && !cancel {
-                self.wall.0 += x - p.last.0;
-                self.wall.1 += y - p.last.1;
-            }
-            self.velocity = self
-                .mosaic
-                .glide
-                .release(p.origin, (x, y), p.dragging && !cancel);
-        }
-        if p.action == Action::Seek {
-            if !cancel {
-                self.scrub(x);
-            }
-            if let Some(t) = self.preview.take() {
-                if !cancel {
-                    self.seek_to(t);
-                }
-            }
-        }
-        let moved = p.wall && (x - p.origin.0).hypot(y - p.origin.1) >= 7.;
-        if !cancel && !p.stop_only && !moved && !p.dragging && self.hit(x, y) == Some(p.action) {
-            self.click(p.action);
-        }
-        self.seek = None;
-    }
-    pub fn horizontal_wheel(&mut self, rows: f32) {
-        self.mosaic.glide.wheel_axis(rows, &mut self.velocity, true);
-    }
-    pub fn wheel(&mut self, rows: f32, h: f32) {
-        if self.scroll_overlay(rows) {
-            return;
-        }
-        if self.stage.open {
-            self.lyrics.wheel(rows, 93.6);
-        } else if self.page == Page::Wall {
-            if self.wave.is_none() {
-                self.mosaic.glide.wheel(rows, &mut self.velocity);
-            }
-        } else {
-            let max = (self.shell.content_h + 98. - h).max(0.);
-            self.target = (self.target + rows * 94.).clamp(0., max);
-        }
-    }
     pub fn animated(&self) -> bool {
         self.stage.moving()
+            || self.revealing_search()
+            || self.shell.carousels.moving()
             || self.shell.moving()
-            || ((self.media.importing || self.shell.busy) && !self.stage.open)
+            || ((self.media.importing || self.shell.busy || self.online.preparing_qr())
+                && !self.stage.open)
             || self.wave.is_some()
             || self.crossfade < 1.
             || (self.stage.open && self.lyrics.moving())
-            || (self.scroll - self.target).abs() > 0.1
+            || self.scroll != self.target
             || (self.page == Page::Wall
                 && self.mosaic.populated()
                 && !self.stage.open
@@ -509,7 +362,11 @@ impl Model {
     }
     pub fn tick(&mut self, dt: f32) -> bool {
         let running = self.animated();
-        if (self.media.importing || self.shell.busy) && !self.stage.open {
+        self.tick_search(dt);
+        self.shell.carousels.tick(dt, self.scroll != self.target);
+        if (self.media.importing || self.shell.busy || self.online.preparing_qr())
+            && !self.stage.open
+        {
             self.loading = (self.loading + dt / 0.9).fract();
         } else {
             self.loading = 0.;
@@ -521,6 +378,7 @@ impl Model {
         let mut dirty = self.media.poll();
         if sleeping && self.media.sleep_left() == 0 {
             self.cancel_resolution();
+            self.online.stop_card_queue();
             self.shell.flow.cancel_play();
         }
         dirty |= self.update_shell(dt);
@@ -578,12 +436,10 @@ impl Model {
             dirty = true;
         }
         // 高偏移时单精度的最小步长会大于剩余位移，显式吸附，避免静止后重复提交。
-        let next = self.scroll + (self.target - self.scroll) * (1. - (-15. * dt).exp());
-        self.scroll = if (self.target - next).abs() < 0.1 || (dt > 0. && next == self.scroll) {
-            self.target
-        } else {
-            next
-        };
+        self.shell
+            .scrolling
+            .main
+            .step(&mut self.scroll, self.target, dt);
         dirty || running || self.animated()
     }
 }

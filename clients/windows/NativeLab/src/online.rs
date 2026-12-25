@@ -1,7 +1,9 @@
 // 隔离的在线音乐状态，只保存界面所需的数据，不持有账号凭据。
 mod access;
+pub(crate) use access::SignIn;
 mod artwork;
 mod cache;
+mod card_queue;
 mod catalog;
 mod challenge;
 mod content;
@@ -21,6 +23,7 @@ mod snapshot;
 mod transport;
 mod updates;
 
+pub use pages::DetailSnapshot;
 pub use quality::QualityOption;
 
 use serde_json::Value;
@@ -42,6 +45,8 @@ pub struct Plugin {
     pub can_login: bool,
     pub nickname: String,
     pub membership: String,
+    pub vip: bool,
+    pub levels: Vec<QualityOption>,
     pub avatar: String,
     pub description: String,
     pub icon: String,
@@ -55,6 +60,13 @@ pub struct Plugin {
 }
 
 impl Plugin {
+    pub(crate) fn belongs_to(&self, entry: &Plugin) -> bool {
+        !self.package.is_empty() && self.package == entry.id
+    }
+    pub fn methods(&self) -> &[crate::signin::Method] {
+        &self.methods
+    }
+
     pub fn auth_hint(&self) -> String {
         self.methods
             .iter()
@@ -97,7 +109,11 @@ pub struct Shelf {
     pub kind: String,
     pub track_count: Option<u64>,
     artist_id: String,
-    account: bool,
+    pub account: bool,
+    pub group: String,
+    pub play_count: Option<u64>,
+    pub personalized: bool,
+    pub bio: String,
 }
 impl Shelf {
     pub fn artist_shelf(&self) -> Option<Self> {
@@ -133,7 +149,7 @@ impl Song {
             kind: "artist".into(),
             track_count: None,
             artist_id: self.artist_id.clone(),
-            account: false,
+            ..Default::default()
         })
     }
 
@@ -150,7 +166,7 @@ impl Song {
             kind: "album".into(),
             track_count: None,
             artist_id: self.artist_id.clone(),
-            account: false,
+            ..Default::default()
         })
     }
 }
@@ -163,13 +179,17 @@ pub struct Playback {
 
 #[derive(Default)]
 pub struct Online {
+    direct: Option<card_queue::Request>,
+    playing_card: Option<Shelf>,
     pub ready: bool,
     pub snapshot: Option<Vec<Song>>,
     pub proxy: proxy::ConfigState,
     pub has_more: bool,
     paging_paused: bool,
+    pub sign_in: Option<SignIn>,
     pub qr: Option<(usize, PathBuf)>,
     qr_file: Option<std::fs::File>,
+    qr_refresh: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     paged: bool,
     cursor: Option<pages::Cursor>,
     pub likes: likes::Likes,
@@ -186,6 +206,9 @@ pub struct Online {
     pub discovery: Vec<Shelf>,
     discovery_pending: bool,
     pub hot_words: Vec<String>,
+    pub explore_topic: String,
+    pub explore_seed: u64,
+    hot_requested: Option<std::time::Instant>,
     pub results: Vec<Shelf>,
     pub comments: Vec<String>,
     pub local_notes: Vec<String>,

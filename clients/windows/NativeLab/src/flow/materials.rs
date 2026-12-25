@@ -1,4 +1,4 @@
-// 复用 384 像素的连续圆角唱片和独立模糊倒影，按明暗主题统一台面光照与视口渐隐。
+// 复用 384 像素的连续圆角唱片和轻柔短距模糊倒影，按明暗主题统一台面轻雾与视口羽化。
 use crate::{
     art,
     paint::{rect, rgba, Paint, Rect},
@@ -19,6 +19,8 @@ pub(super) struct StagePalette {
     pub(super) floor_rgb: u32,
     pub(super) floor_stops: [(f32, u8); 4],
     pub(super) horizon_alpha: f32,
+    pub(super) mist_rgb: u32,
+    pub(super) mist_peak: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,26 +33,57 @@ pub(super) struct FallbackPalette {
     pub(super) dot_alpha: f32,
 }
 
-/// 封面流 90° 镜面台面与中心环境光在深浅主题下的精确光学配色（PR #15 / #49）。
+/// 封面流 90° 镜面台面、中心底辉与轻雾的深浅主题配色（零硬分割线）。
 pub(super) const fn stage_palette(light: bool) -> StagePalette {
     if light {
         StagePalette {
             glow_opacity: 0.10,
             floor_rgb: 0x141518,
-            floor_stops: [(0., 0), (0.22, 13), (0.58, 5), (1., 0)],
-            horizon_alpha: 10. / 255.,
+            floor_stops: [(0., 0), (0.22, 7), (0.58, 2), (1., 0)],
+            horizon_alpha: 0.,
+            mist_rgb: 0xfafafb,
+            mist_peak: 175,
         }
     } else {
         StagePalette {
             glow_opacity: 0.16,
             floor_rgb: 0xffffff,
-            floor_stops: [(0., 0), (0.22, 18), (0.58, 6), (1., 0)],
+            floor_stops: [(0., 0), (0.22, 16), (0.58, 5), (1., 0)],
             horizon_alpha: 0.,
+            mist_rgb: 0x0b0b0d,
+            mist_peak: 168,
         }
     }
 }
 
-/// 封面加载前的克制中性占位材质配色，与正式端 CoverFlowTextureBuilder.cs 对齐（PR #49）。
+/// 轻薄短距倒影的指数渐隐梯度：30px 附近自然淡化并融入台面轻雾，避免深重长拖尾。
+pub(super) const fn reflection_fade_stops(light: bool) -> [(f32, u8); 8] {
+    if light {
+        [
+            (0.00, 0),
+            (0.83, 0),
+            (0.87, 3),
+            (0.905, 10),
+            (0.935, 20),
+            (0.956, 28),
+            (0.964, 33),
+            (1.00, 33),
+        ]
+    } else {
+        [
+            (0.00, 0),
+            (0.81, 0),
+            (0.855, 4),
+            (0.895, 13),
+            (0.93, 27),
+            (0.955, 39),
+            (0.964, 45),
+            (1.00, 45),
+        ]
+    }
+}
+
+/// 封面加载前的克制中性占位材质配色，与正式端 CoverFlowTextureBuilder.cs 对齐。
 pub(super) const fn fallback_palette(light: bool) -> FallbackPalette {
     if light {
         FallbackPalette {
@@ -132,8 +165,8 @@ pub(super) struct Stage {
     light: bool,
     glow: ID2D1RadialGradientBrush,
     floor: ID2D1LinearGradientBrush,
-    horizon: Option<ID2D1SolidColorBrush>,
     fade: ID2D1LinearGradientBrush,
+    mist: ID2D1LinearGradientBrush,
 }
 
 impl Stage {
@@ -167,13 +200,6 @@ impl Stage {
             v(0., area.bottom),
             &floor_stops,
         )?;
-        let horizon = if pal.horizon_alpha > 0. {
-            Some(unsafe {
-                dc.CreateSolidColorBrush(&rgba(pal.floor_rgb, pal.horizon_alpha), None)?
-            })
-        } else {
-            None
-        };
         let fade = linear(
             dc,
             v(area.left, 0.),
@@ -187,15 +213,28 @@ impl Stage {
                 (1., 0, 0),
             ],
         )?;
+        let mid_alpha = ((pal.mist_peak as f32) * 0.55) as u8;
+        let mist = linear(
+            dc,
+            v(0., 0.),
+            v(0., 1.),
+            &[
+                (0., pal.mist_rgb, 0),
+                (0.38, pal.mist_rgb, mid_alpha),
+                (0.76, pal.mist_rgb, pal.mist_peak),
+                (1., pal.mist_rgb, 0),
+            ],
+        )?;
         Ok(Self {
             rect: area,
             light,
             glow,
             floor,
-            horizon,
             fade,
+            mist,
         })
     }
+
     fn begin(&self, dc: &ID2D1DeviceContext) -> Result<()> {
         unsafe {
             dc.FillRectangle(&self.rect, &self.glow);
@@ -207,19 +246,30 @@ impl Stage {
                 },
                 &self.floor,
             );
-            if let Some(line) = &self.horizon {
-                dc.FillRectangle(
-                    &Rect {
-                        left: self.rect.left,
-                        top: floor_top,
-                        right: self.rect.right,
-                        bottom: floor_top + 1.,
-                    },
-                    line,
-                );
-            }
         }
         mask(dc, self.rect, &self.fade)
+    }
+
+    /// 在主唱片底边下方铺设轻薄空气雾幕，柔化倒影末端并自然融入背景。
+    fn draw_mist(&self, dc: &ID2D1DeviceContext, seam_y: f32) {
+        let top = (seam_y + 6.).clamp(self.rect.top, self.rect.bottom);
+        let bottom = (top + 66.).min(self.rect.bottom);
+        if bottom <= top + 1. {
+            return;
+        }
+        unsafe {
+            self.mist.SetStartPoint(v(self.rect.left, top));
+            self.mist.SetEndPoint(v(self.rect.left, bottom));
+            dc.FillRectangle(
+                &Rect {
+                    left: self.rect.left,
+                    top,
+                    right: self.rect.right,
+                    bottom,
+                },
+                &self.mist,
+            );
+        }
     }
 }
 
@@ -257,6 +307,12 @@ impl Materials {
         self.stage.as_ref().unwrap().begin(&p.dc)
     }
 
+    pub(super) fn finish_mist(&self, p: &Paint, seam_y: f32) {
+        if let Some(stage) = &self.stage {
+            stage.draw_mist(&p.dc, seam_y);
+        }
+    }
+
     pub(super) fn pair(&mut self, p: &Paint, id: Option<usize>, light: bool) -> Result<&Pair> {
         let mut original = id.and_then(|i| p.albums.bitmap(i, false)).cloned();
         if let Some(i) = id.filter(|_| p.local_theme.is_none() && original.is_none()) {
@@ -267,9 +323,11 @@ impl Materials {
                 Entry::Vacant(e) => e.insert(art::texture(&p.dc, i, false)?).clone(),
             });
         }
-        let entry = if let Some(i) = self.entries.iter().position(|pair| {
-            pair.original == original && (original.is_some() || pair.light == light)
-        }) {
+        let entry = if let Some(i) = self
+            .entries
+            .iter()
+            .position(|pair| pair.original == original && pair.light == light)
+        {
             self.entries.remove(i).unwrap()
         } else {
             Pair::build(self.offscreen.as_ref().unwrap(), p, original, light)?
@@ -324,22 +382,15 @@ impl Pair {
             v(370., 370.),
             &[(0., pal.bg_start, 255), (1., pal.bg_end, 255)],
         )?;
-        let fade = linear(
+        let fade_stops = reflection_fade_stops(light).map(|(pos, alpha)| (pos, 0u32, alpha));
+        let fade = linear(dc, v(0., 0.), v(0., 384.), &fade_stops)?;
+        let contact_alpha = if light { 14 } else { 24 };
+        let contact = linear(
             dc,
-            v(0., 0.),
-            v(0., 384.),
-            &[
-                (0., 0, 0),
-                (0.62, 0, 0),
-                (0.71, 0, 8),
-                (0.80, 0, 24),
-                (0.89, 0, 50),
-                (0.95, 0, 72),
-                (0.964, 0, 82),
-                (1., 0, 82),
-            ],
+            v(0., 364.),
+            v(0., 370.),
+            &[(0., 0, 0), (1., 0, contact_alpha)],
         )?;
-        let contact = linear(dc, v(0., 363.), v(0., 370.), &[(0., 0, 0), (1., 0, 50)])?;
         unsafe {
             let border = dc.CreateSolidColorBrush(&rgba(pal.mark_rgb, pal.border_alpha), None)?;
             let ring_brush = dc.CreateSolidColorBrush(&rgba(pal.mark_rgb, pal.ring_alpha), None)?;
@@ -348,7 +399,7 @@ impl Pair {
             blur.SetValue(
                 D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32,
                 D2D1_PROPERTY_TYPE_FLOAT,
-                &(5.0f32 / 3.).to_ne_bytes(),
+                &2.6f32.to_ne_bytes(),
             )?;
             dc.SetTarget(&cover);
             dc.BeginDraw();
@@ -398,7 +449,7 @@ impl Pair {
                 D2D1_COMPOSITE_MODE_SOURCE_OVER,
             );
             dc.PopLayer();
-            dc.FillRectangle(&rect(24., 363., 336., 7.), &contact);
+            dc.FillRectangle(&rect(24., 364., 336., 6.), &contact);
             dc.EndDraw(None, None)?;
             dc.SetTarget(None);
         }

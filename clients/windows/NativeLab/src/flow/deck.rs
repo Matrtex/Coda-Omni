@@ -1,4 +1,4 @@
-// 封面流保留当前唱片身份，按需加载插件歌单并限制本地回退卡片数量。
+// 封面流卡片构建、平台与分组数量元信息格式化及按需云端曲目同步。
 use super::Flow;
 use crate::{
     model::Model,
@@ -13,6 +13,7 @@ pub struct Item {
     pub(super) key: String,
     pub(super) title: String,
     pub(super) subtitle: String,
+    pub(super) has_count: bool,
     pub(super) cover: String,
     pub(super) tracks: Vec<usize>,
     pub(super) shelf: Option<Shelf>,
@@ -20,14 +21,93 @@ pub struct Item {
 }
 
 impl Item {
-    fn local(key: String, title: String, subtitle: String, ids: Vec<usize>) -> Self {
+    fn local(
+        key: String,
+        title: String,
+        subtitle: String,
+        has_count: bool,
+        ids: Vec<usize>,
+    ) -> Self {
         Self {
             key,
             title,
             subtitle,
+            has_count,
             tracks: ids,
             ..Self::default()
         }
+    }
+
+    pub(super) fn meta_line(&self, index: usize, total: usize) -> String {
+        if self.subtitle.trim().is_empty() {
+            format!("{} / {}", index + 1, total)
+        } else {
+            format!("{} · {} / {}", self.subtitle, index + 1, total)
+        }
+    }
+}
+
+fn source_name<'a>(m: &'a Model, source_id: &str) -> &'a str {
+    m.online
+        .plugins
+        .iter()
+        .find(|p| p.id == source_id)
+        .map_or("", |p| {
+            let trimmed = p.name.trim();
+            if trimmed.is_empty() {
+                p.id.as_str()
+            } else {
+                trimmed
+            }
+        })
+}
+
+fn join_parts(parts: &[&str], count: Option<u64>) -> (String, bool) {
+    let mut out = Vec::with_capacity(parts.len() + 1);
+    for &part in parts {
+        let trimmed = part.trim();
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
+        }
+    }
+    let has_count = if let Some(n) = count.filter(|&n| n > 0) {
+        out.push(format!("{n} 首"));
+        true
+    } else {
+        false
+    };
+    (out.join(" · "), has_count)
+}
+
+pub(super) fn shelf_subtitle(m: &Model, pl: &Shelf) -> (String, bool) {
+    let platform = source_name(m, &pl.source);
+    let count = pl.track_count.filter(|&n| n > 0);
+    match pl.kind.as_str() {
+        "liked" => join_parts(&[platform, "红心收藏"], count),
+        "playlist" if pl.account => {
+            let group = pl.group.trim();
+            let group = if group.is_empty() {
+                "创建的歌单"
+            } else {
+                group
+            };
+            join_parts(&[platform, group], count)
+        }
+        "playlist" => {
+            let group = pl.group.trim();
+            let group = if group.is_empty() {
+                "精选歌单"
+            } else {
+                group
+            };
+            join_parts(&[platform, group], count)
+        }
+        "album" => {
+            let artist = pl.artist.trim();
+            let label = if artist.is_empty() { "专辑" } else { artist };
+            join_parts(&[platform, label], count)
+        }
+        _ => join_parts(&[platform, pl.group.trim()], count),
     }
 }
 
@@ -43,9 +123,23 @@ fn fingerprint(m: &Model) -> u64 {
         p.tracks.first().hash(&mut h);
     }
     m.online.selected.hash(&mut h);
+    for plugin in &m.online.plugins {
+        (&plugin.id, &plugin.name).hash(&mut h);
+    }
     m.online.shelves.len().hash(&mut h);
-    for item in m.online.shelves.iter().take(32) {
-        (&item.source, &item.kind, &item.id, &item.name, &item.cover).hash(&mut h);
+    for item in m.online.shelves.iter().take(64) {
+        (
+            &item.source,
+            &item.kind,
+            &item.id,
+            &item.name,
+            &item.cover,
+            item.account,
+            &item.group,
+            item.track_count,
+            &item.artist,
+        )
+            .hash(&mut h);
     }
     m.online.recommend.len().hash(&mut h);
     for track in m.online.recommend.iter().take(16) {
@@ -54,61 +148,128 @@ fn fingerprint(m: &Model) -> u64 {
     h.finish()
 }
 
+fn push_shelf(
+    m: &Model,
+    items: &mut Vec<Item>,
+    seen: &mut HashSet<String>,
+    bucket: &str,
+    pl: &Shelf,
+) -> bool {
+    if pl.name.trim().is_empty() {
+        return false;
+    }
+    let key = format!("{}:{}:{}:{}", bucket, pl.source.len(), pl.source, pl.id);
+    if !seen.insert(key.clone()) {
+        return false;
+    }
+    let (subtitle, has_count) = shelf_subtitle(m, pl);
+    items.push(Item {
+        key,
+        title: pl.name.clone(),
+        subtitle,
+        has_count,
+        cover: pl.cover.clone(),
+        shelf: Some(pl.clone()),
+        ..Item::default()
+    });
+    true
+}
+
 fn deck(m: &Model) -> Vec<Item> {
     let mut items = Vec::new();
+    let mut seen = HashSet::new();
+
+    // 1. 红心收藏（本地优先，其次云端账户红心）
     if !m.media.favorites.is_empty() {
         items.push(Item::local(
             "liked".into(),
             "我喜欢的音乐".into(),
             format!("{} 首红心收藏", m.media.favorites.len()),
+            true,
             m.media.favorites.clone(),
         ));
     }
-    for p in m.media.playlists.iter().take(8) {
-        items.push(Item::local(
-            format!("list:{}", p.name),
-            p.name.clone(),
-            format!("{} 首", p.tracks.len()),
-            p.tracks.clone(),
-        ));
+    for pl in m
+        .online
+        .shelves
+        .iter()
+        .filter(|pl| pl.kind == "liked")
+        .take(4)
+    {
+        push_shelf(m, &mut items, &mut seen, "liked", pl);
     }
-    let mut seen = HashSet::new();
-    for (kind, kind_name, limit) in [
-        ("liked", "红心收藏", 4),
-        ("playlist", "歌单", 10),
-        ("album", "专辑", 10),
-    ] {
-        for pl in m
-            .online
-            .shelves
-            .iter()
-            .filter(|pl| pl.kind == kind)
-            .take(limit)
-        {
-            let key = format!("{}:{}:{}:{}", kind, pl.source.len(), pl.source, pl.id);
-            if pl.name.trim().is_empty() || !seen.insert(key.clone()) {
-                continue;
-            }
-            let source = m
-                .online
-                .plugins
-                .iter()
-                .find(|p| p.id == pl.source)
-                .map_or("", |p| p.name.as_str());
-            items.push(Item {
-                key,
-                title: pl.name.clone(),
-                subtitle: if source.is_empty() {
-                    kind_name.into()
-                } else {
-                    format!("{source} · {kind_name}")
-                },
-                cover: pl.cover.clone(),
-                shelf: Some(pl.clone()),
-                ..Item::default()
-            });
+
+    // 2. 用户歌单（对齐正式端 UserPlaylists.Take(8)：先云端账户歌单，再补齐本地自建歌单）
+    let mut user_playlists = 0usize;
+    for pl in m
+        .online
+        .shelves
+        .iter()
+        .filter(|pl| pl.account && pl.kind == "playlist")
+    {
+        if user_playlists >= 8 {
+            break;
+        }
+        if push_shelf(m, &mut items, &mut seen, "upl", pl) {
+            user_playlists += 1;
         }
     }
+    for p in m.media.playlists.iter() {
+        if user_playlists >= 8 {
+            break;
+        }
+        let key = format!("list:{}", p.name);
+        if p.name.trim().is_empty() || !seen.insert(key.clone()) {
+            continue;
+        }
+        let (subtitle, has_count) = if p.tracks.is_empty() {
+            ("本地歌单".into(), false)
+        } else {
+            (format!("本地歌单 · {} 首", p.tracks.len()), true)
+        };
+        items.push(Item::local(
+            key,
+            p.name.clone(),
+            subtitle,
+            has_count,
+            p.tracks.clone(),
+        ));
+        user_playlists += 1;
+    }
+
+    // 3. 推荐歌单（对齐正式端 RecommendPlaylists.Take(10)）
+    let mut rec_playlists = 0usize;
+    for pl in m
+        .online
+        .shelves
+        .iter()
+        .filter(|pl| !pl.account && pl.kind == "playlist")
+    {
+        if rec_playlists >= 10 {
+            break;
+        }
+        if push_shelf(m, &mut items, &mut seen, "rpl", pl) {
+            rec_playlists += 1;
+        }
+    }
+
+    // 4. 推荐专辑（对齐正式端 RecommendAlbums.Take(10)）
+    let mut rec_albums = 0usize;
+    for pl in m
+        .online
+        .shelves
+        .iter()
+        .filter(|pl| !pl.account && pl.kind == "album")
+    {
+        if rec_albums >= 10 {
+            break;
+        }
+        if push_shelf(m, &mut items, &mut seen, "alb", pl) {
+            rec_albums += 1;
+        }
+    }
+
+    // 5. 卡片不足 4 张时按专辑归并推荐单曲与本地曲库（上限 16 张）
     if items.len() < 4 {
         let mut by_album = HashMap::new();
         for (i, t) in m.online.recommend.iter().enumerate() {
@@ -159,6 +320,7 @@ fn deck(m: &Model) -> Vec<Item> {
                     format!("album:{album}"),
                     album.into(),
                     artist.into(),
+                    false,
                     Vec::new(),
                 ));
                 items.len() - 1
@@ -168,6 +330,7 @@ fn deck(m: &Model) -> Vec<Item> {
         for item in &mut items {
             if item.key.starts_with("rec:") || item.key.starts_with("album:") {
                 let count = item.tracks.len() + item.recommend.len();
+                item.has_count = count > 0;
                 item.subtitle = if item.subtitle.is_empty() {
                     format!("{count} 首")
                 } else {
@@ -176,6 +339,7 @@ fn deck(m: &Model) -> Vec<Item> {
             }
         }
     }
+
     for item in &mut items {
         if item.cover.is_empty() {
             if let Some(url) = item.tracks.iter().find_map(|i| m.shell.covers.get(i)) {
@@ -215,12 +379,13 @@ impl Model {
             }
         }
         if same.is_some() {
-            // 异步补齐卡片时保持相机相对于活动唱片的位置，避免翻阅途中跳帧。
+            // 异步补齐卡片时保持相机相对于活动唱片的位置与速度，避免翻阅途中跳帧。
             flow.visual = (flow.visual + (active as f32 - flow.active as f32))
                 .clamp(0., items.len().saturating_sub(1) as f32);
         } else {
             flow.visual = active as f32;
             flow.dragging = false;
+            flow.motion.suspend();
         }
         flow.active = active;
         flow.items = items;
@@ -229,21 +394,39 @@ impl Model {
     }
 
     pub fn sync_flow(&mut self) -> bool {
-        let changed = self.shell.flow.stamp != fingerprint(self);
+        let mut changed = self.shell.flow.stamp != fingerprint(self);
         if changed {
             self.reset_flow();
         }
         let open = self.shell.panel == Some(Panel::Flip) && !self.shell.leaving;
         let f = &mut self.shell.flow;
-        let Some(card) = f.items.get(f.active) else {
+        let active = f.active;
+        let Some(card) = f.items.get(active) else {
             return changed;
         };
         if open || f.pending {
-            if let Some(src) = &card.shelf {
-                if f.loaded.as_ref() != Some(&card.key) {
-                    f.loaded = Some(card.key.clone());
-                    self.online.open(src.clone());
+            if let Some(src) = card.shelf.clone() {
+                let key = card.key.clone();
+                if f.loaded.as_ref() != Some(&key) {
+                    f.loaded = Some(key);
+                    self.online.open(src);
                     return true;
+                }
+                if !card.has_count {
+                    let resolved = self.online.page_total.filter(|&n| n > 0).or_else(|| {
+                        (!self.online.songs.is_empty()).then_some(self.online.songs.len())
+                    });
+                    if let Some(total) = resolved {
+                        if let Some(item) = f.items.get_mut(active) {
+                            item.subtitle = if item.subtitle.is_empty() {
+                                format!("{total} 首")
+                            } else {
+                                format!("{} · {total} 首", item.subtitle)
+                            };
+                            item.has_count = true;
+                            changed = true;
+                        }
+                    }
                 }
                 if open
                     && !self.online.songs.is_empty()
@@ -300,5 +483,6 @@ impl Flow {
         self.loaded = None;
         self.bound = None;
         self.visual = self.active as f32;
+        self.motion.suspend();
     }
 }

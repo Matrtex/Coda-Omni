@@ -334,7 +334,7 @@ pub fn quality_label(m: &Model, idx: usize) -> String {
     let current_id = if !m.online.current_quality_id.is_empty() {
         m.online.current_quality_id.as_str()
     } else {
-        m.shell.prefs.quality.as_str()
+        m.preferred_quality()
     };
     if !current_id.is_empty() {
         if let Some(opt) = m

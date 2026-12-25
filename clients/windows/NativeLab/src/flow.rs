@@ -1,23 +1,27 @@
-// 原生封面流的透视摄影机、十一张可见槽位、选择惯性与镜面台面。
+// 原生封面流的透视摄影机、十一张可见槽位、弹簧阻尼滑轨与轻雾镜面台面。
+mod controls;
 mod deck;
 mod flip;
 mod materials;
+mod motion;
 #[cfg(test)]
 mod tests;
 
 use crate::{
-    glass::{self, Variant},
     model::{Action, Model},
     paint::{
-        rect,
-        Font::{Center, Icon},
+        inside, rect,
+        Font::{Center, CenterBold},
         Rect,
     },
     shell::{Cmd, Panel},
     view::{ink, Scene},
-    widgets::response,
 };
+use controls::page_layout;
+#[cfg(test)]
+use controls::{control_layout, flip_button_label};
 use deck::Item;
+use motion::{CardPose, Motion};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use windows::{core::Result, Win32::Graphics::Direct2D::D2D1_INTERPOLATION_MODE_ANISOTROPIC};
 use windows_numerics::Matrix4x4;
@@ -42,6 +46,7 @@ pub struct Flow {
     loaded: Option<String>,
     bound: Option<usize>,
     pending: bool,
+    motion: Motion,
 }
 
 impl Flow {
@@ -49,46 +54,86 @@ impl Flow {
         let item = self.items.get(self.active)?;
         (!item.recommend.is_empty()).then_some(item.recommend.as_slice())
     }
+
     pub fn moving(&self) -> bool {
-        !self.dragging && self.visual != self.active as f32
+        self.motion.moving(self.visual, self.active, self.dragging)
     }
+
     pub fn tick(&mut self, dt: f32) {
-        if !self.moving() {
+        let max_index = self.items.len().saturating_sub(1) as f32;
+        self.motion
+            .tick(dt, &mut self.visual, self.active, max_index, self.dragging);
+    }
+
+    fn record_swap(&mut self, old: usize, next: usize) {
+        if old == next {
             return;
         }
-        let diff = self.active as f32 - self.visual;
-        if diff.abs() < 0.002 {
-            self.visual = self.active as f32;
-        } else {
-            self.visual += diff * (1. - (-12.5 * dt.clamp(0.004, 0.05)).exp());
+        let total = self.items.len();
+        if let Some(prev) = self.items.get(old) {
+            let meta = prev.meta_line(old, total);
+            self.motion
+                .text
+                .trigger(prev.title.clone(), meta, (next as i32 - old as i32) as f32);
         }
     }
+
     pub fn change(&mut self, delta: i32) {
-        let next = self
-            .active
-            .saturating_add_signed(delta as isize)
-            .min(self.items.len().saturating_sub(1));
-        if self.active != next {
+        if self.items.is_empty() || delta == 0 {
+            return;
+        }
+        let old = self.active;
+        let max = self.items.len().saturating_sub(1);
+        let next = old.saturating_add_signed(delta as isize).min(max);
+        let at_edge = next == old;
+        if !at_edge {
             self.cancel_play();
+            self.record_swap(old, next);
         }
         self.dragging = false;
         self.active = next;
+        self.motion
+            .on_step(delta, next as i32 - old as i32, at_edge);
     }
+
     pub fn cancel_play(&mut self) {
         self.pending = false;
     }
+
     pub fn drag(&mut self, dx: f32) {
         if self.items.len() < 2 {
             return;
         }
-        self.dragging = true;
-        self.cancel_play();
-        self.visual = (self.visual - dx / (self.width * 0.20).max(96.))
-            .clamp(0., (self.items.len() - 1) as f32);
-        self.active = self.visual.round_ties_even() as usize;
+        if !self.dragging {
+            self.dragging = true;
+            self.cancel_play();
+            self.motion.begin_drag(self.visual);
+        }
+        let max_index = (self.items.len() - 1) as f32;
+        let delta_cards = -dx / (self.width * 0.20).max(96.);
+        self.visual = self.motion.drag(delta_cards, max_index);
+        let next = self.visual.clamp(0., max_index).round_ties_even() as usize;
+        if next != self.active {
+            self.record_swap(self.active, next);
+            self.active = next;
+        }
     }
+
     pub fn release(&mut self) {
+        if !self.dragging {
+            return;
+        }
         self.dragging = false;
+        if self.items.is_empty() {
+            return;
+        }
+        let max_index = (self.items.len() - 1) as f32;
+        let old = self.active;
+        let next = self.motion.release(self.visual, max_index);
+        if next != old {
+            self.record_swap(old, next);
+            self.active = next;
+        }
     }
 }
 
@@ -99,14 +144,30 @@ const SEAM: f64 = 370.;
 const REFLECTION: f64 = 0.78 / LOCAL;
 
 fn camera(area: Rect, delta: f32, reflect: bool) -> Matrix4x4 {
+    camera_posed(area, delta, reflect, CardPose::default(), 0.)
+}
+
+fn camera_posed(area: Rect, delta: f32, reflect: bool, pose: CardPose, vel_tilt: f32) -> Matrix4x4 {
     let distance = delta.abs() as f64;
     let side = delta.signum() as f64;
     let blend = distance.min(1.);
     let extra = (distance - 1.).max(0.);
+    let center_weight = 1. - blend;
+    let hover = pose.hover as f64;
+    let press = pose.press as f64;
+
     let x = side * (blend * 1.66 + extra * 0.78);
-    let z = (1. - blend) * 1.18 - blend * (0.52 + extra * 0.24);
-    let (sin, cos) = (-side * blend * 53.).to_radians().sin_cos();
-    let scale = (1. - 0.14 * blend - 0.035 * extra).max(0.66);
+    let hover_z = (0.08 * center_weight + 0.12 * (1. - center_weight)) * hover - 0.08 * press;
+    let z = (1. - blend) * 1.18 - blend * (0.52 + extra * 0.24) + hover_z;
+    let peek_yaw = side * (1. - center_weight) * 4.5 * hover;
+    let dyn_yaw = (vel_tilt as f64) * (0.25 + 0.75 * blend);
+    let angle = -side * blend * 53. + peek_yaw + dyn_yaw;
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let base_scale = (1. - 0.14 * blend - 0.035 * extra).max(0.66);
+    let micro_scale =
+        1. + (0.016 * center_weight + 0.022 * (1. - center_weight)) * hover - 0.024 * press;
+    let scale = base_scale * micro_scale;
+
     let focus = (area.right - area.left) as f64 * 0.5 / (std::f64::consts::PI / 8.).tan();
     let cx = (area.left + area.right) as f64 * 0.5;
     let cy = (area.top + area.bottom) as f64 * 0.5;
@@ -190,36 +251,11 @@ fn queue(m: &mut Model, s: &Scene, i: usize) -> Option<usize> {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ControlLayout {
-    pub(super) prev: Rect,
-    pub(super) play: Rect,
-    pub(super) flip: Rect,
-    pub(super) next: Rect,
-}
-
-pub(super) fn control_layout(cx: f32, y: f32) -> ControlLayout {
-    ControlLayout {
-        prev: rect(cx - 159., y, 34., 34.),
-        play: rect(cx - 115., y, 114., 34.),
-        flip: rect(cx + 9., y, 106., 34.),
-        next: rect(cx + 125., y, 34., 34.),
-    }
-}
-
-pub(super) fn flip_button_label(flipped: bool) -> &'static str {
-    if flipped {
-        "返回封面"
-    } else {
-        "翻转曲目"
-    }
-}
-
 impl Scene {
     pub fn coverflow(&mut self, m: &mut Model) -> Result<()> {
-        let width = self.w - 240.;
-        let area = rect(240., 0., width, (self.h - 192.).max(128.));
-        let cx = 240. + width * 0.5;
+        let layout = page_layout(self.w, self.h);
+        let area = layout.stage;
+        let width = area.right - area.left;
         let c = ink(m);
         let count = m.shell.flow.items.len();
         if count == 0 {
@@ -236,7 +272,7 @@ impl Scene {
                 "暂无可浏览的唱片与歌单",
                 rect(260., area.bottom * 0.5, width - 40., 32.),
                 20.,
-                Center,
+                CenterBold,
                 c,
                 0.93,
             )?;
@@ -249,10 +285,15 @@ impl Scene {
                 0.58,
             );
         }
+
         m.shell.flow.width = width;
         let active = m.shell.flow.active;
         let visual = m.shell.flow.visual;
-        let center = visual.round_ties_even() as usize;
+        let flipped = m.shell.panel == Some(Panel::Flip) && !m.shell.leaving;
+        let dragging = m.shell.flow.dragging;
+        let vel_tilt = m.shell.flow.motion.velocity_tilt();
+        let center = visual.clamp(0., (count - 1) as f32).round_ties_even() as usize;
+
         m.register(
             rect(240., 0., width * 0.34, area.bottom),
             Action::Do(Cmd::Flow(-1)),
@@ -261,6 +302,7 @@ impl Scene {
             rect(240. + width * 0.66, 0., width * 0.34, area.bottom),
             Action::Do(Cmd::Flow(1)),
         );
+
         // 先排队焦点附近的图片，后台取图时只创建一次中性占位材质。
         let mut cards = [None; 11];
         for d in [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5] {
@@ -269,22 +311,46 @@ impl Scene {
                 cards[(d + 5) as usize] = Some((i, id));
             }
         }
-        self.p.clip(area);
-        let mut materials = self.p.flow.0.borrow_mut();
-        materials.begin(&self.p, area, m.light)?;
-        for slot in [0, 10, 1, 9, 2, 8, 3, 7, 4, 6, 5] {
+
+        // 先按从远到近计算投影包围盒并识别最前层悬停/按压卡片。
+        let order = [0, 10, 1, 9, 2, 8, 3, 7, 4, 6, 5];
+        let mut projected = Vec::with_capacity(11);
+        let mut hovered_card = None;
+        let mut pressed_card = None;
+        for slot in order {
             let Some((i, id)) = cards[slot] else {
                 continue;
             };
             let rel = i as f32 - visual;
-            let t = camera(area, rel, false);
+            let pose = m.shell.flow.motion.card_pose(i);
+            let t = camera_posed(area, rel, false, pose, vel_tilt);
             let r = bounds(&t, area);
             if r.left >= r.right || r.top >= r.bottom {
                 continue;
             }
+            if !flipped && !dragging && inside(r, m.cursor.0, m.cursor.1) {
+                hovered_card = Some(i);
+                let act = Action::Do(Cmd::Flow(i as i32 - active as i32));
+                if m.pressed(act) {
+                    pressed_card = Some(i);
+                }
+            }
+            projected.push((i, id, rel, pose, t, r));
+        }
+        m.shell
+            .flow
+            .motion
+            .sync_card_pointer(hovered_card, pressed_card);
+
+        let center_seam_y = project(&camera(area, 0., false), 192., SEAM as f32).1;
+        let mirror = rect(0., (SEAM - REFLECTION) as f32, 384., REFLECTION as f32);
+
+        self.p.clip(area);
+        let mut materials = self.p.flow.0.borrow_mut();
+        materials.begin(&self.p, area, m.light)?;
+        for &(i, id, rel, pose, t, r) in &projected {
             let pair = materials.pair(&self.p, id, m.light)?;
-            let reflected = camera(area, rel, true);
-            let mirror = rect(0., (SEAM - REFLECTION) as f32, 384., REFLECTION as f32);
+            let reflected = camera_posed(area, rel, true, pose, vel_tilt);
             unsafe {
                 self.p.dc.DrawBitmap(
                     &pair.reflection,
@@ -305,130 +371,27 @@ impl Scene {
             }
             m.register(r, Action::Do(Cmd::Flow(i as i32 - active as i32)));
         }
-        drop(materials);
         self.p.pop();
+        materials.finish_mist(&self.p, center_seam_y);
+        drop(materials);
         self.p.unclip();
+
         self.p
             .fade_top(rect(240., 0., width, 64.), m.light, false)?;
-        let card = &m.shell.flow.items[active];
-        let text_width = (width - 40.).min(520.);
-        let y = self.h - 201.;
-        self.p.text(
-            &card.title,
-            rect(cx - text_width * 0.5, y, text_width, 32.),
-            20.,
-            Center,
-            c,
-            0.96,
-        )?;
-        self.p.text(
-            &format!("{} · {} / {}", card.subtitle, active + 1, count),
-            rect(cx - text_width * 0.5, y + 34., text_width, 19.),
-            12.5,
-            Center,
-            c,
-            0.58,
-        )?;
-        let y = self.h - 139.;
-        let controls = control_layout(cx, y);
-        let (glass_fg, glass_a) = glass::ink(m.light, false);
-        let flipped = m.shell.panel == Some(Panel::Flip) && !m.shell.leaving;
+        self.draw_flow_meta(m, layout, active, count, c)?;
+        self.draw_flow_controls(m, layout.controls, flipped)
+    }
+}
 
-        let draw_nav =
-            |this: &mut Self, m: &mut Model, r: Rect, glyph: &str, cmd: Cmd| -> Result<()> {
-                let act = Action::Do(cmd);
-                let (face, hover, press) = m.effect(crate::interactions::Kind::Glass, act, r);
-                this.gpu.surface(
-                    face,
-                    17.,
-                    m.light,
-                    1.,
-                    Variant::Standalone,
-                    (0.45 * hover + 0.55 * press).min(1.),
-                )?;
-                this.p.text(
-                    glyph,
-                    face,
-                    14. * (1. + 0.032 * hover - 0.067 * press),
-                    Icon,
-                    glass_fg,
-                    glass_a,
-                )?;
-                m.register(r, act);
-                Ok(())
-            };
-
-        draw_nav(self, m, controls.prev, "\u{e76b}", Cmd::Flow(-1))?;
-
-        let play = controls.play;
-        let play_action = Action::Do(Cmd::FlowPlay);
-        self.p
-            .fill(play, 17., c, 0.96 - response(m, play, play_action) * 0.18);
-        let play_fg = if m.light { 0xffffff } else { 0x141518 };
-        self.p.text(
-            "\u{e768}",
-            rect(play.left + 19., play.top, 14., 34.),
-            12.,
-            Icon,
-            play_fg,
-            1.,
-        )?;
-        self.p.text(
-            "播放全部",
-            rect(play.left + 35., play.top, play.right - play.left - 44., 34.),
-            13.,
-            Center,
-            play_fg,
-            1.,
-        )?;
-        m.register(play, play_action);
-
-        let flip_cmd = if flipped { Cmd::Dismiss } else { Cmd::Flow(0) };
-        let flip_act = Action::Do(flip_cmd);
-        let (flip_face, hover, press) =
-            m.effect(crate::interactions::Kind::Glass, flip_act, controls.flip);
-        self.gpu.surface(
-            flip_face,
-            17.,
-            m.light,
-            1.,
-            Variant::Standalone,
-            (0.45 * hover + 0.55 * press).min(1.),
-        )?;
-        if flipped {
-            self.p.text(
-                flip_button_label(true),
-                flip_face,
-                13.,
-                Center,
-                glass_fg,
-                glass_a,
-            )?;
-        } else {
-            self.p.text(
-                "\u{e72c}",
-                rect(flip_face.left + 14., flip_face.top, 14., 34.),
-                11.5,
-                Icon,
-                glass_fg,
-                glass_a,
-            )?;
-            self.p.text(
-                flip_button_label(false),
-                rect(
-                    flip_face.left + 30.,
-                    flip_face.top,
-                    flip_face.right - flip_face.left - 38.,
-                    34.,
-                ),
-                13.,
-                Center,
-                glass_fg,
-                glass_a,
-            )?;
-        }
-        m.register(controls.flip, flip_act);
-
-        draw_nav(self, m, controls.next, "\u{e76c}", Cmd::Flow(1))
+/// 翻转卡只遮挡唱片，底栏四个按钮仍使用绘制时相同的位置。
+pub(crate) fn register_flipped_controls(m: &mut Model, w: f32, h: f32) {
+    let c = page_layout(w, h).controls;
+    for (r, cmd) in [
+        (c.prev, Cmd::Flow(-1)),
+        (c.play, Cmd::FlowPlay),
+        (c.flip, Cmd::Dismiss),
+        (c.next, Cmd::Flow(1)),
+    ] {
+        m.register(r, Action::Do(cmd));
     }
 }

@@ -1,9 +1,12 @@
-// 在本机聚合近三十天的有效听歌记录，按 Windows 本地时区计算最活跃时段。
+// 在本机聚合近三十天的有效听歌记录，按 Windows 本地时区计算最活跃时段并渲染统计与足迹。
+mod rows;
 
 use crate::{
+    interactions::Kind,
     media::ListeningRecord,
-    model::Model,
+    model::{Action, Model},
     paint::{rect, rgba, Font, Rect},
+    shell::Cmd,
     view::{ink, Scene},
 };
 use std::{
@@ -81,7 +84,7 @@ fn aggregate(
 
 fn current(records: &[ListeningRecord]) -> Summary {
     thread_local! {
-        static CACHE: Cell<Option<(u64,Summary)>>=const{Cell::new(None)};
+        static CACHE: Cell<Option<(u64, Summary)>> = const { Cell::new(None) };
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -104,8 +107,17 @@ fn current(records: &[ListeningRecord]) -> Summary {
     s
 }
 
+/// 对应 WPF AccentBrush / AccentSoftBrush 强调色配置。
+fn accent_palette(light: bool) -> (u32, u32, f32) {
+    if light {
+        (0x141518, 0x141518, 20. / 255.)
+    } else {
+        (0xf2f3f6, 0xffffff, 28. / 255.)
+    }
+}
+
 impl Scene {
-    fn report_card(&self, light: bool, r: Rect) -> Result<()> {
+    fn report_card(&self, light: bool, r: Rect, hover: f32) -> Result<()> {
         let shape = self.p.squircle(r, 18.)?;
         let color = if light {
             rgba(0xf2f3f6, 1.)
@@ -116,11 +128,13 @@ impl Scene {
             let dc: ID2D1RenderTarget = self.p.dc.cast()?;
             dc.FillGeometry(&shape, &dc.CreateSolidColorBrush(&color, None)?, None);
             if !light {
-                let stops =
-                    [(0., 18.), (0.5, 6.), (1., 11.)].map(|(position, a)| D2D1_GRADIENT_STOP {
+                let boost = 1. + 0.45 * hover;
+                let stops = [(0., 18. * boost), (0.5, 6. * boost), (1., 11. * boost)].map(
+                    |(position, a)| D2D1_GRADIENT_STOP {
                         position,
-                        color: rgba(0xffffff, a / 255.),
-                    });
+                        color: rgba(0xffffff, (a / 255.).min(1.)),
+                    },
+                );
                 let ramp = dc.CreateGradientStopCollection(
                     &stops,
                     D2D1_GAMMA_2_2,
@@ -141,6 +155,8 @@ impl Scene {
                     &ramp,
                 )?;
                 dc.DrawGeometry(&shape, &brush, 0.75, None);
+            } else if hover > 0.01 {
+                self.p.fill(r, 18., 0xffffff, 0.35 * hover);
             }
         }
         Ok(())
@@ -158,11 +174,13 @@ impl Scene {
         }
         let report = current(&m.media.records);
         let step = (self.w - X - 36.) / 4.;
-        let colors = if m.light {
-            (0x1a1b1f, 242.)
+        let (secondary_col, primary_alpha) = if m.light {
+            (0x1a1b1f, 242. / 255.)
         } else {
-            (0xffffff, 247.)
+            (0xffffff, 247. / 255.)
         };
+        let (accent_fg, accent_soft_col, accent_soft_a) = accent_palette(m.light);
+
         for (i, (name, value)) in [
             ("累计收听分钟", report.minutes.to_string()),
             ("总播放次数", report.plays.to_string()),
@@ -174,15 +192,41 @@ impl Scene {
         {
             let x = X + i as f32 * step;
             let width = if i < 3 { step - 12. } else { step };
-            self.report_card(m.light, rect(x, top, width, 104.))?;
-            let (fg, alpha) = if i == 3 {
-                (if m.light { 0x141518 } else { 0xf2f3f6 }, 1.)
+            let base = rect(x, top, width, 104.);
+            let (_, hover, _) = m.effect(Kind::Button, Action::Do(Cmd::Block), base);
+            m.register(base, Action::Do(Cmd::Block));
+            let dy = -1.8 * hover;
+            let card = rect(x, top + dy, width, 104.);
+            self.report_card(m.light, card, hover)?;
+
+            let is_accent = i == 3;
+            let (fg, alpha) = if is_accent {
+                (accent_fg, 1.)
             } else {
-                (ink(m), colors.1 / 255.)
+                (ink(m), primary_alpha)
             };
+            if is_accent {
+                self.p.fill(
+                    rect(
+                        card.left + 20.,
+                        card.bottom - 3.,
+                        (width - 40.).max(12.),
+                        2.2,
+                    ),
+                    1.1,
+                    accent_soft_col,
+                    accent_soft_a * (1.2 + 0.5 * hover),
+                );
+                if report.plays > 0 {
+                    let pill = rect(card.right - 56., card.top + 16., 40., 18.);
+                    self.p.fill(pill, 9., accent_soft_col, accent_soft_a);
+                    self.p
+                        .text("高峰", pill, 10., Font::CenterBold, accent_fg, 0.88)?;
+                }
+            }
             self.p.text(
                 &value,
-                rect(x + 20., top + 17., width - 30., 43.),
+                rect(card.left + 20., card.top + 17., width - 30., 43.),
                 30.,
                 Font::Bold,
                 fg,
@@ -190,10 +234,10 @@ impl Scene {
             )?;
             self.p.text(
                 name,
-                rect(x + 20., top + 65., width - 30., 19.),
+                rect(card.left + 20., card.top + 65., width - 30., 19.),
                 12.,
                 Font::Text,
-                colors.0,
+                secondary_col,
                 158. / 255.,
             )?;
         }

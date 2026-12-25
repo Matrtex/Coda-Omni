@@ -253,14 +253,20 @@ impl Gpu {
             half_size: [w * 0.5, h * 0.5],
             radius: lens.params[5][0],
             fade: opacity.min(1.0),
-            ..Default::default()
+            // 先在控件自己的像素网格内取整，再投回窗口，保留居中布局的半像素。
+            phase: [
+                (rect.left * self.scale).rem_euclid(1.),
+                (rect.top * self.scale).rem_euclid(1.),
+                0.,
+                0.,
+            ],
         };
         let mut weights = [[0.0; 4]; PAIRS];
         let optics = Optics {
             origin: [source.left as f32, source.top as f32],
             inverse_texture: [1.0 / scratch.width as f32, 1.0 / scratch.height as f32],
             span: [width as f32, height as f32],
-            color_pairs: kernel(&mut weights, 0, blur * self.scale),
+            color_pairs: kernel(&mut weights, 0, blur.floor() * self.scale),
             shadow_pairs: kernel(&mut weights, 2, lens.shadow[0] * self.scale),
             palette: standalone(light).palette(),
             weights,

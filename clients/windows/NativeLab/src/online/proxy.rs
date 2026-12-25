@@ -98,6 +98,8 @@ pub struct ConfigState {
     draft: Option<Config>,
     pub busy: bool,
     pub dirty: bool,
+    // 与临时测试提示分开保存，避免测试完成后将已生效的代理误报为直连。
+    pub effective: Option<String>,
     pub message: String,
     pub probes: Vec<(String, bool)>,
 }
@@ -122,6 +124,11 @@ impl ConfigState {
             return;
         }
         if let Some(cfg) = self.draft.as_mut() {
+            if mode.is_none_or(|next| next == cfg.mode)
+                && global.is_none_or(|next| next == cfg.global)
+            {
+                return;
+            }
             if let Some(mode) = mode {
                 cfg.mode = mode;
             }
@@ -142,11 +149,12 @@ impl ConfigState {
         self.busy = false;
         match result {
             Err(msg) => self.message = msg.into(),
-            Ok(Reply::Config(cfg, active)) => {
+            Ok(Reply::Config(cfg, effective)) => {
+                self.effective = effective;
                 self.draft = Some(cfg);
                 self.dirty = false;
                 self.probes.clear();
-                self.message = if active {
+                self.message = if self.effective.is_some() {
                     "目前已启用代理"
                 } else {
                     "目前使用直连"
@@ -167,8 +175,18 @@ impl ConfigState {
 }
 
 enum Reply {
-    Config(Config, bool),
+    Config(Config, Option<String>),
     Tests(Vec<(String, bool)>),
+}
+
+fn effective_proxy(data: &Value) -> Option<String> {
+    // 仅展示通过端点校验的地址。带有认证信息或额外路径时只显示启用状态。
+    (data["active"] == true).then(|| {
+        data["effectiveProxy"]
+            .as_str()
+            .and_then(|raw| Endpoint::parse(raw).ok())
+            .map_or_else(|| "已启用".into(), |ep| ep.address())
+    })
 }
 
 fn probes(data: &Value) -> Result<Reply> {
@@ -280,7 +298,7 @@ impl Online {
                 }
                 Ok(Reply::Config(
                     Config::read(&current)?,
-                    current["active"] == true,
+                    effective_proxy(&current),
                 ))
             })();
             task.deliver(move |o| o.proxy.finish(result))
@@ -298,6 +316,25 @@ mod tests {
             "mode":"custom", "scope":"overseas", "protocol":"socks5", "host":"[::1]",
             "port":1080, "username":"fixture", "password":"dummy"
         }})
+    }
+
+    #[test]
+    fn active_proxy_survives_probe_and_hides_credentials() {
+        let mut cfg = Config::read(&fixture()).unwrap();
+        cfg.mode = "system";
+        let mut state = ConfigState::default();
+        let mut data = json!({"active":true,"effectiveProxy":"http://127.0.0.1:1080"});
+        state.finish(Ok(Reply::Config(cfg, effective_proxy(&data))));
+        state.change(Some("system"), None);
+        assert!(!state.dirty);
+        state.finish(Ok(Reply::Tests(vec![("正常".into(), true)])));
+        assert_eq!(state.effective.as_deref(), Some("http://127.0.0.1:1080"));
+        state.finish(Err("连接超时"));
+        assert_eq!(state.effective.as_deref(), Some("http://127.0.0.1:1080"));
+        data["effectiveProxy"] = json!("http://user:***@localhost:1080");
+        assert_eq!(effective_proxy(&data).as_deref(), Some("已启用"));
+        data["active"] = json!(false);
+        assert_eq!(effective_proxy(&data), None);
     }
 
     #[test]
@@ -344,8 +381,10 @@ mod tests {
     #[test]
     fn proxy_draft_survives_save_failure_and_ignores_invalid_input() {
         let mut host = Online::default();
-        host.proxy
-            .finish(Ok(Reply::Config(Config::read(&fixture()).unwrap(), true)));
+        host.proxy.finish(Ok(Reply::Config(
+            Config::read(&fixture()).unwrap(),
+            Some("socks5://[::1]:1080".into()),
+        )));
         host.set_proxy_url("http://user:secret@example.test:80");
         assert!(!host.proxy.dirty);
         assert!(!host.proxy.message.contains("secret"));

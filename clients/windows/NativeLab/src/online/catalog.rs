@@ -4,7 +4,43 @@ use super::{
     Online, Plugin, Result,
 };
 use serde_json::{json, Value};
-use std::{fs, io::Read, os::windows::fs::MetadataExt, path::PathBuf};
+use std::{
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    io::Read,
+    os::windows::fs::MetadataExt,
+    path::PathBuf,
+};
+
+fn catalog_icon(item: &Value, repo: &Value) -> Option<String> {
+    // Bridge 已按每个目录的来源解析相对路径。仅接受显式图片地址，绝不回退到安装包。
+    let url = item["iconUrl"].as_str()?;
+    auth::origin(url)?;
+    let path = url.split('?').next()?;
+    let (_, file) = path.strip_prefix("https://")?.split_once('/')?;
+    let (_, ext) = file.rsplit_once('.')?;
+    if !matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "webp"
+    ) || ["url", "downloadUrl", "fallbackUrl"].iter().any(|&field| {
+        item[field]
+            .as_str()
+            .and_then(|s| s.split(['?', '#']).next())
+            == Some(path)
+    }) {
+        return None;
+    }
+
+    // URL 片段只参与客户端和 Bridge 的图片缓存键，不改写上游签名查询串。
+    let mut key = DefaultHasher::new();
+    repo.as_str().hash(&mut key);
+    for field in ["catalogUrl", "id", "version", "sha256"] {
+        item[field].as_str().hash(&mut key);
+    }
+    let target = format!("{url}#catalog-{:016x}", key.finish());
+    let route = format!("/api/proxy/image?url={}", escape(&target));
+    (route.len() <= 8192).then_some(route)
+}
 
 impl Online {
     pub(super) fn sync_plugins(&mut self) {
@@ -94,6 +130,7 @@ impl Online {
                     version: string(&v["version"]),
                     installed_version: string(&v["installedVersion"]),
                     description: string(&v["description"]),
+                    icon: catalog_icon(v, &root["repoUrl"]).unwrap_or_default(),
                     installed: v["installed"] == true,
                     enabled: v["enabled"] == true,
                     update: v["updateAvailable"] == true,
@@ -375,6 +412,14 @@ fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
                 continue;
             }
             let mut p = base.clone();
+            let profile = source.get("profile").filter(|v| v.is_object()).or_else(|| {
+                array(&manifest["sources"])
+                    .find(|v| v["id"] == id)?
+                    .get("profile")
+            });
+            if let Some(profile) = profile {
+                p.levels = super::quality::parse_catalog(profile).options;
+            }
             p.id = id;
             let title = string(&source["name"]);
             if !title.is_empty() {
@@ -403,4 +448,142 @@ fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
     }
     items.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(items)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_icon_keeps_signed_url_and_tracks_revisions() {
+        let mut online = Online::default();
+        let mut root = json!({
+            "repoUrl": "https://repo.example.test/catalog.json",
+            "availablePlatforms": [{
+                "id": "sample", "version": "1.0", "url": "https://repo.example.test/a.codaplugin",
+                "iconUrl": "https://cdn.example.test/a.PNG?sig=x%2Fy&size=48"
+            }]
+        });
+        assert!(online.apply_hub(&root, false));
+        let entry = &online.catalog[0];
+        assert!(!entry.installed && entry.avatar.is_empty() && online.plugins.is_empty());
+        let icon = entry.icon.clone();
+        assert!(icon.starts_with(
+            "/api/proxy/image?url=https%3A%2F%2Fcdn.example.test%2Fa.PNG%3Fsig%3Dx%252Fy%26size%3D48%23catalog-"
+        ));
+        root["stale"] = json!(true);
+        assert!(online.apply_hub(&root, true));
+        assert_eq!(online.catalog[0].icon, icon);
+        assert!(!online.apply_hub(&json!({"error":"offline"}), false));
+        assert_eq!(online.catalog[0].icon, icon);
+        root["repoUrl"] = json!("https://other.example.test/catalog.json");
+        root["stale"] = json!(false);
+        assert!(online.apply_hub(&root, false));
+        assert_ne!(online.catalog[0].icon, icon);
+        for (field, value) in [
+            ("version", "1.1"),
+            ("sha256", "new-digest"),
+            ("catalogUrl", "https://other.example.test/catalog.json"),
+            ("iconUrl", "https://other.example.test/b.webp"),
+        ] {
+            let old = online.catalog[0].icon.clone();
+            root["availablePlatforms"][0][field] = json!(value);
+            assert!(online.apply_hub(&root, true));
+            assert_ne!(online.catalog[0].icon, old);
+            assert!(!online.catalog[0].icon.is_empty());
+        }
+        assert!(online.apply_hub(&json!({"availablePlatforms":[]}), false));
+        assert!(online.catalog.is_empty());
+    }
+
+    #[test]
+    fn catalog_icon_never_falls_back_to_a_package_or_local_route() {
+        let mut item = json!({"url": "https://example.test/path.png?download"});
+        assert!(catalog_icon(&item, &Value::Null).is_none());
+        for icon in [
+            "",
+            "icons/a.png",
+            "/api/plugins/pack/icon",
+            "/api/proxy/image?url=https://example.test/a.png",
+            "file:///C:/a.png",
+            "http://example.test/a.png",
+            "https://user@example.test/a.png",
+            "https://example.test/a.png#other",
+            "https://example.test/a.codaplugin?filename=a.png",
+            "https://example.test/a.zip",
+            "https://example.test/a.svg",
+            "https://example.test/path.png",
+        ] {
+            item["iconUrl"] = json!(icon);
+            assert!(catalog_icon(&item, &Value::Null).is_none(), "{icon}");
+        }
+    }
+
+    #[test]
+    #[ignore = "需要配套 Bridge 和指定的 HTTPS 测试目录，仅加载目录及其公开图片"]
+    fn catalog_icons_decode_without_installation() {
+        use crate::online::{
+            challenge,
+            tests::{drain, TempDir},
+        };
+        use std::time::{Duration, Instant};
+        let Some(repo) = std::env::var("TEST_LAB_ICON_CATALOG")
+            .ok()
+            .filter(|url| !url.trim().is_empty())
+        else {
+            eprintln!("未指定 TEST_LAB_ICON_CATALOG，跳过联网验证");
+            return;
+        };
+        let exe = PathBuf::from(std::env::var_os("TEST_LAB_BRIDGE").expect("需要配套 Bridge"));
+        assert!(challenge::origin(&repo).is_some());
+        let temp = TempDir(
+            std::env::temp_dir().join(format!("Coda-Icons-{}", challenge::nonce().unwrap())),
+        );
+        fs::create_dir(&temp.0).unwrap();
+        let mut online = Online::default();
+        online.launch(exe, temp.0.clone());
+        drain(&mut online);
+        assert!(
+            online.ready && online.plugins.is_empty(),
+            "{}",
+            online.status
+        );
+        online.configure(&repo);
+        drain(&mut online);
+        assert!(!online.catalog.is_empty(), "{}", online.status);
+        let mut covers = crate::covers::Covers::default();
+        let mut decoded = 0;
+        for index in 0..online.catalog.len() {
+            let icon = online.catalog[index].icon.clone();
+            assert!(!icon.is_empty(), "目录第 {index} 项缺少可用图标");
+            assert!(online.cover(&icon).is_none());
+            drain(&mut online);
+            let path = online.cover(&icon).expect("图标代理读取失败");
+            assert_eq!(online.cover(&icon).as_ref(), Some(&path));
+            let id = index | (1usize << (usize::BITS - 1));
+            covers.request(id, &path);
+            let start = Instant::now();
+            loop {
+                if let Some((key, result)) = covers.poll() {
+                    assert_eq!(key, id);
+                    assert!(result.pixels.width > 0 && result.pixels.height > 0);
+                    decoded += 1;
+                    break;
+                }
+                assert!(!covers.missing(id) && start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        online.sync_plugins();
+        drain(&mut online);
+        assert!(!online.accepted && online.plugins.is_empty());
+        assert!(online
+            .catalog
+            .iter()
+            .all(|p| !p.installed && p.avatar.is_empty()));
+        if std::env::var_os("CODA_QA_FRAMES").is_some() {
+            crate::online::tests::platform_ui::capture_catalog(online).unwrap();
+        }
+        eprintln!("目录中 {decoded} 项图标均经过 Bridge 下载与 WIC 解码，未安装插件");
+    }
 }

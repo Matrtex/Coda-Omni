@@ -14,13 +14,34 @@ impl Model {
                 | Play(_)
                 | PlayAll
                 | Remote(..)
-                | Shelf(..)
+                | PlayLocalList(_)
+                | PlayShelf(..)
+                | PlayDiscovery(_)
+                | FlowPlay
                 | Choose(_)
         ) {
             self.shell.fetch = None;
+            self.online.likes.extend_queue = false;
+            self.online.stop_card_queue();
+        } else if matches!(c, QueuePlay(_)) {
+            self.online.cancel_pending_card();
         }
-        if matches!(c, Play(_) | QueuePlay(_) | Remote(..) | Clear) {
+        if matches!(
+            c,
+            Play(_)
+                | QueuePlay(_)
+                | Remote(..)
+                | Clear
+                | PlayLocalList(_)
+                | PlayShelf(..)
+                | PlayDiscovery(_)
+        ) {
             self.shell.flow.cancel_play();
+        }
+        if panel == Some(Panel::Quit) && self.shell.remember_close && matches!(c, Tray | Exit) {
+            self.shell.prefs.tray = c == Tray;
+            self.shell.prefs.exit = c == Exit;
+            self.save();
         }
         match c {
             Go(Page::Wall) if matches!(self.page, Page::Wall | Page::Search) => {
@@ -38,6 +59,7 @@ impl Model {
                 self.open_remote_detail(target);
             }
             Go(page) => self.navigate(page),
+            ToggleAdvanced => self.shell.advanced_sources = !self.shell.advanced_sources,
             Close if !self.shell.prefs.tray && !self.shell.prefs.exit => {
                 self.show_panel(Panel::Quit)
             }
@@ -47,26 +69,144 @@ impl Model {
                 self.shell.prefs.exit = i == 2;
                 self.save();
             }
-            Prefer(i) => {
-                self.shell.prefs.quality = match i {
-                    0 => "lossless",
-                    1 => "high",
-                    _ => "standard",
+            ToggleGroup(index) => {
+                if let Some(item) = self.online.shelves.get(index) {
+                    let key = crate::sidebar::group_key(item);
+                    if !self.shell.collapsed_groups.remove(&key) {
+                        self.shell.collapsed_groups.insert(key);
+                    }
                 }
-                .into();
-                self.save();
             }
+            LoginMethod(method) => {
+                if panel == Some(Panel::Qr) && !self.shell.leaving {
+                    self.online.select_login(method, self.light);
+                    self.shell.scroll_to = 0.;
+                    self.shell.offset = 0.;
+                    self.shell.focus = None;
+                    if self.online.sign_in.is_none() {
+                        self.hide_panel();
+                    }
+                }
+            }
+            PlatformQuality(index) | PlatformActions(index) => {
+                if let Some(p) = self.online.plugins.get(index) {
+                    self.shell.editing_source = Some(p.id.clone());
+                    self.show_panel(if matches!(c, PlatformQuality(_)) {
+                        Panel::PlatformQuality
+                    } else {
+                        Panel::PlatformActions
+                    });
+                }
+            }
+            Prefer(index, level) => {
+                if panel != Some(Panel::PlatformQuality) || self.shell.leaving {
+                    return;
+                }
+                let Some(p) = self.online.plugins.get(index).filter(|p| {
+                    p.enabled && !p.lx && self.shell.editing_source.as_ref() == Some(&p.id)
+                }) else {
+                    return;
+                };
+                if let Some(i) = level {
+                    let Some(q) = p.levels.get(i).filter(|q| q.available && q.selectable) else {
+                        return;
+                    };
+                    self.shell
+                        .prefs
+                        .platform_qualities
+                        .insert(p.id.clone(), q.id.clone());
+                } else {
+                    self.shell.prefs.platform_qualities.remove(&p.id);
+                }
+                self.save();
+                self.hide_panel();
+            }
+            ReleaseNotes | CopyQr(_) => self.shell.pending = Some(c),
+            RefreshQr(id) => self.online.refresh_qr(id),
             DesktopUpdate(refresh) => self.online.update_desktop(refresh),
             SyncLikes => self.online.sync_likes(),
+            ReviewOldLikes(show) => {
+                self.shell.old_likes_scope = show.then(|| self.online.selected.clone())
+            }
+            RestoreOldLikes => {
+                if self.shell.old_likes_scope.take().as_ref() == Some(&self.online.selected)
+                    && self.page == Page::Favorites
+                {
+                    let n = self.media.restore_old_likes(&self.online.selected);
+                    self.shell.notice(format!("已恢复 {n} 首本机收藏"));
+                    self.save();
+                }
+            }
             Sync(push) => self.sync_favorites(push),
             Proxy(key) => self.proxy_command(key),
-            Back => {
-                if let Some(p) = self.shell.back.pop() {
-                    self.navigate(p);
-                    if p == Page::Search {
-                        self.restore_search();
+            HotWord(i) => {
+                self.mosaic.library_only = false;
+                self.apply_hot_word(i);
+            }
+            Back if matches!(self.page, Page::Search | Page::Discover)
+                && self.shell.search_section != 0 =>
+            {
+                self.command(SearchSection(0))
+            }
+            Back => self.go_back(),
+            SearchSection(id) => {
+                self.shell.search_section = if self.shell.search_section == id {
+                    0
+                } else {
+                    id
+                };
+                self.target = 0.;
+                self.scroll = 0.;
+            }
+            RemoteFavorite(i, recommend) => {
+                if let Some(id) = self.prepare_remote(i, recommend) {
+                    self.command(Favorite(id));
+                }
+            }
+            DiscoveryAlbum(i) => self.open_remote_detail(self.online.discovery.get(i).cloned()),
+            ArtistRanking => {
+                self.navigate(Page::Remote);
+                self.shell.ranking = true;
+            }
+            MoreLikes => self.online.more_likes(),
+            PanelThumb | LyricArea | FilterChip(_) => {}
+            ArtistInfo => self.shell.show_bio = !self.shell.show_bio,
+            FollowArtist => {
+                if let Some(item) = self
+                    .shell
+                    .detail
+                    .as_ref()
+                    .filter(|s| s.kind == "artist" && !s.id.is_empty())
+                {
+                    let key = (item.source.clone(), item.id.clone());
+                    if self.shell.followed.remove(&key) {
+                        self.shell.notice("已取消关注");
+                    } else {
+                        self.shell.followed.insert(key);
+                        self.shell.notice("已关注歌手");
                     }
-                    self.shell.back.pop();
+                }
+            }
+            ReloadDetail => {
+                if let Some(shelf) = self.shell.detail.clone() {
+                    self.shell.fetch = None;
+                    self.online.open(shelf);
+                }
+            }
+            DetailPlay(shuffle) => {
+                if !self.online.songs.is_empty() {
+                    if shuffle != (self.media.mode == crate::media::PlayMode::Shuffle) {
+                        self.media.toggle_shuffle();
+                    }
+                    let first = if shuffle {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default();
+                        now.subsec_nanos() as usize % self.online.songs.len()
+                    } else {
+                        0
+                    };
+                    self.command(Remote(first, false));
                 }
             }
             Pop(p) => {
@@ -77,26 +217,18 @@ impl Model {
                 }
             }
             Dismiss => {
-                if panel == Some(Panel::Qr) {
-                    self.online.cancel_login();
-                }
                 if panel == Some(Panel::Disclaimer) {
                     self.shell.pending_files.clear();
                     self.shell.pending_install = None;
                 }
                 self.hide_panel();
             }
-            Block => {}
+            Block | Scrollbar(_) => {}
+            RememberClose => self.shell.remember_close = !self.shell.remember_close,
             Offset(d) => {
                 self.shell.prefs.offset = (self.shell.prefs.offset + d).clamp(-120, 120);
                 self.lyrics.reset(self.active() as f32 * crate::model::ROW);
-            }
-            Shift(d) => {
-                self.shell.shelf_start = self
-                    .shell
-                    .shelf_start
-                    .saturating_add_signed(d as isize)
-                    .min(self.shell.shelf_max)
+                self.save();
             }
             Input(Edit::Search) => {
                 if !matches!(self.page, Page::Search | Page::Wall) || self.stage.open {
@@ -175,8 +307,38 @@ impl Model {
                 self.cancel_resolution();
                 if self.shell.selection.contains(&i) {
                     self.media.play_list(&self.shell.selection, i);
+                    self.online.likes.extend_queue = self.page == Page::Favorites;
                 } else {
                     self.media.play(i);
+                }
+            }
+            PlayLocalList(i) => {
+                let Some(ids) = self
+                    .media
+                    .playlists
+                    .get(i)
+                    .map(|list| list.tracks.clone())
+                    .filter(|ids| !ids.is_empty())
+                else {
+                    self.shell.notice("歌单里还没有歌曲");
+                    return;
+                };
+                self.cancel_resolution();
+                self.media.play_list(&ids, ids[0]);
+            }
+            PlayShelf(i, result) => {
+                let entries = if result {
+                    &self.online.results
+                } else {
+                    &self.online.shelves
+                };
+                if let Some(s) = entries.get(i).cloned() {
+                    self.online.play_card(s);
+                }
+            }
+            PlayDiscovery(i) => {
+                if let Some(s) = self.online.discovery.get(i).cloned() {
+                    self.online.play_card(s);
                 }
             }
             PlayAll => {

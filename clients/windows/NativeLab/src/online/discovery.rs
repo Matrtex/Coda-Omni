@@ -60,7 +60,12 @@ fn parse(data: &mut Value, included: &[String]) -> Vec<Shelf> {
 impl Online {
     /// 空搜索框获焦时按需加载当前范围的热搜词，避免未滚动专辑墙时缺少热词。
     pub fn load_hot_words(&mut self) -> bool {
-        if !self.ready || !self.hot_words.is_empty() {
+        if !self.ready
+            || !self.hot_words.is_empty()
+            || self
+                .hot_requested
+                .is_some_and(|at| at.elapsed().as_secs() < 30)
+        {
             return false;
         }
         let scope = if self.selected.is_empty() {
@@ -73,7 +78,7 @@ impl Online {
         }
         let url = format!("/api/search/hot?sourceId={}", escape(scope));
         let expected = self.selected.clone();
-        self.submit(Group::Discovery, move |task| {
+        let sent = self.submit(Group::Discovery, move |task| {
             if let Ok(root) = task.http.get(&url) {
                 let mut words = Vec::<String>::new();
                 for kw in array(&root["keywords"])
@@ -95,7 +100,42 @@ impl Online {
                 })?;
             }
             Ok(())
-        })
+        });
+        if sent {
+            self.hot_requested = Some(std::time::Instant::now());
+        }
+        sent
+    }
+
+    // 在新发现页复用按来源隔离的流式搜索。只在切换主题时洗牌，不在逐帧重绘时重新打乱。
+    pub fn explore(&mut self, shuffle: bool) {
+        use std::hash::BuildHasher;
+        if !self.ready || !self.plugins.iter().any(|p| self.available(&p.id)) {
+            return;
+        }
+        if self.hot_words.is_empty() {
+            self.load_hot_words();
+            if !shuffle && self.explore_topic.is_empty() {
+                return;
+            }
+        }
+        if shuffle || self.explore_topic.is_empty() {
+            let random = std::collections::hash_map::RandomState::new();
+            self.explore_seed = random.hash_one(&self.explore_topic);
+            let mut choices: Vec<_> = self
+                .hot_words
+                .iter()
+                .filter(|s| !s.eq_ignore_ascii_case(&self.explore_topic))
+                .map(String::as_str)
+                .collect();
+            if choices.is_empty() {
+                choices.extend(SEEDS.iter().copied().filter(|s| *s != self.explore_topic));
+            }
+            self.explore_topic = choices[self.explore_seed as usize % choices.len()].to_owned();
+        }
+        if self.keyword != self.explore_topic {
+            self.search(&self.explore_topic.clone());
+        }
     }
 
     pub fn discover_albums(&mut self, cursor: usize) -> bool {
@@ -149,7 +189,8 @@ impl Online {
                         break;
                     }
                 }
-                let excess = o.discovery.len().saturating_sub(160);
+                // 与专辑墙上限一致，避免探索到第 161 张后每次翻页都淘汰首屏。
+                let excess = o.discovery.len().saturating_sub(240);
                 o.discovery.drain(0..excess);
             })
         });

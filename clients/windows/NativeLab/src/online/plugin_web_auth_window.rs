@@ -29,7 +29,7 @@ pub fn authorize(entry: &str, active: impl Fn() -> bool) -> Result<String> {
 
 fn run(entry: &str, active: impl Fn() -> bool, probe: bool) -> Result<String> {
     let challenge = Challenge::new(entry)?;
-    let root = std::env::temp_dir().join(format!("CodaNativeLab-Auth-{}", nonce()?));
+    let root = std::env::temp_dir().join(format!("{}-Auth-{}", env!("APP_PRODUCT"), nonce()?));
     fs::create_dir(&root).map_err(|_| INIT)?;
     let result = unsafe {
         match CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() {
@@ -75,7 +75,11 @@ impl Drop for Pane {
 impl Pane {
     unsafe fn new(title: &str, owner: Option<HWND>, probe: bool) -> WinResult<Rc<Self>> {
         let instance = GetModuleHandleW(None)?;
-        let class = w!("CodaNativeLabPluginWebAuthWindow");
+        let class = if crate::product::LAB {
+            w!("CodaNativeLabPluginWebAuthWindow")
+        } else {
+            w!("CodaOmniPluginWebAuthWindow")
+        };
         let desc = WNDCLASSW {
             hInstance: instance.into(),
             lpszClassName: class,

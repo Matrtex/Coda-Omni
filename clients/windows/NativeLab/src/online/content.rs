@@ -137,7 +137,13 @@ impl Online {
         self.keyword.clear();
         self.songs.clear();
         self.results.clear();
-        if !self.available(&shelf.source) {
+        // 指定歌曲的详情只校验其真实声源，首页筛选不影响历史和收藏中的跨平台跳转。
+        if !self
+            .plugins
+            .iter()
+            .any(|p| p.enabled && !p.lx && p.id == shelf.source)
+        {
+            self.status = "该音乐平台未启用，请前往音乐平台检查".into();
             return;
         }
         // 严格歌手路由：缺少精确歌手 ID 时拒绝按名字猜测跳转，避免进入同名歌手主页。
@@ -153,30 +159,7 @@ impl Online {
             .then(|| self.session_token(&shelf.source))
             .flatten();
         self.submit(Group::Search, move |task| {
-            let root = task.http.post(
-                "/api/detail",
-                &json!({
-                    "sourceId": shelf.source,
-                    "kind": shelf.kind,
-                    "id": shelf.id,
-                    "name": shelf.name
-                }),
-            )?;
-            let detail = &root["detail"];
-            if detail["sourceId"]
-                .as_str()
-                .is_some_and(|id| id != shelf.source)
-            {
-                return Err("详情来源不匹配");
-            }
-            let items = ["songs", "tracks", "hotSongs"]
-                .into_iter()
-                .map(|k| &detail[k])
-                .filter(|v| v.is_array())
-                .max_by_key(|v| array(v).count())
-                .ok_or("没有可用的曲目列表")?;
-            let tracks = songs(items, &shelf.source);
-            let results = shelves(detail, &shelf.source, false);
+            let (tracks, results) = legacy_detail(&task.http, &shelf)?;
             let expected_source = shelf.source.clone();
             task.deliver(move |o| {
                 if let Some((owner, epoch)) = &session {
@@ -191,6 +174,37 @@ impl Online {
     }
 }
 
+pub(super) fn legacy_detail(
+    client: &super::transport::Client,
+    shelf: &Shelf,
+) -> super::Result<(Vec<Song>, Vec<Shelf>)> {
+    let root = client.post(
+        "/api/detail",
+        &json!({
+            "sourceId": shelf.source,
+            "kind": shelf.kind,
+            "id": shelf.id,
+            "name": shelf.name
+        }),
+    )?;
+    let detail = &root["detail"];
+    if detail["sourceId"]
+        .as_str()
+        .is_some_and(|id| id != shelf.source)
+    {
+        return Err("详情来源不匹配");
+    }
+    let items = ["songs", "tracks", "hotSongs"]
+        .into_iter()
+        .map(|k| &detail[k])
+        .filter(|v| v.is_array())
+        .max_by_key(|v| array(v).count())
+        .ok_or("没有可用的曲目列表")?;
+    let tracks = songs(items, &shelf.source);
+    let results = shelves(detail, &shelf.source, false);
+    Ok((tracks, results))
+}
+
 impl Song {
     pub fn restored(source: String, id: String, t: &crate::media::Track) -> Self {
         Self {
@@ -201,6 +215,31 @@ impl Song {
             album: t.album.clone(),
             duration: t.duration,
             ..Self::default()
+        }
+    }
+
+    // 同一会话内的分页摘要可能省略封面、跳转标识或插件解析参数。
+    pub fn fill_missing(&mut self, old: &Self) {
+        if self.id != old.id || self.source != old.source {
+            return;
+        }
+        for (new, previous) in [
+            (&mut self.cover, &old.cover),
+            (&mut self.artist_id, &old.artist_id),
+            (&mut self.album_id, &old.album_id),
+            (&mut self.artist, &old.artist),
+            (&mut self.album, &old.album),
+            (&mut self.title, &old.title),
+        ] {
+            if new.trim().is_empty() {
+                new.clone_from(previous);
+            }
+        }
+        if self.duration <= 0. {
+            self.duration = old.duration;
+        }
+        if self.data.is_null() {
+            self.data.clone_from(&old.data);
         }
     }
 
@@ -281,6 +320,37 @@ pub(super) fn songs(items: &Value, source: &str) -> Vec<Song> {
         .collect()
 }
 
+fn biography(item: &Value) -> String {
+    let mut parts = Vec::new();
+    let aliases = array(&item["aliases"])
+        .chain(array(&item["alias"]))
+        .take(4)
+        .filter_map(|v| v.as_str())
+        .collect::<Vec<_>>();
+    if !aliases.is_empty() {
+        parts.push(format!("别名 {}", aliases.join(" / ")));
+    }
+    if let Some(fans) = item["fansCount"]
+        .as_u64()
+        .or_else(|| item["fanCount"].as_u64())
+    {
+        parts.push(format!("{fans} 位听众关注"));
+    }
+    if let Some(desc) = ["description", "briefDesc", "bio"]
+        .iter()
+        .filter_map(|k| item[*k].as_str())
+        .find(|s| !s.trim().is_empty())
+    {
+        parts.push(
+            desc.trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(500)
+                .collect(),
+        );
+    }
+    parts.join(" · ").chars().take(600).collect()
+}
 pub(super) fn shelves(row: &Value, source: &str, account: bool) -> Vec<Shelf> {
     let mut entries = Vec::new();
     for (key, kind) in [
@@ -347,6 +417,12 @@ pub(super) fn shelves(row: &Value, source: &str, account: bool) -> Vec<Shelf> {
                 cover: string(&item["coverUrl"]),
                 kind: kind.into(),
                 track_count,
+                group: string(&item["groupName"]),
+                bio: biography(item),
+                personalized: item["isPersonalized"].as_bool().unwrap_or(false),
+                play_count: item["playCount"]
+                    .as_u64()
+                    .or_else(|| item["playCount"].as_str()?.parse().ok()),
                 artist_id,
                 account,
             });

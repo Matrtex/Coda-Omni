@@ -154,28 +154,6 @@ fn round_stroke(factory: &ID2D1Factory) -> Result<ID2D1StrokeStyle> {
     unsafe { factory.CreateStrokeStyle(&props, None) }
 }
 
-/// 绘制与 SidebarView 声源选择器一致的上下双箭头（8×11 矢量坐标）。
-pub fn draw_dual_chevron(dc: &ID2D1DeviceContext, r: Rect, color: D2D1_COLOR_F) -> Result<()> {
-    unsafe {
-        let factory = dc.GetFactory()?;
-        let style = round_stroke(&factory)?;
-        let brush = dc.CreateSolidColorBrush(&color, None)?;
-        let cx = (r.left + r.right) * 0.5;
-        let cy = (r.top + r.bottom) * 0.5;
-        let sx = ((r.right - r.left) / 8.).min((r.bottom - r.top) / 11.);
-        let pt = |x: f32, y: f32| Vector2 {
-            X: cx + (x - 4.) * sx,
-            Y: cy + (y - 5.5) * sx,
-        };
-        let stroke = 1.35 * sx;
-        dc.DrawLine(pt(1., 4.2), pt(4., 1.2), &brush, stroke, Some(&style));
-        dc.DrawLine(pt(4., 1.2), pt(7., 4.2), &brush, stroke, Some(&style));
-        dc.DrawLine(pt(1., 6.8), pt(4., 9.8), &brush, stroke, Some(&style));
-        dc.DrawLine(pt(4., 9.8), pt(7., 6.8), &brush, stroke, Some(&style));
-    }
-    Ok(())
-}
-
 /// 绘制与 SidebarView 弹层选中行一致的圆润对勾（11×10 矢量坐标）。
 pub fn draw_checkmark(dc: &ID2D1DeviceContext, r: Rect, color: D2D1_COLOR_F) -> Result<()> {
     unsafe {
@@ -327,6 +305,7 @@ impl Icons {
         r: Rect,
         size: f32,
         color: D2D1_COLOR_F,
+        clip: bool,
     ) -> Result<bool> {
         let Some(glyph) = resolve(s) else {
             return Ok(false);
@@ -351,11 +330,31 @@ impl Icons {
             } else {
                 transform(factor, left, top)
             };
+            let mask = if clip {
+                Some(shape.cast::<ID2D1Geometry>()?)
+            } else {
+                None
+            };
             dc.SetTransform(&(delta * old));
+            // 原版在填色和银盐层外再套一次同形遮罩，细小星标的边缘覆盖率受它影响。
+            if let Some(mask) = mask {
+                let mut layer = D2D1_LAYER_PARAMETERS1 {
+                    contentBounds: crate::paint::rect(0., 0., 24., 24.),
+                    geometricMask: std::mem::ManuallyDrop::new(Some(mask)),
+                    maskTransform: transform(1., 0., 0.),
+                    opacity: 1.,
+                    ..Default::default()
+                };
+                dc.PushLayer(&layer, None);
+                std::mem::ManuallyDrop::drop(&mut layer.geometricMask);
+            }
             self.brush.SetColor(&color);
             dc.FillGeometry(shape, &self.brush, None);
             grain.SetOpacity(color.a * if light { 0.14 } else { 0.12 });
             dc.FillGeometry(shape, grain, None);
+            if clip {
+                dc.PopLayer();
+            }
             dc.SetTransform(&old);
         }
         Ok(true)

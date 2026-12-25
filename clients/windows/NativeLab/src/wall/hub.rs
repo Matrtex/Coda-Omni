@@ -201,7 +201,7 @@ impl Model {
         self.shell.query.clear();
         self.shell.local_search = None;
         self.shell.selection.clear();
-        self.shell.shelf_start = 0;
+        self.shell.carousels = Default::default();
         self.mosaic.draft_empty = None;
         self.mosaic.hot_offset = 0.;
         self.online.search("");
@@ -239,7 +239,7 @@ pub(super) fn draw_stroke_rounded(
     Ok(())
 }
 
-fn push_horizontal_fade(p: &Paint, bounds: Rect, mode: EdgeFade) -> Result<bool> {
+pub(crate) fn push_horizontal_fade(p: &Paint, bounds: Rect, mode: EdgeFade) -> Result<bool> {
     if mode == EdgeFade::None {
         return Ok(false);
     }
@@ -313,18 +313,25 @@ impl crate::view::Scene {
         let clear_rect = clear_button_rect(box_rect);
         m.mosaic.clear_rect = show_clear.then_some(clear_rect);
 
-        self.p.fill(box_rect, 20., pal.input_bg.0, pal.input_bg.1);
-        if focused {
+        let focus = m.mosaic.reveal.focus;
+        self.p.fill(
+            box_rect,
+            20.,
+            pal.input_bg.0,
+            pal.input_bg.1 + (1. - pal.input_bg.1) * focus,
+        );
+        if let Some((col, a)) = pal.input_edge {
+            draw_stroke_rounded(&self.p, box_rect, 20., col, a * (1. - focus), 0.9)?;
+        }
+        if focus > 0. {
             draw_stroke_rounded(
                 &self.p,
                 box_rect,
                 20.,
                 pal.focus_ring.0,
-                pal.focus_ring.1,
+                pal.focus_ring.1 * focus,
                 pal.focus_thickness,
             )?;
-        } else if let Some((col, a)) = pal.input_edge {
-            draw_stroke_rounded(&self.p, box_rect, 20., col, a, 0.9)?;
         }
         self.p.text(
             "\u{e721}",
@@ -335,7 +342,7 @@ impl crate::view::Scene {
             pal.text_tertiary.1,
         )?;
         let text_w = (box_rect.right - box_rect.left - if show_clear { 76. } else { 54. }).max(60.);
-        let (display, ink_col, ink_a) = if showing_results || !m.shell.query.trim().is_empty() {
+        let (display, ink_col, ink_a) = if !input_empty {
             (
                 m.shell.query.as_str(),
                 pal.text_primary.0,
@@ -349,7 +356,7 @@ impl crate::view::Scene {
             )
         };
         self.p.text(
-            if focused { "" } else { display },
+            if focused && !input_empty { "" } else { display },
             rect(box_rect.left + 40., box_rect.top, text_w, 40.),
             13.5,
             Text,
@@ -390,10 +397,12 @@ impl crate::view::Scene {
             );
             let action = Action::LibraryScope(local);
             let active = m.mosaic.library_only == local;
+            let hit = part;
+            let (part, h, d) = m.effect(crate::interactions::Kind::Button, action, hit);
             let (bg_col, bg_a) = if active {
                 pal.scope_selected
             } else {
-                (pal.text_primary.0, 0.08 * response(m, part, action))
+                (pal.text_primary.0, 0.08 * h + 0.12 * d)
             };
             if bg_a > 0. {
                 self.p.fill(part, 14., bg_col, bg_a);
@@ -404,7 +413,7 @@ impl crate::view::Scene {
                 pal.text_secondary
             };
             self.p.text(caption, part, 12., Center, fg_col, fg_a)?;
-            m.register(part, action);
+            m.register(hit, action);
         }
 
         self.draw_hot_words(
@@ -412,7 +421,7 @@ impl crate::view::Scene {
             box_rect,
             scope,
             pal,
-            focused,
+            focused && !m.mosaic.search_blurred,
             input_empty,
             showing_results,
         )?;
@@ -467,13 +476,18 @@ impl crate::view::Scene {
     ) -> Result<()> {
         m.mosaic.hot_rects.clear();
         m.mosaic.hot_strip = None;
-        if !should_show_hot_words(
+        let visible = should_show_hot_words(
             focused,
             input_empty,
             m.mosaic.library_only,
             showing_results,
             m.online.hot_words.len(),
-        ) {
+        );
+        let opacity = m.mosaic.reveal.words;
+        if !visible {
+            m.mosaic.cancel_hot();
+        }
+        if opacity <= 0. || showing_results || m.online.hot_words.is_empty() {
             m.mosaic.hot_max = 0.;
             return Ok(());
         }
@@ -492,10 +506,13 @@ impl crate::view::Scene {
         let max_offset = (total_w - (strip.right - strip.left)).max(0.);
         m.mosaic.hot_max = max_offset;
         m.mosaic.hot_offset = m.mosaic.hot_offset.clamp(0., max_offset);
-        m.mosaic.hot_strip = Some(strip);
+        m.mosaic.hot_strip = visible.then_some(strip);
 
         let fade_mode = hot_edge_fade(m.mosaic.hot_offset, max_offset);
         self.p.clip(strip);
+        if opacity < 1. {
+            self.p.layer(strip, 0., opacity)?;
+        }
         let layered = push_horizontal_fade(&self.p, strip, fade_mode)?;
         let mut x = strip.left - m.mosaic.hot_offset;
         let words = m.online.hot_words.clone();
@@ -506,12 +523,26 @@ impl crate::view::Scene {
             if chip.right < strip.left || chip.left > strip.right {
                 continue;
             }
-            let hovered = inside(chip, m.cursor.0, m.cursor.1);
+            let action = Action::Do(Cmd::HotWord(i));
+            let down = m.mosaic.word_down(i);
+            if visible {
+                m.mosaic.hot_rects.push((i, chip));
+                let mut hit = chip;
+                hit.left = hit.left.max(strip.left);
+                hit.right = hit.right.min(strip.right);
+                m.register(hit, action);
+            }
+            let (chip, hover, _) = m.effect(crate::interactions::Kind::Button, action, chip);
+            let chip = if down {
+                crate::interactions::scaled(chip, 0.94, 0.)
+            } else {
+                chip
+            };
             self.p.fill(
                 chip,
                 13.,
                 pal.chip_bg.0,
-                if hovered { 1. } else { pal.chip_bg.1 },
+                pal.chip_bg.1 + (1. - pal.chip_bg.1) * hover.min(1.),
             );
             self.p.edge(chip, 13., pal.chip_edge.0, pal.chip_edge.1);
             self.p.text(
@@ -522,10 +553,11 @@ impl crate::view::Scene {
                 pal.text_primary.0,
                 pal.text_primary.1,
             )?;
-            m.mosaic.hot_rects.push((i, chip));
-            m.register(chip, Action::Do(Cmd::Block));
         }
         if layered {
+            self.p.pop();
+        }
+        if opacity < 1. {
             self.p.pop();
         }
         self.p.unclip();

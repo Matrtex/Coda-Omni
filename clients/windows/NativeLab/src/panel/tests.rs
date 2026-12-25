@@ -67,3 +67,34 @@ fn note_is_local_and_cannot_move_to_a_new_track() {
     m.online.cancel_playback();
     assert!(m.online.local_notes.is_empty());
 }
+
+#[test]
+fn overlay_panel_keeps_floating_drawer_off_stage_and_skips_stage_inline_modes() {
+    let mut m = Model::fixture();
+    // 浮动播放条在非舞台打开队列：仍作为独立浮层抽屉展示。
+    m.show_panel(Panel::Queue);
+    assert_eq!(overlay_panel(&m), Some(Panel::Queue));
+
+    // 主舞台打开后，评论/队列交由舞台右栏内联，不再以浮层抽屉绘制；音质与定时仍走浮层。
+    m.click(Action::Stage);
+    m.tick(0.5);
+    m.show_panel(Panel::Comments);
+    assert_eq!(overlay_panel(&m), None);
+    m.show_panel(Panel::Queue);
+    assert_eq!(overlay_panel(&m), None);
+    m.show_panel(Panel::Quality);
+    assert_eq!(overlay_panel(&m), Some(Panel::Quality));
+    m.show_panel(Panel::Sleep);
+    assert_eq!(overlay_panel(&m), Some(Panel::Sleep));
+}
+
+#[test]
+fn centered_popover_animates_scale_and_glide_into_rest_rect() {
+    let entering = centered_popover_rect(1300., 840., 300., 200., 0.);
+    let settled = centered_popover_rect(1300., 840., 300., 200., 1.);
+    assert!((settled.left - 500.).abs() < 1e-3);
+    assert!((settled.top - 320.).abs() < 1e-3);
+    assert!((settled.right - settled.left - 300.).abs() < 1e-3);
+    assert!((entering.right - entering.left) < (settled.right - settled.left));
+    assert!(entering.top > settled.top);
+}

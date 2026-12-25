@@ -107,8 +107,8 @@ impl Scene {
                                     is_close: bool|
              -> Result<()> {
                 m.register(slot, action);
-                let (_, hover, press) = m.effect(Kind::Button, action, slot);
-                let s = row_scale * (1. + 0.08 * hover - 0.09 * press);
+                let (lift, hover, _) = m.effect(Kind::Caption, action, slot);
+                let s = row_scale * (lift.right - lift.left) / (slot.right - slot.left).max(1.);
                 let face = scaled(slot, s, 0.);
                 if hover > 0.001 {
                     if is_close {

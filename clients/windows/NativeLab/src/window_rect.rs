@@ -191,7 +191,8 @@ thread_local! {
 
 pub fn remember_controls(m: &crate::model::Model) {
     use crate::{model::Action, shell::Cmd};
-    let free = m.shell.panel.is_none() && m.shell.edit.is_none();
+    let free = (m.shell.panel.is_none() || crate::stage::inline_panel(m).is_some())
+        && m.shell.edit.is_none();
     let maximize = m
         .hotspots
         .iter()

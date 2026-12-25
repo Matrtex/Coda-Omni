@@ -1,4 +1,5 @@
 // 原生文件选择、输入法编辑框、通知区域、快捷键和无标题栏窗口行为。
+mod qr_image;
 mod tray;
 use super::*;
 use crate::shell::{Cmd, Edit, Panel};
@@ -16,38 +17,10 @@ pub fn taskbar_created() -> u32 {
 thread_local! {
     pub static CUSTOM: std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
 }
-unsafe fn pick(hwnd: HWND, c: Cmd) -> Result<Vec<PathBuf>> {
-    let picker: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-    let mut options =
-        picker.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | FOS_DONTADDTORECENT;
-    if matches!(c, Cmd::Folder | Cmd::Migrate) {
-        options |= FOS_PICKFOLDERS;
-    } else {
-        let spec = if c == Cmd::PluginFile {
-            Common::COMDLG_FILTERSPEC {
-                pszName: w!("音乐插件"),
-                pszSpec: w!("*.codaplugin;*.qplug;*.js"),
-            }
-        } else {
-            Common::COMDLG_FILTERSPEC {
-                pszName: w!("音乐文件"),
-                pszSpec: w!("*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.aac;*.wma"),
-            }
-        };
-        picker.SetFileTypes(&[spec])?;
-    }
-    picker.SetOptions(options)?;
-    picker.Show(Some(hwnd))?;
-    let files = picker.GetResults()?;
-    let mut all = vec![];
-    for i in 0..files.GetCount()? {
-        let path = files.GetItemAt(i)?.GetDisplayName(SIGDN_FILESYSPATH)?;
-        let name = OsString::from_wide(path.as_wide());
-        CoTaskMemFree(Some(path.as_ptr().cast()));
-        all.push(name.into());
-    }
-    Ok(all)
-}
+pub mod cursor;
+mod picker;
+mod search;
+use picker::pick;
 thread_local! {pub static STAGE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 thread_local! { static FIELD_LIGHT:std::cell::Cell<bool>=const{std::cell::Cell::new(true)}; }
 pub unsafe fn edit_brush(w: WPARAM) -> LRESULT {
@@ -88,6 +61,7 @@ pub(crate) unsafe fn composing(hwnd: HWND) -> bool {
     active
 }
 struct Field {
+    transparent: bool,
     dpi: i32,
     geometry: [i32; 4],
     hwnd: HWND,
@@ -162,11 +136,16 @@ impl Host {
         } else {
             [(r.right - width) / 2, (r.bottom - h) / 2, width, h]
         };
+        let proxy;
         let initial = match kind {
             Edit::Search => &m.shell.query,
             Edit::Hub => &m.online.hub,
             Edit::Rename(i) => m.media.playlists.get(i).map_or("", |p| &p.name),
-            Edit::Create | Edit::Proxy | Edit::Note(_) => "",
+            Edit::Proxy => {
+                proxy = m.online.proxy.address();
+                &proxy
+            }
+            Edit::Create | Edit::Note(_) => "",
         };
         // 无重定向窗口中的系统编辑框用分层子窗口呈现，保留系统选区和输入法。
         let mut style = if kind == Edit::Search {
@@ -191,8 +170,9 @@ impl Host {
             None,
             None,
         )?;
+        let transparent = kind == Edit::Search && initial.is_empty();
         if CUSTOM.get() {
-            if let Err(error) = SetLayeredWindowAttributes(field, COLORREF(0), 255, LWA_ALPHA) {
+            if let Err(error) = search::layer(field, transparent) {
                 let _ = DestroyWindow(field);
                 return Err(error);
             }
@@ -206,6 +186,7 @@ impl Host {
         );
         SendMessageW(field, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
         self.field = Some(Field {
+            transparent,
             dpi: scale,
             geometry: [x, y, width, h],
             hwnd: field,
@@ -217,8 +198,46 @@ impl Host {
     }
     pub unsafe fn editing(&mut self, msg: &MSG, m: &mut Model) -> bool {
         let Some(field) = &self.field else {
+            m.mosaic.cancel_hot();
             return false;
         };
+        let point = || {
+            let scale = 96. / GetDpiForWindow(self.hwnd).max(96) as f32;
+            let inset = margin(self.hwnd) as f32;
+            (
+                (msg.lParam.0 as i16 as f32 - inset) * scale,
+                ((msg.lParam.0 >> 16) as i16 as f32 - inset) * scale,
+            )
+        };
+        if m.mosaic.holding_hot() {
+            if field.kind != Edit::Search
+                || msg.message == CAPTURE_LOST
+                || msg.message == WM_KEYDOWN
+            {
+                m.mosaic.cancel_hot();
+            } else if msg.hwnd == self.hwnd && matches!(msg.message, WM_MOUSEMOVE | WM_LBUTTONUP) {
+                let (x, y) = point();
+                if msg.message == WM_MOUSEMOVE {
+                    m.mosaic.move_hot(x, y);
+                } else if let Some(i) = m.mosaic.finish_hot(x, y) {
+                    if m.apply_hot_word(i) {
+                        self.field = None;
+                        m.shell.edit = None;
+                        let _ = SetFocus(Some(self.hwnd));
+                    }
+                }
+                return true;
+            }
+        }
+        if msg.hwnd == field.hwnd
+            && msg.message == WM_KEYDOWN
+            && msg.wParam.0 == VK_A.0 as usize
+            && GetKeyState(VK_CONTROL.0 as i32) < 0
+            && !composing(field.hwnd)
+        {
+            SendMessageW(field.hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            return true;
+        }
         if msg.hwnd == field.hwnd
             && msg.message == WM_KEYDOWN
             && [VK_ESCAPE.0, VK_RETURN.0].contains(&(msg.wParam.0 as u16))
@@ -234,15 +253,17 @@ impl Host {
         } else if msg.hwnd != self.hwnd || msg.message != WM_LBUTTONDOWN {
             return false;
         } else if field.kind == Edit::Search {
-            let scale = 96. / GetDpiForWindow(self.hwnd).max(96) as f32;
-            let x = (msg.lParam.0 as i16 as f32 - margin(self.hwnd) as f32) * scale;
-            let y = ((msg.lParam.0 >> 16) as i16 as f32 - margin(self.hwnd) as f32) * scale;
-            if let Some(i) = m.mosaic.hot_word_at(x, y) {
-                m.apply_hot_word(i);
+            let (x, y) = point();
+            if m.mosaic.begin_hot(x, y) {
+                let _ = SetCapture(self.hwnd);
+                return true;
             } else if m.mosaic.clear_button_hit(x, y) {
                 m.clear_search_hub();
                 let _ = SetWindowTextW(field.hwnd, w!(""));
                 m.mosaic.set_draft_empty(Some(true));
+                return true;
+            } else if m.hit(x, y) == Some(Action::Do(Cmd::Input(Edit::Search))) {
+                let _ = SetFocus(Some(field.hwnd));
                 return true;
             } else {
                 self.field = None;
@@ -285,50 +306,6 @@ impl Host {
         }
         self.keys = true;
     }
-    pub unsafe fn sync_search(&mut self, m: &mut Model) -> bool {
-        let Some(field) = self.field.as_mut() else {
-            return false;
-        };
-        let dpi = GetDpiForWindow(self.hwnd).max(96) as i32;
-        if dpi != field.dpi {
-            let font = field_font(field.kind, dpi);
-            if !font.is_invalid() {
-                SendMessageW(
-                    field.hwnd,
-                    WM_SETFONT,
-                    Some(WPARAM(font.0 as usize)),
-                    Some(LPARAM(1)),
-                );
-                let _ = DeleteObject(field.font.into());
-                field.font = font;
-                field.dpi = dpi;
-            }
-        }
-        let mut r = RECT::default();
-        let _ = GetClientRect(self.hwnd, &mut r);
-        let bounds = if field.kind == Edit::Search {
-            search_geometry(r.right, dpi, margin(self.hwnd))
-        } else {
-            let (w, h) = (442 * dpi / 96, 35 * dpi / 96);
-            [(r.right - w) / 2, (r.bottom - h) / 2, w, h]
-        };
-        let changed = bounds != field.geometry;
-        if changed {
-            let [x, y, w, h] = bounds;
-            let _ = SetWindowPos(field.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
-            field.geometry = bounds;
-        }
-        if field.kind != Edit::Search {
-            return changed;
-        }
-        let empty = GetWindowTextLengthW(field.hwnd) == 0;
-        let before = m.mosaic.is_input_empty(&m.shell.query);
-        m.mosaic.set_draft_empty(Some(empty));
-        if empty && !before && !m.mosaic.library_only {
-            m.online.load_hot_words();
-        }
-        before != empty || changed
-    }
     pub unsafe fn sync(&mut self, m: &mut Model) {
         STAGE.set(m.stage.open || m.shell.panel.is_some());
         match m.shell.pending.take() {
@@ -359,6 +336,34 @@ impl Host {
                     m.shell.notice("无法打开输入框");
                 }
             }
+            Some(Cmd::CopyQr(id)) => {
+                if let Some((current, path)) = &m.online.qr {
+                    if *current == id
+                        && m.shell.panel == Some(Panel::Qr)
+                        && !m.online.refreshing_qr()
+                    {
+                        m.shell
+                            .notice(if qr_image::copy(self.hwnd, path).is_some() {
+                                "已复制二维码，请勿发给他人"
+                            } else {
+                                "无法复制二维码，请稍后重试"
+                            });
+                    }
+                }
+            }
+            Some(Cmd::ReleaseNotes) => {
+                let result = ShellExecuteW(
+                    Some(self.hwnd),
+                    w!("open"),
+                    w!("https://github.com/Matrtex/Coda-Omni/releases"),
+                    None,
+                    None,
+                    SW_SHOWNORMAL,
+                );
+                if result.0 as usize <= 32 {
+                    m.shell.notice("无法打开发行页面");
+                }
+            }
             Some(Cmd::Minimize) => {
                 let _ = ShowWindow(self.hwnd, SW_MINIMIZE);
             }
@@ -384,8 +389,14 @@ impl Host {
                 let _ = DestroyWindow(self.hwnd);
                 return;
             }
-            Some(Cmd::Desktop) => m.shell.prefs.desktop = !m.shell.prefs.desktop,
-            Some(Cmd::Pin) => m.shell.prefs.pinned = !m.shell.prefs.pinned,
+            Some(Cmd::Desktop) => {
+                m.shell.prefs.desktop = !m.shell.prefs.desktop;
+                m.save();
+            }
+            Some(Cmd::Pin) => {
+                m.shell.prefs.pinned = !m.shell.prefs.pinned;
+                m.save();
+            }
             _ => {}
         }
         if self.pinned != m.shell.prefs.pinned {
@@ -430,8 +441,49 @@ impl Drop for Host {
         }
     }
 }
+// 先处理物理媒体键，不改变输入框选区或提交正在组合的文字。按住时忽略重复触发。
+pub fn media_key(msg: &MSG, m: &mut Model) -> bool {
+    if msg.message != WM_KEYDOWN {
+        return false;
+    }
+    let action = match VIRTUAL_KEY(msg.wParam.0 as u16) {
+        VK_MEDIA_PLAY_PAUSE => Action::Toggle,
+        VK_MEDIA_NEXT_TRACK => Action::Step(1),
+        VK_MEDIA_PREV_TRACK => Action::Step(-1),
+        VK_MEDIA_STOP if m.playing() => Action::Toggle,
+        VK_MEDIA_STOP => return true,
+        _ => return false,
+    };
+    if msg.lParam.0 & (1 << 30) == 0 {
+        m.click(action);
+    }
+    true
+}
 pub fn keyboard(m: &mut Model, key: VIRTUAL_KEY) -> bool {
     let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+    if matches!(
+        m.shell.panel,
+        Some(Panel::PlatformQuality | Panel::PlatformActions | Panel::Qr)
+    ) {
+        match key {
+            VK_TAB | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT => {
+                let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+                m.move_menu_focus(matches!(key, VK_UP | VK_LEFT) || (key == VK_TAB && shift));
+                return true;
+            }
+            VK_RETURN | VK_SPACE => {
+                if let Some(action) = m
+                    .shell
+                    .focus
+                    .filter(|a| m.hotspots.iter().any(|(_, b)| a == b))
+                {
+                    m.click(action);
+                }
+                return true;
+            }
+            _ => {}
+        }
+    }
     match key {
         VK_O if ctrl => m.command(Cmd::Files),
         VK_F | VK_K if ctrl => m.command(Cmd::Input(Edit::Search)),
@@ -458,11 +510,6 @@ pub fn keyboard(m: &mut Model, key: VIRTUAL_KEY) -> bool {
         VK_LEFT | VK_RIGHT if !m.stage.open && m.page == model::Page::Flow => {
             m.command(Cmd::Flow(if key == VK_LEFT { -1 } else { 1 }))
         }
-        VK_MEDIA_STOP => {
-            if m.playing() {
-                m.click(Action::Toggle);
-            }
-        }
         VK_UP | VK_DOWN => {
             m.media
                 .set_volume(m.media.volume() + if key == VK_UP { 0.05 } else { -0.05 });
@@ -481,93 +528,19 @@ pub fn menu(m: &mut Model, x: f32, y: f32) {
         m.shell.micro.hud = 0.95;
         return;
     }
+    if let Some(Action::Do(
+        Cmd::Remote(i, rec) | Cmd::SongDetail(i, rec, _) | Cmd::RemoteFavorite(i, rec),
+    )) = m.hit(x, y)
+    {
+        if let Some(id) = m.prepare_remote(i, rec) {
+            m.show_panel(Panel::Track(id));
+        }
+        return;
+    }
     if let Some(Action::Do(Cmd::Play(i) | Cmd::QueuePlay(i)) | Action::Select(i)) = m.hit(x, y) {
         m.show_panel(Panel::Track(i));
     }
 }
 
 #[cfg(test)]
-#[test]
-fn search_field_stays_inside_capsule_across_mixed_dpi() {
-    for dpi in [96, 120, 144, 168, 192] {
-        for inset in [0, (10. * dpi as f32 / 96.).round() as i32] {
-            let scale = dpi as f32 / 96.;
-            let width = (1280. * scale) as i32 + inset * 2;
-            let [x, y, w, h] = search_geometry(width, dpi, inset);
-            let r = crate::wall::hub::search_input_rect(1280.);
-            assert!(((x - inset) as f32 - r.left * scale).abs() <= 0.51);
-            assert!(((x + w - inset) as f32 - r.right * scale).abs() <= 1.01);
-            assert!(
-                (y - inset) as f32 >= r.top * scale && ((y + h - inset) as f32) <= r.bottom * scale
-            );
-        }
-    }
-}
-
-#[cfg(test)]
-#[test]
-#[ignore = "在隐藏的无重定向窗口内验证系统编辑控件"]
-fn search_edit_preserves_utf16_selection_on_resize() -> Result<()> {
-    use windows::Win32::UI::Controls::EM_GETSEL;
-    unsafe {
-        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
-        let name = w!("CodaOmni.SearchEditTest");
-        let wc = WNDCLASSW {
-            hInstance: instance,
-            lpszClassName: name,
-            lpfnWndProc: Some(procedure),
-            ..Default::default()
-        };
-        assert_ne!(RegisterClassW(&wc), 0);
-        CUSTOM.set(true);
-        let hwnd = CreateWindowExW(
-            WS_EX_NOREDIRECTIONBITMAP,
-            name,
-            name,
-            WS_OVERLAPPEDWINDOW,
-            0,
-            0,
-            1300,
-            840,
-            None,
-            None,
-            Some(instance),
-            None,
-        )?;
-        let mut host = Host::new(hwnd);
-        let mut model = Model::new();
-        host.field(Edit::Search, &model)?;
-        let edit = host.field.as_ref().unwrap().hwnd;
-        assert_ne!(
-            GetWindowLongPtrW(edit, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize,
-            0
-        );
-        SetWindowTextW(edit, w!("曲目🎧搜索"))?;
-        assert!(host.sync_search(&mut model));
-        assert_eq!(model.mosaic.draft_empty, Some(false));
-        SendMessageW(edit, EM_SETSEL, Some(WPARAM(2)), Some(LPARAM(4)));
-        SetWindowPos(hwnd, None, 0, 0, 1720, 960, SWP_NOZORDER | SWP_NOACTIVATE)?;
-        assert!(host.sync_search(&mut model));
-        assert_eq!(SendMessageW(edit, EM_GETSEL, None, None).0, 2 | (4 << 16));
-        let mut rect = RECT::default();
-        GetWindowRect(edit, &mut rect)?;
-        let mut pos = POINT {
-            x: rect.left,
-            y: rect.top,
-        };
-        assert!(ScreenToClient(hwnd, &mut pos).as_bool());
-        assert_eq!(
-            [pos.x, pos.y, rect.right - rect.left, rect.bottom - rect.top],
-            host.field.as_ref().unwrap().geometry
-        );
-        assert_eq!(GetWindowTextLengthW(edit), 6);
-        SetWindowTextW(edit, w!(""))?;
-        assert!(host.sync_search(&mut model));
-        assert_eq!(model.mosaic.draft_empty, Some(true));
-        drop(host);
-        DestroyWindow(hwnd)?;
-        UnregisterClassW(name, Some(instance))?;
-        CUSTOM.set(false);
-    }
-    Ok(())
-}
+mod tests;

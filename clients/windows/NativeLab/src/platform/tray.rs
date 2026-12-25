@@ -212,10 +212,12 @@ pub fn dispatch(cmd: usize, m: &mut Model, desktop: &mut Desktop) -> Outcome {
         CMD_VOL_0 => set_volume_with_hud(m, 0.0),
         CMD_LYRICS => {
             m.shell.prefs.desktop = !m.shell.prefs.desktop;
+            m.save();
         }
         CMD_LYRICS_LOCK => {
             if !m.shell.prefs.desktop {
                 m.shell.prefs.desktop = true;
+                m.save();
             }
             if desktop.toggle_lock() {
                 m.shell.notice("桌面歌词已锁定穿透，可在右下角托盘菜单解锁");

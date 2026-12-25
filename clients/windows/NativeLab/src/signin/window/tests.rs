@@ -1,0 +1,263 @@
+// 使用虚构资料验证隐藏登录窗口的控件、键盘操作、缩放与深浅色绘制。
+use super::*;
+use windows::Win32::UI::Controls::{EM_CANUNDO, EM_GETPASSWORDCHAR};
+
+#[test]
+fn direct_methods_do_not_create_a_form_or_submit_input() {
+    let route = |m: Method| choose("", "", &[m], false, || true, |_| panic!());
+    assert!(matches!(route(Method::Local), Ok(Choice::Local)));
+    assert!(matches!(route(Method::Web), Ok(Choice::Web)));
+    assert!(
+        matches!(route(Method::Qr("test".into(), "".into())), Ok(Choice::Qr(s)) if s == "test")
+    );
+    assert!(matches!(
+        choose("", "", &[Method::Sms], true, || false, |_| panic!()),
+        Err(CLOSED)
+    ));
+    assert!(choose(
+        "",
+        "",
+        &[Method::Sms, Method::Manual],
+        false,
+        || true,
+        |_| panic!()
+    )
+    .is_err());
+}
+
+#[test]
+fn hidden_signin_controls_are_masked_and_cleared() -> WinResult<()> {
+    unsafe {
+        for m in [Method::Sms, Method::Password, Method::Manual] {
+            let f = Form::new("测试插件", "demo", std::slice::from_ref(&m), false)?;
+            assert!(!IsWindowVisible(f.hwnd).as_bool());
+            let tip = f.view.tooltip.get();
+            assert!(IsWindow(Some(tip)).as_bool());
+            assert_eq!(
+                SendMessageW(
+                    tip,
+                    windows::Win32::UI::Controls::TTM_GETTOOLCOUNT,
+                    None,
+                    None
+                )
+                .0,
+                1
+            );
+            let secret = f.field(SECRET);
+            assert_ne!(GetWindowLongW(secret, GWL_STYLE) & ES_PASSWORD, 0);
+            assert_ne!(SendMessageW(secret, EM_GETPASSWORDCHAR, None, None).0, 0);
+            assert_eq!(f.field(ACCOUNT).is_invalid(), m == Method::Manual);
+            assert_eq!(!f.field(COUNTRY).is_invalid(), m == Method::Password);
+            assert_eq!(!f.field(SEND).is_invalid(), m == Method::Sms);
+            assert_eq!(!f.field(PASTE).is_invalid(), m == Method::Manual);
+            assert!(f.input(&m, false).is_none());
+            assert_ne!(f.view.invalid.get(), 0);
+            if m != Method::Manual {
+                set(f.field(ACCOUNT), "13800000000");
+            }
+            set(secret, "1234");
+            assert_eq!(f.view.invalid.get(), 0);
+            if m != Method::Manual {
+                assert_eq!(
+                    GetNextDlgTabItem(f.hwnd, Some(f.field(ACCOUNT)), false)?,
+                    secret
+                );
+                assert_eq!(
+                    GetNextDlgTabItem(f.hwnd, Some(secret), true)?,
+                    f.field(ACCOUNT)
+                );
+            }
+            if m == Method::Sms {
+                assert!(f.input(&m, true).unwrap().secret.is_empty());
+            }
+            let input = f.input(&m, false).unwrap();
+            assert_eq!(input.secret, "1234");
+            assert_eq!(input.country, "86");
+            f.clear();
+            assert!(text(secret).is_empty());
+            assert_eq!(SendMessageW(secret, EM_CANUNDO, None, None).0, 0);
+            f.busy(true);
+            assert!(!IsWindowEnabled(secret).as_bool());
+            assert!(IsWindowEnabled(f.field(CANCEL)).as_bool());
+            f.busy(false);
+            assert!(IsWindowEnabled(secret).as_bool());
+            assert_eq!(f.key(VK_ESCAPE), Some(CANCEL));
+            SendMessageW(f.hwnd, WM_CLOSE, None, None);
+            assert_eq!(f.action().unwrap(), CANCEL);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn native_list_keeps_accounts_scrollable_and_requires_confirmation() -> WinResult<()> {
+    unsafe {
+        let methods: Vec<_> = (0..32)
+            .map(|i| Method::Account(i, format!("模拟账号 {i}")))
+            .collect();
+        let f = Form::new("测试插件", "demo", &methods, true)?;
+        assert!(f.field(SECRET).is_invalid());
+        let list = f.field(LIST);
+        assert_eq!(SendMessageW(list, LB_GETCOUNT, None, None).0, 32);
+        assert_eq!(SendMessageW(list, LB_GETCURSEL, None, None).0, 0);
+        SendMessageW(list, LB_SETCURSEL, Some(WPARAM(29)), None);
+        assert_eq!(SendMessageW(list, LB_GETCURSEL, None, None).0, 29);
+        assert_eq!(f.view.action.get(), 0);
+        SendMessageW(f.field(SUBMIT), BM_CLICK, None, None);
+        assert_eq!(f.action().unwrap(), SUBMIT);
+        assert!(f.view.layout.height > Layout::new(&methods[0], 1).height);
+        assert!(Layout::new(&Method::Manual, 1).height < Layout::new(&Method::Password, 1).height);
+    }
+    Ok(())
+}
+
+#[test]
+fn dpi_changes_keep_native_edit_inside_its_border() -> WinResult<()> {
+    unsafe {
+        let f = Form::new("测试插件", "demo", &[Method::Password], true)?;
+        set(f.field(SECRET), "隐藏字符");
+        let work = work_area()?.0;
+        for dpi in [96, 120, 144, 168, 192] {
+            f.view.resize(f.hwnd, dpi, work, true)?;
+            for c in f.view.layout.controls.iter().filter(|c| c.edit()) {
+                let mut r = RECT::default();
+                GetWindowRect(f.field(c.id), &mut r)?;
+                let mut pt = POINT {
+                    x: r.left,
+                    y: r.top,
+                };
+                ScreenToClient(f.hwnd, &mut pt).ok()?;
+                let [x, y, w, h] = c.area.map(|v| px(v, dpi));
+                assert!(pt.x > x && pt.x + r.right - r.left < x + w);
+                assert!(pt.y > y && pt.y + r.bottom - r.top < y + h);
+            }
+            assert_eq!(text(f.field(SECRET)), "隐藏字符");
+        }
+    }
+    Ok(())
+}
+
+unsafe fn capture(f: &Form, name: &str) -> WinResult<()> {
+    let Some(folder) = std::env::var_os("CODA_SIGNIN_CAPTURE") else {
+        return Ok(());
+    };
+    let mut area = RECT::default();
+    GetClientRect(f.hwnd, &mut area)?;
+    let (w, h) = (area.right, area.bottom);
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut pixels = std::ptr::null_mut();
+    let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut pixels, None, 0)?;
+    let dc = CreateCompatibleDC(None);
+    let old = SelectObject(dc, bitmap.into());
+    f.view.draw_body(f.hwnd, dc)?;
+    for control in &f.view.layout.controls {
+        let child = f.field(control.id);
+        let mut at = POINT::default();
+        ClientToScreen(child, &mut at).ok()?;
+        ScreenToClient(f.hwnd, &mut at).ok()?;
+        let state = SaveDC(dc);
+        SetViewportOrgEx(dc, at.x, at.y, None).ok()?;
+        let mut rc = RECT::default();
+        GetClientRect(child, &mut rc)?;
+        IntersectClipRect(dc, 0, 0, rc.right, rc.bottom);
+        SendMessageW(
+            child,
+            WM_PRINTCLIENT,
+            Some(WPARAM(dc.0 as usize)),
+            Some(LPARAM((PRF_CLIENT | PRF_ERASEBKGND) as isize)),
+        );
+        RestoreDC(dc, state).ok()?;
+    }
+    let _ = GdiFlush();
+    let size = w * h * 4;
+    let mut bytes = b"BM".to_vec();
+    for value in [
+        54 + size,
+        0,
+        54,
+        40,
+        w,
+        -h,
+        (32 << 16) | 1,
+        0,
+        size,
+        0,
+        0,
+        0,
+        0,
+    ] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(std::slice::from_raw_parts(
+        pixels.cast::<u8>(),
+        size as usize,
+    ));
+    SelectObject(dc, old);
+    let _ = DeleteObject(bitmap.into());
+    let _ = DeleteDC(dc);
+    std::fs::write(
+        std::path::Path::new(&folder).join(format!("{name}.bmp")),
+        bytes,
+    )?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "仅在本机显式指定输出目录后抓取隐藏窗口的模拟资料"]
+fn capture_demo_login_forms() -> WinResult<()> {
+    if std::env::var_os("CODA_SIGNIN_CAPTURE").is_none() {
+        return Ok(());
+    }
+    unsafe {
+        for (name, methods, light, dpi) in [
+            ("sms", vec![Method::Sms], false, 96),
+            ("password", vec![Method::Password], true, 144),
+            ("manual", vec![Method::Manual], false, 120),
+            (
+                "list",
+                vec![
+                    Method::Account(0, "春晓  ·  尾号 0011".into()),
+                    Method::Account(1, "秋水  ·  尾号 0022".into()),
+                ],
+                true,
+                96,
+            ),
+        ] {
+            let f = Form::new(
+                "示例音乐",
+                "来源  demo\n插件  demo.example",
+                &methods,
+                light,
+            )?;
+            f.view.resize(f.hwnd, dpi, work_area()?.0, true)?;
+            // EDIT 对隐藏祖先不响应打印。将测试窗口透明度固定为零，且禁止激活。
+            let ex = WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW;
+            SetWindowLongW(f.hwnd, GWL_EXSTYLE, ex.0 as i32);
+            SetLayeredWindowAttributes(f.hwnd, COLORREF(0), 0, LWA_ALPHA)?;
+            let _ = ShowWindow(f.hwnd, SW_SHOWNOACTIVATE);
+            if !f.field(ACCOUNT).is_invalid() {
+                set(f.field(ACCOUNT), "13800000000");
+                set(f.field(SECRET), "123456");
+            }
+            capture(&f, name)?;
+            if name == "sms" {
+                f.clear();
+                set(f.field(ACCOUNT), "123");
+                assert!(f.input(&Method::Sms, true).is_none());
+                capture(&f, "invalid")?;
+            }
+        }
+    }
+    Ok(())
+}

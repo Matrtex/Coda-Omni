@@ -136,7 +136,11 @@ float4 vertical(float4 pixel : SV_Position) : SV_Target {
 
 float4 frosted(float2 uv) {
     float2 pos = center + (saturate(uv) - 0.5) * Params0.xy;
-    return auxiliary.SampleLevel(linearClamp, textureUV(pos / dipPerPixel + 0.5 - origin), 0);
+    // 原版 ShaderEffect 对已磨砂的图层按像素取样，二次线性过滤会推移高反差封面的边界。
+    // 半像素边界向透镜中心取邻，避免浮点舍入在同一条边上交替选中两侧像素。
+    float2 tie = sign(0.5 - uv) * 0.0001;
+    float2 local = floor(pos / dipPerPixel + 0.5 + tie - phase.xy) + phase.xy;
+    return auxiliary.SampleLevel(linearClamp, textureUV(local + 0.5 - origin), 0);
 }
 
 #include "lens.hlsli"
@@ -188,7 +192,7 @@ float3 feathered(float3 bg, float2 uv, float edge) {
 float4 glass(float4 pixel : SV_Position) : SV_Target {
     float2 p = pixel.xy * dipPerPixel - center;
     float3 bg = scene.Load(int3(pixel.xy, 0)).rgb;
-    float2 shadowUV = textureUV(pixel.xy - origin - float2(0, shadow.y / dipPerPixel));
+    float2 shadowUV = textureUV(pixel.xy - origin - float2(0, floor(shadow.y / dipPerPixel)));
     float3 under = bg * (1 - auxiliary.SampleLevel(linearClamp, shadowUV, 0).a * shadow.z);
     float edge = contour(p, halfSize, radius);
     // WPF 在轮廓之外还有一次矩形裁剪，非整数 DPI 下两个覆盖率都参与边缘混合。
@@ -205,7 +209,10 @@ float4 glass(float4 pixel : SV_Position) : SV_Target {
             rgb = finish.x == 1 ? standalone(under, uv, edge) : feathered(under, uv, edge);
         }
         float2 dust = grain.Load(int3(int2(uv * Params0.xy) & 255, 0)).rg;
-        rgb += (dust.x - dust.y * rgb) * finish.z;
+        // WPF 将着色器输出和预乘颗粒分别写入 8 位表面，再做源覆盖混合。
+        float3 face8 = round(saturate(rgb) * 255);
+        float2 film8 = round(dust * (finish.z * 255));
+        rgb = (face8 + film8.x - round(film8.y * face8 / 255)) / 255;
         under = lerp(under, rgb, coverage);
     }
     return float4(lerp(bg, under, fade), 1);

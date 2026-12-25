@@ -6,7 +6,11 @@ use crate::{
     paint::Paint,
 };
 pub(crate) use bokeh::Sample;
-use std::{cell::RefCell, collections::VecDeque};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
+};
 use windows::{
     core::Result,
     Win32::Graphics::{
@@ -16,17 +20,19 @@ use windows::{
 };
 
 struct Entry {
-    id: usize,
+    last_frame: u64,
     cover: ID2D1Bitmap1,
     sample: Option<std::sync::Arc<Sample>>,
+    bytes: usize,
 }
 #[derive(Default)]
 pub struct Albums {
     source: RefCell<Covers>,
     revision: u64,
     stage: bokeh::Stage,
-    loaded: VecDeque<Entry>,
-    wanted: RefCell<Vec<usize>>,
+    loaded: HashMap<usize, Entry>,
+    frame: u64,
+    wanted: RefCell<HashSet<usize>>,
 }
 // 仅限制离屏保留，视口内每张封面都应排到。大视口降低缩略图分辨率。
 const WARM: usize = 48;
@@ -39,13 +45,24 @@ impl Paint {
             self.queue_path(id, &track.path);
         }
     }
+    // 专辑墙和详情页共用同一张纹理。只要仍然驻留就续用，避免每帧再查网络缓存。
+    pub fn queue_remote(&self, online: &mut crate::online::Online, url: &str) -> usize {
+        let mut hash = DefaultHasher::new();
+        url.hash(&mut hash);
+        let id = hash.finish() as usize | (1usize << (usize::BITS - 1));
+        if !url.is_empty() && !self.albums.pin_if_loaded(id) {
+            if let Some(path) = online.cover(url) {
+                self.queue_path(id, &path);
+            }
+        }
+        id
+    }
     pub fn queue_path(&self, id: usize, path: &std::path::Path) {
         let mut wanted = self.albums.wanted.borrow_mut();
-        if wanted.contains(&id) {
+        if !wanted.insert(id) {
             return;
         }
-        wanted.push(id);
-        if self.albums.loaded.iter().all(|e| e.id != id) {
+        if !self.albums.loaded.contains_key(&id) {
             self.albums.source.borrow_mut().request(id, path);
         }
     }
@@ -69,23 +86,22 @@ impl Paint {
             };
             let preview = reduce(&pixels, reduction);
             let cover = upload(&self.dc, preview.as_ref().unwrap_or(&pixels))?;
-            while self.albums.loaded.len() >= wanted.len().max(WARM) {
-                let n = self
-                    .albums
-                    .loaded
-                    .iter()
-                    .rposition(|v| !wanted.contains(&v.id))
-                    .unwrap_or(self.albums.loaded.len() - 1);
-                self.albums.loaded.remove(n);
-            }
-            self.albums.loaded.push_front(Entry { id, cover, sample });
+            let size = unsafe { cover.GetPixelSize() };
+            let bytes = size.width as usize * size.height as usize * 4;
+            self.albums.loaded.insert(
+                id,
+                Entry {
+                    last_frame: self.albums.frame,
+                    cover,
+                    sample,
+                    bytes,
+                },
+            );
             any = true;
         }
         for &id in self.albums.wanted.get_mut().iter() {
             if let Some(track) = m.media.tracks.get(id) {
-                if !track.path.as_os_str().is_empty()
-                    && self.albums.loaded.iter().all(|e| e.id != id)
-                {
+                if !track.path.as_os_str().is_empty() && !self.albums.loaded.contains_key(&id) {
                     self.albums.source.get_mut().request(id, &track.path);
                 }
             }
@@ -93,7 +109,7 @@ impl Paint {
         if m.stage.open && !m.demo() {
             let id = m.display_index();
             let albums = &mut self.albums;
-            let entry = albums.loaded.iter().find(|e| e.id == id);
+            let entry = albums.loaded.get(&id);
             let sample = entry.and_then(|e| e.sample.as_ref());
             any |= albums.stage.poll(
                 &self.dc,
@@ -119,17 +135,57 @@ impl Albums {
                 .count(),
         )
     }
+    pub fn unavailable(&self, id: usize) -> bool {
+        self.source.borrow().missing(id)
+    }
+    pub fn pin_if_loaded(&self, id: usize) -> bool {
+        if !self.loaded.contains_key(&id) {
+            return false;
+        }
+        self.wanted.borrow_mut().insert(id);
+        true
+    }
     pub fn begin(&mut self, revision: u64) {
         if self.revision != revision {
-            *self = Self {
-                revision,
-                ..Default::default()
-            };
+            // 按 URL 标识的纹理与本地曲库索引无关。增量刷新只撤销按曲目编号保存的旧图。
+            self.loaded.retain(|id, _| *id >> (usize::BITS - 1) == 1);
+            self.source = RefCell::default();
+            self.stage = Default::default();
+            self.revision = revision;
         }
-        self.source.borrow_mut().begin();
+        self.source.get_mut().begin();
+        self.frame = self.frame.saturating_add(1);
         let previous = self.wanted.get_mut();
-        if self.loaded.len() > previous.len().max(WARM) {
-            self.loaded.retain(|entry| previous.contains(&entry.id));
+        // 扫码会话的位图不进入离屏封面缓存。
+        self.loaded
+            .retain(|id, _| *id >> 62 != 1 || previous.contains(id));
+        // 屏内和 260 DIP 预取带不参与淘汰。离屏封面按最近可见顺序保留，最多 48 张、16 MiB。
+        let mut count = 0;
+        let mut bytes = 0;
+        for (id, entry) in &mut self.loaded {
+            if previous.contains(id) {
+                entry.last_frame = self.frame;
+            } else {
+                count += 1;
+                bytes += entry.bytes;
+            }
+        }
+        if count > WARM || bytes > 16 << 20 {
+            let mut offscreen: Vec<_> = self
+                .loaded
+                .iter()
+                .filter(|(_, e)| e.last_frame != self.frame)
+                .map(|(&id, e)| (e.last_frame, id, e.bytes))
+                .collect();
+            offscreen.sort_unstable();
+            for (_, id, size) in offscreen {
+                if count <= WARM && bytes <= 16 << 20 {
+                    break;
+                }
+                self.loaded.remove(&id);
+                count -= 1;
+                bytes -= size;
+            }
         }
         previous.clear();
     }
@@ -137,7 +193,7 @@ impl Albums {
         if background {
             return self.stage.bitmap(id);
         }
-        self.loaded.iter().find(|e| e.id == id).map(|e| &e.cover)
+        self.loaded.get(&id).map(|e| &e.cover)
     }
     pub fn stage_light(&self, id: usize) -> bool {
         self.stage_luminance(id) >= 0.62

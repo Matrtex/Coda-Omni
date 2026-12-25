@@ -113,6 +113,15 @@ impl Online {
         self.results = shelves;
     }
 
+    pub fn ensure_query(&mut self, query: &str, local: bool) {
+        if local {
+            if !self.keyword.is_empty() || !self.songs.is_empty() || !self.results.is_empty() {
+                self.restore_results(String::new(), vec![], vec![]);
+            }
+        } else if self.keyword != query {
+            self.search(query);
+        }
+    }
     pub fn search(&mut self, keyword: &str) {
         self.reset_search();
         let kw = keyword.trim().to_string();

@@ -36,14 +36,14 @@ pub fn button(
     size: f32,
 ) -> Result<()> {
     m.register(r, action);
-    let (face, hover, press) = m.effect(crate::interactions::Kind::Button, action, r);
+    let (face, hover, _) = m.effect(crate::interactions::Kind::Circle, action, r);
     if hover > 0. {
         p.fill(face, (face.bottom - face.top) * 0.5, color, hover * 0.11);
     }
     p.text(
         glyph,
         face,
-        size * (1. + 0.035 * hover - 0.075 * press),
+        size * (face.right - face.left) / (r.right - r.left).max(1.),
         Icon,
         color,
         0.92 + 0.08 * hover,
@@ -53,6 +53,9 @@ pub fn button(
 impl Scene {
     pub fn frame(&mut self, m: &mut Model, capture: Option<&Path>) -> Result<()> {
         m.shell.micro.begin();
+        for b in &mut m.shell.scrolling.bars {
+            b.edge = None;
+        }
         self.p.local_theme = (!m.demo()).then_some(m.light);
         self.p.albums.begin(m.media.revision);
         if m.page != crate::model::Page::Flow {
@@ -67,12 +70,24 @@ impl Scene {
         self.gpu.begin();
         let f = m.stage.frame;
         m.hotspots.clear();
+        m.shell.scrollbars = [None; 2];
+        m.shell.panel_thumb = None;
+        m.shell.carousels.begin_frame();
         self.p.matrix(transform(1., 0., 0.));
         self.p.clear(if m.light { 0xfafafb } else { 0x0b0b0d }, 1.);
         if f.opacity < 1. || f.scale < 1. || f.y.abs() > 0.001 {
             self.home(m)?;
+            self.workspace_scroll(m);
             if !matches!(m.page, crate::model::Page::Wall | crate::model::Page::Flow)
-                && m.scroll > 0.
+                && m.scroll
+                    > if m.page == crate::model::Page::Remote
+                        && !m.shell.ranking
+                        && m.shell.detail.as_ref().is_some_and(|s| s.kind == "artist")
+                    {
+                        220.
+                    } else {
+                        0.
+                    }
             {
                 self.p.scroll_fade(
                     rect(240., 0., (self.w - 240.).max(0.), 56.),
@@ -159,5 +174,60 @@ impl Scene {
         }
         self.gpu.set_theme(m.light);
         self.gpu.finish(m.wave, capture, !m.stage.open)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct ScrollThumb {
+    pub travel: f32,
+    pub limit: f32,
+}
+impl Model {
+    pub fn track_thumb(&mut self, side: bool, area: Rect, track: f32, limit: f32) {
+        self.shell.scrolling.bars[side as usize].edge = Some(area.right);
+        let travel = track - (area.bottom - area.top);
+        if travel <= 0. || limit <= 0. {
+            return;
+        }
+        self.shell.scrollbars[side as usize] = Some(ScrollThumb { travel, limit });
+        let hit = Rect {
+            left: area.right - 11.,
+            right: area.right + 2.,
+            ..area
+        };
+        self.register(hit, Action::Do(crate::shell::Cmd::Scrollbar(side)));
+    }
+}
+impl Scene {
+    fn workspace_scroll(&self, m: &mut Model) {
+        if matches!(m.page, crate::model::Page::Wall | crate::model::Page::Flow) || self.h < 140. {
+            return;
+        }
+        let limit = (m.shell.content_h + 98. - self.h).max(0.);
+        m.target = m.target.min(limit);
+        if limit <= 0.5 {
+            return;
+        }
+        let top = 51.;
+        let track = self.h - top - 7.;
+        let height = (track * self.h / (self.h + limit)).clamp(34., track);
+        let y = top + (track - height) * (m.scroll / limit).clamp(0., 1.);
+        let hover = m.cursor.0 > self.w - 15. && m.cursor.1 >= top;
+        let w = if hover { 6.5 } else { 4.5 };
+        let thumb = rect(self.w - w - 3.5, y, w, height);
+        self.p.fill(
+            thumb,
+            w * 0.5,
+            ink(m),
+            m.shell.scrolling.bars[0].opacity.v
+                * if hover {
+                    0.52
+                } else if m.light {
+                    0.21
+                } else {
+                    0.30
+                },
+        );
+        m.track_thumb(false, thumb, track, limit);
     }
 }

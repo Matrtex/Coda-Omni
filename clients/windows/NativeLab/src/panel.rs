@@ -1,9 +1,12 @@
-// 浮层固定采样底图，只平移内容；退场期间拦截穿透点击。
+// 浮层固定采样底图，只平移内容；舞台内联评论/队列由主舞台承载，非舞台保持抽屉。
+mod dialogs;
+mod platform_menu;
 mod popovers;
+mod sign_in;
 
 use crate::{
     glass::{self, Variant},
-    interactions::scaled,
+    interactions::{scaled, Kind},
     model::{Action, Model, Page},
     paint::{Font::*, *},
     shell::{Cmd, Edit, Panel},
@@ -12,6 +15,7 @@ use crate::{
     view::{ink, Scene},
     widgets::*,
 };
+use dialogs::*;
 use popovers::*;
 use windows::core::Result;
 
@@ -32,14 +36,38 @@ fn sources_popover_rect(enabled_count: usize, h: f32, slide: f32) -> Rect {
     scaled(base, scale, dy)
 }
 
+fn centered_popover_rect(w: f32, h: f32, pw: f32, ph: f32, slide: f32) -> Rect {
+    let t = slide.clamp(0., 1.);
+    let base = rect((w - pw) * 0.5, (h - ph) * 0.5, pw, ph);
+    scaled(base, 0.95 + 0.05 * t, 8. * (1. - t))
+}
+
+fn overlay_panel(m: &Model) -> Option<Panel> {
+    m.shell
+        .panel
+        .filter(|_| crate::stage::inline_panel(m).is_none())
+}
+
 impl Scene {
     pub fn overlay_bounds(&self, m: &Model) -> Option<Rect> {
-        let area = match m.shell.panel {
+        let area = match overlay_panel(m) {
             Some(Panel::Queue | Panel::Comments) => rect(self.w - 390., 48., 376., self.h - 136.),
+            Some(Panel::Flip) => rect(
+                (self.w + 240.) * 0.5 - 208.,
+                ((self.h - 200.) * 0.5 + 6.).max(192.) - 208.,
+                416.,
+                416.,
+            ),
             Some(Panel::Sources) => rect(8., 116., 224., (self.h - 140.).max(120.)),
-            Some(Panel::Volume) => {
-                let r = volume_pill_rect(m.shell.bar, self.w, self.h, 1.);
-                rect(r.left - 24., r.top - 48., r.right - r.left + 40., 104.)
+            Some(Panel::Volume) => return None,
+            Some(panel @ (Panel::PlatformQuality | Panel::PlatformActions)) => {
+                let (_, r) = self.platform_menu_rect(m, panel)?;
+                rect(
+                    (r.left - 10.).max(0.),
+                    (r.top - 12.).max(0.),
+                    r.right - r.left + 20.,
+                    r.bottom - r.top + 24.,
+                )
             }
             Some(Panel::Quality) => {
                 let count = if !m.online.quality_options.is_empty() {
@@ -66,11 +94,16 @@ impl Scene {
     }
 
     pub fn overlays(&mut self, m: &mut Model) -> Result<()> {
-        if let Some(panel) = m.shell.panel {
+        if let Some(panel) = overlay_panel(m) {
             m.hotspots.clear();
             m.register(rect(0., 0., self.w, self.h), Action::Do(Cmd::Dismiss));
-            if panel == Panel::Flip {
+            if matches!(panel, Panel::PlatformQuality | Panel::PlatformActions) {
+                self.platform_menu(m, panel)?;
+            } else if panel == Panel::Qr {
+                self.sign_in_panel(m)?;
+            } else if panel == Panel::Flip {
                 self.flip(m)?;
+                crate::flow::register_flipped_controls(m, self.w, self.h);
             } else {
                 self.popover(m, panel)?;
             }
@@ -135,7 +168,7 @@ impl Scene {
         let slide = m.shell.slide.v;
         let right = self.w;
         let height = self.h;
-        let centered = |w, h| rect((right - w) * 0.5, (height - h) * 0.5, w, h);
+        let centered = |w, h| centered_popover_rect(right, height, w, h, slide);
         let enabled_sources = m.online.plugins.iter().filter(|p| p.enabled).count();
         let quality_count = if !m.online.quality_options.is_empty() {
             m.online.quality_options.len()
@@ -155,7 +188,6 @@ impl Scene {
                 341.,
                 (135. + m.media.playlists.len() as f32 * 39.).min(height - 110.),
             ),
-            Qr => centered(310., 361.),
             Disclaimer => centered(495., 270.),
             Sleep => centered(294., 300.),
             _ => centered(369., 184.),
@@ -174,12 +206,15 @@ impl Scene {
             Quality => (Variant::Panel, 16.),
             _ => (Variant::Panel, 22.),
         };
-        self.gpu.surface(r, rad, light, k, variant, 0.)?;
+        if panel != Volume {
+            self.gpu.surface(r, rad, light, k, variant, 0.)?;
+        }
         let p = &self.p;
         p.layer(r, rad, k)?;
 
         // 1. 悬浮播放条内嵌式向左展开音量药丸（左滑杆 + 右动态音量键 + 上方百分比微气泡）。
         if panel == Volume {
+            p.volume_insert(r, light)?;
             let pw = r.right - r.left;
             if pw >= 56. {
                 let cy = (r.top + r.bottom) * 0.5;
@@ -238,18 +273,21 @@ impl Scene {
                     sub,
                     sub_a,
                 )?;
+                let manage = rect(r.right - 50., r.top + 8., 40., 24.);
+                let manage_action = Action::Do(Cmd::Go(Page::Sources));
+                let (face, mh, mp) = m.effect(Kind::Button, manage_action, manage);
+                if mh > 0.001 || mp > 0.001 {
+                    p.fill(face, 12., c, 0.06 * mh + 0.06 * mp);
+                }
                 p.text(
                     "管理",
-                    rect(r.right - 47., r.top + 10., 34., 20.),
+                    face,
                     10.5,
                     Center,
-                    sub,
-                    sub_a,
+                    if mh > 0.3 { c } else { sub },
+                    (sub_a + 0.25 * mh).min(1.),
                 )?;
-                m.register(
-                    rect(r.right - 50., r.top + 8., 40., 24.),
-                    Action::Do(Cmd::Go(Page::Sources)),
-                );
+                m.register(manage, manage_action);
                 r.top + 36.
             }
             Quality => {
@@ -274,7 +312,6 @@ impl Scene {
             _ => {
                 let title = match panel {
                     Quit => "关闭 Coda-Omni",
-                    Qr => "扫码登录",
                     Queue => "播放列表",
                     Comments => "歌曲评论",
                     Delete(_) => "删除歌单",
@@ -353,6 +390,7 @@ impl Scene {
 
         if panel == Comments {
             let pill = rect(x, start, 152., 30.);
+            p.fill(pill, 15., c, if light { 0.06 } else { 0.09 });
             p.fill(
                 rect(
                     x + if m.online.comments_latest { 77. } else { 3. },
@@ -373,7 +411,6 @@ impl Scene {
                     Cmd::Input(Edit::Note(m.index())),
                 )?;
             }
-            p.fill(pill, 15., c, if light { 0.06 } else { 0.09 });
             label(
                 p,
                 m,
@@ -398,20 +435,6 @@ impl Scene {
             r.right - r.left,
             (r.bottom - start - 10.).max(1.),
         );
-        if let (Qr, Some((id, path))) = (panel, &m.online.qr) {
-            let key = *id | (1usize << 62);
-            p.queue_path(key, path);
-            p.image(key, rect(x + 18., start + 4., 240., 240.), 0., false, 1.)?;
-            p.text(
-                "请使用对应平台的官方应用扫码",
-                rect(x, start + 254., w, 24.),
-                12.,
-                Center,
-                c,
-                0.75,
-            )?;
-        }
-
         p.clip(clip);
         let cursor = m.hotspots.len();
         match panel {
@@ -419,124 +442,22 @@ impl Scene {
             Quality => render_quality_body(p, m, r, light, &mut t, start)?,
             Queue => render_queue_body(p, m, r, x, w, light, &mut t, start)?,
             Comments => render_comments_body(p, m, r, x, w, light, &mut t, start)?,
-            Quit => {
-                p.logo(rect(x, t, 38., 38.), light)?;
-                p.text(
-                    "是否保留后台播放？",
-                    rect(x + 48., t, (w - 48.).max(1.), 38.),
-                    14.,
-                    Text,
-                    c,
-                    0.94,
-                )?;
-                label(
-                    p,
-                    m,
-                    rect(x + w - 247., t + 57., 118., 34.),
-                    "最小化到托盘",
-                    Cmd::Tray,
-                )?;
-                label(
-                    p,
-                    m,
-                    rect(x + w - 117., t + 57., 117., 34.),
-                    "直接退出",
-                    Cmd::Exit,
-                )?;
-            }
-            Disclaimer => {
-                for line in [
-                    "插件由第三方独立提供，可能连接外部网络或访问你授权的账号内容。",
-                    "请核实来源、使用权限和隐私条款，仅导入你信任的插件。",
-                    "不得绕过付费、版权或访问限制。你可以随时停用或卸载插件。",
-                ] {
-                    p.text(line, rect(x, t, w, 29.), 13., Text, c, 0.84)?;
-                    t += 32.;
-                }
-                t += 27.;
-                label(p, m, rect(x + w - 206., t, 85., 35.), "取消", Cmd::Dismiss)?;
-                label(
-                    p,
-                    m,
-                    rect(x + w - 111., t, 110., 35.),
-                    "我已阅读并同意",
-                    Cmd::Accept,
-                )?;
-            }
-            Delete(_) | RemovePlugin(_) => {
-                let (info, cmd) = if let Delete(i) = panel {
-                    ("只移除歌单，保留本地音乐文件。", Cmd::Delete(i))
-                } else if let RemovePlugin(i) = panel {
-                    ("卸载后将无法继续使用此插件。", Cmd::Uninstall(i))
-                } else {
-                    unreachable!()
-                };
-                p.text(info, rect(x, t, w, 27.), 13., Text, c, 0.74)?;
-                label(
-                    p,
-                    m,
-                    rect(x + w - 186., t + 53., 85., 34.),
-                    "取消",
-                    Cmd::Dismiss,
-                )?;
-                label(p, m, rect(x + w - 91., t + 53., 90., 34.), "确认", cmd)?;
-            }
-            _ => {
-                let mut ops: Vec<(String, Cmd)> = vec![];
-                match panel {
-                    Track(i) => {
-                        ops.extend(
-                            [
-                                ("立即播放", Cmd::Play(i)),
-                                ("下一首播放", Cmd::Next(i)),
-                                ("加入播放队列", Cmd::Enqueue(i)),
-                                (
-                                    if m.media.favorites.contains(&i) {
-                                        "取消喜欢"
-                                    } else {
-                                        "我喜欢"
-                                    },
-                                    Cmd::Favorite(i),
-                                ),
-                                ("加入歌单", Cmd::Pop(Add(i))),
-                                ("查看歌手", Cmd::Go(Page::Artist(i))),
-                                ("查看专辑", Cmd::Go(Page::Album(i))),
-                            ]
-                            .map(|(n, c)| (n.to_string(), c)),
-                        );
-                        if let Page::Playlist(p) = m.page {
-                            ops.push(("从歌单移除".into(), Cmd::RemoveFrom(p, i)));
-                        }
-                    }
-                    Add(i) => {
-                        ops.push(("新建歌单".into(), Cmd::Input(Edit::Create)));
-                        for (j, l) in m.media.playlists.iter().enumerate() {
-                            ops.push((l.name.clone(), Cmd::Add(j, i)));
-                        }
-                    }
-                    Sleep => {
-                        for n in [15, 30, 45, 60, 90] {
-                            ops.push((format!("{n} 分钟后停止"), Cmd::Sleep(n)));
-                        }
-                        ops.push((
-                            format!("取消定时  ·  剩余 {} 分钟", m.media.sleep_left()),
-                            Cmd::Sleep(0),
-                        ));
-                    }
-                    _ => {}
-                }
-                for (s, c) in ops {
-                    if t + 35. > start && t < r.bottom {
-                        label(p, m, rect(x, t, w, 32.), &s, c)?;
-                    }
-                    t += 39.;
-                }
-            }
+            Quit => render_quit_body(p, m, x, w, t, c, light)?,
+            Disclaimer => render_disclaimer_body(p, m, x, w, &mut t, c)?,
+            Delete(_) | RemovePlugin(_) => render_confirm_body(p, m, panel, x, w, t, c)?,
+            _ => render_menu_ops_body(p, m, panel, r, x, w, &mut t, start)?,
         }
-        for (hit, _) in &mut m.hotspots[cursor..] {
+        let mut keep = cursor;
+        for idx in cursor..m.hotspots.len() {
+            let (mut hit, action) = m.hotspots[idx];
             hit.top = hit.top.max(clip.top);
             hit.bottom = hit.bottom.min(clip.bottom);
+            if hit.bottom > hit.top {
+                m.hotspots[keep] = (hit, action);
+                keep += 1;
+            }
         }
+        m.hotspots.truncate(keep);
         m.shell.panel_limit = (t + m.shell.offset - clip.bottom).max(0.);
         m.shell.scroll_to = m.shell.scroll_to.min(m.shell.panel_limit);
         p.unclip();

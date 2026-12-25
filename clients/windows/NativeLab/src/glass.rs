@@ -3,7 +3,6 @@
 pub enum Variant {
     Pill,
     Panel,
-    Chip,
     Standalone,
     FeatheredNav,
 }
@@ -11,7 +10,12 @@ pub enum Variant {
 pub struct Spec {
     pub blur: f32,
     pub bleed: f32,
-    pub saturation: f32,
+    reference: f64,
+    bevel: f64,
+    refract: f64,
+    dispersion: f64,
+    rim_width: f32,
+    pub saturation: f64,
     pub veil: [f32; 3],
     pub lift: f32,
     pub tint: [f32; 3],
@@ -19,50 +23,15 @@ pub struct Spec {
     pub gloss: f32,
     pub glow: f32,
     pub grain: f32,
-    pub shadow_blur: f32,
-    pub shadow_depth: f32,
+    pub shadow_blur: f64,
+    pub shadow_depth: f64,
     pub shadow_opacity: f32,
     pub plate: u8,
     foreground: u32,
     secondary: u32,
 }
 
-pub const LIGHT: Spec = Spec {
-    blur: 10.0,
-    bleed: 16.0,
-    saturation: 1.32,
-    veil: [0.72, -0.68, 0.18],
-    lift: 0.0,
-    tint: [0.968, 0.974, 0.986],
-    edge_darken: 0.05,
-    gloss: 0.36,
-    glow: 0.18,
-    grain: 0.006,
-    shadow_blur: 18.0,
-    shadow_depth: 3.5,
-    shadow_opacity: 0.085,
-    plate: 0xe8,
-    foreground: 0xe8141518,
-    secondary: 0xa41a1b1f,
-};
-pub const DARK: Spec = Spec {
-    blur: 11.5,
-    bleed: 19.0,
-    saturation: 1.38,
-    veil: [0.18, 0.14, 0.14],
-    lift: 0.020,
-    tint: [0.050, 0.055, 0.070],
-    edge_darken: 0.0,
-    gloss: 0.22,
-    glow: 0.14,
-    grain: 0.008,
-    shadow_blur: 26.0,
-    shadow_depth: 6.5,
-    shadow_opacity: 0.34,
-    plate: 0xc0,
-    foreground: 0xf5ffffff,
-    secondary: 0xa6ffffff,
-};
+include!(concat!(env!("OUT_DIR"), "/material.rs"));
 
 fn spec(light: bool) -> &'static Spec {
     if light {
@@ -88,41 +57,9 @@ pub struct Standalone {
 
 pub fn standalone(light: bool) -> Standalone {
     if light {
-        Standalone {
-            face: [(0., 0xfdffffff), (1., 0xf5f8fbff)],
-            sheen: [
-                (0., 0x74ffffff),
-                (0.42, 0xffffff),
-                (0.68, 0xffffff),
-                (1., 0x34ffffff),
-            ],
-            rim: [
-                (0., 0xfcffffff),
-                (0.18, 0x48ffffff),
-                (0.5, 0xffffff),
-                (0.82, 0x30ffffff),
-                (1., 0xdeffffff),
-            ],
-            press: 0x66ffffff,
-        }
+        LIGHT_BRUSHES
     } else {
-        Standalone {
-            face: [(0., 0xea161820), (1., 0xe20f1118)],
-            sheen: [
-                (0., 0x0fffffff),
-                (0.36, 0x03ffffff),
-                (0.66, 0xffffff),
-                (1., 0x07ffffff),
-            ],
-            rim: [
-                (0., 0x20e6eeff),
-                (0.16, 0x08e6eeff),
-                (0.5, 0x03ffffff),
-                (0.84, 0x07e6eeff),
-                (1., 0x15e2eaff),
-            ],
-            press: 0x2affffff,
-        }
+        DARK_BRUSHES
     }
 }
 
@@ -169,8 +106,8 @@ impl Lens {
         } else {
             radius.min(dim * 0.5)
         };
-        let scale = (dim / 52.0).clamp(0.45, 1.12);
-        let bevel = (7.5 * scale).max(4.5);
+        let scale = (f64::from(dim) / s.reference).clamp(0.45, 1.12);
+        let bevel = (s.bevel * scale).max(4.5);
         let press = press.clamp(0.0, 1.0);
         let nav = variant == Variant::FeatheredNav;
         let factor = if nav {
@@ -178,11 +115,11 @@ impl Lens {
         } else if dim <= 1.0 {
             1.0
         } else {
-            (dim / 52.0).clamp(0.44, 1.0)
+            (f64::from(dim) / s.reference).clamp(0.44, 1.0)
         };
-        let round = |v: f32| (v * factor * 10.0).round_ties_even() * 0.1;
+        let round = |v: f64| ((v * factor * 10.0).round_ties_even() / 10.) as f32;
         let material = match variant {
-            Variant::Pill | Variant::Panel | Variant::Chip => 0.0,
+            Variant::Pill | Variant::Panel => 0.0,
             Variant::Standalone => 1.0,
             Variant::FeatheredNav => 2.0,
         };
@@ -190,10 +127,15 @@ impl Lens {
             params: [
                 [w, h, w * 0.5, h * 0.5],
                 [1.0 / w, 1.0 / h, w * 0.5 - r, h * 0.5 - r],
-                [6.5 * scale, 0.75 * scale, s.saturation - 1.0, s.veil[0]],
+                [
+                    (s.refract * scale) as f32,
+                    (s.dispersion * scale) as f32,
+                    (s.saturation - 1.0) as f32,
+                    s.veil[0],
+                ],
                 [s.veil[1], s.veil[2], s.edge_darken, s.lift],
                 [s.tint[0], s.tint[1], s.tint[2], s.gloss],
-                [r, bevel.recip(), s.glow * press, 0.0],
+                [r, bevel.recip() as f32, s.glow * press, 0.0],
             ],
             shadow: [
                 round(s.shadow_blur),
@@ -206,7 +148,7 @@ impl Lens {
                 press,
                 s.grain * if nav && !light { 0.64 } else { 1.0 },
                 match variant {
-                    Variant::Standalone => 0.85,
+                    Variant::Standalone => s.rim_width,
                     Variant::FeatheredNav if !light => 0.6,
                     _ => 0.0,
                 },
@@ -219,7 +161,7 @@ pub fn backdrop(light: bool, variant: Variant) -> (f32, f32) {
     let s = spec(light);
     match variant {
         Variant::Panel => (s.blur.max(26.0), s.bleed.max(36.0)),
-        Variant::Pill | Variant::Chip => (s.blur, s.bleed),
+        Variant::Pill => (s.blur, s.bleed),
         Variant::Standalone | Variant::FeatheredNav => (0.0, 0.0),
     }
 }
@@ -269,12 +211,12 @@ mod tests {
                 ("BevelPx", 7.5),
                 ("RefractPx", 6.5),
                 ("ChromaticAberrationPx", 0.75),
-                ("CenterSaturation", s.saturation),
+                ("CenterSaturation", s.saturation as f32),
                 ("EdgeDarken", s.edge_darken),
                 ("TopGloss", s.gloss),
                 ("GrainOpacity", s.grain),
-                ("ShadowBlurRadius", s.shadow_blur),
-                ("ShadowDepth", s.shadow_depth),
+                ("ShadowBlurRadius", s.shadow_blur as f32),
+                ("ShadowDepth", s.shadow_depth as f32),
                 ("ShadowOpacity", s.shadow_opacity),
                 ("EdgeThickness", 0.0),
                 ("StandaloneEdgeThickness", 0.85),
@@ -308,7 +250,6 @@ mod tests {
         for light in [false, true] {
             let lens = |v| Lens::new([644.0, 52.0], 26.0, light, v, 1.5);
             let pill = lens(Variant::Pill);
-            assert_eq!(pill, lens(Variant::Chip));
             assert_eq!(pill, lens(Variant::Panel));
             assert_eq!(pill.params[2][..2], [6.5, 0.75]);
             assert_eq!(pill.params[5][2], if light { 0.18 } else { 0.14 });
@@ -316,7 +257,7 @@ mod tests {
             assert_eq!(lens(Variant::Standalone).finish[3], 0.85);
             assert_eq!(backdrop(light, Variant::Panel), (26.0, 36.0));
             assert_eq!(backdrop(light, Variant::FeatheredNav), (0.0, 0.0));
-            let tiny = Lens::new([17.0, 15.0], 22.0, light, Variant::Chip, -1.0);
+            let tiny = Lens::new([17.0, 15.0], 22.0, light, Variant::Pill, -1.0);
             assert_eq!(tiny.params[5], [7.5, 1.0 / 4.5, 0.0, 0.0]);
             assert_eq!(tiny.params[2][0], 6.5 * 0.45);
         }
