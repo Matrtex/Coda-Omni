@@ -96,7 +96,7 @@ impl Scene {
         m.hotspots.push((bounds, Action::Do(Cmd::Block)));
         m.hotspots.push((back, Action::Do(Cmd::Dismiss)));
         if count == 0 {
-            if has_shelf && (!shelf || m.online.loading_content()) {
+            if has_shelf && (!shelf || m.online.loading_search()) {
                 return self
                     .p
                     .loading_compact(m, clip, "正在加载曲目列表…", true, alpha);
@@ -209,7 +209,7 @@ impl Scene {
             )?;
             m.hotspots.push((hit, act));
         }
-        if shelf && m.online.loading_content() && count > 0 {
+        if shelf && m.online.loading_search() && count > 0 {
             let footer_top = 55. + count as f32 * 42. - offset;
             if footer_top < 346. {
                 self.p.loading_compact(

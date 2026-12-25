@@ -486,3 +486,34 @@ fn close_idle_job_reclaims_child() {
     fs::create_dir(&temp.0).unwrap();
     engine::check_job_close(&exe, &temp.0);
 }
+
+#[test]
+fn foreground_loading_scopes_top_bar_away_from_background_discovery_and_images() {
+    use crate::model::Page;
+    use engine::Group;
+
+    let mut o = Online::default();
+    // 后台专辑墙发现、封面下载、定时检查更新等均属于 wake bookkeeping，不得驱动搜索页顶栏进度条。
+    o.inject_group_pending(Group::Discovery, 2);
+    o.inject_group_pending(Group::Image, 4);
+    o.inject_group_pending(Group::Hub, 1);
+    o.inject_group_pending(Group::Update, 1);
+    assert!(o.busy());
+    assert!(!o.loading_foreground(Page::Search, false, false));
+    assert!(!o.loading_foreground(Page::Search, false, true));
+    assert!(!o.loading_foreground(Page::Wall, false, true));
+    assert!(!o.loading_foreground(Page::Home, false, true));
+    assert!(o.loading_wall());
+
+    // 仅当用户在搜索页发起真实在线搜索（Group::Search）时才驱动搜索页顶栏加载条。
+    o.inject_group_pending(Group::Search, 1);
+    assert!(o.loading_foreground(Page::Search, false, false));
+    assert!(!o.loading_foreground(Page::Search, true, false));
+    assert!(!o.loading_foreground(Page::Search, false, true));
+    assert!(!o.loading_foreground(Page::Home, false, false));
+
+    // 取消搜索后即使旧工作线程尚未返回 Done，前台加载状态也应立即归零。
+    o.cancel(Group::Search);
+    assert!(!o.loading_foreground(Page::Search, false, false));
+    assert!(o.busy());
+}

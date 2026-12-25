@@ -1,6 +1,11 @@
-// 按表面可见矩形复用中间纹理与模糊脏标记缓存，半分辨率分离模糊并跳过无模糊表面的三道离屏通道。
-use super::{blur_cache::BlurCacheKey, eco, *};
-use crate::glass::{backdrop, grain, standalone, Lens, Variant};
+// 按表面可见矩形复用中间纹理与区域模糊/固定阴影缓存，带外壳画布直读 SRV 并以预乘混合消除拷贝。
+use super::{
+    blur_cache::{BlurCacheKey, ShadowCacheKey},
+    eco,
+    optics::{kernel_downsampled, Optics, PAIRS},
+    *,
+};
+use crate::glass::{backdrop, standalone, Lens, Variant};
 
 struct Layer {
     texture: Snapshot,
@@ -45,99 +50,6 @@ impl Scratch {
         }
         Ok(())
     }
-}
-
-pub(super) fn grain_map(device: &ID3D11Device) -> Result<ID3D11ShaderResourceView> {
-    let noise = grain();
-    let desc = D3D11_TEXTURE2D_DESC {
-        Width: 256,
-        Height: 256,
-        ArraySize: 1,
-        MipLevels: 1,
-        Format: DXGI_FORMAT_R8G8_UNORM,
-        SampleDesc: SAMPLE,
-        Usage: D3D11_USAGE_IMMUTABLE,
-        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-        ..Default::default()
-    };
-    let init = D3D11_SUBRESOURCE_DATA {
-        pSysMem: noise.as_ptr().cast(),
-        SysMemPitch: 512,
-        SysMemSlicePitch: 0,
-    };
-    unsafe {
-        let mut texture = None;
-        device.CreateTexture2D(&desc, Some(&init), Some(&mut texture))?;
-        let mut view = None;
-        device.CreateShaderResourceView(
-            &texture.ok_or_else(Error::empty)?,
-            None,
-            Some(&mut view),
-        )?;
-        view.ok_or_else(Error::empty)
-    }
-}
-
-const PAIRS: usize = 132;
-
-#[repr(C)]
-pub(super) struct Optics {
-    lens: Lens,
-    origin: [f32; 2],
-    inverse_texture: [f32; 2],
-    span: [f32; 2],
-    color_pairs: u32,
-    shadow_pairs: u32,
-    blur_scale: [f32; 2],
-    blur_span: [f32; 2],
-    palette: [[f32; 4]; 13],
-    weights: [[f32; 4]; PAIRS],
-}
-
-// 与 WPF BlurEffect 的整数设备半径一致，双线性采样把相邻两点合并为一次纹理读取。
-#[cfg(test)]
-fn kernel(weights: &mut [[f32; 4]; PAIRS], offset: usize, radius: f32) -> u32 {
-    if radius <= 0.0 {
-        return 0;
-    }
-    let r = (radius as usize).clamp(1, PAIRS - 1);
-    let sigma = r as f32 / 3.0;
-    fill_gaussian_pairs(weights, offset, r, sigma)
-}
-
-// 半分辨率 2×2 盒滤下采样后保留等效连续标准差的高斯卷积核，采样数减半且像素数减为 1/4。
-fn kernel_downsampled(weights: &mut [[f32; 4]; PAIRS], offset: usize, radius: f32) -> u32 {
-    if radius <= 0.0 {
-        return 0;
-    }
-    let r_full = (radius as usize).max(1) as f32;
-    let sigma_full = r_full / 3.0;
-    let var_half = (sigma_full * sigma_full - 0.25).max(0.04) * 0.25;
-    let sigma = var_half.sqrt();
-    let r = (sigma * 3.0).ceil().clamp(1.0, (PAIRS - 1) as f32) as usize;
-    fill_gaussian_pairs(weights, offset, r, sigma)
-}
-
-fn fill_gaussian_pairs(
-    weights: &mut [[f32; 4]; PAIRS],
-    offset: usize,
-    r: usize,
-    sigma: f32,
-) -> u32 {
-    let sample = |i: f32| (-0.5 * (i / sigma).powi(2)).exp();
-    let mut sum = 0.0;
-    for (i, pair) in weights[..=r].iter_mut().enumerate() {
-        let x = (2 * i) as f32 - r as f32;
-        let a = sample(x);
-        let b = if i == r { 0.0 } else { sample(x + 1.0) };
-        pair[offset] = x + b / (a + b);
-        pair[offset + 1] = a + b;
-        sum += a + b;
-    }
-    for pair in &mut weights[..=r] {
-        pair[offset + 1] /= sum;
-    }
-    (r + 1) as u32
 }
 
 pub(super) struct Backdrop {
@@ -206,6 +118,9 @@ impl Gpu {
             );
             self.dc.BeginDraw();
         }
+        self.frame_stats.interop_boundaries += 1;
+        self.frame_stats.regional_copies += 1;
+        self.frame_stats.copy_bytes += u64::from(w) * u64::from(h) * 4;
         Ok(())
     }
 
@@ -339,13 +254,14 @@ impl Gpu {
         if width == 0 || height == 0 {
             return Ok(());
         }
+        self.max_surface_right_px = self.max_surface_right_px.max(source.right);
 
         let origin = self
             .backdrop
             .as_ref()
             .filter(|b| droplet.is_none() && blur > 0.0 && b.covers(&source))
             .map_or([0., 0.], |b| [b.region.left as f32, b.region.top as f32]);
-        let params = Effect {
+        let mut params = Effect {
             backdrop_origin: origin,
             extent: self.extent(),
             dip_per_pixel: self.scale.recip(),
@@ -399,15 +315,19 @@ impl Gpu {
                     Some(&source),
                 );
             }
+            self.frame_stats.interop_boundaries += 1;
+            self.frame_stats.regional_copies += 1;
+            self.frame_stats.copy_bytes += u64::from(width) * u64::from(height) * 4;
             self.effects.bind_optics(&self.commands, &optics);
             self.effects.draw(
                 &self.commands,
                 &self.target,
-                &self.scene,
+                Some(&self.scene.view),
                 Pass::Glass(None),
                 output,
                 &params,
             );
+            self.frame_stats.d3d_draws += 1;
             unsafe {
                 self.dc.BeginDraw();
             }
@@ -433,8 +353,6 @@ impl Gpu {
             weights,
             lens,
         };
-        // 黏性水珠（带 orb SDF）直接走 scratch 半分辨率模糊，避免污染静态玻璃模糊缓存。
-        // 所有可能失败的 GPU 纹理分配必须在 EndDraw 之前完成，以保证 BeginDraw/EndDraw 严格配对。
         let cache_key = droplet.is_none().then(|| {
             BlurCacheKey::new(
                 self.backdrop_version,
@@ -447,7 +365,28 @@ impl Gpu {
                 origin,
             )
         });
-        let cache_hit = cache_key.as_ref().is_some_and(|k| self.blur_cache.contains(k));
+        let shadow_key = droplet.is_none().then(|| {
+            ShadowCacheKey::new(
+                blur_w,
+                blur_h,
+                w,
+                h,
+                radius,
+                rect.left * self.scale - source.left as f32,
+                rect.top * self.scale - source.top as f32,
+                variant,
+                light,
+                self.scale,
+            )
+        });
+        let shadow_cached = shadow_key
+            .as_ref()
+            .is_some_and(|k| self.shadow_cache.peek(k).is_some());
+        let cache_hit = cache_key.as_ref().is_some_and(|k| {
+            self.blur_cache
+                .peek(k)
+                .is_some_and(|e| !e.uses_cached_shadow || shadow_cached)
+        });
         let mut weights = [[0.0; 4]; PAIRS];
         let mut scratch_dims = (0u32, 0u32);
         let mut pairs = (0u32, 0u32);
@@ -456,12 +395,18 @@ impl Gpu {
             Scratch::fit(self, blur_w, blur_h)?;
             pairs = (
                 kernel_downsampled(&mut weights, 0, blur.floor() * self.scale),
-                kernel_downsampled(&mut weights, 2, shadow_radius * self.scale),
+                if shadow_cached {
+                    0
+                } else {
+                    kernel_downsampled(&mut weights, 2, shadow_radius * self.scale)
+                },
             );
             let s = self.scratch.as_ref().ok_or_else(Error::empty)?;
             scratch_dims = (s.width, s.height);
             if let Some(key) = cache_key {
-                let _ = self.blur_cache.allocate(&self.device, key, blur_w, blur_h)?;
+                let _ = self
+                    .blur_cache
+                    .allocate(&self.device, key, blur_w, blur_h, shadow_cached)?;
                 allocated_key = Some(key);
             }
         }
@@ -472,27 +417,34 @@ impl Gpu {
             }
             return Err(err);
         }
-        unsafe {
-            self.commands.CopySubresourceRegion(
-                &self.scene.pixels,
-                0,
-                source.left,
-                source.top,
-                0,
-                &self.back,
-                0,
-                Some(&source),
-            );
-        }
+        self.frame_stats.interop_boundaries += 1;
 
         if cache_hit {
             if let Some(cached) = cache_key.as_ref().and_then(|k| self.blur_cache.get(k)) {
+                let use_shadow = cached.uses_cached_shadow && shadow_cached;
+                if use_shadow {
+                    params.orb_meta[3] = 1.0;
+                    self.shadow_cache.record_hit();
+                    self.frame_stats.shadow_cache_hits += 1;
+                }
+                let shadow = use_shadow
+                    .then(|| shadow_key.as_ref().and_then(|k| self.shadow_cache.peek(k)))
+                    .flatten();
                 let optics = make_optics(cached.width, cached.height, 1, 0, [[0.0; 4]; PAIRS]);
                 self.effects.bind_optics(&self.commands, &optics);
                 self.effects.draw(
-                    &self.commands, &self.target, &self.scene, Pass::Glass(Some(&cached.texture)),
-                    output, &params,
+                    &self.commands,
+                    &self.target,
+                    None,
+                    Pass::GlassBlend {
+                        blur: &cached.texture,
+                        shadow,
+                    },
+                    output,
+                    &params,
                 );
+                self.frame_stats.blur_hits += 1;
+                self.frame_stats.d3d_draws += 1;
             }
             unsafe { self.dc.BeginDraw(); }
             return Ok(());
@@ -501,31 +453,67 @@ impl Gpu {
         let (scratch_w, scratch_h) = scratch_dims;
         let mut optics = make_optics(scratch_w, scratch_h, pairs.0, pairs.1, weights);
         let local = D3D11_VIEWPORT {
-            Width: blur_w as f32, Height: blur_h as f32, MaxDepth: 1.0, ..Default::default()
+            Width: blur_w as f32,
+            Height: blur_h as f32,
+            MaxDepth: 1.0,
+            ..Default::default()
         };
-        let prepare_input = if cache_key.is_some() {
-            self.backdrop
+        let use_backdrop = cache_key.is_some()
+            && self
+                .backdrop
                 .as_ref()
-                .filter(|b| blur > 0.0 && b.covers(&source))
-                .map_or(&self.scene, |b| &b.image)
+                .is_some_and(|b| blur > 0.0 && b.covers(&source));
+        if !use_backdrop && self.back_srv.is_none() {
+            unsafe {
+                self.commands.CopySubresourceRegion(
+                    &self.scene.pixels,
+                    0,
+                    source.left,
+                    source.top,
+                    0,
+                    &self.back,
+                    0,
+                    Some(&source),
+                );
+            }
+            self.frame_stats.regional_copies += 1;
+            self.frame_stats.copy_bytes += u64::from(width) * u64::from(height) * 4;
+        }
+        let prepare_srv = if use_backdrop {
+            self.backdrop.as_ref().map(|b| &b.image.view)
+        } else if let Some(srv) = self.back_srv.as_ref() {
+            Some(srv)
         } else {
-            &self.scene
+            Some(&self.scene.view)
         };
         if let Some(scratch) = self.scratch.as_ref() {
             self.effects.bind_optics(&self.commands, &optics);
             self.effects.draw(
-                &self.commands, &scratch.first.target, prepare_input, Pass::Prepare, local, &params,
+                &self.commands,
+                &scratch.first.target,
+                prepare_srv,
+                Pass::Prepare,
+                local,
+                &params,
             );
             self.effects.draw(
-                &self.commands, &scratch.second.target, &self.scene,
-                Pass::Horizontal(&scratch.first.texture), local, &params,
+                &self.commands,
+                &scratch.second.target,
+                None,
+                Pass::Horizontal(&scratch.first.texture),
+                local,
+                &params,
             );
             let final_blur = if let Some(entry) =
                 allocated_key.as_ref().and_then(|k| self.blur_cache.peek(k))
             {
                 self.effects.draw(
-                    &self.commands, &entry.target, &self.scene,
-                    Pass::Vertical(&scratch.second.texture), local, &params,
+                    &self.commands,
+                    &entry.target,
+                    None,
+                    Pass::Vertical(&scratch.second.texture),
+                    local,
+                    &params,
                 );
                 if scratch_w != entry.width || scratch_h != entry.height {
                     optics.inverse_texture = [1.0 / entry.width as f32, 1.0 / entry.height as f32];
@@ -534,50 +522,46 @@ impl Gpu {
                 &entry.texture
             } else {
                 self.effects.draw(
-                    &self.commands, &scratch.first.target, &self.scene,
-                    Pass::Vertical(&scratch.second.texture), local, &params,
+                    &self.commands,
+                    &scratch.first.target,
+                    None,
+                    Pass::Vertical(&scratch.second.texture),
+                    local,
+                    &params,
                 );
                 &scratch.first.texture
             };
+            let shadow = if shadow_cached {
+                params.orb_meta[3] = 1.0;
+                self.shadow_cache.record_hit();
+                self.frame_stats.shadow_cache_hits += 1;
+                shadow_key.as_ref().and_then(|k| self.shadow_cache.peek(k))
+            } else {
+                if let Some(sk) = shadow_key {
+                    let _ = self.shadow_cache.store_from(
+                        &self.device,
+                        &self.commands,
+                        sk,
+                        &final_blur.pixels,
+                    );
+                }
+                None
+            };
             self.effects.draw(
-                &self.commands, &self.target, &self.scene, Pass::Glass(Some(final_blur)),
-                output, &params,
+                &self.commands,
+                &self.target,
+                None,
+                Pass::GlassBlend {
+                    blur: final_blur,
+                    shadow,
+                },
+                output,
+                &params,
             );
+            self.frame_stats.blur_misses += 1;
+            self.frame_stats.d3d_draws += 4;
         }
         unsafe { self.dc.BeginDraw(); }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn optical_buffer_matches_shader_layout() {
-        assert_eq!(std::mem::size_of::<Lens>(), 8 * 16);
-        assert_eq!(std::mem::size_of::<Optics>(), (24 + PAIRS) * 16);
-    }
-
-    #[test]
-    fn gaussian_matches_wpf_step_response() {
-        // WPF RenderTargetBitmap 在 96 DPI 下的半平面白阶跃，依次取边界首像素及向内第 2、4、6 像素。
-        for (radius, expected) in [
-            (10.0, [143, 197, 233, 249]),
-            (11.5, [141, 192, 227, 246]),
-            (26.0, [133, 156, 178, 197]),
-        ] {
-            let mut weights = [[0.0; 4]; PAIRS];
-            let count = kernel(&mut weights, 0, radius) as usize;
-            for (index, value) in expected.into_iter().enumerate() {
-                let real: f32 = weights[..count]
-                    .iter()
-                    .map(|[offset, weight, _, _]| {
-                        weight * (index as f32 * 2.0 + offset + 1.0).clamp(0.0, 1.0)
-                    })
-                    .sum();
-                assert!((real * 255.0 - value as f32).abs() < 1.1);
-            }
-        }
     }
 }

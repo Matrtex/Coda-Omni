@@ -24,6 +24,7 @@ pub(crate) struct Cache {
     strip_stops: ID2D1GradientStopCollection,
     fade_stops: [ID2D1GradientStopCollection; 3],
     strips: RefCell<Vec<CachedStrip>>,
+    pub(crate) rows: super::row_cache::RowCache,
 }
 
 impl Cache {
@@ -71,12 +72,14 @@ impl Cache {
                 strip_stops,
                 fade_stops,
                 strips: RefCell::new(Vec::new()),
+                rows: super::row_cache::RowCache::default(),
             })
         }
     }
 
     pub fn clear_strips(&self) {
         self.strips.borrow_mut().clear();
+        self.rows.clear();
     }
 }
 
@@ -339,13 +342,17 @@ pub(super) fn draw_cached(
         let dc = &p.dc;
         let list = dc.CreateCommandList()?;
         let original = dc.GetTarget()?;
+        let mut prior_transform = Matrix3x2::identity();
+        dc.GetTransform(&mut prior_transform);
         dc.SetTarget(&list);
+        dc.SetTransform(&Matrix3x2::identity());
         let result = mask_with_stops(p, b, fade_stops).and_then(|_| {
             let result = render();
             p.pop();
             result
         });
         dc.SetTarget(&original);
+        dc.SetTransform(&prior_transform);
         p.set_wave_safe_x(prev_zone);
         list.Close()?;
         result?;

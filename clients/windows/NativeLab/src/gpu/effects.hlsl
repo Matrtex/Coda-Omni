@@ -129,6 +129,7 @@ float plateAlpha(float2 p) {
 // 只输入已经画好的背景，阴影和文字不会进入折射采样；半分辨率模式下做 2x2 盒滤下采样。
 float4 prepare(float4 pixel : SV_Position) : SV_Target {
     bool isDroplet = orbMeta.z > 0.5;
+    bool needShadow = isDroplet || shadowPairs > 0;
     if (blurScale.x < 0.75) {
         float2 base = origin + floor(pixel.xy) * 2.0;
         float2 maxPos = origin + span - 1.0;
@@ -138,8 +139,10 @@ float4 prepare(float4 pixel : SV_Position) : SV_Target {
             [unroll] for (int dx = 0; dx < 2; dx++) {
                 float2 pos = min(base + float2(dx, dy), maxPos);
                 rgb += scene.Load(int3(pos - backdropOrigin, 0)).rgb;
-                float2 posDip = (pos + 0.5) * dipPerPixel;
-                alpha += isDroplet ? dropletPlateAlpha(posDip) : plateAlpha(posDip - center);
+                if (needShadow) {
+                    float2 posDip = (pos + 0.5) * dipPerPixel;
+                    alpha += isDroplet ? dropletPlateAlpha(posDip) : plateAlpha(posDip - center);
+                }
             }
         }
         return float4(rgb * 0.25, alpha * 0.25);
@@ -147,7 +150,7 @@ float4 prepare(float4 pixel : SV_Position) : SV_Target {
     float2 pos = pixel.xy + origin;
     float2 posDip = pos * dipPerPixel;
     float3 rgb = scene.Load(int3(pos - backdropOrigin, 0)).rgb;
-    float alpha = isDroplet ? dropletPlateAlpha(posDip) : plateAlpha(posDip - center);
+    float alpha = needShadow ? (isDroplet ? dropletPlateAlpha(posDip) : plateAlpha(posDip - center)) : 0.0;
     return float4(rgb, alpha);
 }
 
@@ -348,6 +351,50 @@ float4 glass(float4 pixel : SV_Position) : SV_Target {
         under = lerp(under, rgb, coverage);
     }
     return float4(lerp(bg, under, fade), 1);
+}
+
+// 预乘源覆盖实时玻璃合成（Pill / Panel / Droplet）：不读取 scene 背景，消除最终区域拷贝，
+// 配合固定阴影独立缓存时从 t0 采样已模糊阴影，与 glass 通道代数完全等价。
+float4 glass_blend(float4 pixel : SV_Position) : SV_Target {
+    float2 p = pixel.xy * dipPerPixel - center;
+    float2 shadowLocal = (pixel.xy - origin - float2(0, floor(shadow.y / dipPerPixel))) * blurScale;
+    float shadowAlpha;
+    [branch] if (orbMeta.w > 0.5) {
+        float2 shadowUV = clamp(shadowLocal, 0.5, blurSpan - 0.5) / blurSpan;
+        shadowAlpha = scene.SampleLevel(linearClamp, shadowUV, 0).a;
+    } else if (colorPairs > 0) {
+        shadowAlpha = auxiliary.SampleLevel(linearClamp, textureUV(shadowLocal), 0).a;
+    } else {
+        shadowAlpha = analyticShadow(p);
+    }
+    float s = shadowAlpha * shadow.z;
+    [branch] if (orbMeta.z > 0.5) {
+        float2 posDip = pixel.xy * dipPerPixel;
+        float edge = dropletSdf(posDip);
+        float coverage = cover(edge);
+        float3 face = 0;
+        [branch] if (coverage > 0) {
+            float3 rgb = refractDroplet(posDip, edge);
+            float2 dust = grain.Load(int3(int2(floor(posDip)) & 255, 0)).rg;
+            float3 face8 = round(saturate(rgb) * 255);
+            float2 film8 = round(dust * (finish.z * 255));
+            face = (face8 + film8.x - round(film8.y * face8 / 255)) / 255;
+        }
+        return float4(fade * coverage * face, fade * (coverage + (1.0 - coverage) * s));
+    }
+    float edge = contour(p, halfSize, radius);
+    float2 box = halfSize - abs(p);
+    float coverage = cover(edge) * cover(min(box.x, box.y));
+    float3 face = 0;
+    [branch] if (coverage > 0) {
+        float2 uv = saturate(p * Params1.xy + 0.5);
+        float3 rgb = refractLens(uv - 0.5 * dipPerPixel * Params1.xy).rgb;
+        float2 dust = grain.Load(int3(int2(uv * Params0.xy) & 255, 0)).rg;
+        float3 face8 = round(saturate(rgb) * 255);
+        float2 film8 = round(dust * (finish.z * 255));
+        face = (face8 + film8.x - round(film8.y * face8 / 255)) / 255;
+    }
+    return float4(fade * coverage * face, fade * (coverage + (1.0 - coverage) * s));
 }
 
 float3 disperse(Texture2D image, float2 uv, float2 offset) {

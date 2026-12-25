@@ -234,21 +234,65 @@ fn bounds(t: &Matrix4x4, area: Rect) -> Rect {
     }
 }
 
-fn queue(m: &mut Model, s: &Scene, i: usize) -> Option<usize> {
-    let card = &m.shell.flow.items[i];
-    if !card.cover.is_empty() {
-        let mut hash = DefaultHasher::new();
-        card.cover.hash(&mut hash);
-        let id = hash.finish() as usize | (1usize << (usize::BITS - 1));
-        if let Some(path) = m.online.cover(&card.cover) {
+fn remote_cover_id(url: &str) -> usize {
+    let mut hash = DefaultHasher::new();
+    url.hash(&mut hash);
+    hash.finish() as usize | (1usize << (usize::BITS - 1))
+}
+
+fn queue(m: &mut Model, s: &Scene, i: usize, priority: bool) -> Option<usize> {
+    let urls: Vec<String> = {
+        let card = &m.shell.flow.items[i];
+        std::iter::once(&card.cover)
+            .chain(&card.cover_fallbacks)
+            .filter(|u| !u.trim().is_empty())
+            .cloned()
+            .collect()
+    };
+    for url in &urls {
+        let id = remote_cover_id(url);
+        if s.p.albums.pin_if_loaded(id) {
+            return Some(id);
+        }
+        if s.p.albums.unavailable(id) || m.online.cover_failed(url) {
+            continue;
+        }
+        let path = if priority {
+            m.online.cover_priority(url)
+        } else {
+            m.online.cover(url)
+        };
+        if let Some(path) = path {
             s.p.queue_path(id, &path);
         }
-        Some(id)
-    } else {
-        let id = card.tracks.first().copied()?;
-        s.p.queue_cover(m, id);
-        Some(id)
+        return Some(id);
     }
+    let tracks: Vec<usize> = m.shell.flow.items[i]
+        .tracks
+        .iter()
+        .take(16)
+        .copied()
+        .collect();
+    for id in tracks {
+        if s.p.albums.pin_if_loaded(id) {
+            return Some(id);
+        }
+        if s.p.albums.unavailable(id) {
+            continue;
+        }
+        if m.media
+            .tracks
+            .get(id)
+            .is_some_and(|t| !t.path.as_os_str().is_empty())
+        {
+            s.p.queue_cover(m, id);
+            return Some(id);
+        }
+        if m.demo() {
+            return Some(id);
+        }
+    }
+    None
 }
 
 impl Scene {
@@ -303,11 +347,11 @@ impl Scene {
             Action::Do(Cmd::Flow(1)),
         );
 
-        // 先排队焦点附近的图片，后台取图时只创建一次中性占位材质。
+        // 先排队焦点附近的图片：中心与紧邻卡片走高优通道，已驻留纹理直接 pin 复用。
         let mut cards = [None; 11];
         for d in [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5] {
             if let Some(i) = center.checked_add_signed(d).filter(|&i| i < count) {
-                let id = queue(m, self, i);
+                let id = queue(m, self, i, d.abs() <= 1);
                 cards[(d + 5) as usize] = Some((i, id));
             }
         }

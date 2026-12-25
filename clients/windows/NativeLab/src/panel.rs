@@ -94,7 +94,7 @@ impl Scene {
                 )
             }
             Some(_) => rect(self.w * 0.5 - 262., 15., 524., self.h - 30.),
-            None if m.shell.ttl > 0. || m.shell.edit.is_some() => {
+            None if m.shell.ttl > 0. || m.shell.edit.is_some_and(|kind| kind != Edit::Search) => {
                 rect(self.w * 0.14, self.h * 0.48 - 114., self.w * 0.72, 230.)
             }
             None if m.shell.chrome.v > 0. => rect(self.w - 192., 1., 191., 48.),
@@ -105,8 +105,12 @@ impl Scene {
 
     pub fn overlays(&mut self, m: &mut Model) -> Result<()> {
         if let Some(panel) = overlay_panel(m) {
-            m.hotspots.clear();
-            m.register(rect(0., 0., self.w, self.h), Action::Do(Cmd::Dismiss));
+            let track_menu = matches!(panel, Panel::Track(_));
+            if !track_menu {
+                m.shell.track_menu_rect = None;
+                m.hotspots.clear();
+                m.register(rect(0., 0., self.w, self.h), Action::Do(Cmd::Dismiss));
+            }
             if matches!(panel, Panel::PlatformQuality | Panel::PlatformActions) {
                 self.platform_menu(m, panel)?;
             } else if let Panel::Track(i) = panel {
@@ -119,9 +123,11 @@ impl Scene {
             } else {
                 self.popover(m, panel)?;
             }
-            if m.shell.leaving {
+            if m.shell.leaving && !track_menu {
                 m.hotspots.clear();
             }
+        } else {
+            m.shell.track_menu_rect = None;
         }
         if let Some(kind) = m.shell.edit.filter(|kind| *kind != Edit::Search) {
             let r = rect((self.w - 492.) / 2., (self.h - 160.) / 2., 492., 160.);

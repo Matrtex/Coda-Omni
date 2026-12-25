@@ -1,6 +1,6 @@
 // 在 D2D 提交间隙复用 D3D11 着色器、采样器和常量缓冲。
 use super::{
-    surface::{grain_map, Optics},
+    optics::{grain_map, Optics},
     Snapshot, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
 };
 use std::mem::size_of;
@@ -64,6 +64,10 @@ pub(super) enum Pass<'a> {
     Horizontal(&'a Snapshot),
     Vertical(&'a Snapshot),
     Glass(Option<&'a Snapshot>),
+    GlassBlend {
+        blur: &'a Snapshot,
+        shadow: Option<&'a Snapshot>,
+    },
 }
 
 pub(super) struct Effects {
@@ -74,6 +78,8 @@ pub(super) struct Effects {
     optics: ID3D11Buffer,
     triangle: ID3D11VertexShader,
     glass: ID3D11PixelShader,
+    glass_blend: ID3D11PixelShader,
+    premul_blend: ID3D11BlendState,
     wave: ID3D11PixelShader,
     sampler: ID3D11SamplerState,
     constants: ID3D11Buffer,
@@ -117,6 +123,19 @@ impl Effects {
                 None,
                 Some(&mut optics),
             )?;
+            let mut blend_desc = D3D11_BLEND_DESC::default();
+            blend_desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+                BlendEnable: true.into(),
+                SrcBlend: D3D11_BLEND_ONE,
+                DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+                BlendOp: D3D11_BLEND_OP_ADD,
+                SrcBlendAlpha: D3D11_BLEND_ZERO,
+                DestBlendAlpha: D3D11_BLEND_ONE,
+                BlendOpAlpha: D3D11_BLEND_OP_ADD,
+                RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+            };
+            let mut premul_blend = None;
+            device.CreateBlendState(&blend_desc, Some(&mut premul_blend))?;
             Ok(Self {
                 prepare: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/prepare.cso")))?,
                 horizontal: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/horizontal.cso")))?,
@@ -126,6 +145,8 @@ impl Effects {
                 triangle: triangle.ok_or_else(Error::empty)?,
                 wave: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/wave.cso")))?,
                 glass: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/glass.cso")))?,
+                glass_blend: pixel(include_bytes!(concat!(env!("OUT_DIR"), "/glass_blend.cso")))?,
+                premul_blend: premul_blend.ok_or_else(Error::empty)?,
                 sampler: sampler.ok_or_else(Error::empty)?,
                 constants: constants.ok_or_else(Error::empty)?,
             })
@@ -149,25 +170,34 @@ impl Effects {
         &self,
         ctx: &ID3D11DeviceContext,
         target: &ID3D11RenderTargetView,
-        scene: &Snapshot,
+        scene: Option<&ID3D11ShaderResourceView>,
         pass: Pass,
         viewport: D3D11_VIEWPORT,
         effect: &Effect,
     ) {
-        let (shader, aux) = match pass {
-            Pass::Wave(old) => (&self.wave, Some(old)),
-            Pass::Prepare => (&self.prepare, None),
-            Pass::Horizontal(texture) => (&self.horizontal, Some(texture)),
-            Pass::Vertical(texture) => (&self.vertical, Some(texture)),
-            Pass::Glass(texture) => (&self.glass, texture),
+        let (shader, t0, aux, blended) = match pass {
+            Pass::Wave(old) => (&self.wave, scene.cloned(), Some(old), false),
+            Pass::Prepare => (&self.prepare, scene.cloned(), None, false),
+            Pass::Horizontal(texture) => (&self.horizontal, None, Some(texture), false),
+            Pass::Vertical(texture) => (&self.vertical, None, Some(texture), false),
+            Pass::Glass(texture) => (&self.glass, scene.cloned(), texture, false),
+            Pass::GlassBlend { blur, shadow } => (
+                &self.glass_blend,
+                shadow.map(|s| s.view.clone()),
+                Some(blur),
+                true,
+            ),
         };
         let views = [
-            Some(scene.view.clone()),
+            t0,
             aux.map(|s| s.view.clone()),
             Some(self.grain.clone()),
         ];
         unsafe {
-            if matches!(pass, Pass::Prepare | Pass::Wave(_) | Pass::Glass(_)) {
+            if matches!(
+                pass,
+                Pass::Prepare | Pass::Wave(_) | Pass::Glass(_) | Pass::GlassBlend { .. }
+            ) {
                 ctx.UpdateSubresource(
                     &self.constants,
                     0,
@@ -187,10 +217,22 @@ impl Effects {
             );
             ctx.PSSetShaderResources(0, Some(&views));
             ctx.RSSetViewports(Some(&[viewport]));
+            ctx.OMSetBlendState(
+                if blended {
+                    Some(&self.premul_blend)
+                } else {
+                    None
+                },
+                None,
+                0xffff_ffff,
+            );
             ctx.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
             ctx.Draw(3, 0);
             ctx.PSSetShaderResources(0, Some(&[None, None, None]));
             ctx.OMSetRenderTargets(None, None);
+            if blended {
+                ctx.OMSetBlendState(None, None, 0xffff_ffff);
+            }
         }
     }
 }

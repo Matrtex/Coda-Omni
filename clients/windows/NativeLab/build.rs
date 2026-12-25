@@ -116,6 +116,7 @@ fn main() {
         ("horizontal", "ps_4_0"),
         ("vertical", "ps_4_0"),
         ("glass", "ps_4_0"),
+        ("glass_blend", "ps_4_0"),
         ("wave", "ps_4_0"),
     ] {
         let status = Command::new(&fxc)

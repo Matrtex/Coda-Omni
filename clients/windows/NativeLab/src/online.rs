@@ -221,6 +221,61 @@ impl Song {
 }
 
 impl Online {
+    pub fn loading_search(&self) -> bool {
+        self.group_active(engine::Group::Search)
+    }
+
+    pub fn loading_comments(&self) -> bool {
+        self.group_active(engine::Group::Comments)
+    }
+
+    pub fn loading_library(&self) -> bool {
+        self.is_starting()
+            || self.group_active(engine::Group::Library)
+            || self.group_active(engine::Group::Sources)
+    }
+
+    pub fn loading_wall(&self) -> bool {
+        self.is_starting()
+            || self.group_active(engine::Group::Discovery)
+            || self.group_active(engine::Group::Home)
+    }
+
+    /// 仅统计当前页面用户主动触发的前台请求，排除背景专辑墙发现、封面下载、热词与定时更新检查。
+    pub fn loading_foreground(
+        &self,
+        page: crate::model::Page,
+        library_only: bool,
+        query_empty: bool,
+    ) -> bool {
+        use crate::model::Page;
+        use engine::Group;
+        match page {
+            Page::Search => !library_only && !query_empty && self.group_active(Group::Search),
+            Page::Wall => false,
+            Page::Home => self.is_starting() || self.group_active(Group::Home),
+            Page::Discover | Page::Remote => self.group_active(Group::Search),
+            Page::Favorites => self.group_active(Group::Likes),
+            Page::Sources => {
+                self.is_starting()
+                    || self.group_active(Group::Sources)
+                    || self.group_active(Group::Hub)
+                    || self.group_active(Group::Mutation)
+            }
+            Page::Settings => self.group_active(Group::Mutation),
+            Page::Flow => self.group_active(Group::Home) || self.group_active(Group::Search),
+            Page::Collection | Page::Browse(_) => {
+                self.group_active(Group::Home) || self.group_active(Group::Library)
+            }
+            Page::Library
+            | Page::History
+            | Page::Report
+            | Page::Playlist(_)
+            | Page::Album(_)
+            | Page::Artist(_) => false,
+        }
+    }
+
     pub fn hash_ui(&self, h: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.ready.hash(h);

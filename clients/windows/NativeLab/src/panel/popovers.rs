@@ -501,7 +501,7 @@ pub(super) fn render_comments_body(
     let (sub, sub_a) = glass::ink(light, true);
     if m.online.comments.is_empty() && m.online.local_notes.is_empty() {
         p.text(
-            if m.shell.busy {
+            if m.online.loading_comments() {
                 "正在加载歌曲评论…"
             } else {
                 "当前歌曲暂无评论"

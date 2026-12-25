@@ -159,7 +159,11 @@ pub(super) fn render_track_menu(scene: &mut Scene, m: &mut Model, i: usize) -> R
     let (mw, mh) = track_menu_dimensions(&entries);
     let base = track_menu_rect(scene.w, scene.h, m.shell.track_menu_anchor, mw, mh);
     let k = m.shell.fade.v;
-    m.register(base, Action::Do(Cmd::Block));
+    let interactive = !m.shell.leaving;
+    m.shell.track_menu_rect = interactive.then_some(base);
+    if interactive {
+        m.register(base, Action::Do(Cmd::Block));
+    }
     if k <= 0.001 {
         return Ok(());
     }
@@ -230,7 +234,9 @@ pub(super) fn render_track_menu(scene: &mut Scene, m: &mut Model, i: usize) -> R
             text_col,
             text_a,
         )?;
-        m.register(row, action);
+        if interactive {
+            m.register(row, action);
+        }
         y += TRACK_MENU_ROW_H;
     }
     p.pop();

@@ -6,23 +6,26 @@ pub(super) struct StaticSurface {
     key: u64,
 }
 
+pub(super) type BoundTargets = (
+    ID3D11Texture2D,
+    Option<ID3D11ShaderResourceView>,
+    Option<chrome::Chrome>,
+    ID3D11RenderTargetView,
+    ID2D1Bitmap1,
+);
+
 pub(super) unsafe fn bind_targets(
     device: &ID3D11Device,
     dc: &ID2D1DeviceContext,
     swap: &IDXGISwapChain1,
     layout: FrameLayout,
-) -> Result<(
-    ID3D11Texture2D,
-    Option<chrome::Chrome>,
-    ID3D11RenderTargetView,
-    ID2D1Bitmap1,
-)> {
+) -> Result<BoundTargets> {
     let width = layout.content_w_px;
     let height = layout.content_h_px;
     let dpi = layout.dpi;
     dc.SetDpi(dpi as f32, dpi as f32);
     let swap_back: ID3D11Texture2D = swap.GetBuffer(0)?;
-    let (back, chrome, canvas_alpha) = if layout.has_chrome() {
+    let (back, back_srv, chrome, canvas_alpha) = if layout.has_chrome() {
         let canvas_desc = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,
@@ -36,12 +39,14 @@ pub(super) unsafe fn bind_targets(
         let mut canvas_tex = None;
         device.CreateTexture2D(&canvas_desc, None, Some(&mut canvas_tex))?;
         let canvas = canvas_tex.ok_or_else(Error::empty)?;
+        let mut srv = None;
+        device.CreateShaderResourceView(&canvas, None, Some(&mut srv))?;
         let chrome = chrome::Chrome::new(dc, swap_back, &canvas, layout)?;
-        (canvas, Some(chrome), D2D1_ALPHA_MODE_IGNORE)
+        (canvas, srv, Some(chrome), D2D1_ALPHA_MODE_IGNORE)
     } else if layout.framed {
-        (swap_back, None, D2D1_ALPHA_MODE_PREMULTIPLIED)
+        (swap_back, None, None, D2D1_ALPHA_MODE_PREMULTIPLIED)
     } else {
-        (swap_back, None, D2D1_ALPHA_MODE_IGNORE)
+        (swap_back, None, None, D2D1_ALPHA_MODE_IGNORE)
     };
     let mut target = None;
     device.CreateRenderTargetView(&back, None, Some(&mut target))?;
@@ -58,7 +63,13 @@ pub(super) unsafe fn bind_targets(
     };
     let canvas_target = dc.CreateBitmapFromDxgiSurface(&surface, Some(&props))?;
     dc.SetTarget(&canvas_target);
-    Ok((back, chrome, target.ok_or_else(Error::empty)?, canvas_target))
+    Ok((
+        back,
+        back_srv,
+        chrome,
+        target.ok_or_else(Error::empty)?,
+        canvas_target,
+    ))
 }
 
 impl Gpu {
@@ -73,10 +84,12 @@ impl Gpu {
         }
         unsafe {
             self.chrome = None;
+            self.back_srv = None;
             self.dc.SetTarget(None);
             self.scratch = None;
             self.backdrop = None;
             self.blur_cache.clear();
+            self.shadow_cache.clear();
             self.static_cache = None;
             self.frozen = None;
             self.transition = None;
@@ -113,11 +126,12 @@ impl Gpu {
                 FORMAT,
                 DXGI_SWAP_CHAIN_FLAG(SWAP_FLAGS as i32),
             )?;
-            let (back, chrome, target, canvas_target) =
+            let (back, back_srv, chrome, target, canvas_target) =
                 bind_targets(&self.device, &self.dc, &self.swap, layout)?;
             let scene = Snapshot::new(&self.device, layout.content_w_px, layout.content_h_px)?;
             let latest = Snapshot::new(&self.device, layout.content_w_px, layout.content_h_px)?;
             self.back = back;
+            self.back_srv = back_srv;
             self.chrome = chrome;
             self.target = target;
             self.canvas_target = canvas_target;

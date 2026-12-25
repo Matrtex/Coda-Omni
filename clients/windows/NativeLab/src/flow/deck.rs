@@ -15,9 +15,25 @@ pub struct Item {
     pub(super) subtitle: String,
     pub(super) has_count: bool,
     pub(super) cover: String,
+    pub(super) cover_fallbacks: Vec<String>,
     pub(super) tracks: Vec<usize>,
     pub(super) shelf: Option<Shelf>,
     pub(super) recommend: Vec<usize>,
+}
+
+fn push_cover_candidate(primary: &mut String, fallbacks: &mut Vec<String>, url: &str) {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if primary.trim().is_empty() {
+        *primary = trimmed.to_owned();
+    } else if primary != trimmed
+        && !fallbacks.iter().any(|existing| existing == trimmed)
+        && fallbacks.len() < 4
+    {
+        fallbacks.push(trimmed.to_owned());
+    }
 }
 
 impl Item {
@@ -114,13 +130,26 @@ pub(super) fn shelf_subtitle(m: &Model, pl: &Shelf) -> (String, bool) {
 fn fingerprint(m: &Model) -> u64 {
     let mut h = DefaultHasher::new();
     m.media.revision.hash(&mut h);
+    m.media.list_revision.hash(&mut h);
+    m.media.favorites_revision.hash(&mut h);
     m.count().hash(&mut h);
+    m.shell.ui_rev.hash(&mut h);
+    m.shell.covers.len().hash(&mut h);
+    m.shell.streams.len().hash(&mut h);
     m.media.favorites.len().hash(&mut h);
-    m.media.favorites.first().hash(&mut h);
+    for &id in m.media.favorites.iter().take(4) {
+        id.hash(&mut h);
+        m.shell.covers.get(&id).hash(&mut h);
+        m.shell.streams.get(&id).map(|s| &s.cover).hash(&mut h);
+    }
     for p in m.media.playlists.iter().take(8) {
         p.name.hash(&mut h);
         p.tracks.len().hash(&mut h);
-        p.tracks.first().hash(&mut h);
+        for &id in p.tracks.iter().take(4) {
+            id.hash(&mut h);
+            m.shell.covers.get(&id).hash(&mut h);
+            m.shell.streams.get(&id).map(|s| &s.cover).hash(&mut h);
+        }
     }
     m.online.selected.hash(&mut h);
     for plugin in &m.online.plugins {
@@ -142,8 +171,8 @@ fn fingerprint(m: &Model) -> u64 {
             .hash(&mut h);
     }
     m.online.recommend.len().hash(&mut h);
-    for track in m.online.recommend.iter().take(16) {
-        (&track.source, &track.id, &track.cover).hash(&mut h);
+    for track in m.online.recommend.iter().take(32) {
+        (&track.source, &track.id, &track.album, &track.cover).hash(&mut h);
     }
     h.finish()
 }
@@ -290,12 +319,14 @@ fn deck(m: &Model) -> Vec<Item> {
                     key: format!("rec:{}:{}:{title}", t.source.len(), t.source),
                     title: title.clone(),
                     subtitle: t.artist.clone(),
-                    cover: t.cover.clone(),
+                    cover: t.cover.trim().to_owned(),
                     ..Item::default()
                 });
                 items.len() - 1
             });
-            items[id].recommend.push(i);
+            let entry = &mut items[id];
+            push_cover_candidate(&mut entry.cover, &mut entry.cover_fallbacks, &t.cover);
+            entry.recommend.push(i);
         }
         let mut by_album = HashMap::new();
         for i in 0..m.count() {
@@ -341,9 +372,61 @@ fn deck(m: &Model) -> Vec<Item> {
     }
 
     for item in &mut items {
-        if item.cover.is_empty() {
-            if let Some(url) = item.tracks.iter().find_map(|i| m.shell.covers.get(i)) {
-                item.cover.clone_from(url);
+        for &track_id in &item.tracks {
+            if let Some(url) = m.shell.covers.get(&track_id) {
+                push_cover_candidate(&mut item.cover, &mut item.cover_fallbacks, url);
+            }
+            if let Some(song) = m.shell.streams.get(&track_id) {
+                push_cover_candidate(&mut item.cover, &mut item.cover_fallbacks, &song.cover);
+            }
+            if !item.cover.is_empty() && item.cover_fallbacks.len() >= 4 {
+                break;
+            }
+        }
+        for &rec_idx in &item.recommend {
+            if let Some(song) = m.online.recommend.get(rec_idx) {
+                push_cover_candidate(&mut item.cover, &mut item.cover_fallbacks, &song.cover);
+            }
+        }
+        if let Some(shelf) = item.shelf.as_ref() {
+            if shelf.kind == "liked" {
+                for &track_id in &m.media.favorites {
+                    if m.shell
+                        .streams
+                        .get(&track_id)
+                        .is_some_and(|s| s.source == shelf.source)
+                    {
+                        if let Some(url) = m.shell.covers.get(&track_id) {
+                            push_cover_candidate(&mut item.cover, &mut item.cover_fallbacks, url);
+                        }
+                        if let Some(song) = m.shell.streams.get(&track_id) {
+                            push_cover_candidate(
+                                &mut item.cover,
+                                &mut item.cover_fallbacks,
+                                &song.cover,
+                            );
+                        }
+                    }
+                    if !item.cover.is_empty() && item.cover_fallbacks.len() >= 4 {
+                        break;
+                    }
+                }
+            }
+            if item.cover.is_empty() {
+                for song in &m.online.recommend {
+                    let matched = song.source == shelf.source
+                        && (shelf.kind == "liked"
+                            || (shelf.kind == "album"
+                                && !song.album.is_empty()
+                                && song.album == shelf.name));
+                    if matched {
+                        push_cover_candidate(
+                            &mut item.cover,
+                            &mut item.cover_fallbacks,
+                            &song.cover,
+                        );
+                    }
+                }
             }
         }
     }
@@ -435,13 +518,28 @@ impl Model {
                 {
                     self.online.more();
                 }
+                if !self.online.songs.is_empty() {
+                    if let Some(item) = f.items.get_mut(active) {
+                        for song in self.online.songs.iter().take(16) {
+                            let had_cover = !item.cover.is_empty();
+                            push_cover_candidate(
+                                &mut item.cover,
+                                &mut item.cover_fallbacks,
+                                &song.cover,
+                            );
+                            if !had_cover && !item.cover.is_empty() {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
                 if f.pending {
                     if !self.online.songs.is_empty() {
                         f.pending = false;
                         self.command(Cmd::Remote(0, false));
                         return true;
                     }
-                    if !self.online.loading_content() {
+                    if !self.online.loading_search() {
                         f.pending = false;
                     }
                 }
@@ -465,7 +563,7 @@ impl Model {
             f.pending = true;
             if f.loaded.as_ref() == Some(&card.key)
                 && self.online.songs.is_empty()
-                && !self.online.loading_content()
+                && !self.online.loading_search()
             {
                 f.loaded = None;
             }

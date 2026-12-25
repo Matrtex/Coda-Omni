@@ -5,6 +5,7 @@ mod chrome;
 mod composition;
 mod eco;
 mod effects;
+mod optics;
 mod pacing;
 mod surface;
 mod targets;
@@ -36,11 +37,23 @@ const SAMPLE: DXGI_SAMPLE_DESC = DXGI_SAMPLE_DESC {
 };
 const SWAP_FLAGS: u32 = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameStats {
+    pub d3d_draws: u32,
+    pub regional_copies: u32,
+    pub copy_bytes: u64,
+    pub blur_misses: u32,
+    pub blur_hits: u32,
+    pub shadow_cache_hits: u32,
+    pub interop_boundaries: u32,
+}
+
 pub struct Gpu {
     dc: ID2D1DeviceContext,
     canvas_target: ID2D1Bitmap1,
     target: ID3D11RenderTargetView,
     back: ID3D11Texture2D,
+    back_srv: Option<ID3D11ShaderResourceView>,
     chrome: Option<chrome::Chrome>,
     swap: IDXGISwapChain1,
     frame_waitable: HANDLE,
@@ -52,6 +65,7 @@ pub struct Gpu {
     scratch: Option<surface::Scratch>,
     backdrop: Option<surface::Backdrop>,
     blur_cache: blur_cache::BlurCache,
+    shadow_cache: blur_cache::ShadowCache,
     static_cache: Option<targets::StaticSurface>,
     scene: Snapshot,
     latest: Snapshot,
@@ -67,6 +81,8 @@ pub struct Gpu {
     eco_glass: bool,
     backdrop_version: u64,
     framed: bool,
+    max_surface_right_px: u32,
+    frame_stats: FrameStats,
 }
 
 struct Snapshot {
@@ -210,13 +226,14 @@ impl Gpu {
                     Ok(s2.GetFrameLatencyWaitableObject())
                 })
                 .unwrap_or_default();
-            let (back, chrome, target, canvas_target) =
+            let (back, back_srv, chrome, target, canvas_target) =
                 targets::bind_targets(&device, &dc, &swap, layout)?;
             Ok(Self {
                 dc,
                 canvas_target,
                 target,
                 back,
+                back_srv,
                 chrome,
                 swap,
                 frame_waitable,
@@ -228,6 +245,7 @@ impl Gpu {
                 scratch: None,
                 backdrop: None,
                 blur_cache: blur_cache::BlurCache::default(),
+                shadow_cache: blur_cache::ShadowCache::default(),
                 static_cache: None,
                 scene,
                 latest,
@@ -243,6 +261,8 @@ impl Gpu {
                 eco_glass: false,
                 backdrop_version: 1,
                 framed: layout.framed,
+                max_surface_right_px: 0,
+                frame_stats: FrameStats::default(),
             })
         }
     }
@@ -267,10 +287,70 @@ impl Gpu {
         self.eco_glass
     }
 
+    pub fn is_ready(&self) -> bool {
+        self.ready
+    }
+
+    pub fn frame_stats(&self) -> FrameStats {
+        self.frame_stats
+    }
+
+    pub fn reset_surface_right_probe(&mut self) {
+        self.max_surface_right_px = 0;
+    }
+
+    pub fn max_surface_right_dip(&self) -> f32 {
+        self.max_surface_right_px as f32 / self.scale
+    }
+
+    pub fn invalidate_blur_region(&mut self, area: D2D_RECT_F, pad: f32) {
+        let region = self.crop(area, pad);
+        self.blur_cache.invalidate_region(&region);
+    }
+
+    pub fn invalidate_blur_all(&mut self) {
+        self.blur_cache.invalidate_all();
+    }
+
+    /// 非独立画布模式（如最大化直出交换链）在保留侧栏前从 latest 恢复侧栏窄带；带外壳独立画布零拷贝。
+    pub fn restore_sidebar_strip(&mut self, width_dip: f32) -> Result<()> {
+        if self.chrome.is_some() || !self.ready {
+            return Ok(());
+        }
+        let right = (width_dip * self.scale).ceil().min(self.width as f32) as u32;
+        if right == 0 || self.height == 0 {
+            return Ok(());
+        }
+        let region = D3D11_BOX {
+            left: 0,
+            top: 0,
+            right,
+            bottom: self.height,
+            front: 0,
+            back: 1,
+        };
+        unsafe {
+            self.commands.CopySubresourceRegion(
+                &self.back,
+                0,
+                0,
+                0,
+                0,
+                &self.latest.pixels,
+                0,
+                Some(&region),
+            );
+        }
+        self.frame_stats.regional_copies += 1;
+        self.frame_stats.copy_bytes += u64::from(right) * u64::from(self.height) * 4;
+        Ok(())
+    }
+
     pub fn set_eco_glass(&mut self, eco: bool) {
         if self.eco_glass != eco {
             self.eco_glass = eco;
             self.blur_cache.clear();
+            self.shadow_cache.clear();
             self.static_cache = None;
             if eco {
                 self.scratch = None;
@@ -289,13 +369,15 @@ impl Gpu {
     }
 
     pub fn begin(&mut self) {
-        // 默认每帧推进背景版本号，显式调用 set_backdrop_version 的场景可跨帧复用玻璃模糊。
+        // 默认每帧推进背景版本号，显式调用 begin_with_version 的场景可跨帧复用玻璃模糊。
         self.backdrop_version = self.backdrop_version.wrapping_add(1);
+        self.frame_stats = FrameStats::default();
         unsafe { self.dc.BeginDraw() };
     }
 
     pub fn begin_with_version(&mut self, backdrop_version: u64) {
         self.backdrop_version = backdrop_version;
+        self.frame_stats = FrameStats::default();
         unsafe { self.dc.BeginDraw() };
     }
 
@@ -346,7 +428,7 @@ impl Gpu {
                 self.effects.draw(
                     &self.commands,
                     &self.target,
-                    &self.scene,
+                    Some(&self.scene.view),
                     Pass::Wave(frozen),
                     viewport,
                     &params,
@@ -443,8 +525,10 @@ impl Gpu {
 impl Drop for Gpu {
     fn drop(&mut self) {
         self.chrome = None;
+        self.back_srv = None;
         self.static_cache = None;
         self.blur_cache.clear();
+        self.shadow_cache.clear();
         unsafe {
             self.dc.SetTarget(None);
             self.commands.ClearState();

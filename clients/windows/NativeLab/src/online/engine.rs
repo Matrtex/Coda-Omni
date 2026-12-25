@@ -193,7 +193,7 @@ impl Task {
 enum Event {
     Ready(Result<Bridge>),
     Data(Arc<AtomicBool>, Box<dyn FnOnce(&mut Online) + Send>),
-    Done(Group),
+    Done(Group, u64),
 }
 
 type Work = Box<dyn FnOnce() + Send>;
@@ -221,8 +221,11 @@ struct Engine {
     rx: Receiver<Event>,
     pools: [SyncSender<Work>; 6],
     pending: usize,
+    starting: bool,
     images: usize,
     logins: usize,
+    group_pending: std::collections::HashMap<Group, usize>,
+    group_gen: std::collections::HashMap<Group, u64>,
     tickets: std::collections::HashMap<Group, Arc<AtomicBool>>,
     bridge: Option<Bridge>,
 }
@@ -279,8 +282,11 @@ impl Online {
                 rx,
                 pools,
                 pending: 1,
+                starting: true,
                 images: 0,
                 logins: 0,
+                group_pending: Default::default(),
+                group_gen: Default::default(),
                 tickets: Default::default(),
                 bridge: None,
             })
@@ -291,11 +297,18 @@ impl Online {
         }
     }
 
-    pub fn loading_content(&self) -> bool {
+    pub(super) fn is_starting(&self) -> bool {
+        self.runtime.0.as_ref().is_some_and(|e| e.starting)
+    }
+
+    pub(super) fn group_active(&self, group: Group) -> bool {
         self.runtime
             .0
             .as_ref()
-            .is_some_and(|e| e.pending > e.images + e.logins)
+            .and_then(|e| e.group_pending.get(&group))
+            .copied()
+            .unwrap_or(0)
+            > 0
     }
 
     pub fn loading_images(&self) -> bool {
@@ -304,6 +317,32 @@ impl Online {
 
     pub fn busy(&self) -> bool {
         self.runtime.0.as_ref().is_some_and(|e| e.pending > 0)
+    }
+
+    #[cfg(test)]
+    pub(super) fn inject_group_pending(&mut self, group: Group, count: usize) {
+        if self.runtime.0.is_none() {
+            let (tx, rx) = mpsc::sync_channel(4);
+            let pools = std::array::from_fn(|_| mpsc::sync_channel(1).0);
+            self.runtime.0 = Some(Engine {
+                exe: PathBuf::new(),
+                tx,
+                rx,
+                pools,
+                pending: 0,
+                starting: false,
+                images: 0,
+                logins: 0,
+                group_pending: Default::default(),
+                group_gen: Default::default(),
+                tickets: Default::default(),
+                bridge: None,
+            });
+        }
+        if let Some(e) = self.runtime.0.as_mut() {
+            let prev = e.group_pending.insert(group, count).unwrap_or(0);
+            e.pending = e.pending.saturating_sub(prev) + count;
+        }
     }
 
     #[cfg(test)]
@@ -391,6 +430,7 @@ impl Online {
             match event {
                 Event::Ready(result) => {
                     engine.pending -= 1;
+                    engine.starting = false;
                     match result {
                         Ok(bridge) => {
                             self.paged = bridge.paged;
@@ -411,13 +451,18 @@ impl Online {
                 }
                 Event::Data(ticket, f) if ticket.load(Ordering::Acquire) => f(self),
                 Event::Data(_, _) => (),
-                Event::Done(group) => {
+                Event::Done(group, generation) => {
                     engine.pending -= 1;
                     if group == Group::Login {
                         engine.logins -= 1;
                     }
                     if matches!(group, Group::Image | Group::PriorityImage) {
                         engine.images -= 1;
+                    }
+                    if engine.group_gen.get(&group).copied().unwrap_or(0) == generation {
+                        if let Some(count) = engine.group_pending.get_mut(&group) {
+                            *count = count.saturating_sub(1);
+                        }
                     }
                 }
             }
@@ -426,13 +471,13 @@ impl Online {
     }
 
     pub(super) fn cancel(&mut self, group: Group) {
-        if let Some(ticket) = self
-            .runtime
-            .0
-            .as_mut()
-            .and_then(|e| e.tickets.remove(&group))
-        {
-            ticket.store(false, Ordering::Release);
+        if let Some(engine) = self.runtime.0.as_mut() {
+            let next = engine.group_gen.entry(group).or_default();
+            *next = next.wrapping_add(1);
+            engine.group_pending.insert(group, 0);
+            if let Some(ticket) = engine.tickets.remove(&group) {
+                ticket.store(false, Ordering::Release);
+            }
         }
     }
 
@@ -447,6 +492,7 @@ impl Online {
         let Some(bridge) = engine.bridge.as_ref() else {
             return false;
         };
+        let generation = engine.group_gen.get(&group).copied().unwrap_or(0);
         let task = Task {
             http: bridge.client.clone(),
             ticket: engine
@@ -471,7 +517,7 @@ impl Online {
                     let _ = task.deliver(move |o| o.status = e.to_string());
                 }
             }
-            let _ = task.tx.send(Event::Done(group));
+            let _ = task.tx.send(Event::Done(group, generation));
             crate::window_loop::notify_async_ready();
         });
         if engine.pools[lane].try_send(job).is_err() {
@@ -481,6 +527,7 @@ impl Online {
             return false;
         }
         engine.pending += 1;
+        *engine.group_pending.entry(group).or_default() += 1;
         if group == Group::Login {
             engine.logins += 1;
         }

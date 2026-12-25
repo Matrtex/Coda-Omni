@@ -96,24 +96,23 @@ fn nav_visual(r: Rect, hover: f32, press: f32) -> (f32, Rect) {
 }
 
 impl Scene {
-    pub fn home(&mut self, m: &mut Model) -> Result<()> {
-        self.p.fill(
-            rect(0., 0., self.w, self.h),
-            0.,
-            if m.light { 0xfafafb } else { 0x0b0b0d },
-            1.,
-        );
+    pub fn workspace(&mut self, m: &mut Model, grain_left: f32) -> Result<()> {
+        if grain_left > 240.0 {
+            self.p.clip(rect(grain_left, 0., (self.w - grain_left).max(0.), self.h));
+        }
         self.p.poster_grain(
             rect(240., 0., self.w - 240., self.h),
             m.light,
             if m.light { 0.052 } else { 0.068 },
         );
+        if grain_left > 240.0 {
+            self.p.unclip();
+        }
         match m.page {
             Page::Wall => self.wall(m)?,
             Page::Flow => self.coverflow(m)?,
             _ => self.page(m)?,
         }
-        self.sidebar(m)?;
         Ok(())
     }
 
@@ -242,14 +241,18 @@ impl Scene {
         Ok(())
     }
 
-    fn sidebar(&mut self, m: &mut Model) -> Result<()> {
+    pub(crate) fn sidebar(&mut self, m: &mut Model) -> Result<()> {
         let light = m.light;
         let c = ink(m);
         let plan = cloud::build_plan(m, self.h);
         m.shell.side_limit = plan.side_limit;
         m.shell.side_offset = m.shell.side_offset.clamp(0., plan.side_limit);
 
-        self.sidebar_backdrop(rect(0., 0., 240., self.h), light);
+        // 仅填充中段滚动区底纹，顶/底固定区在后方独立绘制，消除侧栏首尾双重填充。
+        self.sidebar_backdrop(
+            rect(0., plan.top, 240., (plan.bottom - plan.top).max(0.)),
+            light,
+        );
 
         // 先绘滚动区与悬浮滚动条，再覆盖上下固定区，兼顾玻璃与裁切栈安全及边缘遮罩。
         let scroll_hot_start = m.hotspots.len();
@@ -450,7 +453,7 @@ impl Scene {
         let neutral = icon_tone(light, false);
         let active_icon = icon_tone(light, true);
 
-        self.sidebar_backdrop(rect(0., bottom, 239.2, (self.h - bottom).max(0.)), light);
+        self.sidebar_backdrop(rect(0., bottom, 240., (self.h - bottom).max(0.)), light);
 
         // 底部快捷工具栏（多平台已登录账号汇总与头像 + 本地导入 + 桌面歌词）。
         let y = self.h - 49.;

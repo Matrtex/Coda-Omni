@@ -5,6 +5,7 @@ mod cards;
 mod collection;
 pub(crate) mod optics;
 mod play_button;
+mod row_cache;
 mod shelves;
 #[cfg(test)]
 mod tests;
@@ -104,6 +105,13 @@ impl Carousels {
         self.rows
             .iter()
             .any(|r| r.value != r.target && r.bounds.is_some())
+    }
+    pub(crate) fn row_moving(&self, row: Row) -> bool {
+        let r = &self.rows[row as usize];
+        r.value != r.target && r.bounds.is_some()
+    }
+    pub(crate) fn row_states(&self) -> [(Option<Rect>, f32); 5] {
+        std::array::from_fn(|i| (self.rows[i].bounds, self.rows[i].value))
     }
     pub fn hash_state(&self, h: &mut impl std::hash::Hasher) {
         use std::hash::Hash;

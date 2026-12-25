@@ -176,3 +176,127 @@ fn static_scene_cache_skips_unchanged_ticks_and_updates_progress_dirty_rect() ->
     assert_eq!(scene.gpu.blur_cache_stats(), stats_bar_settled);
     Ok(())
 }
+
+#[test]
+#[ignore = "需要支持 DirectComposition 的隐藏窗口实测滚动 GPU 通道、拷贝与行缓存削减"]
+fn home_scroll_retains_sidebar_eliminates_copies_and_caches_rows() -> Result<()> {
+    use crate::{
+        model::{Model, Page},
+        online::{Plugin, Shelf, Song},
+        shell::Edit,
+        view::Scene,
+    };
+    let window = create_composition_window()?;
+    let layout = FrameLayout::new(1300, 840, 96, true, false);
+    let mut scene = Scene::new_for_layout(window.0, layout)?;
+    let mut m = Model::fixture();
+    m.light = true;
+    m.navigate(Page::Home);
+    let mut pl = Plugin::default();
+    pl.id = "alpha".into();
+    pl.name = "云声源".into();
+    pl.enabled = true;
+    m.online.plugins.push(pl);
+    for i in 0..8 {
+        let mut s = Shelf::default();
+        s.id = format!("p{i}");
+        s.name = format!("精选歌单 {i}");
+        s.kind = "playlist".into();
+        s.source = "alpha".into();
+        m.online.shelves.push(s);
+        let mut a = Shelf::default();
+        a.id = format!("a{i}");
+        a.name = format!("热门专辑 {i}");
+        a.kind = "album".into();
+        a.source = "alpha".into();
+        a.artist = "乐队".into();
+        m.online.shelves.push(a);
+        let mut song = Song::default();
+        song.id = format!("t{i}");
+        song.source = "alpha".into();
+        song.title = format!("精选曲目 {i}");
+        song.artist = "歌手".into();
+        song.album = format!("专辑 {i}");
+        m.online.recommend.push(song);
+    }
+    m.cursor = (600., 400.);
+    m.tick(0.0);
+
+    // 1. 聚焦 Edit::Search 不应触发无用的 994×303 浮层抓拍。
+    m.shell.edit = Some(Edit::Search);
+    assert!(scene.overlay_bounds(&m).is_none());
+    m.shell.edit = None;
+
+    // 2. 预热首帧（滚到 Header 下方并稳定），建立持久侧栏与固定阴影缓存。
+    m.scroll = 140.;
+    m.target = 140.;
+    scene.frame(&mut m, None)?;
+    assert_eq!(scene.gpu.frame_stats().regional_copies, 1); // 仅 FeatheredNav 解析通道，Pill 零拷贝
+
+    // 3. 连续垂直滚动 20 帧，实测侧栏保留、零区域拷贝、仅 4 次 D3D Draw、固定阴影与行缓存命中。
+    m.target = 520.;
+    let mut steady_draws = 0u32;
+    let mut steady_copies = 0u32;
+    let mut steady_copy_bytes = 0u64;
+    let mut steady_blur_misses = 0u32;
+    let mut steady_shadow_hits = 0u32;
+    let mut steady_interop = 0u32;
+    let t0 = std::time::Instant::now();
+    for step in 0..20 {
+        m.tick(0.016);
+        scene.frame(&mut m, None)?;
+        let st = scene.gpu.frame_stats();
+        if step >= 2 {
+            steady_draws = steady_draws.max(st.d3d_draws);
+            steady_copies += st.regional_copies;
+            steady_copy_bytes += st.copy_bytes;
+            steady_blur_misses = steady_blur_misses.max(st.blur_misses);
+            steady_shadow_hits += st.shadow_cache_hits;
+            steady_interop = steady_interop.max(st.interop_boundaries);
+        }
+    }
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let (row_hits, row_misses) = scene.p.carousel_optics.rows.stats();
+    eprintln!(
+        "LIGHT_HOME_SCROLL_20F: max_draws={steady_draws} total_copies={steady_copies} copy_bytes={steady_copy_bytes} max_blur_misses={steady_blur_misses} shadow_hits={steady_shadow_hits} max_interop={steady_interop} row_hits={row_hits} row_misses={row_misses} cpu_ms={elapsed_ms:.2} ({:.2} ms/f)",
+        elapsed_ms / 20.0
+    );
+    assert_eq!(steady_copies, 0, "带外壳画布滚动帧不应再有区域拷贝");
+    assert_eq!(steady_copy_bytes, 0);
+    assert_eq!(steady_draws, 4, "侧栏保留后仅剩播放条 4 次 D3D Draw");
+    assert_eq!(steady_blur_misses, 1, "仅播放条实时模糊 1 次，侧栏零重绘");
+    assert_eq!(steady_interop, 1, "仅 1 次 D2D/D3D 交接");
+    assert!(steady_shadow_hits >= 18, "固定阴影缓存每帧命中");
+    assert!(row_hits > 0, "静态横排行位图缓存应在滚动期间命中");
+
+    // 4. 仅顶部横排水平滚动（不与底部播放条相交）：播放条命中模糊缓存，0 次模糊 miss、0 次拷贝。
+    m.scroll = 140.;
+    m.target = 140.;
+    m.cursor = (400., 220.);
+    for _ in 0..30 {
+        m.tick(0.016);
+    }
+    scene.frame(&mut m, None)?;
+    assert!(m.carousel_wheel(1.0, scene.h, true));
+    m.tick(0.016);
+    scene.frame(&mut m, None)?;
+    let horiz_st = scene.gpu.frame_stats();
+    eprintln!("HORIZ_OUTSIDE_BAR: {horiz_st:?}");
+    assert_eq!(horiz_st.blur_misses, 0, "不与播放条相交的横排滚动不应击穿播放条模糊缓存");
+    assert_eq!(horiz_st.blur_hits, 1);
+    assert_eq!(horiz_st.regional_copies, 0);
+    assert_eq!(horiz_st.d3d_draws, 1);
+
+    // 5. 仅右侧滚动条淡出（滚动已停）：播放条与侧栏均不击穿模糊缓存。
+    while m.shell.carousels.moving() {
+        m.tick(0.05);
+    }
+    scene.frame(&mut m, None)?;
+    m.shell.scrolling.bars[0].opacity.v = 0.5;
+    scene.frame(&mut m, None)?;
+    let fade_st = scene.gpu.frame_stats();
+    eprintln!("SCROLLBAR_FADE_ONLY: {fade_st:?}");
+    assert_eq!(fade_st.blur_misses, 0, "滚动条淡出不应击穿非重叠玻璃模糊缓存");
+    assert_eq!(fade_st.regional_copies, 0);
+    Ok(())
+}

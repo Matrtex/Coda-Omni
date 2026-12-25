@@ -187,6 +187,7 @@ pub struct Shell {
     pub editing_source: Option<String>,
     pub platform_anchor: Option<Rect>,
     pub track_menu_anchor: Option<(f32, f32)>,
+    pub track_menu_rect: Option<Rect>,
     pub collapsed_groups: std::collections::HashSet<String>,
     flow_wheel: f64,
     pub carousels: crate::pages::carousel::Carousels,
@@ -461,6 +462,10 @@ impl Model {
             s.droplet.scroll_to = (s.droplet.scroll_to + rows * 62.).clamp(0., s.droplet.scroll_limit);
             return true;
         }
+        if matches!(s.panel, Some(Panel::Track(_))) {
+            self.dismiss_track_menu_now();
+        }
+        let s = &mut self.shell;
         if s.panel.is_some() {
             s.scroll_to = (s.scroll_to + rows * 78.).clamp(0., s.panel_limit);
             return true;
@@ -572,6 +577,7 @@ impl Model {
             s.panel = None;
             s.platform_anchor = None;
             s.track_menu_anchor = None;
+            s.track_menu_rect = None;
             s.editing_source = None;
             s.leaving = false;
             dirty = true;

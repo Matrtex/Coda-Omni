@@ -225,7 +225,19 @@ impl Scene {
             self.gpu.dpi(),
             self.p.albums.loaded_revision(),
         );
-        optics::draw_cached(&self.p, bounds, edges, strip_key, || {
+        let row_key = row_cache::row_cache_key(
+            m,
+            row,
+            bounds,
+            edges,
+            offset,
+            &items,
+            first,
+            end,
+            self.gpu.dpi(),
+            self.p.albums.loaded_revision(),
+        );
+        row_cache::draw_row(&self.p, m, bounds, edges, row_key, strip_key, |m| {
             for (n, &item) in items.iter().enumerate().take(end).skip(first) {
                 let inset = if row == Row::Mine { 10. } else { 4. };
                 let x = X + inset + n as f32 * step - offset;

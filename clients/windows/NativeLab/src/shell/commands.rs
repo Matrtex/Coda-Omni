@@ -3,7 +3,31 @@ use super::*;
 impl Model {
     pub fn show_track_menu(&mut self, i: usize, anchor: Option<(f32, f32)>) {
         self.shell.track_menu_anchor = anchor;
+        self.shell.track_menu_rect = None;
         self.show_panel(Panel::Track(i));
+    }
+
+    /// 曲目右键菜单非模态：点击外部或滚轮时同步即时关闭并放行当前事件，避免多一次空点击。
+    pub fn dismiss_track_menu_now(&mut self) -> bool {
+        if !matches!(self.shell.panel, Some(Panel::Track(_))) {
+            return false;
+        }
+        self.shell.panel = None;
+        self.shell.leaving = false;
+        self.shell.fade = Tween::default();
+        self.shell.slide = Tween::default();
+        self.shell.track_menu_anchor = None;
+        self.shell.track_menu_rect = None;
+        true
+    }
+
+    pub fn track_menu_contains(&self, x: f32, y: f32) -> bool {
+        matches!(self.shell.panel, Some(Panel::Track(_)))
+            && !self.shell.leaving
+            && self
+                .shell
+                .track_menu_rect
+                .is_some_and(|r| inside(r, x, y))
     }
 
     pub fn command(&mut self, c: Cmd) {

@@ -172,7 +172,7 @@ impl Scene {
             self.p.unclip();
             self.caption(m)?;
         } else {
-            let loading = m.media.importing || (!m.mosaic.library_only && m.shell.busy);
+            let loading = m.media.importing || (!m.mosaic.library_only && m.online.loading_wall());
             if loading {
                 self.p.loading_full(m, area, "正在加载专辑墙…", "")?;
             } else {

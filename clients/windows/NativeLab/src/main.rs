@@ -206,6 +206,9 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32, inset: f32) -> 
                 return false;
             }
             m.cursor = (pt.x as f32 * scale - inset, pt.y as f32 * scale - inset);
+            if matches!(m.shell.panel, Some(shell::Panel::Track(_))) {
+                m.dismiss_track_menu_now();
+            }
             if m.shell.edit == Some(shell::Edit::Search)
                 && m.mosaic.hot_strip_contains(m.cursor.0, m.cursor.1)
             {

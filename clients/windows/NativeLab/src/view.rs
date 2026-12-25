@@ -1,5 +1,6 @@
 // 主页、本地列表、专辑墙和播放胶囊共享同一组绘制与点击区域，并支持稳态静态离屏缓存与脏矩形进度刷新。
 mod cache;
+mod retain;
 
 use crate::{
     gpu::Gpu,
@@ -78,6 +79,7 @@ impl Scene {
         self.h = layout.content_h_dip;
         self.cache.reset();
         self.cache.clear_debounce();
+        self.cache.clear_retained();
         self.p.carousel_optics.clear_strips();
         Ok(())
     }
@@ -206,15 +208,54 @@ impl Scene {
         }
         self.p.queue_cover(m, m.display_index());
         self.gpu.prepare_wave(m.wave);
-        let backdrop_ver = cache::backdrop_version(
-            &mut self.cache,
+        let carousel_states = m.shell.carousels.row_states();
+        let dpi = self.gpu.dpi();
+        let eco = self.gpu.eco_glass();
+        let backdrop_ver = retain::sync_backdrop_regions(
+            &mut self.cache.prev_backdrop,
+            &mut self.gpu,
             m,
             &self.p,
             self.w,
             self.h,
-            self.gpu.dpi(),
-            self.gpu.eco_glass(),
+            dpi,
+            eco,
+            carousel_states,
         );
+        let scroll_fade_alpha = if !matches!(m.page, crate::model::Page::Wall | crate::model::Page::Flow)
+            && m.scroll
+                > if m.page == crate::model::Page::Remote
+                    && !m.shell.ranking
+                    && m.shell.detail.as_ref().is_some_and(|s| s.kind == "artist")
+                {
+                    220.
+                } else {
+                    0.
+                }
+        {
+            (m.scroll / 28.).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let can_retain_sidebar = !sync_resize
+            && self.gpu.is_ready()
+            && self.cache.retained_sidebar.as_ref().is_some_and(|ret| {
+                retain::sidebar_cache_key(
+                    m,
+                    &self.p,
+                    self.w,
+                    self.h,
+                    self.gpu.dpi(),
+                    self.gpu.eco_glass(),
+                    ret.seam_x,
+                    scroll_fade_alpha,
+                ) == Some(ret.key)
+            });
+        if can_retain_sidebar {
+            if let Some(ret) = &self.cache.retained_sidebar {
+                self.gpu.restore_sidebar_strip(ret.seam_x)?;
+            }
+        }
         self.gpu.begin_with_version(backdrop_ver);
         self.p.begin_wave_capture(eligible);
         let f = m.stage.frame;
@@ -223,27 +264,73 @@ impl Scene {
         m.shell.panel_thumb = None;
         m.shell.carousels.begin_frame();
         self.p.matrix(transform(1., 0., 0.));
-        self.p.clear(if m.light { 0xfafafb } else { 0x0b0b0d }, 1.);
+        let bg_color = if m.light { 0xfafafb } else { 0x0b0b0d };
+        if !can_retain_sidebar {
+            self.p.clear(bg_color, 1.);
+        }
         let mut deferred_slider: Option<Rect> = None;
         if f.opacity < 1. || f.scale < 1. || f.y.abs() > 0.001 {
-            self.home(m)?;
-            self.workspace_scroll(m);
-            if !matches!(m.page, crate::model::Page::Wall | crate::model::Page::Flow)
-                && m.scroll
-                    > if m.page == crate::model::Page::Remote
-                        && !m.shell.ranking
-                        && m.shell.detail.as_ref().is_some_and(|s| s.kind == "artist")
-                    {
-                        220.
-                    } else {
-                        0.
-                    }
-            {
-                self.p.scroll_fade(
-                    rect(240., 0., (self.w - 240.).max(0.), 56.),
-                    m.light,
-                    (m.scroll / 28.).clamp(0., 1.),
-                )?;
+            if can_retain_sidebar {
+                let seam_x = self
+                    .cache
+                    .retained_sidebar
+                    .as_ref()
+                    .map_or(240., |r| r.seam_x);
+                let ws_rect = rect(seam_x, 0., (self.w - seam_x).max(0.), self.h);
+                self.p.fill(ws_rect, 0., bg_color, 1.);
+                self.workspace(m, seam_x)?;
+                self.workspace_scroll(m);
+                if scroll_fade_alpha > 0. {
+                    self.p.scroll_fade(
+                        rect(seam_x, 0., (self.w - seam_x).max(0.), 56.),
+                        m.light,
+                        scroll_fade_alpha,
+                    )?;
+                }
+                if let Some(ret) = &self.cache.retained_sidebar {
+                    m.hotspots.extend_from_slice(&ret.hotspots);
+                    m.shell.scrollbars[1] = ret.scrollbar;
+                    m.shell.scrolling.bars[1].edge = ret.bar_edge;
+                    m.shell.micro.keep_in(rect(0., 0., 240., self.h));
+                    self.p.albums.pin_ids(&ret.pinned_covers);
+                }
+            } else {
+                self.workspace(m, 240.)?;
+                self.gpu.reset_surface_right_probe();
+                self.p.albums.begin_pin_record();
+                let side_hot_start = m.hotspots.len();
+                self.sidebar(m)?;
+                let pinned_covers = self.p.albums.finish_pin_record();
+                let seam_x = self.gpu.max_surface_right_dip().max(240.0).ceil().min(264.0);
+                if let Some(key) = retain::sidebar_cache_key(
+                    m,
+                    &self.p,
+                    self.w,
+                    self.h,
+                    self.gpu.dpi(),
+                    self.gpu.eco_glass(),
+                    seam_x,
+                    scroll_fade_alpha,
+                ) {
+                    self.cache.retained_sidebar = Some(retain::RetainedSidebar {
+                        key,
+                        seam_x,
+                        hotspots: m.hotspots[side_hot_start..].to_vec(),
+                        scrollbar: m.shell.scrollbars[1],
+                        bar_edge: m.shell.scrolling.bars[1].edge,
+                        pinned_covers,
+                    });
+                } else {
+                    self.cache.retained_sidebar = None;
+                }
+                self.workspace_scroll(m);
+                if scroll_fade_alpha > 0. {
+                    self.p.scroll_fade(
+                        rect(240., 0., (self.w - 240.).max(0.), 56.),
+                        m.light,
+                        scroll_fade_alpha,
+                    )?;
+                }
             }
             if !m.stage.open {
                 if let Some(bounds) = self.overlay_bounds(m) {
@@ -257,6 +344,8 @@ impl Scene {
                     self.bar(m)?;
                 }
             }
+        } else {
+            self.cache.retained_sidebar = None;
         }
         if m.stage.open {
             m.hotspots.clear();

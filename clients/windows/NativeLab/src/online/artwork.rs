@@ -44,6 +44,13 @@ impl Online {
         self.fetch_cover(url, true)
     }
 
+    pub fn cover_failed(&self, url: &str) -> bool {
+        matches!(
+            self.images.items.get(url).map(|e| &e.state),
+            Some(State::Failed(_))
+        )
+    }
+
     pub fn cancel_images(&mut self) {
         self.cancel(Group::Image);
         self.images.clear_downloading();

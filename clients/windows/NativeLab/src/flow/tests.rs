@@ -367,6 +367,72 @@ fn reflection_optics_controls_layout_and_cloud_liked_deck_align() {
 }
 
 #[test]
+fn deck_fingerprint_tracks_shell_covers_and_collects_fallback_artwork() {
+    use crate::media::Track;
+    use crate::online::{Shelf, Song};
+    let mut m = Model::new();
+    for i in 0..3 {
+        m.media.tracks.push(Track {
+            path: std::path::PathBuf::new(),
+            title: format!("曲目{i}"),
+            artist: "歌手".into(),
+            album: "专辑".into(),
+            duration: 180.,
+        });
+        m.media.favorites.push(i);
+    }
+    let mut liked = Shelf::default();
+    liked.id = "liked-src".into();
+    liked.name = "我喜欢的音乐".into();
+    liked.kind = "liked".into();
+    liked.source = "alpha".into();
+    liked.account = true;
+    m.online.shelves.push(liked);
+
+    let mut s0 = Song::default();
+    s0.id = "1".into();
+    s0.source = "alpha".into();
+    s0.title = "首曲".into();
+    s0.album = "合辑A".into();
+    let mut s1 = s0.clone();
+    s1.id = "2".into();
+    s1.cover = "https://example.invalid/rec-2.jpg".into();
+    m.online.recommend.push(s0.clone());
+    m.online.recommend.push(s1.clone());
+    m.shell.streams.insert(1, s1);
+
+    m.reset_flow();
+    assert_eq!(m.shell.flow.items[0].cover, "https://example.invalid/rec-2.jpg");
+    // 推荐曲首曲无封面时应回退到同专辑后续曲目的封面。
+    let rec_card = m
+        .shell
+        .flow
+        .items
+        .iter()
+        .find(|it| it.key.starts_with("rec:"))
+        .expect("fallback recommendation card");
+    assert_eq!(rec_card.cover, "https://example.invalid/rec-2.jpg");
+    // 云端红心歌单无封面时应从同源红心曲目或推荐补齐封面。
+    let cloud_liked = m
+        .shell
+        .flow
+        .items
+        .iter()
+        .find(|it| it.key.starts_with("liked:"))
+        .expect("cloud liked card");
+    assert_eq!(cloud_liked.cover, "https://example.invalid/rec-2.jpg");
+
+    // shell.covers 异步到达后，sync_flow 必须检测到指纹变化并刷新主封面与候选回退列表。
+    m.shell.set_cover(0, "https://example.invalid/fav-0.jpg".into());
+    assert!(m.sync_flow());
+    assert_eq!(m.shell.flow.items[0].cover, "https://example.invalid/fav-0.jpg");
+    assert!(m.shell.flow.items[0]
+        .cover_fallbacks
+        .iter()
+        .any(|u| u == "https://example.invalid/rec-2.jpg"));
+}
+
+#[test]
 #[ignore = "需要可创建 Direct2D 交换链的隐藏窗口"]
 fn projected_textures_and_flip_on_device() -> Result<()> {
     use crate::{model::Page, shell::Panel};

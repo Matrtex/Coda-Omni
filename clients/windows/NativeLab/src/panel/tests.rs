@@ -140,27 +140,53 @@ fn track_context_menu_anchors_at_cursor_clamps_to_bounds_and_stays_compact() {
 }
 
 #[test]
-fn track_context_menu_records_right_click_anchor_and_dismisses_on_escape_or_outside() {
+fn track_context_menu_records_right_click_anchor_and_passes_through_outside_input() {
     let mut m = Model::fixture();
-    m.register(rect(300., 200., 400., 48.), Action::Do(Cmd::Play(0)));
+    m.shell.content_h = 2000.;
+    let row0 = rect(300., 200., 400., 48.);
+    let row1 = rect(300., 260., 400., 48.);
+    m.register(row0, Action::Do(Cmd::Play(0)));
+    m.register(row1, Action::Do(Cmd::Play(1)));
     crate::platform::menu(&mut m, 412., 224.);
     assert_eq!(m.shell.panel, Some(Panel::Track(0)));
     assert_eq!(m.shell.track_menu_anchor, Some((412., 224.)));
+    m.shell.track_menu_rect = Some(rect(412., 224., 184., 254.));
 
-    // 右键外部 Dismiss 热点可关闭菜单。
-    m.hotspots.clear();
-    m.register(rect(0., 0., 1300., 840.), Action::Do(Cmd::Dismiss));
-    crate::platform::menu(&mut m, 40., 40.);
-    assert!(m.shell.leaving);
-    m.tick(0.4);
+    // 1. 外部左键点击另一首歌：同步关闭右键菜单并立即穿透触发目标歌曲，无需额外空点击。
+    m.down(340., 280.);
     assert_eq!(m.shell.panel, None);
     assert_eq!(m.shell.track_menu_anchor, None);
+    m.up(340., 280., false);
+    assert_eq!(m.index(), 1);
+    m.stage.set_open(false);
 
-    // 再次打开后 Esc 关闭菜单。
+    // 2. 外部右键点击另一首歌：同步关闭旧菜单并立即在新光标处打开目标歌曲菜单。
+    m.show_track_menu(0, Some((412., 224.)));
+    m.shell.track_menu_rect = Some(rect(412., 224., 184., 254.));
+    crate::platform::menu(&mut m, 340., 280.);
+    assert_eq!(m.shell.panel, Some(Panel::Track(1)));
+    assert_eq!(m.shell.track_menu_anchor, Some((340., 280.)));
+
+    // 3. 滚轮滚动：同步关闭右键菜单并立即放行工作区滚动。
+    m.shell.track_menu_rect = Some(rect(340., 280., 184., 254.));
+    m.cursor = (600., 400.);
+    m.wheel(1.0, 840.);
+    assert_eq!(m.shell.panel, None);
+    assert!(m.target > 0.);
+
+    // 4. Esc 仍可正常关闭菜单；模态面板（如 Queue）滚轮仍被自身拦截不穿透。
     m.show_track_menu(0, Some((500., 300.)));
     m.tick(0.3);
     m.escape();
     assert!(m.shell.leaving);
     m.tick(0.4);
     assert_eq!(m.shell.panel, None);
+
+    let before = m.target;
+    m.show_panel(Panel::Queue);
+    m.shell.panel_limit = 300.;
+    m.wheel(1.0, 840.);
+    assert_eq!(m.shell.panel, Some(Panel::Queue));
+    assert_eq!(m.target, before);
+    assert!(m.shell.scroll_to > 0.);
 }

@@ -34,6 +34,7 @@ pub struct Albums {
     loaded: HashMap<usize, Entry>,
     frame: u64,
     wanted: RefCell<HashSet<usize>>,
+    pin_log: RefCell<Option<Vec<usize>>>,
 }
 // 仅限制离屏保留，视口内每张封面都应排到。大视口降低缩略图分辨率。
 const WARM: usize = 48;
@@ -59,6 +60,9 @@ impl Paint {
         id
     }
     pub fn queue_path(&self, id: usize, path: &std::path::Path) {
+        if let Some(log) = self.albums.pin_log.borrow_mut().as_mut() {
+            log.push(id);
+        }
         let mut wanted = self.albums.wanted.borrow_mut();
         if !wanted.insert(id) {
             return;
@@ -150,8 +154,29 @@ impl Albums {
         if !self.loaded.contains_key(&id) {
             return false;
         }
+        if let Some(log) = self.pin_log.borrow_mut().as_mut() {
+            log.push(id);
+        }
         self.wanted.borrow_mut().insert(id);
         true
+    }
+    pub fn begin_pin_record(&self) {
+        *self.pin_log.borrow_mut() = Some(Vec::new());
+    }
+    pub fn finish_pin_record(&self) -> Vec<usize> {
+        let mut ids = self.pin_log.borrow_mut().take().unwrap_or_default();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+    pub fn pin_ids(&self, ids: &[usize]) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut wanted = self.wanted.borrow_mut();
+        for &id in ids {
+            wanted.insert(id);
+        }
     }
     pub fn begin(&mut self, revision: u64) {
         if self.revision != revision {

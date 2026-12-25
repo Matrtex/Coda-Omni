@@ -64,6 +64,18 @@ impl Interactions {
                 && e.r.top < zone.bottom
         })
     }
+    /// 保留指定区域内的交互条目，避免跳过侧栏或命中行缓存时被下一帧 `begin()` 误回收。
+    pub fn keep_in(&mut self, zone: Rect) {
+        for e in &mut self.active {
+            if e.r.right > zone.left
+                && e.r.left < zone.right
+                && e.r.bottom > zone.top
+                && e.r.top < zone.bottom
+            {
+                e.seen = true;
+            }
+        }
+    }
     /// 检测指针移动是否跨越任意可见交互元素的命中边界（含共享 Action 的封面缩略图）。
     pub fn hover_target_changed(&self, old: (f32, f32), new: (f32, f32)) -> bool {
         self.active

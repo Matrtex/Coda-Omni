@@ -208,7 +208,7 @@ pub(super) fn show_sync_hint(m: &Model, has_cloud_groups: bool) -> bool {
     if is_aggregate(&m.online.selected) {
         !logged
     } else {
-        !logged || (!has_cloud_groups && !m.shell.busy)
+        !logged || (!has_cloud_groups && !m.online.loading_library())
     }
 }
 

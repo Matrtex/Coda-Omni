@@ -540,6 +540,12 @@ pub fn keyboard(m: &mut Model, key: VIRTUAL_KEY) -> bool {
     true
 }
 pub fn menu(m: &mut Model, x: f32, y: f32) {
+    if matches!(m.shell.panel, Some(Panel::Track(_))) {
+        if m.track_menu_contains(x, y) {
+            return;
+        }
+        m.dismiss_track_menu_now();
+    }
     let hit = m.hit(x, y);
     if matches!(
         hit,

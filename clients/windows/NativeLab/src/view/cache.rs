@@ -22,7 +22,8 @@ pub(crate) struct CacheState {
     pub last_wave_at: Option<Instant>,
     pub pending_static_key: Option<u64>,
     pub last_miss_at: Option<Instant>,
-    pub dynamic_backdrop_seq: u64,
+    pub prev_backdrop: Option<super::retain::PrevBackdrop>,
+    pub retained_sidebar: Option<super::retain::RetainedSidebar>,
 }
 
 impl CacheState {
@@ -36,6 +37,11 @@ impl CacheState {
     pub fn clear_debounce(&mut self) {
         self.pending_static_key = None;
         self.last_miss_at = None;
+    }
+
+    pub fn clear_retained(&mut self) {
+        self.prev_backdrop = None;
+        self.retained_sidebar = None;
     }
 }
 
@@ -68,7 +74,7 @@ pub(crate) fn static_cache_eligible(m: &Model) -> bool {
             && m.online.update_count() > 0)
 }
 
-fn rects_overlap_padded(a: Rect, b: Rect, pad: f32) -> bool {
+pub(crate) fn rects_overlap_padded(a: Rect, b: Rect, pad: f32) -> bool {
     a.right > b.left - pad
         && a.left < b.right + pad
         && a.bottom > b.top - pad
@@ -84,7 +90,7 @@ fn hash_page(page: Page, h: &mut impl Hasher) {
     }
 }
 
-fn hash_common_backdrop(
+pub(crate) fn hash_common_backdrop(
     m: &Model,
     p: &Paint,
     w: f32,
@@ -100,10 +106,6 @@ fn hash_common_backdrop(
     m.light.hash(h);
     eco_glass.hash(h);
     hash_page(m.page, h);
-    m.scroll.to_bits().hash(h);
-    m.target.to_bits().hash(h);
-    m.shell.side_offset.to_bits().hash(h);
-    m.shell.carousels.hash_state(h);
     m.demo().hash(h);
     m.media.revision.hash(h);
     m.media.favorites_revision.hash(h);
@@ -159,8 +161,6 @@ fn hash_common_backdrop(
         prefs.platform_qualities.len(),
     )
         .hash(h);
-    m.shell.scrolling.bars[0].opacity.v.to_bits().hash(h);
-    m.shell.scrolling.bars[1].opacity.v.to_bits().hash(h);
 }
 
 /// 静态整帧缓存键：仅纳入语义悬停与稳态动画值，剔除原始光标像素坐标以根治鼠标移动击穿缓存。
@@ -174,6 +174,12 @@ pub(crate) fn static_scene_key(
 ) -> u64 {
     let mut h = DefaultHasher::new();
     hash_common_backdrop(m, p, w, h_dip, dpi, eco_glass, &mut h);
+    m.scroll.to_bits().hash(&mut h);
+    m.target.to_bits().hash(&mut h);
+    m.shell.side_offset.to_bits().hash(&mut h);
+    m.shell.carousels.hash_state(&mut h);
+    m.shell.scrolling.bars[0].opacity.v.to_bits().hash(&mut h);
+    m.shell.scrolling.bars[1].opacity.v.to_bits().hash(&mut h);
     let selected = m.display_index();
     selected.hash(&mut h);
     m.playing().hash(&mut h);
@@ -204,67 +210,6 @@ pub(crate) fn static_scene_key(
         .hash(&mut h);
     m.captured().hash(&mut h);
     h.finish()
-}
-
-/// 液态玻璃背景版本号：仅在玻璃取景区背后的真实语义内容变化时推进，鼠标在页面/侧栏/播放条游走保持高命中。
-pub(crate) fn backdrop_version(
-    cache: &mut CacheState,
-    m: &Model,
-    p: &Paint,
-    w: f32,
-    h_dip: f32,
-    dpi: u32,
-    eco_glass: bool,
-) -> u64 {
-    let f = m.stage.frame;
-    let backdrop_moving = m.stage.open
-        || f.opacity > 0.001
-        || m.stage.moving()
-        || m.wave.is_some()
-        || m.scroll != m.target
-        || m.shell.carousels.moving()
-        || m.crossfade < 1.0
-        || matches!(m.page, Page::Wall | Page::Flow);
-    if backdrop_moving {
-        cache.dynamic_backdrop_seq = cache.dynamic_backdrop_seq.wrapping_add(1);
-        return cache.dynamic_backdrop_seq | (1u64 << 63);
-    }
-    let mut h = DefaultHasher::new();
-    hash_common_backdrop(m, p, w, h_dip, dpi, eco_glass, &mut h);
-    // 仅当指针落在工作区内容且命中元素与悬浮播放条或顶栏玻璃取景区（含 40 DIP 模糊外扩）相交时纳入语义状态。
-    let over_overlay = m.shell.panel.is_some()
-        || m.shell.edit.is_some()
-        || m.cursor.0 < 240.
-        || m.shell
-            .bar
-            .is_some_and(|r| inside(r, m.cursor.0, m.cursor.1))
-        || m.shell
-            .area
-            .is_some_and(|r| inside(r, m.cursor.0, m.cursor.1));
-    if !over_overlay {
-        let zones = [m.shell.bar, m.shell.area];
-        if let Some((idx, r, action)) = m.hit_rect_slot(m.cursor.0, m.cursor.1) {
-            if zones
-                .into_iter()
-                .flatten()
-                .any(|z| rects_overlap_padded(r, z, 40.0))
-            {
-                (idx, action, m.captured()).hash(&mut h);
-            }
-        }
-        m.shell
-            .micro
-            .hash_hover_overlapping(zones, 40.0, m.cursor.0, m.cursor.1, &mut h);
-        if m.shell.detail_zone.is_some_and(|dz| {
-            zones
-                .into_iter()
-                .flatten()
-                .any(|z| rects_overlap_padded(dz, z, 40.0))
-        }) {
-            m.shell.detail_tools.v.to_bits().hash(&mut h);
-        }
-    }
-    h.finish() & !(1u64 << 63)
 }
 
 /// 按 1.0 物理像素粒度量化进度条填充长度，将稳态播放呈帧频率降至视觉实际前进所需的约 2 Hz。

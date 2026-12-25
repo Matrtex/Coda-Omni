@@ -4,7 +4,7 @@ impl Scene {
     pub(super) fn sidebar_top(&mut self, m: &mut Model, top: f32) -> Result<()> {
         let light = m.light;
         let c = ink(m);
-        self.sidebar_backdrop(rect(0., 0., 239.2, top), light);
+        self.sidebar_backdrop(rect(0., 0., 240., top), light);
 
         // 1. 顶部纯净品牌标识与插件更新徽标。
         let updates = {

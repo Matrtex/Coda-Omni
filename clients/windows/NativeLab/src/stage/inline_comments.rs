@@ -199,7 +199,7 @@ pub(super) fn render_comments(
     let has_items = !m.online.local_notes.is_empty() || !m.online.comments.is_empty();
     if !has_items {
         let mid_y = (clip.top + clip.bottom) * 0.5 - 18.;
-        let msg = if m.shell.busy {
+        let msg = if m.online.loading_comments() {
             "正在加载歌曲评论..."
         } else {
             "当前曲目暂无公开听友评论，写下你的第一条听歌笔记吧"

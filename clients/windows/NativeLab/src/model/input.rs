@@ -9,6 +9,11 @@ impl Model {
     }
     pub fn down(&mut self, x: f32, y: f32) {
         self.cursor = (x, y);
+        if matches!(self.shell.panel, Some(crate::shell::Panel::Track(_)))
+            && !self.track_menu_contains(x, y)
+        {
+            self.dismiss_track_menu_now();
+        }
         if let Some(action) = self.hit(x, y) {
             if !matches!(action, Action::Do(crate::shell::Cmd::Scrollbar(_))) {
                 self.press_carousel(x, y);

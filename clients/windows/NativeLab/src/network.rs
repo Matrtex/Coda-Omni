@@ -519,7 +519,11 @@ impl Model {
                 dirty = true;
             }
         }
-        let busy = self.online.loading_content();
+        let busy = self.online.loading_foreground(
+            self.page,
+            self.mosaic.library_only,
+            self.shell.query.trim().is_empty(),
+        );
         if busy != self.shell.busy {
             self.shell.busy = busy;
             dirty = true;
