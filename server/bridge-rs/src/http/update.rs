@@ -67,7 +67,7 @@ impl Default for UpdateManager {
 pub(crate) struct CheckUpdateQuery {
     platform: Option<String>,
     current_version: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::deserialize_flexible_bool")]
     delta: bool,
 }
 

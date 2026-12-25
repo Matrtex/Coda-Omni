@@ -74,7 +74,11 @@ fn max_age(headers: &HeaderMap) -> Option<u64> {
     }
     for vary in headers.get_all(header::VARY) {
         for name in vary.to_str().ok()?.split(',') {
-            if !matches!(name.trim().to_ascii_lowercase().as_str(), "accept-encoding" | "referer") {
+            // 网关对上游不转发客户端 Accept 协商头，因此 Vary: Accept 返回的是固定格式，允许安全缓存。
+            if !matches!(
+                name.trim().to_ascii_lowercase().as_str(),
+                "accept" | "accept-encoding" | "referer" | "origin"
+            ) {
                 return None;
             }
         }
@@ -95,7 +99,7 @@ fn max_age(headers: &HeaderMap) -> Option<u64> {
         }
     }
     if !explicit && headers.contains_key(header::EXPIRES) {
-        return None;
+        lifetime = lifetime.min(300);
     }
     if let Some(value) = headers.get(header::AGE) {
         lifetime = lifetime.saturating_sub(value.to_str().ok()?.parse::<u64>().ok()?);

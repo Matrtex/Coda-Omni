@@ -102,20 +102,20 @@ pub(crate) async fn proxy_audio(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    let allow_cors = st.desktop_session.is_none();
+    let is_desktop = st.desktop_session.is_some();
     let is_head = method == Method::HEAD;
-    if !allow_cors {
+    if is_desktop {
         let Some(ticket) = desktop_auth::extract_audio_ticket_query(uri.query()) else {
             return json_err(
                 StatusCode::BAD_REQUEST,
+                "invalid_query",
                 "桌面严格模式下音频代理仅允许 ticket 参数",
-                false,
             );
         };
-        return stream_proxy_with_state(&st, &headers, None, None, Some(ticket), None, false, false, is_head).await;
+        return stream_proxy_with_state(&st, &headers, None, None, Some(ticket), None, false, is_head).await;
     }
     let Ok(Query(q)) = Query::<ProxyQuery>::try_from_uri(&uri) else {
-        return json_err(StatusCode::BAD_REQUEST, "无效的代理查询参数", true);
+        return json_err(StatusCode::BAD_REQUEST, "invalid_query", "无效的代理查询参数");
     };
     stream_proxy_with_state(
         &st,
@@ -125,7 +125,6 @@ pub(crate) async fn proxy_audio(
         q.ticket.as_deref(),
         None,
         false,
-        true,
         is_head,
     )
     .await
@@ -133,10 +132,11 @@ pub(crate) async fn proxy_audio(
 
 pub(crate) async fn proxy_image(
     State(st): State<Arc<BridgeState>>,
+    method: Method,
     headers: HeaderMap,
     Query(q): Query<ProxyQuery>,
 ) -> Response {
-    let allow_cors = st.desktop_session.is_none();
+    let is_head = method == Method::HEAD;
     stream_proxy_with_state(
         &st,
         &headers,
@@ -145,8 +145,7 @@ pub(crate) async fn proxy_image(
         q.ticket.as_deref(),
         q.size,
         true,
-        allow_cors,
-        false,
+        is_head,
     )
     .await
 }
@@ -160,7 +159,6 @@ async fn stream_proxy_with_state(
     ticket_param: Option<&str>,
     size_param: Option<u32>,
     is_image: bool,
-    allow_cors: bool,
     is_head: bool,
 ) -> Response {
     let (preview_url, overseas) = ticket_param
@@ -185,19 +183,13 @@ async fn stream_proxy_with_state(
         ticket_param,
         size_param,
         is_image,
-        allow_cors,
         is_head,
     )
     .await
 }
 
-fn json_err(status: StatusCode, msg: &str, allow_cors: bool) -> Response {
-    let mut res = (status, axum::Json(json!({ "error": msg }))).into_response();
-    if allow_cors {
-        res.headers_mut()
-            .insert("access-control-allow-origin", HeaderValue::from_static("*"));
-    }
-    res
+fn json_err(status: StatusCode, code: &str, msg: &str) -> Response {
+    (status, axum::Json(json!({ "code": code, "error": msg, "message": msg }))).into_response()
 }
 
 /// 音频及分段请求保持流式透传，仅公开完整图片参与下载合并。
@@ -244,10 +236,50 @@ pub async fn stream_proxy_sized(
         ticket_param,
         size_param,
         is_image,
-        true,
         false,
     )
     .await
+}
+
+/// 支持显式 HEAD 模式与尺寸重写的代理入口（供跨端与测试验证 HEAD 零下载行为）。
+#[allow(clippy::too_many_arguments)]
+pub async fn stream_proxy_sized_method(
+    client: &reqwest::Client,
+    tickets: &ProxyTicketStore,
+    req_headers: &HeaderMap,
+    url_param: Option<&str>,
+    referer_param: Option<&str>,
+    ticket_param: Option<&str>,
+    size_param: Option<u32>,
+    is_image: bool,
+    is_head: bool,
+) -> Response {
+    stream_proxy_inner(
+        client,
+        tickets,
+        req_headers,
+        url_param,
+        referer_param,
+        ticket_param,
+        size_param,
+        is_image,
+        is_head,
+    )
+    .await
+}
+
+fn upstream_forbids_client_cache(headers: &HeaderMap) -> bool {
+    if headers.contains_key(reqwest::header::SET_COOKIE) {
+        return true;
+    }
+    headers
+        .get_all(reqwest::header::CACHE_CONTROL)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|s| {
+            let low = s.to_ascii_lowercase();
+            low.contains("private") || low.contains("no-store") || low.contains("no-cache")
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -260,7 +292,6 @@ async fn stream_proxy_inner(
     ticket_param: Option<&str>,
     size_param: Option<u32>,
     is_image: bool,
-    allow_cors: bool,
     is_head: bool,
 ) -> Response {
     let clamped_size = if is_image {
@@ -270,12 +301,12 @@ async fn stream_proxy_inner(
     };
     let (original_url, extra_headers, scope) = if let Some(tid) = ticket_param.filter(|s| !s.is_empty()) {
         let Some(ticket) = tickets.resolve(tid) else {
-            return json_err(StatusCode::NOT_FOUND, "代理票据无效或已过期", allow_cors);
+            return json_err(StatusCode::NOT_FOUND, "ticket_expired", "代理票据无效或已过期");
         };
         (ticket.url, ticket.headers, ticket.scope)
     } else {
         let Some(raw) = url_param.filter(|s| !s.is_empty()) else {
-            return json_err(StatusCode::BAD_REQUEST, "缺少目标代理地址 url", allow_cors);
+            return json_err(StatusCode::BAD_REQUEST, "missing_url", "缺少目标代理地址 url");
         };
         let mut hdrs = HashMap::new();
         if let Some(rf) = referer_param.filter(|s| !s.is_empty()) {
@@ -290,12 +321,17 @@ async fn stream_proxy_inner(
     } else {
         original_url.clone()
     };
+    let fallback_url = if is_image {
+        rewrite_image_url_for_size(&original_url, None)
+    } else {
+        original_url.clone()
+    };
 
     if !is_safe_external_url(&target_url) {
-        return json_err(StatusCode::BAD_REQUEST, "无效或不允许的代理地址", allow_cors);
+        return json_err(StatusCode::BAD_REQUEST, "unsafe_url", "无效或不允许的代理地址");
     }
 
-    let download = if is_image && ticket_param.is_none() {
+    let download = if is_image && !is_head && ticket_param.is_none() {
         match tickets
             .images
             .start(&target_url, referer_param, clamped_size, req_headers)
@@ -314,9 +350,16 @@ async fn stream_proxy_inner(
         reqwest::header::USER_AGENT,
         HeaderValue::from_static("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"),
     );
+    if !is_image {
+        // 音频流强制要求上游返回未压缩原始字节，保障 ExoPlayer/Media3 Range 字节偏移与 Content-Length 精确一致。
+        upstream_headers.insert(
+            reqwest::header::ACCEPT_ENCODING,
+            HeaderValue::from_static("identity"),
+        );
+    }
     for (k, v) in extra_headers {
         let kl = k.to_ascii_lowercase();
-        if kl == "host" || kl == "content-length" || kl == "connection" {
+        if kl == "host" || kl == "content-length" || kl == "connection" || (!is_image && kl == "accept-encoding") {
             continue;
         }
         if let (Ok(hn), Ok(hv)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(&v)) {
@@ -328,7 +371,7 @@ async fn stream_proxy_inner(
     }
 
     if !scope.current() {
-        return json_err(StatusCode::NOT_FOUND, "代理会话已结束", allow_cors);
+        return json_err(StatusCode::NOT_FOUND, "session_expired", "代理会话已结束");
     }
     // 音频流仅约束建连与响应头超时（15s），不设整条流总时长上限，依赖底层 read_timeout 防死连接。
     let mut req = if is_head {
@@ -351,16 +394,20 @@ async fn stream_proxy_inner(
     };
     let mut upstream = match send_result {
         Ok(r) => r,
-        Err(msg) => return json_err(StatusCode::BAD_GATEWAY, &msg, allow_cors),
+        Err(msg) => return json_err(StatusCode::BAD_GATEWAY, "upstream_failed", &msg),
     };
-    // 若缩略图重写档位上游返回 400/404，安全回退至原始封面 URL，保证零破图。
+    // 若缩略图重写档位上游返回 400/404，先归一化原始地址（补全 // 与展开 {size}/{w}/{h}）再安全回退抓取，确保零破图。
     if is_image
-        && target_url != original_url
+        && target_url != fallback_url
         && matches!(upstream.status().as_u16(), 400 | 404)
-        && is_safe_external_url(&original_url)
+        && is_safe_external_url(&fallback_url)
     {
-        if let Ok(fallback) = client
-            .get(&original_url)
+        let fb_req = if is_head {
+            client.head(&fallback_url)
+        } else {
+            client.get(&fallback_url)
+        };
+        if let Ok(fallback) = fb_req
             .headers(upstream_headers)
             .timeout(Duration::from_secs(12))
             .send()
@@ -371,15 +418,33 @@ async fn stream_proxy_inner(
     }
 
     if !scope.current() {
-        return json_err(StatusCode::NOT_FOUND, "代理会话已结束", allow_cors);
+        return json_err(StatusCode::NOT_FOUND, "session_expired", "代理会话已结束");
     }
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
     let mut out_headers = HeaderMap::new();
-    if allow_cors {
-        out_headers.insert("access-control-allow-origin", HeaderValue::from_static("*"));
-    }
-    out_headers.insert("cache-control", HeaderValue::from_static("no-store"));
-    for name in ["content-type", "content-length", "content-range", "accept-ranges"] {
+    let allow_public_image_cache = is_image
+        && status == StatusCode::OK
+        && ticket_param.is_none()
+        && !req_headers.contains_key(reqwest::header::RANGE)
+        && !req_headers.contains_key(reqwest::header::AUTHORIZATION)
+        && !req_headers.contains_key(reqwest::header::COOKIE)
+        && !upstream_forbids_client_cache(upstream.headers());
+    out_headers.insert(
+        "cache-control",
+        if allow_public_image_cache {
+            HeaderValue::from_static("private, max-age=300")
+        } else {
+            HeaderValue::from_static("no-store")
+        },
+    );
+    for name in [
+        "content-type",
+        "content-length",
+        "content-range",
+        "accept-ranges",
+        "etag",
+        "last-modified",
+    ] {
         if let Some(val) = upstream.headers().get(name) {
             if let Ok(hn) = HeaderName::from_bytes(name.as_bytes()) {
                 if name == "content-type" && !is_image {
@@ -399,7 +464,11 @@ async fn stream_proxy_inner(
             }
         }
     }
-    if !is_image && !out_headers.contains_key("accept-ranges") {
+    // 仅在上游已知总长或已支持 Range（且未显式声明 Accept-Ranges: none）时补全 Accept-Ranges: bytes。
+    if !is_image
+        && !out_headers.contains_key("accept-ranges")
+        && (out_headers.contains_key("content-length") || out_headers.contains_key("content-range"))
+    {
         out_headers.insert("accept-ranges", HeaderValue::from_static("bytes"));
     }
 
@@ -408,7 +477,7 @@ async fn stream_proxy_inner(
     } else if let Some(download) = download {
         match download.body(upstream, &mut out_headers).await {
             Ok(body) => body,
-            Err(_) => return json_err(StatusCode::BAD_GATEWAY, "读取上游封面失败", allow_cors),
+            Err(_) => return json_err(StatusCode::BAD_GATEWAY, "upstream_read_failed", "读取上游封面失败"),
         }
     } else {
         Body::from_stream(upstream.bytes_stream().take_while(move |_| std::future::ready(scope.current())))

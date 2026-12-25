@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use url::Url;
@@ -48,6 +49,7 @@ pub struct PluginManager {
     sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
     actors: RwLock<HashMap<String, Arc<PluginSlot>>>,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
+    allow_loopback_catalog: AtomicBool,
 }
 
 fn sort_summaries(list: &mut [ActiveSourceSummary]) {
@@ -80,7 +82,21 @@ impl PluginManager {
             sources: RwLock::new(HashMap::new()),
             actors: RwLock::new(HashMap::new()),
             logs: Arc::new(Mutex::new(Vec::new())),
+            allow_loopback_catalog: AtomicBool::new(false),
         })
+    }
+
+    #[doc(hidden)]
+    pub fn allow_loopback_catalog_for_test(&self) {
+        self.allow_loopback_catalog.store(true, Ordering::Release);
+    }
+
+    fn is_allowed_catalog_url(&self, raw_url: &str) -> bool {
+        if crate::runtime::cookie_jar::is_safe_external_url(raw_url) {
+            return true;
+        }
+        self.allow_loopback_catalog.load(Ordering::Acquire)
+            && crate::http::network::is_loopback_url_for_catalog(raw_url)
     }
 
     fn save_registry(&self) {
@@ -386,6 +402,9 @@ impl PluginManager {
             if parsed.scheme() != "http" && parsed.scheme() != "https" {
                 return Err("仅支持 http/https 插件下载地址".to_string());
             }
+            if !self.is_allowed_catalog_url(&target) {
+                return Err("不允许从内网或受限地址下载插件（SSRF 防护）".to_string());
+            }
             match self.network.client_for_url(&target).get(&target).timeout(Duration::from_secs(30)).send().await {
                 Ok(res) if res.status().is_success() => match res.bytes().await {
                     Ok(bytes) => match self.install_checked_zip(&bytes, expected_sha256, catalog).await {
@@ -497,13 +516,10 @@ impl PluginManager {
 
     pub async fn fetch_repo_feed(&self, raw_url: &str) -> Result<Value, String> {
         let parsed = Url::parse(raw_url).map_err(|_| "无效的插件源地址".to_string())?;
-        let res = self
-            .network
-            .client_for_url(raw_url)
-            .get(raw_url)
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
+        if !self.is_allowed_catalog_url(raw_url) {
+            return Err("不允许拉取内网或受限插件源地址（SSRF 防护）".to_string());
+        }
+        let res = self.network.client_for_url(raw_url).get(raw_url).timeout(Duration::from_secs(15)).send().await
             .map_err(|e| format!("拉取插件源失败: {e}"))?;
         if !res.status().is_success() {
             return Err(format!("拉取插件源失败: HTTP {}", res.status().as_u16()));
@@ -518,15 +534,11 @@ impl PluginManager {
             .cloned()
             .map(|mut item| {
                 if let Some(obj) = item.as_object_mut() {
-                    if let Some(raw_u) = obj.get("url").or_else(|| obj.get("downloadUrl")).and_then(|v| v.as_str()).map(|s| s.to_string()) {
-                        if let Ok(abs) = parsed.join(&raw_u) {
-                            obj.insert("url".to_string(), Value::String(abs.to_string()));
-                        }
+                    if let Some(raw_u) = obj.get("url").or_else(|| obj.get("downloadUrl")).and_then(|v| v.as_str()).map(str::to_string) {
+                        if let Ok(abs) = parsed.join(&raw_u) { obj.insert("url".to_string(), Value::String(abs.to_string())); }
                     }
-                    if let Some(raw_i) = obj.get("iconUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string()) {
-                        if let Ok(abs) = parsed.join(&raw_i) {
-                            obj.insert("iconUrl".to_string(), Value::String(abs.to_string()));
-                        }
+                    if let Some(raw_i) = obj.get("iconUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string) {
+                        if let Ok(abs) = parsed.join(&raw_i) { obj.insert("iconUrl".to_string(), Value::String(abs.to_string())); }
                     }
                 }
                 item

@@ -30,6 +30,7 @@ async fn start_test_bridge(tag: &str) -> (String, PathBuf) {
     ));
     std::fs::create_dir_all(&dir).expect("mkdir");
     let state = BridgeState::new_without_builtins(dir.clone()).expect("state");
+    state.plugin_manager.allow_loopback_catalog_for_test();
     let app = create_router(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");

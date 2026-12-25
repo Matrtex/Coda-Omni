@@ -1,6 +1,6 @@
 // Coda-Omni Rust 单文件轻量音源桥接服务启动入口（零 Node 依赖，兼容 .codaplugin / .qplug / 洛雪脚本）。
 
-use coda_bridge::http::desktop_auth::DesktopSession;
+use coda_bridge::http::desktop_auth::{is_loopback_bind_host, DesktopSession, StandaloneToken};
 use coda_bridge::http::{auth, create_router, BridgeState};
 use std::path::PathBuf;
 
@@ -13,6 +13,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let standalone_token = match StandaloneToken::take_from_env() {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("[Coda-Omni Bridge Rust] 启动校验失败: {err}");
+            std::process::exit(1);
+        }
+    };
 
     let host = std::env::var("CODA_BRIDGE_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     if desktop_session.is_some() {
@@ -20,6 +27,9 @@ fn main() {
             eprintln!("[Coda-Omni Bridge Rust] 启动校验失败: {err}");
             std::process::exit(1);
         }
+    } else if !is_loopback_bind_host(&host) && standalone_token.is_none() {
+        eprintln!("[Coda-Omni Bridge Rust] 启动校验失败: 非回环监听地址必须配置 CODA_BRIDGE_TOKEN 访问令牌");
+        std::process::exit(1);
     }
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -33,10 +43,14 @@ fn main() {
         }
     };
 
-    runtime.block_on(run_server(host, desktop_session));
+    runtime.block_on(run_server(host, desktop_session, standalone_token));
 }
 
-async fn run_server(host: String, desktop_session: Option<DesktopSession>) {
+async fn run_server(
+    host: String,
+    desktop_session: Option<DesktopSession>,
+    standalone_token: Option<StandaloneToken>,
+) {
     let port: u16 = std::env::var("CODA_BRIDGE_PORT")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -60,7 +74,7 @@ async fn run_server(host: String, desktop_session: Option<DesktopSession>) {
             })
     };
 
-    let state = match BridgeState::new_with_desktop_session(data_dir, desktop_session) {
+    let state = match BridgeState::new_with_auth(data_dir, desktop_session, standalone_token) {
         Ok(s) => s,
         Err(err) => {
             eprintln!("[Coda-Omni Bridge Rust] 初始化失败: {err}");

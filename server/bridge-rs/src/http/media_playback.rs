@@ -24,8 +24,8 @@ pub(crate) struct PlaybackBody {
     allow_cross_source_fallback: bool,
     #[serde(rename = "allowQualityDowngrade")]
     allow_quality_downgrade: Option<bool>,
-    #[serde(default, rename = "preferHighestAvailable")]
-    prefer_highest_available: bool,
+    #[serde(rename = "preferHighestAvailable")]
+    prefer_highest_available: Option<bool>,
 }
 
 fn is_trial_audio(audio: &Value) -> bool {
@@ -58,18 +58,9 @@ fn classify_probe_headers(headers: &reqwest::header::HeaderMap, target_duration_
             return AudioProbeStatus::Unusable;
         }
     }
-    let content_len = headers
-        .get(reqwest::header::CONTENT_RANGE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.rsplit('/').next())
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .filter(|&n| n > 0)
-        .or_else(|| {
-            headers
-                .get(reqwest::header::CONTENT_LENGTH)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|s| s.parse::<u64>().ok())
-        })
+    let content_len = headers.get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok())
+        .and_then(|s| s.rsplit('/').next()).and_then(|s| s.trim().parse::<u64>().ok()).filter(|&n| n > 0)
+        .or_else(|| headers.get(reqwest::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok()))
         .unwrap_or(0);
     if content_len > 0 && is_suspiciously_short_audio_bytes(content_len, target_duration_ms) {
         return if content_len < 280_000 { AudioProbeStatus::Unusable } else { AudioProbeStatus::TrialClip };
@@ -91,10 +82,13 @@ async fn probe_audio_stream_validity(
         return AudioProbeStatus::Unusable;
     };
     let lower = url.to_ascii_lowercase();
-    if (!lower.starts_with("http://") && !lower.starts_with("https://"))
-        || lower.contains("://127.0.0.1")
-        || lower.contains("://localhost")
-        || lower.contains(".example.")
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return AudioProbeStatus::Valid;
+    }
+    if !crate::runtime::cookie_jar::is_safe_external_url(url) {
+        return AudioProbeStatus::Unusable;
+    }
+    if lower.contains(".example.")
         || lower.contains(".invalid")
         || lower.contains(".m3u8")
         || lower.contains(".mpd")
@@ -322,6 +316,7 @@ async fn resolve_ranked_batch(
     st: &Arc<BridgeState>,
     batch: Vec<(i32, String, String, Value)>,
     requested: &str,
+    allow_downgrade: bool,
     require_full_only: bool,
     target_duration_ms: i64,
 ) -> (Option<Value>, Option<Value>) {
@@ -330,7 +325,7 @@ async fn resolve_ranked_batch(
         let st_cl = st.clone();
         let req = requested.to_string();
         join_set.spawn(async move {
-            let audio = resolve_from_single_plugin(&st_cl, &cand_id, &hit, &req, false, false, target_duration_ms).await.ok()?;
+            let audio = resolve_from_single_plugin(&st_cl, &cand_id, &hit, &req, allow_downgrade, false, target_duration_ms).await.ok()?;
             Some((score, cand_id, cand_name, hit, audio))
         });
     }
@@ -362,6 +357,7 @@ async fn cross_match_plugins_audio(
     exclude_source_id: &str,
     song: &Value,
     requested: &str,
+    allow_downgrade: bool,
     require_full_only: bool,
 ) -> Option<Value> {
     let title = song.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -442,36 +438,21 @@ async fn cross_match_plugins_audio(
     // 优先并发抢答所有正版音乐平台最优候选，绝不让 UGC 抢在正版原唱之前
     let mut trial_fallback: Option<Value> = None;
     if !official_primary.is_empty() {
-        let (full, trial) =
-            resolve_ranked_batch(st, official_primary, requested, require_full_only, target_duration_ms).await;
-        if full.is_some() {
-            return full;
-        }
-        if trial_fallback.is_none() {
-            trial_fallback = trial;
-        }
+        let (full, trial) = resolve_ranked_batch(st, official_primary, requested, allow_downgrade, require_full_only, target_duration_ms).await;
+        if full.is_some() { return full; }
+        trial_fallback = trial_fallback.or(trial);
     }
     if !official_secondary.is_empty() {
-        let (full, trial) =
-            resolve_ranked_batch(st, official_secondary, requested, require_full_only, target_duration_ms).await;
-        if full.is_some() {
-            return full;
-        }
-        if trial_fallback.is_none() {
-            trial_fallback = trial;
-        }
+        let (full, trial) = resolve_ranked_batch(st, official_secondary, requested, allow_downgrade, require_full_only, target_duration_ms).await;
+        if full.is_some() { return full; }
+        trial_fallback = trial_fallback.or(trial);
     }
     if !ugc_hits.is_empty() {
         ugc_hits.sort_by(|a, b| b.0.cmp(&a.0));
         ugc_hits.truncate(2);
-        let (full, trial) =
-            resolve_ranked_batch(st, ugc_hits, requested, require_full_only, target_duration_ms).await;
-        if full.is_some() {
-            return full;
-        }
-        if trial_fallback.is_none() {
-            trial_fallback = trial;
-        }
+        let (full, trial) = resolve_ranked_batch(st, ugc_hits, requested, allow_downgrade, require_full_only, target_duration_ms).await;
+        if full.is_some() { return full; }
+        trial_fallback = trial_fallback.or(trial);
     }
     trial_fallback
 }
@@ -502,12 +483,16 @@ pub(crate) async fn resolve_playback(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<PlaybackBody>,
 ) -> Response {
-    let best_available = body.prefer_highest_available && body.allow_quality_downgrade.unwrap_or(true);
+    let allow_downgrade = body.allow_quality_downgrade.unwrap_or(true);
+    // 仅当调用方既未指定目标音质又未显式关闭 preferHighestAvailable 时，默认启用最高可用档位探测。
+    let prefer_highest = body.prefer_highest_available.unwrap_or(body.quality.is_none());
+    let best_available = prefer_highest && allow_downgrade;
     let requested = body.quality.unwrap_or_else(|| if best_available { String::new() } else { "lossless".to_string() });
     let allow_cross = body.allow_cross_source_fallback;
-    let allow_downgrade = body.allow_quality_downgrade.unwrap_or(true);
     let source_id = body.song.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
-    let song_id = body.song.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let song_id = body.song.get("id").and_then(|v| {
+        v.as_str().map(str::to_owned).or_else(|| v.as_i64().map(|n| n.to_string())).or_else(|| v.as_u64().map(|n| n.to_string()))
+    }).unwrap_or_default();
     let target_duration_ms = body.song.get("durationMs").and_then(Value::as_i64).unwrap_or(0);
     let rt = st.plugin_manager.get_source_runtime(source_id);
     let source_name = rt.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| source_id.to_string());
@@ -536,13 +521,16 @@ pub(crate) async fn resolve_playback(
                 return session.respond(audio, session.primary.clone(), cache_key);
             }
             if allow_cross {
-                if let Some(full) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, true).await {
+                if let Some(full) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, allow_downgrade, true).await {
                     return session.matched(full, cache_key);
                 }
             }
             return session.respond(audio, session.primary.clone(), None);
         }
         Err((reason, message)) if !allow_cross => {
+            if !session.primary.current() {
+                return super::err_resp(StatusCode::CONFLICT, "平台授权已变化，请重新解析");
+            }
             if rt.is_none() {
                 if let Some(lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
                     return session.respond(lx_audio, session.primary.clone(), None);
@@ -554,7 +542,7 @@ pub(crate) async fn resolve_playback(
     };
 
     // 2. 仅当调用方显式开启 allowCrossSourceFallback 时，才尝试跨插件原唱匹配与自定义音源
-    if let Some(fallback) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, false).await {
+    if let Some(fallback) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, allow_downgrade, false).await {
         return session.matched(fallback, cache_key);
     }
 
@@ -588,6 +576,9 @@ pub(crate) async fn resolve_playback(
         return session.respond(lx_audio, session.primary.clone(), None);
     }
 
+    if !session.primary.current() {
+        return super::err_resp(StatusCode::CONFLICT, "平台授权已变化，请重新解析");
+    }
     let (reason, message) = primary_err.unwrap_or_else(|| {
         ("unavailable", format!("{source_name} 暂无法解析该曲目的可用音频流"))
     });

@@ -2,8 +2,11 @@
 
 use super::network_sys::{
     build_http_client, detect_system_proxy_fresh, is_loopback_url, local_loopback_override,
+    redact_proxy_url,
 };
-pub use super::network_sys::{detect_system_proxy, is_overseas_host};
+pub use super::network_sys::{
+    detect_system_proxy, is_loopback_url as is_loopback_url_for_catalog, is_overseas_host,
+};
 use super::{err_resp, ok, BridgeState};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -40,6 +43,8 @@ pub struct NetworkProxyConfig {
     pub username: String,
     #[serde(default)]
     pub password: String,
+    #[serde(default, rename = "clearPassword", skip_serializing)]
+    pub clear_password: bool,
     #[serde(default = "default_scope")]
     pub scope: String,
 }
@@ -59,6 +64,7 @@ impl Default for NetworkProxyConfig {
             port: default_port(),
             username: String::new(),
             password: String::new(),
+            clear_password: false,
             scope: default_scope(),
         }
     }
@@ -240,7 +246,7 @@ impl NetworkProxyManager {
             if should_proxy {
                 if let Some(proxy_url) = resolve_effective_proxy_url(&cfg) {
                     let mut proxy = reqwest::Proxy::all(&proxy_url)
-                        .map_err(|e| format!("代理地址无效 ({proxy_url}): {e}"))?;
+                        .map_err(|e| format!("代理地址无效 ({}): {e}", redact_proxy_url(&proxy_url)))?;
                     if let Some(no_proxy) =
                         reqwest::NoProxy::from_string("localhost,127.0.0.1,::1,0.0.0.0")
                     {
@@ -267,7 +273,18 @@ impl NetworkProxyManager {
     }
 
     pub fn update_config(&self, incoming: NetworkProxyConfig) -> Result<NetworkProxyConfig, String> {
-        let cfg = incoming.normalized();
+        let mut cfg = incoming.normalized();
+        let prev = self.current_config();
+        // 客户端回传空串或掩码时保留既有密码，仅显式传新密码、清空用户名或 clearPassword=true 时才覆盖。
+        if cfg.clear_password || cfg.username.is_empty() {
+            cfg.password.clear();
+        } else if (cfg.password.is_empty() || cfg.password == "********")
+            && cfg.username == prev.username
+            && !prev.password.is_empty()
+        {
+            cfg.password = prev.password;
+        }
+        cfg.clear_password = false;
         cfg.validate()?;
         if cfg.mode == "system" {
             let _ = detect_system_proxy_fresh();
@@ -329,24 +346,42 @@ pub fn resolve_effective_proxy_url(cfg: &NetworkProxyConfig) -> Option<String> {
 }
 
 fn redact_proxy_display(raw: Option<String>) -> String {
-    let Some(s) = raw else { return String::new() };
-    if let Ok(mut parsed) = reqwest::Url::parse(&s) {
-        if parsed.password().is_some() {
-            let _ = parsed.set_password(Some("***"));
-        }
-        return parsed.to_string().trim_end_matches('/').to_string();
-    }
-    s
+    raw.map(|s| redact_proxy_url(&s)).unwrap_or_default()
+}
+
+/// 对外响应的脱敏代理配置 DTO：绝不向客户端回传明文 password，改以 hasPassword 与 maskedPassword 表达。
+fn redacted_config_json(cfg: &NetworkProxyConfig) -> serde_json::Value {
+    let has_password = !cfg.password.is_empty();
+    json!({
+        "mode": cfg.mode,
+        "protocol": cfg.protocol,
+        "host": cfg.host,
+        "port": cfg.port,
+        "username": cfg.username,
+        "password": "",
+        "hasPassword": has_password,
+        "maskedPassword": if has_password { "********" } else { "" },
+        "scope": cfg.scope,
+    })
 }
 
 pub(crate) async fn get_proxy_config(State(st): State<Arc<BridgeState>>) -> Response {
-    st.network.refresh_system_proxy();
-    let cfg = st.network.current_config();
-    let detected = detect_system_proxy();
-    let effective = resolve_effective_proxy_url(&cfg);
+    let net = st.network.clone();
+    let (cfg, detected, effective) = tokio::task::spawn_blocking(move || {
+        net.refresh_system_proxy();
+        let cfg = net.current_config();
+        let detected = detect_system_proxy();
+        let effective = resolve_effective_proxy_url(&cfg);
+        (cfg, detected, effective)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        let cfg = st.network.current_config();
+        (cfg, None, None)
+    });
     let effective_display = redact_proxy_display(effective);
     ok(json!({
-        "config": cfg,
+        "config": redacted_config_json(&cfg),
         "detectedSystemProxy": redact_proxy_display(detected),
         "effectiveProxy": effective_display,
         "active": !effective_display.is_empty(),
@@ -357,14 +392,22 @@ pub(crate) async fn update_proxy_config(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<NetworkProxyConfig>,
 ) -> Response {
-    match st.network.update_config(body) {
-        Ok(saved) => {
-            let detected = detect_system_proxy();
-            let effective = resolve_effective_proxy_url(&saved);
+    let net = st.network.clone();
+    let updated = tokio::task::spawn_blocking(move || {
+        let saved = net.update_config(body)?;
+        let detected = detect_system_proxy();
+        let effective = resolve_effective_proxy_url(&saved);
+        Ok::<_, String>((saved, detected, effective))
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("更新代理配置任务中断: {e}")));
+
+    match updated {
+        Ok((saved, detected, effective)) => {
             let effective_display = redact_proxy_display(effective);
             ok(json!({
                 "ok": true,
-                "config": saved,
+                "config": redacted_config_json(&saved),
                 "detectedSystemProxy": redact_proxy_display(detected),
                 "effectiveProxy": effective_display,
                 "active": !effective_display.is_empty(),

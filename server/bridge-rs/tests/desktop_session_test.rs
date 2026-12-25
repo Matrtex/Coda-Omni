@@ -495,37 +495,28 @@ async fn strict_mode_audio_ticket_exception_and_range_streaming() {
 }
 
 #[tokio::test]
-async fn legacy_mode_without_session_preserves_cors_and_proxy_url() {
+async fn legacy_mode_without_session_hardens_cors_and_preserves_loopback() {
     let h = Harness::launch(false).await;
-    let res = h
-        .http
-        .get(format!("{}/api/health", h.base))
-        .header(header::ORIGIN, "https://example.test")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(res.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()), Some("*"));
+    // 未授权第三方网页 Origin 必须被 403 拦截，绝不再返回 Access-Control-Allow-Origin: *
+    let evil = h.http.get(format!("{}/api/health", h.base)).header(header::ORIGIN, "https://example.test").send().await.unwrap();
+    assert_eq!(evil.status(), StatusCode::FORBIDDEN);
+    assert_no_cors(evil.headers());
 
-    let preflight = h
-        .http
-        .request(Method::OPTIONS, format!("{}/api/health", h.base))
-        .header(header::ORIGIN, "https://example.test")
+    // 合法本机回环 Origin（如本地 Web 调试页）允许访问并精确回显 Origin
+    let loopback = h.http.get(format!("{}/api/health", h.base)).header(header::ORIGIN, "http://localhost:5173").send().await.unwrap();
+    assert_eq!(loopback.status(), StatusCode::OK);
+    assert_eq!(loopback.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()), Some("http://localhost:5173"));
+
+    let preflight = h.http.request(Method::OPTIONS, format!("{}/api/health", h.base))
+        .header(header::ORIGIN, "http://localhost:5173")
         .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(preflight.status(), StatusCode::OK);
-    assert_eq!(preflight.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()), Some("*"));
+        .send().await.unwrap();
+    assert!(preflight.status().is_success());
+    assert_eq!(preflight.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()), Some("http://localhost:5173"));
 
-    let audio = h
-        .http
-        .get(format!("{}/api/proxy/audio?url=http%3A%2F%2Faudio.test%3A8080%2Ftrack.bin", h.base))
-        .send()
-        .await
-        .unwrap();
+    let audio = h.http.get(format!("{}/api/proxy/audio?url=http%3A%2F%2Faudio.test%3A8080%2Ftrack.bin", h.base)).send().await.unwrap();
     assert_eq!(audio.status(), StatusCode::OK);
-    assert_eq!(audio.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()), Some("*"));
+    assert_no_cors(audio.headers());
     assert_eq!(audio.bytes().await.unwrap().as_ref(), AUDIO_BYTES);
 }
 

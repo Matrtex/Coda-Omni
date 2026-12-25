@@ -83,11 +83,11 @@ pub(crate) struct RetainedSidebar {
 }
 
 impl RetainedSidebar {
-    /// 侧栏首绘时仍在下载的独占远程图一旦落盘就绪，必须失效侧栏缓存以触发解码上传。
+    /// 侧栏首绘时仍在下载或被延迟的独占远程图一旦就绪或可发起拉取，必须失效侧栏缓存以触发加载与上传。
     pub(crate) fn has_ready_pending_remote(&self, online: &crate::online::Online) -> bool {
         self.pending_remote_urls
             .iter()
-            .any(|url| online.cover_ready(url))
+            .any(|url| online.cover_needs_redraw_for_sidebar(url))
     }
 }
 

@@ -118,7 +118,7 @@ pub(crate) fn summarize_playlist_groups(playlists: &[Value]) -> Vec<Value> {
 
 #[derive(Deserialize)]
 pub(crate) struct LibraryQuery {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::deserialize_flexible_bool")]
     summary: bool,
 }
 
@@ -264,7 +264,7 @@ pub(crate) struct LikedSongsPageQuery {
     #[serde(default)]
     offset: usize,
     limit: Option<usize>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::deserialize_flexible_bool")]
     refresh: bool,
     #[serde(default)]
     sort: Option<String>,
@@ -405,12 +405,14 @@ pub(crate) async fn get_source_liked_songs_page(
                 "nextOffset": next_offset,
                 "hasMore": has_more,
             });
-            st.media_cache.insert_scoped(
-                page_key,
-                payload.clone(),
-                Duration::from_secs(LIKED_CACHE_TTL_SECS),
-                scope.clone(),
-            );
+            if !(offset == 0 && count == 0) {
+                st.media_cache.insert_scoped(
+                    page_key,
+                    payload.clone(),
+                    Duration::from_secs(LIKED_CACHE_TTL_SECS),
+                    scope.clone(),
+                );
+            }
             return super::scoped_response(&scope, payload);
         }
     }

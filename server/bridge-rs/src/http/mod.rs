@@ -30,24 +30,55 @@ pub mod update;
 use crate::domain::auth_store::AuthSessionStore;
 use crate::domain::session_scope::Scope;
 use crate::domain::models::BRIDGE_VERSION;
-use crate::http::desktop_auth::DesktopSession;
+use crate::http::desktop_auth::{DesktopSession, StandaloneToken};
 use crate::http::network::NetworkProxyManager;
 use crate::http::proxy::ProxyTicketStore;
 use crate::http::update::UpdateManager;
 use crate::runtime::lx_manager::LxSourceManager;
 use crate::runtime::plugin_manager::PluginManager;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
+use serde::Deserializer;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tower_http::cors::{Any, CorsLayer};
+
+/// 兼容多端查询参数布尔格式（true/false/1/0/yes/no/on/off，大小写不敏感）。
+pub(crate) fn deserialize_flexible_bool<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct FlexBoolVisitor;
+    impl<'de> serde::de::Visitor<'de> for FlexBoolVisitor {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("boolean or 1/0/true/false/yes/no string")
+        }
+        fn visit_bool<E>(self, v: bool) -> Result<bool, E> {
+            Ok(v)
+        }
+        fn visit_i64<E>(self, v: i64) -> Result<bool, E> {
+            Ok(v != 0)
+        }
+        fn visit_u64<E>(self, v: u64) -> Result<bool, E> {
+            Ok(v != 0)
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<bool, E> {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => Ok(true),
+                "" | "0" | "false" | "no" | "off" => Ok(false),
+                other => Err(E::custom(format!("无效布尔参数: {other}"))),
+            }
+        }
+    }
+    deserializer.deserialize_any(FlexBoolVisitor)
+}
 
 /// 轻量并发安全内存 TTL 缓存，加速热搜词、详情与重复聚合检索，避免高频重复穿透慢速上游。
 pub struct MediaResponseCache {
@@ -125,6 +156,7 @@ pub struct BridgeState {
     pub http_client: reqwest::Client,
     pub media_cache: MediaResponseCache,
     pub desktop_session: Option<DesktopSession>,
+    pub standalone_token: Option<StandaloneToken>,
 }
 
 impl BridgeState {
@@ -141,12 +173,20 @@ impl BridgeState {
     }
 
     pub fn new(data_dir: PathBuf) -> Result<Arc<Self>, String> {
-        Self::new_with_desktop_session(data_dir, None)
+        Self::new_with_auth(data_dir, None, None)
     }
 
     pub fn new_with_desktop_session(
         data_dir: PathBuf,
         desktop_session: Option<DesktopSession>,
+    ) -> Result<Arc<Self>, String> {
+        Self::new_with_auth(data_dir, desktop_session, None)
+    }
+
+    pub fn new_with_auth(
+        data_dir: PathBuf,
+        desktop_session: Option<DesktopSession>,
+        standalone_token: Option<StandaloneToken>,
     ) -> Result<Arc<Self>, String> {
         fs::create_dir_all(&data_dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
         let network = Arc::new(NetworkProxyManager::new(&data_dir)?);
@@ -166,6 +206,7 @@ impl BridgeState {
             http_client,
             media_cache: MediaResponseCache::new(256),
             desktop_session,
+            standalone_token,
         }))
     }
 
@@ -255,18 +296,12 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
             ))
             .with_state(state)
     } else {
-        let cors = CorsLayer::new()
-            .allow_origin(Any)
-            .allow_methods([
-                Method::GET,
-                Method::POST,
-                Method::PUT,
-                Method::PATCH,
-                Method::DELETE,
-                Method::OPTIONS,
-            ])
-            .allow_headers(Any);
-        router.layer(cors).with_state(state)
+        router
+            .layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                desktop_auth::standalone_guard,
+            ))
+            .with_state(state)
     }
 }
 

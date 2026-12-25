@@ -67,16 +67,41 @@ pub fn is_overseas_host(raw_url: &str) -> bool {
     DOMAINS.iter().any(|d| host_matches_domain(&host, d))
 }
 
-/// 构建带连接超时与单次读取空闲超时的客户端（不设总请求时长上限，避免长音频流中途断流）。
+/// 脱敏代理 URL 中的认证密码，避免在接口返回值或错误文案中泄露明文凭据。
+pub fn redact_proxy_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Ok(mut parsed) = reqwest::Url::parse(trimmed) {
+        if parsed.password().is_some() {
+            let _ = parsed.set_password(Some("***"));
+        }
+        return parsed.to_string().trim_end_matches('/').to_string();
+    }
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        if let Some((userinfo, host)) = rest.rsplit_once('@') {
+            let user = userinfo.split(':').next().unwrap_or("");
+            if user.is_empty() {
+                return format!("{scheme}://***@{host}");
+            }
+            return format!("{scheme}://{user}:***@{host}");
+        }
+    }
+    trimmed.to_string()
+}
+
+/// 构建带连接超时、单次读取空闲超时与逐跳 SSRF 重定向防护的客户端（不设总请求时长上限，避免长音频流中途断流）。
 pub fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .user_agent("Coda-Omni/0.1 (Noncommercial)")
         .connect_timeout(HTTP_CONNECT_TIMEOUT)
         .read_timeout(HTTP_READ_TIMEOUT)
+        .redirect(crate::runtime::cookie_jar::safe_external_redirect_policy())
         .no_proxy();
     if let Some(raw) = proxy_url.filter(|s| !s.trim().is_empty()) {
         let mut proxy = reqwest::Proxy::all(raw)
-            .map_err(|e| format!("代理地址无效 ({raw}): {e}"))?;
+            .map_err(|e| format!("代理地址无效 ({}): {e}", redact_proxy_url(raw)))?;
         if let Some(no_proxy) = reqwest::NoProxy::from_string(LOOPBACK_NO_PROXY) {
             proxy = proxy.no_proxy(Some(no_proxy));
         }

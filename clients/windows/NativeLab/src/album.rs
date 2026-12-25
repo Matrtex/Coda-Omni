@@ -178,8 +178,9 @@ impl Paint {
         let mut any = false;
         while let Some((id, missing_path)) = self.albums.source.get_mut().take_not_found() {
             if m.online.invalidate_missing_cache_path(&missing_path) {
-                // 远程磁盘缓存文件被淘汰或外删：剔除陈旧索引后触发下帧自动重下，绝不拉黑。
+                // 远程磁盘缓存文件被淘汰或外删：剔除陈旧索引并推进加载版本号，触发侧栏与画布重下，绝不拉黑。
                 self.albums.pending_meta.get_mut().remove(&id);
+                self.albums.loaded_revision = self.albums.loaded_revision.wrapping_add(1);
                 any = true;
             } else {
                 self.albums.source.get_mut().mark_missing(id);

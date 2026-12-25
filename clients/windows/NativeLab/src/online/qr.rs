@@ -64,16 +64,56 @@ impl Online {
     }
 }
 
-fn png(encoded: &str) -> Result<Vec<u8>> {
+fn detect_qr_image_ext(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("jpg")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+fn decode_qr_image(encoded: &str) -> Result<(Vec<u8>, &'static str)> {
     let err = "无法读取登录二维码";
-    if encoded.is_empty() || encoded.len() > 1024 * 1024 || !encoded.is_ascii() {
+    let trimmed = encoded.trim();
+    let payload = if trimmed.len() >= 11
+        && trimmed[..11].eq_ignore_ascii_case("data:image/")
+    {
+        trimmed
+            .find("base64,")
+            .map(|idx| &trimmed[idx + 7..])
+            .ok_or(err)?
+    } else {
+        trimmed
+    };
+    if payload.is_empty() || payload.len() > 2 * 1024 * 1024 || !payload.is_ascii() {
         return Err(err);
     }
-    let mut buffer = vec![0u8; encoded.len()];
+    let mut clean = String::with_capacity(payload.len());
+    for b in payload.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        match b {
+            b'-' => clean.push('+'),
+            b'_' => clean.push('/'),
+            _ => clean.push(b as char),
+        }
+    }
+    if clean.is_empty() || clean.len() > 1024 * 1024 || clean.len() % 4 == 1 {
+        return Err(err);
+    }
+    while !clean.len().is_multiple_of(4) {
+        clean.push('=');
+    }
+    let mut buffer = vec![0u8; clean.len()];
     let mut size = buffer.len() as u32;
     unsafe {
         CryptStringToBinaryA(
-            encoded.as_bytes(),
+            clean.as_bytes(),
             CRYPT_STRING(CRYPT_STRING_BASE64.0 | CRYPT_STRING_STRICT.0),
             Some(buffer.as_mut_ptr()),
             &mut size,
@@ -83,10 +123,8 @@ fn png(encoded: &str) -> Result<Vec<u8>> {
         .map_err(|_| err)?;
     }
     buffer.truncate(size as usize);
-    if !buffer.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err(err);
-    }
-    Ok(buffer)
+    let ext = detect_qr_image_ext(&buffer).ok_or(err)?;
+    Ok((buffer, ext))
 }
 
 pub(super) fn login(task: &Task, dir: &Path, plugin: &Plugin, channel: &str) -> Result<()> {
@@ -116,10 +154,16 @@ fn round(task: &Task, dir: &Path, plugin: &Plugin, channel: &str) -> Result<bool
     }
     let payload = json!({"key":key});
     let execute = || -> Result<bool> {
-        let bytes = png(&string(&row["imageBase64"]))?;
+        let raw_b64 = string(&row["imageBase64"]);
+        let image_src = if raw_b64.is_empty() {
+            string(&row["imageDataUrl"])
+        } else {
+            raw_b64
+        };
+        let (bytes, ext) = decode_qr_image(&image_src)?;
         let err = "不能创建私有登录图片";
         fs::create_dir_all(dir).map_err(|_| err)?;
-        let path = dir.join(format!("{}.png", nonce()?));
+        let path = dir.join(format!("{}.{ext}", nonce()?));
         let mut image = OpenOptions::new()
             .create_new(true)
             .write(true)
@@ -171,4 +215,40 @@ fn round(task: &Task, dir: &Path, plugin: &Plugin, channel: &str) -> Result<bool
         let _ = task.http.post(&format!("{base}/cancel"), &payload);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_qr_image_accepts_png_jpeg_webp_and_data_url_variants() {
+        // 1. 标准 PNG
+        let (png_bytes, png_ext) =
+            decode_qr_image("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk").unwrap();
+        assert_eq!(png_ext, "png");
+        assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        // 2. 微信扫码登录返回的 JFIF JPEG（含 data URL 前缀与换行空白）
+        let (jpg_bytes, jpg_ext) =
+            decode_qr_image("  data:image/jpeg;base64,/9j/4AAQ\r\nSkZJRgABAQ==  ").unwrap();
+        assert_eq!(jpg_ext, "jpg");
+        assert!(jpg_bytes.starts_with(b"\xff\xd8\xff\xe0\x00\x10JFIF"));
+
+        // 3. WebP + URL-safe Base64 无填充
+        let (webp_bytes, webp_ext) = decode_qr_image("UklGRhIAAABXRUJQVlA4").unwrap();
+        assert_eq!(webp_ext, "webp");
+        assert_eq!(&webp_bytes[..4], b"RIFF");
+        assert_eq!(&webp_bytes[8..12], b"WEBP");
+
+        // 4. 空串、非法 Base64 或非图片内容必须拒绝
+        for bad in [
+            "",
+            "not-base64!!!",
+            "PGh0bWw+PC9odG1sPg==",
+            "data:image/png;utf8,abc",
+        ] {
+            assert_eq!(decode_qr_image(bad).unwrap_err(), "无法读取登录二维码");
+        }
+    }
 }

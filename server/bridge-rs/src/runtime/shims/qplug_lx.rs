@@ -313,9 +313,11 @@ pub const QPLUG_SHIM_JS: &str = r#"
           };
         },
         restoreSession: async function (creds) {
-          if (creds && creds.qplugCredential && h.login) {
-            try { await caps['auth@1'].credentialLogin(creds.qplugCredential); } catch (_e) {}
+          var raw = (creds && (creds.qplugCredential || creds.cookie)) || '';
+          if (raw && h.login) {
+            await caps['auth@1'].credentialLogin(raw);
           }
+          return true;
         },
         getProfile: async function () {
           if (!h.account) return null;
@@ -408,6 +410,8 @@ pub const QPLUG_SHIM_JS: &str = r#"
         hasProfile: true,
         hasMembership: false,
         hasValidate: false,
+        hasCredentialLogin: !!(auth.credentialLogin),
+        hasRestoreSession: !!(auth.restoreSession),
         hasLogout: true,
         hasRevoke: false,
         hasLibrary: !!(unifiedCaps['library@1'])

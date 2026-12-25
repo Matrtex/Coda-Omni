@@ -271,6 +271,24 @@ impl Online {
         })
     }
 
+    /// 侧栏缓存命中判定：当待画封面已落盘就绪，或此前被延迟/取消且现在已可发起下载时，失效侧栏缓存触发重绘。
+    pub fn cover_needs_redraw_for_sidebar(&self, url: &str) -> bool {
+        if self.cover_ready(url) {
+            return true;
+        }
+        if !self.ready || route_sized(url, CoverSize::Thumb160).is_none() {
+            return false;
+        }
+        let downloading = CoverSize::Thumb160.reuse_candidates().iter().any(|&size| {
+            let key = item_key_for(url, size);
+            matches!(
+                self.images.items.get(&key).map(|e| &e.state),
+                Some(State::Downloading { .. })
+            )
+        });
+        !downloading && !self.cover_cooling_down(url, CoverSize::Thumb160, true)
+    }
+
     pub fn cancel_images(&mut self) {
         self.cancel(Group::Image);
         self.images.clear_downloading();

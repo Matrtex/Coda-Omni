@@ -12,9 +12,167 @@ use std::fmt;
 use std::sync::Arc;
 
 pub const SESSION_ENV: &str = "CODA_DESKTOP_SESSION";
+pub const STANDALONE_TOKEN_ENV: &str = "CODA_BRIDGE_TOKEN";
+pub const CORS_ORIGINS_ENV: &str = "CODA_CORS_ORIGINS";
 pub const SESSION_HEADER: &str = "x-coda-session";
 const SESSION_LEN: usize = 64;
 const TICKET_LEN: usize = 32;
+
+/// 独立/远程服务模式的访问令牌（Debug 输出自动脱敏，常时间比对防侧信道）。
+#[derive(Clone)]
+pub struct StandaloneToken(Vec<u8>);
+
+impl fmt::Debug for StandaloneToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("StandaloneToken([REDACTED])")
+    }
+}
+
+impl StandaloneToken {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.len() < 16 || trimmed.bytes().any(|b| b.is_ascii_control()) {
+            return Err(format!("{STANDALONE_TOKEN_ENV} 长度不得少于 16 且不可包含控制字符"));
+        }
+        Ok(Self(trimmed.as_bytes().to_vec()))
+    }
+
+    pub fn take_from_env() -> Result<Option<Self>, String> {
+        let Some(os_val) = std::env::var_os(STANDALONE_TOKEN_ENV) else {
+            return Ok(None);
+        };
+        std::env::remove_var(STANDALONE_TOKEN_ENV);
+        let raw = os_val
+            .to_str()
+            .ok_or_else(|| format!("{STANDALONE_TOKEN_ENV} 包含非 UTF-8 字符"))?;
+        if raw.trim().is_empty() {
+            return Ok(None);
+        }
+        Self::parse(raw).map(Some)
+    }
+
+    fn matches_bytes(&self, candidate: &[u8]) -> bool {
+        if candidate.len() != self.0.len() {
+            return false;
+        }
+        let mut diff = 0u8;
+        for (&expected, &actual) in self.0.iter().zip(candidate.iter()) {
+            diff |= expected ^ actual;
+        }
+        diff == 0
+    }
+
+    fn matches_headers(&self, headers: &HeaderMap) -> bool {
+        if let Some(val) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+            if let Some(tok) = val.strip_prefix("Bearer ").or_else(|| val.strip_prefix("bearer ")) {
+                if self.matches_bytes(tok.trim().as_bytes()) {
+                    return true;
+                }
+            }
+        }
+        let mut session_headers = headers.get_all(SESSION_HEADER).iter();
+        if let Some(first) = session_headers.next() {
+            if session_headers.next().is_none() && self.matches_bytes(first.as_bytes()) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// 校验独立模式下允许的 CORS Origin：仅放行本机回环、原生桌面/移动壳来源与显式配置的 CODA_CORS_ORIGINS。
+pub fn is_allowed_standalone_origin(origin: &str) -> bool {
+    let trimmed = origin.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("null") {
+        return false;
+    }
+    if let Ok(extra) = std::env::var(CORS_ORIGINS_ENV) {
+        if extra.split(',').any(|item| item.trim().eq_ignore_ascii_case(trimmed)) {
+            return true;
+        }
+    }
+    let Ok(parsed) = url::Url::parse(trimmed) else {
+        return false;
+    };
+    let scheme = parsed.scheme();
+    if matches!(scheme, "codaomni" | "capacitor" | "app") {
+        return parsed.host_str().is_some();
+    }
+    if scheme != "http" && scheme != "https" {
+        return false;
+    }
+    matches!(
+        parsed.host_str().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase()).as_deref(),
+        Some("localhost" | "127.0.0.1" | "::1")
+    )
+}
+
+/// 校验独立模式主机是否属于本机回环地址。
+pub fn is_loopback_bind_host(host: &str) -> bool {
+    matches!(
+        host.trim().trim_matches(['[', ']']).to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    )
+}
+
+/// 独立模式请求守卫：拦截未授权第三方网页 Origin、执行可选令牌鉴权并输出严格回显的 CORS 头（严禁通配 *）。
+pub(super) async fn standalone_guard(
+    State(state): State<Arc<BridgeState>>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    if let Some(ref orig) = origin {
+        if !is_allowed_standalone_origin(orig) {
+            return deny(StatusCode::FORBIDDEN, "不允许的跨源请求来源");
+        }
+    }
+
+    if *req.method() == Method::OPTIONS {
+        let mut res = StatusCode::NO_CONTENT.into_response();
+        apply_standalone_cors(res.headers_mut(), origin.as_deref());
+        return res;
+    }
+
+    if let Some(ref token) = state.standalone_token {
+        let authorized = token.matches_headers(req.headers()) || {
+            let is_audio_read = matches!(*req.method(), Method::GET | Method::HEAD)
+                && req.uri().path() == "/api/proxy/audio";
+            is_audio_read
+                && extract_audio_ticket_query(req.uri().query())
+                    .is_some_and(|t| state.proxy_tickets.resolve(t).is_some())
+        };
+        if !authorized {
+            let mut res = deny(StatusCode::UNAUTHORIZED, "缺少或无效的独立模式访问令牌");
+            apply_standalone_cors(res.headers_mut(), origin.as_deref());
+            return res;
+        }
+    }
+
+    let mut res = next.run(req).await;
+    apply_standalone_cors(res.headers_mut(), origin.as_deref());
+    res
+}
+
+fn apply_standalone_cors(headers: &mut HeaderMap, origin: Option<&str>) {
+    let Some(orig) = origin else { return };
+    if let Ok(val) = HeaderValue::from_str(orig) {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, val);
+        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("Content-Type, Authorization, X-Coda-Session, Range"),
+        );
+    }
+}
 
 /// 已校验格式的 64 位小写十六进制桌面会话凭据，Debug 输出自动脱敏。
 #[derive(Clone)]

@@ -16,6 +16,7 @@ pub(super) struct UpdateReminder {
     pub(super) next_check: Option<Instant>,
     pub(super) count: usize,
     pub(super) details: String,
+    pub(super) notice: Option<String>,
 }
 
 /// 解析常见语义化版本号并比较远端是否高于本机，支持可选 v 前缀。
@@ -119,6 +120,54 @@ impl Online {
 
     pub fn update_details(&self) -> &str {
         &self.updates.details
+    }
+
+    pub fn take_update_notice(&mut self) -> Option<String> {
+        self.updates.notice.take()
+    }
+
+    /// 用户在「音乐平台」页面手动点击「检查更新」时触发，结束后给出明确副标题与 Toast 反馈。
+    pub fn check_updates_manual(&mut self) {
+        if !self.ready {
+            self.retry_catalog = true;
+            if !self.root.as_os_str().is_empty() {
+                self.start(self.root.clone());
+            }
+            return;
+        }
+        self.sync_plugins();
+        self.cancel(Group::Hub);
+        self.updates.catalog_gen = self.updates.catalog_gen.wrapping_add(1);
+        self.updates.next_check = Some(Instant::now() + RETRY_INTERVAL);
+        self.status = "正在检查插件更新…".into();
+        let gen = self.updates.catalog_gen;
+        self.submit(Group::Hub, move |task| {
+            let root = task.http.get("/api/bootstrap?refresh=1")?;
+            task.deliver(move |o| {
+                if o.updates.catalog_gen != gen {
+                    return;
+                }
+                o.finish_manual_update_check(&root);
+            })
+        });
+    }
+
+    pub(super) fn finish_manual_update_check(&mut self, root: &serde_json::Value) {
+        let applied = self.apply_hub(root, false);
+        let msg = if !applied {
+            "检查更新失败，已保留已有列表".to_string()
+        } else if self.updates.catalog_stale {
+            "插件目录暂不可用，正在显示上次缓存的目录".to_string()
+        } else if self.updates.count > 0 {
+            format!("发现 {} 个插件更新", self.updates.count)
+        } else {
+            "当前已是最新版本".to_string()
+        };
+        if applied && !self.updates.catalog_stale {
+            self.updates.next_check = Some(Instant::now() + CHECK_INTERVAL);
+        }
+        self.status = msg.clone();
+        self.updates.notice = Some(msg);
     }
 
     /// 仅在窗口可见且到达检查周期时静默拉取清单与目录，不自动安装插件。
@@ -232,5 +281,57 @@ mod tests {
         assert!(o.status.is_empty());
         assert!(o.apply_hub(&root, false));
         assert_eq!(o.status, "插件目录已更新");
+        assert!(o.take_update_notice().is_none());
+    }
+
+    #[test]
+    fn manual_update_check_emits_explicit_toast_and_status_while_background_stays_silent() {
+        let mut o = Online {
+            plugins: vec![
+                pkg("netease", "netease", "1.0.5"),
+                pkg("qq", "qqmusic", "1.1.8"),
+            ],
+            ..Default::default()
+        };
+
+        // 1. 后台自动巡检发现 0 更新：保持完全静默（不改状态、不弹 Toast）
+        let up_to_date = serde_json::json!({
+            "repoUrl": "https://repo.example.test/catalog.json",
+            "availablePlatforms": [
+                { "id": "netease", "name": "网易云音乐", "version": "1.0.5", "url": "https://repo.example.test/ne.codaplugin" },
+                { "id": "qqmusic", "name": "QQ 音乐", "version": "1.1.8", "url": "https://repo.example.test/qq.codaplugin" }
+            ]
+        });
+        o.status.clear();
+        assert!(o.apply_hub(&up_to_date, true));
+        assert!(o.status.is_empty());
+        assert!(o.take_update_notice().is_none());
+
+        // 2. 手动点击「检查更新」且 0 更新：明确提示「当前已是最新版本」
+        o.finish_manual_update_check(&up_to_date);
+        assert_eq!(o.update_count(), 0);
+        assert_eq!(o.status, "当前已是最新版本");
+        assert_eq!(o.take_update_notice().as_deref(), Some("当前已是最新版本"));
+        assert!(o.take_update_notice().is_none());
+
+        // 3. 手动点击「检查更新」且发现 2 个更新：明确提示「发现 2 个插件更新」
+        let two_updates = serde_json::json!({
+            "repoUrl": "https://repo.example.test/catalog.json",
+            "availablePlatforms": [
+                { "id": "netease", "name": "网易云音乐", "version": "1.0.6", "url": "https://repo.example.test/ne.codaplugin" },
+                { "id": "qqmusic", "name": "QQ 音乐", "version": "1.2.0", "url": "https://repo.example.test/qq.codaplugin" }
+            ]
+        });
+        o.finish_manual_update_check(&two_updates);
+        assert_eq!(o.update_count(), 2);
+        assert_eq!(o.status, "发现 2 个插件更新");
+        assert_eq!(o.take_update_notice().as_deref(), Some("发现 2 个插件更新"));
+
+        // 4. 后台再次静默巡检发现更新：仅更新角标计数，绝不触发 Toast
+        o.status.clear();
+        assert!(o.apply_hub(&two_updates, true));
+        assert_eq!(o.update_count(), 2);
+        assert!(o.status.is_empty());
+        assert!(o.take_update_notice().is_none());
     }
 }

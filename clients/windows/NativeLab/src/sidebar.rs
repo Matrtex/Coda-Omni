@@ -203,7 +203,7 @@ impl Scene {
         let (fg, fg_a) = nav_text_ink(light, active);
         let cover_r = rect(25. + shift, r.top + 6., 23., 23.);
         match cover {
-            PlaylistCover::Remote(url) => self.remote_image(m, url, cover_r, 6.)?,
+            PlaylistCover::Remote(url) => self.remote_image_priority(m, url, cover_r, 6.)?,
             PlaylistCover::Local(id) => {
                 self.p.queue_cover_priority(m, id);
                 self.p.image(id, cover_r, 6., false, 1.)?;

@@ -130,6 +130,7 @@ impl Model {
                 self.shell.search_section = 0;
                 self.target = 0.;
             }
+            Refresh if self.page == Page::Sources => self.online.check_updates_manual(),
             Refresh => self.online.refresh(),
             Install(i) => {
                 if self.online.accepted {
@@ -560,6 +561,11 @@ impl Model {
         );
         if busy != self.shell.busy {
             self.shell.busy = busy;
+            dirty = true;
+        }
+        if let Some(msg) = self.online.take_update_notice() {
+            self.shell.last_status.clone_from(&self.online.status);
+            self.shell.notice(msg);
             dirty = true;
         }
         if self.shell.last_status != self.online.status {

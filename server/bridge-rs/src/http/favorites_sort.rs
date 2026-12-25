@@ -22,7 +22,7 @@ pub(crate) struct UnifiedFavoritesQuery {
     #[serde(default)]
     offset: usize,
     limit: Option<usize>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::deserialize_flexible_bool")]
     refresh: bool,
     #[serde(default)]
     sort: Option<String>,
@@ -46,11 +46,11 @@ impl LikedSort {
         if s.is_empty() {
             return None;
         }
-        Some(match s {
-            "addedAsc" | "added_asc" => Self::AddedAsc,
-            "titleAsc" | "title_asc" => Self::TitleAsc,
-            "artistAsc" | "artist_asc" => Self::ArtistAsc,
-            "platform" | "platformDefault" | "platform_default" => Self::Platform,
+        Some(match s.to_ascii_lowercase().as_str() {
+            "addedasc" | "added_asc" => Self::AddedAsc,
+            "titleasc" | "title_asc" => Self::TitleAsc,
+            "artistasc" | "artist_asc" => Self::ArtistAsc,
+            "platform" | "platformdefault" | "platform_default" => Self::Platform,
             _ => Self::AddedDesc,
         })
     }
@@ -409,11 +409,13 @@ pub(crate) async fn get_favorites_liked_songs_page(
         };
 
     let mut targets = Vec::new();
+    let mut merged_scope = Scope::default();
     let mut cache_sig = String::new();
     for id in &requested_ids {
         if let Some(rt) = st.plugin_manager.get_source_runtime(id) {
             let epoch = st.auth_store.get(id).map(|s| s.updated_at).unwrap_or(0);
             let scope = st.auth_store.scope(id);
+            merged_scope.include(&scope);
             if query.refresh {
                 st.media_cache.remove_prefix(&format!("liked:{id}:"));
             }
@@ -437,7 +439,10 @@ pub(crate) async fn get_favorites_liked_songs_page(
 
     let sorted_key = format!("fav_sorted:{cache_sig}:{}", sort_mode.as_str());
     let (sorted_all, ok_sources, failed_sources) =
-        if let Some(cached) = st.media_cache.get(&sorted_key) {
+        if let Some((cached, cached_scope)) = st.media_cache.get_scoped(&sorted_key) {
+            if !merged_scope.current() || !cached_scope.current() {
+                return err_resp(StatusCode::CONFLICT, "账号已变化，请重新载入");
+            }
             let items = cached["items"].as_array().cloned().unwrap_or_default();
             let srcs: Vec<String> = cached["sources"]
                 .as_array()
@@ -463,6 +468,9 @@ pub(crate) async fn get_favorites_liked_songs_page(
                     results.push(item);
                 }
             }
+            if !merged_scope.current() {
+                return err_resp(StatusCode::CONFLICT, "账号已变化，请重新载入");
+            }
             results.sort_by_key(|(idx, _, _)| *idx);
             let mut merged = Vec::new();
             let mut ok_srcs = Vec::new();
@@ -482,21 +490,25 @@ pub(crate) async fn get_favorites_liked_songs_page(
             let ordered_ids: Vec<String> = targets.iter().map(|(id, _, _, _)| id.clone()).collect();
             let sorted = sort_liked_songs(merged, sort_mode, &ordered_ids);
             if fail_srcs.is_empty() {
-                st.media_cache.insert(
+                st.media_cache.insert_scoped(
                     sorted_key,
                     json!({ "items": sorted, "sources": ok_srcs, "failedSources": fail_srcs }),
                     Duration::from_secs(LIKED_CACHE_TTL_SECS),
+                    merged_scope.clone(),
                 );
             }
             (sorted, ok_srcs, fail_srcs)
         };
 
     let (slice, total, start, end, has_more) = slice_sorted_page(&sorted_all, offset, limit);
-    ok(json!({
-        "items": slice, "total": total, "offset": start, "limit": limit, "nextOffset": end,
-        "hasMore": has_more, "sort": sort_mode.as_str(), "sorted": true,
-        "sources": ok_sources, "failedSources": failed_sources,
-    }))
+    super::scoped_response(
+        &merged_scope,
+        json!({
+            "items": slice, "total": total, "offset": start, "limit": limit, "nextOffset": end,
+            "hasMore": has_more, "sort": sort_mode.as_str(), "sorted": true,
+            "sources": ok_sources, "failedSources": failed_sources,
+        }),
+    )
 }
 
 #[cfg(test)]

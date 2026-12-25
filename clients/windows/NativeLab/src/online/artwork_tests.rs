@@ -256,3 +256,30 @@ fn prune_disk_cache_evicts_disk_index_and_missing_path_self_heals() {
     assert!(!online.cover_failed(url_c));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sidebar_cover_redraw_handles_deferred_downloading_cooldown_and_invalid_urls() {
+    let url = "https://img.example.test/sidebar-playlist.jpg";
+    let mut online = Online {
+        ready: false,
+        ..Default::default()
+    };
+    // 服务未就绪前绝不空转重绘
+    assert!(!online.cover_needs_redraw_for_sidebar(url));
+    online.ready = true;
+    // 无效地址不空转重绘
+    assert!(!online.cover_needs_redraw_for_sidebar("file:///local/bad.png"));
+    // 尚未发起下载（如启动预算延迟或切页取消）时，必须失效侧栏缓存触发拉取
+    assert!(online.cover_needs_redraw_for_sidebar(url));
+    // 下载进行中时保持侧栏缓存，避免冗余重绘
+    online.images.update(
+        item_key_for(url, CoverSize::Thumb160),
+        State::Downloading { priority: true },
+    );
+    assert!(!online.cover_needs_redraw_for_sidebar(url));
+    // 刚失败处于冷却期时不空转重绘；冷却期满后允许重新拉取
+    online.inject_cover_failed_for_test(url, CoverSize::Thumb160, Duration::from_millis(100));
+    assert!(!online.cover_needs_redraw_for_sidebar(url));
+    online.inject_cover_failed_for_test(url, CoverSize::Thumb160, Duration::from_secs(5));
+    assert!(online.cover_needs_redraw_for_sidebar(url));
+}

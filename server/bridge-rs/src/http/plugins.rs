@@ -104,6 +104,15 @@ pub(crate) async fn install_plugin_dir(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<InstallDirBody>,
 ) -> Response {
+    let allow_dev_dir = std::env::var("CODA_ALLOW_DEV_INSTALL_DIR")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    if !allow_dev_dir {
+        return err_resp(
+            StatusCode::FORBIDDEN,
+            "未开启本地目录安装（需显式设置 CODA_ALLOW_DEV_INSTALL_DIR=1）",
+        );
+    }
     match st
         .plugin_manager
         .install_from_directory(std::path::Path::new(&body.directory), true)
