@@ -12,15 +12,15 @@ mod targets;
 #[cfg(test)]
 mod tests;
 
-pub use pacing::{anti_spin_wait, pace_frame};
+pub use pacing::{pace_frame, wait_pacing, FramePacer, WaitOutcome};
 
 use crate::window_rect::FrameLayout;
 use effects::{Effect, Effects, Pass};
-use std::path::Path;
+use std::{cell::Cell, path::Path};
 use windows::{
     core::{Error, Interface, Result},
     Win32::{
-        Foundation::{CloseHandle, E_INVALIDARG, HANDLE, HMODULE, HWND},
+        Foundation::{E_INVALIDARG, HMODULE, HWND},
         Graphics::{
             Direct2D::{Common::*, *},
             Direct3D::*,
@@ -56,7 +56,8 @@ pub struct Gpu {
     back_srv: Option<ID3D11ShaderResourceView>,
     chrome: Option<chrome::Chrome>,
     swap: IDXGISwapChain1,
-    frame_waitable: HANDLE,
+    frame_waitable: pacing::WaitableHandle,
+    last_wait: Cell<WaitOutcome>,
     composition: Option<composition::Composition>,
     pending_commit: bool,
     device: ID3D11Device,
@@ -219,15 +220,17 @@ impl Gpu {
                 factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
                 (swap, None)
             };
+            let (back, back_srv, chrome, target, canvas_target) =
+                targets::bind_targets(&device, &dc, &swap, layout)?;
             let frame_waitable = swap
                 .cast::<IDXGISwapChain2>()
                 .and_then(|s2| {
                     s2.SetMaximumFrameLatency(1)?;
-                    Ok(s2.GetFrameLatencyWaitableObject())
+                    Ok(pacing::WaitableHandle::new(
+                        s2.GetFrameLatencyWaitableObject(),
+                    ))
                 })
                 .unwrap_or_default();
-            let (back, back_srv, chrome, target, canvas_target) =
-                targets::bind_targets(&device, &dc, &swap, layout)?;
             Ok(Self {
                 dc,
                 canvas_target,
@@ -237,6 +240,7 @@ impl Gpu {
                 chrome,
                 swap,
                 frame_waitable,
+                last_wait: Cell::new(WaitOutcome::Skipped),
                 pending_commit: composition.is_some(),
                 composition,
                 device,
@@ -359,8 +363,18 @@ impl Gpu {
         }
     }
 
-    pub fn wait_frame(&self, timeout_ms: u32) {
-        pacing::wait_frame(self.frame_waitable, timeout_ms);
+    pub fn reset_wait_outcome(&self) {
+        self.last_wait.set(WaitOutcome::Skipped);
+    }
+
+    pub fn last_wait(&self) -> WaitOutcome {
+        self.last_wait.get()
+    }
+
+    pub fn wait_frame(&self, timeout_ms: u32) -> WaitOutcome {
+        let outcome = pacing::wait_frame(&self.frame_waitable, timeout_ms);
+        self.last_wait.set(outcome);
+        outcome
     }
 
     // 浮层可因封面明暗单独换色，主题波纹只取窗口的全局主题。
@@ -533,10 +547,7 @@ impl Drop for Gpu {
             self.dc.SetTarget(None);
             self.commands.ClearState();
             self.commands.Flush();
-            if !self.frame_waitable.is_invalid() {
-                let _ = CloseHandle(self.frame_waitable);
-                self.frame_waitable = HANDLE::default();
-            }
         }
+        self.frame_waitable = pacing::WaitableHandle::default();
     }
 }

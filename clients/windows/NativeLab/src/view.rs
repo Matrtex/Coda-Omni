@@ -1,6 +1,8 @@
 // 主页、本地列表、专辑墙和播放胶囊共享同一组绘制与点击区域，并支持稳态静态离屏缓存与脏矩形进度刷新。
 mod cache;
 mod retain;
+#[cfg(test)]
+pub(crate) use cache::static_cache_eligible;
 
 use crate::{
     gpu::Gpu,
@@ -74,7 +76,18 @@ impl Scene {
         let box_w = (r.right - r.left).max(1.);
         let mut offset = 0.0;
         let mut draw_rect = r;
-        if hovered && !s.is_empty() {
+        let occluded = m.stage.open
+            || m.shell.panel.is_some()
+            || m.shell.edit.is_some_and(|k| k != crate::shell::Edit::Search)
+            || m.cursor.0 < 240.
+            || m.cursor.1 < 44.
+            || m.shell
+                .bar
+                .is_some_and(|b| inside(b, m.cursor.0, m.cursor.1))
+            || m.shell
+                .area
+                .is_some_and(|a| inside(a, m.cursor.0, m.cursor.1));
+        if hovered && !occluded && !s.is_empty() {
             let full_w = self.p.measure_width(s, size, font);
             let overflows = if font == Font::CardTitle {
                 full_w > box_w * 1.90
@@ -86,7 +99,7 @@ impl Scene {
                 let mut h = DefaultHasher::new();
                 key_seed.hash(&mut h);
                 s.hash(&mut h);
-                offset = m.shell.micro.marquee.observe(h.finish(), full_w - box_w);
+                offset = m.shell.micro.marquee.observe(h.finish(), full_w - box_w, r);
                 if offset > 0.05 && font == Font::CardTitle {
                     draw_rect.bottom = (draw_rect.top + size * 1.45).min(r.bottom);
                 }
@@ -147,9 +160,11 @@ impl Scene {
         sync_resize: bool,
         wait_for_frame: bool,
     ) -> Result<bool> {
+        self.gpu.reset_wait_outcome();
         self.gpu.set_eco_glass(m.shell.prefs.eco_glass);
-        let eligible =
-            !sync_resize && cache::static_cache_eligible(m) && !self.p.albums.has_pending();
+        let eligible = !sync_resize
+            && cache::static_cache_eligible(m)
+            && !self.p.albums.has_pending_for_view(m);
         if eligible {
             let key = cache::static_scene_key(
                 m,
@@ -278,16 +293,17 @@ impl Scene {
         let can_retain_sidebar = !sync_resize
             && self.gpu.is_ready()
             && self.cache.retained_sidebar.as_ref().is_some_and(|ret| {
-                retain::sidebar_cache_key(
-                    m,
-                    &self.p,
-                    self.w,
-                    self.h,
-                    self.gpu.dpi(),
-                    self.gpu.eco_glass(),
-                    ret.seam_x,
-                    scroll_fade_alpha,
-                ) == Some(ret.key)
+                !ret.has_ready_pending_remote(&m.online)
+                    && retain::sidebar_cache_key(
+                        m,
+                        &self.p,
+                        self.w,
+                        self.h,
+                        self.gpu.dpi(),
+                        self.gpu.eco_glass(),
+                        ret.seam_x,
+                        scroll_fade_alpha,
+                    ) == Some(ret.key)
             });
         if can_retain_sidebar {
             if let Some(ret) = &self.cache.retained_sidebar {
@@ -338,7 +354,7 @@ impl Scene {
                 self.p.albums.begin_pin_record();
                 let side_hot_start = m.hotspots.len();
                 self.sidebar(m)?;
-                let pinned_covers = self.p.albums.finish_pin_record();
+                let (pinned_covers, pending_remote_urls) = self.p.albums.finish_sidebar_record();
                 let seam_x = self.gpu.max_surface_right_dip().max(240.0).ceil().min(264.0);
                 if let Some(key) = retain::sidebar_cache_key(
                     m,
@@ -357,6 +373,7 @@ impl Scene {
                         scrollbar: m.shell.scrollbars[1],
                         bar_edge: m.shell.scrolling.bars[1].edge,
                         pinned_covers,
+                        pending_remote_urls,
                     });
                 } else {
                     self.cache.retained_sidebar = None;
@@ -455,7 +472,7 @@ impl Scene {
         if let Some(slider_rect) = deferred_slider {
             if !self.p.wave_capture_blocked()
                 && !m.online.loading_images()
-                && !self.p.albums.has_pending()
+                && !self.p.albums.has_pending_for_view(m)
             {
                 let key = cache::static_scene_key(
                     m,

@@ -75,6 +75,7 @@ impl Online {
                     replace(&mut o.shelves, shelves, |s| {
                         s.source == source && !s.account
                     });
+                    o.content_rev = o.content_rev.wrapping_add(1);
                 })
             })
         });
@@ -129,6 +130,7 @@ impl Online {
                     });
                     if o.available(&id) && same_session {
                         replace(&mut o.shelves, shelves, |s| s.account && s.source == id);
+                        o.content_rev = o.content_rev.wrapping_add(1);
                     }
                 })
             });
@@ -175,6 +177,7 @@ impl Online {
                 if meta.is_some() {
                     o.detail_meta = meta;
                 }
+                o.content_rev = o.content_rev.wrapping_add(1);
             })
         });
     }

@@ -35,6 +35,7 @@ pub struct Albums {
     frame: u64,
     wanted: RefCell<HashSet<usize>>,
     pin_log: RefCell<Option<Vec<usize>>>,
+    pending_remote_log: RefCell<Option<Vec<String>>>,
 }
 // 仅限制离屏保留，视口内每张封面都应排到。大视口降低缩略图分辨率。
 const WARM: usize = 48;
@@ -55,6 +56,8 @@ impl Paint {
         if !url.is_empty() && !self.albums.pin_if_loaded(id) {
             if let Some(path) = online.cover(url) {
                 self.queue_path(id, &path);
+            } else if let Some(pending) = self.albums.pending_remote_log.borrow_mut().as_mut() {
+                pending.push(url.to_string());
             }
         }
         id
@@ -125,6 +128,8 @@ impl Paint {
                     || (entry.is_some() && sample.is_none())
                     || albums.source.get_mut().missing(id),
             )?;
+        } else {
+            self.albums.stage.drain_closed();
         }
         Ok(any)
     }
@@ -144,8 +149,10 @@ impl Albums {
     pub fn loaded_revision(&self) -> u64 {
         self.loaded_revision
     }
-    pub fn has_pending(&self) -> bool {
-        self.source.borrow().has_pending() || self.stage.has_pending()
+    /// 当前视图是否仍有未完成的封面解码或舞台光幕任务（定时器与两处静态缓存共享同一判断）。
+    pub fn has_pending_for_view(&self, m: &Model) -> bool {
+        self.source.borrow().has_pending()
+            || (m.stage.open && !m.demo() && self.stage.has_pending())
     }
     pub fn unavailable(&self, id: usize) -> bool {
         self.source.borrow().missing(id)
@@ -162,12 +169,27 @@ impl Albums {
     }
     pub fn begin_pin_record(&self) {
         *self.pin_log.borrow_mut() = Some(Vec::new());
+        *self.pending_remote_log.borrow_mut() = Some(Vec::new());
     }
     pub fn finish_pin_record(&self) -> Vec<usize> {
+        let _ = self.pending_remote_log.borrow_mut().take();
         let mut ids = self.pin_log.borrow_mut().take().unwrap_or_default();
         ids.sort_unstable();
         ids.dedup();
         ids
+    }
+    pub fn finish_sidebar_record(&self) -> (Vec<usize>, Vec<String>) {
+        let mut ids = self.pin_log.borrow_mut().take().unwrap_or_default();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut urls = self
+            .pending_remote_log
+            .borrow_mut()
+            .take()
+            .unwrap_or_default();
+        urls.sort_unstable();
+        urls.dedup();
+        (ids, urls)
     }
     pub fn pin_ids(&self, ids: &[usize]) {
         if ids.is_empty() {
@@ -315,5 +337,80 @@ mod tests {
             bgra: vec![0x20; 128 * 96 * 4],
         };
         assert!(reduce(&small, 2).is_none());
+    }
+
+    #[test]
+    fn closing_stage_with_pending_began_or_idle_bokeh_restores_steady150_and_static_cache() {
+        use crate::window_loop::{desired_timer, MainTimer};
+
+        let make_playing_model = || {
+            let mut m = Model::new();
+            m.media.tracks.push(crate::media::Track {
+                path: std::path::PathBuf::from("C:/demo/a.flac"),
+                title: "A".into(),
+                artist: "Artist".into(),
+                album: "Album".into(),
+                duration: 180.,
+            });
+            m.media.queue = vec![0];
+            m.media.current = 0;
+            m.media.playing = true;
+            m.stage.set_open(true);
+            m.tick(0.5);
+            assert!(m.stage.open && !m.demo());
+            m
+        };
+
+        // 1. pending 分支：后台光幕仍在排队/待取结果时关闭舞台。
+        let mut m = make_playing_model();
+        let mut albums = Albums::default();
+        let _tx = albums.stage.test_set_pending_with_result(0, true);
+        assert!(albums.has_pending_for_view(&m));
+
+        m.stage.set_open(false);
+        m.tick(0.5);
+        assert!(!m.stage.open && !m.stage.moving());
+        assert!(!albums.has_pending_for_view(&m));
+        assert_eq!(
+            desired_timer(false, true, m.animated(), m.playing(), albums.has_pending_for_view(&m), false),
+            MainTimer::Steady150
+        );
+        assert!(crate::view::static_cache_eligible(&m) && !albums.has_pending_for_view(&m));
+        // 关闭后的排空会取走已完成结果并清零 pending，避免再次打开舞台被旧任务阻塞。
+        albums.stage.drain_closed();
+        assert!(!albums.stage.has_pending());
+        m.stage.set_open(true);
+        assert!(!albums.has_pending_for_view(&m));
+
+        // 2. began 分支：320ms 淡变尚未结束时关闭舞台。
+        let mut m = make_playing_model();
+        let mut albums = Albums::default();
+        albums.stage.test_set_began();
+        assert!(albums.has_pending_for_view(&m));
+
+        m.stage.set_open(false);
+        m.tick(0.5);
+        assert!(!albums.has_pending_for_view(&m));
+        assert_eq!(
+            desired_timer(false, true, m.animated(), m.playing(), albums.has_pending_for_view(&m), false),
+            MainTimer::Steady150
+        );
+        assert!(crate::view::static_cache_eligible(&m) && !albums.has_pending_for_view(&m));
+        albums.stage.drain_closed();
+        assert!(!albums.stage.has_pending());
+
+        // 3. 普通关闭分支：光幕已稳态时关闭舞台。
+        let mut m = make_playing_model();
+        let mut albums = Albums::default();
+        assert!(!albums.has_pending_for_view(&m));
+        m.stage.set_open(false);
+        m.tick(0.5);
+        albums.stage.drain_closed();
+        assert!(!albums.has_pending_for_view(&m));
+        assert_eq!(
+            desired_timer(false, true, m.animated(), m.playing(), albums.has_pending_for_view(&m), false),
+            MainTimer::Steady150
+        );
+        assert!(crate::view::static_cache_eligible(&m));
     }
 }

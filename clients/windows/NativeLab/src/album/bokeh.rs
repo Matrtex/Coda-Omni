@@ -2,7 +2,7 @@
 use super::{upload, Pixels};
 use std::{
     sync::{
-        mpsc::{self, Receiver, SyncSender},
+        mpsc::{self, Receiver, SyncSender, TryRecvError},
         Arc,
     },
     thread,
@@ -180,6 +180,50 @@ impl Stage {
     pub(super) fn has_pending(&self) -> bool {
         self.pending.is_some() || self.began.is_some()
     }
+    /// 舞台关闭或进入演示态时清理残余淡变并排空后台结果，避免阻塞下次打开或拖住稳态休眠。
+    pub(super) fn drain_closed(&mut self) {
+        self.back = None;
+        self.began = None;
+        if let Some(worker) = &self.worker {
+            match worker.output.try_recv() {
+                Ok(_) => {
+                    self.pending = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.pending = None;
+                    self.worker = None;
+                }
+            }
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn test_set_pending_with_result(
+        &mut self,
+        id: usize,
+        deliver_now: bool,
+    ) -> SyncSender<(usize, Pixels, f32)> {
+        let (input, _rx) = mpsc::sync_channel(1);
+        let (tx, output) = mpsc::sync_channel(1);
+        if deliver_now {
+            let _ = tx.send((
+                id,
+                Pixels {
+                    width: 1,
+                    height: 1,
+                    bgra: vec![0, 0, 0, 255],
+                },
+                0.2,
+            ));
+        }
+        self.worker = Some(Worker { input, output });
+        self.pending = Some(id);
+        tx
+    }
+    #[cfg(test)]
+    pub(super) fn test_set_began(&mut self) {
+        self.began = Some(Instant::now());
+    }
     pub(super) fn poll(
         &mut self,
         dc: &ID2D1DeviceContext,
@@ -188,17 +232,24 @@ impl Stage {
         missing: bool,
     ) -> Result<bool> {
         if let Some(worker) = &self.worker {
-            if let Ok((key, image, lum)) = worker.output.try_recv() {
-                self.pending = None;
-                if key == id {
-                    let next = Surface {
-                        id,
-                        image: upload(dc, &image)?,
-                        lum,
-                    };
-                    self.back = self.front.replace(next);
-                    self.began = self.back.as_ref().map(|_| Instant::now());
-                    return Ok(true);
+            match worker.output.try_recv() {
+                Ok((key, image, lum)) => {
+                    self.pending = None;
+                    if key == id {
+                        let next = Surface {
+                            id,
+                            image: upload(dc, &image)?,
+                            lum,
+                        };
+                        self.back = self.front.replace(next);
+                        self.began = self.back.as_ref().map(|_| Instant::now());
+                        return Ok(true);
+                    }
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.pending = None;
+                    self.worker = None;
                 }
             }
         }

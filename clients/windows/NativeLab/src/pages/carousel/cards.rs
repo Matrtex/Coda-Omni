@@ -45,6 +45,44 @@ fn shelf_badge_text(s: &crate::online::Shelf) -> Option<(String, bool)> {
     s.play_count.filter(|&v| v > 0).map(|v| (plays(v), true))
 }
 
+/// 生成与滚动坐标解耦的稳定跑马灯目标标识，防止纵向/横向滚动重置计时。
+fn item_marquee_seed(row: Row, item: Item, m: &Model) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    (row as u8).hash(&mut h);
+    match item {
+        Item::LocalList(i) => (1u8, i).hash(&mut h),
+        Item::Local(i) => (2u8, i).hash(&mut h),
+        Item::Remote(i) => {
+            if let Some(s) = m.online.recommend.get(i) {
+                (3u8, &s.source, &s.id).hash(&mut h);
+            } else {
+                (3u8, i).hash(&mut h);
+            }
+        }
+        Item::Shelf(i, result) => {
+            let list = if result {
+                &m.online.results
+            } else {
+                &m.online.shelves
+            };
+            if let Some(s) = list.get(i) {
+                (4u8, result, &s.source, &s.id, &s.kind).hash(&mut h);
+            } else {
+                (4u8, result, i).hash(&mut h);
+            }
+        }
+        Item::Discovery(i) => {
+            if let Some(s) = m.online.discovery.get(i) {
+                (5u8, &s.source, &s.id).hash(&mut h);
+            } else {
+                (5u8, i).hash(&mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
 impl Scene {
     fn draw_cover(
         &self,
@@ -161,9 +199,10 @@ impl Scene {
             self.card_play_button(m, btn, play, btn_opacity, playing)?;
         }
         let title_hovered = inside(r, m.cursor.0, m.cursor.1);
+        let marquee_seed = item_marquee_seed(Row::Recommended, item, m) ^ 0x4c50_0001;
         self.hover_marquee(
             m,
-            0x4c50_0001 ^ (r.left.to_bits() as u64) ^ ((r.top.to_bits() as u64) << 16),
+            marquee_seed,
             title_hovered,
             &title,
             rect(r.left + 1., face.bottom + 8., side - 2., 36.),
@@ -414,9 +453,10 @@ impl Scene {
         if mine {
             let text_w = (raised.right - image.right - 20.).max(40.);
             let card_hovered = inside(r, m.cursor.0, m.cursor.1);
+            let marquee_seed = item_marquee_seed(row, item, m) ^ 0x4d49_0002;
             self.hover_marquee(
                 m,
-                0x4d49_0002 ^ (r.left.to_bits() as u64) ^ ((r.top.to_bits() as u64) << 16),
+                marquee_seed,
                 card_hovered,
                 &title,
                 rect(image.right + 11., image.top + 1., text_w, 24.),
@@ -445,9 +485,10 @@ impl Scene {
             optics::shade(&self.p, image)?;
             optics::hero_rim(&self.p, image, hover)?;
             let card_hovered = inside(r, m.cursor.0, m.cursor.1);
+            let marquee_seed = item_marquee_seed(row, item, m) ^ 0x4645_0003;
             self.hover_marquee(
                 m,
-                0x4645_0003 ^ (r.left.to_bits() as u64) ^ ((r.top.to_bits() as u64) << 16),
+                marquee_seed,
                 card_hovered,
                 &title,
                 rect(image.left + 14., image.bottom - 54., 155., 22.),
@@ -493,9 +534,10 @@ impl Scene {
                 self.card_play_button(m, btn, play, btn_opacity, playing)?;
             }
             let card_hovered = inside(r, m.cursor.0, m.cursor.1);
+            let marquee_seed = item_marquee_seed(row, item, m) ^ 0x4341_0004;
             self.hover_marquee(
                 m,
-                0x4341_0004 ^ (r.left.to_bits() as u64) ^ ((r.top.to_bits() as u64) << 16),
+                marquee_seed,
                 card_hovered,
                 &title,
                 rect(r.left + 1., face.bottom + 8., side - 2., 34.),

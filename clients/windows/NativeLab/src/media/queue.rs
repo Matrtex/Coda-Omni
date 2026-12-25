@@ -2,8 +2,16 @@
 
 use super::Media;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// 缓存播放队列与本地歌单的归属判定结果，将万级歌单首页滚动检查降至 O(1)。
+#[derive(Default)]
+pub(super) struct PlaylistMatchCache {
+    stamp: (u64, usize, Option<usize>, Option<usize>, usize),
+    queue_set: HashSet<usize>,
+    results: HashMap<usize, (usize, Option<usize>, Option<usize>, bool)>,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +79,56 @@ impl Media {
 
     fn bump_lists(&mut self) {
         self.list_revision = self.list_revision.wrapping_add(1);
+    }
+
+    /// 判断当前播放队列是否完全归属于指定本地歌单且包含当前曲目（按队列/歌单版本缓存，避免 O(N×M) 扫描）。
+    pub fn queue_matches_playlist(&self, playlist_index: usize, current: usize) -> bool {
+        let Some(list) = self.playlists.get(playlist_index) else {
+            return false;
+        };
+        if list.tracks.is_empty() || self.queue.is_empty() {
+            return false;
+        }
+        let stamp = (
+            self.list_revision,
+            self.queue.len(),
+            self.queue.first().copied(),
+            self.queue.last().copied(),
+            self.playlists.len(),
+        );
+        let list_sig = (
+            list.tracks.len(),
+            list.tracks.first().copied(),
+            list.tracks.last().copied(),
+        );
+        let mut cache = self.playlist_match_cache.borrow_mut();
+        if cache.stamp != stamp || cache.queue_set.is_empty() {
+            cache.stamp = stamp;
+            cache.queue_set.clear();
+            cache.queue_set.reserve(self.queue.len());
+            cache.queue_set.extend(self.queue.iter().copied());
+            cache.results.clear();
+        }
+        let subset = match cache.results.get(&playlist_index) {
+            Some(&(len, first, last, matched))
+                if (len, first, last) == list_sig =>
+            {
+                matched
+            }
+            _ => {
+                let matched = if list.tracks.len() < cache.queue_set.len() {
+                    false
+                } else {
+                    let list_set: HashSet<usize> = list.tracks.iter().copied().collect();
+                    cache.queue_set.iter().all(|id| list_set.contains(id))
+                };
+                cache
+                    .results
+                    .insert(playlist_index, (list_sig.0, list_sig.1, list_sig.2, matched));
+                matched
+            }
+        };
+        subset && (cache.queue_set.contains(&current) || list.tracks.contains(&current))
     }
 
     fn edit_queue(&mut self) {

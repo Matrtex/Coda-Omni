@@ -18,6 +18,16 @@ pub(crate) struct RetainedSidebar {
     pub scrollbar: Option<ScrollThumb>,
     pub bar_edge: Option<f32>,
     pub pinned_covers: Vec<usize>,
+    pub pending_remote_urls: Vec<String>,
+}
+
+impl RetainedSidebar {
+    /// 侧栏首绘时仍在下载的独占远程图一旦落盘就绪，必须失效侧栏缓存以触发解码上传。
+    pub(crate) fn has_ready_pending_remote(&self, online: &crate::online::Online) -> bool {
+        self.pending_remote_urls
+            .iter()
+            .any(|url| online.cover_ready(url))
+    }
 }
 
 pub(crate) struct PrevBackdrop {

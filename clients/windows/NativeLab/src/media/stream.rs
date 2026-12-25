@@ -194,6 +194,7 @@ impl Media {
         for list in &mut self.playlists {
             list.tracks.retain(keep);
         }
+        self.list_revision = self.list_revision.wrapping_add(1);
         if self
             .pending_stream
             .as_ref()

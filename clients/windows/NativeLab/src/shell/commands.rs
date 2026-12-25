@@ -18,6 +18,9 @@ impl Model {
         self.shell.slide = Tween::default();
         self.shell.track_menu_anchor = None;
         self.shell.track_menu_rect = None;
+        if let Some(base) = self.shell.track_menu_hotspot_base.take() {
+            self.hotspots.truncate(base.min(self.hotspots.len()));
+        }
         true
     }
 

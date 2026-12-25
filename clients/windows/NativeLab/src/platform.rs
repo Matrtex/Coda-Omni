@@ -238,12 +238,22 @@ impl Host {
                 let (x, y) = point();
                 if msg.message == WM_MOUSEMOVE {
                     m.mosaic.move_hot(x, y);
-                } else if let Some(i) = m.mosaic.finish_hot(x, y) {
-                    if m.apply_hot_word(i) {
-                        self.field = None;
-                        m.shell.edit = None;
-                        let _ = SetFocus(Some(self.hwnd));
+                } else {
+                    if let Some(i) = m.mosaic.finish_hot(x, y) {
+                        if m.apply_hot_word(i) {
+                            self.field = None;
+                            m.shell.edit = None;
+                            let _ = SetFocus(Some(self.hwnd));
+                        }
                     }
+                    let mut rc = RECT::default();
+                    let out = GetClientRect(self.hwnd, &mut rc).is_ok() && {
+                        let s = 96. / GetDpiForWindow(self.hwnd).max(96) as f32;
+                        let ins = margin(self.hwnd) as f32 * s;
+                        x < 0. || y < 0. || x >= rc.right as f32 * s - ins * 2. || y >= rc.bottom as f32 * s - ins * 2.
+                    };
+                    if out { m.leave_pointer(false); cursor::reset(); }
+                    else { window_loop::arm_mouse_leave(self.hwnd, &mut m.shell.scrolling.tracking); }
                 }
                 return true;
             }

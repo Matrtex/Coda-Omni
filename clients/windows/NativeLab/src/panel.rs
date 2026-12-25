@@ -108,12 +108,14 @@ impl Scene {
             let track_menu = matches!(panel, Panel::Track(_));
             if !track_menu {
                 m.shell.track_menu_rect = None;
+                m.shell.track_menu_hotspot_base = None;
                 m.hotspots.clear();
                 m.register(rect(0., 0., self.w, self.h), Action::Do(Cmd::Dismiss));
             }
             if matches!(panel, Panel::PlatformQuality | Panel::PlatformActions) {
                 self.platform_menu(m, panel)?;
             } else if let Panel::Track(i) = panel {
+                m.shell.track_menu_hotspot_base = Some(m.hotspots.len());
                 render_track_menu(self, m, i)?;
             } else if panel == Panel::Qr {
                 self.sign_in_panel(m)?;
@@ -128,6 +130,7 @@ impl Scene {
             }
         } else {
             m.shell.track_menu_rect = None;
+            m.shell.track_menu_hotspot_base = None;
         }
         if let Some(kind) = m.shell.edit.filter(|kind| *kind != Edit::Search) {
             let r = rect((self.w - 492.) / 2., (self.h - 160.) / 2., 492., 160.);

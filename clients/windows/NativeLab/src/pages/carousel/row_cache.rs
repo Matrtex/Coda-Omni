@@ -78,6 +78,7 @@ pub(super) fn row_cache_key(
     m.media.revision.hash(&mut h);
     m.media.list_revision.hash(&mut h);
     m.online.hash_ui(&mut h);
+    super::shelves::hash_visible_items(m, items, first, end, &mut h);
     m.playing().hash(&mut h);
     m.display_index().hash(&mut h);
     m.shell
@@ -221,4 +222,47 @@ pub(super) fn draw_row(
     });
     cache.misses.set(cache.misses.get().saturating_add(1));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::online::{Shelf, Song};
+
+    #[test]
+    fn equal_length_batch_replacement_invalidates_row_and_strip_cache_keys() {
+        let mut m = Model::new();
+        m.target = 120.;
+        m.scroll = 40.;
+        let mut s1 = Shelf::default();
+        s1.source = "alpha".into();
+        s1.id = "pl-1".into();
+        s1.kind = "playlist".into();
+        s1.name = "原歌单".into();
+        s1.cover = "https://a.invalid/1.jpg".into();
+        m.online.shelves.push(s1);
+        let mut r1 = Song::default();
+        r1.source = "alpha".into();
+        r1.id = "s-1".into();
+        r1.title = "原歌曲".into();
+        r1.cover = "https://a.invalid/s1.jpg".into();
+        m.online.recommend.push(r1);
+        let bounds = rect(260., 200., 900., 260.);
+        let shelf_items = [Item::Shelf(0, false)];
+        let k_row_1 = row_cache_key(&m, Row::Recommended, bounds, (false, true), 0., &shelf_items, 0, 1, 96, 1);
+        let k_strip_1 = super::super::shelves::strip_cache_key(&m, Row::Recommended, bounds, (false, true), 0., &shelf_items, 0, 1, 96, 1);
+
+        // 等长整批替换为不同歌单与封面，不得复用旧行图或旧条带。
+        let mut s2 = Shelf::default();
+        s2.source = "alpha".into();
+        s2.id = "pl-2".into();
+        s2.kind = "playlist".into();
+        s2.name = "新歌单".into();
+        s2.cover = "https://a.invalid/2.jpg".into();
+        m.online.shelves[0] = s2;
+        let k_row_2 = row_cache_key(&m, Row::Recommended, bounds, (false, true), 0., &shelf_items, 0, 1, 96, 1);
+        let k_strip_2 = super::super::shelves::strip_cache_key(&m, Row::Recommended, bounds, (false, true), 0., &shelf_items, 0, 1, 96, 1);
+        assert!(k_row_1.is_some() && k_row_2.is_some() && k_row_1 != k_row_2);
+        assert!(k_strip_1.is_some() && k_strip_2.is_some() && k_strip_1 != k_strip_2);
+    }
 }

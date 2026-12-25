@@ -56,7 +56,7 @@ use windows::{
     },
 };
 
-use window_loop::{CAPTURE_LOST, POINTER_LEAVE};
+use window_loop::{CAPTURE_LOST, NC_HOVER_MOVE, POINTER_LEAVE};
 thread_local! {
     static RELEASING:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
 }
@@ -73,12 +73,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             signin::active::raise_any(true);
         }
         WM_ACTIVATE if (wp.0 & 0xffff) == WA_INACTIVE as usize => {
+            window_loop::mark_capture_lost();
             let _ = PostMessageW(Some(hwnd), CAPTURE_LOST, WPARAM(0), LPARAM(0));
         }
         WM_KILLFOCUS if window_loop::is_external_focus(hwnd, wp) => {
+            window_loop::mark_capture_lost();
             let _ = PostMessageW(Some(hwnd), CAPTURE_LOST, WPARAM(0), LPARAM(0));
         }
         WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => {
+            window_loop::mark_capture_lost();
             let _ = PostMessageW(Some(hwnd), CAPTURE_LOST, WPARAM(0), LPARAM(0));
         }
         WM_CTLCOLOREDIT => return platform::edit_brush(wp),
@@ -106,7 +109,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 };
                 if ScreenToClient(hwnd, &mut pt).as_bool() {
                     let xy = (pt.x as u16 as u32) | ((pt.y as u16 as u32) << 16);
-                    let _ = PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), LPARAM(xy as isize));
+                    let _ = PostMessageW(Some(hwnd), NC_HOVER_MOVE, WPARAM(0), LPARAM(xy as isize));
                 }
             } else {
                 let _ = PostMessageW(Some(hwnd), POINTER_LEAVE, WPARAM(0), LPARAM(0));
@@ -148,6 +151,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let _ = EndPaint(hwnd, &ps);
         }
         WM_CAPTURECHANGED | WM_CANCELMODE if !RELEASING.get() => {
+            window_loop::mark_capture_lost();
             let _ = PostMessageW(Some(hwnd), CAPTURE_LOST, WPARAM(0), LPARAM(0));
         }
         WM_DESTROY => PostQuitMessage(0),
@@ -183,8 +187,10 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, w: f32, h: f32, inset: 
                 }
             }
         }
-        WM_MOUSEMOVE => {
-            if !m.captured() || (x >= 0. && y >= 0. && x < w && y < h) {
+        WM_MOUSEMOVE | NC_HOVER_MOVE => {
+            if msg.message == WM_MOUSEMOVE
+                && (!m.captured() || (x >= 0. && y >= 0. && x < w && y < h))
+            {
                 unsafe { window_loop::arm_mouse_leave(hwnd, &mut m.shell.scrolling.tracking) };
             }
             let changed = m.pointer(x, y);
@@ -206,17 +212,14 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, w: f32, h: f32, inset: 
             }
         }
         CAPTURE_LOST => {
+            let _ = window_loop::take_capture_lost();
             m.leave_pointer(true);
             platform::cursor::reset();
         }
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
             let horizontal = msg.message == WM_MOUSEHWHEEL;
             let delta = (msg.wParam.0 >> 16) as i16 as f32;
-            let rows = if horizontal {
-                delta / 120.
-            } else {
-                -delta / 120.
-            };
+            let rows = if horizontal { delta / 120. } else { -delta / 120. };
             let mut pt = POINT {
                 x: msg.lParam.0 as i16 as i32,
                 y: (msg.lParam.0 >> 16) as i16 as i32,
@@ -225,54 +228,7 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, w: f32, h: f32, inset: 
                 return false;
             }
             m.cursor = (pt.x as f32 * scale - inset, pt.y as f32 * scale - inset);
-            if matches!(m.shell.panel, Some(shell::Panel::Track(_))) {
-                m.dismiss_track_menu_now();
-            }
-            if m.shell.edit == Some(shell::Edit::Search)
-                && m.mosaic.hot_strip_contains(m.cursor.0, m.cursor.1)
-            {
-                m.mosaic.scroll_hot_words(rows * 140.);
-                return true;
-            }
-            if m.carousel_wheel(rows, h, horizontal || msg.wParam.0 & 4 != 0) {
-                return true;
-            }
-            if horizontal && m.shell.panel.is_none() && !m.stage.open {
-                if m.page == model::Page::Wall && m.wave.is_none() {
-                    m.horizontal_wheel(rows);
-                    return true;
-                }
-                if m.page != model::Page::Flow {
-                    return false;
-                }
-            }
-            let area = m.hit(m.cursor.0, m.cursor.1);
-            let stage_vol = m.stage.open
-                && m.shell.droplet.active == Some(stage::droplet::StageDroplet::Volume)
-                && !m.shell.droplet.leaving;
-            if (stage_vol && area == Some(Action::Do(shell::Cmd::Block)))
-                || matches!(
-                    area,
-                    Some(Action::Volume
-                        | Action::Do(shell::Cmd::Pop(shell::Panel::Volume)
-                            | shell::Cmd::StageDroplet(stage::droplet::StageDroplet::Volume)))
-                )
-            {
-                m.media.set_volume(m.media.volume() - rows * 0.05);
-                m.shell.micro.hud = 0.95;
-                return true;
-            }
-            if m.shell.panel.is_none()
-                && ((m.stage.open
-                    && !matches!(
-                        area,
-                        Some(Action::Lyric(_) | Action::Do(shell::Cmd::LyricArea))
-                    ))
-                    || (!m.stage.open && m.wave.is_some()))
-            {
-                return false;
-            }
-            m.wheel(rows, h)
+            return window_loop::handle_wheel(m, rows, h, horizontal, msg.wParam.0 & 4 != 0);
         }
         WM_DROPFILES => m.import_paths(window_loop::dropped_files(msg.wParam)),
         WM_KEYDOWN if msg.lParam.0 & (1 << 30) == 0 => match VIRTUAL_KEY(msg.wParam.0 as u16) {
@@ -332,7 +288,8 @@ fn interactive(
     let mut timer = window_loop::TimerDriver::new();
     let mut msg = MSG::default();
     let mut last = Instant::now();
-    let mut paced_at = Instant::now() - Duration::from_millis(16);
+    let mut pacer = gpu::FramePacer::new();
+    let mut zero_paced = Instant::now() - Duration::from_millis(16);
     let mut size = (0u32, 0u32, 96u32, false);
     let mut dwm_light: Option<bool> = None;
     let mut scene: Option<Scene> = None;
@@ -348,6 +305,7 @@ fn interactive(
             let hidden = IsIconic(hwnd).as_bool() || (visible && !IsWindowVisible(hwnd).as_bool());
             timer.sync(hwnd, window_loop::timer_for_loop(hidden, scene.as_ref(), &m));
             if !redraw && (hidden || !m.animated()) {
+                pacer.reset_idle();
                 WaitMessage()?;
             }
             // 按消息到达前的状态结算时间，避免空闲计时器的等待被算进新动画首帧。
@@ -368,6 +326,7 @@ fn interactive(
                     continue;
                 }
                 if platform::media_key(&msg, &mut m) || host.editing(&msg, &mut m) {
+                    release_idle_capture(hwnd, &m);
                     dirty = true;
                     continue;
                 }
@@ -413,6 +372,12 @@ fn interactive(
                     DispatchMessageW(&msg);
                 });
             }
+            if window_loop::take_capture_lost() {
+                m.leave_pointer(true);
+                platform::cursor::reset();
+                release_idle_capture(hwnd, &m);
+                dirty = true;
+            }
             if async_woke {
                 dirty |= m.update_online() | m.media.poll();
             }
@@ -443,7 +408,7 @@ fn interactive(
                     drop(scene.take());
                 }
                 last = Instant::now();
-                paced_at = Instant::now();
+                pacer.reset_idle();
                 continue;
             }
             if hidden_since.take().is_some() {
@@ -464,8 +429,8 @@ fn interactive(
             unsafe { IsZoomed(hwnd).as_bool() },
         );
         if now.0 == 0 || now.1 == 0 {
-            gpu::pace_frame(paced_at, 16);
-            paced_at = Instant::now();
+            gpu::pace_frame(zero_paced, 16);
+            zero_paced = Instant::now();
             continue;
         }
         if size != now || scene.is_none() {
@@ -496,6 +461,13 @@ fn interactive(
             dirty = true;
         }
         let Some(s) = &mut scene else { continue };
+        if m.animated() {
+            if let Some(rem) = pacer.pending_wait(Instant::now()) {
+                gpu::wait_pacing(rem);
+                redraw = dirty;
+                continue;
+            }
+        }
         let frame_start = Instant::now();
         let result = s.p.poll_covers(&m).and_then(|changed| {
             if dirty || changed {
@@ -511,17 +483,27 @@ fn interactive(
         match result {
             Ok(false) => {
                 if m.animated() {
-                    gpu::anti_spin_wait(paced_at, false, Duration::ZERO);
-                    paced_at = Instant::now();
+                    if let Some(rem) = pacer.record_frame(
+                        frame_start,
+                        Instant::now(),
+                        false,
+                        gpu::WaitOutcome::Skipped,
+                    ) {
+                        gpu::wait_pacing(rem);
+                    }
                 }
             }
             Ok(true) => {
-                let elapsed = frame_start.elapsed();
-                paced_at = Instant::now();
+                let wait = s.gpu.last_wait();
+                let now = Instant::now();
                 failed = false;
                 observe(&m);
                 if m.animated() {
-                    gpu::anti_spin_wait(paced_at, true, elapsed);
+                    if let Some(rem) = pacer.record_frame(frame_start, now, true, wait) {
+                        gpu::wait_pacing(rem);
+                    }
+                } else {
+                    pacer.record_idle_present(now);
                 }
             }
             Err(e) if failed => return Err(e),

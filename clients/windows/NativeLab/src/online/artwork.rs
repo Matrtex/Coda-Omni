@@ -51,6 +51,13 @@ impl Online {
         )
     }
 
+    pub fn cover_ready(&self, url: &str) -> bool {
+        matches!(
+            self.images.items.get(url).map(|e| &e.state),
+            Some(State::Ready { .. })
+        )
+    }
+
     pub fn cancel_images(&mut self) {
         self.cancel(Group::Image);
         self.images.clear_downloading();

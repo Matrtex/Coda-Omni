@@ -1,6 +1,9 @@
 // 以真实时间推进页面、侧栏和抽屉滚动，拖动滚动条时直接跟手。
 use super::Model;
 use crate::shell::Tween;
+use std::time::{Duration, Instant};
+
+const INDICATOR_HOLD_DURATION: Duration = Duration::from_millis(1150);
 
 #[derive(Default)]
 pub(crate) struct Axis {
@@ -39,17 +42,37 @@ impl Axis {
 pub(crate) struct Indicator {
     pub opacity: Tween,
     hold: f32,
+    hold_until: Option<Instant>,
     pub edge: Option<f32>,
 }
 impl Indicator {
-    pub fn show(&mut self) {
+    fn show_at(&mut self, now: Instant) {
         self.hold = 1.15;
+        self.hold_until = Some(now + INDICATOR_HOLD_DURATION);
+    }
+    fn remaining_at(&self, now: Instant) -> Option<Duration> {
+        if self.hold <= 0. {
+            return None;
+        }
+        self.hold_until
+            .map(|deadline| deadline.saturating_duration_since(now))
     }
     fn tick(&mut self, dt: f32, active: bool) -> bool {
+        self.tick_at(dt, active, Instant::now())
+    }
+    pub(crate) fn tick_at(&mut self, dt: f32, active: bool, now: Instant) -> bool {
         if active {
-            self.show();
-        } else {
-            self.hold = (self.hold - dt).max(0.);
+            self.show_at(now);
+        } else if self.hold > 0. {
+            if self.hold_until.is_some_and(|deadline| now >= deadline) {
+                self.hold = 0.;
+                self.hold_until = None;
+            } else {
+                self.hold = (self.hold - dt).max(0.);
+                if self.hold <= 0. {
+                    self.hold_until = None;
+                }
+            }
         }
         let previous = self.opacity.v;
         self.opacity.step(self.hold > 0., dt, 0.14, 0.54);
@@ -84,6 +107,13 @@ pub(crate) fn queue_focus_offset(
 impl Scrolling {
     pub fn moving(&self) -> bool {
         self.side_target.is_some() || self.bars.iter().any(|b| b.opacity.active())
+    }
+    pub fn hold_remaining(&self) -> Option<Duration> {
+        let now = Instant::now();
+        self.bars
+            .iter()
+            .filter_map(|b| b.remaining_at(now))
+            .min()
     }
     pub fn near(&self, x: f32) -> bool {
         self.bars
@@ -170,5 +200,23 @@ mod tests {
         // 末尾曲目夹紧至最大滚动上限。
         let limit = (40.0_f32 * 56. + 16. - 420.).max(0.);
         assert_eq!(queue_focus_offset(&queue, 39, 420., 56., 16.), Some(limit));
+    }
+
+    #[test]
+    fn scrollbar_hold_uses_absolute_deadline_even_with_capped_500ms_wakes() {
+        let mut ind = Indicator::default();
+        let t0 = Instant::now();
+        ind.tick_at(0.016, true, t0);
+        assert!(ind.tick_at(0.14, true, t0 + Duration::from_millis(140)));
+        assert_eq!(ind.opacity.v, 1.0);
+
+        // 模拟空闲 500ms 定时唤醒（主循环 dt 被截断为 0.1s）：1.0s 时仍在保持期，1.2s 时立即开始淡出。
+        assert!(!ind.tick_at(0.1, false, t0 + Duration::from_millis(640)));
+        assert_eq!(ind.opacity.v, 1.0);
+        assert!(!ind.tick_at(0.1, false, t0 + Duration::from_millis(1140)));
+        assert_eq!(ind.opacity.v, 1.0);
+        assert!(ind.tick_at(0.1, false, t0 + Duration::from_millis(1340)));
+        assert!(ind.opacity.v < 1.0);
+        assert!(ind.opacity.active());
     }
 }

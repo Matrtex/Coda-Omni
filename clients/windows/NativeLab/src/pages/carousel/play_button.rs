@@ -59,12 +59,7 @@ pub(super) fn is_item_playing(m: &Model, item: Item) -> bool {
                 *id == current && cur.source == song.source && cur.id == song.id
             })
         }),
-        Item::LocalList(i) => m.media.playlists.get(i).is_some_and(|list| {
-            !list.tracks.is_empty()
-                && !m.media.queue.is_empty()
-                && list.tracks.contains(&current)
-                && m.media.queue.iter().all(|id| list.tracks.contains(id))
-        }),
+        Item::LocalList(i) => m.media.queue_matches_playlist(i, current),
         Item::Shelf(i, result) => {
             let shelves = if result {
                 &m.online.results
@@ -329,5 +324,46 @@ mod tests {
             play_action(&m, Item::Remote(0), Action::Do(Cmd::Remote(0, true)), false),
             Action::Do(Cmd::Remote(0, true))
         );
+    }
+
+    #[test]
+    fn large_local_playlist_membership_cache_is_exact_and_fast() {
+        let mut m = Model::new();
+        let count = 10_000usize;
+        m.media.tracks = (0..count + 1)
+            .map(|i| Track {
+                path: PathBuf::from(format!("C:/t{i}.flac")),
+                title: format!("T{i}"),
+                artist: "A".into(),
+                album: "B".into(),
+                duration: 180.,
+            })
+            .collect();
+        m.media.playlists.push(Playlist {
+            name: "万首匹配".into(),
+            tracks: (0..count).collect(),
+        });
+        m.media.playlists.push(Playlist {
+            name: "缺少末首".into(),
+            tracks: (0..count - 1).collect(),
+        });
+        m.media.queue = (0..count).collect();
+        m.media.current = count - 1;
+        m.media.playing = true;
+
+        assert!(is_item_playing(&m, Item::LocalList(0)));
+        assert!(!is_item_playing(&m, Item::LocalList(1)));
+        // 连续多次查询命中缓存且切歌到同队列内其他曲目保持正确。
+        m.media.current = 42;
+        for _ in 0..32 {
+            assert!(is_item_playing(&m, Item::LocalList(0)));
+            assert!(!is_item_playing(&m, Item::LocalList(1)));
+        }
+        // 队列新增歌单外曲目后缓存自动失效并返回 false。
+        m.media.enqueue(count);
+        assert!(!is_item_playing(&m, Item::LocalList(0)));
+        // 将该曲加入歌单后缓存刷新并重新匹配。
+        m.media.add_to_playlist(0, count);
+        assert!(is_item_playing(&m, Item::LocalList(0)));
     }
 }

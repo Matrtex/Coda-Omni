@@ -135,6 +135,15 @@ impl Flow {
             self.active = next;
         }
     }
+
+    /// 失焦或捕获丢失时原地取消拖拽，不带入甩动惯性多翻一页。
+    pub fn cancel_drag(&mut self) {
+        if !self.dragging {
+            return;
+        }
+        self.dragging = false;
+        self.motion.suspend();
+    }
 }
 
 // 将 WPF 右手坐标系中的单位正方形投到 Direct2D 的齐次坐标，x 和 y 都参与透视除法。

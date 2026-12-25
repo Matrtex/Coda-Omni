@@ -69,6 +69,7 @@ pub struct Media {
     listened: Duration,
     migrating: bool,
     pub playlists: Vec<Playlist>,
+    playlist_match_cache: std::cell::RefCell<queue::PlaylistMatchCache>,
     pub mode: PlayMode,
     player: Option<Output>,
     quality_switch: Option<quality::QualitySwitch>,
@@ -318,6 +319,7 @@ impl Media {
                 self.tracks.push(track);
                 if !self.manual_queue && !keep_empty {
                     self.queue.push(i);
+                    self.list_revision = self.list_revision.wrapping_add(1);
                 }
             }
         }
@@ -410,6 +412,7 @@ impl Media {
         if !self.queue.contains(&i) {
             self.queue.push(i);
             self.manual_queue = true;
+            self.list_revision = self.list_revision.wrapping_add(1);
         }
         self.play_next_queue.retain(|&v| v != i);
         self.interacted = true;

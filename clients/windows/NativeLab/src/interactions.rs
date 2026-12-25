@@ -117,6 +117,17 @@ impl Interactions {
         h: &mut impl std::hash::Hasher,
     ) {
         use std::hash::Hash;
+        if let Some(mr) = self.marquee.active_rect() {
+            let overlaps_marquee = zones.into_iter().flatten().any(|z| {
+                mr.right > z.left - pad
+                    && mr.left < z.right + pad
+                    && mr.bottom > z.top - pad
+                    && mr.top < z.bottom + pad
+            });
+            if overlaps_marquee {
+                self.marquee.hash_state(h);
+            }
+        }
         for (idx, e) in self.active.iter().enumerate() {
             let overlaps = zones.into_iter().flatten().any(|z| {
                 e.r.right > z.left - pad
@@ -218,7 +229,7 @@ impl Model {
         };
         (scaled(r, factor, dy), h, d)
     }
-    pub fn motion_tick(&mut self, dt: f32) {
+    pub fn motion_tick(&mut self, dt: f32) -> bool {
         let press = self
             .hotspots
             .iter()
@@ -258,7 +269,7 @@ impl Model {
         micro.last = volume;
         micro.hud = (micro.hud - dt).max(0.);
         micro.strength = (micro.strength - dt * 4.6).max(0.);
-        micro.marquee.tick(dt);
+        let marquee_dirty = micro.marquee.tick(dt);
         let f = self.stage.frame;
         for e in &mut micro.active {
             let (enter, exit, amplitude) = match e.kind {
@@ -315,6 +326,7 @@ impl Model {
         if close {
             self.hide_panel();
         }
+        marquee_dirty
     }
 }
 

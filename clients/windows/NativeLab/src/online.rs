@@ -299,6 +299,7 @@ impl Online {
         self.discovery_pending.hash(h);
         self.plugin_ver.hash(h);
         self.account_ver.hash(h);
+        self.content_rev.hash(h);
         self.images.revision().hash(h);
         self.selected.hash(h);
         self.status.hash(h);
@@ -397,6 +398,7 @@ pub struct Online {
     updates: updates::UpdateReminder,
     plugin_ver: u64,
     account_ver: u64,
+    pub(super) content_rev: u64,
     root: PathBuf,
     retry_catalog: bool,
     invalidated: Vec<String>,

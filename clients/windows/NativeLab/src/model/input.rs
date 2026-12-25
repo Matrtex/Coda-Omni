@@ -210,7 +210,11 @@ impl Model {
         }
         let Some(p) = self.press.take() else { return };
         if matches!(p.action, Action::Do(crate::shell::Cmd::Flow(_))) && p.dragging {
-            self.shell.flow.release();
+            if cancel {
+                self.shell.flow.cancel_drag();
+            } else {
+                self.shell.flow.release();
+            }
         }
         if p.action == Action::Grab {
             let close = !cancel && p.dragging && y - p.origin.1 >= 96.;

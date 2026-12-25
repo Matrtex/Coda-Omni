@@ -23,6 +23,96 @@ use windows::{
 pub const CAPTURE_LOST: u32 = WM_APP + 1;
 pub const ASYNC_WAKE: u32 = WM_APP + 2;
 pub const POINTER_LEAVE: u32 = WM_APP + 3;
+pub const NC_HOVER_MOVE: u32 = WM_APP + 4;
+
+thread_local! {
+    static PENDING_CAPTURE_LOST: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 记录捕获/焦点丢失待取消状态，防止模态尺寸循环嵌套泵吞掉 PostMessage 的 CAPTURE_LOST。
+pub fn mark_capture_lost() {
+    PENDING_CAPTURE_LOST.set(true);
+}
+
+pub fn take_capture_lost() -> bool {
+    PENDING_CAPTURE_LOST.replace(false)
+}
+
+/// 统一处理垂直/水平滚轮：同步关闭右键菜单并并入 dirty，且在舞台歌词过滤前放行 B3 音质水珠滚动。
+pub fn handle_wheel(
+    m: &mut Model,
+    rows: f32,
+    h: f32,
+    horizontal: bool,
+    shift: bool,
+) -> bool {
+    use crate::{
+        model::{Action, Page},
+        shell::{Cmd, Edit, Panel},
+        stage::droplet::StageDroplet,
+    };
+    let dismissed =
+        matches!(m.shell.panel, Some(Panel::Track(_))) && m.dismiss_track_menu_now();
+    if m.shell.edit == Some(Edit::Search)
+        && m.mosaic.hot_strip_contains(m.cursor.0, m.cursor.1)
+    {
+        m.mosaic.scroll_hot_words(rows * 140.);
+        return true;
+    }
+    if m.carousel_wheel(rows, h, horizontal || shift) {
+        return true;
+    }
+    if horizontal && m.shell.panel.is_none() && !m.stage.open {
+        if m.page == Page::Wall && m.wave.is_none() {
+            m.horizontal_wheel(rows);
+            return true;
+        }
+        if m.page != Page::Flow {
+            return dismissed;
+        }
+    }
+    let area = m.hit(m.cursor.0, m.cursor.1);
+    let stage_vol = m.stage.open
+        && m.shell.droplet.active == Some(StageDroplet::Volume)
+        && !m.shell.droplet.leaving;
+    if (stage_vol && area == Some(Action::Do(Cmd::Block)))
+        || matches!(
+            area,
+            Some(
+                Action::Volume
+                    | Action::Do(
+                        Cmd::Pop(Panel::Volume)
+                            | Cmd::StageDroplet(StageDroplet::Volume)
+                    )
+            )
+        )
+    {
+        m.media.set_volume(m.media.volume() - rows * 0.05);
+        m.shell.micro.hud = 0.95;
+        return true;
+    }
+    let stage_quality = !horizontal
+        && m.stage.open
+        && m.shell.droplet.active == Some(StageDroplet::Quality)
+        && !m.shell.droplet.leaving
+        && matches!(area, Some(Action::Do(Cmd::Block | Cmd::Quality(_))));
+    if stage_quality {
+        m.wheel(rows, h);
+        return true;
+    }
+    if m.shell.panel.is_none()
+        && ((m.stage.open
+            && !matches!(
+                area,
+                Some(Action::Lyric(_) | Action::Do(Cmd::LyricArea))
+            ))
+            || (!m.stage.open && m.wave.is_some()))
+    {
+        return dismissed;
+    }
+    m.wheel(rows, h);
+    true
+}
 
 /// 确保已注册客户区离开追踪，避免快速移出窗口后遗漏 WM_MOUSELEAVE。
 pub unsafe fn arm_mouse_leave(hwnd: HWND, tracking: &mut bool) {
@@ -107,15 +197,31 @@ pub fn timer_for_loop(hidden: bool, scene: Option<&Scene>, m: &Model) -> MainTim
         || m.shell.resolve.is_some()
         || m.online.busy()
         || m.online.has_pending_likes_pages()
-        || scene.is_some_and(|s| s.p.albums.has_pending());
-    desired_timer(
+        || scene.is_some_and(|s| s.p.albums.has_pending_for_view(m));
+    let base = desired_timer(
         hidden,
         scene.is_some(),
         m.animated(),
         m.playing() || m.media.sleep_left() > 0,
         loading,
         m.media.has_unsaved(),
-    )
+    );
+    if !hidden && !matches!(base, MainTimer::Off) {
+        let wake = [
+            m.shell.micro.marquee.dwell_remaining(),
+            m.shell.scrolling.hold_remaining(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        if let Some(rem) = wake {
+            let ms = (rem.as_millis() as u32).clamp(16, 500);
+            if ms < base.millis() {
+                return MainTimer::WakeMs(ms);
+            }
+        }
+    }
+    base
 }
 
 pub fn window_class(probe: bool) -> PCWSTR {
@@ -211,6 +317,7 @@ pub fn dropped_files(wp: WPARAM) -> Vec<PathBuf> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MainTimer {
     Off,
+    WakeMs(u32),
     Loading50,
     Steady150,
     Background500,
@@ -221,6 +328,7 @@ impl MainTimer {
     fn millis(self) -> u32 {
         match self {
             Self::Off => 0,
+            Self::WakeMs(ms) => ms.max(16),
             Self::Loading50 => 50,
             Self::Steady150 => 150,
             Self::Background500 => 500,
@@ -401,66 +509,5 @@ pub fn handle_wm_size(hwnd: HWND) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hidden_window_stops_render_timers_and_keeps_audio_polling() {
-        // 最小化/隐藏托盘且播放中：500ms 后台切歌轮询（零渲染）。
-        assert_eq!(
-            desired_timer(true, true, false, true, false, false),
-            MainTimer::Background500
-        );
-        // 隐藏且暂停但 Scene 尚未释放：1000ms 后释放 GPU 显存。
-        assert_eq!(
-            desired_timer(true, true, false, false, false, false),
-            MainTimer::DropScene1000
-        );
-        // 隐藏、暂停、Scene 已释放、无未保存数据：彻底停表（0 Hz）。
-        assert_eq!(
-            desired_timer(true, false, false, false, false, false),
-            MainTimer::Off
-        );
-        // 可见且播放中非动画态：150ms 稳态节流轮询。
-        assert_eq!(
-            desired_timer(false, true, false, true, false, false),
-            MainTimer::Steady150
-        );
-        // 可见且存在封面/接口后台加载：50ms 敏捷兜底，加载完成后自动回落。
-        assert_eq!(
-            desired_timer(false, true, false, false, true, false),
-            MainTimer::Loading50
-        );
-        // 可见且空闲暂停：500ms 轻度轮询（平时休眠在 WaitMessage）。
-        assert_eq!(
-            desired_timer(false, true, false, false, false, false),
-            MainTimer::Background500
-        );
-        // 可见且主动动画态：交由原生刷新率 VSync 帧循环控制，关闭定时器。
-        assert_eq!(
-            desired_timer(false, true, true, true, false, false),
-            MainTimer::Off
-        );
-    }
-
-    #[test]
-    fn in_resize_guard_unwinds_and_failure_reset_clears_scene_and_size() {
-        assert!(!IN_RESIZE.get());
-        let panicked = std::panic::catch_unwind(|| {
-            let _g = InResizeGuard::enter().expect("should acquire guard");
-            assert!(IN_RESIZE.get());
-            assert!(InResizeGuard::enter().is_none());
-            panic!("simulated resize panic");
-        });
-        assert!(panicked.is_err());
-        assert!(!IN_RESIZE.get());
-
-        let mut scene = Some(42u32);
-        let mut size = (1280, 840, 144, true);
-        let mut redraw = false;
-        reset_after_resize_failure(&mut scene, &mut size, &mut redraw);
-        assert!(scene.is_none());
-        assert_eq!(size, (0, 0, 96, false));
-        assert!(redraw);
-    }
-}
+#[path = "window_loop_tests.rs"]
+mod tests;

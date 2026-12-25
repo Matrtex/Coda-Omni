@@ -86,6 +86,74 @@ impl Row {
     }
 }
 
+/// 哈希当前可见横排卡片的实体身份与详情上下文，确保等长整批替换不会命中旧图或旧操作。
+pub(super) fn hash_visible_items(
+    m: &Model,
+    items: &[Item],
+    first: usize,
+    end: usize,
+    h: &mut impl std::hash::Hasher,
+) {
+    use std::hash::Hash;
+    std::mem::discriminant(&m.page).hash(h);
+    if let Some(d) = &m.shell.detail {
+        (&d.source, &d.id, &d.kind, &d.name).hash(h);
+    }
+    m.shell.opened_from_discovery().hash(h);
+    (first, end, items.len()).hash(h);
+    for &it in items.iter().take(end).skip(first) {
+        match it {
+            Item::LocalList(i) => {
+                (0u8, i).hash(h);
+                if let Some(pl) = m.media.playlists.get(i) {
+                    (&pl.name, pl.tracks.len(), pl.tracks.first()).hash(h);
+                }
+            }
+            Item::Local(i) => {
+                (1u8, i).hash(h);
+                if let Some(t) = m.media.tracks.get(i) {
+                    (&t.title, &t.artist, &t.album).hash(h);
+                }
+            }
+            Item::Remote(i) => {
+                (2u8, i).hash(h);
+                if let Some(s) = m.online.recommend.get(i) {
+                    (&s.source, &s.id, &s.title, &s.artist, &s.album, &s.cover).hash(h);
+                }
+            }
+            Item::Shelf(i, result) => {
+                (3u8, result, i).hash(h);
+                let list = if result {
+                    &m.online.results
+                } else {
+                    &m.online.shelves
+                };
+                if let Some(s) = list.get(i) {
+                    (
+                        &s.source,
+                        &s.id,
+                        &s.kind,
+                        &s.name,
+                        &s.artist,
+                        &s.cover,
+                        &s.group,
+                        s.track_count,
+                        s.play_count,
+                        s.personalized,
+                    )
+                        .hash(h);
+                }
+            }
+            Item::Discovery(i) => {
+                (4u8, i).hash(h);
+                if let Some(s) = m.online.discovery.get(i) {
+                    (&s.source, &s.id, &s.name, &s.artist, &s.cover).hash(h);
+                }
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn strip_cache_key(
     m: &Model,
@@ -136,6 +204,7 @@ pub(super) fn strip_cache_key(
     m.media.revision.hash(&mut hasher);
     m.media.list_revision.hash(&mut hasher);
     m.online.hash_ui(&mut hasher);
+    hash_visible_items(m, items, first, end, &mut hasher);
     m.playing().hash(&mut hasher);
     m.display_index().hash(&mut hasher);
     // 宽卡左半在右缘区外稳态悬停时，其右半可能伸入模糊条带，纳入交叠微动效状态防止回落旧条带。

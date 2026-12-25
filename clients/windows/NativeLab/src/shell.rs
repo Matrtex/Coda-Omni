@@ -187,6 +187,7 @@ pub struct Shell {
     pub platform_anchor: Option<Rect>,
     pub track_menu_anchor: Option<(f32, f32)>,
     pub track_menu_rect: Option<Rect>,
+    pub track_menu_hotspot_base: Option<usize>,
     pub collapsed_groups: std::collections::HashSet<String>,
     flow_wheel: f64,
     pub carousels: crate::pages::carousel::Carousels,
@@ -509,8 +510,7 @@ impl Model {
     }
 
     pub fn update_surface_animation(&mut self, dt: f32) -> bool {
-        let mut dirty = self.scroll_frame(dt);
-        self.motion_tick(dt);
+        let mut dirty = self.scroll_frame(dt) | self.motion_tick(dt);
         let hovering = self.hit(self.cursor.0, self.cursor.1);
         let seek = self.pressed(Action::Seek);
         let volume = self.pressed(Action::Volume);
@@ -575,6 +575,7 @@ impl Model {
             s.platform_anchor = None;
             s.track_menu_anchor = None;
             s.track_menu_rect = None;
+            s.track_menu_hotspot_base = None;
             s.editing_source = None;
             s.leaving = false;
             dirty = true;
