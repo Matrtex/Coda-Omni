@@ -121,10 +121,10 @@ impl StageLayout {
         rect(left, top, pw, ph)
     }
 
-    /// 聚合工具水珠浮层：288×154 双层胶囊，右对齐锚定在右侧「⋯」图标正上方 12 DIP。
+    /// 聚合工具水珠浮层：288×132 双层胶囊，右对齐锚定在右侧「⋯」图标正上方 12 DIP。
     pub fn tools_droplet(&self, w: f32, _h: f32) -> Rect {
         let pw = 288.;
-        let ph = 154.;
+        let ph = 132.;
         let left = (self.tools_trigger.right - pw).clamp(16., (w - pw - 16.).max(16.));
         let top = (self.tools_trigger.top - 12. - ph).max(16.);
         rect(left, top, pw, ph)

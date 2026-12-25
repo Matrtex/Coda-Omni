@@ -229,26 +229,6 @@ pub(super) fn render_tools_droplet(
     let inner_w = (r.right - r.left - pad * 2.).max(1.);
     let x0 = r.left + pad;
 
-    p.text(
-        "舞台视图与字幕",
-        rect(x0 + 2., r.top + 9., 130., 16.),
-        10.,
-        Bold,
-        sub,
-        sub_a,
-    )?;
-    if m.shell.prefs.offset != 0 {
-        let off = m.shell.prefs.offset as f32 * 0.5;
-        p.text(
-            &format!("偏移 {off:+.1}s"),
-            rect(r.right - pad - 86., r.top + 9., 84., 16.),
-            10.,
-            Center,
-            fg,
-            fg_a * 0.85,
-        )?;
-    }
-
     let comments_open = m.shell.panel == Some(Panel::Comments) && !m.shell.leaving;
     let queue_open = m.shell.panel == Some(Panel::Queue) && !m.shell.leaving;
     let lyrics_active = !comments_open && !queue_open;
@@ -259,7 +239,7 @@ pub(super) fn render_tools_droplet(
             .saturating_add(m.online.local_notes.len()),
     );
 
-    let tile_y = r.top + 31.;
+    let tile_y = r.top + 12.;
     let tile_h = 54.;
     let tile_gap = 6.;
     let tile_w = (inner_w - tile_gap * 3.) / 4.;
@@ -341,11 +321,13 @@ pub(super) fn render_tools_droplet(
         if light { 0.09 } else { 0.12 },
     );
 
-    let row_y = div_y + 9.;
+    let row_y = div_y + 10.;
     let chip_h = 28.;
     let mode = m.media.mode;
     let off_right = r.right - pad;
-    let mode_w = (off_right - 114. - 10. - x0).max(96.);
+    let has_offset = m.shell.prefs.offset != 0;
+    let offset_w = if has_offset { 42. } else { 0. };
+    let mode_w = (off_right - 114. - offset_w - 10. - x0).max(94.);
     draw_tool_chip(
         p,
         m,
@@ -357,6 +339,17 @@ pub(super) fn render_tools_droplet(
         light,
         interactive,
     )?;
+    if has_offset {
+        let off = m.shell.prefs.offset as f32 * 0.5;
+        p.text(
+            &format!("{off:+.1}s"),
+            rect(off_right - 114. - offset_w, row_y, offset_w - 2., chip_h),
+            10.,
+            Center,
+            fg,
+            fg_a * 0.82,
+        )?;
+    }
 
     draw_tool_chip(
         p,

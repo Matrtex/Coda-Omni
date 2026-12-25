@@ -324,14 +324,13 @@ impl Model {
             }
             DetailPlay(shuffle) => {
                 if !self.online.songs.is_empty() {
-                    if shuffle != (self.media.mode == crate::media::PlayMode::Shuffle) {
+                    if shuffle && self.media.mode != crate::media::PlayMode::Shuffle {
                         self.media.toggle_shuffle();
                     }
-                    let first = if shuffle {
-                        let now = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default();
-                        now.subsec_nanos() as usize % self.online.songs.len()
+                    let use_shuffle =
+                        shuffle || self.media.mode == crate::media::PlayMode::Shuffle;
+                    let first = if use_shuffle {
+                        self.media.random_index(self.online.songs.len())
                     } else {
                         0
                     };
@@ -408,10 +407,6 @@ impl Model {
                 self.media.cycle_mode();
                 self.shell.notice(self.media.mode.label());
             }
-            Shuffle => {
-                self.media.toggle_shuffle();
-                self.shell.notice(self.media.mode.label());
-            }
             Mute => self.media.toggle_mute(),
             Favorite(i) => {
                 self.media.toggle_favorite(i);
@@ -479,7 +474,12 @@ impl Model {
                     return;
                 };
                 self.cancel_resolution();
-                self.media.play_list(&ids, ids[0]);
+                let start = if self.media.mode == crate::media::PlayMode::Shuffle {
+                    ids[self.media.random_index(ids.len())]
+                } else {
+                    ids[0]
+                };
+                self.media.play_list(&ids, start);
             }
             PlayShelf(i, result) => {
                 let entries = if result {
@@ -497,8 +497,13 @@ impl Model {
                 }
             }
             PlayAll => {
-                if let Some(&i) = self.shell.selection.first() {
-                    self.command(Play(i));
+                if !self.shell.selection.is_empty() {
+                    let pick = if self.media.mode == crate::media::PlayMode::Shuffle {
+                        self.media.random_index(self.shell.selection.len())
+                    } else {
+                        0
+                    };
+                    self.command(Play(self.shell.selection[pick]));
                 }
             }
             Add(p, i) => {

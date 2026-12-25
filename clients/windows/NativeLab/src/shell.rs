@@ -10,7 +10,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf};
-pub use tween::Tween;
+pub use tween::{Marquee, Tween};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Panel {
@@ -66,7 +66,6 @@ pub enum Cmd {
     PluginFile,
     Input(Edit),
     Mode,
-    Shuffle,
     Mute,
     Favorite(usize),
     Next(usize),
@@ -424,14 +423,12 @@ impl Model {
         self.shell.panel = Some(p);
         self.shell.leaving = false;
         self.shell.focus = None;
-        if p == Panel::Quit {
-            self.shell.remember_close = false;
-        }
-        if p == Panel::Quality {
-            self.request_qualities();
-        }
-        if p == Panel::Comments {
-            self.request_comments(false);
+        match p {
+            Panel::Quit => self.shell.remember_close = false,
+            Panel::Quality => self.request_qualities(),
+            Panel::Comments => self.request_comments(false),
+            Panel::Queue => self.shell.scrolling.queue_focus = true,
+            _ => {}
         }
     }
     pub fn hide_panel(&mut self) {

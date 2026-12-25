@@ -10,7 +10,7 @@ use crate::{
 };
 use windows::core::Result;
 
-pub(super) fn play_mode_glyph(mode: PlayMode) -> &'static str {
+pub(crate) fn play_mode_glyph(mode: PlayMode) -> &'static str {
     match mode {
         PlayMode::RepeatAll => "\u{e8ee}",
         PlayMode::Shuffle => "\u{e8b1}",

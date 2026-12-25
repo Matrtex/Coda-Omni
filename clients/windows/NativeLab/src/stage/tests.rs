@@ -60,7 +60,7 @@ fn stage_layout_b3_enlarges_cover_aligns_bottom_dock_and_clamps_droplets() {
 
     let t_pop = layout.tools_droplet(1300., 840.);
     assert_eq!(t_pop.right - t_pop.left, 288.);
-    assert_eq!(t_pop.bottom - t_pop.top, 154.);
+    assert_eq!(t_pop.bottom - t_pop.top, 132.);
     assert!((t_pop.right - layout.tools_trigger.right).abs() < 0.01);
     assert!((t_pop.bottom - (layout.tools_trigger.top - 12.)).abs() < 0.01);
 

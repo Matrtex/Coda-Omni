@@ -56,7 +56,7 @@ use windows::{
     },
 };
 
-const CAPTURE_LOST: u32 = WM_APP + 1;
+use window_loop::{CAPTURE_LOST, POINTER_LEAVE};
 thread_local! {
     static RELEASING:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
 }
@@ -71,6 +71,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_ACTIVATE if (wp.0 & 0xffff) == WA_CLICKACTIVE as usize => {
             signin::active::raise_any(true);
+        }
+        WM_ACTIVATE if (wp.0 & 0xffff) == WA_INACTIVE as usize => {
+            let _ = PostMessageW(Some(hwnd), CAPTURE_LOST, WPARAM(0), LPARAM(0));
+        }
+        WM_KILLFOCUS if window_loop::is_external_focus(hwnd, wp) => {
+            let _ = PostMessageW(Some(hwnd), CAPTURE_LOST, WPARAM(0), LPARAM(0));
+        }
+        WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => {
+            let _ = PostMessageW(Some(hwnd), CAPTURE_LOST, WPARAM(0), LPARAM(0));
         }
         WM_CTLCOLOREDIT => return platform::edit_brush(wp),
         WM_APPCOMMAND => {
@@ -88,16 +97,24 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_NCHITTEST if platform::CUSTOM.get() => {
             return window_rect::hit(hwnd, lp, platform::STAGE.get());
         }
-        WM_NCMOUSEMOVE if wp.0 == HTMAXBUTTON as usize && platform::CUSTOM.get() => {
-            let mut pt = POINT {
-                x: lp.0 as i16 as i32,
-                y: (lp.0 >> 16) as i16 as i32,
-            };
-            if ScreenToClient(hwnd, &mut pt).as_bool() {
-                let xy = (pt.x as u16 as u32) | ((pt.y as u16 as u32) << 16);
-                let _ = PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), LPARAM(xy as isize));
+        WM_NCMOUSEMOVE if platform::CUSTOM.get() => {
+            if wp.0 == HTMAXBUTTON as usize {
+                window_loop::arm_nc_mouse_leave(hwnd);
+                let mut pt = POINT {
+                    x: lp.0 as i16 as i32,
+                    y: (lp.0 >> 16) as i16 as i32,
+                };
+                if ScreenToClient(hwnd, &mut pt).as_bool() {
+                    let xy = (pt.x as u16 as u32) | ((pt.y as u16 as u32) << 16);
+                    let _ = PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), LPARAM(xy as isize));
+                }
+            } else {
+                let _ = PostMessageW(Some(hwnd), POINTER_LEAVE, WPARAM(0), LPARAM(0));
             }
             return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        windows::Win32::UI::Controls::WM_MOUSELEAVE | WM_NCMOUSELEAVE => {
+            let _ = PostMessageW(Some(hwnd), POINTER_LEAVE, WPARAM(0), LPARAM(0));
         }
         WM_NCCALCSIZE if platform::CUSTOM.get() => return LRESULT(0),
         WM_QUERYENDSESSION if platform::CUSTOM.get() => return LRESULT(1),
@@ -142,7 +159,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     LRESULT(0)
 }
 
-fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32, inset: f32) -> bool {
+fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, w: f32, h: f32, inset: f32) -> bool {
     let scale = 96. / dpi as f32;
     let x = msg.lParam.0 as i16 as f32 * scale - inset;
     let y = (msg.lParam.0 >> 16) as i16 as f32 * scale - inset;
@@ -158,38 +175,40 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32, inset: f32) -> 
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             m.shell.focus = None;
             m.down(x, y);
-            if m.captured() {
-                unsafe {
+            unsafe {
+                if m.captured() {
                     let _ = SetCapture(hwnd);
+                } else {
+                    window_loop::arm_mouse_leave(hwnd, &mut m.shell.scrolling.tracking);
                 }
             }
         }
         WM_MOUSEMOVE => {
-            if !m.shell.scrolling.tracking {
-                let mut event = TRACKMOUSEEVENT {
-                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: hwnd,
-                    dwHoverTime: 0,
-                };
-                m.shell.scrolling.tracking = unsafe { TrackMouseEvent(&mut event).is_ok() };
+            if !m.captured() || (x >= 0. && y >= 0. && x < w && y < h) {
+                unsafe { window_loop::arm_mouse_leave(hwnd, &mut m.shell.scrolling.tracking) };
             }
             let changed = m.pointer(x, y);
             platform::cursor::update(m);
             return changed;
         }
-        windows::Win32::UI::Controls::WM_MOUSELEAVE => {
-            m.shell.scrolling.tracking = false;
+        windows::Win32::UI::Controls::WM_MOUSELEAVE | POINTER_LEAVE => {
+            m.leave_pointer(false);
             if !m.captured() {
-                m.cursor = (-1000., -1000.);
                 platform::cursor::reset();
-                m.mosaic.glide.hover(false);
             }
         }
         WM_LBUTTONUP => {
-            m.up(x, y, false);
+            if m.finish_pointer_up(x, y, w, h) {
+                platform::cursor::reset();
+            } else {
+                unsafe { window_loop::arm_mouse_leave(hwnd, &mut m.shell.scrolling.tracking) };
+                platform::cursor::update(m);
+            }
         }
-        CAPTURE_LOST => m.up(0., 0., true),
+        CAPTURE_LOST => {
+            m.leave_pointer(true);
+            platform::cursor::reset();
+        }
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
             let horizontal = msg.message == WM_MOUSEHWHEEL;
             let delta = (msg.wParam.0 >> 16) as i16 as f32;
@@ -318,13 +337,11 @@ fn interactive(
     let mut dwm_light: Option<bool> = None;
     let mut scene: Option<Scene> = None;
     let mut redraw = true;
-    let mut urgent_redraw = true;
     let mut failed = false;
     let mut hidden_since: Option<Instant> = None;
     let framed = platform::CUSTOM.get();
     loop {
         let mut dirty = redraw;
-        let mut immediate = urgent_redraw;
         let mut async_woke = false;
         let mut client = RECT::default();
         unsafe {
@@ -332,8 +349,6 @@ fn interactive(
             timer.sync(hwnd, window_loop::timer_for_loop(hidden, scene.as_ref(), &m));
             if !redraw && (hidden || !m.animated()) {
                 WaitMessage()?;
-            } else if !hidden && !urgent_redraw {
-                gpu::pace_frame(paced_at, 16);
             }
             // 按消息到达前的状态结算时间，避免空闲计时器的等待被算进新动画首帧。
             // 最小化期间继续消化曲库批次与播放状态，避免后台有界队列停摆。
@@ -354,19 +369,16 @@ fn interactive(
                 }
                 if platform::media_key(&msg, &mut m) || host.editing(&msg, &mut m) {
                     dirty = true;
-                    immediate = true;
                     continue;
                 }
                 if msg.hwnd == hwnd && msg.message == platform::RESTORE_TRAY {
                     host.restore_tray();
                     dirty = true;
-                    immediate = true;
                     continue;
                 }
                 if msg.hwnd == hwnd && msg.message == platform::MENU {
                     host.tray_event(msg.lParam.0 as u32, &mut m, &mut desktop);
                     dirty = true;
-                    immediate = true;
                     continue;
                 }
                 if msg.hwnd == hwnd {
@@ -377,23 +389,12 @@ fn interactive(
                     } else {
                         0.
                     };
-                    if input(
-                        hwnd,
-                        &msg,
-                        &mut m,
-                        input_dpi,
-                        scene.as_ref().map_or(840., |s| s.h),
-                        input_inset,
-                    ) {
+                    let (sw, sh) = scene.as_ref().map_or((1300., 840.), |s| (s.w, s.h));
+                    if input(hwnd, &msg, &mut m, input_dpi, sw, sh, input_inset) {
                         dirty = true;
-                        immediate |= !matches!(
-                            msg.message,
-                            WM_MOUSEMOVE
-                                | windows::Win32::UI::Controls::WM_MOUSELEAVE
-                                | WM_MOUSEWHEEL
-                                | WM_MOUSEHWHEEL
-                                | WM_PAINT
-                        );
+                    }
+                    if msg.message == windows::Win32::UI::Controls::WM_MOUSELEAVE {
+                        continue;
                     }
                 }
                 release_idle_capture(hwnd, &m);
@@ -431,7 +432,6 @@ fn interactive(
                 }
             }
             redraw = false;
-            urgent_redraw = false;
             if IsIconic(hwnd).as_bool() || (visible && !IsWindowVisible(hwnd).as_bool()) {
                 m.wave = None;
                 if hidden_since
@@ -448,7 +448,6 @@ fn interactive(
             }
             if hidden_since.take().is_some() {
                 dirty = true;
-                immediate = true;
             }
             GetClientRect(hwnd, &mut client)?;
         }
@@ -465,6 +464,8 @@ fn interactive(
             unsafe { IsZoomed(hwnd).as_bool() },
         );
         if now.0 == 0 || now.1 == 0 {
+            gpu::pace_frame(paced_at, 16);
+            paced_at = Instant::now();
             continue;
         }
         if size != now || scene.is_none() {
@@ -488,21 +489,16 @@ fn interactive(
                         gpu::recover_on_software();
                         failed = true;
                         redraw = true;
-                        urgent_redraw = true;
                         continue;
                     }
                 }
             }
             dirty = true;
-            immediate = true;
         }
         let Some(s) = &mut scene else { continue };
+        let frame_start = Instant::now();
         let result = s.p.poll_covers(&m).and_then(|changed| {
             if dirty || changed {
-                if !immediate && gpu::frame_remaining_ms(paced_at, 16) > 0 {
-                    redraw = true;
-                    return Ok(false);
-                }
                 let presented = s.frame_interactive(&mut m, visible)?;
                 if presented {
                     window_rect::remember_controls(&m);
@@ -514,12 +510,19 @@ fn interactive(
         });
         match result {
             Ok(false) => {
-                continue;
+                if m.animated() {
+                    gpu::anti_spin_wait(paced_at, false, Duration::ZERO);
+                    paced_at = Instant::now();
+                }
             }
             Ok(true) => {
+                let elapsed = frame_start.elapsed();
                 paced_at = Instant::now();
                 failed = false;
                 observe(&m);
+                if m.animated() {
+                    gpu::anti_spin_wait(paced_at, true, elapsed);
+                }
             }
             Err(e) if failed => return Err(e),
             Err(_) => {
@@ -527,7 +530,6 @@ fn interactive(
                 gpu::recover_on_software();
                 failed = true;
                 redraw = true;
-                urgent_redraw = true;
             }
         }
     }

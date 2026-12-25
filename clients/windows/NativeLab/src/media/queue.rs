@@ -91,6 +91,22 @@ impl Media {
         }
     }
 
+    pub fn random_index(&mut self, len: usize) -> usize {
+        if len <= 1 {
+            return 0;
+        }
+        if self.shuffle_seed == 0 {
+            self.shuffle_seed = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(1, |d| (d.as_nanos() as u64) | 1);
+        }
+        let x = &mut self.shuffle_seed;
+        *x ^= *x << 13;
+        *x ^= *x >> 7;
+        *x ^= *x << 17;
+        *x as usize % len
+    }
+
     pub fn play_next(&mut self, i: usize) {
         if !self.available(i) {
             return;
@@ -109,6 +125,8 @@ impl Media {
             .position(|&v| v == self.current)
             .map_or(0, |p| p + 1);
         self.queue.insert(pos, i);
+        self.play_next_queue.retain(|&v| v != i);
+        self.play_next_queue.push_front(i);
         self.edit_queue();
     }
 
@@ -125,6 +143,7 @@ impl Media {
             return;
         };
         self.queue.remove(pos);
+        self.play_next_queue.retain(|&v| v != i);
         self.edit_queue();
         if self.queue.is_empty() {
             self.clear_queue();
@@ -135,6 +154,7 @@ impl Media {
 
     pub fn clear_queue(&mut self) {
         self.queue.clear();
+        self.play_next_queue.clear();
         self.interacted = true;
         self.reset_track();
         self.edit_queue();
@@ -151,6 +171,7 @@ impl Media {
         let Some(&first) = queue.first() else { return };
         let empty = self.queue.is_empty();
         self.queue = queue;
+        self.play_next_queue.clear();
         self.edit_queue();
         let selected = if seen.contains(&start) { start } else { first };
         if empty {
@@ -185,6 +206,13 @@ impl Media {
         if ended && self.mode == PlayMode::RepeatOne {
             return Some(self.current);
         }
+        if delta > 0 {
+            while let Some(manual_next) = self.play_next_queue.pop_front() {
+                if manual_next != self.current && self.queue.contains(&manual_next) {
+                    return Some(manual_next);
+                }
+            }
+        }
         let at = self
             .queue
             .iter()
@@ -192,16 +220,7 @@ impl Media {
             .unwrap_or(0);
         if delta > 0 && self.mode == PlayMode::Shuffle && n > 1 {
             // 打乱时从其余 n-1 首中直接抽取，避免连续选中相同曲目。
-            if self.shuffle_seed == 0 {
-                self.shuffle_seed = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(1, |d| (d.as_nanos() as u64) | 1);
-            }
-            let x = &mut self.shuffle_seed;
-            *x ^= *x << 13;
-            *x ^= *x >> 7;
-            *x ^= *x << 17;
-            let other = *x as usize % (n - 1);
+            let other = self.random_index(n - 1);
             return Some(self.queue[other + usize::from(other >= at)]);
         }
         let next = at as i64 + delta as i64;
@@ -354,5 +373,38 @@ mod tests {
         assert_eq!(media.history, vec![1, 0]);
         assert_ne!(media.list_revision, before);
         assert_eq!(media.revision, 0);
+    }
+
+    #[test]
+    fn play_next_takes_strict_priority_in_shuffle_mode_and_random_start_varies() {
+        let mut media = Media::default();
+        for i in 0..8 {
+            media.tracks.push(super::super::Track {
+                path: format!("C:\\demo\\t{i}.flac").into(),
+                title: format!("T{i}"),
+                artist: "A".into(),
+                album: "B".into(),
+                duration: 180.0,
+            });
+        }
+        media.queue = (0..8).collect();
+        media.current = 0;
+        media.mode = PlayMode::Shuffle;
+        media.shuffle_seed = 42;
+
+        // 连续指定「下一首播放」5、3，随机模式下仍严格按指定顺序先播 3 再播 5。
+        media.play_next(5);
+        media.play_next(3);
+        assert_eq!(media.destination(1, false), Some(3));
+        media.current = 3;
+        assert_eq!(media.destination(1, true), Some(5));
+        media.current = 5;
+        // 手动插播队列消费完毕后恢复随机切歌，且不会重复选中当前曲。
+        let next = media.destination(1, false).unwrap();
+        assert_ne!(next, 5);
+
+        // 随机起点应覆盖非 0 下标。
+        let picks: HashSet<_> = (0..24).map(|_| media.random_index(8)).collect();
+        assert!(picks.iter().any(|&i| i != 0));
     }
 }

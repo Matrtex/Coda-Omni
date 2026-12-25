@@ -1,5 +1,8 @@
 // 平台能力与单曲动态音质解析、30 秒缓存、播放优先与切换失败保护。
-use super::{array, engine::Group, string, valid_id, Online, Playback, Result, Song};
+use super::{
+    array, engine::Group, normalize_image_url, string, valid_id, CommentItem, Online, Playback,
+    Result, Song,
+};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -415,7 +418,45 @@ impl Online {
             None
         }
     }
+}
 
+pub(super) fn parse_comments(root: &Value) -> Vec<CommentItem> {
+    let pick = |vals: &[&Value]| vals.iter().map(|v| string(v)).find(|s| !s.is_empty());
+    array(&root["items"])
+        .filter_map(|row| {
+            let body = pick(&[&row["content"], &row["text"]])?;
+            let author = pick(&[
+                &row["user"]["nickname"],
+                &row["user"]["name"],
+                &row["author"],
+                &row["nickname"],
+            ])
+            .unwrap_or_else(|| "听友".into());
+            let avatar = [
+                &row["user"]["avatarUrl"],
+                &row["user"]["avatar"],
+                &row["user"]["avatar_url"],
+                &row["user"]["picUrl"],
+                &row["avatarUrl"],
+                &row["avatar"],
+                &row["userPic"],
+                &row["picUrl"],
+            ]
+            .into_iter()
+            .map(|v| normalize_image_url(&string(v)))
+            .find(|s| !s.is_empty())
+            .unwrap_or_default();
+            Some(CommentItem {
+                author,
+                avatar,
+                body,
+            })
+        })
+        .take(100)
+        .collect()
+}
+
+impl Online {
     pub fn comments(&mut self, song: Song, latest: bool) {
         self.cancel(Group::Comments);
         self.comments.clear();
@@ -434,19 +475,7 @@ impl Online {
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok())
                 .unwrap_or_default();
-            let items: Vec<_> = array(&root["items"])
-                .filter_map(|row| {
-                    let nick = string(&row["user"]["nickname"]);
-                    let text = string(&row["content"]);
-                    let who = if nick.is_empty() {
-                        "听友"
-                    } else {
-                        nick.as_str()
-                    };
-                    (!text.is_empty()).then(|| format!("{who}    {text}"))
-                })
-                .take(100)
-                .collect();
+            let items = parse_comments(&root);
             task.deliver(move |o| {
                 if o.quality_state.song_key.is_empty() || o.quality_state.song_key == active_key {
                     o.comment_total = total.max(items.len());
@@ -541,5 +570,29 @@ mod tests {
         assert!(ticket(&row, 56000, "test", "").is_ok());
         row["audio"]["proxiedUrl"] = json!("http://example.invalid/audio");
         assert!(ticket(&row, 56000, "test", "").is_err());
+    }
+
+    #[test]
+    fn parse_comments_preserves_user_avatars_and_normalizes_urls() {
+        let root = json!({
+            "items": [
+                {
+                    "user": { "nickname": "听友甲", "avatarUrl": "//img.example.test/a.jpg" },
+                    "content": "前奏真绝"
+                },
+                {
+                    "author": "听友乙",
+                    "userPic": "http://img.example.test/{size}/b.jpg",
+                    "content": "单曲循环"
+                }
+            ]
+        });
+        let parsed = parse_comments(&root);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].author, "听友甲");
+        assert_eq!(parsed[0].avatar, "https://img.example.test/a.jpg");
+        assert_eq!(parsed[0].body, "前奏真绝");
+        assert_eq!(parsed[1].author, "听友乙");
+        assert_eq!(parsed[1].avatar, "http://img.example.test/400/b.jpg");
     }
 }

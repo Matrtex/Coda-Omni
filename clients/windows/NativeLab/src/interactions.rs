@@ -32,6 +32,7 @@ struct Entry {
 #[derive(Default)]
 pub struct Interactions {
     active: Vec<Entry>,
+    pub marquee: crate::shell::Marquee,
     pub strength: f32,
     pub volume_idle: f32,
     pub hud: f32,
@@ -43,12 +44,14 @@ impl Interactions {
         self.strength > 0.001
             || self.hud > 0.
             || self.volume_idle > 0.
+            || self.marquee.moving()
             || self
                 .active
                 .iter()
                 .any(|e| e.hover.active() || e.press.active() || e.pulse > 0.)
     }
     pub fn begin(&mut self) {
+        self.marquee.begin_frame();
         self.active.retain(|e| e.seen);
         for e in &mut self.active {
             e.seen = false;
@@ -85,6 +88,7 @@ impl Interactions {
     /// 仅哈希当前悬停或处于活动态的语义交互状态，消除原始光标像素坐标对静态缓存键的抖动。
     pub fn hash_hover(&self, x: f32, y: f32, h: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
+        self.marquee.hash_state(h);
         for (idx, e) in self.active.iter().enumerate() {
             if !e.seen {
                 continue;
@@ -254,6 +258,7 @@ impl Model {
         micro.last = volume;
         micro.hud = (micro.hud - dt).max(0.);
         micro.strength = (micro.strength - dt * 4.6).max(0.);
+        micro.marquee.tick(dt);
         let f = self.stage.frame;
         for e in &mut micro.active {
             let (enter, exit, amplitude) = match e.kind {
@@ -387,4 +392,56 @@ fn begin_preserves_previous_frame_entries_for_moving_in_and_overlapping_hash() {
     m.shell.micro.begin();
     assert!(!m.shell.micro.moving_in(bar));
     assert_eq!(hash_overlap(&m, [Some(bar), None]), idle_hash);
+}
+
+#[test]
+fn pointer_leave_and_cancel_clear_stuck_hover_and_press() {
+    use crate::shell::Cmd;
+    let mut m = Model::new();
+    let btn = rect(280., 10., 40., 40.);
+    let act = Action::Do(Cmd::Block);
+    let step = |m: &mut Model, dt: f32| {
+        m.motion_tick(dt);
+        m.shell.micro.begin();
+        m.hotspots.clear();
+        m.register(btn, act);
+        m.effect(Kind::Circle, act, btn)
+    };
+    step(&mut m, 0.);
+    m.shell.scrolling.tracking = true;
+    m.pointer(300., 30.);
+    let (_, h, _) = step(&mut m, 0.25);
+    assert!(h > 0.9);
+
+    // 1. 快速移出窗口触发 leave_pointer(false)：清除 tracking 与光标坐标并平滑归零悬停。
+    m.leave_pointer(false);
+    assert!(!m.shell.scrolling.tracking);
+    assert!(m.cursor.0 < -100. && m.cursor.1 < -100.);
+    let (_, h_after, p_after) = step(&mut m, 0.30);
+    assert_eq!((h_after, p_after), (0., 0.));
+    assert!(!m.shell.micro.moving());
+
+    // 2. 按下并快速拖出窗口后在窗外松开：finish_pointer_up 更新光标并复位悬停与按压。
+    m.pointer(300., 30.);
+    m.down(300., 30.);
+    assert!(m.captured());
+    let (_, _, p_down) = step(&mut m, 0.12);
+    assert!(p_down > 0.8);
+    assert!(m.finish_pointer_up(-40., 30., 1280., 840.));
+    assert!(!m.captured());
+    assert!(m.cursor.0 < -100.);
+    let (_, h_out, p_out) = step(&mut m, 0.30);
+    assert_eq!((h_out, p_out), (0., 0.));
+
+    // 3. 失焦/捕获丢失触发 leave_pointer(true)：立刻取消按压并彻底清零悬停。
+    m.pointer(300., 30.);
+    m.down(300., 30.);
+    m.shell.scrolling.tracking = true;
+    step(&mut m, 0.12);
+    m.leave_pointer(true);
+    assert!(!m.captured());
+    assert!(!m.shell.scrolling.tracking);
+    assert!(m.cursor.0 < -100.);
+    let (_, h_cancel, p_cancel) = step(&mut m, 0.30);
+    assert_eq!((h_cancel, p_cancel), (0., 0.));
 }

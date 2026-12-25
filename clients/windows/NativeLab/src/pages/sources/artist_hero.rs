@@ -90,10 +90,22 @@ impl Scene {
             return Ok(hero_r.bottom);
         }
 
-        let portrait_key = if item.cover.is_empty() {
+        let portrait_url = if !item.cover.is_empty() {
+            item.cover.clone()
+        } else if !m.online.loading_search() {
+            m.online
+                .songs
+                .iter()
+                .find(|s| !s.cover.is_empty())
+                .map(|s| s.cover.clone())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let portrait_key = if portrait_url.is_empty() {
             None
         } else {
-            Some(self.p.queue_remote(&mut m.online, &item.cover))
+            Some(self.p.queue_remote(&mut m.online, &portrait_url))
         };
         let has_portrait = portrait_key.is_some_and(|k| self.p.albums.bitmap(k, false).is_some());
 

@@ -17,9 +17,10 @@ fn available_columns(width: f32) -> (usize, f32) {
 
 impl Scene {
     fn right_hint(&self, text: &str, right: f32, top: f32, c: u32, alpha: f32) -> Result<()> {
-        let tw = badges::estimate_text_width(text, 11.5) + 4.;
+        let tw = self.p.measure_width(text, 11.5, Text).ceil() + 6.;
+        let edge = right - 2.;
         self.p
-            .text(text, rect(right - tw, top, tw, 20.), 11.5, Text, c, alpha)
+            .text(text, rect(edge - tw, top, tw, 20.), 11.5, Text, c, alpha)
     }
 
     pub(super) fn source_page(&mut self, m: &mut Model, top: f32) -> Result<f32> {
@@ -275,14 +276,28 @@ impl Scene {
 
     fn platform_title(&self, name: &str, version: &str, r: Rect, c: u32) -> Result<()> {
         let width = (r.right - r.left).max(10.);
-        let ver = (badges::estimate_text_width(version, 10.5) + 4.).min(width * 0.42);
-        let name_w = (badges::estimate_text_width(name, 13.) + 2.).min((width - ver - 6.).max(8.));
+        let ver = if version.is_empty() {
+            0.
+        } else {
+            (self.p.measure_width(version, 10.5, Text).ceil() + 4.).min(width * 0.40)
+        };
+        let name_limit = if ver > 0. {
+            (width - ver - 6.).max(width * 0.56)
+        } else {
+            width
+        };
+        let name_w = (self.p.measure_width(name, 13., Bold).ceil() + 2.).min(name_limit);
         self.p
             .text(name, rect(r.left, r.top, name_w, 20.), 13., Bold, c, 0.96)?;
         if !version.is_empty() && r.left + name_w + 6. < r.right {
             self.p.text(
                 version,
-                rect(r.left + name_w + 6., r.top + 1., ver, 20.),
+                rect(
+                    r.left + name_w + 6.,
+                    r.top + 1.,
+                    (r.right - (r.left + name_w + 6.)).max(1.),
+                    20.,
+                ),
                 10.5,
                 Text,
                 c,

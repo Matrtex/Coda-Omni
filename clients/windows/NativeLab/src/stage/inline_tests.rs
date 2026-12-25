@@ -144,7 +144,11 @@ fn stage_inline_comments_and_queue_preserve_controls_scrolling_hover_and_exit() 
         );
         m.online.comment_total = 16;
         m.online.comments = (0..16)
-            .map(|i| format!("听友{i}    第 {i} 条评论，测试舞台右栏内联滚动与自适应对比度"))
+            .map(|i| crate::online::CommentItem {
+                author: format!("听友{i}"),
+                avatar: format!("https://img.example.test/avatar-{i}.jpg"),
+                body: format!("第 {i} 条评论，测试舞台右栏内联滚动与自适应对比度"),
+            })
             .collect();
         m.tick(0.3);
         assert_eq!(m.shell.panel, Some(Panel::Comments));

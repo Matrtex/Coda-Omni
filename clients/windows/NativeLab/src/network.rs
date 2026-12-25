@@ -433,6 +433,23 @@ impl Model {
             dirty = true;
         }
         dirty |= self.consume_card_page();
+        if let (Some(meta), Some(detail)) = (&self.online.detail_meta, &mut self.shell.detail) {
+            if detail.source == meta.source && detail.id == meta.id {
+                let mut updated = false;
+                if !meta.cover.is_empty() && detail.cover != meta.cover {
+                    detail.cover.clone_from(&meta.cover);
+                    updated = true;
+                }
+                if detail.bio.is_empty() && !meta.bio.is_empty() {
+                    detail.bio.clone_from(&meta.bio);
+                    updated = true;
+                }
+                if updated {
+                    self.shell.bump_ui_rev();
+                    dirty = true;
+                }
+            }
+        }
         if dirty {
             self.grow_queue();
         }

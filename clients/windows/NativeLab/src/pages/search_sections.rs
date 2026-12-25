@@ -284,8 +284,13 @@ impl Scene {
                 let badge = resolve_badge(&item.source, &m.online.plugins);
                 self.album_overlay_badge(m, visual, &badge)?;
             }
-            m.register(rect(x, y, side, side + 48.), item.action);
-            self.p.text(
+            let card_r = rect(x, y, side, side + 48.);
+            m.register(card_r, item.action);
+            let card_hovered = inside(card_r, m.cursor.0, m.cursor.1);
+            self.hover_marquee(
+                m,
+                0x5341_0001 ^ (slot as u64) ^ ((section_id as u64) << 16),
+                card_hovered,
                 &item.name,
                 rect(x, y + side + 8. + dy, side, 20.),
                 13.,
@@ -417,7 +422,12 @@ impl Scene {
                     if m.light { 0.24 } else { 0.16 } * hover,
                 );
             }
-            self.p.text(
+            let card_r = rect(x, y, side, side + 48.);
+            let card_hovered = inside(card_r, m.cursor.0, m.cursor.1);
+            self.hover_marquee(
+                m,
+                0x5350_0002 ^ (slot as u64),
+                card_hovered,
                 &name,
                 rect(x, y + side + 8. + dy, side, 20.),
                 13.,
@@ -433,7 +443,7 @@ impl Scene {
                 c,
                 0.60,
             )?;
-            m.register(rect(x, y, side, side + 48.), action);
+            m.register(card_r, action);
         }
         Ok(start + rows as f32 * cell_h + 14.)
     }

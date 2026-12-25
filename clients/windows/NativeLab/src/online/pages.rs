@@ -1,11 +1,11 @@
 // 对齐分页曲库与详情协议，支持账号隔离、非整页对齐游标、进度汇报与旧桥接 404 回退。
 use super::{
     array,
-    content::{shelves, songs},
+    content::{detail_image, shelves, songs},
     engine::Group,
     string,
     transport::{escape, Client},
-    Online, Result, Shelf,
+    DetailMeta, Online, Result, Shelf,
 };
 use serde_json::{json, Value};
 
@@ -69,6 +69,7 @@ impl Online {
         self.paging_paused = false;
         self.cursor = None;
         self.page_total = None;
+        self.detail_meta = None;
     }
 
     pub fn page_progress(&self) -> Option<(usize, usize)> {
@@ -135,12 +136,21 @@ impl Online {
         self.paging_paused = true;
     }
 
-    fn commit_page(&mut self, cursor: Cursor, tracks: Vec<super::Song>, albums: Vec<Shelf>) {
+    fn commit_page(
+        &mut self,
+        cursor: Cursor,
+        tracks: Vec<super::Song>,
+        albums: Vec<Shelf>,
+        meta: Option<DetailMeta>,
+    ) {
         if let Some((owner, epoch)) = &cursor.session {
             if !self.session_matches(&cursor.shelf.source, owner, epoch) {
                 self.reset_search();
                 return;
             }
+        }
+        if let Some(meta) = meta {
+            self.detail_meta = Some(meta);
         }
         let mut seen: std::collections::HashSet<_> = self
             .songs
@@ -190,6 +200,7 @@ pub(super) fn fetch_legacy_likes(
 fn fetch(task: &super::engine::Task, mut cursor: Cursor, paged: bool) -> Result<()> {
     let source = &cursor.shelf.source;
     let mut tracks = Vec::new();
+    let mut meta: Option<DetailMeta> = None;
     if !paged && cursor.shelf.kind == "liked" {
         let (list, total) = fetch_legacy_likes(&task.http, source)?;
         tracks = list;
@@ -215,13 +226,23 @@ fn fetch(task: &super::engine::Task, mut cursor: Cursor, paged: bool) -> Result<
                 cursor.total = total;
                 cursor.offset = usize::MAX;
                 cursor.refresh = false;
-                return task.deliver(move |o| o.commit_page(cursor, list, vec![]));
+                return task.deliver(move |o| o.commit_page(cursor, list, vec![], None));
             }
             Err(e) => return Err(e),
         };
         tracks = songs(&row["items"], source);
         if tracks.is_empty() && array(&row["items"]).next().is_some() {
             return Err("曲目数据无效");
+        }
+        let cover = detail_image(&row["meta"]);
+        let bio = string(&row["meta"]["description"]);
+        if !cover.is_empty() || !bio.is_empty() {
+            meta = Some(DetailMeta {
+                source: cursor.shelf.source.clone(),
+                id: cursor.shelf.id.clone(),
+                cover,
+                bio,
+            });
         }
         if let Some(total) = row["total"]
             .as_u64()
@@ -236,16 +257,17 @@ fn fetch(task: &super::engine::Task, mut cursor: Cursor, paged: bool) -> Result<
     if let Some(offset) = cursor.albums.filter(|_| task.active()) {
         // 歌曲到达即可展示。专辑失败时只重试专辑，避免再请求成功的歌曲页。
         let applied = cursor.clone();
+        let page_meta = meta.take();
         task.deliver(move |o| {
-            o.commit_page(applied, tracks, vec![]);
+            o.commit_page(applied, tracks, vec![], page_meta);
             o.has_more = false;
         })?;
         let row = request(&task.http, &cursor.shelf, "artist_albums", offset, false)?;
         let albums = shelves(&json!({"albums": row["items"]}), source, false);
         cursor.albums = next(&row, offset)?;
-        task.deliver(move |o| o.commit_page(cursor, vec![], albums))
+        task.deliver(move |o| o.commit_page(cursor, vec![], albums, None))
     } else {
-        task.deliver(move |o| o.commit_page(cursor, tracks, vec![]))
+        task.deliver(move |o| o.commit_page(cursor, tracks, vec![], meta))
     }
 }
 
@@ -347,13 +369,13 @@ mod tests {
             session: None,
             refresh: false,
         };
-        o.commit_page(cursor(2, Some(10)), vec![song("a"), song("B")], vec![]);
+        o.commit_page(cursor(2, Some(10)), vec![song("a"), song("B")], vec![], None);
         assert_eq!(o.page_progress(), Some((2, 10)));
         assert!(o.can_prefetch());
         o.more();
         assert_eq!(o.cursor.as_ref().unwrap().offset, 2);
         assert!(o.has_more && !o.can_prefetch());
-        o.commit_page(cursor(4, Some(10)), vec![song("b"), song("c")], vec![]);
+        o.commit_page(cursor(4, Some(10)), vec![song("b"), song("c")], vec![], None);
         assert_eq!(
             o.songs.iter().map(|s| &s.id).collect::<Vec<_>>(),
             ["a", "B", "c"]
@@ -400,6 +422,7 @@ mod tests {
                 ..Default::default()
             }],
             vec![],
+            None,
         );
         assert!(o.songs.is_empty());
         assert!(!o.has_more);

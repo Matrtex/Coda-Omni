@@ -13,13 +13,50 @@ use windows::{
         Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM},
         UI::{
             HiDpi::{GetDpiForSystem, GetDpiForWindow},
+            Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT},
             Shell::{DragFinish, DragQueryFileW, HDROP},
             WindowsAndMessaging::*,
         },
     },
 };
 
+pub const CAPTURE_LOST: u32 = WM_APP + 1;
 pub const ASYNC_WAKE: u32 = WM_APP + 2;
+pub const POINTER_LEAVE: u32 = WM_APP + 3;
+
+/// 确保已注册客户区离开追踪，避免快速移出窗口后遗漏 WM_MOUSELEAVE。
+pub unsafe fn arm_mouse_leave(hwnd: HWND, tracking: &mut bool) {
+    if *tracking {
+        return;
+    }
+    let mut event = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    *tracking = TrackMouseEvent(&mut event).is_ok();
+}
+
+/// 在非客户区（如最大化 Snap Layout 按钮）注册离开通知，防止移出窗口后按钮卡在悬停态。
+pub unsafe fn arm_nc_mouse_leave(hwnd: HWND) {
+    let mut event = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE | TME_NONCLIENT,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    let _ = TrackMouseEvent(&mut event);
+}
+
+/// 判断 WM_KILLFOCUS 的新焦点是否落在外部窗口（排除本窗口子 EDIT 搜索框）。
+pub unsafe fn is_external_focus(hwnd: HWND, next_focus: WPARAM) -> bool {
+    if next_focus.0 == 0 {
+        return true;
+    }
+    let other = HWND(next_focus.0 as *mut _);
+    other != hwnd && !IsChild(hwnd, other).as_bool()
+}
 
 static WAKE_HWND: AtomicIsize = AtomicIsize::new(0);
 static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
@@ -399,7 +436,7 @@ mod tests {
             desired_timer(false, true, false, false, false, false),
             MainTimer::Background500
         );
-        // 可见且主动动画态：交由 60fps 帧节流循环控制，关闭定时器。
+        // 可见且主动动画态：交由原生刷新率 VSync 帧循环控制，关闭定时器。
         assert_eq!(
             desired_timer(false, true, true, true, false, false),
             MainTimer::Off

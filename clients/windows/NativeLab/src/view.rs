@@ -57,6 +57,44 @@ pub fn button(
 }
 
 impl Scene {
+    /// 悬停长标题时就地平滑跑马灯滚动（有界周期，移出立即归零且空闲零 GPU）。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn hover_marquee(
+        &self,
+        m: &mut Model,
+        key_seed: u64,
+        hovered: bool,
+        s: &str,
+        r: Rect,
+        size: f32,
+        font: Font,
+        col: u32,
+        a: f32,
+    ) -> Result<()> {
+        let box_w = (r.right - r.left).max(1.);
+        let mut offset = 0.0;
+        let mut draw_rect = r;
+        if hovered && !s.is_empty() {
+            let full_w = self.p.measure_width(s, size, font);
+            let overflows = if font == Font::CardTitle {
+                full_w > box_w * 1.90
+            } else {
+                full_w > box_w + 1.0
+            };
+            if overflows {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut h = DefaultHasher::new();
+                key_seed.hash(&mut h);
+                s.hash(&mut h);
+                offset = m.shell.micro.marquee.observe(h.finish(), full_w - box_w);
+                if offset > 0.05 && font == Font::CardTitle {
+                    draw_rect.bottom = (draw_rect.top + size * 1.45).min(r.bottom);
+                }
+            }
+        }
+        self.p.marquee_text(s, draw_rect, size, font, col, a, offset)
+    }
+
     pub fn new(hwnd: HWND, width: u32, height: u32, dpi: u32) -> Result<Self> {
         Self::new_for_layout(hwnd, FrameLayout::plain(width, height, dpi))
     }

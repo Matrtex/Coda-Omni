@@ -178,7 +178,31 @@ impl Model {
         }
         true
     }
+    pub fn leave_pointer(&mut self, cancel_press: bool) {
+        if cancel_press {
+            self.up(0., 0., true);
+            self.mosaic.cancel_hot();
+        }
+        self.shell.scrolling.tracking = false;
+        if !self.captured() {
+            self.cursor = (-1000., -1000.);
+            self.mosaic.glide.hover(false);
+            self.shell.grace = 0.;
+            self.shell.micro.marquee.reset();
+        }
+    }
+    pub fn finish_pointer_up(&mut self, x: f32, y: f32, w: f32, h: f32) -> bool {
+        self.up(x, y, false);
+        let outside = x < 0. || y < 0. || x >= w || y >= h;
+        if outside {
+            self.leave_pointer(false);
+        }
+        outside
+    }
     pub fn up(&mut self, x: f32, y: f32, cancel: bool) {
+        if !cancel {
+            self.cursor = (x, y);
+        }
         if cancel {
             self.shell.carousels.cancel_press();
         } else {

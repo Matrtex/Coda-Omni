@@ -134,6 +134,20 @@ fn render_queue(
         (col.right - col.left).max(1.),
         (col.bottom - list_top).max(1.),
     );
+    if m.shell.scrolling.queue_focus && n > 0 {
+        m.shell.scrolling.queue_focus = false;
+        if let Some(target) = crate::model::scrolling::queue_focus_offset(
+            &m.media.queue,
+            m.index(),
+            clip.bottom - clip.top,
+            56.,
+            16.,
+        ) {
+            m.shell.offset = target;
+            m.shell.scroll_to = target;
+            m.shell.scrolling.panel = Default::default();
+        }
+    }
     let cursor = m.hotspots.len();
     let mut t = list_top - m.shell.offset;
 

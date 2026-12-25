@@ -120,7 +120,7 @@ pub fn circle_button(
 #[derive(Clone, Copy, Debug)]
 struct BarLayout {
     bar: Rect,
-    left: [Rect; 5],
+    left: [Rect; 4],
     mid: f32,
     end: f32,
     right: [Rect; 3],
@@ -138,15 +138,14 @@ fn bar_layout(w: f32, h: f32, bar_y: f32, lift: f32) -> BarLayout {
     let y = h - 68. + bar_y - 1.2 * lift;
     let bar = rect(x, y, width, height);
     let cy = y + height * 0.5;
-    // 对齐 FloatingPlayerBarView.xaml：Margin="13,0,12,0" 内 26 / 28 / 32 / 28 / 26 五键零重叠。
+    // 左侧 4 键播控：上一首、播放/暂停、下一首与单一播放模式循环键（与舞台水珠及托盘菜单一致）。
     let left = [
-        rect(x + 13., cy - 13., 26., 26.),
-        rect(x + 40., cy - 14., 28., 28.),
-        rect(x + 69., cy - 16., 32., 32.),
-        rect(x + 102., cy - 14., 28., 28.),
-        rect(x + 131., cy - 13., 26., 26.),
+        rect(x + 14., cy - 14., 28., 28.),
+        rect(x + 44., cy - 16., 32., 32.),
+        rect(x + 78., cy - 14., 28., 28.),
+        rect(x + 109., cy - 13., 26., 26.),
     ];
-    let mid = x + 169.;
+    let mid = x + 146.;
     let end = bar.right - 110.;
     let right = [
         rect(bar.right - 100., cy - 14., 28., 28.),
@@ -261,31 +260,19 @@ impl Scene {
             p.layer(r, 0., f.bar_opacity)?;
         }
 
-        // 左侧 Apple 5 键播控：随机、上一首、播放/暂停、下一首、循环。
-        let shuffle = m.media.mode == PlayMode::Shuffle;
-        let repeat = matches!(m.media.mode, PlayMode::RepeatAll | PlayMode::RepeatOne);
-        let repeat_glyph = if m.media.mode == PlayMode::RepeatOne {
-            "\u{e8ed}"
-        } else {
-            "\u{e8ee}"
-        };
+        // 左侧 4 键播控：上一首、播放/暂停、下一首 + 单一 Cmd::Mode 四态循环键。
+        let mode_active = m.media.mode != PlayMode::Sequence;
+        let mode_glyph = crate::stage::play_mode_glyph(m.media.mode);
         let play_glyph = if m.playing() { "\u{e769}" } else { "\u{e768}" };
         let left_buttons = [
-            (
-                Action::Do(Cmd::Shuffle),
-                "\u{e8b1}",
-                if shuffle { col } else { sub },
-                if shuffle { a } else { tertiary_alpha },
-                13.5,
-            ),
             (Action::Step(-1), "\u{e892}", col, a, 16.),
             (Action::Toggle, play_glyph, col, a, 19.),
             (Action::Step(1), "\u{e893}", col, a, 16.),
             (
                 Action::Do(Cmd::Mode),
-                repeat_glyph,
-                if repeat { col } else { sub },
-                if repeat { a } else { tertiary_alpha },
+                mode_glyph,
+                if mode_active { col } else { sub },
+                if mode_active { a } else { tertiary_alpha },
                 13.5,
             ),
         ];
@@ -484,7 +471,7 @@ mod tests {
             for pair in l.left.windows(2) {
                 assert!(pair[0].right <= pair[1].left, "左侧播控重叠: {pair:?}");
             }
-            assert!(l.left[4].right < l.mid);
+            assert!(l.left[3].right < l.mid);
             assert!(l.end < l.right[0].left);
             for pair in l.right.windows(2) {
                 assert!(pair[0].right <= pair[1].left, "右侧图标重叠: {pair:?}");

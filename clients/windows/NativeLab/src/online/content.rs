@@ -1,5 +1,8 @@
 // 保留先到平台的展示顺序，按来源增量修订推荐、资料库与详情，严格隔离账号与歌手 ID。
-use super::{array, engine::Group, string, transport::escape, valid_id, Online, Shelf, Song};
+use super::{
+    array, engine::Group, normalize_image_url, string, transport::escape, valid_id, DetailMeta,
+    Online, Shelf, Song,
+};
 use serde_json::{json, Value};
 
 impl Online {
@@ -159,7 +162,7 @@ impl Online {
             .then(|| self.session_token(&shelf.source))
             .flatten();
         self.submit(Group::Search, move |task| {
-            let (tracks, results) = legacy_detail(&task.http, &shelf)?;
+            let (tracks, results, meta) = legacy_detail(&task.http, &shelf)?;
             let expected_source = shelf.source.clone();
             task.deliver(move |o| {
                 if let Some((owner, epoch)) = &session {
@@ -169,15 +172,35 @@ impl Online {
                 }
                 o.songs = tracks;
                 o.results = results;
+                if meta.is_some() {
+                    o.detail_meta = meta;
+                }
             })
         });
     }
 }
 
+pub(super) fn detail_image(item: &Value) -> String {
+    [
+        &item["avatarUrl"],
+        &item["artist"]["avatarUrl"],
+        &item["artist"]["coverUrl"],
+        &item["coverUrl"],
+        &item["avatar"],
+        &item["picUrl"],
+        &item["imgUrl"],
+        &item["pic"],
+    ]
+    .into_iter()
+    .map(|v| normalize_image_url(&string(v)))
+    .find(|s| !s.is_empty())
+    .unwrap_or_default()
+}
+
 pub(super) fn legacy_detail(
     client: &super::transport::Client,
     shelf: &Shelf,
-) -> super::Result<(Vec<Song>, Vec<Shelf>)> {
+) -> super::Result<(Vec<Song>, Vec<Shelf>, Option<DetailMeta>)> {
     let root = client.post(
         "/api/detail",
         &json!({
@@ -202,7 +225,15 @@ pub(super) fn legacy_detail(
         .ok_or("没有可用的曲目列表")?;
     let tracks = songs(items, &shelf.source);
     let results = shelves(detail, &shelf.source, false);
-    Ok((tracks, results))
+    let cover = detail_image(detail);
+    let bio = biography(detail);
+    let meta = (!cover.is_empty() || !bio.is_empty()).then(|| DetailMeta {
+        source: shelf.source.clone(),
+        id: shelf.id.clone(),
+        cover,
+        bio,
+    });
+    Ok((tracks, results, meta))
 }
 
 impl Song {
@@ -317,7 +348,16 @@ pub(super) fn songs(items: &Value, source: &str) -> Vec<Song> {
                 artist_id,
                 album_id,
                 source: source.to_string(),
-                cover: string(&item["coverUrl"]),
+                cover: [
+                    &item["coverUrl"],
+                    &item["picUrl"],
+                    &item["album"]["coverUrl"],
+                    &item["album"]["picUrl"],
+                ]
+                .into_iter()
+                .map(|v| normalize_image_url(&string(v)))
+                .find(|s| !s.is_empty())
+                .unwrap_or_default(),
                 duration: item["durationMs"].as_f64().unwrap_or_default().max(0.) / 1000.,
                 liked_at: crate::media::parse_liked_at(item),
                 liked_rank: None,
@@ -422,7 +462,7 @@ pub(super) fn shelves(row: &Value, source: &str, account: bool) -> Vec<Shelf> {
                 id,
                 name,
                 source: source.to_string(),
-                cover: string(&item["coverUrl"]),
+                cover: detail_image(item),
                 kind: kind.into(),
                 track_count,
                 group: string(&item["groupName"]),
@@ -493,13 +533,14 @@ mod tests {
         assert!(o.songs.is_empty());
 
         let parsed = shelves(
-            &json!({"artists": [{"id": "../bad", "name": "非法"}, {"id": "123", "name": "合法", "musicSize": 120}]}),
+            &json!({"artists": [{"id": "../bad", "name": "非法"}, {"id": "123", "name": "合法", "musicSize": 120, "avatarUrl": "http://img.example.test/{size}/ar.jpg"}]}),
             "alpha",
             false,
         );
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].id, "123");
         assert_eq!(parsed[0].track_count, Some(120));
+        assert_eq!(parsed[0].cover, "http://img.example.test/400/ar.jpg");
 
         let no_id_song = Song {
             source: "alpha".into(),

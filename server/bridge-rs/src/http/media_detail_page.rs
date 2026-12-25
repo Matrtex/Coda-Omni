@@ -42,16 +42,68 @@ fn extract_items(raw: &Value, fields: &[&str]) -> Option<Vec<Value>> {
     fields.iter().find_map(|key| raw.get(*key).and_then(Value::as_array).cloned())
 }
 
+fn first_non_empty<'a>(values: &[Option<&'a str>]) -> &'a str {
+    values
+        .iter()
+        .flatten()
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty())
+        .unwrap_or("")
+}
+
 fn extract_meta(raw: &Value, kind: &str) -> Value {
-    if kind == "playlist" {
+    let artist = raw.get("artist");
+    let cover = media::normalize_image_url(first_non_empty(&[
+        raw.get("avatarUrl").and_then(Value::as_str),
+        artist.and_then(|a| a.get("avatarUrl")).and_then(Value::as_str),
+        artist.and_then(|a| a.get("coverUrl")).and_then(Value::as_str),
+        raw.get("coverUrl").and_then(Value::as_str),
+        raw.get("picUrl").and_then(Value::as_str),
+        raw.get("imgUrl").and_then(Value::as_str),
+        raw.get("pic").and_then(Value::as_str),
+    ]));
+    let name = first_non_empty(&[
+        artist.and_then(|a| a.get("name")).and_then(Value::as_str),
+        raw.get("name").and_then(Value::as_str),
+    ]);
+    let description = first_non_empty(&[
+        raw.get("briefDesc").and_then(Value::as_str),
+        raw.get("description").and_then(Value::as_str),
+        artist.and_then(|a| a.get("description")).and_then(Value::as_str),
+        raw.get("bio").and_then(Value::as_str),
+    ]);
+    let track_count = raw
+        .get("trackCount")
+        .or_else(|| raw.get("musicSize"))
+        .or_else(|| raw.get("total"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if matches!(kind, "playlist" | "artist_songs" | "artist_albums" | "album") {
         json!({
-            "name": raw.get("name").and_then(Value::as_str).unwrap_or(""),
-            "coverUrl": raw.get("coverUrl").and_then(Value::as_str).unwrap_or(""),
-            "description": raw.get("description").and_then(Value::as_str).unwrap_or(""),
-            "trackCount": raw.get("trackCount").or_else(|| raw.get("total")).and_then(Value::as_u64).unwrap_or(0),
+            "name": name,
+            "coverUrl": cover,
+            "description": description,
+            "trackCount": track_count,
         })
     } else {
         json!({})
+    }
+}
+
+fn merge_missing_meta(primary: &mut Value, fallback: &Value) {
+    let (Some(dst), Some(src)) = (primary.as_object_mut(), fallback.as_object()) else {
+        return;
+    };
+    for key in ["name", "coverUrl", "description"] {
+        let missing = dst
+            .get(key)
+            .and_then(Value::as_str)
+            .map_or(true, |s| s.trim().is_empty());
+        if missing {
+            if let Some(val) = src.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+                dst.insert(key.to_string(), Value::String(val.to_string()));
+            }
+        }
     }
 }
 
@@ -137,6 +189,50 @@ pub(crate) async fn resolve_detail_page(
                     .get("hasMore")
                     .and_then(Value::as_bool)
                     .unwrap_or(count > 0 && next_offset < total);
+                let mut meta = extract_meta(&raw, &body.kind);
+                let need_artist_cover = body.kind == "artist_songs"
+                    && offset == 0
+                    && meta
+                        .get("coverUrl")
+                        .and_then(Value::as_str)
+                        .map_or(true, |s| s.trim().is_empty());
+                if need_artist_cover {
+                    let full_key = format!(
+                        "detail:artist:{}:0:{}:{}:{}",
+                        source_id.to_ascii_lowercase(),
+                        body.id.trim(),
+                        body.name.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
+                        body.artist.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
+                    );
+                    let detail_opt = if let Some(cached) =
+                        (!body.refresh).then(|| st.media_cache.get(&full_key)).flatten()
+                    {
+                        Some(cached)
+                    } else {
+                        let fetched = media::invoke_detail_on_source(
+                            &st,
+                            &source_id,
+                            "artist",
+                            body.id.trim(),
+                            body.name.as_deref(),
+                            body.artist.as_deref(),
+                        )
+                        .await;
+                        if let Some(ref d) = fetched {
+                            st.media_cache.insert_scoped(
+                                full_key,
+                                d.clone(),
+                                Duration::from_secs(DETAIL_PAGE_CACHE_TTL_SECS),
+                                scope.clone(),
+                            );
+                        }
+                        fetched
+                    };
+                    if let Some(detail) = detail_opt {
+                        let fallback = extract_meta(&detail, "artist_songs");
+                        merge_missing_meta(&mut meta, &fallback);
+                    }
+                }
                 let payload = json!({
                     "sourceId": source_id,
                     "kind": body.kind,
@@ -147,7 +243,7 @@ pub(crate) async fn resolve_detail_page(
                     "limit": limit,
                     "nextOffset": next_offset,
                     "hasMore": has_more,
-                    "meta": extract_meta(&raw, &body.kind),
+                    "meta": meta,
                 });
                 st.media_cache.insert_scoped(
                     cache_key,
@@ -230,4 +326,32 @@ pub(crate) async fn resolve_detail_page(
         Duration::from_secs(DETAIL_PAGE_CACHE_TTL_SECS), scope.clone(),
     );
     super::scoped_response(&scope, payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_meta_preserves_artist_portrait_and_description() {
+        let raw = json!({
+            "artist": {
+                "name": "示例歌手",
+                "avatarUrl": "http://img.example.test/softhead/{size}/p.jpg",
+                "description": "简介文本"
+            },
+            "musicSize": 120
+        });
+        let meta = extract_meta(&raw, "artist_songs");
+        assert_eq!(meta["name"], "示例歌手");
+        assert_eq!(meta["coverUrl"], "http://img.example.test/softhead/400/p.jpg");
+        assert_eq!(meta["description"], "简介文本");
+        assert_eq!(meta["trackCount"], 120);
+
+        let mut sparse = extract_meta(&json!({"items": []}), "artist_songs");
+        assert_eq!(sparse["coverUrl"], "");
+        merge_missing_meta(&mut sparse, &meta);
+        assert_eq!(sparse["coverUrl"], "http://img.example.test/softhead/400/p.jpg");
+        assert_eq!(sparse["description"], "简介文本");
+    }
 }

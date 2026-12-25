@@ -64,6 +64,22 @@ pub(crate) struct Scrolling {
     pub side_target: Option<f32>,
     pub bars: [Indicator; 2],
     pub tracking: bool,
+    pub queue_focus: bool,
+}
+
+/// 计算打开播放列表时将当前播放曲目置于视口中上方的目标滚动偏移（夹紧至有效范围）。
+pub(crate) fn queue_focus_offset(
+    queue: &[usize],
+    current: usize,
+    view_h: f32,
+    pitch: f32,
+    trailing_pad: f32,
+) -> Option<f32> {
+    let pos = queue.iter().position(|&id| id == current)?;
+    let total_h = queue.len() as f32 * pitch + trailing_pad;
+    let limit = (total_h - view_h.max(1.)).max(0.);
+    let ideal = pos as f32 * pitch - (view_h - pitch).max(0.) * 0.35;
+    Some(ideal.clamp(0., limit))
 }
 impl Scrolling {
     pub fn moving(&self) -> bool {
@@ -141,5 +157,18 @@ mod tests {
             m.scroll_frame(1. / 60.);
         }
         assert_eq!(m.shell.scrolling.bars[1].opacity.v, 0.);
+    }
+
+    #[test]
+    fn queue_focus_offset_centers_current_track_within_bounds() {
+        let queue: Vec<usize> = (0..40).collect();
+        // 顶部曲目夹紧在 0。
+        assert_eq!(queue_focus_offset(&queue, 0, 420., 56., 16.), Some(0.));
+        // 中间曲目落于视口上三分之一至居中位置。
+        let mid = queue_focus_offset(&queue, 18, 420., 56., 16.).unwrap();
+        assert!((mid - (18. * 56. - (420. - 56.) * 0.35)).abs() < 0.01);
+        // 末尾曲目夹紧至最大滚动上限。
+        let limit = (40.0_f32 * 56. + 16. - 420.).max(0.);
+        assert_eq!(queue_focus_offset(&queue, 39, 420., 56., 16.), Some(limit));
     }
 }

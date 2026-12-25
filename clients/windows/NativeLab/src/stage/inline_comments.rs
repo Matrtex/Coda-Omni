@@ -214,33 +214,58 @@ pub(super) fn render_comments(
         )?;
     } else {
         let body_w = (w - 56.).max(80.);
-        for (is_note, raw) in m
-            .online
-            .local_notes
-            .iter()
-            .map(|s| (true, s.as_str()))
-            .chain(m.online.comments.iter().map(|s| (false, s.as_str())))
-        {
-            let entry = parse_comment_entry(raw, is_note);
-            let header_h = if entry.subtitle.is_some() { 34. } else { 20. };
-            let body_h = estimate_comment_body_height(entry.body, body_w);
+        let note_count = m.online.local_notes.len();
+        let total_rows = note_count + m.online.comments.len();
+        for idx in 0..total_rows {
+            let (author, subtitle, body, avatar_url, initial) = if idx < note_count {
+                let raw = m.online.local_notes[idx].clone();
+                let parsed = parse_comment_entry(&raw, true);
+                (
+                    parsed.author.to_string(),
+                    parsed.subtitle.map(str::to_string),
+                    parsed.body.to_string(),
+                    String::new(),
+                    parsed.initial,
+                )
+            } else {
+                let c = &m.online.comments[idx - note_count];
+                let author = if c.author.is_empty() {
+                    "听友".to_string()
+                } else {
+                    c.author.clone()
+                };
+                let initial = author.chars().next().unwrap_or('评');
+                (author, None, c.body.clone(), c.avatar.clone(), initial)
+            };
+            let header_h = if subtitle.is_some() { 34. } else { 20. };
+            let body_h = estimate_comment_body_height(&body, body_w);
             let row_h = 13. + header_h + 6. + body_h + 15.;
             if t + row_h > clip.top && t < clip.bottom {
                 let avatar = rect(x, t + 14., 34., 34.);
-                p.fill(avatar, 17., theme.ink, theme.surface_strong);
-                let mut glyph_buf = [0u8; 4];
-                let glyph = entry.initial.encode_utf8(&mut glyph_buf);
-                p.text(glyph, avatar, 13., CenterBold, theme.ink, theme.primary)?;
+                let mut drew_photo = false;
+                if !avatar_url.is_empty() {
+                    let key = p.queue_remote(&mut m.online, &avatar_url);
+                    if p.albums.bitmap(key, false).is_some() {
+                        p.image(key, avatar, 17., false, 1.)?;
+                        drew_photo = true;
+                    }
+                }
+                if !drew_photo {
+                    p.fill(avatar, 17., theme.ink, theme.surface_strong);
+                    let mut glyph_buf = [0u8; 4];
+                    let glyph = initial.encode_utf8(&mut glyph_buf);
+                    p.text(glyph, avatar, 13., CenterBold, theme.ink, theme.primary)?;
+                }
                 let tx = x + 46.;
                 p.text(
-                    entry.author,
+                    &author,
                     rect(tx, t + 12., body_w, 20.),
                     13.,
                     Bold,
                     theme.ink,
                     theme.primary,
                 )?;
-                if let Some(sub) = entry.subtitle {
+                if let Some(sub) = subtitle.as_deref() {
                     p.text(
                         sub,
                         rect(tx, t + 31., body_w, 16.),
@@ -251,7 +276,7 @@ pub(super) fn render_comments(
                     )?;
                 }
                 p.wrapped(
-                    entry.body,
+                    &body,
                     rect(tx, t + 13. + header_h + 5., body_w, body_h + 4.),
                     13.5,
                     theme.ink,

@@ -326,22 +326,23 @@ impl Scene {
         Ok(())
     }
 
-    fn caption(&self, m: &Model) -> Result<()> {
+    fn caption(&self, m: &mut Model) -> Result<()> {
         let alpha = m.mosaic.fade.v;
-        let Some(item) = m.mosaic.caption.and_then(|id| m.mosaic.pool.get(id)) else {
+        let Some((id, title, artist)) = m.mosaic.caption.and_then(|id| {
+            m.mosaic
+                .pool
+                .get(id)
+                .map(|item| (id, item.title.clone(), item.artist.clone()))
+        }) else {
             return Ok(());
         };
         if alpha <= 0. {
             return Ok(());
         }
-        let estimate = |s: &str, size: f32| {
-            s.chars()
-                .map(|c| if c.is_ascii() { 0.62 } else { 1. })
-                .sum::<f32>()
-                * size
-        };
-        let width = estimate(&item.title, 13.5)
-            .max(estimate(&item.artist, 11.5))
+        let width = self
+            .p
+            .measure_width(&title, 13., Bold)
+            .max(self.p.measure_width(&artist, 11., Text))
             .clamp(48., 320.)
             + 30.;
         let x = 264.;
@@ -350,8 +351,12 @@ impl Scene {
         let r = rect(x, y, width, 54.);
         self.p.fill(r, 14., 0x101116, alpha * 220. / 255.);
         self.p.edge(r, 14., 0xffffff, alpha * 40. / 255.);
-        self.p.text(
-            &item.title,
+        let active = m.mosaic.hover.is_some();
+        self.hover_marquee(
+            m,
+            0x5741_0001 ^ (id as u64),
+            active,
+            &title,
             rect(x + 14., y + 7., width - 28., 20.),
             13.,
             Bold,
@@ -359,7 +364,7 @@ impl Scene {
             alpha * 252. / 255.,
         )?;
         self.p.text(
-            &item.artist,
+            &artist,
             rect(x + 14., y + 28., width - 28., 17.),
             11.,
             Text,

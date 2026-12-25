@@ -25,7 +25,7 @@ use profile::{Profile, Session};
 pub use favorites::{parse_liked_at, FavoriteMeta, FavoriteSort};
 pub(crate) use favorites::FavoritesCacheKey;
 pub use queue::{ListeningRecord, PlayMode, Playlist};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
@@ -57,6 +57,7 @@ pub struct Media {
     pub status: String,
     pub importing: bool,
     pub queue: Vec<usize>,
+    play_next_queue: VecDeque<usize>,
     pub favorites: Vec<usize>,
     pub cloud_likes: HashSet<usize>,
     pub(crate) favorite_meta: HashMap<usize, FavoriteMeta>,
@@ -410,6 +411,7 @@ impl Media {
             self.queue.push(i);
             self.manual_queue = true;
         }
+        self.play_next_queue.retain(|&v| v != i);
         self.interacted = true;
         self.choose(i);
         self.changed();

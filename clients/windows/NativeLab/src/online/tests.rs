@@ -218,7 +218,7 @@ fn isolated_offline_plugin_lifecycle() {
     assert!(p.url.contains("/api/proxy/audio?ticket="));
     assert!(p.lrc.contains("测试译文"));
     assert_eq!(o.comments.len(), 1);
-    assert!(o.comments[0].contains("测试评论"));
+    assert!(o.comments[0].body.contains("测试评论"));
     o.toggle(0);
     drain(&mut o);
     assert!(!o.plugins[0].enabled, "{}", o.status);

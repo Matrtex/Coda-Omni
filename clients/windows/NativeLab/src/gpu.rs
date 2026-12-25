@@ -12,7 +12,7 @@ mod targets;
 #[cfg(test)]
 mod tests;
 
-pub use pacing::{frame_remaining_ms, pace_frame};
+pub use pacing::{anti_spin_wait, pace_frame};
 
 use crate::window_rect::FrameLayout;
 use effects::{Effect, Effects, Pass};

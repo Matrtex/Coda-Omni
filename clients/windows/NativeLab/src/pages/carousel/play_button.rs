@@ -223,9 +223,11 @@ impl Scene {
                     rgba(fg_col, fg_alpha),
                 )?;
             } else {
+                // play.fill 轮廓在 24×24 视口内已自带视觉右偏，叠加轻量比例偏移使三角墨色重心精准居中。
+                let shift = 0.45 * tri_scale;
                 let glyph_box = Rect {
-                    left: face.left + 1.2,
-                    right: face.right + 1.2,
+                    left: face.left + shift,
+                    right: face.right + shift,
                     ..face
                 };
                 self.p.text(

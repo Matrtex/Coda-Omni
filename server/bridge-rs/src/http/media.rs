@@ -39,27 +39,67 @@ pub(super) fn shuffle_slice<T>(items: &mut [T]) {
     }
 }
 
-/// 若插件返回了带 coverReferer 的封面地址，自动转为本地防盗链图片代理路径。
+/// 规范化图片 URL：补全协议相对地址（//）并展开常见的 {size} 尺寸模板占位。
+pub(crate) fn normalize_image_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let upgraded = if trimmed.starts_with("//") {
+        format!("https:{trimmed}")
+    } else {
+        trimmed.to_string()
+    };
+    if upgraded.contains("{size}") {
+        upgraded.replace("{size}", "400")
+    } else {
+        upgraded
+    }
+}
+
+fn rewrite_url_field(obj: &mut serde_json::Map<String, Value>, key: &str, referer: &str) {
+    let Some(raw) = obj.get(key).and_then(|v| v.as_str()).map(str::to_string) else {
+        return;
+    };
+    let normalized = normalize_image_url(&raw);
+    if normalized.is_empty() {
+        return;
+    }
+    let next = if !referer.is_empty()
+        && (normalized.starts_with("http://") || normalized.starts_with("https://"))
+    {
+        format!(
+            "/api/proxy/image?url={}&referer={}",
+            urlencoding::encode(&normalized),
+            urlencoding::encode(referer)
+        )
+    } else {
+        normalized
+    };
+    if next != raw {
+        obj.insert(key.to_string(), Value::String(next));
+    }
+}
+
+/// 规范化条目封面/头像字段；若插件返回了 coverReferer，自动转为本地防盗链图片代理路径。
 pub(crate) fn rewrite_item_cover_proxy(item: &mut Value) {
     let Some(obj) = item.as_object_mut() else {
         return;
     };
     let referer = obj
         .get("coverReferer")
+        .or_else(|| obj.get("avatarReferer"))
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    if referer.is_empty() {
-        return;
+    for key in ["coverUrl", "avatarUrl", "avatar", "picUrl", "imgUrl", "pic", "userPic"] {
+        rewrite_url_field(obj, key, &referer);
     }
-    if let Some(cover) = obj.get("coverUrl").and_then(|v| v.as_str()).map(|s| s.to_string()) {
-        if cover.starts_with("http://") || cover.starts_with("https://") {
-            let proxied = format!(
-                "/api/proxy/image?url={}&referer={}",
-                urlencoding::encode(&cover),
-                urlencoding::encode(&referer)
-            );
-            obj.insert("coverUrl".to_string(), Value::String(proxied));
+    for nested in ["artist", "album", "user"] {
+        if let Some(sub) = obj.get_mut(nested).and_then(Value::as_object_mut) {
+            for key in ["coverUrl", "avatarUrl", "avatar", "picUrl", "imgUrl", "pic"] {
+                rewrite_url_field(sub, key, &referer);
+            }
         }
     }
 }
@@ -125,13 +165,16 @@ async fn invoke_comments_on_source(
     } else {
         return None;
     };
-    let items = raw
+    let mut items = raw
         .get("items")
         .or_else(|| raw.get("comments"))
         .or_else(|| raw.get("hotComments"))
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
+    for item in &mut items {
+        rewrite_item_cover_proxy(item);
+    }
     let total = raw.get("total").and_then(|v| v.as_u64()).unwrap_or(items.len() as u64);
     let has_more = raw.get("hasMore").and_then(|v| v.as_bool()).unwrap_or(total > items.len() as u64);
     Some((items, total, has_more))
@@ -379,5 +422,29 @@ mod tests {
         assert!(!playlist_complete(&json!({ "tracks": [] })));
         assert!(playlist_complete(&json!({ "trackCount": 506, "tracks": vec![1; 506] })));
         assert!(playlist_complete(&json!({ "songs": [1, 2] })));
+    }
+
+    #[test]
+    fn rewrite_item_cover_proxy_normalizes_comment_and_artist_avatars() {
+        let mut comment = json!({
+            "content": "好听",
+            "user": { "nickname": "乐迷", "avatarUrl": "//img.example.test/u/{size}/a.jpg" }
+        });
+        rewrite_item_cover_proxy(&mut comment);
+        assert_eq!(
+            comment["user"]["avatarUrl"],
+            "https://img.example.test/u/400/a.jpg"
+        );
+
+        let mut artist = json!({
+            "name": "测试歌手",
+            "avatarUrl": "http://img.example.test/softhead/{size}/s.jpg",
+            "coverReferer": "https://ref.example.test/"
+        });
+        rewrite_item_cover_proxy(&mut artist);
+        let rewritten = artist["avatarUrl"].as_str().unwrap();
+        assert!(rewritten.starts_with("/api/proxy/image?url="));
+        assert!(rewritten.contains("400"));
+        assert!(rewritten.contains("referer="));
     }
 }

@@ -160,7 +160,11 @@ impl Scene {
             let btn = rect(raised.right - 43., raised.bottom - 43., 34., 34.);
             self.card_play_button(m, btn, play, btn_opacity, playing)?;
         }
-        self.p.text(
+        let title_hovered = inside(r, m.cursor.0, m.cursor.1);
+        self.hover_marquee(
+            m,
+            0x4c50_0001 ^ (r.left.to_bits() as u64) ^ ((r.top.to_bits() as u64) << 16),
+            title_hovered,
             &title,
             rect(r.left + 1., face.bottom + 8., side - 2., 36.),
             13.,
@@ -409,7 +413,11 @@ impl Scene {
         self.draw_cover(m, path, &cover, image, radius, if mine { 18. } else { 30. })?;
         if mine {
             let text_w = (raised.right - image.right - 20.).max(40.);
-            self.p.text(
+            let card_hovered = inside(r, m.cursor.0, m.cursor.1);
+            self.hover_marquee(
+                m,
+                0x4d49_0002 ^ (r.left.to_bits() as u64) ^ ((r.top.to_bits() as u64) << 16),
+                card_hovered,
                 &title,
                 rect(image.right + 11., image.top + 1., text_w, 24.),
                 13.,
@@ -436,7 +444,11 @@ impl Scene {
             )?;
             optics::shade(&self.p, image)?;
             optics::hero_rim(&self.p, image, hover)?;
-            self.p.text(
+            let card_hovered = inside(r, m.cursor.0, m.cursor.1);
+            self.hover_marquee(
+                m,
+                0x4645_0003 ^ (r.left.to_bits() as u64) ^ ((r.top.to_bits() as u64) << 16),
+                card_hovered,
                 &title,
                 rect(image.left + 14., image.bottom - 54., 155., 22.),
                 15.,
@@ -480,7 +492,11 @@ impl Scene {
                 let btn = rect(image.right - 43., image.bottom - 43., 34., 34.);
                 self.card_play_button(m, btn, play, btn_opacity, playing)?;
             }
-            self.p.text(
+            let card_hovered = inside(r, m.cursor.0, m.cursor.1);
+            self.hover_marquee(
+                m,
+                0x4341_0004 ^ (r.left.to_bits() as u64) ^ ((r.top.to_bits() as u64) << 16),
+                card_hovered,
                 &title,
                 rect(r.left + 1., face.bottom + 8., side - 2., 34.),
                 13.,

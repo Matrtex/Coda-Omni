@@ -89,12 +89,12 @@ impl Scene {
             let act = Action::Do(cmd);
             let (face, h, d) = m.effect(crate::interactions::Kind::Button, act, r);
             if h > 0.001 || d > 0.001 {
-                self.p.fill(face, 5., c, 0.08 * h + 0.08 * d);
+                self.p.fill(face, 5.5, c, 0.075 * h + 0.07 * d);
             }
-            self.p.text(glyph, face, 8.5, Icon, c, 0.48 + 0.44 * h)?;
+            self.p.text(glyph, face, 9., Icon, c, 0.48 + 0.44 * h)?;
             m.register(r, act);
         } else {
-            self.p.text(glyph, r, 8.5, Icon, c, 0.18)?;
+            self.p.text(glyph, r, 9., Icon, c, 0.16)?;
         }
         Ok(())
     }
@@ -130,23 +130,23 @@ impl Scene {
         let (avatar, logged, enabled) = (p.avatar.clone(), p.logged_in, p.enabled);
         let cy = row_y + INSTALLED_ROW_H * 0.5;
 
-        let logo_x = if active_count > 0 { X + 62. } else { X + 14. };
+        let logo_x = if active_count > 0 { X + 70. } else { X + 16. };
         if is_active {
             self.reorder_button(
                 m,
-                rect(X + 10., row_y + 10., 20., 18.),
+                rect(X + 12., cy - 19., 22., 18.),
                 "\u{e70e}",
                 (i > 0).then_some(Cmd::MoveSource(i, -1)),
                 c,
             )?;
             self.reorder_button(
                 m,
-                rect(X + 10., row_y + 30., 20., 18.),
+                rect(X + 12., cy + 1., 22., 18.),
                 "\u{e70d}",
                 (i + 1 < active_count).then_some(Cmd::MoveSource(i, 1)),
                 c,
             )?;
-            let star_r = rect(X + 32., cy - 12., 24., 24.);
+            let star_r = rect(X + 38., cy - 12., 24., 24.);
             if is_primary {
                 self.p
                     .fill(star_r, 12., star, if m.light { 0.13 } else { 0.16 });
@@ -169,10 +169,10 @@ impl Scene {
                 m.register(star_r, act);
             }
         } else if active_count > 0 {
-            self.p.fill(rect(X + 41., cy - 3., 6., 6.), 3., c, 0.22);
+            self.p.fill(rect(X + 47., cy - 3., 6., 6.), 3., c, 0.22);
         }
 
-        let mut right = X + w - if w < 540. { 10. } else { 12. };
+        let mut right = X + w - if w < 540. { 12. } else { 16. };
         let more = rect(right - 28., cy - 14., 28., 28.);
         let a = Action::Do(Cmd::PlatformActions(i));
         let open = picked && m.shell.panel == Some(Panel::PlatformActions);
@@ -324,11 +324,11 @@ impl Scene {
         let ver_w = if version.is_empty() {
             0.
         } else {
-            (badges::estimate_text_width(version, 10.5) + 4.).min(width * 0.34)
+            (self.p.measure_width(version, 10.5, Text).ceil() + 4.).min(width * 0.34)
         };
         let reserve = badge_w + if badge_w > 0. { 6. } else { 0. } + ver_w;
-        let name_w = (badges::estimate_text_width(name, 13.5) + 2.)
-            .min((width - reserve).max(width * 0.48));
+        let name_w = (self.p.measure_width(name, 13.5, Bold).ceil() + 2.)
+            .min((width - reserve).max(width * 0.56));
         self.p
             .text(name, rect(r.left, r.top, name_w, 21.), 13.5, Bold, c, 0.96)?;
         let mut cur = r.left + name_w + 6.;

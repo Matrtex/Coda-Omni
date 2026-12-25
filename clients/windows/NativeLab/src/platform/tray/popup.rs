@@ -135,6 +135,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             LRESULT(0)
         }
         WM_CAPTURECHANGED | WM_CANCELMODE => {
+            TRACKING.set(false);
             push_event(PopupEvent::CancelCapture);
             LRESULT(0)
         }
@@ -392,9 +393,11 @@ pub(super) unsafe fn show(
                     input::handle_up(hwnd, &layout, &mut state, m, desktop, x, y)
                 }
                 PopupEvent::CancelCapture => {
-                    let changed = state.dragging_volume || state.pressed.is_some();
+                    let changed =
+                        state.dragging_volume || state.pressed.is_some() || state.hover.is_some();
                     state.dragging_volume = false;
                     state.pressed = None;
+                    state.hover = None;
                     InputResult::Continue(changed)
                 }
                 PopupEvent::Wheel(d, x, y) => {

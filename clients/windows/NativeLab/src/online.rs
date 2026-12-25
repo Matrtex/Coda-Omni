@@ -133,6 +133,21 @@ impl Plugin {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommentItem {
+    pub author: String,
+    pub avatar: String,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DetailMeta {
+    pub source: String,
+    pub id: String,
+    pub cover: String,
+    pub bio: String,
+}
+
 #[derive(Clone, Default)]
 pub struct Song {
     pub title: String,
@@ -366,7 +381,8 @@ pub struct Online {
     pub explore_seed: u64,
     hot_requested: Option<std::time::Instant>,
     pub results: Vec<Shelf>,
-    pub comments: Vec<String>,
+    pub detail_meta: Option<DetailMeta>,
+    pub comments: Vec<CommentItem>,
     pub local_notes: Vec<String>,
     pub comment_total: usize,
     pub comments_latest: bool,
@@ -400,6 +416,23 @@ fn string(v: &Value) -> String {
         Value::String(s) => s.trim().to_string(),
         Value::Number(n) => n.to_string(),
         _ => String::new(),
+    }
+}
+
+pub(super) fn normalize_image_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let upgraded = if trimmed.starts_with("//") {
+        format!("https:{trimmed}")
+    } else {
+        trimmed.to_string()
+    };
+    if upgraded.contains("{size}") {
+        upgraded.replace("{size}", "400")
+    } else {
+        upgraded
     }
 }
 

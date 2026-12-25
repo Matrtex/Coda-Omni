@@ -371,6 +371,21 @@ pub(super) fn render_queue_body(
         )?;
         return Ok(());
     }
+    if m.shell.scrolling.queue_focus && n > 0 {
+        m.shell.scrolling.queue_focus = false;
+        if let Some(target) = crate::model::scrolling::queue_focus_offset(
+            &m.media.queue,
+            m.index(),
+            (r.bottom - start - 10.).max(1.),
+            56.,
+            0.,
+        ) {
+            m.shell.offset = target;
+            m.shell.scroll_to = target;
+            m.shell.scrolling.panel = Default::default();
+            *t = start - target;
+        }
+    }
     let first = (m.shell.offset / 56.).floor().max(0.) as usize;
     let end = n.min(first + ((r.bottom - start) / 56.).ceil() as usize + 1);
     let playing = m.playing();
@@ -489,7 +504,7 @@ pub(super) fn render_queue_body(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_comments_body(
     p: &Paint,
-    m: &Model,
+    m: &mut Model,
     r: Rect,
     x: f32,
     w: f32,
@@ -514,18 +529,43 @@ pub(super) fn render_comments_body(
         )?;
         return Ok(());
     }
-    for line in m.online.local_notes.iter().chain(&m.online.comments) {
+    let note_count = m.online.local_notes.len();
+    let total = note_count + m.online.comments.len();
+    for idx in 0..total {
         if *t < r.bottom && *t + 76. > start {
+            let (author, body, avatar_url) = if idx < note_count {
+                let raw = &m.online.local_notes[idx];
+                if let Some((head, body)) = raw.split_once("    ") {
+                    (head.trim().to_string(), body.trim().to_string(), String::new())
+                } else {
+                    ("我的听歌笔记".to_string(), raw.trim().to_string(), String::new())
+                }
+            } else {
+                let item = &m.online.comments[idx - note_count];
+                (item.author.clone(), item.body.clone(), item.avatar.clone())
+            };
             let avatar = rect(x, *t + 4., 32., 32.);
-            p.fill(avatar, 16., c, if light { 0.08 } else { 0.14 });
-            let initial = line.chars().next().unwrap_or('评').to_string();
-            p.text(&initial, avatar, 12.5, Bold, c, alpha)?;
+            let mut drew_photo = false;
+            if !avatar_url.is_empty() {
+                let key = p.queue_remote(&mut m.online, &avatar_url);
+                if p.albums.bitmap(key, false).is_some() {
+                    p.image(key, avatar, 16., false, 1.)?;
+                    drew_photo = true;
+                }
+            }
+            if !drew_photo {
+                p.fill(avatar, 16., c, if light { 0.08 } else { 0.14 });
+                let initial = author.chars().next().unwrap_or('评').to_string();
+                p.text(&initial, avatar, 12.5, CenterBold, c, alpha)?;
+            }
+            let text_w = (w - 42.).max(1.);
+            p.text(&author, rect(x + 42., *t, text_w, 18.), 12.5, Bold, c, alpha)?;
             p.wrapped(
-                line,
-                rect(x + 42., *t, (w - 42.).max(1.), 68.),
-                13.,
+                &body,
+                rect(x + 42., *t + 20., text_w, 50.),
+                12.5,
                 c,
-                alpha,
+                alpha * 0.92,
             )?;
             p.fill(rect(x, *t + 75., w, 0.7), 0., c, 0.08);
         }

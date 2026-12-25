@@ -5,13 +5,12 @@ mod rows;
 mod sort_bar;
 
 fn subtitle(prefix: &str, total: usize, shown: usize, liked: bool) -> String {
-    let mut text = if liked {
-        format!("共 {total} 首喜欢的曲目")
-    } else {
-        format!("{prefix} · {total} 首")
-    };
+    if liked {
+        return format!("共 {total} 首喜欢的曲目");
+    }
+    let mut text = format!("{prefix} · {total} 首");
     if total > shown {
-        text += &format!(" · 已{} {shown} 首", if liked { "展示" } else { "加载" });
+        text += &format!(" · 已加载 {shown} 首");
     }
     text
 }
@@ -355,10 +354,7 @@ impl Scene {
 }
 #[test]
 fn summary_distinguishes_page_size_and_total() {
-    assert_eq!(
-        subtitle("", 1288, 50, true),
-        "共 1288 首喜欢的曲目 · 已展示 50 首"
-    );
+    assert_eq!(subtitle("", 1288, 50, true), "共 1288 首喜欢的曲目");
     assert_eq!(
         subtitle("音乐 · 创建的歌单", 506, 50, false),
         "音乐 · 创建的歌单 · 506 首 · 已加载 50 首"

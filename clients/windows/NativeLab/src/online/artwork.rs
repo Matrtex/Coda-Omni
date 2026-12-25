@@ -169,6 +169,8 @@ fn route(url: &str) -> Option<String> {
         return (super::valid_id(package) && !package.contains(['?', '#', '%']))
             .then(|| format!("/api/plugins/{}/icon", escape(package)));
     }
+    let normalized = super::normalize_image_url(url);
+    let url = normalized.as_str();
     if url.starts_with("/api/proxy/image?url=") {
         Some(url.to_string())
     } else if url.starts_with("https://") || url.starts_with("http://") {
@@ -185,6 +187,10 @@ fn store(dir: &Path, data: &[u8], serial: u64) -> Option<State> {
         "jpg"
     } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
         "webp"
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        "gif"
+    } else if data.starts_with(b"BM") {
+        "bmp"
     } else {
         return None;
     };
@@ -227,6 +233,10 @@ mod tests {
         assert_eq!(
             route("https://example.invalid/a?b=1&c=2").unwrap(),
             "/api/proxy/image?url=https%3A%2F%2Fexample.invalid%2Fa%3Fb%3D1%26c%3D2"
+        );
+        assert_eq!(
+            route("//example.invalid/u/{size}/a.jpg").unwrap(),
+            "/api/proxy/image?url=https%3A%2F%2Fexample.invalid%2Fu%2F400%2Fa.jpg"
         );
     }
     #[test]

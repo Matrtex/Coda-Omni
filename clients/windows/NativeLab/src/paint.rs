@@ -324,6 +324,66 @@ impl Paint {
             Ok(v)
         }
     }
+    pub fn measure_width(&self, s: &str, size: f32, font: Font) -> f32 {
+        if s.is_empty() {
+            return 0.;
+        }
+        let measure_font = if font == Font::CardTitle {
+            Font::Bold
+        } else {
+            font
+        };
+        let Ok(layout) = self.layout(s, measure_font, size, rect(0., 0., 8192., size * 2.)) else {
+            return 0.;
+        };
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        if unsafe { layout.GetMetrics(&mut metrics) }.is_ok() {
+            metrics.widthIncludingTrailingWhitespace
+        } else {
+            0.
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn marquee_text(
+        &self,
+        s: &str,
+        r: Rect,
+        size: f32,
+        font: Font,
+        col: u32,
+        a: f32,
+        offset: f32,
+    ) -> Result<()> {
+        if offset <= 0.05 {
+            return self.text(s, r, size, font, col, a);
+        }
+        let draw_font = if font == Font::CardTitle {
+            Font::Bold
+        } else {
+            font
+        };
+        let layout = self.layout(
+            s,
+            draw_font,
+            size,
+            rect(0., 0., 8192., (r.bottom - r.top).max(1.)),
+        )?;
+        self.clip(r);
+        unsafe {
+            self.brush.SetColor(&rgba(col, a));
+            self.dc.DrawTextLayout(
+                Vector2 {
+                    X: r.left - offset,
+                    Y: r.top,
+                },
+                &layout,
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+            );
+        }
+        self.unclip();
+        Ok(())
+    }
     pub fn text(&self, s: &str, r: Rect, size: f32, font: Font, col: u32, a: f32) -> Result<()> {
         if s.is_empty() || r.right <= r.left {
             return Ok(());

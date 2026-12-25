@@ -11,6 +11,7 @@ mod lyrics;
 mod tests;
 mod theme;
 
+pub(crate) use controls::play_mode_glyph;
 pub(crate) use inline::inline_panel;
 
 use crate::{

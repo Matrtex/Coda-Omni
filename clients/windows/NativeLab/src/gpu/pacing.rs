@@ -1,4 +1,4 @@
-// 交换链帧延迟同步与硬 16ms 帧率门控，合并高频鼠标移动并避免无限制空转或 120–239 FPS 尖峰。
+// 交换链帧延迟同步与非 VSync 防空转保护：动态期跟随原生 VSync 刷新率，稳态交由 WaitMessage 休眠。
 use std::time::{Duration, Instant};
 use windows::Win32::{
     Foundation::HANDLE,
@@ -8,6 +8,8 @@ use windows::Win32::{
         QUEUE_STATUS_FLAGS,
     },
 };
+
+const UNTHROTTLED_PRESENT_THRESHOLD: Duration = Duration::from_micros(800);
 
 pub fn wait_frame(handle: HANDLE, timeout_ms: u32) {
     if !handle.is_invalid() {
@@ -40,6 +42,16 @@ pub fn pace_frame(last_present: Instant, min_ms: u32) {
     }
 }
 
+/// 动画期原生刷新率防空转兜底：真实 VSync 阻塞呈帧零睡眠，仅在跳过呈帧或无阻断呈帧时短休眠防占满 CPU。
+pub fn anti_spin_wait(last_present: Instant, presented: bool, frame_elapsed: Duration) -> bool {
+    if presented && frame_elapsed >= UNTHROTTLED_PRESENT_THRESHOLD {
+        return false;
+    }
+    let guard_ms = if presented { 4 } else { 2 };
+    pace_frame(last_present, guard_ms);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,6 +70,25 @@ mod tests {
         let now = Instant::now();
         let rem = frame_remaining_ms(now, 16);
         assert!((1..=16).contains(&rem));
+    }
+
+    #[test]
+    fn anti_spin_wait_does_not_cap_real_vsync_frames() {
+        // 239 Hz 显示器每帧约 4.18ms，真实 VSync 呈帧不得额外睡眠。
+        let now = Instant::now();
+        assert!(!anti_spin_wait(now, true, Duration::from_micros(4180)));
+        assert!(now.elapsed() < Duration::from_millis(2));
+        // 未呈帧或无阻断假呈帧触发轻量防空转兜底。
+        assert!(anti_spin_wait(
+            Instant::now() - Duration::from_millis(10),
+            false,
+            Duration::ZERO
+        ));
+        assert!(anti_spin_wait(
+            Instant::now() - Duration::from_millis(10),
+            true,
+            Duration::from_micros(200)
+        ));
     }
 
     #[test]

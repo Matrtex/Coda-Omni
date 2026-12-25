@@ -338,8 +338,12 @@ impl Scene {
             let (face, _, _) = m.effect(Kind::Album, action, rect(cx, cy, side, side));
             m.register(card_r, action);
 
+            let card_hovered = crate::paint::inside(card_r, m.cursor.0, m.cursor.1);
             self.draw_cover_or_placeholder(m, &album.cover, face, 14.)?;
-            self.p.text(
+            self.hover_marquee(
+                m,
+                0x4152_0001 ^ (slot as u64),
+                card_hovered,
                 &album.name,
                 rect(cx, cy + side + 8., side, 20.),
                 13.,
