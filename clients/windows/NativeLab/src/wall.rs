@@ -216,7 +216,13 @@ impl Scene {
         let w = &mut m.mosaic;
         let first_row = (-dy / TILE).floor() as i32;
         let last_row = ((self.h - dy) / TILE).floor() as i32;
-        let lattice = Lattice::new(w.seed, w.count);
+        let vis_cols = ((area.right - area.left) / TILE).ceil().max(1.) as usize + 2;
+        let vis_rows = (self.h / TILE).ceil().max(1.) as usize + 1;
+        let vis_cells = vis_cols.saturating_mul(vis_rows);
+        if w.count < vis_cells && w.pool.len() > w.count {
+            w.count = w.pool.len().min(vis_cells.max(w.count));
+        }
+        let lattice = Lattice::new_for_viewport(w.seed, w.count, vis_cols, vis_rows);
         if w.assigned.len() > 600 {
             w.assigned.retain(|&(r, c), _| {
                 let x = dx + layout::offset(r, w.seed) + c as f32 * TILE;

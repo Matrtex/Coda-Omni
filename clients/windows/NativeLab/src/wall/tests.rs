@@ -132,6 +132,71 @@ fn responsive_search_bar_and_clear_hub_behavior() {
     assert_eq!(m.shell.query, "晴天");
 }
 
+#[test]
+fn wall_deduplicates_cross_source_albums_and_avoids_same_screen_repeats() {
+    use crate::online::Shelf;
+    let mut m = Model::new();
+    m.click(Action::Wall);
+    let make = |source: &str, id: &str, name: &str, artist: &str, cover: &str| {
+        let mut s = Shelf::default();
+        s.kind = "album".into();
+        s.source = source.into();
+        s.id = id.into();
+        s.name = name.into();
+        s.artist = artist.into();
+        s.cover = cover.into();
+        s
+    };
+    // 不同平台返回同名同歌手专辑以及代理包装封面，均应合并去重为单张唱片。
+    m.online.shelves.push(make(
+        "netease",
+        "1",
+        "七里香",
+        "周杰伦",
+        "https://cdn-a.example.test/qilixiang.jpg",
+    ));
+    m.online.shelves.push(make(
+        "qqmusic",
+        "99",
+        "七里香 ",
+        "周杰伦",
+        "https://cdn-b.example.test/other-hash.jpg",
+    ));
+    m.online.shelves.push(make(
+        "kugou",
+        "2",
+        "唯一代理测试",
+        "歌手甲",
+        "/api/proxy/image?url=https%3A%2F%2Fcdn-a.example.test%2Fqilixiang.jpg&size=300",
+    ));
+    for i in 0..63 {
+        m.online.shelves.push(make(
+            "netease",
+            &format!("u-{i}"),
+            &format!("专辑{i}"),
+            &format!("歌手{i}"),
+            &format!("https://cdn.example.test/{i}.jpg"),
+        ));
+    }
+    m.prepare_wall();
+    assert_eq!(m.mosaic.pool.len(), 64);
+    assert_eq!(m.mosaic.count, 64);
+
+    // 验证 1300×840 工作区视口（1060×840）内可见格点严格零重复。
+    let (vis_cols, vis_rows) = (9usize, 7usize);
+    let lattice = Lattice::new_for_viewport(m.mosaic.seed, m.mosaic.count, vis_cols, vis_rows);
+    let mut visible_ids = HashSet::new();
+    for r in 0..vis_rows as i32 {
+        for c in 0..vis_cols as i32 {
+            let id = lattice.at((r, c));
+            assert!(
+                visible_ids.insert(id),
+                "同屏格点 ({r},{c}) 出现重复专辑 id={id}"
+            );
+        }
+    }
+}
+
 impl Mosaic {
     pub(crate) fn visible_local_keys(&self, m: &Model) -> std::collections::HashSet<usize> {
         m.hotspots

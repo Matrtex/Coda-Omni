@@ -354,7 +354,7 @@ impl View {
                 }
                 NOTICE => {
                     let ink = if self.invalid.get() == 0 {
-                        (fg, 0.69)
+                        (fg, 0.78)
                     } else {
                         (c.error, 1.)
                     };
@@ -422,6 +422,10 @@ impl View {
                     };
                     let r = rect(1., 1., w - 2., h - 2.);
                     c.shape(r, h / 2., fg, alpha, 0.)?;
+                    if !primary {
+                        let edge_a = if c.light { 0.14 } else { 0.16 };
+                        c.shape(r, h / 2., fg, edge_a, 1.)?;
+                    }
                     let ink = if primary { c.bg } else { fg };
                     if focus {
                         c.shape(rect(4., 4., w - 8., h - 8.), h / 2., ink, 0.65, 1.25)?;
@@ -436,7 +440,7 @@ impl View {
                         false,
                     )
                 }
-                _ => c.label(&label, area, 13., BOLD, (fg, 0.88), LEFT, false),
+                _ => c.label(&label, area, 13., BOLD, (fg, 0.92), LEFT, false),
             }
         })
     }

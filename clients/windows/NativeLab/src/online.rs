@@ -252,6 +252,15 @@ impl Online {
         self.group_active(engine::Group::Comments)
     }
 
+    pub fn loading_lyrics(&self) -> bool {
+        self.group_active(engine::Group::Lyrics)
+    }
+
+    #[cfg(test)]
+    pub fn set_lyrics_loading_for_test(&mut self, loading: bool) {
+        self.inject_group_pending(engine::Group::Lyrics, usize::from(loading));
+    }
+
     pub fn loading_library(&self) -> bool {
         self.is_starting()
             || self.group_active(engine::Group::Library)
@@ -343,6 +352,7 @@ impl Online {
         self.proxy.effective.hash(h);
         self.proxy.probes.len().hash(h);
         self.direct.is_some().hash(h);
+        self.loading_lyrics().hash(h);
         self.playing_card
             .as_ref()
             .map(|s| (&s.source, &s.id))
@@ -421,6 +431,8 @@ pub struct Online {
     playing_source: String,
     runtime: engine::Runtime,
     images: artwork::Images,
+    flow_cover_probed: std::collections::HashSet<String>,
+    flow_cover_resolved: Vec<(String, Vec<String>)>,
     playback: Option<Playback>,
     lyrics: Option<String>,
     resolved: bool,

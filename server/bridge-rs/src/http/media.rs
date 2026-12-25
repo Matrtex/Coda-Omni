@@ -234,7 +234,7 @@ pub(crate) async fn resolve_detail(
         || req_source.eq_ignore_ascii_case("aggregate");
 
     if !req_source.is_empty() {
-        if let Some(detail) = invoke_detail_on_source(
+        let mut resolved = invoke_detail_on_source(
             &st,
             req_source,
             &body.kind,
@@ -242,8 +242,23 @@ pub(crate) async fn resolve_detail(
             body.name.as_deref(),
             body.artist.as_deref(),
         )
-        .await
+        .await;
+        if body.kind == "album"
+            && resolved.as_ref().is_none_or(|d| !super::album_fallback::detail_has_tracks(d))
         {
+            if let Some(alt) = super::album_fallback::resolve_album_by_same_source_search(
+                &st,
+                req_source,
+                body.id.trim(),
+                body.name.as_deref(),
+                body.artist.as_deref(),
+            )
+            .await
+            {
+                resolved = Some(alt);
+            }
+        }
+        if let Some(detail) = resolved {
             // 缺页结果仍可展示，下次打开时允许插件重试。
             if body.kind != "playlist" || playlist_complete(&detail) {
                 st.media_cache

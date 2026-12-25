@@ -164,6 +164,55 @@ pub(crate) fn valid_album(s: &Shelf) -> bool {
         && !COVER_TOKENS.iter().any(|token| url.contains(token))
 }
 
+fn normalize_album_token(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// 标准化封面地址用于去重：剥离本地代理包装、协议头、查询参数与常见尺寸后缀。
+fn canonical_cover_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let unwrapped = trimmed
+        .strip_prefix("/api/proxy/image?url=")
+        .and_then(|rest| rest.split('&').next())
+        .map(percent_decode_basic)
+        .unwrap_or_else(|| trimmed.to_owned());
+    let lower = unwrapped.to_lowercase();
+    let no_scheme = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .or_else(|| lower.strip_prefix("//"))
+        .unwrap_or(&lower);
+    no_scheme.split(['?', '#']).next().unwrap_or_default().to_owned()
+}
+
+fn percent_decode_basic(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
+fn album_identity_key(title: &str, artist: &str) -> (String, String) {
+    (normalize_album_token(title), normalize_album_token(artist))
+}
+
 fn fingerprint(m: &Model) -> u64 {
     let mut h = DefaultHasher::new();
     let local = m.mosaic.library_only;
@@ -180,6 +229,7 @@ fn fingerprint(m: &Model) -> u64 {
         for s in m.online.recommend.iter().take(32) {
             (&s.album, &s.cover, &s.source).hash(&mut h);
         }
+        m.shell.streams.len().hash(&mut h);
     }
     h.finish()
 }
@@ -200,27 +250,36 @@ impl Model {
         let mut pool = Vec::new();
         let mut seen = HashSet::new();
         let mut covers = HashSet::new();
+        let mut identities = HashSet::new();
         if !self.mosaic.library_only {
             let shelves = self
                 .online
                 .shelves
                 .iter()
                 .chain(&self.online.discovery)
-                .filter(|s| s.kind == "album");
-            let supplied = shelves.clone().take(24).count();
-            let shelves = shelves.cloned();
+                .filter(|s| s.kind == "album")
+                .cloned();
             let extra = self.online.recommend.iter().filter_map(|t| t.album_shelf());
-            for s in shelves.chain(extra.take(if supplied < 24 { usize::MAX } else { 0 })) {
+            let stream_albums = self
+                .shell
+                .streams
+                .values()
+                .filter(|s| self.online.selected.is_empty() || s.source == self.online.selected)
+                .filter_map(|t| t.album_shelf());
+            for s in shelves.chain(extra).chain(stream_albums) {
                 if pool.len() == 240 {
                     break;
                 }
                 if !valid_album(&s) {
                     continue;
                 }
-                let url = s.cover.trim().to_lowercase();
                 let key = (s.source.to_lowercase(), s.id.to_lowercase());
-                let canonical = url.split(['?', '#']).next().unwrap_or_default().to_owned();
-                if !seen.insert(key) || !covers.insert(canonical) {
+                let canonical = canonical_cover_key(&s.cover);
+                let identity = album_identity_key(&s.name, &s.artist);
+                if !seen.insert(key)
+                    || (!canonical.is_empty() && !covers.insert(canonical))
+                    || (!identity.0.is_empty() && !identities.insert(identity))
+                {
                     continue;
                 }
                 pool.push(Album {
@@ -231,8 +290,7 @@ impl Model {
                 });
             }
         }
-        if pool.len() < 16 {
-            let mut seen = HashSet::new();
+        if self.mosaic.library_only || pool.len() < 48 {
             for id in self.media.favorites.iter().copied().chain(0..self.count()) {
                 if pool.len() >= 240 {
                     break;
@@ -248,9 +306,8 @@ impl Model {
                     }
                     (t.album.as_str(), t.artist.as_str())
                 };
-                if !clean(title, artist, false)
-                    || !seen.insert((title.to_lowercase(), artist.to_lowercase()))
-                {
+                let identity = album_identity_key(title, artist);
+                if !clean(title, artist, false) || !identities.insert(identity) {
                     continue;
                 }
                 pool.push(Album {
@@ -314,9 +371,16 @@ impl Model {
                 64
             }
         } else {
-            wall.count + wall.pool.len().saturating_sub(previous).min(18)
+            wall.count + wall.pool.len().saturating_sub(previous).min(24)
         };
         wall.count = wall.pool.len().min(cap.max(1));
+        // 若此前候选池过小导致屏内已出现重复，池扩容后清空旧绑定以便立即重排为零重复视口。
+        if !initial && wall.pool.len() > previous && previous < 64 {
+            let unique_assigned: HashSet<usize> = wall.assigned.values().copied().collect();
+            if unique_assigned.len() < wall.assigned.len() {
+                wall.assigned.clear();
+            }
+        }
     }
 
     pub(super) fn request_albums(&mut self) {
@@ -328,7 +392,8 @@ impl Model {
             return;
         }
         let need_hot = w.last_probe.is_none() && self.online.hot_words.is_empty();
-        let initial = w.last_probe.is_none() && (w.count < 24 || need_hot);
+        let need_fill = w.count < 64 && w.cursor < 4;
+        let initial = (w.last_probe.is_none() && need_hot) || need_fill;
         if !(initial || w.force || w.more) {
             return;
         }

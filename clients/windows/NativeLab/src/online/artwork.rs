@@ -178,6 +178,69 @@ impl Online {
         saw_failed
     }
 
+    pub fn cover_cooling_down(&self, url: &str, size: CoverSize, priority: bool) -> bool {
+        for &cand in size.reuse_candidates() {
+            let key = item_key_for(url, cand);
+            if matches!(
+                self.images.items.get(&key).map(|e| &e.state),
+                Some(State::Ready { .. })
+            ) {
+                return false;
+            }
+        }
+        let cooldown = if priority {
+            PRIORITY_RETRY_COOLDOWN
+        } else {
+            IMAGE_RETRY_COOLDOWN
+        };
+        let key = item_key_for(url, size);
+        matches!(
+            self.images.items.get(&key).map(|e| &e.state),
+            Some(State::Failed(at)) if at.elapsed() < cooldown
+        )
+    }
+
+    /// 若内存或磁盘索引中已有任意尺寸（优先大图）已就绪缓存，直接返回路径供即时预览并等待高清升级。
+    pub fn cover_preview_ready(&mut self, url: &str) -> Option<PathBuf> {
+        if url.is_empty() || url.len() > 8192 {
+            return None;
+        }
+        for &cand in CoverSize::Thumb160.reuse_candidates() {
+            let key = item_key_for(url, cand);
+            if let Some(entry) = self.images.items.get_mut(&key) {
+                if let State::Ready { path, .. } = &entry.state {
+                    entry.last = Instant::now();
+                    return Some(path.clone());
+                }
+            }
+        }
+        if !self.root.as_os_str().is_empty() {
+            for &cand in CoverSize::Thumb160.reuse_candidates() {
+                let stem = cache_stem_for_sized(url, cand);
+                if let Some((path, bytes)) = self.images.disk_index.get(&stem).cloned() {
+                    let cand_key = item_key_for(url, cand);
+                    self.images.update(
+                        cand_key,
+                        State::Ready {
+                            path: path.clone(),
+                            size: bytes,
+                            _handle: None,
+                        },
+                    );
+                    return Some(path);
+                }
+            }
+        }
+        None
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inject_cover_failed_for_test(&mut self, url: &str, size: CoverSize, age: Duration) {
+        let key = item_key_for(url, size);
+        let at = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
+        self.images.update(key, State::Failed(at));
+    }
+
     /// 当 WIC 解码遭遇磁盘缓存文件缺失（NotFound）时自愈：剔除陈旧内存索引与就绪项并触发重下。
     pub fn invalidate_missing_cache_path(&mut self, missing_path: &Path) -> bool {
         let in_cache_dir = !self.images.disk_index_root.as_os_str().is_empty()

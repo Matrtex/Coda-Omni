@@ -239,7 +239,8 @@ pub(super) fn legacy_detail(
             "sourceId": shelf.source,
             "kind": shelf.kind,
             "id": shelf.id,
-            "name": shelf.name
+            "name": shelf.name,
+            "artist": shelf.artist
         }),
     )?;
     let detail = &root["detail"];

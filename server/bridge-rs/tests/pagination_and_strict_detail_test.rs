@@ -345,3 +345,112 @@ module.exports.activate = function (coda) {
     server.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn same_source_album_search_fallback_recovers_cross_storefront_id() {
+    let dir = std::env::temp_dir().join(format!("coda-alb-fb-{}", uuid::Uuid::new_v4()));
+    let state = BridgeState::new(dir.clone()).unwrap();
+    let plugin = dir.join("fixture");
+    std::fs::create_dir_all(&plugin).unwrap();
+
+    let manifest = json!({
+        "coda": 1,
+        "id": "album-fallback-fixture",
+        "name": "同源专辑回退测试",
+        "version": "1.0.0",
+        "main": "index.js",
+        "sources": [
+            { "id": "regional", "name": "区域源" },
+            { "id": "other", "name": "其他源" }
+        ],
+    });
+    let script = r#"
+module.exports.activate = function (coda) {
+  coda.sources.register({
+    id: 'regional',
+    capabilities: {
+      'search@1': {
+        searchAlbums(keyword) {
+          if (String(keyword).indexOf('八度空间') >= 0) {
+            return {
+              items: [
+                { id: '1721459350', name: '八度空間', artistName: '周杰倫', trackCount: 2 },
+                { id: '9999', name: 'Unrelated Album', artistName: 'Other' }
+              ]
+            };
+          }
+          return { items: [] };
+        },
+      },
+      'catalog@1': {
+        getAlbumDetail(entity) {
+          if (entity.id === '536161722') return null;
+          if (entity.id === '1721459350') {
+            return {
+              id: '1721459350',
+              name: '八度空間',
+              songs: [
+                { id: 't1', title: '半獸人', artists: ['周杰倫'] },
+                { id: 't2', title: '半島鐵盒', artists: ['周杰倫'] }
+              ]
+            };
+          }
+          return null;
+        },
+      },
+    },
+  });
+  coda.sources.register({
+    id: 'other',
+    capabilities: {
+      'catalog@1': {
+        getAlbumDetail() {
+          return { id: 'other-1', name: '错源专辑', songs: [{ id: 'o1', title: '不应该出现' }] };
+        },
+      },
+    },
+  });
+};
+"#;
+    std::fs::write(plugin.join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(plugin.join("index.js"), script).unwrap();
+    let record = state
+        .plugin_manager
+        .install_from_directory(&plugin, true)
+        .await
+        .unwrap();
+    assert!(record.active, "{:?}", record.last_error);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server =
+        tokio::spawn(async move { axum::serve(listener, create_router(state)).await.unwrap() });
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    // 跨区专辑 ID 在 getAlbumDetail 返回 null 时，自动通过同一音源的 searchAlbums 找到可用版本并加载曲目，绝不跨源替代。
+    let resp: Value = http
+        .post(format!("{base}/api/detail/page"))
+        .json(&json!({
+            "sourceId": "regional",
+            "kind": "album",
+            "id": "536161722",
+            "name": "八度空间",
+            "artist": "周杰伦",
+            "offset": 0,
+            "limit": 50
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resp["sourceId"], "regional");
+    assert_eq!(resp["total"], 2);
+    assert_eq!(resp["items"].as_array().unwrap().len(), 2);
+    assert_eq!(resp["items"][0]["sourceId"], "regional");
+    assert_eq!(resp["items"][0]["title"], "半獸人");
+
+    server.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}

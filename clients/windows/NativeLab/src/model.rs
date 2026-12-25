@@ -166,6 +166,22 @@ impl Model {
             self.index()
         }
     }
+    /// 当前在线曲目处于起播或异步歌词拉取期且尚无歌词行时返回 true，避免舞台首帧闪现“暂无同步歌词”。
+    pub fn lyrics_loading(&self) -> bool {
+        let idx = self.display_index();
+        if idx == usize::MAX || self.demo() || !self.lines().is_empty() {
+            return false;
+        }
+        let resolving_track = self
+            .shell
+            .resolve
+            .as_ref()
+            .is_some_and(|(id, quality)| *id == idx && quality.is_none());
+        let stream_pending = self.media.has_pending_stream();
+        let lyrics_in_flight =
+            self.shell.streams.contains_key(&idx) && self.online.loading_lyrics();
+        resolving_track || stream_pending || lyrics_in_flight
+    }
     pub fn info(&self, i: usize) -> (&str, &str) {
         if let Some(t) = self.media.tracks.get(i) {
             let artist = if t.artist.is_empty() {

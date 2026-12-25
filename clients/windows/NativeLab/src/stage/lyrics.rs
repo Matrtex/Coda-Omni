@@ -15,6 +15,21 @@ use unicode_segmentation::UnicodeSegmentation;
 use windows::core::Result;
 use windows_numerics::Matrix3x2;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LyricsEmptyState {
+    Loading,
+    Unavailable,
+}
+
+/// 决定舞台右栏无歌词行时的展示态：正在异步拉取时显示“正在加载歌词…”，仅已结算无词时才显示“暂无同步歌词”。
+pub(super) fn empty_state(m: &Model, current: bool) -> LyricsEmptyState {
+    if current && m.lyrics_loading() {
+        LyricsEmptyState::Loading
+    } else {
+        LyricsEmptyState::Unavailable
+    }
+}
+
 /// 与 KaraokeLyricHelper.ComputeEffectiveLineProgress 一致的行尾回退逻辑，避免 0 值行尾阻断高亮。
 pub(super) fn effective_line_end(
     start: f32,
@@ -144,21 +159,35 @@ fn render_lyrics_inner(
     if line_count == 0 {
         p.clip(viewport);
         let middle = (viewport.top + viewport.bottom) * 0.5;
-        p.text(
-            "暂无同步歌词",
-            rect(lx, middle - 36. * lyric_scale, column_w, 42. * lyric_scale),
-            28. * lyric_scale,
-            Bold,
-            theme.sub,
-            theme.secondary,
-        )?;
-        p.wrapped(
-            "轻点任意支持歌词的曲目，享受景深聚焦同步歌词",
-            rect(lx, middle + 12. * lyric_scale, column_w, 46. * lyric_scale),
-            13.5 * lyric_scale,
-            theme.muted,
-            theme.small,
-        )?;
+        match empty_state(m, current) {
+            LyricsEmptyState::Loading => {
+                p.text(
+                    "正在加载歌词…",
+                    rect(lx, middle - 21. * lyric_scale, column_w, 42. * lyric_scale),
+                    24. * lyric_scale,
+                    Bold,
+                    theme.sub,
+                    theme.secondary,
+                )?;
+            }
+            LyricsEmptyState::Unavailable => {
+                p.text(
+                    "暂无同步歌词",
+                    rect(lx, middle - 36. * lyric_scale, column_w, 42. * lyric_scale),
+                    28. * lyric_scale,
+                    Bold,
+                    theme.sub,
+                    theme.secondary,
+                )?;
+                p.wrapped(
+                    "轻点任意支持歌词的曲目，享受景深聚焦同步歌词",
+                    rect(lx, middle + 12. * lyric_scale, column_w, 46. * lyric_scale),
+                    13.5 * lyric_scale,
+                    theme.muted,
+                    theme.small,
+                )?;
+            }
+        }
         p.unclip();
         return Ok(());
     }

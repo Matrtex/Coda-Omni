@@ -1,5 +1,6 @@
 // 原生封面流的透视摄影机、十一张可见槽位、弹簧阻尼滑轨与轻雾镜面台面。
 mod controls;
+mod cover_sync;
 mod deck;
 mod flip;
 mod materials;
@@ -46,6 +47,7 @@ pub struct Flow {
     loaded: Option<String>,
     bound: Option<usize>,
     pending: bool,
+    resolved_covers: std::collections::HashMap<String, Vec<String>>,
     motion: Motion,
 }
 
@@ -260,10 +262,13 @@ fn queue(m: &mut Model, s: &Scene, i: usize, priority: bool) -> Option<usize> {
     };
     for url in &urls {
         let id = remote_cover_id(url);
-        if s.p.albums.pin_if_loaded(id) {
+        if s.p.albums.pin_if_loaded_for(id, true) {
             return Some(id);
         }
-        if s.p.albums.unavailable(id) || m.online.cover_failed(url) {
+        if s.p.albums.unavailable(id)
+            || m.online
+                .cover_cooling_down(url, crate::online::CoverSize::Full, priority)
+        {
             continue;
         }
         let path = if priority {
@@ -272,7 +277,20 @@ fn queue(m: &mut Model, s: &Scene, i: usize, priority: bool) -> Option<usize> {
             m.online.cover(url)
         };
         if let Some(path) = path {
-            s.p.queue_path(id, &path);
+            if priority {
+                s.p.queue_path_priority(id, &path);
+            } else {
+                s.p.queue_path(id, &path);
+            }
+            return Some(id);
+        }
+        // 原图仍在后台下载时，优先显示已缓存的缩略预览图并在下载完成后无缝升级，避免黑胶占位。
+        if s.p.albums.pin_if_loaded(id) {
+            return Some(id);
+        }
+        if let Some(preview) = m.online.cover_preview_ready(url) {
+            s.p.queue_path_sized(id, &preview, false);
+            return Some(id);
         }
         return Some(id);
     }

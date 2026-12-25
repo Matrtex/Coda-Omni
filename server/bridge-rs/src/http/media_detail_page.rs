@@ -409,7 +409,7 @@ pub(crate) async fn resolve_detail_page(
     let detail_opt = if let Some(cached) = (!body.refresh).then(|| st.media_cache.get(&full_key)).flatten() {
         Some(cached)
     } else {
-        let fetched = media::invoke_detail_on_source(
+        let mut fetched = media::invoke_detail_on_source(
             &st,
             &source_id,
             detail_kind,
@@ -418,6 +418,22 @@ pub(crate) async fn resolve_detail_page(
             body.artist.as_deref(),
         )
         .await;
+        if detail_kind == "album"
+            && offset == 0
+            && fetched.as_ref().is_none_or(|d| !super::album_fallback::detail_has_tracks(d))
+        {
+            if let Some(alt) = super::album_fallback::resolve_album_by_same_source_search(
+                &st,
+                &source_id,
+                body.id.trim(),
+                body.name.as_deref(),
+                body.artist.as_deref(),
+            )
+            .await
+            {
+                fetched = Some(alt);
+            }
+        }
         if let Some(ref d) = fetched {
             if detail_kind != "playlist" || media::playlist_complete(d) {
                 st.media_cache

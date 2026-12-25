@@ -21,7 +21,7 @@ pub struct Item {
     pub(super) recommend: Vec<usize>,
 }
 
-fn push_cover_candidate(primary: &mut String, fallbacks: &mut Vec<String>, url: &str) {
+pub(super) fn push_cover_candidate(primary: &mut String, fallbacks: &mut Vec<String>, url: &str) {
     let trimmed = url.trim();
     if trimmed.is_empty() {
         return;
@@ -474,6 +474,7 @@ impl Model {
         flow.items = items;
         flow.bound = None;
         flow.stamp = stamp;
+        self.reapply_resolved_flow_covers();
     }
 
     pub fn sync_flow(&mut self) -> bool {
@@ -481,6 +482,7 @@ impl Model {
         if changed {
             self.reset_flow();
         }
+        changed |= self.sync_flow_covers();
         let open = self.shell.panel == Some(Panel::Flip) && !self.shell.leaving;
         let f = &mut self.shell.flow;
         let active = f.active;
@@ -514,12 +516,14 @@ impl Model {
                 if open
                     && !self.online.songs.is_empty()
                     && self.online.can_prefetch()
-                    && self.shell.offset + 582. >= self.online.songs.len() as f32 * 42.
+                    && self.shell.offset + 582.
+                        >= self.online.songs.len() as f32 * super::flip::ROW_PITCH
                 {
                     self.online.more();
                 }
                 if !self.online.songs.is_empty() {
                     if let Some(item) = f.items.get_mut(active) {
+                        let cache = f.resolved_covers.entry(item.key.clone()).or_default();
                         for song in self.online.songs.iter().take(16) {
                             let had_cover = !item.cover.is_empty();
                             push_cover_candidate(
@@ -527,6 +531,10 @@ impl Model {
                                 &mut item.cover_fallbacks,
                                 &song.cover,
                             );
+                            let t = song.cover.trim();
+                            if !t.is_empty() && !cache.iter().any(|u| u == t) && cache.len() < 4 {
+                                cache.push(t.to_owned());
+                            }
                             if !had_cover && !item.cover.is_empty() {
                                 changed = true;
                             }

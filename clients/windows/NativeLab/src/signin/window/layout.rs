@@ -362,7 +362,10 @@ impl View {
                     h = row * (c.area[3] / ROW);
                     SendMessageW(child, LB_SETITEMHEIGHT, None, Some(LPARAM(row as isize)));
                 }
-                let _ = SetWindowPos(child, None, x, y, w, h, flags);
+                let _ = SetWindowPos(child, None, x, y, w, h, flags | SWP_FRAMECHANGED);
+                if self.framed.get() {
+                    let _ = SetLayeredWindowAttributes(child, COLORREF(0), 255, LWA_ALPHA);
+                }
                 let _ = InvalidateRect(Some(child), None, false);
             }
         }
@@ -371,7 +374,39 @@ impl View {
         }
         let _ = self.identity_tip(hwnd, dpi);
         self.repaint_chrome(hwnd);
+        if IsWindowVisible(hwnd).as_bool() {
+            self.redraw_children(hwnd);
+        }
         let _ = InvalidateRect(Some(hwnd), None, false);
         Ok(())
+    }
+
+    /// 显式同步重绘全部子控件，避免 WS_EX_NOREDIRECTIONBITMAP 父窗下 WS_EX_LAYERED 子控件首帧空白等待悬停。
+    pub(super) unsafe fn redraw_children(&self, hwnd: HWND) {
+        for c in &self.layout.controls {
+            if let Ok(child) = GetDlgItem(Some(hwnd), c.id) {
+                if self.framed.get() {
+                    let _ = SetLayeredWindowAttributes(child, COLORREF(0), 255, LWA_ALPHA);
+                }
+                let _ = RedrawWindow(
+                    Some(child),
+                    None,
+                    None,
+                    RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW,
+                );
+            }
+        }
+    }
+
+    pub(super) unsafe fn handle_draw_item(&self, item: &DRAWITEMSTRUCT) {
+        let res = self.draw_item(item);
+        #[cfg(test)]
+        self.drawn.borrow_mut().push((
+            item.CtlID as i32,
+            res.is_ok(),
+            item.rcItem.right - item.rcItem.left,
+            item.rcItem.bottom - item.rcItem.top,
+        ));
+        let _ = res;
     }
 }

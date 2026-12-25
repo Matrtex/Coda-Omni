@@ -205,6 +205,98 @@ fn signin_form_has_no_cross_thread_owner_and_supports_unframed_fallback() -> Win
     Ok(())
 }
 
+#[test]
+fn framed_signin_paints_buttons_and_descriptions_immediately_in_dark_and_light() -> WinResult<()> {
+    unsafe {
+        let manual = ManualOptions {
+            web_url: "https://music.apple.com/cn/login".into(),
+            web_host: "music.apple.com".into(),
+            hint: "当前插件尚未配置 MusicKit 授权。可以继续使用公开内容，或导入已有的有效凭据。".into(),
+            token_label: "Apple Music 授权凭据".into(),
+        };
+        let expected_ids = [CLOSE_BTN, OPEN_WEB, LABEL + 2, PASTE, NOTICE, CANCEL, SUBMIT];
+        for light in [false, true] {
+            let f = Form::new(
+                "Apple Music",
+                "来源  itunes\n插件  itunes",
+                &[Method::Manual],
+                &manual,
+                light,
+            )?;
+            let _ = SetWindowPos(
+                f.hwnd,
+                None,
+                -20000,
+                -20000,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            let _ = ShowWindow(f.hwnd, SW_SHOWNOACTIVATE);
+            f.view.repaint_chrome(f.hwnd);
+            f.view.redraw_children(f.hwnd);
+            let drawn = f.view.drawn.borrow();
+            for id in expected_ids {
+                let hit = drawn.iter().find(|&&(cid, ok, w, h)| cid == id && ok && w > 0 && h > 0);
+                assert!(
+                    hit.is_some(),
+                    "light={light} 首帧显隐后控件 id={id} 必须在无悬停时完成 WM_DRAWITEM 绘制，实际={drawn:?}"
+                );
+            }
+            // 验证深浅主题下提示文案与按钮的离屏绘制结果均含有效非背景前景像素。
+            let bg_r = ((f.view.canvas.bg >> 16) & 0xff) as i32;
+            let bg_g = ((f.view.canvas.bg >> 8) & 0xff) as i32;
+            let bg_b = (f.view.canvas.bg & 0xff) as i32;
+            for id in [LABEL + 2, NOTICE, CANCEL, SUBMIT, PASTE, OPEN_WEB] {
+                let child = f.field(id);
+                let mut rc = RECT::default();
+                GetClientRect(child, &mut rc)?;
+                let (w, h) = (rc.right.max(1), rc.bottom.max(1));
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: w,
+                        biHeight: -h,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut bits = std::ptr::null_mut();
+                let bmp = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+                let dc = CreateCompatibleDC(None);
+                let old = SelectObject(dc, bmp.into());
+                let item = DRAWITEMSTRUCT {
+                    CtlID: id as u32,
+                    hwndItem: child,
+                    hDC: dc,
+                    rcItem: rc,
+                    ..Default::default()
+                };
+                f.view.draw_item(&item)?;
+                let _ = GdiFlush();
+                let slice = std::slice::from_raw_parts(bits.cast::<u8>(), (w * h * 4) as usize);
+                let contrasted = slice.as_chunks::<4>().0.iter().filter(|px| {
+                    let db = (px[0] as i32 - bg_b).abs();
+                    let dg = (px[1] as i32 - bg_g).abs();
+                    let dr = (px[2] as i32 - bg_r).abs();
+                    dr + dg + db >= 40
+                }).count();
+                SelectObject(dc, old);
+                let _ = DeleteObject(bmp.into());
+                let _ = DeleteDC(dc);
+                assert!(
+                    contrasted >= 24,
+                    "light={light} 控件 id={id} 绘制缺少高对比度前景像素 (contrasted={contrasted})"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 unsafe fn capture(f: &Form, name: &str) -> WinResult<()> {
     let Some(folder) = std::env::var_os("CODA_SIGNIN_CAPTURE") else {
         return Ok(());

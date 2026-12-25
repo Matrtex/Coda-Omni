@@ -1,5 +1,6 @@
 // Axum HTTP 网关路由主入口：纯插件沙盒桥接架构（零内置商业平台），统一装配插件下载/管理、鉴权、媒体聚合、代理与跨端同步路由。
 
+mod album_fallback;
 pub mod auth;
 pub mod bootstrap;
 pub mod desktop_auth;

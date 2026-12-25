@@ -366,3 +366,54 @@ fn warp_wrapped_lyrics_measure_cache_and_render_cjk_english_without_clip() -> Re
         Ok(())
     }
 }
+
+#[test]
+fn stage_lyrics_loading_transitions_cleanly_to_loaded_or_unavailable() {
+    use crate::online::Song;
+    let mut m = Model::new();
+    m.media.tracks.push(Track {
+        path: std::path::PathBuf::new(),
+        title: "形容".into(),
+        artist: "沈以诚".into(),
+        album: "大新闻".into(),
+        duration: 269.0,
+    });
+    m.media.queue = vec![0];
+    m.media.current = 0;
+    let mut song = Song::default();
+    song.source = "kugou".into();
+    song.id = "song-1".into();
+    song.title = "形容".into();
+    m.shell.streams.insert(0, song);
+
+    // 1. 起播解析或异步歌词请求进行中时，必须进入 Loading 态（渲染“正在加载歌词…”）。
+    m.shell.resolve = Some((0, None));
+    assert!(m.lyrics_loading());
+    assert_eq!(lyrics::empty_state(&m, true), lyrics::LyricsEmptyState::Loading);
+
+    m.shell.resolve = None;
+    m.online.set_lyrics_loading_for_test(true);
+    assert!(m.lyrics_loading());
+    assert_eq!(lyrics::empty_state(&m, true), lyrics::LyricsEmptyState::Loading);
+
+    // 2. 歌词到达后立即退出 Loading 态，交由正常同步歌词渲染。
+    m.media.lyrics = vec![(0.0, "像海风吹过".into())];
+    assert!(!m.lyrics_loading());
+
+    // 3. 切到下一首无词曲目且异步歌词结算为空/失败后，才显示“暂无同步歌词”。
+    m.media.lyrics.clear();
+    m.online.set_lyrics_loading_for_test(false);
+    assert!(!m.lyrics_loading());
+    assert_eq!(
+        lyrics::empty_state(&m, true),
+        lyrics::LyricsEmptyState::Unavailable
+    );
+
+    // 音质切换（quality=Some）不会让无词曲目误闪“正在加载歌词…”。
+    m.shell.resolve = Some((0, Some("lossless".into())));
+    assert!(!m.lyrics_loading());
+    assert_eq!(
+        lyrics::empty_state(&m, true),
+        lyrics::LyricsEmptyState::Unavailable
+    );
+}

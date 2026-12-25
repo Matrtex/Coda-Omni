@@ -54,6 +54,8 @@ struct View {
     invalid: Cell<i32>,
     font: Cell<HFONT>,
     dpi: Cell<u32>,
+    #[cfg(test)]
+    drawn: RefCell<Vec<(i32, bool, i32, i32)>>,
 }
 
 struct Form {
@@ -63,7 +65,7 @@ struct Form {
 
 unsafe fn set(h: HWND, s: &str) {
     let _ = SetWindowTextW(h, &HSTRING::from(s));
-    let _ = InvalidateRect(Some(h), None, false);
+    let _ = RedrawWindow(Some(h), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
 }
 
 unsafe fn text(h: HWND) -> String {
@@ -87,6 +89,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 let _ = SetFocus(Some(v.focus.get()));
             }
             v.repaint_chrome(h);
+            v.redraw_children(h);
+        }
+        WM_SHOWWINDOW if w.0 != 0 => {
+            v.repaint_chrome(h);
+            v.redraw_children(h);
         }
         WM_NCHITTEST => {
             let mut pt = POINT { x: l.0 as i16 as i32, y: (l.0 >> 16) as i16 as i32 };
@@ -156,7 +163,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             let _ = v.draw_body(h, HDC(w.0 as *mut _));
         }
         WM_DRAWITEM if l.0 != 0 => {
-            let _ = v.draw_item(&*(l.0 as *const DRAWITEMSTRUCT));
+            v.handle_draw_item(&*(l.0 as *const DRAWITEMSTRUCT));
             return LRESULT(1);
         }
         WM_MEASUREITEM if w.0 == LIST as usize && l.0 != 0 => {
@@ -248,6 +255,8 @@ impl Form {
             action: Cell::new(0), hovered: Cell::default(), focus: Cell::default(),
             tooltip: Cell::default(), details: HSTRING::from(format!("{name}\n{identity}")),
             invalid: Cell::new(0), font: Cell::default(), dpi: Cell::new(dpi),
+            #[cfg(test)]
+            drawn: RefCell::new(Vec::new()),
         });
         let ex_style = if framed { WS_EX_NOREDIRECTIONBITMAP } else { WINDOW_EX_STYLE::default() };
         // 不跨线程绑定主窗 owner HWND，避免隐式 AttachThreadInput 死锁；唤回改由异步 WM_RAISE 驱动。
@@ -306,6 +315,7 @@ impl Form {
             self.field(CANCEL),
             if loading { "关闭窗口" } else { "取消" },
         );
+        self.view.redraw_children(self.hwnd);
     }
 
     unsafe fn key(&self, key: VIRTUAL_KEY) -> Option<i32> {
@@ -446,6 +456,7 @@ impl Form {
         let _ = SetFocus(Some(self.field(start)));
         self.view.focus.set(self.field(start));
         self.view.repaint_chrome(self.hwnd);
+        self.view.redraw_children(self.hwnd);
         let mut pending = None::<bool>;
         let mut cooldown = None::<Instant>;
         let mut last = None;

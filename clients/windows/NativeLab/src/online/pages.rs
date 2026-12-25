@@ -182,6 +182,84 @@ impl Online {
         self.cursor = self.has_more.then_some(cursor);
         self.paging_paused = false;
     }
+
+    /// 为封面流缺少或封面失效的云端卡片按需后台轻量探测封面（每张卡仅探测一次，不抢占翻卡曲目状态）。
+    pub fn prefetch_flow_cover(&mut self, card_key: String, shelf: Shelf) -> bool {
+        if !self.ready
+            || !matches!(shelf.kind.as_str(), "playlist" | "album" | "liked")
+            || !self.available(&shelf.source)
+            || !self.flow_cover_probed.insert(card_key.clone())
+        {
+            return false;
+        }
+        let paged = self.paged;
+        self.submit(Group::Image, move |task| {
+            let mut urls = Vec::new();
+            let mut push = |u: String| {
+                let t = u.trim();
+                if !t.is_empty() && !urls.iter().any(|e| e == t) && urls.len() < 4 {
+                    urls.push(t.to_owned());
+                }
+            };
+            if paged || shelf.kind == "liked" {
+                let kind = if shelf.kind == "artist" {
+                    "artist_songs"
+                } else {
+                    shelf.kind.as_str()
+                };
+                let row = if kind == "liked" {
+                    task.http.get(&format!(
+                        "/api/sources/{}/liked-songs?offset=0&limit=4",
+                        escape(&shelf.source)
+                    ))
+                } else {
+                    task.http.post(
+                        "/api/detail/page",
+                        &json!({
+                            "sourceId": shelf.source,
+                            "kind": kind,
+                            "id": shelf.id,
+                            "name": shelf.name,
+                            "artist": shelf.artist,
+                            "offset": 0,
+                            "limit": 4,
+                            "refresh": false
+                        }),
+                    )
+                };
+                if let Ok(v) = row {
+                    push(detail_image(&v["meta"]));
+                    for s in songs(&v["items"], &shelf.source).into_iter().take(4) {
+                        push(s.cover);
+                    }
+                }
+            } else if let Ok((tracks, _, meta)) = super::content::legacy_detail(&task.http, &shelf)
+            {
+                if let Some(m) = meta {
+                    push(m.cover);
+                }
+                for s in tracks.into_iter().take(4) {
+                    push(s.cover);
+                }
+            }
+            if !urls.is_empty() {
+                let _ = task.deliver(move |o| {
+                    o.flow_cover_resolved.push((card_key, urls));
+                    o.content_rev = o.content_rev.wrapping_add(1);
+                });
+            }
+            Ok(())
+        })
+    }
+
+    pub fn take_flow_covers(&mut self) -> Vec<(String, Vec<String>)> {
+        std::mem::take(&mut self.flow_cover_resolved)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inject_flow_cover_for_test(&mut self, card_key: String, urls: Vec<String>) {
+        self.flow_cover_resolved.push((card_key, urls));
+    }
 }
 
 pub(super) fn fetch_legacy_likes(
@@ -292,6 +370,7 @@ pub(super) fn request(
                 "kind": kind,
                 "id": shelf.id,
                 "name": shelf.name,
+                "artist": shelf.artist,
                 "offset": offset,
                 "limit": if kind == "artist_albums" { 30 } else { 50 },
                 "refresh": refresh

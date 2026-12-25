@@ -10,6 +10,43 @@ use crate::{
 };
 use windows::core::Result;
 
+pub(super) const ROW_PITCH: f32 = 46.;
+const CARD_SIDE: f32 = 360.;
+const LIST_TOP: f32 = 54.;
+const LIST_HEIGHT: f32 = 292.;
+const PILL_X: f32 = 10.;
+const PILL_W: f32 = 332.;
+const PILL_INSET_Y: f32 = 2.;
+const PILL_H: f32 = 42.;
+const TEXT_X: f32 = 20.;
+const TEXT_W: f32 = 234.;
+const WAVE_X: f32 = 262.;
+const WAVE_W: f32 = 16.;
+const WAVE_H: f32 = 18.;
+const DUR_X: f32 = 284.;
+const DUR_W: f32 = 48.;
+const SCROLLBAR_X: f32 = 349.;
+const SCROLLBAR_W: f32 = 3.;
+
+#[derive(Clone, Copy, Debug)]
+struct FlipRowGeometry {
+    pill: Rect,
+    title: Rect,
+    artist: Rect,
+    wave: Rect,
+    duration: Rect,
+}
+
+fn flip_row_geometry(top: f32) -> FlipRowGeometry {
+    FlipRowGeometry {
+        pill: rect(PILL_X, top + PILL_INSET_Y, PILL_W, PILL_H),
+        title: rect(TEXT_X, top + 6., TEXT_W, 17.),
+        artist: rect(TEXT_X, top + 24., TEXT_W, 15.),
+        wave: rect(WAVE_X, top + 14., WAVE_W, WAVE_H),
+        duration: rect(DUR_X, top + PILL_INSET_Y, DUR_W, PILL_H),
+    }
+}
+
 impl Scene {
     pub fn flip(&mut self, m: &mut Model) -> Result<()> {
         let active = m.shell.flow.active;
@@ -33,7 +70,8 @@ impl Scene {
         let scale = |x: f32, y: f32, w: f32, h: f32| {
             rect(cx + (x - 180.) * kx, cy + (y - 180.) * ky, w * kx, h * ky)
         };
-        let bounds = scale(0., 0., 360., 360.);
+        let scale_rect = |r: Rect| scale(r.left, r.top, r.right - r.left, r.bottom - r.top);
+        let bounds = scale(0., 0., CARD_SIDE, CARD_SIDE);
         // 与正式端 FlipCardGlass 一致，使用面板级液态磨砂玻璃面层。
         self.gpu
             .surface(bounds, 22. * ky, m.light, alpha, Variant::Panel, 0.)?;
@@ -47,13 +85,13 @@ impl Scene {
 
         self.p.text(
             &title,
-            scale(16., 14., 232., 22.),
+            scale(TEXT_X, 14., 230., 22.),
             14.5 * ky,
             Bold,
             c,
             a * alpha,
         )?;
-        let back = scale(257., 12., 90., 28.);
+        let back = scale(258., 12., 84., 28.);
         let (back_face, back_hover, back_press) =
             m.effect(Kind::Button, Action::Do(Cmd::Dismiss), back);
         if back_hover > 0.001 || back_press > 0.001 {
@@ -73,7 +111,7 @@ impl Scene {
             alpha * (0.80 + 0.20 * back_hover),
         )?;
         self.p.fill(scale(16., 46., 328., 0.7), 0., c, 0.12 * alpha);
-        let clip = scale(16., 55., 328., 291.);
+        let clip = scale(PILL_X, LIST_TOP, PILL_W, LIST_HEIGHT);
         let local = !card_tracks.is_empty();
         let rec = !card_recommend.is_empty();
         let shelf = has_shelf && m.shell.flow.loaded.as_ref() == Some(&card_key);
@@ -90,7 +128,7 @@ impl Scene {
         } else {
             0
         };
-        m.shell.panel_limit = (count as f32 * 42. - 291.).max(0.);
+        m.shell.panel_limit = (count as f32 * ROW_PITCH - LIST_HEIGHT).max(0.);
         m.shell.scroll_to = m.shell.scroll_to.min(m.shell.panel_limit);
         let offset = m.shell.offset.min(m.shell.panel_limit);
         m.hotspots.push((bounds, Action::Do(Cmd::Block)));
@@ -111,11 +149,12 @@ impl Scene {
             );
         }
         self.p.clip(clip);
-        let start = (offset / 42.).floor() as usize;
-        let end = (((offset + 291.) / 42.).ceil() as usize).min(count);
+        let start = (offset / ROW_PITCH).floor() as usize;
+        let end = (((offset + LIST_HEIGHT) / ROW_PITCH).ceil() as usize).min(count);
         for index in start..end {
-            let top = 55. + index as f32 * 42. - offset;
-            let row = scale(16., top, 328., 42.);
+            let top = LIST_TOP + index as f32 * ROW_PITCH - offset;
+            let geom = flip_row_geometry(top);
+            let row = scale(PILL_X, top, PILL_W, ROW_PITCH);
             let hit = Rect {
                 top: row.top.max(clip.top),
                 bottom: row.bottom.min(clip.bottom),
@@ -158,7 +197,7 @@ impl Scene {
             let hovered = row_hover > 0.001 || inside(hit, m.cursor.0, m.cursor.1);
             if current || hovered || row_press > 0.001 {
                 let bg_alpha = if current {
-                    0.06 + 0.04 * row_hover + 0.04 * row_press
+                    0.07 + 0.04 * row_hover + 0.04 * row_press
                 } else {
                     0.09 * row_hover.max(if inside(hit, m.cursor.0, m.cursor.1) {
                         0.5
@@ -166,17 +205,17 @@ impl Scene {
                         0.
                     }) + 0.05 * row_press
                 };
-                self.p.fill(
-                    scale(16., top + 2., 328., 38.),
-                    8. * ky,
-                    c,
-                    alpha * bg_alpha,
-                );
+                self.p
+                    .fill(scale_rect(geom.pill), 10. * ky, c, alpha * bg_alpha);
             }
             let shift_x = 1.6 * row_hover * (1. - row_press);
+            let mut title_r = geom.title;
+            title_r.left += shift_x;
+            let mut artist_r = geom.artist;
+            artist_r.left += shift_x;
             self.p.text(
                 &track_title,
-                scale(20. + shift_x, top + 3., 245., 18.),
+                scale_rect(title_r),
                 12.5 * ky,
                 Bold,
                 if current { 0xfa2d48 } else { c },
@@ -184,7 +223,7 @@ impl Scene {
             )?;
             self.p.text(
                 &artist,
-                scale(20. + shift_x, top + 21., 245., 17.),
+                scale_rect(artist_r),
                 10.5 * ky,
                 Text,
                 secondary,
@@ -193,7 +232,7 @@ impl Scene {
             if current {
                 draw_wave_indicator(
                     &self.p.dc,
-                    scale(268., top + 12., 16., 18.),
+                    scale_rect(geom.wave),
                     m.playing(),
                     m.time(),
                     rgba(0xfa2d48, alpha),
@@ -201,7 +240,7 @@ impl Scene {
             }
             self.p.text(
                 &time(duration),
-                scale(289., top, 50., 42.),
+                scale_rect(geom.duration),
                 11. * ky,
                 Center,
                 secondary,
@@ -210,11 +249,11 @@ impl Scene {
             m.hotspots.push((hit, act));
         }
         if shelf && m.online.loading_search() && count > 0 {
-            let footer_top = 55. + count as f32 * 42. - offset;
-            if footer_top < 346. {
+            let footer_top = LIST_TOP + count as f32 * ROW_PITCH - offset;
+            if footer_top < LIST_TOP + LIST_HEIGHT {
                 self.p.loading_compact(
                     m,
-                    scale(16., footer_top, 328., 32.),
+                    scale(PILL_X, footer_top, PILL_W, 32.),
                     "正在加载更多曲目…",
                     true,
                     alpha,
@@ -222,15 +261,51 @@ impl Scene {
             }
         }
         self.p.unclip();
-        if count > 7 {
-            let h = (291. * 291. / (42. * count as f32)).max(26.);
+        if m.shell.panel_limit > 0.5 {
+            let h = (LIST_HEIGHT * LIST_HEIGHT / (ROW_PITCH * count as f32)).max(26.);
             self.p.fill(
-                scale(345., 55. + (291. - h) * offset / m.shell.panel_limit, 3., h),
+                scale(
+                    SCROLLBAR_X,
+                    LIST_TOP + (LIST_HEIGHT - h) * offset / m.shell.panel_limit,
+                    SCROLLBAR_W,
+                    h,
+                ),
                 1.5,
                 secondary,
                 alpha * 0.26,
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flipped_row_pill_insets_clear_edges_scrollbar_and_center_content() {
+        let g = flip_row_geometry(LIST_TOP);
+        // 左侧留白 10 DIP、右侧距滚动条留白 7 DIP、滚动条距卡右缘 8 DIP，不贴边不撞滚动条。
+        assert!((g.pill.left - 10.).abs() < 0.01);
+        assert!(SCROLLBAR_X - g.pill.right >= 6.0);
+        const {
+            assert!(CARD_SIDE - (SCROLLBAR_X + SCROLLBAR_W) >= 7.0);
+        }
+        // 胶囊内左右留白均 >= 10 DIP，内容与音浪/时长分列互不重叠。
+        assert!(g.title.left - g.pill.left >= 9.5);
+        assert!(g.pill.right - g.duration.right >= 9.5);
+        assert!(g.title.right < g.wave.left);
+        assert!(g.wave.right < g.duration.left);
+        // 上下内边距均衡，文字块、音浪图标与时长围绕胶囊垂中对齐。
+        let pill_cy = (g.pill.top + g.pill.bottom) * 0.5;
+        let wave_cy = (g.wave.top + g.wave.bottom) * 0.5;
+        let dur_cy = (g.duration.top + g.duration.bottom) * 0.5;
+        let text_cy = (g.title.top + g.artist.bottom) * 0.5;
+        assert!(g.title.top - g.pill.top >= 3.5);
+        assert!(g.pill.bottom - g.artist.bottom >= 4.5);
+        assert!((wave_cy - pill_cy).abs() <= 0.5);
+        assert!((dur_cy - pill_cy).abs() <= 0.5);
+        assert!((text_cy - pill_cy).abs() <= 1.0);
     }
 }
