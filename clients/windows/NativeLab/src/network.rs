@@ -384,7 +384,10 @@ impl Model {
         self.online
             .refill_card_queue(&self.media.queue, self.media.current);
         let mut dirty = self.online.poll();
-        if let Some(songs) = self.online.take_likes() {
+        for _ in 0..4 {
+            let Some(songs) = self.online.take_likes() else {
+                break;
+            };
             let mut known = self
                 .media
                 .favorites

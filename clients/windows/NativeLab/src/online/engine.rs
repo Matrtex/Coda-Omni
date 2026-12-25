@@ -165,6 +165,7 @@ pub enum Group {
     Playback,
     Comments,
     Image,
+    PriorityImage,
     Login,
 }
 
@@ -183,7 +184,9 @@ impl Task {
         }
         self.tx
             .send(Event::Data(self.ticket.clone(), Box::new(f)))
-            .map_err(|_| "窗口已关闭")
+            .map_err(|_| "窗口已关闭")?;
+        crate::window_loop::notify_async_ready();
+        Ok(())
     }
 }
 
@@ -216,7 +219,7 @@ struct Engine {
     exe: PathBuf,
     tx: SyncSender<Event>,
     rx: Receiver<Event>,
-    pools: [SyncSender<Work>; 5],
+    pools: [SyncSender<Work>; 6],
     pending: usize,
     images: usize,
     logins: usize,
@@ -251,14 +254,15 @@ impl Online {
         }
         self.status = "正在启动插件服务…".into();
         self.root = dir.clone();
-        let (tx, rx) = mpsc::sync_channel(48);
+        let (tx, rx) = mpsc::sync_channel(128);
         let start = || -> Result<Engine> {
             let pools = [
-                pool(3, 24)?,
+                pool(6, 64)?,
                 pool(2, 16)?,
                 pool(1, 16)?,
-                pool(2, 24)?,
+                pool(8, 96)?,
                 pool(1, 4)?,
+                pool(2, 16)?,
             ];
             let ready = tx.clone();
             let program = exe.clone();
@@ -266,6 +270,7 @@ impl Online {
                 .name("native-bridge".into())
                 .spawn(move || {
                     let _ = ready.send(Event::Ready(Bridge::launch(&exe, &dir)));
+                    crate::window_loop::notify_async_ready();
                 })
                 .map_err(|_| "无法启动后台服务")?;
             Ok(Engine {
@@ -291,6 +296,10 @@ impl Online {
             .0
             .as_ref()
             .is_some_and(|e| e.pending > e.images + e.logins)
+    }
+
+    pub fn loading_images(&self) -> bool {
+        self.runtime.0.as_ref().is_some_and(|e| e.images > 0)
     }
 
     pub fn busy(&self) -> bool {
@@ -371,7 +380,7 @@ impl Online {
             return true;
         }
         let mut changed = false;
-        for _ in 0..12 {
+        for _ in 0..48 {
             let Some(engine) = self.runtime.0.as_mut() else {
                 break;
             };
@@ -407,7 +416,7 @@ impl Online {
                     if group == Group::Login {
                         engine.logins -= 1;
                     }
-                    if group == Group::Image {
+                    if matches!(group, Group::Image | Group::PriorityImage) {
                         engine.images -= 1;
                     }
                 }
@@ -453,6 +462,7 @@ impl Online {
             // 用户授权可能长时间等待输入，不得占用插件与代理变更的工作线程。
             Group::Login => 4,
             Group::Image => 3,
+            Group::PriorityImage => 5,
             _ => 0,
         };
         let job = Box::new(move || {
@@ -462,9 +472,10 @@ impl Online {
                 }
             }
             let _ = task.tx.send(Event::Done(group));
+            crate::window_loop::notify_async_ready();
         });
         if engine.pools[lane].try_send(job).is_err() {
-            if group != Group::Image {
+            if !matches!(group, Group::Image | Group::PriorityImage) {
                 self.status = "当前任务较多，请稍后重试".into();
             }
             return false;
@@ -473,7 +484,7 @@ impl Online {
         if group == Group::Login {
             engine.logins += 1;
         }
-        if group == Group::Image {
+        if matches!(group, Group::Image | Group::PriorityImage) {
             engine.images += 1;
         }
         true

@@ -229,6 +229,7 @@ impl Online {
         self.discovery_pending.hash(h);
         self.plugin_ver.hash(h);
         self.account_ver.hash(h);
+        self.images.revision().hash(h);
         self.selected.hash(h);
         self.status.hash(h);
         self.hub.hash(h);

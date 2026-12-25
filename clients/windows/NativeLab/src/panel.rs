@@ -70,6 +70,15 @@ impl Scene {
                     r.bottom - r.top + 24.,
                 )
             }
+            Some(Panel::Track(i)) => {
+                let r = track_menu_bounds(self.w, self.h, m, i);
+                rect(
+                    (r.left - 10.).max(0.),
+                    (r.top - 10.).max(0.),
+                    r.right - r.left + 20.,
+                    r.bottom - r.top + 20.,
+                )
+            }
             Some(Panel::Quality) => {
                 let count = if !m.online.quality_options.is_empty() {
                     m.online.quality_options.len()
@@ -100,6 +109,8 @@ impl Scene {
             m.register(rect(0., 0., self.w, self.h), Action::Do(Cmd::Dismiss));
             if matches!(panel, Panel::PlatformQuality | Panel::PlatformActions) {
                 self.platform_menu(m, panel)?;
+            } else if let Panel::Track(i) = panel {
+                render_track_menu(self, m, i)?;
             } else if panel == Panel::Qr {
                 self.sign_in_panel(m)?;
             } else if panel == Panel::Flip {
@@ -184,7 +195,6 @@ impl Scene {
                 let base = StageLayout::quality_popover(right, height, quality_count);
                 scaled(base, 0.88 + 0.12 * slide, -10. * (1. - slide))
             }
-            Track(_) => centered(293., 420.),
             Add(_) => centered(
                 341.,
                 (135. + m.media.playlists.len() as f32 * 39.).min(height - 110.),

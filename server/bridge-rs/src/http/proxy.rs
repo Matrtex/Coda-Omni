@@ -268,10 +268,15 @@ async fn stream_proxy_inner(
     if !scope.current() {
         return json_err(StatusCode::NOT_FOUND, "代理会话已结束", allow_cors);
     }
+    let upstream_timeout = if is_image {
+        Duration::from_secs(10)
+    } else {
+        Duration::from_secs(30)
+    };
     let upstream = match client
         .get(&target_url)
         .headers(upstream_headers)
-        .timeout(Duration::from_secs(30))
+        .timeout(upstream_timeout)
         .send()
         .await
     {

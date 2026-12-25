@@ -98,3 +98,69 @@ fn centered_popover_animates_scale_and_glide_into_rest_rect() {
     assert!((entering.right - entering.left) < (settled.right - settled.left));
     assert!(entering.top > settled.top);
 }
+
+#[test]
+fn track_context_menu_anchors_at_cursor_clamps_to_bounds_and_stays_compact() {
+    let mut m = Model::fixture();
+    let entries = track_menu_entries(&m, 0);
+    let (mw, mh) = track_menu_dimensions(&entries);
+    // 紧凑菜单尺寸：宽度 184，7 项 + 2 细分隔线 + 上下 6px 边距 = 254px（远小于旧居中弹窗 293×420）。
+    assert_eq!(mw, 184.);
+    assert_eq!(mh, 254.);
+
+    // 常规位置直接锚定在鼠标右下方，不居中。
+    let normal = track_menu_rect(1300., 840., Some((360., 220.)), mw, mh);
+    assert_eq!((normal.left, normal.top), (360., 220.));
+    assert_eq!((normal.right - normal.left, normal.bottom - normal.top), (mw, mh));
+
+    // 靠右靠底右键时自动向左上方翻折并夹紧在窗口边界内，不裁切。
+    let corner = track_menu_rect(1300., 840., Some((1260., 810.)), mw, mh);
+    assert_eq!(corner.right, 1260.);
+    assert_eq!(corner.bottom, 810.);
+    assert!(corner.left >= 10. && corner.top >= 10.);
+    assert!(corner.right <= 1290. && corner.bottom <= 830.);
+
+    // 极小窗口仍安全夹紧在视口内。
+    let tight = track_menu_rect(260., 280., Some((250., 270.)), mw, mh);
+    assert!(tight.left >= 10. && tight.right <= 250.);
+    assert!(tight.top >= 10. && tight.bottom <= 270.);
+
+    // 歌单页面追加「从歌单移除」，高度精确增加一行 32px，且所有菜单图标均走统一矢量轮廓。
+    m.page = Page::Playlist(0);
+    let playlist_entries = track_menu_entries(&m, 0);
+    let (_, pl_h) = track_menu_dimensions(&playlist_entries);
+    assert_eq!(pl_h, mh + 32.);
+    for item in playlist_entries.into_iter().flatten() {
+        assert!(
+            crate::glyphs::resolve(item.glyph).is_some(),
+            "未映射菜单图标: {}",
+            item.label
+        );
+    }
+}
+
+#[test]
+fn track_context_menu_records_right_click_anchor_and_dismisses_on_escape_or_outside() {
+    let mut m = Model::fixture();
+    m.register(rect(300., 200., 400., 48.), Action::Do(Cmd::Play(0)));
+    crate::platform::menu(&mut m, 412., 224.);
+    assert_eq!(m.shell.panel, Some(Panel::Track(0)));
+    assert_eq!(m.shell.track_menu_anchor, Some((412., 224.)));
+
+    // 右键外部 Dismiss 热点可关闭菜单。
+    m.hotspots.clear();
+    m.register(rect(0., 0., 1300., 840.), Action::Do(Cmd::Dismiss));
+    crate::platform::menu(&mut m, 40., 40.);
+    assert!(m.shell.leaving);
+    m.tick(0.4);
+    assert_eq!(m.shell.panel, None);
+    assert_eq!(m.shell.track_menu_anchor, None);
+
+    // 再次打开后 Esc 关闭菜单。
+    m.show_track_menu(0, Some((500., 300.)));
+    m.tick(0.3);
+    m.escape();
+    assert!(m.shell.leaving);
+    m.tick(0.4);
+    assert_eq!(m.shell.panel, None);
+}

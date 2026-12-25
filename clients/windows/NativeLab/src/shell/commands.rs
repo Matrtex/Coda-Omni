@@ -1,6 +1,11 @@
 // 将平台动作、视图路由和播放队列命令分隔，集中撤销过期请求。
 use super::*;
 impl Model {
+    pub fn show_track_menu(&mut self, i: usize, anchor: Option<(f32, f32)>) {
+        self.shell.track_menu_anchor = anchor;
+        self.show_panel(Panel::Track(i));
+    }
+
     pub fn command(&mut self, c: Cmd) {
         use Cmd::*;
         let panel = self.shell.panel;
@@ -312,6 +317,10 @@ impl Model {
             Pop(p) => {
                 if panel == Some(p) && !self.shell.leaving {
                     self.hide_panel()
+                } else if let Panel::Track(i) = p {
+                    let anchor =
+                        (self.cursor.0 >= 0. && self.cursor.1 >= 0.).then_some(self.cursor);
+                    self.show_track_menu(i, anchor);
                 } else {
                     self.show_panel(p)
                 }

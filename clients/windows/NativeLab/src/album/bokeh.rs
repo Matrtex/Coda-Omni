@@ -153,6 +153,7 @@ impl Worker {
                     if tx.send((id, image, lum)).is_err() {
                         break;
                     }
+                    crate::window_loop::notify_async_ready();
                 }
             })
             .ok()?;
@@ -176,6 +177,9 @@ pub(super) struct Stage {
 }
 
 impl Stage {
+    pub(super) fn has_pending(&self) -> bool {
+        self.pending.is_some() || self.began.is_some()
+    }
     pub(super) fn poll(
         &mut self,
         dc: &ID2D1DeviceContext,

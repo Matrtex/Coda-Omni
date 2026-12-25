@@ -13,6 +13,7 @@ use std::{
 pub(super) struct Images {
     items: HashMap<String, Entry>,
     serial: u64,
+    revision: u64,
     bytes: usize,
 }
 struct Entry {
@@ -20,7 +21,9 @@ struct Entry {
     last: Instant,
 }
 enum State {
-    Downloading,
+    Downloading {
+        priority: bool,
+    },
     Failed(Instant),
     Ready {
         path: PathBuf,
@@ -29,8 +32,24 @@ enum State {
     },
 }
 
+const IMAGE_DOWNLOAD_TIMEOUT_MS: i32 = 12_000;
+const IMAGE_RETRY_COOLDOWN: Duration = Duration::from_secs(12);
+
 impl Online {
     pub fn cover(&mut self, url: &str) -> Option<PathBuf> {
+        self.fetch_cover(url, false)
+    }
+
+    pub fn cover_priority(&mut self, url: &str) -> Option<PathBuf> {
+        self.fetch_cover(url, true)
+    }
+
+    pub fn cancel_images(&mut self) {
+        self.cancel(Group::Image);
+        self.images.clear_downloading();
+    }
+
+    fn fetch_cover(&mut self, url: &str, priority: bool) -> Option<PathBuf> {
         if !self.ready || url.is_empty() || url.len() > 8192 {
             return None;
         }
@@ -38,8 +57,9 @@ impl Online {
             entry.last = Instant::now();
             match &entry.state {
                 State::Ready { path, .. } => return Some(path.clone()),
-                State::Downloading => return None,
-                State::Failed(at) if at.elapsed() < Duration::from_secs(90) => return None,
+                State::Downloading { priority: p } if !priority || *p => return None,
+                State::Downloading { .. } => (),
+                State::Failed(at) if at.elapsed() < IMAGE_RETRY_COOLDOWN => return None,
                 State::Failed(_) => (),
             }
         }
@@ -48,38 +68,73 @@ impl Online {
         let dir = self.root.join("artwork");
         self.images.serial = self.images.serial.wrapping_add(1);
         let serial = self.images.serial;
-        if self.submit(Group::Image, move |task| {
+        let group = if priority {
+            Group::PriorityImage
+        } else {
+            Group::Image
+        };
+        if self.submit(group, move |task| {
             let state = task
                 .http
-                .download("GET", &request, &[], 8 << 20)
+                .download_with_timeout("GET", &request, &[], 8 << 20, IMAGE_DOWNLOAD_TIMEOUT_MS)
                 .ok()
                 .and_then(|data| store(&dir, &data, serial))
                 .unwrap_or_else(|| State::Failed(Instant::now()));
             task.deliver(move |o| o.images.update(key, state))
         }) {
-            self.images.update(url.into(), State::Downloading);
+            self.images
+                .update(url.into(), State::Downloading { priority });
         }
         None
     }
 }
 
 impl Images {
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub(super) fn clear_downloading(&mut self) {
+        self.items
+            .retain(|_, e| !matches!(e.state, State::Downloading { priority: false }));
+    }
+
     fn update(&mut self, key: String, state: State) {
+        if matches!(state, State::Failed(_))
+            && matches!(
+                self.items.get(&key),
+                Some(Entry {
+                    state: State::Ready { .. },
+                    ..
+                })
+            )
+        {
+            return;
+        }
+        let completed = !matches!(state, State::Downloading { .. });
         if let State::Ready { size, .. } = &state {
             self.bytes += size;
         }
-        self.items.insert(
+        if let Some(Entry {
+            state: State::Ready { size, .. },
+            ..
+        }) = self.items.insert(
             key,
             Entry {
                 state,
                 last: Instant::now(),
             },
-        );
+        ) {
+            self.bytes = self.bytes.saturating_sub(size);
+        }
+        if completed {
+            self.revision = self.revision.wrapping_add(1);
+        }
         while self.items.len() > 256 || self.bytes > 64 << 20 {
             let Some(key) = self
                 .items
                 .iter()
-                .filter(|(_, e)| !matches!(e.state, State::Downloading))
+                .filter(|(_, e)| !matches!(e.state, State::Downloading { .. }))
                 .min_by_key(|(_, e)| e.last)
                 .map(|(k, _)| k.clone())
             else {
@@ -90,7 +145,7 @@ impl Images {
                 ..
             }) = self.items.remove(&key)
             {
-                self.bytes -= size;
+                self.bytes = self.bytes.saturating_sub(size);
             }
         }
     }
@@ -181,5 +236,34 @@ mod tests {
         drop(state);
         assert!(!path.exists());
         fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn image_revision_bumps_on_completion_and_preserves_ready_over_late_failure() {
+        let dir = std::env::temp_dir().join(format!("coda-art-rev-{}", std::process::id()));
+        let _ = fs::create_dir(&dir);
+        let mut images = Images::default();
+        assert_eq!(images.revision(), 0);
+        images.update("u1".into(), State::Downloading { priority: false });
+        assert_eq!(images.revision(), 0);
+        let ready = store(&dir, b"\x89PNG\r\n\x1a\n", 7).unwrap();
+        images.update("u1".into(), ready);
+        assert_eq!(images.revision(), 1);
+        // 晚到的失败回调不得覆盖已就绪的封面，也不应多推版本号。
+        images.update("u1".into(), State::Failed(Instant::now()));
+        assert_eq!(images.revision(), 1);
+        assert!(matches!(
+            images.items.get("u1").map(|e| &e.state),
+            Some(State::Ready { .. })
+        ));
+        // 页面切换清理仅取消普通下载项，保留当前播放优先下载项与已就绪封面。
+        images.update("u2".into(), State::Downloading { priority: false });
+        images.update("u3".into(), State::Downloading { priority: true });
+        images.clear_downloading();
+        assert!(images.items.contains_key("u1"));
+        assert!(!images.items.contains_key("u2"));
+        assert!(images.items.contains_key("u3"));
+        images.items.clear();
+        let _ = fs::remove_dir(&dir);
     }
 }

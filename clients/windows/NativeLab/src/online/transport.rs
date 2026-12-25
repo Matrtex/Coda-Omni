@@ -52,8 +52,19 @@ impl Client {
     }
 
     pub fn download(&self, method: &str, path: &str, body: &[u8], limit: usize) -> Result<Vec<u8>> {
+        self.download_with_timeout(method, path, body, limit, 35_000)
+    }
+
+    pub fn download_with_timeout(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        limit: usize,
+        receive_ms: i32,
+    ) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
-        self.read(method, path, body, limit, |chunk| {
+        self.read(method, path, body, limit, receive_ms, |chunk| {
             bytes.extend_from_slice(chunk);
             Ok(())
         })?;
@@ -77,6 +88,7 @@ impl Client {
             path,
             &body,
             32 << 20,
+            35_000,
             |chunk| lines.push(chunk, &mut deliver),
         )?;
         lines.push(b"\n", &mut deliver)?;
@@ -92,6 +104,7 @@ impl Client {
         path: &str,
         body: &[u8],
         limit: usize,
+        receive_ms: i32,
         mut deliver: impl FnMut(&[u8]) -> Result<()>,
     ) -> Result<()> {
         if !self.alive()
@@ -120,7 +133,7 @@ impl Client {
                 PCWSTR::null(),
                 0,
             ))?;
-            WinHttpSetTimeouts(session.0, 1000, 1000, 10000, 35000).map_err(|_| err)?;
+            WinHttpSetTimeouts(session.0, 1000, 1000, 10000, receive_ms).map_err(|_| err)?;
             let connection =
                 Internet::new(WinHttpConnect(session.0, w!("127.0.0.1"), self.port, 0))?;
             let request = Internet::new(WinHttpOpenRequest(
@@ -177,8 +190,13 @@ impl Client {
             }
             let mut buf = [0u8; 32768];
             let mut total = 0usize;
+            let max_total = if receive_ms < 30_000 {
+                Duration::from_millis((receive_ms.max(1000) as u64) + 5_000)
+            } else {
+                Duration::from_secs(65)
+            };
             loop {
-                if !self.alive() || start.elapsed() > Duration::from_secs(65) {
+                if !self.alive() || start.elapsed() > max_total {
                     return Err(err);
                 }
                 let mut available = 0;

@@ -143,6 +143,8 @@ fn stage_droplet_tools_volume_and_escape_priority_work_together() {
     m.shell.pending = None;
     m.command(Cmd::Offset(1));
     assert_eq!(m.shell.prefs.offset, 1);
+    m.command(Cmd::Mode);
+    assert_eq!(m.media.mode, PlayMode::Shuffle);
     assert_eq!(m.shell.droplet.active, Some(StageDroplet::Tools));
 
     // 从工具水珠切换至内联队列后自动收起水珠；再打开音量水珠时内联队列仍保留。
@@ -170,10 +172,14 @@ fn stage_droplet_tools_volume_and_escape_priority_work_together() {
 
 #[test]
 fn stage_mode_glyphs_badges_and_quality_label_match_wpf() {
-    assert_eq!(controls::repeat_glyph(PlayMode::RepeatAll), "\u{e8ee}");
-    assert_eq!(controls::repeat_glyph(PlayMode::RepeatOne), "\u{e8ed}");
-    assert_eq!(controls::repeat_glyph(PlayMode::Sequence), "\u{e8ab}");
-    assert_eq!(controls::repeat_glyph(PlayMode::Shuffle), "\u{e8ee}");
+    assert_eq!(controls::play_mode_glyph(PlayMode::RepeatAll), "\u{e8ee}");
+    assert_eq!(controls::play_mode_glyph(PlayMode::Shuffle), "\u{e8b1}");
+    assert_eq!(controls::play_mode_glyph(PlayMode::RepeatOne), "\u{e8ed}");
+    assert_eq!(controls::play_mode_glyph(PlayMode::Sequence), "\u{e8ab}");
+    assert_eq!(PlayMode::RepeatAll.label(), "列表循环");
+    assert_eq!(PlayMode::Shuffle.label(), "随机播放");
+    assert_eq!(PlayMode::RepeatOne.label(), "单曲循环");
+    assert_eq!(PlayMode::Sequence.label(), "顺序播放");
 
     assert_eq!(controls::comment_badge_text(0), None);
     assert_eq!(controls::comment_badge_text(42).as_deref(), Some("42"));

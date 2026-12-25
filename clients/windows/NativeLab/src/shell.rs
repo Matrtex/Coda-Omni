@@ -186,6 +186,7 @@ pub struct Shell {
     pub advanced_sources: bool,
     pub editing_source: Option<String>,
     pub platform_anchor: Option<Rect>,
+    pub track_menu_anchor: Option<(f32, f32)>,
     pub collapsed_groups: std::collections::HashSet<String>,
     flow_wheel: f64,
     pub carousels: crate::pages::carousel::Carousels,
@@ -364,6 +365,9 @@ impl Model {
         self.enter_page(page);
     }
     fn enter_page(&mut self, page: Page) {
+        if page != self.page {
+            self.online.cancel_images();
+        }
         self.shell.cached = None;
         self.shell.favorites_cache = None;
         self.shell.local_search = None;
@@ -567,6 +571,7 @@ impl Model {
         if s.leaving && s.fade.v == 0. && s.slide.v == 0. {
             s.panel = None;
             s.platform_anchor = None;
+            s.track_menu_anchor = None;
             s.editing_source = None;
             s.leaving = false;
             dirty = true;

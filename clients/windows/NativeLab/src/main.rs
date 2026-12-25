@@ -306,6 +306,7 @@ fn interactive(
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         }
     }
+    let _wake = window_loop::WakeGuard::new(hwnd);
     let mut timer = window_loop::TimerDriver::new();
     let mut msg = MSG::default();
     let mut last = Instant::now();
@@ -321,31 +322,14 @@ fn interactive(
     loop {
         let mut dirty = redraw;
         let mut immediate = urgent_redraw;
+        let mut async_woke = false;
         let mut client = RECT::default();
         unsafe {
             let hidden = IsIconic(hwnd).as_bool() || (visible && !IsWindowVisible(hwnd).as_bool());
-            let background_active = m.media.importing
-                || m.shell.busy
-                || m.shell.resolve.is_some()
-                || m.media.sleep_left() > 0;
-            timer.sync(
-                hwnd,
-                window_loop::desired_timer(
-                    hidden,
-                    scene.is_some(),
-                    m.animated(),
-                    m.playing(),
-                    background_active,
-                    m.media.has_unsaved(),
-                ),
-            );
-            if hidden {
-                if !redraw {
-                    WaitMessage()?;
-                }
-            } else if !redraw && !m.animated() {
+            timer.sync(hwnd, window_loop::timer_for_loop(hidden, scene.as_ref(), &m));
+            if !redraw && (hidden || !m.animated()) {
                 WaitMessage()?;
-            } else if !urgent_redraw {
+            } else if !hidden && !urgent_redraw {
                 gpu::pace_frame(paced_at, 16);
             }
             // 按消息到达前的状态结算时间，避免空闲计时器的等待被算进新动画首帧。
@@ -359,6 +343,11 @@ fn interactive(
                         m.save();
                     }
                     return Ok(());
+                }
+                if msg.hwnd == hwnd && msg.message == window_loop::ASYNC_WAKE {
+                    window_loop::ack_async_wake();
+                    async_woke = true;
+                    continue;
                 }
                 if platform::media_key(&msg, &mut m) || host.editing(&msg, &mut m) {
                     dirty = true;
@@ -419,6 +408,9 @@ fn interactive(
                 window_loop::with_resize_context(&mut resize_ctx, || {
                     DispatchMessageW(&msg);
                 });
+            }
+            if async_woke {
+                dirty |= m.update_online() | m.media.poll();
             }
             if dirty {
                 // 先置入新输入的动画目标，避免空闲等待计时器吞掉悬浮与弹层的开头。

@@ -95,6 +95,10 @@ impl Covers {
         self.unavailable || self.missing.contains(&id)
     }
 
+    pub fn has_pending(&self) -> bool {
+        !self.unavailable && (!self.pending.is_empty() || !self.visible.is_empty())
+    }
+
     pub fn poll(&mut self) -> Option<(usize, Decoded)> {
         loop {
             if !self.visible.is_empty() {
@@ -127,8 +131,8 @@ impl Covers {
 
 impl Worker {
     fn start() -> Option<Self> {
-        let (requests, jobs) = sync_channel::<(usize, PathBuf)>(2);
-        let (tx, results) = sync_channel(2);
+        let (requests, jobs) = sync_channel::<(usize, PathBuf)>(12);
+        let (tx, results) = sync_channel(12);
         thread::Builder::new()
             .name("coda-lab-covers".into())
             .spawn(move || {
@@ -159,6 +163,7 @@ impl Worker {
                         if tx.send((id, image)).is_err() {
                             break;
                         }
+                        crate::window_loop::notify_async_ready();
                     }
                 }
                 unsafe { CoUninitialize() };

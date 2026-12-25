@@ -69,7 +69,7 @@ impl Paint {
     }
     pub fn poll_covers(&mut self, m: &Model) -> Result<bool> {
         let mut any = false;
-        for _ in 0..3 {
+        for _ in 0..8 {
             let Some((id, crate::covers::Decoded { pixels, sample })) =
                 self.albums.source.get_mut().poll()
             else {
@@ -139,6 +139,9 @@ impl Albums {
     }
     pub fn loaded_revision(&self) -> u64 {
         self.loaded_revision
+    }
+    pub fn has_pending(&self) -> bool {
+        self.source.borrow().has_pending() || self.stage.has_pending()
     }
     pub fn unavailable(&self, id: usize) -> bool {
         self.source.borrow().missing(id)

@@ -1,5 +1,5 @@
 // 播放大屏液态玻璃水珠内部面板绘制：音源/音质目录、垂直音量液柱与聚合工具面板。
-use super::controls::{comment_badge_text, repeat_glyph, repeat_short_label};
+use super::controls::{comment_badge_text, play_mode_glyph};
 use crate::{
     glass,
     interactions::{scaled, Kind},
@@ -344,34 +344,24 @@ pub(super) fn render_tools_droplet(
     let row_y = div_y + 9.;
     let chip_h = 28.;
     let mode = m.media.mode;
+    let off_right = r.right - pad;
+    let mode_w = (off_right - 114. - 10. - x0).max(96.);
     draw_tool_chip(
         p,
         m,
-        rect(x0, row_y, 58., chip_h),
-        Some("\u{e8b1}"),
-        "随机",
-        Cmd::Shuffle,
-        mode == PlayMode::Shuffle,
-        light,
-        interactive,
-    )?;
-    draw_tool_chip(
-        p,
-        m,
-        rect(x0 + 63., row_y, 60., chip_h),
-        Some(repeat_glyph(mode)),
-        repeat_short_label(mode),
+        rect(x0, row_y, mode_w, chip_h),
+        Some(play_mode_glyph(mode)),
+        mode.label(),
         Cmd::Mode,
-        matches!(mode, PlayMode::RepeatOne | PlayMode::RepeatAll),
+        mode != PlayMode::Sequence,
         light,
         interactive,
     )?;
 
-    let off_right = r.right - pad;
     draw_tool_chip(
         p,
         m,
-        rect(off_right - 110., row_y, 52., chip_h),
+        rect(off_right - 114., row_y, 54., chip_h),
         None,
         "−0.5s",
         Cmd::Offset(-1),
@@ -382,7 +372,7 @@ pub(super) fn render_tools_droplet(
     draw_tool_chip(
         p,
         m,
-        rect(off_right - 53., row_y, 53., chip_h),
+        rect(off_right - 54., row_y, 54., chip_h),
         None,
         "+0.5s",
         Cmd::Offset(1),
@@ -426,10 +416,16 @@ fn draw_tool_chip(
     let col = if active || hover > 0.3 { fg } else { sub };
     let alpha = if active { fg_a } else { sub_a };
     if let Some(icon) = glyph {
+        let text_w: f32 = label
+            .chars()
+            .map(|ch| if ch.is_ascii() { 6.2 } else { 11. })
+            .sum();
+        let pair_w = 13. + 5. + text_w;
+        let start_x = ((face.left + face.right - pair_w) * 0.5).max(face.left + 10.);
         p.text(
             icon,
-            rect(face.left + 8., face.top, 14., face.bottom - face.top),
-            11.,
+            rect(start_x, face.top, 13., face.bottom - face.top),
+            11.5,
             Icon,
             col,
             alpha,
@@ -437,13 +433,13 @@ fn draw_tool_chip(
         p.text(
             label,
             rect(
-                face.left + 22.,
+                start_x + 18.,
                 face.top,
-                (face.right - face.left - 28.).max(1.),
+                (face.right - start_x - 24.).max(1.),
                 face.bottom - face.top,
             ),
-            10.5,
-            if active { CenterBold } else { Center },
+            11.,
+            if active { Bold } else { Text },
             col,
             alpha,
         )?;

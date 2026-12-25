@@ -1,11 +1,241 @@
-// 退出确认、插件免责声明与曲目/歌单/定时菜单等居中浮层内容绘制。
+// 退出确认、插件免责声明、歌单/定时浮层与光标锚定紧凑曲目右键菜单绘制。
 use crate::{
+    glass::{self, Variant},
+    interactions::{scaled, Kind},
     model::{Action, Model, Page},
     paint::{Font::*, *},
     shell::{Cmd, Edit, Panel},
+    view::Scene,
     widgets::label,
 };
 use windows::core::Result;
+
+const TRACK_MENU_W: f32 = 184.;
+const TRACK_MENU_PAD: f32 = 6.;
+const TRACK_MENU_ROW_H: f32 = 32.;
+const TRACK_MENU_DIV_H: f32 = 9.;
+const TRACK_MENU_MARGIN: f32 = 10.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TrackItemTone {
+    Normal,
+    Favorite,
+    Danger,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TrackMenuItem {
+    pub label: &'static str,
+    pub glyph: &'static str,
+    pub cmd: Cmd,
+    pub tone: TrackItemTone,
+}
+
+pub(super) fn track_menu_entries(m: &Model, i: usize) -> Vec<Option<TrackMenuItem>> {
+    let liked = m.media.favorites.contains(&i);
+    let mut entries = vec![
+        Some(TrackMenuItem {
+            label: "立即播放",
+            glyph: "\u{e768}",
+            cmd: Cmd::Play(i),
+            tone: TrackItemTone::Normal,
+        }),
+        Some(TrackMenuItem {
+            label: "下一首播放",
+            glyph: "\u{e893}",
+            cmd: Cmd::Next(i),
+            tone: TrackItemTone::Normal,
+        }),
+        Some(TrackMenuItem {
+            label: "加入播放队列",
+            glyph: "\u{e8fd}",
+            cmd: Cmd::Enqueue(i),
+            tone: TrackItemTone::Normal,
+        }),
+        None,
+        Some(TrackMenuItem {
+            label: if liked { "取消喜欢" } else { "我喜欢" },
+            glyph: if liked { "\u{eb52}" } else { "\u{eb51}" },
+            cmd: Cmd::Favorite(i),
+            tone: if liked {
+                TrackItemTone::Favorite
+            } else {
+                TrackItemTone::Normal
+            },
+        }),
+        Some(TrackMenuItem {
+            label: "加入歌单",
+            glyph: "\u{e710}",
+            cmd: Cmd::Pop(Panel::Add(i)),
+            tone: TrackItemTone::Normal,
+        }),
+        None,
+        Some(TrackMenuItem {
+            label: "查看歌手",
+            glyph: "\u{e77b}",
+            cmd: Cmd::Go(Page::Artist(i)),
+            tone: TrackItemTone::Normal,
+        }),
+        Some(TrackMenuItem {
+            label: "查看专辑",
+            glyph: "\u{e8a9}",
+            cmd: Cmd::Go(Page::Album(i)),
+            tone: TrackItemTone::Normal,
+        }),
+    ];
+    if let Page::Playlist(pl) = m.page {
+        entries.push(Some(TrackMenuItem {
+            label: "从歌单移除",
+            glyph: "\u{e711}",
+            cmd: Cmd::RemoveFrom(pl, i),
+            tone: TrackItemTone::Danger,
+        }));
+    }
+    entries
+}
+
+pub(super) fn track_menu_dimensions(entries: &[Option<TrackMenuItem>]) -> (f32, f32) {
+    let body_h: f32 = entries
+        .iter()
+        .map(|entry| {
+            if entry.is_some() {
+                TRACK_MENU_ROW_H
+            } else {
+                TRACK_MENU_DIV_H
+            }
+        })
+        .sum();
+    (TRACK_MENU_W, TRACK_MENU_PAD * 2. + body_h)
+}
+
+/// 将曲目右键菜单锚定在鼠标点击位置，贴近右缘或底缘时自动向内翻折并夹紧在窗口边界内。
+pub(super) fn track_menu_rect(
+    w: f32,
+    h: f32,
+    anchor: Option<(f32, f32)>,
+    menu_w: f32,
+    menu_h: f32,
+) -> Rect {
+    let mw = menu_w.min((w - TRACK_MENU_MARGIN * 2.).max(1.));
+    let mh = menu_h.min((h - TRACK_MENU_MARGIN * 2.).max(1.));
+    let max_x = (w - TRACK_MENU_MARGIN - mw).max(TRACK_MENU_MARGIN);
+    let max_y = (h - TRACK_MENU_MARGIN - mh).max(TRACK_MENU_MARGIN);
+    let (x, y) = if let Some((ax, ay)) = anchor {
+        let rx = if ax + mw <= w - TRACK_MENU_MARGIN {
+            ax
+        } else if ax - mw >= TRACK_MENU_MARGIN {
+            ax - mw
+        } else {
+            max_x
+        };
+        let ry = if ay + mh <= h - TRACK_MENU_MARGIN {
+            ay
+        } else if ay - mh >= TRACK_MENU_MARGIN {
+            ay - mh
+        } else {
+            max_y
+        };
+        (
+            rx.clamp(TRACK_MENU_MARGIN, max_x),
+            ry.clamp(TRACK_MENU_MARGIN, max_y),
+        )
+    } else {
+        (
+            ((w - mw) * 0.5).clamp(TRACK_MENU_MARGIN, max_x),
+            ((h - mh) * 0.5).clamp(TRACK_MENU_MARGIN, max_y),
+        )
+    };
+    rect(x, y, mw, mh)
+}
+
+pub(super) fn track_menu_bounds(scene_w: f32, scene_h: f32, m: &Model, i: usize) -> Rect {
+    let entries = track_menu_entries(m, i);
+    let (mw, mh) = track_menu_dimensions(&entries);
+    track_menu_rect(scene_w, scene_h, m.shell.track_menu_anchor, mw, mh)
+}
+
+pub(super) fn render_track_menu(scene: &mut Scene, m: &mut Model, i: usize) -> Result<()> {
+    let entries = track_menu_entries(m, i);
+    let (mw, mh) = track_menu_dimensions(&entries);
+    let base = track_menu_rect(scene.w, scene.h, m.shell.track_menu_anchor, mw, mh);
+    let k = m.shell.fade.v;
+    m.register(base, Action::Do(Cmd::Block));
+    if k <= 0.001 {
+        return Ok(());
+    }
+    let slide = m.shell.slide.v.clamp(0., 1.);
+    let flip_up = m
+        .shell
+        .track_menu_anchor
+        .is_some_and(|(_, ay)| base.bottom <= ay + 1.);
+    let dy = if flip_up { 4. } else { -4. } * (1. - slide);
+    let r = scaled(base, 0.97 + 0.03 * slide, dy);
+    let light = m.light;
+    let (fg, fg_a) = glass::ink(light, false);
+    let (sub, sub_a) = glass::ink(light, true);
+    let danger = if light { 0xcc2539 } else { 0xff606e };
+    scene.gpu.surface(r, 14., light, k, Variant::Panel, 0.)?;
+    let p = &scene.p;
+    p.layer(r, 14., k)?;
+    let mut y = r.top + TRACK_MENU_PAD;
+    let row_x = r.left + TRACK_MENU_PAD;
+    let row_w = (r.right - r.left - TRACK_MENU_PAD * 2.).max(1.);
+    for entry in entries {
+        let Some(item) = entry else {
+            p.fill(
+                rect(r.left + 12., y + 4., (r.right - r.left - 24.).max(1.), 0.7),
+                0.,
+                fg,
+                if light { 0.09 } else { 0.12 },
+            );
+            y += TRACK_MENU_DIV_H;
+            continue;
+        };
+        let row = rect(row_x, y, row_w, TRACK_MENU_ROW_H);
+        let action = Action::Do(item.cmd);
+        let (_, hover, press) = m.effect(Kind::Row, action, row);
+        let face = scaled(row, 1. - 0.012 * press, 0.);
+        if hover > 0.001 || press > 0.001 {
+            let hover_a = if light { 0.065 } else { 0.095 };
+            p.fill(face, 8., fg, hover_a * hover + 0.05 * press);
+        }
+        let (icon_col, icon_a, text_col, text_a) = match item.tone {
+            TrackItemTone::Normal => (
+                if hover > 0.3 { fg } else { sub },
+                if hover > 0.3 { fg_a } else { sub_a },
+                fg,
+                fg_a,
+            ),
+            TrackItemTone::Favorite => (0xfa2d48, 0.96, fg, fg_a),
+            TrackItemTone::Danger => (danger, 0.94, danger, 0.94),
+        };
+        p.text(
+            item.glyph,
+            rect(face.left + 10., face.top, 16., TRACK_MENU_ROW_H),
+            12.5,
+            Icon,
+            icon_col,
+            icon_a,
+        )?;
+        p.text(
+            item.label,
+            rect(
+                face.left + 34.,
+                face.top,
+                (face.right - face.left - 44.).max(1.),
+                TRACK_MENU_ROW_H,
+            ),
+            12.5,
+            Text,
+            text_col,
+            text_a,
+        )?;
+        m.register(row, action);
+        y += TRACK_MENU_ROW_H;
+    }
+    p.pop();
+    Ok(())
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_quit_body(
@@ -142,30 +372,6 @@ pub(super) fn render_menu_ops_body(
 ) -> Result<()> {
     let mut ops: Vec<(String, Cmd)> = vec![];
     match panel {
-        Panel::Track(i) => {
-            ops.extend(
-                [
-                    ("立即播放", Cmd::Play(i)),
-                    ("下一首播放", Cmd::Next(i)),
-                    ("加入播放队列", Cmd::Enqueue(i)),
-                    (
-                        if m.media.favorites.contains(&i) {
-                            "取消喜欢"
-                        } else {
-                            "我喜欢"
-                        },
-                        Cmd::Favorite(i),
-                    ),
-                    ("加入歌单", Cmd::Pop(Panel::Add(i))),
-                    ("查看歌手", Cmd::Go(Page::Artist(i))),
-                    ("查看专辑", Cmd::Go(Page::Album(i))),
-                ]
-                .map(|(n, c)| (n.to_string(), c)),
-            );
-            if let Page::Playlist(pl) = m.page {
-                ops.push(("从歌单移除".into(), Cmd::RemoveFrom(pl, i)));
-            }
-        }
         Panel::Add(i) => {
             ops.push(("新建歌单".into(), Cmd::Input(Edit::Create)));
             for (j, l) in m.media.playlists.iter().enumerate() {

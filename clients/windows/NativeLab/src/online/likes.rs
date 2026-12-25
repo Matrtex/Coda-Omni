@@ -139,6 +139,9 @@ impl Online {
             }
         }
     }
+    pub fn has_pending_likes_pages(&self) -> bool {
+        !self.likes.pages.is_empty()
+    }
     pub fn take_likes(&mut self) -> Option<Vec<Song>> {
         let page = self.likes.pages.pop_front();
         if self.likes.pending == 0 && self.likes.pages.is_empty() {

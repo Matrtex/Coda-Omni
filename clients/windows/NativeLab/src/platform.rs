@@ -540,8 +540,9 @@ pub fn keyboard(m: &mut Model, key: VIRTUAL_KEY) -> bool {
     true
 }
 pub fn menu(m: &mut Model, x: f32, y: f32) {
+    let hit = m.hit(x, y);
     if matches!(
-        m.hit(x, y),
+        hit,
         Some(
             Action::Volume
                 | Action::Do(
@@ -554,17 +555,21 @@ pub fn menu(m: &mut Model, x: f32, y: f32) {
         m.shell.micro.hud = 0.95;
         return;
     }
+    if hit == Some(Action::Do(Cmd::Dismiss)) {
+        m.hide_panel();
+        return;
+    }
     if let Some(Action::Do(
         Cmd::Remote(i, rec) | Cmd::SongDetail(i, rec, _) | Cmd::RemoteFavorite(i, rec),
-    )) = m.hit(x, y)
+    )) = hit
     {
         if let Some(id) = m.prepare_remote(i, rec) {
-            m.show_panel(Panel::Track(id));
+            m.show_track_menu(id, Some((x, y)));
         }
         return;
     }
-    if let Some(Action::Do(Cmd::Play(i) | Cmd::QueuePlay(i)) | Action::Select(i)) = m.hit(x, y) {
-        m.show_panel(Panel::Track(i));
+    if let Some(Action::Do(Cmd::Play(i) | Cmd::QueuePlay(i)) | Action::Select(i)) = hit {
+        m.show_track_menu(i, Some((x, y)));
     }
 }
 

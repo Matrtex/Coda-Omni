@@ -1,10 +1,16 @@
 // 窗口消息循环辅助：同步 WM_SIZE 零闪烁缩放重绘与最小化/托盘自适应定时器管理。
 use crate::{model::Model, platform, view::Scene, window_rect};
-use std::{cell::Cell, ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
+use std::{
+    cell::Cell,
+    ffi::OsString,
+    os::windows::ffi::OsStringExt,
+    path::PathBuf,
+    sync::atomic::{AtomicBool, AtomicIsize, Ordering},
+};
 use windows::{
     core::{w, Error, Result, HSTRING, PCWSTR},
     Win32::{
-        Foundation::{HINSTANCE, HWND, RECT, WPARAM},
+        Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM},
         UI::{
             HiDpi::{GetDpiForSystem, GetDpiForWindow},
             Shell::{DragFinish, DragQueryFileW, HDROP},
@@ -12,6 +18,68 @@ use windows::{
         },
     },
 };
+
+pub const ASYNC_WAKE: u32 = WM_APP + 2;
+
+static WAKE_HWND: AtomicIsize = AtomicIsize::new(0);
+static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
+
+pub struct WakeGuard(isize);
+
+impl WakeGuard {
+    pub fn new(hwnd: HWND) -> Self {
+        let raw = hwnd.0 as isize;
+        WAKE_HWND.store(raw, Ordering::Release);
+        WAKE_PENDING.store(false, Ordering::Release);
+        Self(raw)
+    }
+}
+
+impl Drop for WakeGuard {
+    fn drop(&mut self) {
+        let _ = WAKE_HWND.compare_exchange(self.0, 0, Ordering::AcqRel, Ordering::Relaxed);
+        WAKE_PENDING.store(false, Ordering::Release);
+    }
+}
+
+pub fn ack_async_wake() {
+    WAKE_PENDING.store(false, Ordering::Release);
+}
+
+/// 后台网络/封面解码完成时合并唤醒主窗口消息循环，消除 WaitMessage 空等延迟且空闲零开销。
+pub fn notify_async_ready() {
+    let raw = WAKE_HWND.load(Ordering::Acquire);
+    if raw == 0 {
+        return;
+    }
+    if !WAKE_PENDING.swap(true, Ordering::AcqRel) {
+        unsafe {
+            let _ = PostMessageW(
+                Some(HWND(raw as *mut _)),
+                ASYNC_WAKE,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    }
+}
+
+pub fn timer_for_loop(hidden: bool, scene: Option<&Scene>, m: &Model) -> MainTimer {
+    let loading = m.media.importing
+        || m.shell.busy
+        || m.shell.resolve.is_some()
+        || m.online.busy()
+        || m.online.has_pending_likes_pages()
+        || scene.is_some_and(|s| s.p.albums.has_pending());
+    desired_timer(
+        hidden,
+        scene.is_some(),
+        m.animated(),
+        m.playing() || m.media.sleep_left() > 0,
+        loading,
+        m.media.has_unsaved(),
+    )
+}
 
 pub fn window_class(probe: bool) -> PCWSTR {
     if probe {
@@ -106,6 +174,7 @@ pub fn dropped_files(wp: WPARAM) -> Vec<PathBuf> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MainTimer {
     Off,
+    Loading50,
     Steady150,
     Background500,
     DropScene1000,
@@ -115,6 +184,7 @@ impl MainTimer {
     fn millis(self) -> u32 {
         match self {
             Self::Off => 0,
+            Self::Loading50 => 50,
             Self::Steady150 => 150,
             Self::Background500 => 500,
             Self::DropScene1000 => 1000,
@@ -122,17 +192,17 @@ impl MainTimer {
     }
 }
 
-/// 根据窗口可见性与播放/后台活动计算主定时器档位：最小化或隐藏托盘时零渲染滴答，静止暂停彻底停表。
+/// 根据窗口可见性与播放/加载活动计算主定时器档位：有异步加载时高频兜底，静止彻底降档/停表。
 pub fn desired_timer(
     hidden: bool,
     scene_alive: bool,
     animated: bool,
     playing: bool,
-    background_active: bool,
+    loading_active: bool,
     unsaved: bool,
 ) -> MainTimer {
     if hidden {
-        if playing || background_active {
+        if playing || loading_active {
             MainTimer::Background500
         } else if scene_alive {
             MainTimer::DropScene1000
@@ -143,7 +213,9 @@ pub fn desired_timer(
         }
     } else if animated {
         MainTimer::Off
-    } else if playing || background_active {
+    } else if loading_active {
+        MainTimer::Loading50
+    } else if playing {
         MainTimer::Steady150
     } else {
         MainTimer::Background500
@@ -317,7 +389,17 @@ mod tests {
             desired_timer(false, true, false, true, false, false),
             MainTimer::Steady150
         );
-        // 可见且主动动画态：交由 60fps 帧节流循环控制，关闭 150ms 定时器。
+        // 可见且存在封面/接口后台加载：50ms 敏捷兜底，加载完成后自动回落。
+        assert_eq!(
+            desired_timer(false, true, false, false, true, false),
+            MainTimer::Loading50
+        );
+        // 可见且空闲暂停：500ms 轻度轮询（平时休眠在 WaitMessage）。
+        assert_eq!(
+            desired_timer(false, true, false, false, false, false),
+            MainTimer::Background500
+        );
+        // 可见且主动动画态：交由 60fps 帧节流循环控制，关闭定时器。
         assert_eq!(
             desired_timer(false, true, true, true, false, false),
             MainTimer::Off

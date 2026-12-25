@@ -10,19 +10,12 @@ use crate::{
 };
 use windows::core::Result;
 
-pub(super) fn repeat_glyph(mode: PlayMode) -> &'static str {
+pub(super) fn play_mode_glyph(mode: PlayMode) -> &'static str {
     match mode {
+        PlayMode::RepeatAll => "\u{e8ee}",
+        PlayMode::Shuffle => "\u{e8b1}",
         PlayMode::RepeatOne => "\u{e8ed}",
         PlayMode::Sequence => "\u{e8ab}",
-        PlayMode::RepeatAll | PlayMode::Shuffle => "\u{e8ee}",
-    }
-}
-
-pub(super) fn repeat_short_label(mode: PlayMode) -> &'static str {
-    match mode {
-        PlayMode::RepeatOne => "单曲",
-        PlayMode::Sequence => "顺序",
-        PlayMode::RepeatAll | PlayMode::Shuffle => "循环",
     }
 }
 

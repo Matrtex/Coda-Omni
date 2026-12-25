@@ -108,7 +108,8 @@ impl Scene {
         wait_for_frame: bool,
     ) -> Result<bool> {
         self.gpu.set_eco_glass(m.shell.prefs.eco_glass);
-        let eligible = !sync_resize && cache::static_cache_eligible(m);
+        let eligible =
+            !sync_resize && cache::static_cache_eligible(m) && !self.p.albums.has_pending();
         if eligible {
             let key = cache::static_scene_key(
                 m,
@@ -199,7 +200,7 @@ impl Scene {
             self.p.flow.clear();
         }
         if let Some(url) = m.shell.covers.get(&m.display_index()) {
-            if let Some(path) = m.online.cover(url) {
+            if let Some(path) = m.online.cover_priority(url) {
                 self.p.queue_path(m.display_index(), &path);
             }
         }
@@ -325,7 +326,10 @@ impl Scene {
         }
         let wave_spots = self.p.finish_wave_capture();
         if let Some(slider_rect) = deferred_slider {
-            if !self.p.wave_capture_blocked() {
+            if !self.p.wave_capture_blocked()
+                && !m.online.loading_images()
+                && !self.p.albums.has_pending()
+            {
                 let key = cache::static_scene_key(
                     m,
                     &self.p,
