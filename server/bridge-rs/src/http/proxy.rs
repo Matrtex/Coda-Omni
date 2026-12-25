@@ -3,6 +3,8 @@
 use super::image_cache::ImageRequest;
 use super::BridgeState;
 use crate::domain::models::now_ms;
+use crate::domain::session_scope::Scope;
+use futures_util::StreamExt;
 use crate::runtime::cookie_jar::is_safe_external_url;
 use axum::body::Body;
 use axum::extract::{Query, State};
@@ -22,6 +24,7 @@ pub struct ProxyTicket {
     pub url: String,
     pub headers: HashMap<String, String>,
     pub expires_at: i64,
+    scope: Scope,
 }
 
 #[derive(Default)]
@@ -32,10 +35,15 @@ pub struct ProxyTicketStore {
 
 impl ProxyTicketStore {
     pub fn issue(&self, url: String, headers: HashMap<String, String>) -> String {
+        self.issue_scoped(url, headers, Scope::default())
+    }
+
+    pub(super) fn issue_scoped(&self, url: String, headers: HashMap<String, String>, scope: Scope) -> String {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let now = now_ms();
         if let Ok(mut map) = self.entries.lock() {
-            map.retain(|_, v| v.expires_at > now);
+            map.retain(|_, v| v.expires_at > now && v.scope.current());
+            if !scope.current() { return String::new(); }
             if map.len() >= MAX_TICKETS {
                 if let Some(oldest_key) = map
                     .iter()
@@ -51,6 +59,7 @@ impl ProxyTicketStore {
                     url,
                     headers,
                     expires_at: now + TICKET_TTL_MS,
+                    scope,
                 },
             );
         }
@@ -59,9 +68,10 @@ impl ProxyTicketStore {
 
     pub fn resolve(&self, ticket_id: &str) -> Option<ProxyTicket> {
         let now = now_ms();
-        let map = self.entries.lock().ok()?;
+        let mut map = self.entries.lock().ok()?;
         let t = map.get(ticket_id)?;
-        if t.expires_at <= now {
+        if t.expires_at <= now || !t.scope.current() {
+            map.remove(ticket_id);
             return None;
         }
         Some(t.clone())
@@ -125,11 +135,11 @@ pub async fn stream_proxy(
     ticket_param: Option<&str>,
     is_image: bool,
 ) -> Response {
-    let (target_url, extra_headers) = if let Some(tid) = ticket_param.filter(|s| !s.is_empty()) {
+    let (target_url, extra_headers, scope) = if let Some(tid) = ticket_param.filter(|s| !s.is_empty()) {
         let Some(ticket) = tickets.resolve(tid) else {
             return json_err(StatusCode::NOT_FOUND, "代理票据无效或已过期");
         };
-        (ticket.url, ticket.headers)
+        (ticket.url, ticket.headers, ticket.scope)
     } else {
         let Some(raw) = url_param.filter(|s| !s.is_empty()) else {
             return json_err(StatusCode::BAD_REQUEST, "缺少目标代理地址 url");
@@ -140,7 +150,7 @@ pub async fn stream_proxy(
                 hdrs.insert("referer".to_string(), rf.to_string());
             }
         }
-        (raw.to_string(), hdrs)
+        (raw.to_string(), hdrs, Scope::default())
     };
 
     if !is_safe_external_url(&target_url) {
@@ -175,6 +185,7 @@ pub async fn stream_proxy(
         upstream_headers.insert(reqwest::header::RANGE, range_val.clone());
     }
 
+    if !scope.current() { return json_err(StatusCode::NOT_FOUND, "代理会话已结束"); }
     let upstream = match client
         .get(&target_url)
         .headers(upstream_headers)
@@ -186,6 +197,7 @@ pub async fn stream_proxy(
         Err(e) => return json_err(StatusCode::BAD_GATEWAY, &format!("上游流代理失败: {e}")),
     };
 
+    if !scope.current() { return json_err(StatusCode::NOT_FOUND, "代理会话已结束"); }
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
     let mut out_headers = HeaderMap::new();
     out_headers.insert("access-control-allow-origin", HeaderValue::from_static("*"));
@@ -220,7 +232,7 @@ pub async fn stream_proxy(
             Err(_) => return json_err(StatusCode::BAD_GATEWAY, "读取上游封面失败"),
         }
     } else {
-        Body::from_stream(upstream.bytes_stream())
+        Body::from_stream(upstream.bytes_stream().take_while(move |_| std::future::ready(scope.current())))
     };
     let mut response = Response::new(body);
     *response.status_mut() = status;

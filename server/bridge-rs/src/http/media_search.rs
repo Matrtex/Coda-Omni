@@ -109,6 +109,7 @@ pub(crate) async fn aggregate_search(
         let kw = body.keyword.clone();
         let stype_owned = stype.to_string();
         handles.push(tokio::spawn(async move {
+            let scope=st_cl.auth_store.scope(&src.id);
             let ck = source_cache_key(&stype_owned, &src.id, limit, offset, &kw);
             if let Some(cached_bucket) = st_cl.media_cache.get(&ck) {
                 return cached_bucket;
@@ -123,6 +124,7 @@ pub(crate) async fn aggregate_search(
                 ),
             )
             .await;
+            if !scope.current() { return json!({"sourceId":src.id,"items":[],"error":"账号已变化"}); }
             match call_res {
                 Ok(Ok(page)) => {
                     let items = tag_search_items(&page, &src.id, &src.name);
@@ -136,7 +138,7 @@ pub(crate) async fn aggregate_search(
                     if !items.is_empty() {
                         st_cl
                             .media_cache
-                            .insert(ck, bucket.clone(), Duration::from_secs(SEARCH_SOURCE_CACHE_TTL_SECS));
+                            .insert_scoped(ck, bucket.clone(), Duration::from_secs(SEARCH_SOURCE_CACHE_TTL_SECS),scope);
                     }
                     bucket
                 }
@@ -188,6 +190,7 @@ pub(crate) async fn aggregate_search_stream(
             let tx_cl = tx.clone();
             tokio::spawn(async move {
                 let t0 = Instant::now();
+                let scope=st_cl.auth_store.scope(&src.id);
                 let ck_s = source_cache_key("songs", &src.id, song_lim, offset, &kw_cl);
                 let ck_ar = source_cache_key("artists", &src.id, artist_lim, offset, &kw_cl);
                 let ck_al = source_cache_key("albums", &src.id, album_lim, offset, &kw_cl);
@@ -248,25 +251,26 @@ pub(crate) async fn aggregate_search_stream(
                         };
                         let ttl = Duration::from_secs(SEARCH_SOURCE_CACHE_TTL_SECS);
                         if !s_items.is_empty() || !ar_items.is_empty() || !al_items.is_empty() {
-                            st_cl.media_cache.insert(
+                            st_cl.media_cache.insert_scoped(
                                 ck_s,
                                 json!({ "sourceId": src.id, "sourceName": src.name, "items": s_items }),
-                                ttl,
+                                ttl, scope.clone(),
                             );
-                            st_cl.media_cache.insert(
+                            st_cl.media_cache.insert_scoped(
                                 ck_ar,
                                 json!({ "sourceId": src.id, "sourceName": src.name, "items": ar_items }),
-                                ttl,
+                                ttl, scope.clone(),
                             );
-                            st_cl.media_cache.insert(
+                            st_cl.media_cache.insert_scoped(
                                 ck_al,
                                 json!({ "sourceId": src.id, "sourceName": src.name, "items": al_items }),
-                                ttl,
+                                ttl, scope.clone(),
                             );
                         }
                         (s_items, ar_items, al_items, false)
                     };
 
+                if !scope.current() {return;}
                 let line = json!({
                     "sourceId": src.id,
                     "sourceName": src.name,

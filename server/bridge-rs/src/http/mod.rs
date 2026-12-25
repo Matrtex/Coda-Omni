@@ -5,6 +5,7 @@ pub mod bootstrap;
 pub mod discovery;
 mod image_cache;
 mod media;
+mod media_detail_page;
 mod media_lyrics;
 mod media_match;
 mod media_playback;
@@ -12,6 +13,7 @@ mod media_quality;
 mod media_recommend;
 mod media_search;
 pub mod network;
+mod playback_session;
 mod plugins;
 pub mod proxy;
 mod sources;
@@ -19,6 +21,7 @@ mod sync;
 pub mod update;
 
 use crate::domain::auth_store::AuthSessionStore;
+use crate::domain::session_scope::Scope;
 use crate::domain::models::BRIDGE_VERSION;
 use crate::http::network::NetworkProxyManager;
 use crate::http::proxy::ProxyTicketStore;
@@ -40,7 +43,7 @@ use tower_http::cors::{Any, CorsLayer};
 
 /// 轻量并发安全内存 TTL 缓存，加速热搜词、详情与重复聚合检索，避免高频重复穿透慢速上游。
 pub struct MediaResponseCache {
-    entries: Mutex<HashMap<String, (Instant, Value)>>,
+    entries: Mutex<HashMap<String, (Instant, Value, Scope)>>,
     max_entries: usize,
 }
 
@@ -53,11 +56,15 @@ impl MediaResponseCache {
     }
 
     pub fn get(&self, key: &str) -> Option<Value> {
+        self.get_scoped(key).map(|(value, _)| value)
+    }
+
+    fn get_scoped(&self, key: &str) -> Option<(Value, Scope)> {
         let now = Instant::now();
         let mut map = self.entries.lock().ok()?;
-        if let Some((expires_at, val)) = map.get(key) {
-            if *expires_at > now {
-                return Some(val.clone());
+        if let Some((expires_at, val, scope)) = map.get(key) {
+            if *expires_at > now && scope.current() {
+                return Some((val.clone(), scope.clone()));
             }
             map.remove(key);
         }
@@ -65,10 +72,15 @@ impl MediaResponseCache {
     }
 
     pub fn insert(&self, key: String, value: Value, ttl: Duration) {
+        self.insert_scoped(key, value, ttl, Scope::default());
+    }
+
+    fn insert_scoped(&self, key: String, value: Value, ttl: Duration, scope: Scope) {
         let Ok(mut map) = self.entries.lock() else { return };
+        if !scope.current() { return; }
         let now = Instant::now();
         if map.len() >= self.max_entries {
-            map.retain(|_, (exp, _)| *exp > now);
+            map.retain(|_, (exp, _, scope)| *exp > now && scope.current());
             if map.len() >= self.max_entries {
                 let drop_n = (self.max_entries / 3).max(1);
                 let keys: Vec<String> = map.keys().take(drop_n).cloned().collect();
@@ -77,12 +89,18 @@ impl MediaResponseCache {
                 }
             }
         }
-        map.insert(key, (now + ttl, value));
+        map.insert(key, (now + ttl, value, scope));
     }
 
     pub fn clear(&self) {
         if let Ok(mut map) = self.entries.lock() {
             map.clear();
+        }
+    }
+
+    pub fn remove_prefix(&self, prefix: &str) {
+        if let Ok(mut map) = self.entries.lock() {
+            map.retain(|k, _| !k.starts_with(prefix));
         }
     }
 }
@@ -180,6 +198,7 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/sources", get(sources::list_sources))
         .route("/api/sources/{id}/invoke", post(sources::invoke_source))
         .route("/api/sources/{id}/library", get(sources::get_source_library))
+        .route("/api/sources/{id}/liked-songs", get(sources::get_source_liked_songs_page))
         .route("/api/auth/summary", get(auth::get_auth_summary))
         .route("/api/sources/{id}/auth/state", get(auth::get_source_auth_state))
         .route("/api/sources/{id}/auth/qr/create", post(auth::create_qr_login))
@@ -201,6 +220,7 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/recommend/stream", get(media_recommend::recommend_stream))
         .route("/api/comments", post(media::resolve_comments))
         .route("/api/detail", post(media::resolve_detail))
+        .route("/api/detail/page", post(media_detail_page::resolve_detail_page))
         .route("/api/search/hot", get(media_lyrics::hot_search_keywords))
         .route("/api/aggregate/search", post(media_search::aggregate_search))
         .route("/api/aggregate/search/stream", post(media_search::aggregate_search_stream))
@@ -217,6 +237,10 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .layer(DefaultBodyLimit::max(25 * 1024 * 1024))
         .layer(cors)
         .with_state(state)
+}
+
+fn scoped_response(scope:&Scope,payload:Value)->Response {
+    if scope.current(){ok(payload)} else {err_resp(StatusCode::CONFLICT,"账号已变化，请重新载入")}
 }
 
 pub(crate) fn ok(val: Value) -> Response {
@@ -246,6 +270,8 @@ async fn health(State(st): State<Arc<BridgeState>>) -> Response {
         "nativeAuthV2": true,
         "playlistGrouping": true,
         "strictSourcePlayback": true,
+        "pagedLibrary": true,
+        "strictSourceDetail": true,
         "platformProfiles": true,
         "builtinPlatformCount": 0,
         "pluginCount": st.plugin_manager.list_plugins().len(),

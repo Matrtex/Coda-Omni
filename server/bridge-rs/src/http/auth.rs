@@ -118,6 +118,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
     } else {
         json!({ "supported": false })
     };
+    let scope = st.auth_store.scope(source_id);
     let saved = st.auth_store.get(source_id);
     let mut logged_in = saved.is_some();
     let mut profile = saved.as_ref().and_then(|s| s.profile.clone());
@@ -136,7 +137,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
             {
                 let (p, m) = fetch_profile_and_membership(st, source_id, &sess.credentials).await;
                 if p.is_some() || m.is_some() {
-                    st.auth_store.update_profile(source_id, p.clone(), m.clone());
+                    st.auth_store.update_current_profile(source_id, &scope, p.clone(), m.clone());
                     profile = p.or(profile);
                     membership = m.or(membership);
                 }
@@ -161,6 +162,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
         .or_else(|| src.palette.as_ref().map(|p| p[0].as_str()))
         .unwrap_or("#5E9EFF");
 
+    if !scope.current() { return json!({ "enabled": enabled, "loggedIn": false }); }
     json!({
         "sourceId": source_id,
         "pluginId": src.plugin_id,

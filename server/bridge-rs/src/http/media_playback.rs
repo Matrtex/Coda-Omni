@@ -4,7 +4,7 @@ pub(crate) use super::media_match::{is_suspiciously_short_audio_bytes, score_cro
 use super::media_quality::{
     build_platform_quality_tiers, classify_unavailable_error, qualities_from_profile,
 };
-use super::{ok, BridgeState};
+use super::BridgeState;
 use crate::domain::models::{extract_artist_text, PluginEnableMode};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use super::playback_session::PlaybackSession;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,24 +26,6 @@ pub(crate) struct PlaybackBody {
     allow_quality_downgrade: Option<bool>,
 }
 
-fn attach_proxy_ticket(st: &BridgeState, audio: &mut Value) {
-    let Some(obj) = audio.as_object_mut() else { return };
-    let Some(url) = obj.get("url").and_then(|v| v.as_str()).map(|s| s.to_string()) else { return };
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return;
-    }
-    let mut map: HashMap<String, String> = HashMap::new();
-    if let Some(hdrs) = obj.get("headers").and_then(|v| v.as_object()) {
-        for (k, v) in hdrs {
-            if let Some(s) = v.as_str() {
-                map.insert(k.clone(), s.to_string());
-            }
-        }
-    }
-    let ticket = st.proxy_tickets.issue(url, map);
-    obj.insert("proxiedUrl".to_string(), Value::String(format!("/api/proxy/audio?ticket={ticket}")));
-}
-
 fn is_trial_audio(audio: &Value) -> bool {
     audio.get("isTrial").and_then(|v| v.as_bool()).unwrap_or(false)
 }
@@ -52,7 +34,7 @@ const SINGLE_AUDIO_TIMEOUT_MS: u64 = 4_500;
 const FALLBACK_SEARCH_TIMEOUT_MS: u64 = 2_800;
 const FALLBACK_RESOLVE_TIMEOUT_MS: u64 = 3_200;
 const AUDIO_HEAD_PROBE_TIMEOUT_MS: u64 = 1_800;
-const PLAYBACK_CACHE_TTL_SECS: u64 = 180;
+
 
 enum AudioProbeStatus {
     Valid,
@@ -269,6 +251,9 @@ async fn resolve_ranked_batch(
                 best_full = Some((score, audio));
             }
         } else if !require_full_only && trial_fallback.is_none() {
+            if let Some(obj) = audio.as_object_mut() {
+                obj.insert("matchedSourceId".to_owned(), Value::String(cand_id));
+            }
             trial_fallback = Some(audio);
         }
     }
@@ -429,72 +414,38 @@ pub(crate) async fn resolve_playback(
     let rt = st.plugin_manager.get_source_runtime(source_id);
     let source_name = rt.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| source_id.to_string());
     let available_qualities = qualities_from_profile(rt.as_ref().and_then(|r| r.profile.as_ref()));
-    let mode_tag = if allow_cross { "cross" } else if allow_downgrade { "strict" } else { "exact" };
+    let session = PlaybackSession::new(&st, source_id, &source_name, &available_qualities, allow_cross);
+    let mode_tag = match (allow_cross, allow_downgrade) {
+        (true, true) => "cross",
+        (true, false) => "cross_exact",
+        (false, true) => "strict",
+        (false, false) => "exact",
+    };
     let cache_key = (!source_id.is_empty() && !song_id.is_empty())
-        .then(|| format!("playback:{mode_tag}:{}:{}:{}", source_id.to_ascii_lowercase(), song_id, requested));
+        .then(|| json!(["playback", mode_tag, source_id, song_id, requested]).to_string());
 
-    if let Some(key) = cache_key.as_deref() {
-        if let Some(mut cached) = st.media_cache.get(key) {
-            attach_proxy_ticket(&st, &mut cached);
-            let status = if is_trial_audio(&cached) { "trial_only" } else { "playable" };
-            return ok(json!({
-                "status": status,
-                "audio": cached,
-                "sourceId": source_id,
-                "sourceName": source_name,
-                "availableQualities": available_qualities,
-            }));
-        }
+    if let Some((cached, grant)) = cache_key.as_deref().and_then(|key| st.media_cache.get_scoped(key)) {
+        return session.respond(cached, grant, None);
     }
 
     // 1. 严格优先歌曲原来源插件：默认绝不跨平台或切 UGC 翻唱，避免曲目信息与音源错位
     let primary = resolve_from_single_plugin(&st, source_id, &body.song, &requested, allow_downgrade, target_duration_ms).await;
     match primary {
-        Ok(mut audio) => {
+        Ok(audio) => {
             if !is_trial_audio(&audio) {
-                if let Some(key) = cache_key {
-                    st.media_cache.insert(key, audio.clone(), Duration::from_secs(PLAYBACK_CACHE_TTL_SECS));
-                }
-                attach_proxy_ticket(&st, &mut audio);
-                return ok(json!({
-                    "status": "playable",
-                    "audio": audio,
-                    "sourceId": source_id,
-                    "sourceName": source_name,
-                    "availableQualities": available_qualities,
-                }));
+                return session.respond(audio, session.primary.clone(), cache_key);
             }
             if allow_cross {
-                if let Some(mut full) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, true).await {
-                    if let Some(key) = cache_key {
-                        st.media_cache.insert(key, full.clone(), Duration::from_secs(PLAYBACK_CACHE_TTL_SECS));
-                    }
-                    attach_proxy_ticket(&st, &mut full);
-                    return ok(json!({
-                        "status": "playable",
-                        "audio": full,
-                        "sourceId": source_id,
-                        "sourceName": source_name,
-                        "availableQualities": available_qualities,
-                    }));
+                if let Some(full) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, true).await {
+                    return session.matched(full, cache_key);
                 }
             }
-            attach_proxy_ticket(&st, &mut audio);
-            return ok(json!({
-                "status": "trial_only",
-                "reason": "trial_only",
-                "message": format!("{source_name} 当前仅返回试听片段（受平台版权或会员限制）"),
-                "audio": audio,
-                "sourceId": source_id,
-                "sourceName": source_name,
-                "availableQualities": available_qualities,
-            }));
+            return session.respond(audio, session.primary.clone(), None);
         }
         Err((reason, message)) if !allow_cross => {
             if rt.is_none() {
-                if let Some(mut lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
-                    attach_proxy_ticket(&st, &mut lx_audio);
-                    return ok(json!({ "status": "playable", "audio": lx_audio, "sourceId": source_id, "sourceName": source_name }));
+                if let Some(lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
+                    return session.respond(lx_audio, session.primary.clone(), None);
                 }
             }
             return unavailable_resp(source_id, &source_name, reason, message, &available_qualities);
@@ -503,20 +454,8 @@ pub(crate) async fn resolve_playback(
     }
 
     // 2. 仅当调用方显式开启 allowCrossSourceFallback 时，才尝试跨插件原唱匹配与自定义音源
-    if let Some(mut fallback) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, false).await {
-        if !is_trial_audio(&fallback) {
-            if let Some(key) = cache_key {
-                st.media_cache.insert(key, fallback.clone(), Duration::from_secs(PLAYBACK_CACHE_TTL_SECS));
-            }
-        }
-        attach_proxy_ticket(&st, &mut fallback);
-        return ok(json!({
-            "status": if is_trial_audio(&fallback) { "trial_only" } else { "playable" },
-            "audio": fallback,
-            "sourceId": source_id,
-            "sourceName": source_name,
-            "availableQualities": available_qualities,
-        }));
+    if let Some(fallback) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, false).await {
+        return session.matched(fallback, cache_key);
     }
 
     for src in st.plugin_manager.list_foreign_playback_sources(source_id) {
@@ -540,15 +479,13 @@ pub(crate) async fn resolve_playback(
                 if let Some(obj) = audio.as_object_mut() {
                     obj.insert("resolvedBy".to_string(), Value::String(src.name));
                 }
-                attach_proxy_ticket(&st, &mut audio);
-                return ok(json!({ "status": "playable", "audio": audio, "sourceId": source_id, "sourceName": source_name }));
+                return session.foreign(audio, &src.source_id, None);
             }
         }
     }
 
-    if let Some(mut lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
-        attach_proxy_ticket(&st, &mut lx_audio);
-        return ok(json!({ "status": "playable", "audio": lx_audio, "sourceId": source_id, "sourceName": source_name }));
+    if let Some(lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
+        return session.respond(lx_audio, session.primary.clone(), None);
     }
 
     unavailable_resp(

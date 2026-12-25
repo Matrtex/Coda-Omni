@@ -1,0 +1,233 @@
+// 歌单、专辑与歌手歌曲/专辑严格单源分页详情路由：优先调用插件分页方法，旧插件自动切片回退。
+
+use super::{err_resp, media, ok, BridgeState};
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+
+const DETAIL_PAGE_TIMEOUT_MS: u64 = 10_000;
+const DETAIL_PAGE_CACHE_TTL_SECS: u64 = 300;
+
+#[derive(Deserialize)]
+pub(crate) struct DetailPageBody {
+    #[serde(rename = "sourceId")]
+    source_id: String,
+    kind: String,
+    id: String,
+    name: Option<String>,
+    artist: Option<String>,
+    #[serde(default)]
+    offset: usize,
+    limit: Option<usize>,
+    #[serde(default)]
+    refresh: bool,
+}
+
+fn page_spec(kind: &str) -> Option<(&'static str, &'static str, &'static [&'static str], usize)> {
+    match kind {
+        "playlist" => Some(("getPlaylistTracksPage", "playlist", &["items", "tracks", "songs"], 50)),
+        "artist_songs" => Some(("getArtistSongs", "artist", &["items", "hotSongs", "songs"], 50)),
+        "artist_albums" => Some(("getArtistAlbums", "artist", &["items", "albums"], 30)),
+        "album" => Some(("getAlbumTracksPage", "album", &["items", "songs", "tracks"], 50)),
+        _ => None,
+    }
+}
+
+fn extract_items(raw: &Value, fields: &[&str]) -> Option<Vec<Value>> {
+    fields.iter().find_map(|key| raw.get(*key).and_then(Value::as_array).cloned())
+}
+
+fn extract_meta(raw: &Value, kind: &str) -> Value {
+    if kind == "playlist" {
+        json!({
+            "name": raw.get("name").and_then(Value::as_str).unwrap_or(""),
+            "coverUrl": raw.get("coverUrl").and_then(Value::as_str).unwrap_or(""),
+            "description": raw.get("description").and_then(Value::as_str).unwrap_or(""),
+            "trackCount": raw.get("trackCount").or_else(|| raw.get("total")).and_then(Value::as_u64).unwrap_or(0),
+        })
+    } else {
+        json!({})
+    }
+}
+
+/// 严格路由至指定平台 sourceId，绝不静默跨平台替代，保证歌手曲库与歌单分页身份一致。
+pub(crate) async fn resolve_detail_page(
+    State(st): State<Arc<BridgeState>>,
+    Json(body): Json<DetailPageBody>,
+) -> Response {
+    let Some((paged_method, detail_kind, fields, default_limit)) = page_spec(&body.kind) else {
+        return err_resp(StatusCode::BAD_REQUEST, "未知分页详情类型 kind");
+    };
+    let source_id = body.source_id.trim().to_string();
+    let Some(rt) = st.plugin_manager.get_source_runtime(&source_id) else {
+        return err_resp(StatusCode::NOT_FOUND, format!("音源未启用或不存在: {source_id}"));
+    };
+    let src_name = rt.name.clone();
+    let limit = body.limit.unwrap_or(default_limit).clamp(1, 200);
+    let offset = body.offset;
+    let scope = st.auth_store.scope(&source_id);
+    let epoch = if body.kind == "playlist" {
+        st.auth_store.get(&source_id).map(|s| s.updated_at).unwrap_or(0)
+    } else {
+        0
+    };
+    let scope_prefix = format!(
+        "detailpage:{}:{}:{}:{}:",
+        body.kind,
+        source_id.to_ascii_lowercase(),
+        epoch,
+        body.id.trim()
+    );
+    let cache_key = format!(
+        "{scope_prefix}{}:{}:{}:{}",
+        body.name.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
+        body.artist.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
+        offset,
+        limit
+    );
+    if body.refresh {
+        st.media_cache.remove_prefix(&scope_prefix);
+    } else if let Some(cached) = st.media_cache.get(&cache_key) {
+        return ok(cached);
+    }
+
+    let entity = json!({
+        "id": body.id.trim(),
+        "sourceId": source_id,
+        "name": body.name.as_deref().unwrap_or(""),
+        "artist": body.artist.as_deref().unwrap_or(""),
+    });
+
+    // 1. 优先调用现代插件分页方法 catalog@1.{paged_method}(entity, offset, limit)
+    if rt.capabilities.iter().any(|c| c == "catalog@1") {
+        let called = tokio::time::timeout(
+            Duration::from_millis(DETAIL_PAGE_TIMEOUT_MS),
+            st.plugin_manager.invoke_capability(
+                &source_id,
+                "catalog@1",
+                paged_method,
+                &[entity, json!(offset), json!(limit), json!(body.refresh)],
+            ),
+        )
+        .await;
+        if let Ok(Ok(raw)) = called {
+            if let Some(mut items) = extract_items(&raw, fields) {
+                for item in &mut items {
+                    media::tag_and_rewrite_item(item, &source_id, &src_name);
+                }
+                let count = items.len();
+                let next_offset = raw
+                    .get("nextOffset")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize)
+                    .unwrap_or(offset.saturating_add(count));
+                let total = raw
+                    .get("total")
+                    .or_else(|| raw.get("trackCount"))
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize)
+                    .unwrap_or(next_offset)
+                    .max(next_offset);
+                let has_more = raw
+                    .get("hasMore")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(count > 0 && next_offset < total);
+                let payload = json!({
+                    "sourceId": source_id,
+                    "kind": body.kind,
+                    "id": body.id.trim(),
+                    "items": items,
+                    "total": total,
+                    "offset": offset,
+                    "limit": limit,
+                    "nextOffset": next_offset,
+                    "hasMore": has_more,
+                    "meta": extract_meta(&raw, &body.kind),
+                });
+                st.media_cache.insert_scoped(
+                    cache_key,
+                    payload.clone(),
+                    Duration::from_secs(DETAIL_PAGE_CACHE_TTL_SECS), scope.clone(),
+                );
+                return super::scoped_response(&scope, payload);
+            }
+        }
+    }
+
+    // 2. 旧插件自动回退：复用同源完整详情缓存切片，保证接口行为完全一致
+    let full_key = format!(
+        "detail:{detail_kind}:{}:{}:{}:{}:{}",
+        source_id.to_ascii_lowercase(),
+        epoch,
+        body.id.trim(),
+        body.name.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
+        body.artist.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
+    );
+    let detail_opt = if let Some(cached) = (!body.refresh).then(|| st.media_cache.get(&full_key)).flatten() {
+        Some(cached)
+    } else {
+        let fetched = media::invoke_detail_on_source(
+            &st,
+            &source_id,
+            detail_kind,
+            body.id.trim(),
+            body.name.as_deref(),
+            body.artist.as_deref(),
+        )
+        .await;
+        if let Some(ref d) = fetched {
+            if detail_kind != "playlist" || media::playlist_complete(d) {
+                st.media_cache
+                    .insert_scoped(full_key, d.clone(), Duration::from_secs(DETAIL_PAGE_CACHE_TTL_SECS), scope.clone());
+            }
+        }
+        fetched
+    };
+
+    let Some(detail) = detail_opt else {
+        return ok(json!({
+            "sourceId": source_id,
+            "kind": body.kind,
+            "id": body.id.trim(),
+            "items": [],
+            "total": 0,
+            "offset": offset,
+            "limit": limit,
+            "nextOffset": offset,
+            "hasMore": false,
+            "meta": {},
+        }));
+    };
+
+    let mut all = extract_items(&detail, fields).unwrap_or_default();
+    for item in &mut all {
+        media::tag_and_rewrite_item(item, &source_id, &src_name);
+    }
+    let total = all.len();
+    let start = offset.min(total);
+    let end = start.saturating_add(limit).min(total);
+    let slice = all[start..end].to_vec();
+    let payload = json!({
+        "sourceId": source_id,
+        "kind": body.kind,
+        "id": body.id.trim(),
+        "items": slice,
+        "total": total,
+        "offset": start,
+        "limit": limit,
+        "nextOffset": end,
+        "hasMore": end < total,
+        "meta": extract_meta(&detail, &body.kind),
+    });
+    st.media_cache.insert_scoped(
+        cache_key,
+        payload.clone(),
+        Duration::from_secs(DETAIL_PAGE_CACHE_TTL_SECS), scope.clone(),
+    );
+    super::scoped_response(&scope, payload)
+}

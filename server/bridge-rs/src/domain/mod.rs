@@ -2,3 +2,4 @@
 
 pub mod auth_store;
 pub mod models;
+pub(crate) mod session_scope;

@@ -1,5 +1,6 @@
 // 平台账号凭据持久化存储与轻量无外部图像库 QR 二维码 PNG/SVG 生成器。
 
+use super::session_scope::{Scope, SessionScopes};
 use crate::domain::models::now_ms;
 use base64::{engine::general_purpose::STANDARD as B64_STD, Engine};
 use flate2::write::ZlibEncoder;
@@ -27,6 +28,8 @@ pub struct SavedAuthSession {
 pub struct AuthSessionStore {
     file_path: PathBuf,
     sessions: RwLock<HashMap<String, SavedAuthSession>>,
+    scopes: SessionScopes,
+    persist_lock: std::sync::Mutex<()>,
 }
 
 impl AuthSessionStore {
@@ -39,10 +42,21 @@ impl AuthSessionStore {
         Self {
             file_path,
             sessions: RwLock::new(sessions),
+            scopes: SessionScopes::default(),
+            persist_lock: std::sync::Mutex::default(),
         }
     }
 
+    pub(crate) fn scope(&self, source_id: &str) -> Scope {
+        self.scopes.snapshot(source_id)
+    }
+
+    pub(crate) fn invalidate(&self, source_id: &str) {
+        self.scopes.revoke(source_id);
+    }
+
     fn persist(&self) {
+        let _guard = self.persist_lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Ok(map) = self.sessions.read() {
             if let Ok(text) = serde_json::to_string_pretty(&*map) {
                 let _ = fs::write(&self.file_path, text);
@@ -69,6 +83,7 @@ impl AuthSessionStore {
         membership: Option<Value>,
     ) {
         if let Ok(mut map) = self.sessions.write() {
+            self.invalidate(source_id);
             map.insert(
                 source_id.to_string(),
                 SavedAuthSession {
@@ -82,8 +97,26 @@ impl AuthSessionStore {
         self.persist();
     }
 
-    pub fn update_profile(&self, source_id: &str, profile: Option<Value>, membership: Option<Value>) {
+    pub fn update_profile(
+        &self,
+        source_id: &str,
+        profile: Option<Value>,
+        membership: Option<Value>,
+    ) {
+        self.update_current_profile(source_id, &self.scope(source_id), profile, membership);
+    }
+
+    pub(crate) fn update_current_profile(
+        &self,
+        source_id: &str,
+        scope: &Scope,
+        profile: Option<Value>,
+        membership: Option<Value>,
+    ) {
         if let Ok(mut map) = self.sessions.write() {
+            if !scope.current() {
+                return;
+            }
             if let Some(entry) = map.get_mut(source_id) {
                 if profile.is_some() {
                     entry.profile = profile;
@@ -98,8 +131,15 @@ impl AuthSessionStore {
     }
 
     pub fn remove(&self, source_id: &str) {
+        self.remove_many([source_id.to_owned()]);
+    }
+
+    pub(crate) fn remove_many(&self, ids: impl IntoIterator<Item = String>) {
         if let Ok(mut map) = self.sessions.write() {
-            map.remove(source_id);
+            for id in ids {
+                self.invalidate(&id);
+                map.remove(&id);
+            }
         }
         self.persist();
     }

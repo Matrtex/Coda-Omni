@@ -132,7 +132,9 @@ pub(crate) async fn hot_search_keywords(
         .collect();
 
     let mut handles = Vec::with_capacity(targets.len());
+    let mut scope=crate::domain::session_scope::Scope::default();
     for src in targets {
+        scope.include(&st.auth_store.scope(&src.id));
         let st_cl = st.clone();
         handles.push(tokio::spawn(async move {
             tokio::time::timeout(
@@ -168,9 +170,9 @@ pub(crate) async fn hot_search_keywords(
     }
     if !merged.is_empty() {
         let cache_val = Value::Array(merged.iter().cloned().map(Value::String).collect());
-        st.media_cache.insert(cache_key, cache_val, Duration::from_secs(180));
+        st.media_cache.insert_scoped(cache_key, cache_val, Duration::from_secs(180),scope.clone());
     }
     shuffle_slice(&mut merged);
     merged.truncate(24);
-    ok(json!({ "sourceId": source_id, "keywords": merged }))
+    super::scoped_response(&scope, json!({ "sourceId": source_id, "keywords": merged }))
 }
