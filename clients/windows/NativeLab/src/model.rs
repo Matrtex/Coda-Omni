@@ -272,6 +272,9 @@ impl Model {
                     self.lyrics.reset(self.active() as f32 * ROW);
                 }
                 self.stage.set_open(!self.stage.open);
+                if self.stage.open {
+                    self.request_qualities();
+                }
             }
             Action::Grab => self.stage.set_open(false),
             Action::Toggle => {
@@ -318,6 +321,7 @@ impl Model {
             _ => {}
         }
         if old != self.index() {
+            self.online.local_notes.clear();
             self.shell.micro.interrupt(old, self.crossfade);
             self.previous = old;
             self.crossfade = 0.;
@@ -470,6 +474,9 @@ impl Model {
         }
         self.seek = None;
     }
+    pub fn horizontal_wheel(&mut self, rows: f32) {
+        self.mosaic.glide.wheel_axis(rows, &mut self.velocity, true);
+    }
     pub fn wheel(&mut self, rows: f32, h: f32) {
         if self.scroll_overlay(rows) {
             return;
@@ -518,6 +525,7 @@ impl Model {
         }
         dirty |= self.update_shell(dt);
         if old != self.index() {
+            self.online.local_notes.clear();
             self.up(0., 0., true);
             self.shell.micro.interrupt(old, self.crossfade);
             self.previous = old;

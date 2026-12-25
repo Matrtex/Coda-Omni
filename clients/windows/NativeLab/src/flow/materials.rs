@@ -1,4 +1,4 @@
-// 复用 384 像素的连续圆角唱片和独立模糊倒影，统一台面光照与视口渐隐。
+// 复用 384 像素的连续圆角唱片和独立模糊倒影，按明暗主题统一台面光照与视口渐隐。
 use crate::{
     art,
     paint::{rect, rgba, Paint, Rect},
@@ -12,6 +12,66 @@ use windows::{
     },
 };
 use windows_numerics::{Matrix3x2, Vector2};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct StagePalette {
+    pub(super) glow_opacity: f32,
+    pub(super) floor_rgb: u32,
+    pub(super) floor_stops: [(f32, u8); 4],
+    pub(super) horizon_alpha: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct FallbackPalette {
+    pub(super) bg_start: u32,
+    pub(super) bg_end: u32,
+    pub(super) mark_rgb: u32,
+    pub(super) border_alpha: f32,
+    pub(super) ring_alpha: f32,
+    pub(super) dot_alpha: f32,
+}
+
+/// 封面流 90° 镜面台面与中心环境光在深浅主题下的精确光学配色（PR #15 / #49）。
+pub(super) const fn stage_palette(light: bool) -> StagePalette {
+    if light {
+        StagePalette {
+            glow_opacity: 0.10,
+            floor_rgb: 0x141518,
+            floor_stops: [(0., 0), (0.22, 13), (0.58, 5), (1., 0)],
+            horizon_alpha: 10. / 255.,
+        }
+    } else {
+        StagePalette {
+            glow_opacity: 0.16,
+            floor_rgb: 0xffffff,
+            floor_stops: [(0., 0), (0.22, 18), (0.58, 6), (1., 0)],
+            horizon_alpha: 0.,
+        }
+    }
+}
+
+/// 封面加载前的克制中性占位材质配色，与正式端 CoverFlowTextureBuilder.cs 对齐（PR #49）。
+pub(super) const fn fallback_palette(light: bool) -> FallbackPalette {
+    if light {
+        FallbackPalette {
+            bg_start: 0xeceef2,
+            bg_end: 0xe1e4ea,
+            mark_rgb: 0x000000,
+            border_alpha: 0x16 as f32 / 255.,
+            ring_alpha: 0x1c as f32 / 255.,
+            dot_alpha: 0x14 as f32 / 255.,
+        }
+    } else {
+        FallbackPalette {
+            bg_start: 0x181a20,
+            bg_end: 0x12141a,
+            mark_rgb: 0xffffff,
+            border_alpha: 0x16 as f32 / 255.,
+            ring_alpha: 0x1a as f32 / 255.,
+            dot_alpha: 0x12 as f32 / 255.,
+        }
+    }
+}
 
 fn v(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
@@ -69,13 +129,16 @@ fn mask(dc: &ID2D1DeviceContext, bounds: Rect, brush: &ID2D1LinearGradientBrush)
 
 pub(super) struct Stage {
     rect: Rect,
+    light: bool,
     glow: ID2D1RadialGradientBrush,
     floor: ID2D1LinearGradientBrush,
+    horizon: Option<ID2D1SolidColorBrush>,
     fade: ID2D1LinearGradientBrush,
 }
 
 impl Stage {
-    fn new(dc: &ID2D1DeviceContext, area: Rect) -> Result<Self> {
+    fn new(dc: &ID2D1DeviceContext, area: Rect, light: bool) -> Result<Self> {
+        let pal = stage_palette(light);
         let mid = v((area.left + area.right) * 0.5, area.bottom * 0.5 + 64.);
         let glow = unsafe {
             dc.CreateRadialGradientBrush(
@@ -93,19 +156,24 @@ impl Stage {
             )?
         };
         unsafe {
-            glow.SetOpacity(0.16);
+            glow.SetOpacity(pal.glow_opacity);
         }
+        let floor_stops = pal
+            .floor_stops
+            .map(|(pos, alpha)| (pos, pal.floor_rgb, alpha));
         let floor = linear(
             dc,
             v(0., area.bottom - 148.),
             v(0., area.bottom),
-            &[
-                (0., 0xffffff, 0),
-                (0.22, 0xffffff, 18),
-                (0.58, 0xffffff, 6),
-                (1., 0, 0),
-            ],
+            &floor_stops,
         )?;
+        let horizon = if pal.horizon_alpha > 0. {
+            Some(unsafe {
+                dc.CreateSolidColorBrush(&rgba(pal.floor_rgb, pal.horizon_alpha), None)?
+            })
+        } else {
+            None
+        };
         let fade = linear(
             dc,
             v(area.left, 0.),
@@ -121,21 +189,35 @@ impl Stage {
         )?;
         Ok(Self {
             rect: area,
+            light,
             glow,
             floor,
+            horizon,
             fade,
         })
     }
     fn begin(&self, dc: &ID2D1DeviceContext) -> Result<()> {
         unsafe {
             dc.FillRectangle(&self.rect, &self.glow);
+            let floor_top = self.rect.bottom - 148.;
             dc.FillRectangle(
                 &Rect {
-                    top: self.rect.bottom - 148.,
+                    top: floor_top,
                     ..self.rect
                 },
                 &self.floor,
             );
+            if let Some(line) = &self.horizon {
+                dc.FillRectangle(
+                    &Rect {
+                        left: self.rect.left,
+                        top: floor_top,
+                        right: self.rect.right,
+                        bottom: floor_top + 1.,
+                    },
+                    line,
+                );
+            }
         }
         mask(dc, self.rect, &self.fade)
     }
@@ -156,7 +238,7 @@ pub(super) struct Pair {
 }
 
 impl Materials {
-    pub(super) fn begin(&mut self, p: &Paint, area: Rect) -> Result<()> {
+    pub(super) fn begin(&mut self, p: &Paint, area: Rect, light: bool) -> Result<()> {
         unsafe {
             if self.offscreen.is_none() {
                 let device = p.dc.GetDevice()?;
@@ -164,8 +246,12 @@ impl Materials {
                 dc.SetDpi(96., 96.);
                 self.offscreen = Some(dc);
             }
-            if self.stage.as_ref().is_none_or(|s| s.rect != area) {
-                self.stage = Some(Stage::new(&p.dc, area)?);
+            if self
+                .stage
+                .as_ref()
+                .is_none_or(|s| s.rect != area || s.light != light)
+            {
+                self.stage = Some(Stage::new(&p.dc, area, light)?);
             }
         }
         self.stage.as_ref().unwrap().begin(&p.dc)
@@ -231,14 +317,12 @@ impl Pair {
         let inner = rect(14., 14., 356., 356.);
         let bounds = rect(0., 0., 384., 384.);
         let shape = p.squircle(inner, 28.)?;
+        let pal = fallback_palette(light);
         let bg = linear(
             dc,
             v(14., 14.),
             v(370., 370.),
-            &[
-                (0., if light { 0xeceef2 } else { 0x181a20 }, 255),
-                (1., if light { 0xe1e4ea } else { 0x12141a }, 255),
-            ],
+            &[(0., pal.bg_start, 255), (1., pal.bg_end, 255)],
         )?;
         let fade = linear(
             dc,
@@ -257,8 +341,9 @@ impl Pair {
         )?;
         let contact = linear(dc, v(0., 363.), v(0., 370.), &[(0., 0, 0), (1., 0, 50)])?;
         unsafe {
-            let mark =
-                dc.CreateSolidColorBrush(&rgba(if light { 0 } else { 0xffffff }, 0.1), None)?;
+            let border = dc.CreateSolidColorBrush(&rgba(pal.mark_rgb, pal.border_alpha), None)?;
+            let ring_brush = dc.CreateSolidColorBrush(&rgba(pal.mark_rgb, pal.ring_alpha), None)?;
+            let dot_brush = dc.CreateSolidColorBrush(&rgba(pal.mark_rgb, pal.dot_alpha), None)?;
             let blur = dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
             blur.SetValue(
                 D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32,
@@ -288,15 +373,14 @@ impl Pair {
                 );
             } else {
                 dc.FillRectangle(&inner, &bg);
-                dc.DrawRectangle(&inner, &mark, 1.5, None);
+                dc.DrawGeometry(&shape, &border, 1.5, None);
                 let ring = |r| D2D1_ELLIPSE {
                     point: v(192., 192.),
                     radiusX: r,
                     radiusY: r,
                 };
-                dc.DrawEllipse(&ring(44.), &mark, 2.5, None);
-                mark.SetOpacity(0.75);
-                dc.FillEllipse(&ring(11.), &mark);
+                dc.DrawEllipse(&ring(44.), &ring_brush, 2.5, None);
+                dc.FillEllipse(&ring(11.), &dot_brush);
             }
             dc.PopLayer();
             dc.EndDraw(None, None)?;

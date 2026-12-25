@@ -32,9 +32,9 @@ impl Scene {
             rect(cx + (x - 180.) * kx, cy + (y - 180.) * ky, w * kx, h * ky)
         };
         let bounds = scale(0., 0., 360., 360.);
-        // 正式版翻转卡未指定 BackdropSource，沿用无取景面层和微边。
+        // 与正式端 FlipCardGlass 一致，使用面板级液态磨砂玻璃面层。
         self.gpu
-            .surface(bounds, 22. * ky, m.light, alpha, Variant::Standalone, 0.)?;
+            .surface(bounds, 22. * ky, m.light, alpha, Variant::Panel, 0.)?;
         let (c, a) = glass::ink(m.light, false);
         let (secondary, b) = glass::ink(m.light, true);
         let p = &self.p;
@@ -84,12 +84,11 @@ impl Scene {
         m.hotspots.push((bounds, Action::Do(Cmd::Block)));
         m.hotspots.push((back, Action::Do(Cmd::Dismiss)));
         if count == 0 {
+            if card.shelf.is_some() && (!shelf || m.online.loading_content()) {
+                return p.loading_compact(m, clip, "正在加载曲目列表…", true, alpha);
+            }
             return p.text(
-                if card.shelf.is_some() && (!shelf || m.online.busy()) {
-                    "正在加载曲目列表…"
-                } else {
-                    "该唱片暂无可展示曲目"
-                },
+                "该唱片暂无可展示曲目",
                 clip,
                 12.5,
                 Center,
@@ -159,9 +158,13 @@ impl Scene {
                 secondary,
                 b * alpha,
             )?;
-            if current && m.playing() {
+            if current {
                 for n in 0..3 {
-                    let h = 5. + (m.time() * 7. + n as f32 * 1.65).sin() * 3.;
+                    let h = if m.playing() {
+                        5. + (m.time() * 7. + n as f32 * 1.65).sin() * 3.
+                    } else {
+                        2.4
+                    };
                     p.fill(
                         scale(272. + n as f32 * 4., top + 21. - h, 2.5, h * 2.),
                         1.2,
@@ -179,6 +182,18 @@ impl Scene {
                 b * alpha,
             )?;
             m.hotspots.push((hit, Action::Do(action)));
+        }
+        if shelf && m.online.loading_content() && count > 0 {
+            let footer_top = 55. + count as f32 * 42. - offset;
+            if footer_top < 346. {
+                p.loading_compact(
+                    m,
+                    scale(16., footer_top, 328., 32.),
+                    "正在加载更多曲目…",
+                    true,
+                    alpha,
+                )?;
+            }
         }
         p.unclip();
         if count > 7 {

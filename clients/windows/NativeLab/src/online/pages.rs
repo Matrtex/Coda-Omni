@@ -1,4 +1,4 @@
-// 对齐分页曲库与详情协议，在兼容桥接上仅按需拉取完整喜欢列表。
+// 对齐分页曲库与详情协议，支持账号隔离、非整页对齐游标、进度汇报与旧桥接 404 回退。
 use super::{
     array,
     content::{shelves, songs},
@@ -14,22 +14,55 @@ pub struct Cursor {
     shelf: Shelf,
     offset: usize,
     albums: Option<usize>,
+    total: Option<usize>,
+    session: Option<(String, String)>,
+    refresh: bool,
 }
 
 impl Online {
+    pub(super) fn session_token(&self, source: &str) -> Option<(String, String)> {
+        self.plugins
+            .iter()
+            .find(|p| p.id == source && !p.lx)
+            .map(|p| (p.owner.clone(), p.epoch.clone()))
+    }
+
+    pub(super) fn session_matches(&self, source: &str, owner: &str, epoch: &str) -> bool {
+        self.plugins
+            .iter()
+            .any(|p| p.id == source && p.enabled && !p.lx && p.owner == owner && p.epoch == epoch)
+    }
+
     pub(super) fn reset_search(&mut self) {
         self.cancel(Group::Search);
         self.has_more = false;
         self.paging_paused = false;
         self.cursor = None;
+        self.page_total = None;
+    }
+
+    pub fn page_progress(&self) -> Option<(usize, usize)> {
+        let total = self.page_total?;
+        if total == 0 {
+            return None;
+        }
+        Some((self.songs.len(), total.max(self.songs.len())))
     }
 
     pub(super) fn start_pages(&mut self, shelf: Shelf) {
         let albums = (shelf.kind == "artist").then_some(0);
+        let session = (shelf.account || shelf.kind == "liked" || shelf.kind == "playlist")
+            .then(|| self.session_token(&shelf.source))
+            .flatten();
+        let total = shelf.track_count.and_then(|n| usize::try_from(n).ok());
+        self.page_total = total;
         self.cursor = Some(Cursor {
             shelf,
             offset: 0,
             albums,
+            total,
+            session,
+            refresh: false,
         });
         self.has_more = true;
         self.more();
@@ -67,6 +100,12 @@ impl Online {
     }
 
     fn commit_page(&mut self, cursor: Cursor, tracks: Vec<super::Song>, albums: Vec<Shelf>) {
+        if let Some((owner, epoch)) = &cursor.session {
+            if !self.session_matches(&cursor.shelf.source, owner, epoch) {
+                self.reset_search();
+                return;
+            }
+        }
         let mut seen: std::collections::HashSet<_> = self
             .songs
             .iter()
@@ -80,30 +119,45 @@ impl Online {
         let mut seen: std::collections::HashSet<_> = self
             .results
             .iter()
-            .map(|s| (s.source.to_lowercase(), s.id.to_lowercase()))
+            .map(|s| (s.kind.clone(), s.source.to_lowercase(), s.id.to_lowercase()))
             .collect();
-        self.results.extend(
-            albums
-                .into_iter()
-                .filter(|s| seen.insert((s.source.to_lowercase(), s.id.to_lowercase()))),
-        );
+        self.results.extend(albums.into_iter().filter(|s| {
+            seen.insert((s.kind.clone(), s.source.to_lowercase(), s.id.to_lowercase()))
+        }));
+        if let Some(total) = cursor.total {
+            self.page_total = Some(
+                self.page_total
+                    .unwrap_or(0)
+                    .max(total)
+                    .max(self.songs.len()),
+            );
+        }
         self.has_more = cursor.offset != usize::MAX || cursor.albums.is_some();
         self.cursor = self.has_more.then_some(cursor);
         self.paging_paused = false;
     }
 }
 
+pub(super) fn fetch_legacy_likes(
+    client: &Client,
+    source: &str,
+) -> Result<(Vec<super::Song>, Option<usize>)> {
+    let root = client.get(&format!("/api/sources/{}/library", escape(source)))?;
+    if !root["likedSongs"].is_array() || !string(&root["error"]).is_empty() {
+        return Err("喜欢列表暂不可用");
+    }
+    let tracks = songs(&root["likedSongs"], source);
+    let total = Some(tracks.len());
+    Ok((tracks, total))
+}
+
 fn fetch(task: &super::engine::Task, mut cursor: Cursor, paged: bool) -> Result<()> {
     let source = &cursor.shelf.source;
     let mut tracks = Vec::new();
     if !paged && cursor.shelf.kind == "liked" {
-        let root = task
-            .http
-            .get(&format!("/api/sources/{}/library", escape(source)))?;
-        if !root["likedSongs"].is_array() || !string(&root["error"]).is_empty() {
-            return Err("喜欢列表暂不可用");
-        }
-        tracks = songs(&root["likedSongs"], source);
+        let (list, total) = fetch_legacy_likes(&task.http, source)?;
+        tracks = list;
+        cursor.total = total;
         cursor.offset = usize::MAX;
     } else if cursor.offset != usize::MAX {
         let kind = if cursor.shelf.kind == "artist" {
@@ -111,12 +165,37 @@ fn fetch(task: &super::engine::Task, mut cursor: Cursor, paged: bool) -> Result<
         } else {
             &cursor.shelf.kind
         };
-        let row = request(&task.http, &cursor.shelf, kind, cursor.offset)?;
+        let row = match request(
+            &task.http,
+            &cursor.shelf,
+            kind,
+            cursor.offset,
+            cursor.refresh,
+        ) {
+            Ok(v) => v,
+            // 兼容旧版 Bridge 未提供 liked-songs 分页接口（404）时回退至完整 /library。
+            Err("当前音乐源不支持此操作") if kind == "liked" && cursor.offset == 0 => {
+                let (list, total) = fetch_legacy_likes(&task.http, source)?;
+                cursor.total = total;
+                cursor.offset = usize::MAX;
+                cursor.refresh = false;
+                return task.deliver(move |o| o.commit_page(cursor, list, vec![]));
+            }
+            Err(e) => return Err(e),
+        };
         tracks = songs(&row["items"], source);
         if tracks.is_empty() && array(&row["items"]).next().is_some() {
             return Err("曲目数据无效");
         }
+        if let Some(total) = row["total"]
+            .as_u64()
+            .or_else(|| row["meta"]["trackCount"].as_u64())
+            .and_then(|n| usize::try_from(n).ok())
+        {
+            cursor.total = Some(cursor.total.unwrap_or(0).max(total));
+        }
         cursor.offset = next(&row, cursor.offset)?.unwrap_or(usize::MAX);
+        cursor.refresh = false;
     }
     if let Some(offset) = cursor.albums.filter(|_| task.active()) {
         // 歌曲到达即可展示。专辑失败时只重试专辑，避免再请求成功的歌曲页。
@@ -125,8 +204,8 @@ fn fetch(task: &super::engine::Task, mut cursor: Cursor, paged: bool) -> Result<
             o.commit_page(applied, tracks, vec![]);
             o.has_more = false;
         })?;
-        let row = request(&task.http, &cursor.shelf, "artist_albums", offset)?;
-        let albums = shelves(&json!({"albums":row["items"]}), source, false);
+        let row = request(&task.http, &cursor.shelf, "artist_albums", offset, false)?;
+        let albums = shelves(&json!({"albums": row["items"]}), source, false);
         cursor.albums = next(&row, offset)?;
         task.deliver(move |o| o.commit_page(cursor, vec![], albums))
     } else {
@@ -134,18 +213,30 @@ fn fetch(task: &super::engine::Task, mut cursor: Cursor, paged: bool) -> Result<
     }
 }
 
-fn request(client: &Client, shelf: &Shelf, kind: &str, offset: usize) -> Result<Value> {
+pub(super) fn request(
+    client: &Client,
+    shelf: &Shelf,
+    kind: &str,
+    offset: usize,
+    refresh: bool,
+) -> Result<Value> {
     let row = if kind == "liked" {
+        let suffix = if refresh { "&refresh=true" } else { "" };
         client.get(&format!(
-            "/api/sources/{}/liked-songs?offset={offset}&limit=50",
+            "/api/sources/{}/liked-songs?offset={offset}&limit=50{suffix}",
             escape(&shelf.source)
         ))?
     } else {
         client.post(
             "/api/detail/page",
             &json!({
-                "sourceId":shelf.source,"kind":kind,"id":shelf.id,"name":shelf.name,
-                "offset":offset,"limit":if kind=="artist_albums" {30}else{50},"refresh":false
+                "sourceId": shelf.source,
+                "kind": kind,
+                "id": shelf.id,
+                "name": shelf.name,
+                "offset": offset,
+                "limit": if kind == "artist_albums" { 30 } else { 50 },
+                "refresh": refresh
             }),
         )?
     };
@@ -158,15 +249,17 @@ fn request(client: &Client, shelf: &Shelf, kind: &str, offset: usize) -> Result<
     Ok(row)
 }
 
-fn next(row: &Value, offset: usize) -> Result<Option<usize>> {
+pub(super) fn next(row: &Value, offset: usize) -> Result<Option<usize>> {
     let count = array(&row["items"]).count();
-    let next = row["nextOffset"]
-        .as_u64()
-        .map(|n| n as usize)
-        .unwrap_or(offset.saturating_add(count));
-    let more = row["hasMore"]
-        .as_bool()
-        .unwrap_or_else(|| row["total"].as_u64().is_some_and(|n| n > next as u64));
+    let next = match row.get("nextOffset").and_then(Value::as_u64) {
+        Some(n) => usize::try_from(n).map_err(|_| "无效的分页游标")?,
+        None => offset.saturating_add(count),
+    };
+    let explicit_more = row["hasMore"].as_bool();
+    let more = match explicit_more {
+        Some(flag) => flag,
+        None => count > 0 && row["total"].as_u64().is_some_and(|n| n > next as u64),
+    };
     if !more {
         return Ok(None);
     }
@@ -179,12 +272,23 @@ fn next(row: &Value, offset: usize) -> Result<Option<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn only_forward_pages_are_accepted() {
+    fn only_forward_and_non_aligned_pages_are_accepted() {
         assert_eq!(
             next(&json!({"items":[1],"hasMore":true,"nextOffset":8}), 7),
             Ok(Some(8))
         );
+        // 非整页对齐：limit=50 实际返回 36 条且 nextOffset=36 时继续从 36 拉取。
+        assert_eq!(
+            next(
+                &json!({"items":vec![1;36],"total":120,"nextOffset":36,"hasMore":true}),
+                0
+            ),
+            Ok(Some(36))
+        );
+        // 省略 hasMore 且为空页时不误报错误游标，而是平稳结束。
+        assert_eq!(next(&json!({"items":[],"total":100}), 0), Ok(None));
         assert!(next(&json!({"items":[1],"hasMore":true,"nextOffset":7}), 7).is_err());
         assert!(next(&json!({"items":[],"hasMore":true,"nextOffset":9}), 7).is_err());
         assert_eq!(next(&json!({"items":[1],"hasMore":false}), 7), Ok(None));
@@ -199,26 +303,70 @@ mod tests {
             id: id.into(),
             ..Default::default()
         };
-        let cursor = |offset| Cursor {
+        let cursor = |offset, total| Cursor {
             shelf: Default::default(),
             offset,
             albums: None,
+            total,
+            session: None,
+            refresh: false,
         };
-        o.commit_page(cursor(2), vec![song("a"), song("B")], vec![]);
+        o.commit_page(cursor(2, Some(10)), vec![song("a"), song("B")], vec![]);
+        assert_eq!(o.page_progress(), Some((2, 10)));
         assert!(o.can_prefetch());
         o.more();
         assert_eq!(o.cursor.as_ref().unwrap().offset, 2);
         assert!(o.has_more && !o.can_prefetch());
-        o.commit_page(cursor(4), vec![song("b"), song("c")], vec![]);
+        o.commit_page(cursor(4, Some(10)), vec![song("b"), song("c")], vec![]);
         assert_eq!(
             o.songs.iter().map(|s| &s.id).collect::<Vec<_>>(),
             ["a", "B", "c"]
         );
+        assert_eq!(o.page_progress(), Some((3, 10)));
         assert!(o.can_prefetch());
         o.page_error("超时");
         assert!(o.has_more && !o.can_prefetch());
         assert_eq!(o.cursor.as_ref().unwrap().offset, 4);
         o.reset_search();
         assert!(!o.has_more);
+        assert_eq!(o.page_progress(), None);
+    }
+
+    #[test]
+    fn account_switch_drops_late_page_result() {
+        use crate::online::{Plugin, Song};
+        let mut o = Online::default();
+        o.plugins.push(Plugin {
+            id: "mock".into(),
+            enabled: true,
+            owner: "user-2".into(),
+            epoch: "2".into(),
+            ..Default::default()
+        });
+        let stale_cursor = Cursor {
+            shelf: Shelf {
+                source: "mock".into(),
+                kind: "liked".into(),
+                account: true,
+                ..Default::default()
+            },
+            offset: 50,
+            albums: None,
+            total: Some(100),
+            session: Some(("user-1".into(), "1".into())),
+            refresh: false,
+        };
+        o.commit_page(
+            stale_cursor,
+            vec![Song {
+                source: "mock".into(),
+                id: "old".into(),
+                ..Default::default()
+            }],
+            vec![],
+        );
+        assert!(o.songs.is_empty());
+        assert!(!o.has_more);
+        assert_eq!(o.page_progress(), None);
     }
 }

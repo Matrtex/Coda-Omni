@@ -9,6 +9,7 @@ use windows::{
     Win32::Graphics::Direct2D::{Common::*, *},
 };
 use windows_numerics::Vector2;
+
 struct Lens {
     body: [u32; 3],
     edge: [u32; 3],
@@ -20,6 +21,7 @@ struct Lens {
     opacity: f32,
     plate: f32,
 }
+
 const LIGHT: Lens = Lens {
     body: [0xf0ffffff, 0x64ffffff, 0xd8f2f6ff],
     edge: [0xffffffff, 0xa4ffffff, 0xccdce6f8],
@@ -84,13 +86,25 @@ fn gradient(p: &Paint, r: Rect, stops: &[(f32, u32)], a: f32, border: bool) -> R
     Ok(())
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Style {
     Slim,
     Stage,
     Volume,
     PillVolume,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Metrics {
+    track_h: f32,
+    bead_alpha: f32,
+    bead_w: f32,
+    bead_h: f32,
+    sheen_h: f32,
+    center: f32,
+    fill: f32,
+}
+
 // 拖动按胶囊中心可移动的区间做反向映射，端点外拖仍精确吸附到 0 和 1。
 pub fn drag_value(x: f32, r: Rect) -> f32 {
     let width = (r.right - r.left).max(1.);
@@ -114,33 +128,30 @@ fn geometry(width: f32, ratio: f32, thumb: f32, visible: bool) -> (f32, f32) {
     (center, fill)
 }
 
-pub fn draw(p: &Paint, m: &mut Model, r: Rect, style: Style, light: bool) -> Result<()> {
+/// 与原版 LiquidProgressBar 对齐轨道厚薄、液珠尺寸、空轨静默态与弧面高光高度。
+fn layout(
+    style: Style,
+    span: f32,
+    ratio: f32,
+    has_span: bool,
+    hover: f32,
+    drag: f32,
+    speed: f32,
+) -> Metrics {
     let slim = style == Style::Slim;
     let pill = style == Style::PillVolume;
     let volume = pill || style == Style::Volume;
-    let lens = if light { &LIGHT } else { &DARK };
-    let (v, hover, drag) = if volume {
-        m.register(r, Action::Volume);
-        (m.media.volume(), m.shell.volume.v, m.shell.expansion.v)
-    } else {
-        m.register(r, Action::Seek);
-        (
-            (m.time() / m.duration().max(0.01)).clamp(0., 1.),
-            m.shell.thumb.v,
-            m.shell.stretch.v,
-        )
-    };
-    let cy = (r.top + r.bottom) * 0.5;
-    let span = r.right - r.left;
-    let track = if slim {
-        2. * (1. + 1.08 * hover + 0.07 * drag)
+    let hover = if has_span { hover.clamp(0., 1.) } else { 0. };
+    let drag = if has_span { drag.clamp(0., 1.) } else { 0. };
+    let ratio = if has_span { ratio.clamp(0., 1.) } else { 0. };
+    let track_h = if slim {
+        2.4 * (1. + 1.08 * hover + 0.07 * drag)
     } else if pill {
-        5. * (1. + 0.16 * hover + 0.08 * drag)
+        5.6 * (1. + 0.16 * hover + 0.08 * drag)
     } else {
-        4. * (1. + 0.32 * hover + 0.16 * drag)
+        4.0 * (1. + 0.32 * hover + 0.16 * drag)
     };
-    let (fg, alpha) = glass::ink(light, false);
-    let a = if pill {
+    let bead_alpha = if pill || !has_span {
         0.
     } else if slim {
         drag
@@ -149,29 +160,86 @@ pub fn draw(p: &Paint, m: &mut Model, r: Rect, style: Style, light: bool) -> Res
     } else {
         hover
     };
-    let speed = m.shell.micro.strength * drag;
+    let stretch = speed.clamp(0., 1.) * drag;
     let width = (11. + hover * 3. + drag * 8.).clamp(0., span.max(0.));
-    let w = (width * (1. + 0.14 * speed)).min(span);
-    let h = (11. + hover + drag * 2.) * (1. - 0.08 * speed);
+    let bead_w = (width * (1. + 0.14 * stretch)).min(span.max(0.));
+    let bead_h = (11. + hover + drag * 2.) * (1. - 0.08 * stretch);
+    let sheen_h = (bead_h * 0.30).clamp(2.8, 4.2);
+    let (center, fill) = geometry(span.max(0.), ratio, bead_w, bead_alpha > 0.001);
+    Metrics {
+        track_h,
+        bead_alpha,
+        bead_w,
+        bead_h,
+        sheen_h,
+        center,
+        fill,
+    }
+}
+
+pub fn draw(p: &Paint, m: &mut Model, r: Rect, style: Style, light: bool) -> Result<()> {
+    let volume = matches!(style, Style::Volume | Style::PillVolume);
+    let lens = if light { &LIGHT } else { &DARK };
+    let (v, has_span, hover, drag) = if volume {
+        m.register(r, Action::Volume);
+        (
+            m.media.volume(),
+            true,
+            m.shell.volume.v,
+            m.shell.expansion.v,
+        )
+    } else {
+        m.register(r, Action::Seek);
+        let dur = m.duration();
+        let has_span = dur > 0.0001;
+        (
+            if has_span {
+                (m.time() / dur).clamp(0., 1.)
+            } else {
+                0.
+            },
+            has_span,
+            m.shell.thumb.v,
+            m.shell.stretch.v,
+        )
+    };
+    let span = r.right - r.left;
     if span <= 0.5 {
         return Ok(());
     }
-    let (center, fill) = geometry(span, v, w, a > 0.001);
-    let cx = r.left + center;
+    let cy = (r.top + r.bottom) * 0.5;
+    let metrics = layout(
+        style,
+        span,
+        v,
+        has_span,
+        hover,
+        drag,
+        m.shell.micro.strength,
+    );
+    let cx = r.left + metrics.center;
     p.fill(
-        rect(r.left, cy - track * 0.5, span, track),
-        track * 0.5,
+        rect(r.left, cy - metrics.track_h * 0.5, span, metrics.track_h),
+        metrics.track_h * 0.5,
         lens.rail,
         (lens.rail >> 24) as f32 / 255.,
     );
-    if fill > 0. {
+    if metrics.fill > 0. {
+        let (fg, alpha) = glass::ink(light, false);
         p.fill(
-            rect(r.left, cy - track * 0.5, fill, track),
-            track * 0.5,
+            rect(
+                r.left,
+                cy - metrics.track_h * 0.5,
+                metrics.fill,
+                metrics.track_h,
+            ),
+            metrics.track_h * 0.5,
             fg,
             alpha,
         );
     }
+    let a = metrics.bead_alpha;
+    let (w, h) = (metrics.bead_w, metrics.bead_h);
     if a < 0.001 || w < 7. {
         return Ok(());
     }
@@ -209,7 +277,7 @@ pub fn draw(p: &Paint, m: &mut Model, r: Rect, style: Style, light: bool) -> Res
     )?;
     gradient(
         p,
-        rect(bead.left + 2.4, bead.top + 1.2, w - 4.8, 3.6),
+        rect(bead.left + 2.4, bead.top + 1.2, w - 4.8, metrics.sheen_h),
         &[(0., lens.top), (1., 0xffffff)],
         a,
         false,
@@ -237,4 +305,33 @@ fn slider_keeps_the_lens_inside_the_rail_and_maps_endpoints() {
         assert_eq!(geometry(100., v, 22., true), (c, fill));
     }
     assert_eq!(geometry(100., 0.25, 11., false).1, 25.);
+}
+
+#[test]
+fn slider_styles_match_wpf_thickness_thumb_visibility_and_empty_guard() {
+    let slim_idle = layout(Style::Slim, 200., 0.4, true, 0., 0., 0.);
+    let slim_hover = layout(Style::Slim, 200., 0.4, true, 1., 0., 0.);
+    let slim_drag = layout(Style::Slim, 200., 0.4, true, 1., 1., 0.);
+    assert!((slim_idle.track_h - 2.4).abs() < 1e-4);
+    assert!((slim_hover.track_h - 2.4 * 2.08).abs() < 1e-3);
+    assert!((slim_drag.track_h - 2.4 * 2.15).abs() < 1e-3);
+    assert_eq!(slim_hover.bead_alpha, 0.);
+    assert_eq!(slim_drag.bead_alpha, 1.);
+    assert_eq!(slim_drag.bead_w, 22.);
+    assert_eq!(slim_drag.bead_h, 14.);
+
+    let pill = layout(Style::PillVolume, 110., 0.5, true, 1., 1., 1.);
+    assert!((pill.track_h - 5.6 * 1.24).abs() < 1e-3);
+    assert_eq!(pill.bead_alpha, 0.);
+    assert_eq!(pill.fill, 55.);
+
+    let stage_vol = layout(Style::Volume, 200., 0.5, true, 0., 0., 0.);
+    assert!((stage_vol.track_h - 4.0).abs() < 1e-4);
+    assert!((stage_vol.bead_alpha - 0.96).abs() < 1e-4);
+
+    // 空曲目时长为零时，悬停与拖动均不膨胀或绘制液珠。
+    let empty = layout(Style::Stage, 200., 0.5, false, 1., 1., 1.);
+    assert!((empty.track_h - 4.0).abs() < 1e-4);
+    assert_eq!(empty.bead_alpha, 0.);
+    assert_eq!(empty.fill, 0.);
 }

@@ -231,3 +231,25 @@ fn explicitly_replaying_same_item_after_clear_reloads_metadata_without_late_call
     wait(&mut m, |m| m.lyrics_task.is_none());
     assert_eq!(m.lyrics[0].1, "先到的歌词");
 }
+
+#[test]
+fn manual_favorites_persist_without_importing_account_cache() {
+    let dir = Fixture::new();
+    let root = dir.0.join("恢复");
+    let mut m = Media::default();
+    m.restore(root.clone());
+    wait(&mut m, |m| !m.importing);
+    let cloud = m.prepare_stream("4:demo:cloud", online_item("账号收藏"));
+    let saved = m.prepare_stream("4:demo:user", online_item("手选"));
+    m.favorites.push(cloud);
+    m.cloud_likes.insert(cloud);
+    m.toggle_favorite(saved);
+    drop(m);
+    let session = fs::read_to_string(root.join("session.json")).unwrap();
+    assert!(!session.contains("账号收藏"));
+    let mut m = Media::default();
+    m.restore(root);
+    wait(&mut m, |m| !m.importing);
+    assert_eq!(m.favorites.len(), 1);
+    assert_eq!(m.tracks[m.favorites[0]].title, "手选");
+}

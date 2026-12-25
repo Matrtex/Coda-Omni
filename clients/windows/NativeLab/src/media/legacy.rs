@@ -1,8 +1,8 @@
-// 仅读取用户明确选择的旧版资料目录，按本地路径合并曲库和收藏，不接触授权或插件数据。
+// 从旧版目录恢复收藏、歌单和历史，不读取插件数据或播放地址。
 
 use super::{
     library::{audio, local, ordered, regular, Request},
-    profile::Session,
+    profile::{Session, StoredStream},
     queue::playlist_name,
     Media, PlayMode, Track,
 };
@@ -17,8 +17,8 @@ use std::{
 
 type Result<T> = std::result::Result<T, &'static str>;
 const READ: &str = "旧版资料无法完整读取，请检查所选目录和文件格式";
-const DEST: &str = "迁移未完成，请检查实验版资料目录和剩余空间";
-const NOT_EMPTY: &str = "仅支持将旧版资料迁入空白实验曲库，现有资料已保留";
+const DEST: &str = "迁移未完成，请检查新资料目录和剩余空间";
+const NOT_EMPTY: &str = "仅支持将旧版资料迁入空白曲库，现有资料已保留";
 const LIMIT: u64 = 64 * 1024 * 1024;
 const MAX_TRACKS: usize = 250_000;
 
@@ -121,7 +121,14 @@ fn reader(root: &Path, name: &str) -> Result<Option<BufReader<File>>> {
     if !regular(&file).is_some_and(|m| m.is_file() && m.len() <= LIMIT) {
         return Err(READ);
     }
-    Ok(Some(BufReader::new(File::open(file).map_err(|_| READ)?)))
+    let mut r = BufReader::new(File::open(file).map_err(|_| READ)?);
+    if r.fill_buf()
+        .map_err(|_| READ)?
+        .starts_with(&[0xef, 0xbb, 0xbf])
+    {
+        r.consume(3);
+    }
+    Ok(Some(r))
 }
 
 fn read<T: DeserializeOwned>(root: &Path, name: &str) -> Result<Option<T>> {
@@ -135,6 +142,8 @@ struct Catalog {
     items: Vec<(String, String, Track)>,
     paths: HashMap<String, String>,
     ids: HashSet<String>,
+    online: bool,
+    streams: HashMap<(String, String), StoredStream>,
 }
 
 fn valid_path(path: &Path) -> bool {
@@ -184,7 +193,30 @@ impl Catalog {
 
     fn song(&mut self, s: Song) -> Option<String> {
         if !s.source_id.is_empty() && !s.source_id.eq_ignore_ascii_case("local") {
-            return None;
+            if !self.online
+                || s.local_path
+                    .as_ref()
+                    .is_some_and(|p| !p.as_os_str().is_empty())
+            {
+                return None;
+            }
+            let next = self.streams.len();
+            if next >= MAX_TRACKS || !StoredStream::identity(&s.source_id, &s.id) {
+                return None;
+            }
+            let entry = self
+                .streams
+                .entry((s.source_id.clone(), s.id.clone()))
+                .or_insert_with(|| StoredStream {
+                    tag: format!("remote-{next}"),
+                    source: s.source_id,
+                    id: s.id,
+                    title: StoredStream::text(&s.title),
+                    artist: StoredStream::text(&s.artist_text),
+                    album: StoredStream::text(&s.album_name),
+                    duration: s.duration_ms as f64 / 1000.,
+                });
+            return Some(entry.tag.clone());
         }
         let Some(path) = s.local_path else {
             return self.ids.contains(&s.id).then_some(s.id);
@@ -207,7 +239,9 @@ impl Catalog {
             if !regular(&db).is_some_and(|m| m.is_file()) {
                 return Err(READ);
             }
-            let indexed = ordered(&db, true, |(id, t)| {
+            // 旧进程退出前拒绝写入竞争，WAL 只在隔离副本中恢复，不让 SQLite 触碰旧目录。
+            let snapshot = super::legacy_snapshot::Snapshot::open(&db).map_err(|_| READ)?;
+            let indexed = ordered(&snapshot.path, snapshot.immutable(), |(id, t)| {
                 if self.items.len() >= MAX_TRACKS {
                     return Err(());
                 }
@@ -215,10 +249,13 @@ impl Catalog {
                 Ok(())
             });
             if indexed.is_err() {
-                if !root.join("library.paths.jsonl").is_file() {
+                if !snapshot.immutable() || !root.join("library.paths.jsonl").is_file() {
                     return Err(READ);
                 }
-                *self = Self::default();
+                *self = Self {
+                    online: self.online,
+                    ..Default::default()
+                };
             }
         }
         for file in ["library.paths.jsonl", "library.pending.jsonl"] {
@@ -244,19 +281,32 @@ impl Catalog {
         let liked = if let Some(l) = read::<Likes>(root, "liked-local.json")? {
             l.songs
         } else {
-            read::<Vec<Song>>(root, "liked.json")?.unwrap_or_default()
+            // 早期混排文件无法区分用户主动收藏和旧账号的云端缓存。
+            read::<Vec<Song>>(root, "liked.json")?
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|s| s.source_id.is_empty() || s.source_id.eq_ignore_ascii_case("local"))
+                .collect()
         };
         let mut session = Session {
             favorites: liked.into_iter().filter_map(|s| self.song(s)).collect(),
             ..Default::default()
         };
+        let mut names = HashSet::new();
         for list in read::<Vec<List>>(root, "playlists.json")?.unwrap_or_default() {
             if list.is_cloud
                 || !(list.source_id.is_empty() || list.source_id.eq_ignore_ascii_case("local"))
             {
                 continue;
             }
-            if let Some(name) = playlist_name(&list.name) {
+            if let Some(base) = playlist_name(&list.name) {
+                let mut name = base.clone();
+                let mut n = 1;
+                while !names.insert(name.clone()) {
+                    n += 1;
+                    let suffix = format!(" ({n})");
+                    name = base.chars().take(100 - suffix.len()).collect::<String>() + &suffix;
+                }
                 let tracks = list
                     .songs
                     .into_iter()
@@ -288,14 +338,42 @@ impl Catalog {
             "none" => PlayMode::Sequence,
             _ => PlayMode::RepeatAll,
         };
-        if self.items.is_empty() || self.items.len() > MAX_TRACKS {
+        session.streams = self.streams.drain().map(|(_, s)| s).collect();
+        if (self.items.is_empty() && !self.online) || self.items.len() > MAX_TRACKS {
             return Err("所选目录没有可迁移的本机曲目");
         }
         Ok(session)
     }
 }
 
+pub(super) fn upgrade(root: &Path, source: &Path) -> Result<()> {
+    finish_pending(root)?;
+    if root.join("session.json").try_exists().map_err(|_| DEST)? {
+        return Ok(());
+    }
+    let files = [
+        "library.sqlite3",
+        "library.paths.jsonl",
+        "library.pending.jsonl",
+        "liked-local.json",
+        "liked.json",
+        "playlists.json",
+        "history.json",
+        "settings.json",
+    ];
+    if !files.iter().any(|name| source.join(name).is_file()) {
+        return Ok(());
+    }
+    // 只在新目录建库。使用核心的分页入口创建同一套索引及 FTS 触发器。
+    super::library::initialize(&root.join("library.sqlite3")).map_err(|_| DEST)?;
+    transfer(root, source, true)
+}
+
 pub(super) fn migrate(root: &Path, source: &Path) -> Result<()> {
+    transfer(root, source, false)
+}
+
+fn transfer(root: &Path, source: &Path, online: bool) -> Result<()> {
     if !local(source)
         || !regular(source).is_some_and(|m| m.is_dir())
         || source.canonicalize().map_err(|_| READ)? == root.canonicalize().map_err(|_| DEST)?
@@ -305,7 +383,10 @@ pub(super) fn migrate(root: &Path, source: &Path) -> Result<()> {
     if !Session::read(root).is_some_and(|s| s.blank()) {
         return Err(NOT_EMPTY);
     }
-    let mut catalog = Catalog::default();
+    let mut catalog = Catalog {
+        online,
+        ..Default::default()
+    };
     let saved = catalog.load(source)?;
     let raw = serde_json::to_vec(&saved).map_err(|_| DEST)?;
     if raw.len() > 32 * 1024 * 1024 {

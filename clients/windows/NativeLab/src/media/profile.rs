@@ -1,4 +1,4 @@
-// 实验数据目录独占写入，按 SQLite 稳定标识保存可恢复状态，网络票据仅在进程内使用。
+// 用户数据目录独占写入，按 SQLite 稳定标识保存可恢复状态，网络票据仅在进程内使用。
 
 use super::library::{local, regular, Request, Scan};
 use super::queue::playlist_name;
@@ -44,42 +44,48 @@ pub(super) struct Session {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct StoredStream {
-    tag: String,
-    source: String,
-    id: String,
-    title: String,
-    artist: String,
-    album: String,
-    duration: f64,
+    pub(super) tag: String,
+    pub(super) source: String,
+    pub(super) id: String,
+    pub(super) title: String,
+    pub(super) artist: String,
+    pub(super) album: String,
+    pub(super) duration: f64,
 }
 
 impl StoredStream {
-    fn identity(source: &str, id: &str) -> bool {
+    pub(super) fn identity(source: &str, id: &str) -> bool {
         let safe = |s: &str| {
             !s.is_empty()
                 && s.bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b"_.:-".contains(&c))
         };
-        safe(source) && safe(id) && source.len() <= 128 && id.len() <= 512
+        safe(source)
+            && source.len() <= 128
+            && !id.is_empty()
+            && id.len() <= 512
+            && id
+                .chars()
+                .all(|c| c.is_alphanumeric() || "_.:-+@".contains(c))
     }
 
+    pub(super) fn text(s: &str) -> String {
+        if s.contains("://") || s.contains("ticket=") || s.contains("Bearer ") {
+            String::new()
+        } else {
+            s.chars().filter(|c| !c.is_control()).take(512).collect()
+        }
+    }
     fn collect(m: &Media) -> Vec<(usize, Self)> {
         let referenced: HashSet<usize> = m
             .queue
             .iter()
-            .chain(&m.favorites)
+            .chain(m.favorites.iter().filter(|i| !m.cloud_likes.contains(i)))
             .chain(&m.history)
             .chain(m.playlists.iter().flat_map(|p| &p.tracks))
             .copied()
             .filter(|i| m.streams.contains_key(i))
             .collect();
-        let text = |s: &str| {
-            if s.contains("://") || s.contains("ticket=") || s.contains("Bearer ") {
-                String::new()
-            } else {
-                s.chars().filter(|c| !c.is_control()).take(512).collect()
-            }
-        };
         let mut entries: Vec<_> = m
             .stream_keys
             .iter()
@@ -100,9 +106,9 @@ impl StoredStream {
                         tag: format!("remote-{i}"),
                         source: source.into(),
                         id: id.into(),
-                        title: text(&track.title),
-                        artist: text(&track.artist),
-                        album: text(&track.album),
+                        title: Self::text(&track.title),
+                        artist: Self::text(&track.artist),
+                        album: Self::text(&track.album),
                         duration: track.duration,
                     },
                 ))
@@ -235,7 +241,14 @@ impl Drop for Profile {
 
 impl Media {
     // 仅交互式客户端显式开启，探针、测试和无权限环境沿用纯内存模式。
+    #[cfg(test)]
     pub fn restore(&mut self, dir: PathBuf) {
+        self.restore_upgrading(dir, None)
+    }
+    pub fn owns_profile(&self) -> bool {
+        self.profile.is_some() && !self.block_save
+    }
+    pub fn restore_upgrading(&mut self, dir: PathBuf, legacy: Option<PathBuf>) {
         if self.importing || self.profile.is_some() || !self.tracks.is_empty() {
             return;
         }
@@ -247,7 +260,7 @@ impl Media {
         if !self
             .scan
             .as_ref()
-            .is_some_and(|s| s.requests.try_send(Request::Resume).is_ok())
+            .is_some_and(|s| s.requests.try_send(Request::Resume(legacy)).is_ok())
         {
             self.scan = None;
             self.status = "无法启动曲库恢复".into();
@@ -295,7 +308,12 @@ impl Media {
             mode: self.mode,
             queue: ids(&self.queue),
             manual_queue: self.manual_queue,
-            favorites: ids(&self.favorites),
+            favorites: self
+                .favorites
+                .iter()
+                .filter(|i| !self.cloud_likes.contains(i))
+                .filter_map(key)
+                .collect(),
             history: ids(&self.history),
             records: self
                 .records
@@ -393,7 +411,11 @@ impl Media {
             visible.extend(incoming.into_iter().filter(|&i| seen.insert(i)));
         };
         // 缓存分页期间已经发生的选择与编辑优先，避免迟到数据将用户切回旧曲目。
-        merge(&mut self.favorites, indices(saved.favorites));
+        let permanent = indices(saved.favorites);
+        for i in &permanent {
+            self.cloud_likes.remove(i);
+        }
+        merge(&mut self.favorites, permanent);
         merge(&mut self.history, indices(saved.history));
         self.history.truncate(1000);
         self.records.extend(saved.records.into_iter().filter_map(

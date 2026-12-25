@@ -73,13 +73,17 @@ fn deck(m: &Model) -> Vec<Item> {
         ));
     }
     let mut seen = HashSet::new();
-    for (kind, kind_name) in [("playlist", "歌单"), ("album", "专辑")] {
+    for (kind, kind_name, limit) in [
+        ("liked", "红心收藏", 4),
+        ("playlist", "歌单", 10),
+        ("album", "专辑", 10),
+    ] {
         for pl in m
             .online
             .shelves
             .iter()
             .filter(|pl| pl.kind == kind)
-            .take(10)
+            .take(limit)
         {
             let key = format!("{}:{}:{}:{}", kind, pl.source.len(), pl.source, pl.id);
             if pl.name.trim().is_empty() || !seen.insert(key.clone()) {
@@ -254,7 +258,7 @@ impl Model {
                         self.command(Cmd::Remote(0, false));
                         return true;
                     }
-                    if !self.online.busy() {
+                    if !self.online.loading_content() {
                         f.pending = false;
                     }
                 }
@@ -278,7 +282,7 @@ impl Model {
             f.pending = true;
             if f.loaded.as_ref() == Some(&card.key)
                 && self.online.songs.is_empty()
-                && !self.online.busy()
+                && !self.online.loading_content()
             {
                 f.loaded = None;
             }

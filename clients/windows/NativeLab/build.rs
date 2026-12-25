@@ -1,4 +1,4 @@
-// 用 Windows SDK 的 FXC 将实验客户端的着色器预编译成字节码。
+// 用 Windows SDK 的 FXC 将 Windows 客户端的着色器预编译成字节码。
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn compiler() -> PathBuf {
@@ -56,15 +56,43 @@ fn glyphs(out: &std::path::Path) {
 
 fn main() {
     println!("cargo:rerun-if-changed=app.rc");
+    println!("cargo:rerun-if-changed=app.manifest");
     println!("cargo:rerun-if-changed=../CodaOmni.Windows/Assets/app.ico");
-    embed_resource::compile("app.rc", embed_resource::NONE)
+    println!("cargo:rerun-if-changed=../../../package.json");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let package: serde_json::Value =
+        serde_json::from_str(include_str!("../../../package.json")).unwrap();
+    let (product, file, version) = if cfg!(feature = "native-lab") {
+        (
+            "Coda-Omni NativeLab",
+            "CodaNativeLab.exe",
+            env!("CARGO_PKG_VERSION"),
+        )
+    } else {
+        (
+            "Coda-Omni",
+            "CodaOmni.exe",
+            package["version"].as_str().unwrap(),
+        )
+    };
+    let parts: Vec<_> = version
+        .split('.')
+        .map(|s| s.parse::<u16>().unwrap().to_string())
+        .collect();
+    assert_eq!(parts.len(), 3);
+    println!("cargo:rustc-env=APP_VERSION={version}");
+    println!("cargo:rustc-env=APP_PRODUCT={product}");
+    fs::write(
+        out.join("version.h"),
+        format!("#define APP_PRODUCT \"{product}\"\n#define APP_FILE \"{file}\"\n#define APP_VERSION \"{version}\"\n#define APP_NUMBERS {},0\n", parts.join(",")),
+    ).unwrap();
+    embed_resource::compile("app.rc", embed_resource::ParamsIncludeDirs([out.clone()]))
         .manifest_required()
         .unwrap();
     for key in ["FXC", "WindowsSdkDir", "WindowsSdkVerBinPath"] {
         println!("cargo:rerun-if-env-changed={key}");
     }
     let fxc = compiler();
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     glyphs(&out);
     // 只替换采样入口，几何折射、色散、护字与按压高光直接编译正式版着色器主体。
     let original = "../CodaOmni.Windows/Assets/Shaders/LightLiquidGlassEffect.fx";

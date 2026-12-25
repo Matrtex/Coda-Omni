@@ -1,7 +1,10 @@
 // Direct2D 画笔、连续圆角裁切、DirectWrite 字形与逐字高亮。
-use crate::{art, depth::Depth, motion};
+mod contour;
+pub(crate) use contour::{squircle_inset, squircle_path, Contours};
+pub(crate) mod lyrics;
+pub(crate) mod lyrics_flow;
+use crate::{art, depth::Depth};
 use std::{cell::RefCell, collections::HashMap, mem::ManuallyDrop};
-use unicode_segmentation::UnicodeSegmentation;
 use windows::{
     core::{w, Interface, Result},
     Win32::Graphics::{
@@ -57,9 +60,11 @@ pub struct Paint {
     icons: crate::glyphs::Icons,
     pub local_theme: Option<bool>,
     pub(crate) depth: Depth,
+    contours: Contours,
     brush: ID2D1SolidColorBrush,
     factory: IDWriteFactory,
     cache: RefCell<HashMap<LayoutKey, IDWriteTextLayout>>,
+    lyrics: lyrics::LyricsPaint,
     pub(crate) art: RefCell<HashMap<(usize, bool), ID2D1Bitmap1>>,
     pub(crate) ramp: Vec<ID2D1SolidColorBrush>,
 }
@@ -67,7 +72,7 @@ pub struct Paint {
 impl Paint {
     pub fn new(dc: &ID2D1DeviceContext) -> Result<Self> {
         unsafe {
-            let factory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let mut ramp = Vec::new();
             for i in 0..=16 {
@@ -75,6 +80,7 @@ impl Paint {
                     dc.CreateSolidColorBrush(&rgba(0xffffff, 0.43 + 0.57 * i as f32 / 16.), None)?,
                 );
             }
+            let lyrics = lyrics::LyricsPaint::new(&factory)?;
             Ok(Self {
                 depth: Depth::new(dc)?,
                 dc: dc.clone(),
@@ -83,9 +89,11 @@ impl Paint {
                 albums: Default::default(),
                 flow: Default::default(),
                 local_theme: None,
+                contours: Contours::new(dc.GetFactory()?),
                 brush: dc.CreateSolidColorBrush(&rgba(0, 1.), None)?,
                 factory,
                 cache: RefCell::default(),
+                lyrics,
                 art: RefCell::default(),
                 ramp,
             })
@@ -93,32 +101,80 @@ impl Paint {
     }
 
     pub fn fill(&self, r: Rect, radius: f32, col: u32, a: f32) {
-        unsafe {
-            self.brush.SetColor(&rgba(col, a));
-            self.dc.FillRoundedRectangle(
-                &D2D1_ROUNDED_RECT {
-                    rect: r,
-                    radiusX: radius,
-                    radiusY: radius,
-                },
-                &self.brush,
-            );
-        }
+        self.surface(r, radius, col, a, false)
     }
     pub fn edge(&self, r: Rect, radius: f32, col: u32, a: f32) {
+        self.surface(r, radius, col, a, true)
+    }
+    fn surface(&self, r: Rect, radius: f32, col: u32, a: f32, edge: bool) {
+        let half = 0.5 * (r.right - r.left).min(r.bottom - r.top);
+        if half <= 0.005 || a <= 0. {
+            return;
+        }
         unsafe {
             self.brush.SetColor(&rgba(col, a));
-            self.dc.DrawRoundedRectangle(
-                &D2D1_ROUNDED_RECT {
+            // 仅直角和完全收拢的胶囊可直接使用系统图元，其他尺寸与封面裁剪共用曲线。
+            if radius <= 0.05 || radius >= half {
+                let t = if radius <= 0.05 { 0. } else { half };
+                let shape = D2D1_ROUNDED_RECT {
                     rect: r,
-                    radiusX: radius,
-                    radiusY: radius,
-                },
-                &self.brush,
-                0.8,
-                None,
-            );
+                    radiusX: t,
+                    radiusY: t,
+                };
+                if edge {
+                    self.dc.DrawRoundedRectangle(&shape, &self.brush, 0.8, None);
+                } else {
+                    self.dc.FillRoundedRectangle(&shape, &self.brush);
+                }
+            } else if let Ok(shape) = self.squircle(r, radius) {
+                if edge {
+                    self.dc.DrawGeometry(&shape, &self.brush, 0.8, None);
+                } else {
+                    self.dc.FillGeometry(&shape, &self.brush, None);
+                }
+            }
         }
+    }
+    pub fn clear(&self, col: u32, a: f32) {
+        unsafe { self.dc.Clear(Some(&rgba(col, a))) }
+    }
+    pub fn scroll_fade(&self, r: Rect, light: bool, opacity: f32) -> Result<()> {
+        let opacity = opacity.clamp(0., 1.);
+        if opacity <= 0.001 || r.right <= r.left || r.bottom <= r.top {
+            return Ok(());
+        }
+        let color = if light { 0xfafafb } else { 0x0b0b0d };
+        let stops_data =
+            [(0., 255.), (0.54, 246.), (0.78, 170.), (1., 0.)].map(|(position, alpha)| {
+                D2D1_GRADIENT_STOP {
+                    position,
+                    color: rgba(color, (alpha / 255.) * opacity),
+                }
+            });
+        unsafe {
+            let rt: &ID2D1RenderTarget = &self.dc;
+            let stops = rt.CreateGradientStopCollection(
+                &stops_data,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            let brush = self.dc.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: Vector2 {
+                        X: r.left,
+                        Y: r.top,
+                    },
+                    endPoint: Vector2 {
+                        X: r.left,
+                        Y: r.bottom,
+                    },
+                },
+                None,
+                &stops,
+            )?;
+            self.dc.FillRectangle(&r, &brush);
+        }
+        Ok(())
     }
     pub fn poster_grain(&self, r: Rect, light: bool, opacity: f32) {
         self.icons.poster(&self.dc, r, light, opacity)
@@ -223,45 +279,6 @@ impl Paint {
         }
         Ok(())
     }
-    pub fn faded(&self, s: &str, r: Rect, opacity: f32, blur: f32) -> Result<()> {
-        let layout = self.layout(s, Font::Bold, 26.5, r)?;
-        self.depth.draw(&layout, r, opacity, blur)
-    }
-    pub fn lyrics(&self, s: &str, r: Rect, cursor: f32) -> Result<()> {
-        let layout = self.layout(s, Font::Bold, 26.5, r)?;
-        let mut index = 0;
-        unsafe {
-            for (i, ch) in s.graphemes(true).enumerate() {
-                let shade = (motion::illumination(i, cursor).clamp(0., 1.) * 16.).round() as usize;
-                let len = ch.encode_utf16().count() as u32;
-                layout.SetDrawingEffect(
-                    &self.ramp[shade],
-                    DWRITE_TEXT_RANGE {
-                        startPosition: index,
-                        length: len,
-                    },
-                )?;
-                index += len;
-            }
-            self.dc.DrawTextLayout(
-                Vector2 {
-                    X: r.left,
-                    Y: r.top,
-                },
-                &layout,
-                &self.ramp[0],
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-            );
-            layout.SetDrawingEffect(
-                None,
-                DWRITE_TEXT_RANGE {
-                    startPosition: 0,
-                    length: index,
-                },
-            )?;
-        }
-        Ok(())
-    }
 
     pub fn image(
         &self,
@@ -329,7 +346,7 @@ impl Paint {
 
     pub fn layer(&self, r: Rect, radius: f32, opacity: f32) -> Result<()> {
         let mask = if radius > 0. {
-            Some(self.squircle(r, radius)?)
+            Some(self.squircle(rect(0., 0., r.right - r.left, r.bottom - r.top), radius)?)
         } else {
             None
         };
@@ -337,7 +354,7 @@ impl Paint {
             contentBounds: r,
             opacity,
             geometricMask: ManuallyDrop::new(mask),
-            maskTransform: Matrix3x2::identity(),
+            maskTransform: transform(1., r.left, r.top),
             ..Default::default()
         };
         unsafe {
@@ -351,64 +368,7 @@ impl Paint {
         unsafe { self.dc.PopLayer() }
     }
     pub(crate) fn squircle(&self, r: Rect, radius: f32) -> Result<ID2D1Geometry> {
-        let half = 0.5 * (r.right - r.left).min(r.bottom - r.top);
-        let t = radius.min(half);
-        let k = ((half / t - 1.) / 0.6).clamp(0., 1.);
-        let lerp = |a: f32, b: f32| t * (a + (b - a) * k);
-        let e = lerp(1., 1.6);
-        let a = lerp(0.82446337, 1.2076608);
-        let b = lerp(0.6520192, 0.8834478);
-        let c = lerp(0.04620626, 0.);
-        let d = lerp(0.5, 0.618);
-        let f = lerp(0.1339746, 0.094);
-        let g = lerp(0.3479808, 0.35747746);
-        let h = lerp(0.22174293, 0.18625587);
-        unsafe {
-            let path = self.dc.GetFactory()?.CreatePathGeometry()?;
-            let sink = path.Open()?;
-            sink.BeginFigure(
-                Vector2 {
-                    X: r.left + e,
-                    Y: r.top,
-                },
-                D2D1_FIGURE_BEGIN_FILLED,
-            );
-            for side in 0..4 {
-                let p = |x: f32, y: f32| match side {
-                    0 => Vector2 {
-                        X: r.right - x,
-                        Y: r.top + y,
-                    },
-                    1 => Vector2 {
-                        X: r.right - y,
-                        Y: r.bottom - x,
-                    },
-                    2 => Vector2 {
-                        X: r.left + x,
-                        Y: r.bottom - y,
-                    },
-                    _ => Vector2 {
-                        X: r.left + y,
-                        Y: r.top + x,
-                    },
-                };
-                sink.AddLine(p(e, 0.));
-                for [point1, point2, point3] in [
-                    [p(a, 0.), p(b, c), p(d, f)],
-                    [p(g, h), p(h, g), p(f, d)],
-                    [p(c, b), p(0., a), p(0., e)],
-                ] {
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-                        point1,
-                        point2,
-                        point3,
-                    });
-                }
-            }
-            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-            sink.Close()?;
-            path.cast()
-        }
+        self.contours.get(r, radius)
     }
 }
 
@@ -442,5 +402,25 @@ impl Paint {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn squircle_handles_zero_and_window_radii_without_nan() {
+        let factory: ID2D1Factory =
+            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).unwrap() };
+        let area = rect(10., 10., 1280., 820.);
+        for (r, inset) in [(0., 0.), (24., 0.), (24., 0.375), (410., 0.)] {
+            let geo = squircle_inset(&factory, area, r, inset).unwrap();
+            let bounds = unsafe { geo.GetBounds(None).unwrap() };
+            assert!((bounds.left - (10. + inset)).abs() < 0.05);
+            assert!((bounds.top - (10. + inset)).abs() < 0.05);
+            assert!((bounds.right - (1290. - inset)).abs() < 0.05);
+            assert!((bounds.bottom - (830. - inset)).abs() < 0.05);
+        }
     }
 }

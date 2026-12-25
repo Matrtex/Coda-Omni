@@ -23,6 +23,20 @@ impl Model {
             self.shell.flow.cancel_play();
         }
         match c {
+            Go(Page::Wall) if matches!(self.page, Page::Wall | Page::Search) => {
+                self.clear_search_hub()
+            }
+            Go(page @ (Page::Artist(i) | Page::Album(i)))
+                if self.shell.streams.contains_key(&i) =>
+            {
+                let song = &self.shell.streams[&i];
+                let target = if matches!(page, Page::Artist(_)) {
+                    song.artist_shelf()
+                } else {
+                    song.album_shelf()
+                };
+                self.open_remote_detail(target);
+            }
             Go(page) => self.navigate(page),
             Close if !self.shell.prefs.tray && !self.shell.prefs.exit => {
                 self.show_panel(Panel::Quit)
@@ -42,6 +56,8 @@ impl Model {
                 .into();
                 self.save();
             }
+            DesktopUpdate(refresh) => self.online.update_desktop(refresh),
+            SyncLikes => self.online.sync_likes(),
             Sync(push) => self.sync_favorites(push),
             Proxy(key) => self.proxy_command(key),
             Back => {
@@ -81,6 +97,16 @@ impl Model {
                     .shelf_start
                     .saturating_add_signed(d as isize)
                     .min(self.shell.shelf_max)
+            }
+            Input(Edit::Search) => {
+                if !matches!(self.page, Page::Search | Page::Wall) || self.stage.open {
+                    self.navigate(if self.shell.query.is_empty() {
+                        Page::Wall
+                    } else {
+                        Page::Search
+                    });
+                }
+                self.shell.pending = Some(c);
             }
             Files | Migrate | Folder | PluginFile | Input(_) | Tray | Pin | Desktop | Minimize
             | Maximize | Close => {

@@ -1,4 +1,5 @@
 // 原生文件选择、输入法编辑框、通知区域、快捷键和无标题栏窗口行为。
+mod tray;
 use super::*;
 use crate::shell::{Cmd, Edit, Panel};
 use windows::Win32::Graphics::Gdi::*;
@@ -47,46 +48,48 @@ unsafe fn pick(hwnd: HWND, c: Cmd) -> Result<Vec<PathBuf>> {
     }
     Ok(all)
 }
-pub unsafe fn hit(hwnd: HWND, l: LPARAM) -> LRESULT {
-    let mut pt = POINT {
-        x: l.0 as i16 as i32,
-        y: (l.0 >> 16) as i16 as i32,
-    };
-    let _ = ScreenToClient(hwnd, &mut pt);
-    let mut r = RECT::default();
-    let _ = GetClientRect(hwnd, &mut r);
-    let k = GetDpiForWindow(hwnd) as i32;
-    let edge = if IsZoomed(hwnd).as_bool() {
-        0
-    } else {
-        6 * k / 96
-    };
-    let left = pt.x < edge;
-    let right = pt.x >= r.right - edge;
-    let top = pt.y < edge;
-    let bottom = pt.y >= r.bottom - edge;
-    let kind = match (left, right, top, bottom) {
-        (true, _, true, _) => HTTOPLEFT,
-        (_, true, true, _) => HTTOPRIGHT,
-        (true, _, _, true) => HTBOTTOMLEFT,
-        (_, true, _, true) => HTBOTTOMRIGHT,
-        (true, _, _, _) => HTLEFT,
-        (_, true, _, _) => HTRIGHT,
-        (_, _, true, _) => HTTOP,
-        (_, _, _, true) => HTBOTTOM,
-        _ if pt.y < 36 * k / 96
-            && pt.x > 240 * k / 96
-            && pt.x < r.right - 198 * k / 96
-            && !STAGE.get() =>
-        {
-            HTCAPTION
-        }
-        _ => HTCLIENT,
-    };
-    LRESULT(kind as isize)
-}
 thread_local! {pub static STAGE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+thread_local! { static FIELD_LIGHT:std::cell::Cell<bool>=const{std::cell::Cell::new(true)}; }
+pub unsafe fn edit_brush(w: WPARAM) -> LRESULT {
+    let dc = HDC(w.0 as *mut _);
+    let (ink, bg) = if FIELD_LIGHT.get() {
+        (0x181514, 0xffffff)
+    } else {
+        (0xffffff, 0x181312)
+    };
+    SetTextColor(dc, COLORREF(ink));
+    SetBkColor(dc, COLORREF(bg));
+    SetDCBrushColor(dc, COLORREF(bg));
+    LRESULT(GetStockObject(DC_BRUSH).0 as isize)
+}
+fn search_geometry(width: i32, dpi: i32, inset: i32) -> [i32; 4] {
+    let scale = dpi.max(96) as f32 / 96.;
+    let r = crate::wall::hub::search_input_rect((width - 2 * inset) as f32 / scale);
+    let [x, y, w, h] = [r.left, r.top + 5., r.right - r.left, r.bottom - r.top - 9.]
+        .map(|x| (x * scale).round() as i32);
+    [x + inset, y + inset, w, h]
+}
+unsafe fn margin(hwnd: HWND) -> i32 {
+    if CUSTOM.get() && !IsZoomed(hwnd).as_bool() {
+        (crate::window_rect::SHADOW_MARGIN * GetDpiForWindow(hwnd).max(96) as f32 / 96.).round()
+            as i32
+    } else {
+        0
+    }
+}
+pub(crate) unsafe fn composing(hwnd: HWND) -> bool {
+    use windows::Win32::UI::Input::Ime::*;
+    let imc = ImmGetContext(hwnd);
+    if imc.is_invalid() {
+        return false;
+    }
+    let active = ImmGetCompositionStringW(imc, GCS_COMPSTR, None, 0) > 0;
+    let _ = ImmReleaseContext(hwnd, imc);
+    active
+}
 struct Field {
+    dpi: i32,
+    geometry: [i32; 4],
     hwnd: HWND,
     kind: Edit,
     font: HFONT,
@@ -102,7 +105,7 @@ impl Drop for Field {
 pub struct Host {
     hwnd: HWND,
     field: Option<Field>,
-    tray: bool,
+    tray: tray::Tray,
     keys: bool,
     pinned: bool,
 }
@@ -114,31 +117,34 @@ pub fn app_icon() -> Result<HICON> {
         )
     }
 }
-fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
-    let mut v = NOTIFYICONDATAW {
-        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-        hWnd: hwnd,
-        uID: 1,
-        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
-        uCallbackMessage: TRAY,
-        hIcon: app_icon().unwrap_or_default(),
-        ..Default::default()
-    };
-    for (d, c) in v
-        .szTip
-        .iter_mut()
-        .zip("Coda-Omni  ·  原生测试版".encode_utf16())
-    {
-        *d = c;
-    }
-    v
+unsafe fn field_font(kind: Edit, scale: i32) -> HFONT {
+    CreateFontW(
+        if kind == Edit::Search {
+            -14 * scale / 96
+        } else {
+            -16 * scale / 96
+        },
+        0,
+        0,
+        0,
+        400,
+        0,
+        0,
+        0,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY,
+        0,
+        w!("Microsoft YaHei UI"),
+    )
 }
 impl Host {
     pub fn new(hwnd: HWND) -> Self {
         Self {
             hwnd,
             field: None,
-            tray: false,
+            tray: tray::Tray::default(),
             keys: false,
             pinned: false,
         }
@@ -150,19 +156,34 @@ impl Host {
         let scale = GetDpiForWindow(self.hwnd) as i32;
         let width = 442 * scale / 96;
         let h = 35 * scale / 96;
+        FIELD_LIGHT.set(m.light);
+        let [x, y, width, h] = if kind == Edit::Search {
+            search_geometry(r.right, scale, margin(self.hwnd))
+        } else {
+            [(r.right - width) / 2, (r.bottom - h) / 2, width, h]
+        };
         let initial = match kind {
             Edit::Search => &m.shell.query,
             Edit::Hub => &m.online.hub,
             Edit::Rename(i) => m.media.playlists.get(i).map_or("", |p| &p.name),
-            Edit::Create | Edit::Proxy => "",
+            Edit::Create | Edit::Proxy | Edit::Note(_) => "",
         };
+        // 无重定向窗口中的系统编辑框用分层子窗口呈现，保留系统选区和输入法。
+        let mut style = if kind == Edit::Search {
+            WINDOW_EX_STYLE::default()
+        } else {
+            WS_EX_CLIENTEDGE
+        };
+        if CUSTOM.get() {
+            style |= WS_EX_LAYERED;
+        }
         let field = CreateWindowExW(
-            WS_EX_CLIENTEDGE,
+            style,
             w!("EDIT"),
             &HSTRING::from(initial),
             WS_VISIBLE | WS_CHILD | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-            (r.right - width) / 2,
-            (r.bottom - h) / 2,
+            x,
+            y,
             width,
             h,
             Some(self.hwnd),
@@ -170,22 +191,13 @@ impl Host {
             None,
             None,
         )?;
-        let font = CreateFontW(
-            -16 * scale / 96,
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
-            0,
-            w!("Microsoft YaHei UI"),
-        );
+        if CUSTOM.get() {
+            if let Err(error) = SetLayeredWindowAttributes(field, COLORREF(0), 255, LWA_ALPHA) {
+                let _ = DestroyWindow(field);
+                return Err(error);
+            }
+        }
+        let font = field_font(kind, scale);
         SendMessageW(
             field,
             WM_SETFONT,
@@ -194,6 +206,8 @@ impl Host {
         );
         SendMessageW(field, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
         self.field = Some(Field {
+            dpi: scale,
+            geometry: [x, y, width, h],
             hwnd: field,
             kind,
             font,
@@ -209,6 +223,9 @@ impl Host {
             && msg.message == WM_KEYDOWN
             && [VK_ESCAPE.0, VK_RETURN.0].contains(&(msg.wParam.0 as u16))
         {
+            if composing(field.hwnd) {
+                return false;
+            }
             if msg.wParam.0 == VK_RETURN.0 as usize {
                 let mut text = vec![0; 4097];
                 let n = GetWindowTextW(field.hwnd, &mut text);
@@ -216,7 +233,26 @@ impl Host {
             }
         } else if msg.hwnd != self.hwnd || msg.message != WM_LBUTTONDOWN {
             return false;
+        } else if field.kind == Edit::Search {
+            let scale = 96. / GetDpiForWindow(self.hwnd).max(96) as f32;
+            let x = (msg.lParam.0 as i16 as f32 - margin(self.hwnd) as f32) * scale;
+            let y = ((msg.lParam.0 >> 16) as i16 as f32 - margin(self.hwnd) as f32) * scale;
+            if let Some(i) = m.mosaic.hot_word_at(x, y) {
+                m.apply_hot_word(i);
+            } else if m.mosaic.clear_button_hit(x, y) {
+                m.clear_search_hub();
+                let _ = SetWindowTextW(field.hwnd, w!(""));
+                m.mosaic.set_draft_empty(Some(true));
+                return true;
+            } else {
+                self.field = None;
+                m.shell.edit = None;
+                m.mosaic.set_draft_empty(None);
+                let _ = SetFocus(Some(self.hwnd));
+                return false;
+            }
         }
+        m.mosaic.set_draft_empty(None);
         self.field = None;
         m.shell.edit = None;
         let _ = SetFocus(Some(self.hwnd));
@@ -249,6 +285,50 @@ impl Host {
         }
         self.keys = true;
     }
+    pub unsafe fn sync_search(&mut self, m: &mut Model) -> bool {
+        let Some(field) = self.field.as_mut() else {
+            return false;
+        };
+        let dpi = GetDpiForWindow(self.hwnd).max(96) as i32;
+        if dpi != field.dpi {
+            let font = field_font(field.kind, dpi);
+            if !font.is_invalid() {
+                SendMessageW(
+                    field.hwnd,
+                    WM_SETFONT,
+                    Some(WPARAM(font.0 as usize)),
+                    Some(LPARAM(1)),
+                );
+                let _ = DeleteObject(field.font.into());
+                field.font = font;
+                field.dpi = dpi;
+            }
+        }
+        let mut r = RECT::default();
+        let _ = GetClientRect(self.hwnd, &mut r);
+        let bounds = if field.kind == Edit::Search {
+            search_geometry(r.right, dpi, margin(self.hwnd))
+        } else {
+            let (w, h) = (442 * dpi / 96, 35 * dpi / 96);
+            [(r.right - w) / 2, (r.bottom - h) / 2, w, h]
+        };
+        let changed = bounds != field.geometry;
+        if changed {
+            let [x, y, w, h] = bounds;
+            let _ = SetWindowPos(field.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            field.geometry = bounds;
+        }
+        if field.kind != Edit::Search {
+            return changed;
+        }
+        let empty = GetWindowTextLengthW(field.hwnd) == 0;
+        let before = m.mosaic.is_input_empty(&m.shell.query);
+        m.mosaic.set_draft_empty(Some(empty));
+        if empty && !before && !m.mosaic.library_only {
+            m.online.load_hot_words();
+        }
+        before != empty || changed
+    }
     pub unsafe fn sync(&mut self, m: &mut Model) {
         STAGE.set(m.stage.open || m.shell.panel.is_some());
         match m.shell.pending.take() {
@@ -269,6 +349,12 @@ impl Host {
             Some(Cmd::Input(kind)) => {
                 if self.field(kind, m).is_ok() {
                     m.shell.edit = Some(kind);
+                    if kind == Edit::Search
+                        && m.shell.query.trim().is_empty()
+                        && !m.mosaic.library_only
+                    {
+                        m.online.load_hot_words();
+                    }
                 } else {
                     m.shell.notice("无法打开输入框");
                 }
@@ -288,10 +374,7 @@ impl Host {
             }
             Some(Cmd::Tray | Cmd::Close) if m.shell.prefs.tray || m.shell.force_tray => {
                 m.shell.force_tray = false;
-                if !self.tray {
-                    self.tray = Shell_NotifyIconW(NIM_ADD, &tray_data(self.hwnd)).as_bool();
-                }
-                if self.tray {
+                if self.tray.ensure_attached(self.hwnd, m, true) {
                     let _ = ShowWindow(self.hwnd, SW_HIDE);
                 } else {
                     m.shell.notice("系统托盘不可用");
@@ -299,6 +382,7 @@ impl Host {
             }
             Some(Cmd::Close | Cmd::Exit) => {
                 let _ = DestroyWindow(self.hwnd);
+                return;
             }
             Some(Cmd::Desktop) => m.shell.prefs.desktop = !m.shell.prefs.desktop,
             Some(Cmd::Pin) => m.shell.prefs.pinned = !m.shell.prefs.pinned,
@@ -323,78 +407,21 @@ impl Host {
         if self.keys != m.shell.prefs.hotkeys {
             self.hotkeys(m.shell.prefs.hotkeys, m);
         }
+        if IsWindow(Some(self.hwnd)).as_bool() {
+            self.tray.ensure_attached(self.hwnd, m, false);
+        }
     }
     pub unsafe fn restore_tray(&mut self) {
-        if self.tray && !Shell_NotifyIconW(NIM_ADD, &tray_data(self.hwnd)).as_bool() {
-            self.tray = false;
-            let _ = ShowWindow(self.hwnd, SW_RESTORE);
-        }
+        self.tray.restore(self.hwnd);
     }
     pub unsafe fn tray_event(&mut self, kind: u32, m: &mut Model, desktop: &mut desktop::Desktop) {
-        let id = if kind == WM_RBUTTONUP {
-            let Ok(menu) = CreatePopupMenu() else { return };
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
-            for (i, label) in [
-                "显示主窗口",
-                "播放 / 暂停",
-                "上一首",
-                "下一首",
-                "桌面歌词",
-                "退出",
-                if desktop.locked() {
-                    "解锁歌词"
-                } else {
-                    "锁定歌词"
-                },
-            ]
-            .iter()
-            .enumerate()
-            {
-                let _ = AppendMenuW(menu, MF_STRING, i + 1, &HSTRING::from(*label));
-            }
-            let _ = SetForegroundWindow(self.hwnd);
-            let item = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                pt.x,
-                pt.y,
-                None,
-                self.hwnd,
-                None,
-            );
-            let _ = DestroyMenu(menu);
-            item.0
-        } else if kind == WM_LBUTTONUP {
-            1
-        } else {
-            0
-        };
-        match id {
-            1 => {
-                let _ = ShowWindow(self.hwnd, SW_SHOW);
-                let _ = SetForegroundWindow(self.hwnd);
-                let _ = Shell_NotifyIconW(NIM_DELETE, &tray_data(self.hwnd));
-                self.tray = false;
-            }
-            2 => m.click(Action::Toggle),
-            3 => m.click(Action::Step(-1)),
-            4 => m.click(Action::Step(1)),
-            5 => m.command(Cmd::Desktop),
-            7 => desktop.toggle_lock(),
-            6 => {
-                let _ = DestroyWindow(self.hwnd);
-            }
-            _ => {}
-        }
+        self.tray.handle_event(self.hwnd, kind, m, desktop);
     }
 }
 impl Drop for Host {
     fn drop(&mut self) {
         unsafe {
-            if self.tray {
-                let _ = Shell_NotifyIconW(NIM_DELETE, &tray_data(self.hwnd));
-            }
+            self.tray.delete(self.hwnd);
             if self.keys {
                 for id in 0..3 {
                     let _ = UnregisterHotKey(Some(self.hwnd), id + 81);
@@ -407,7 +434,7 @@ pub fn keyboard(m: &mut Model, key: VIRTUAL_KEY) -> bool {
     let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
     match key {
         VK_O if ctrl => m.command(Cmd::Files),
-        VK_F if ctrl => m.command(Cmd::Input(Edit::Search)),
+        VK_F | VK_K if ctrl => m.command(Cmd::Input(Edit::Search)),
         VK_Q if ctrl => m.command(Cmd::Pop(Panel::Queue)),
         VK_L if ctrl => m.command(Cmd::Desktop),
         VK_TAB if !m.hotspots.is_empty() => {
@@ -431,15 +458,116 @@ pub fn keyboard(m: &mut Model, key: VIRTUAL_KEY) -> bool {
         VK_LEFT | VK_RIGHT if !m.stage.open && m.page == model::Page::Flow => {
             m.command(Cmd::Flow(if key == VK_LEFT { -1 } else { 1 }))
         }
-        VK_UP | VK_DOWN => m
-            .media
-            .set_volume(m.media.volume() + if key == VK_UP { 0.05 } else { -0.05 }),
+        VK_MEDIA_STOP => {
+            if m.playing() {
+                m.click(Action::Toggle);
+            }
+        }
+        VK_UP | VK_DOWN => {
+            m.media
+                .set_volume(m.media.volume() + if key == VK_UP { 0.05 } else { -0.05 });
+            m.shell.micro.hud = 0.95;
+        }
         _ => return false,
     }
     true
 }
 pub fn menu(m: &mut Model, x: f32, y: f32) {
+    if matches!(
+        m.hit(x, y),
+        Some(Action::Volume | Action::Do(Cmd::Pop(Panel::Volume)))
+    ) {
+        m.command(Cmd::Mute);
+        m.shell.micro.hud = 0.95;
+        return;
+    }
     if let Some(Action::Do(Cmd::Play(i) | Cmd::QueuePlay(i)) | Action::Select(i)) = m.hit(x, y) {
         m.show_panel(Panel::Track(i));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn search_field_stays_inside_capsule_across_mixed_dpi() {
+    for dpi in [96, 120, 144, 168, 192] {
+        for inset in [0, (10. * dpi as f32 / 96.).round() as i32] {
+            let scale = dpi as f32 / 96.;
+            let width = (1280. * scale) as i32 + inset * 2;
+            let [x, y, w, h] = search_geometry(width, dpi, inset);
+            let r = crate::wall::hub::search_input_rect(1280.);
+            assert!(((x - inset) as f32 - r.left * scale).abs() <= 0.51);
+            assert!(((x + w - inset) as f32 - r.right * scale).abs() <= 1.01);
+            assert!(
+                (y - inset) as f32 >= r.top * scale && ((y + h - inset) as f32) <= r.bottom * scale
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "在隐藏的无重定向窗口内验证系统编辑控件"]
+fn search_edit_preserves_utf16_selection_on_resize() -> Result<()> {
+    use windows::Win32::UI::Controls::EM_GETSEL;
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        let name = w!("CodaOmni.SearchEditTest");
+        let wc = WNDCLASSW {
+            hInstance: instance,
+            lpszClassName: name,
+            lpfnWndProc: Some(procedure),
+            ..Default::default()
+        };
+        assert_ne!(RegisterClassW(&wc), 0);
+        CUSTOM.set(true);
+        let hwnd = CreateWindowExW(
+            WS_EX_NOREDIRECTIONBITMAP,
+            name,
+            name,
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            1300,
+            840,
+            None,
+            None,
+            Some(instance),
+            None,
+        )?;
+        let mut host = Host::new(hwnd);
+        let mut model = Model::new();
+        host.field(Edit::Search, &model)?;
+        let edit = host.field.as_ref().unwrap().hwnd;
+        assert_ne!(
+            GetWindowLongPtrW(edit, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize,
+            0
+        );
+        SetWindowTextW(edit, w!("曲目🎧搜索"))?;
+        assert!(host.sync_search(&mut model));
+        assert_eq!(model.mosaic.draft_empty, Some(false));
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(2)), Some(LPARAM(4)));
+        SetWindowPos(hwnd, None, 0, 0, 1720, 960, SWP_NOZORDER | SWP_NOACTIVATE)?;
+        assert!(host.sync_search(&mut model));
+        assert_eq!(SendMessageW(edit, EM_GETSEL, None, None).0, 2 | (4 << 16));
+        let mut rect = RECT::default();
+        GetWindowRect(edit, &mut rect)?;
+        let mut pos = POINT {
+            x: rect.left,
+            y: rect.top,
+        };
+        assert!(ScreenToClient(hwnd, &mut pos).as_bool());
+        assert_eq!(
+            [pos.x, pos.y, rect.right - rect.left, rect.bottom - rect.top],
+            host.field.as_ref().unwrap().geometry
+        );
+        assert_eq!(GetWindowTextLengthW(edit), 6);
+        SetWindowTextW(edit, w!(""))?;
+        assert!(host.sync_search(&mut model));
+        assert_eq!(model.mosaic.draft_empty, Some(true));
+        drop(host);
+        DestroyWindow(hwnd)?;
+        UnregisterClassW(name, Some(instance))?;
+        CUSTOM.set(false);
+    }
+    Ok(())
 }

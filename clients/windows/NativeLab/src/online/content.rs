@@ -1,8 +1,5 @@
-// 保留先到平台的展示顺序，按来源增量修订推荐与歌单，切歌时隔离迟到结果。
-use super::{
-    array, engine::Group, string, transport::escape, valid_id, Online, Playback, Result, Shelf,
-    Song,
-};
+// 保留先到平台的展示顺序，按来源增量修订推荐、资料库与详情，严格隔离账号与歌手 ID。
+use super::{array, engine::Group, string, transport::escape, valid_id, Online, Shelf, Song};
 use serde_json::{json, Value};
 
 impl Online {
@@ -86,11 +83,11 @@ impl Online {
             .plugins
             .iter()
             .filter(|p| p.logged_in && p.has_library && self.available(&p.id))
-            .map(|p| p.id.clone())
+            .map(|p| (p.id.clone(), p.owner.clone(), p.epoch.clone()))
             .collect();
         self.shelves
-            .retain(|s| !s.account || sources.contains(&s.source));
-        for id in sources {
+            .retain(|s| !s.account || sources.iter().any(|(id, _, _)| id == &s.source));
+        for (id, owner, epoch) in sources {
             self.submit(Group::Library, move |task| {
                 let root = task.http.get(&format!(
                     "/api/sources/{}/library?summary=true",
@@ -103,69 +100,36 @@ impl Online {
                     return Err("无法同步云端资料库");
                 }
                 let mut shelves = shelves(&root, &id, true);
-                if !shelves.is_empty() || array(&root["playlists"]).next().is_none() {
-                    shelves.insert(
-                        0,
-                        Shelf {
-                            name: "我喜欢的音乐".into(),
-                            kind: "liked".into(),
-                            source: id.clone(),
-                            account: true,
-                            ..Default::default()
-                        },
-                    );
-                } else {
+                let has_playlist = shelves.iter().any(|s| s.kind == "playlist");
+                if array(&root["playlists"]).next().is_some() && !has_playlist {
                     return Err("云端歌单格式异常");
                 }
+                shelves.insert(
+                    0,
+                    Shelf {
+                        name: "我喜欢的音乐".into(),
+                        kind: "liked".into(),
+                        source: id.clone(),
+                        account: true,
+                        ..Default::default()
+                    },
+                );
                 task.deliver(move |o| {
-                    if o.available(&id) {
+                    let same_session = o.plugins.iter().any(|p| {
+                        p.id == id
+                            && p.enabled
+                            && !p.lx
+                            && p.logged_in
+                            && p.has_library
+                            && p.owner == owner
+                            && p.epoch == epoch
+                    });
+                    if o.available(&id) && same_session {
                         replace(&mut o.shelves, shelves, |s| s.account && s.source == id);
                     }
                 })
             });
         }
-    }
-
-    pub fn restore_results(&mut self, query: String, songs: Vec<Song>, shelves: Vec<Shelf>) {
-        self.reset_search();
-        self.keyword = query;
-        self.songs = songs;
-        self.results = shelves;
-    }
-    pub fn search(&mut self, keyword: &str) {
-        self.reset_search();
-        let kw = keyword.trim();
-        if self.keyword != kw {
-            self.keyword = kw.to_string();
-            self.songs.clear();
-            self.results.clear();
-        }
-        if kw.is_empty() || !self.plugins.iter().any(|p| self.available(&p.id)) {
-            return;
-        }
-        let mut request =
-            json!({"keyword":kw,"songLimit":25,"artistLimit":14,"albumLimit":15,"offset":0});
-        if !self.selected.is_empty() {
-            request["sourceIds"] = json!([self.selected]);
-        }
-        self.submit(Group::Search, move |task| {
-            let mut first = true;
-            task.http
-                .stream("/api/aggregate/search/stream", Some(request), |row| {
-                    let source = string(&row["sourceId"]);
-                    if !valid_id(&source) || !row["songs"].is_array() {
-                        return Ok(());
-                    }
-                    let tracks = songs(&row["songs"], &source);
-                    let results = shelves(&row, &source, false);
-                    let initial = std::mem::take(&mut first);
-                    task.deliver(move |o| {
-                        if o.available(&source) {
-                            o.append_results(initial, tracks, results);
-                        }
-                    })
-                })
-        });
     }
 
     pub fn open(&mut self, shelf: Shelf) {
@@ -176,15 +140,27 @@ impl Online {
         if !self.available(&shelf.source) {
             return;
         }
+        // 严格歌手路由：缺少精确歌手 ID 时拒绝按名字猜测跳转，避免进入同名歌手主页。
+        if shelf.kind == "artist" && !valid_id(&shelf.id) {
+            self.status = "缺少精确歌手 ID，无法打开歌手主页".into();
+            return;
+        }
         if self.paged || shelf.kind == "liked" {
             self.start_pages(shelf);
             return;
         }
+        let session = (shelf.account || shelf.kind == "playlist")
+            .then(|| self.session_token(&shelf.source))
+            .flatten();
         self.submit(Group::Search, move |task| {
             let root = task.http.post(
                 "/api/detail",
-                &json!({"sourceId":shelf.source,
-                "kind":shelf.kind,"id":shelf.id,"name":shelf.name}),
+                &json!({
+                    "sourceId": shelf.source,
+                    "kind": shelf.kind,
+                    "id": shelf.id,
+                    "name": shelf.name
+                }),
             )?;
             let detail = &root["detail"];
             if detail["sourceId"]
@@ -201,172 +177,18 @@ impl Online {
                 .ok_or("没有可用的曲目列表")?;
             let tracks = songs(items, &shelf.source);
             let results = shelves(detail, &shelf.source, false);
+            let expected_source = shelf.source.clone();
             task.deliver(move |o| {
+                if let Some((owner, epoch)) = &session {
+                    if !o.session_matches(&expected_source, owner, epoch) {
+                        return;
+                    }
+                }
                 o.songs = tracks;
                 o.results = results;
             })
         });
     }
-
-    pub fn play(&mut self, song: Song, quality: &str) {
-        self.resolve_song(song, quality, false);
-    }
-    pub fn resolve_song(&mut self, song: Song, quality: &str, switching: bool) {
-        self.cancel_playback();
-        if !self
-            .plugins
-            .iter()
-            .any(|p| p.id == song.source && p.enabled && !p.lx)
-        {
-            self.status = "该音源已停用或被移除".into();
-            return;
-        }
-        self.playing_source.clone_from(&song.source);
-        let requested = quality.trim().to_string();
-        let payload = song.request();
-        let lyrics_request = payload.clone();
-        self.status = "正在解析播放地址…".into();
-        self.submit(Group::Playback, move |task| {
-            let automatic = requested.is_empty();
-            let root = task.http.post(
-                "/api/playback/resolve",
-                &json!({
-                    "song":payload,"quality": if automatic {"lossless"}else{&requested},
-                    "allowCrossSourceFallback":false,"allowQualityDowngrade":automatic||!switching
-                }),
-            )?;
-            let url = ticket(
-                &root,
-                task.http.port,
-                &song.source,
-                if switching { &requested } else { "" },
-            )?;
-            let qualities = array(&root["availableQualities"])
-                .filter(|q| q["available"] != false)
-                .map(|q| string(&q["id"]))
-                .filter(|id| valid_id(id))
-                .collect();
-            let trial = root["status"] == "trial_only" || root["audio"]["isTrial"] == true;
-            task.deliver(move |o| {
-                o.qualities = qualities;
-                o.status = if trial {
-                    "平台提供的是试听片段"
-                } else {
-                    ""
-                }
-                .into();
-                o.resolved = true;
-                o.playback = Some(Playback {
-                    song,
-                    url,
-                    lrc: o.lyrics.take().unwrap_or_default(),
-                });
-            })
-        });
-        self.submit(Group::Playback, move |task| {
-            let Ok(root) = task.http.post(
-                "/api/lyrics/resolve",
-                &json!({
-                    "song":lyrics_request,"allowCommunityFallback":true
-                }),
-            ) else {
-                return Ok(());
-            };
-            let lyrics = &root["lyrics"];
-            let mut lrc = string(&lyrics["main"]["text"]);
-            if lrc.is_empty() {
-                lrc = string(&lyrics["lrc"]);
-            }
-            if lrc.is_empty() || lrc.len() > 2 << 20 {
-                return Ok(());
-            }
-            let translation = string(&lyrics["translation"]);
-            let romanization = string(&lyrics["romanization"]);
-            if !translation.is_empty() || !romanization.is_empty() {
-                lrc = json!({"main":lrc,"translation":translation,"romanization":romanization})
-                    .to_string();
-            }
-            task.deliver(move |o| {
-                if let Some(p) = &mut o.playback {
-                    p.lrc = lrc;
-                } else {
-                    o.lyrics = Some(lrc);
-                }
-            })
-        });
-    }
-
-    pub fn cancel_playback(&mut self) {
-        self.cancel(Group::Playback);
-        self.cancel(Group::Comments);
-        self.playing_source.clear();
-        self.playback = None;
-        self.resolved = false;
-        self.lyrics = None;
-        self.comments.clear();
-        self.qualities.clear();
-    }
-
-    pub fn take_playback(&mut self) -> Option<Playback> {
-        self.playback.take()
-    }
-    pub fn take_lyrics(&mut self) -> Option<String> {
-        if self.resolved && self.playback.is_none() {
-            self.lyrics.take()
-        } else {
-            None
-        }
-    }
-
-    pub fn comments(&mut self, song: Song, latest: bool) {
-        self.cancel(Group::Comments);
-        self.comments.clear();
-        self.submit(Group::Comments, move |task| {
-            let root = task.http.post(
-                "/api/comments",
-                &json!({"song":song.request(),
-                "sort":if latest {"latest"} else {"hot"},"limit":25,"offset":0}),
-            )?;
-            let items = array(&root["items"])
-                .filter_map(|row| {
-                    let nick = string(&row["user"]["nickname"]);
-                    let text = string(&row["content"]);
-                    let who = if nick.is_empty() {
-                        "听友"
-                    } else {
-                        nick.as_str()
-                    };
-                    (!text.is_empty()).then(|| format!("{who}    {text}"))
-                })
-                .take(100)
-                .collect();
-            task.deliver(move |o| o.comments = items)
-        });
-    }
-}
-
-fn ticket(root: &Value, port: u16, source: &str, quality: &str) -> Result<String> {
-    let audio = &root["audio"];
-    if root["sourceId"] != source
-        || !matches!(root["status"].as_str(), Some("playable" | "trial_only"))
-    {
-        return Err("该音乐源暂时无法播放");
-    }
-    if !quality.is_empty()
-        && (audio["quality"] != quality
-            || root["status"] == "trial_only"
-            || audio["isTrial"] == true)
-    {
-        return Err("当前曲目暂不支持所选音质");
-    }
-    let path = audio["proxiedUrl"].as_str().unwrap_or_default();
-    let code = path
-        .strip_prefix("/api/proxy/audio?ticket=")
-        .unwrap_or_default();
-    if code.len() != 32 || !code.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err("无效的本机播放票据");
-    }
-    Ok(format!("http://127.0.0.1:{port}{path}"))
 }
 
 impl Song {
@@ -381,10 +203,20 @@ impl Song {
             ..Self::default()
         }
     }
-    fn request(&self) -> Value {
-        json!({"id":self.id,"sourceId":self.source,"title":self.title,"artists":self.artist,
-            "albumId":self.album_id,"albumName":self.album,"album":{"id":self.album_id,"name":self.album},
-            "durationMs":(self.duration*1000.).round() as i64,"data":self.data})
+
+    pub(super) fn request(&self) -> Value {
+        json!({
+            "id": self.id,
+            "sourceId": self.source,
+            "title": self.title,
+            "artistId": self.artist_id,
+            "artists": self.artist,
+            "albumId": self.album_id,
+            "albumName": self.album,
+            "album": {"id": self.album_id, "name": self.album},
+            "durationMs": (self.duration * 1000.).round() as i64,
+            "data": self.data
+        })
     }
 }
 
@@ -411,6 +243,18 @@ pub(super) fn songs(items: &Value, source: &str) -> Vec<Song> {
                     .collect::<Vec<_>>()
                     .join(" / ");
             }
+            let mut artist_id = string(&item["artistId"]);
+            if artist_id.is_empty() {
+                artist_id = array(by)
+                    .find_map(|a| {
+                        let candidate = string(&a["id"]);
+                        (!candidate.is_empty()).then_some(candidate)
+                    })
+                    .unwrap_or_default();
+            }
+            if artist_id.is_empty() {
+                artist_id = string(&item["artist"]["id"]);
+            }
             let album = [&item["albumName"], &item["album"], &item["album"]["name"]]
                 .into_iter()
                 .map(string)
@@ -425,6 +269,7 @@ pub(super) fn songs(items: &Value, source: &str) -> Vec<Song> {
                 title,
                 artist,
                 album,
+                artist_id,
                 album_id,
                 source: source.to_string(),
                 cover: string(&item["coverUrl"]),
@@ -452,6 +297,9 @@ pub(super) fn shelves(row: &Value, source: &str, account: bool) -> Vec<Shelf> {
             if id.is_empty() || name.is_empty() {
                 continue;
             }
+            if kind == "artist" && !valid_id(&id) {
+                continue;
+            }
             let artist = [
                 &item["artistName"],
                 &item["artist"]["name"],
@@ -474,6 +322,23 @@ pub(super) fn shelves(row: &Value, source: &str, account: bool) -> Vec<Shelf> {
                     .collect::<Vec<_>>()
                     .join(" / ")
             });
+            let mut artist_id = string(&item["artistId"]);
+            if artist_id.is_empty() {
+                artist_id = string(&item["artist"]["id"]);
+            }
+            if artist_id.is_empty() {
+                artist_id = array(&item["artists"])
+                    .find_map(|a| {
+                        let candidate = string(&a["id"]);
+                        (!candidate.is_empty()).then_some(candidate)
+                    })
+                    .unwrap_or_default();
+            }
+            let track_count = item["trackCount"]
+                .as_u64()
+                .or_else(|| item["musicSize"].as_u64())
+                .or_else(|| item["songCount"].as_u64())
+                .or_else(|| item["albumSize"].as_u64());
             entries.push(Shelf {
                 artist,
                 id,
@@ -481,6 +346,8 @@ pub(super) fn shelves(row: &Value, source: &str, account: bool) -> Vec<Shelf> {
                 source: source.to_string(),
                 cover: string(&item["coverUrl"]),
                 kind: kind.into(),
+                track_count,
+                artist_id,
                 account,
             });
         }
@@ -497,30 +364,65 @@ fn replace<T>(items: &mut Vec<T>, new: Vec<T>, belongs: impl Fn(&T) -> bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn proxy_and_quality_must_match_request() {
-        let mut row = json!({"sourceId":"test","status":"playable","audio":{
-            "quality":"lossless","proxiedUrl":"/api/proxy/audio?ticket=0123456789abcdef0123456789abcdef"
-        }});
-        assert!(ticket(&row, 56000, "test", "lossless").is_ok());
-        assert!(ticket(&row, 56000, "other", "lossless").is_err());
-        assert!(ticket(&row, 56000, "test", "higher").is_err());
-        row["status"] = json!("trial_only");
-        assert!(ticket(&row, 56000, "test", "lossless").is_err());
-        assert!(ticket(&row, 56000, "test", "").is_ok());
-        row["audio"]["proxiedUrl"] = json!("http://example.invalid/audio");
-        assert!(ticket(&row, 56000, "test", "").is_err());
-    }
+
     #[test]
     fn stable_buckets_keep_late_sources_and_tracks() {
         let mut rows = vec![1, 1, 3, 3];
         replace(&mut rows, vec![1], |n| *n == 1);
         replace(&mut rows, vec![2, 2], |n| *n == 2);
         assert_eq!(rows, [1, 3, 3, 2, 2]);
-        let data = json!([{"id":7,"title":"测试","sourceId":"forged","artists":[{"name":"甲"},"乙"],"album":{"name":"专辑"},"durationMs":1001}]);
+        let data = json!([{
+            "id": 7,
+            "title": "测试",
+            "sourceId": "forged",
+            "artists": [{"id": 99, "name": "甲"}, "乙"],
+            "album": {"id": 88, "name": "专辑"},
+            "durationMs": 1001
+        }]);
         let parsed = songs(&data, "declared");
         assert_eq!(parsed[0].request()["durationMs"], 1001);
+        assert_eq!(parsed[0].request()["artistId"], "99");
         assert_eq!(parsed[0].source, "declared");
         assert_eq!(parsed[0].artist, "甲 / 乙");
+        let artist = parsed[0].artist_shelf().unwrap();
+        assert_eq!(artist.kind, "artist");
+        assert_eq!(artist.id, "99");
+        assert_eq!(artist.name, "甲");
+    }
+
+    #[test]
+    fn strict_artist_routing_rejects_missing_or_invalid_id() {
+        let mut o = Online::default();
+        o.plugins.push(super::super::Plugin {
+            id: "alpha".into(),
+            enabled: true,
+            ..Default::default()
+        });
+        o.open(Shelf {
+            source: "alpha".into(),
+            kind: "artist".into(),
+            name: "同名歌手".into(),
+            id: String::new(),
+            ..Default::default()
+        });
+        assert!(o.status.contains("精确歌手 ID"));
+        assert!(o.songs.is_empty());
+
+        let parsed = shelves(
+            &json!({"artists": [{"id": "../bad", "name": "非法"}, {"id": "123", "name": "合法", "musicSize": 120}]}),
+            "alpha",
+            false,
+        );
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, "123");
+        assert_eq!(parsed[0].track_count, Some(120));
+
+        let no_id_song = Song {
+            source: "alpha".into(),
+            id: "1".into(),
+            artist: "同名歌手".into(),
+            ..Default::default()
+        };
+        assert!(no_id_song.artist_shelf().is_none());
     }
 }

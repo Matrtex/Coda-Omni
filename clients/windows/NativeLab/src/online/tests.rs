@@ -118,11 +118,9 @@ impl Drop for TempDir {
 #[test]
 #[ignore = "需要本机随附的 Bridge，只检查虚构元数据和代理票据，不读取或播放音频"]
 fn isolated_offline_plugin_lifecycle() {
-    let exe = std::env::var_os("TEST_LAB_BRIDGE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/measure-0.1.15/coda-bridge.exe")
-        });
+    let exe = PathBuf::from(
+        std::env::var_os("TEST_LAB_BRIDGE").expect("请提供与客户端配套构建的 Bridge"),
+    );
     let temp = TempDir(std::env::temp_dir().join(format!(
         "CodaNativeLab-{}-online",
         challenge::nonce().unwrap()
@@ -133,6 +131,7 @@ fn isolated_offline_plugin_lifecycle() {
     drain(&mut o);
     assert!(o.ready, "{}", o.status);
     assert!(o.plugins.is_empty());
+    o.verify_isolation();
     let mut second = Online::default();
     second.launch(exe, temp.0.clone());
     drain(&mut second);
@@ -259,7 +258,17 @@ module.exports.activate = c => {
   let sent = false;
   function requireMock(ok) { if (!ok) throw new Error('模拟输入不一致'); }
   function result() { return {credentials:{cookie:'dummy-test'}}; }
-  c.sources.register({id:'simulation',capabilities:{'auth@1':{
+  c.sources.register({id:'simulation',capabilities:{
+    'library@1':{
+      getUserPlaylists:()=>[],
+      getLikedSongsPage(offset, limit) {
+        const total=1051;
+        const count=Math.min(47,limit,total-offset);
+        const items=Array.from({length:count},(_,i)=>({id:'test-'+(offset+i),title:'模拟歌曲 '+(offset+i)}));
+        return {items,offset,limit,total,nextOffset:offset+count,hasMore:offset+count<total};
+      }
+    },
+    'auth@1':{
       qrChannels:[{id:'first',label:'一'},{id:'second',label:'二'}],
       createQr: channel => {
         requireMock(channel === 'second');
@@ -298,12 +307,9 @@ module.exports.activate = c => {
 #[ignore = "需要独立 Bridge，全部响应来自自制插件，无联网、短信、账户或音频访问"]
 fn simulated_login_methods_and_interrupted_bridge() {
     use crate::signin::{Input, Method};
-    let exe = std::env::var_os("TEST_LAB_BRIDGE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("target/bridge-29891a7/x86_64-pc-windows-msvc/release/coda-bridge.exe")
-        });
+    let exe = PathBuf::from(
+        std::env::var_os("TEST_LAB_BRIDGE").expect("请提供与客户端配套构建的 Bridge"),
+    );
     let temp = TempDir(std::env::temp_dir().join(format!(
         "CodaNativeLab-{}-login",
         challenge::nonce().unwrap()
@@ -365,6 +371,17 @@ fn simulated_login_methods_and_interrupted_bridge() {
         assert_eq!(o.plugins[0].avatar, "https://images.example.test/avatar");
         assert!(o.take_invalidated_source().is_none());
         if o.last_restart.is_none() {
+            o.sync_likes();
+            drain(&mut o);
+            let mut ids = Vec::new();
+            while let Some(page) = o.take_likes() {
+                ids.extend(page.into_iter().map(|song| song.id));
+            }
+            assert_eq!(ids.len(), 1051, "{} {}", o.likes.message, o.status);
+            assert!(ids
+                .iter()
+                .enumerate()
+                .all(|(i, id)| *id == format!("test-{i}")));
             o.stop_isolated_child();
             assert!(o.poll());
             assert_eq!(o.plugins[0].nickname, "虚构用户");
@@ -388,4 +405,14 @@ fn simulated_login_methods_and_interrupted_bridge() {
     assert!(o.poll());
     assert!(!o.ready && !o.busy());
     assert!(o.take_invalidated_source().is_none());
+}
+
+#[test]
+#[ignore = "需要配套的本机 Bridge，验证退出作业时自动回收，无需杀进程"]
+fn close_idle_job_reclaims_child() {
+    let exe = PathBuf::from(std::env::var_os("TEST_LAB_BRIDGE").unwrap());
+    let temp =
+        TempDir(std::env::temp_dir().join(format!("Coda-Job-{}", challenge::nonce().unwrap())));
+    fs::create_dir(&temp.0).unwrap();
+    engine::check_job_close(&exe, &temp.0);
 }

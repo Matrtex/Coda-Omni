@@ -319,6 +319,7 @@ impl Form {
                 return Err(CLOSED);
             }
             if msg.message == WM_KEYDOWN
+                && !crate::platform::composing(msg.hwnd)
                 && SendMessageW(self.modes, CB_GETDROPPEDSTATE, None, None).0 == 0
             {
                 if msg.wParam.0 == VK_ESCAPE.0 as usize {

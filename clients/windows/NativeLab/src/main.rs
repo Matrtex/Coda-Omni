@@ -1,4 +1,4 @@
-// Windows 原生实验窗口，渲染与输入只在拥有窗口的线程执行。
+// Windows 原生窗口，渲染与输入只在拥有窗口的线程执行。
 #![windows_subsystem = "windows"]
 
 mod album;
@@ -22,6 +22,7 @@ mod paint;
 mod panel;
 mod platform;
 mod probe;
+mod product;
 #[cfg(test)]
 mod progress_tests;
 mod proxy;
@@ -58,7 +59,33 @@ mod event_tests;
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_NCHITTEST if platform::CUSTOM.get() => return platform::hit(hwnd, lp),
+        WM_CTLCOLOREDIT => return platform::edit_brush(wp),
+        WM_APPCOMMAND => {
+            let command = (lp.0 >> 16) & 0xfff;
+            let key = match command {
+                11 => VK_MEDIA_NEXT_TRACK,
+                12 => VK_MEDIA_PREV_TRACK,
+                13 => VK_MEDIA_STOP,
+                14 => VK_MEDIA_PLAY_PAUSE,
+                _ => return DefWindowProcW(hwnd, msg, wp, lp),
+            };
+            let _ = PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(key.0 as usize), LPARAM(0));
+            return LRESULT(1);
+        }
+        WM_NCHITTEST if platform::CUSTOM.get() => {
+            return window_rect::hit(hwnd, lp, platform::STAGE.get());
+        }
+        WM_NCMOUSEMOVE if wp.0 == HTMAXBUTTON as usize && platform::CUSTOM.get() => {
+            let mut pt = POINT {
+                x: lp.0 as i16 as i32,
+                y: (lp.0 >> 16) as i16 as i32,
+            };
+            if ScreenToClient(hwnd, &mut pt).as_bool() {
+                let xy = (pt.x as u16 as u32) | ((pt.y as u16 as u32) << 16);
+                let _ = PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), LPARAM(xy as isize));
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
         WM_NCCALCSIZE if platform::CUSTOM.get() => return LRESULT(0),
         WM_CLOSE if platform::CUSTOM.get() => {
             let _ = PostMessageW(Some(hwnd), platform::CLOSE, WPARAM(0), LPARAM(0));
@@ -103,14 +130,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 
 impl Scene {
     fn new(hwnd: HWND, width: u32, height: u32, dpi: u32) -> Result<Self> {
-        let gpu = gpu::Gpu::new(hwnd, width, height, dpi)?;
+        Self::new_for_layout(hwnd, window_rect::FrameLayout::plain(width, height, dpi))
+    }
+
+    fn new_for_layout(hwnd: HWND, layout: window_rect::FrameLayout) -> Result<Self> {
+        let gpu = gpu::Gpu::new_framed(hwnd, layout)?;
         let p = paint::Paint::new(gpu.context())?;
-        let scale = 96. / dpi as f32;
         Ok(Self {
             p,
             gpu,
-            w: width as f32 * scale,
-            h: height as f32 * scale,
+            w: layout.content_w_dip,
+            h: layout.content_h_dip,
         })
     }
 }
@@ -134,10 +164,10 @@ fn dropped(wp: WPARAM) -> Vec<PathBuf> {
         paths
     }
 }
-fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32) -> bool {
+fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32, inset: f32) -> bool {
     let scale = 96. / dpi as f32;
-    let x = msg.lParam.0 as i16 as f32 * scale;
-    let y = (msg.lParam.0 >> 16) as i16 as f32 * scale;
+    let x = msg.lParam.0 as i16 as f32 * scale - inset;
+    let y = (msg.lParam.0 >> 16) as i16 as f32 * scale - inset;
     match msg.message {
         platform::CLOSE => m.command(shell::Cmd::Close),
         WM_HOTKEY => match msg.wParam.0 {
@@ -161,7 +191,14 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32) -> bool {
             m.up(x, y, false);
         }
         CAPTURE_LOST => m.up(0., 0., true),
-        WM_MOUSEWHEEL => {
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+            let horizontal = msg.message == WM_MOUSEHWHEEL;
+            let delta = (msg.wParam.0 >> 16) as i16 as f32;
+            let rows = if horizontal {
+                delta / 120.
+            } else {
+                -delta / 120.
+            };
             let mut pt = POINT {
                 x: msg.lParam.0 as i16 as i32,
                 y: (msg.lParam.0 >> 16) as i16 as i32,
@@ -169,14 +206,28 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32) -> bool {
             if !unsafe { ScreenToClient(hwnd, &mut pt) }.as_bool() {
                 return false;
             }
-            m.cursor = (pt.x as f32 * scale, pt.y as f32 * scale);
+            m.cursor = (pt.x as f32 * scale - inset, pt.y as f32 * scale - inset);
+            if m.shell.edit == Some(shell::Edit::Search)
+                && m.mosaic.hot_strip_contains(m.cursor.0, m.cursor.1)
+            {
+                m.mosaic.scroll_hot_words(rows * 78.);
+                return true;
+            }
+            if horizontal && m.shell.panel.is_none() && !m.stage.open {
+                if m.page == model::Page::Wall && m.wave.is_none() {
+                    m.horizontal_wheel(rows);
+                    return true;
+                }
+                if m.page != model::Page::Flow {
+                    return false;
+                }
+            }
             let area = m.hit(m.cursor.0, m.cursor.1);
             if matches!(
                 area,
                 Some(Action::Volume | Action::Do(shell::Cmd::Pop(shell::Panel::Volume)))
             ) {
-                let sign = ((msg.wParam.0 >> 16) as i16).signum() as f32;
-                m.media.set_volume(m.media.volume() + sign * 0.05);
+                m.media.set_volume(m.media.volume() - rows * 0.05);
                 m.shell.micro.hud = 0.95;
                 return true;
             }
@@ -186,7 +237,7 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32) -> bool {
             {
                 return false;
             }
-            m.wheel(-((msg.wParam.0 >> 16) as i16 as f32) / 120., h)
+            m.wheel(rows, h)
         }
         WM_DROPFILES => m.import_paths(dropped(msg.wParam)),
         WM_KEYDOWN if msg.lParam.0 & (1 << 30) == 0 => match VIRTUAL_KEY(msg.wParam.0 as u16) {
@@ -246,10 +297,12 @@ fn interactive(
     }
     let mut msg = MSG::default();
     let mut last = Instant::now();
-    let mut size = (0, 0, 96);
+    let mut size = (0u32, 0u32, 96u32, false);
+    let mut dwm_light: Option<bool> = None;
     let mut scene: Option<Scene> = None;
     let mut redraw = true;
     let mut failed = false;
+    let mut hidden_since: Option<Instant> = None;
     loop {
         let mut dirty = redraw;
         let mut client = RECT::default();
@@ -288,19 +341,30 @@ fn interactive(
                     continue;
                 }
                 if msg.hwnd == hwnd {
+                    let input_dpi = GetDpiForWindow(hwnd).max(96);
+                    let input_inset = if platform::CUSTOM.get() && !IsZoomed(hwnd).as_bool() {
+                        (window_rect::SHADOW_MARGIN * input_dpi as f32 / 96.).round() * 96.
+                            / input_dpi as f32
+                    } else {
+                        0.
+                    };
                     dirty |= input(
                         hwnd,
                         &msg,
                         &mut m,
-                        size.2,
+                        input_dpi,
                         scene.as_ref().map_or(840., |s| s.h),
+                        input_inset,
                     );
                 }
                 release_idle_capture(hwnd, &m);
                 if msg.message == WM_KEYDOWN
                     && matches!(
                         VIRTUAL_KEY(msg.wParam.0 as u16),
-                        VK_MEDIA_NEXT_TRACK | VK_MEDIA_PREV_TRACK | VK_MEDIA_PLAY_PAUSE
+                        VK_MEDIA_NEXT_TRACK
+                            | VK_MEDIA_PREV_TRACK
+                            | VK_MEDIA_PLAY_PAUSE
+                            | VK_MEDIA_STOP
                     )
                 {
                     continue;
@@ -313,7 +377,10 @@ fn interactive(
                 m.update_surface_animation(0.);
             }
             if visible {
+                let shown = IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool();
+                m.online.check_updates_if_due(shown);
                 host.sync(&mut m);
+                dirty |= host.sync_search(&mut m);
                 dirty |= desktop.sync(&mut m);
                 if !IsWindow(Some(hwnd)).as_bool() {
                     m.save();
@@ -323,15 +390,34 @@ fn interactive(
             redraw = false;
             if IsIconic(hwnd).as_bool() || (visible && !IsWindowVisible(hwnd).as_bool()) {
                 m.wave = None;
+                if hidden_since
+                    .get_or_insert_with(Instant::now)
+                    .elapsed()
+                    .as_millis()
+                    >= 1000
+                {
+                    drop(scene.take());
+                }
                 last = Instant::now();
                 continue;
             }
+            if hidden_since.take().is_some() {
+                dirty = true;
+            }
             GetClientRect(hwnd, &mut client)?;
+        }
+        let framed = platform::CUSTOM.get();
+        if dwm_light != Some(m.light) {
+            unsafe {
+                window_rect::apply_dwm_chrome(hwnd, !m.light, framed);
+            }
+            dwm_light = Some(m.light);
         }
         let now = (
             client.right as u32,
             client.bottom as u32,
             unsafe { GetDpiForWindow(hwnd) }.max(96),
+            unsafe { IsZoomed(hwnd).as_bool() },
         );
         if now.0 == 0 || now.1 == 0 {
             continue;
@@ -341,13 +427,16 @@ fn interactive(
             m.wave = None;
             m.up(0., 0., true);
             size = now;
-            scene = Some(Scene::new(hwnd, size.0, size.1, size.2)?);
+            m.shell.maximized = now.3;
+            let layout = window_rect::FrameLayout::new(size.0, size.1, size.2, framed, size.3);
+            scene = Some(Scene::new_for_layout(hwnd, layout)?);
             dirty = true;
         }
         let Some(s) = &mut scene else { continue };
         let result = s.p.poll_covers(&m).and_then(|changed| {
             if dirty || changed {
                 s.frame(&mut m, None)?;
+                window_rect::remember_controls(&m);
                 Ok(true)
             } else {
                 Ok(false)
@@ -362,6 +451,7 @@ fn interactive(
             Err(e) if failed => return Err(e),
             Err(_) => {
                 drop(scene.take());
+                gpu::recover_on_software();
                 failed = true;
                 redraw = true;
             }
@@ -373,7 +463,11 @@ fn run(args: Vec<OsString>, probe: bool) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
-        let class = w!("CodaNativeLab.Window");
+        let class = if cfg!(feature = "native-lab") {
+            w!("CodaNativeLab.Window")
+        } else {
+            w!("CodaOmni.Window")
+        };
         let wc = WNDCLASSW {
             style: CS_DBLCLKS,
             hInstance: instance,
@@ -390,9 +484,13 @@ fn run(args: Vec<OsString>, probe: bool) -> Result<()> {
         platform::CUSTOM.set(!probe);
         let bounds = window_rect::initial(dpi);
         let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
+            if probe {
+                WINDOW_EX_STYLE::default()
+            } else {
+                WS_EX_NOREDIRECTIONBITMAP
+            },
             class,
-            w!("Coda-Omni  ·  Windows 原生实验版"),
+            &HSTRING::from(env!("APP_PRODUCT")),
             WS_POPUP
                 | WS_SYSMENU
                 | WS_MINIMIZEBOX
@@ -408,6 +506,7 @@ fn run(args: Vec<OsString>, probe: bool) -> Result<()> {
             Some(instance),
             None,
         )?;
+        window_rect::apply_dwm_chrome(hwnd, true, !probe);
         if probe {
             let path = args
                 .get(1)
@@ -446,7 +545,7 @@ fn main() -> std::process::ExitCode {
                 MessageBoxW(
                     None,
                     &HSTRING::from(e.to_string()),
-                    w!("原生实验版初始化失败"),
+                    w!("Coda-Omni 初始化失败"),
                     MB_ICONERROR,
                 );
             }

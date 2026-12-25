@@ -20,7 +20,9 @@ pub(super) fn valid_ticket(url: &str) -> bool {
     port.bytes().all(|c| c.is_ascii_digit())
         && port.parse::<u16>().is_ok_and(|p| p > 0)
         && ticket.len() == 32
-        && ticket.bytes().all(|c| c.is_ascii_hexdigit())
+        && ticket
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
 impl Media {
@@ -30,6 +32,10 @@ impl Media {
             track.duration = 0.;
         }
         if let Some(&i) = self.stream_keys.get(key) {
+            let old = &self.tracks[i];
+            if old.title != track.title || old.artist != track.artist || old.album != track.album {
+                self.revision = self.revision.wrapping_add(1);
+            }
             self.tracks[i] = track;
             return i;
         }
@@ -176,6 +182,7 @@ impl Media {
         }
         let keep = |i: &usize| !retired.contains(i);
         self.queue.retain(keep);
+        self.cloud_likes.retain(keep);
         self.favorites.retain(keep);
         self.history.retain(keep);
         self.records.retain(|s| keep(&s.track));

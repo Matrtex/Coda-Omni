@@ -28,7 +28,10 @@ impl Online {
 
     fn release_runtime(&mut self, id: &str) {
         self.clear_discovery();
+        self.search_cache.remove_source(id);
         self.cancel(Group::Snapshot);
+        self.cancel(Group::Likes);
+        self.likes = Default::default();
         self.snapshot = None;
         self.cancel(Group::Library);
         self.cancel(Group::Home);
@@ -112,6 +115,8 @@ impl Online {
         for id in interrupted {
             self.suspend(&id);
         }
+        self.plugin_ver = self.plugin_ver.wrapping_add(1);
+        self.quality_state.invalidate_cache();
         self.plugins = next;
     }
 
@@ -129,7 +134,13 @@ impl Online {
             if switched || (old.logged_in && (!p.logged_in || old.epoch != p.epoch)) {
                 changed.push((p.id.clone(), switched));
             }
-            if p.owner.is_empty() {
+            // 仅在同一会话纪元内保留既有账号标识，避免纪元变更且缺少 ID 时误沿用旧账号。
+            if p.logged_in
+                && p.owner.is_empty()
+                && !old.owner.is_empty()
+                && !old.epoch.is_empty()
+                && p.epoch == old.epoch
+            {
                 p.owner = old.owner;
             }
         }
@@ -142,6 +153,8 @@ impl Online {
         }
         self.plugins = next;
         if !changed.is_empty() {
+            self.account_ver = self.account_ver.wrapping_add(1);
+            self.quality_state.invalidate_cache();
             self.load_home();
         }
     }
@@ -247,5 +260,28 @@ mod tests {
         assert!(!o.discovery_pending && o.discovery.is_empty() && o.hot_words.is_empty());
         assert_eq!(o.songs.len(), 1);
         assert_eq!(o.playing_source, "b");
+    }
+
+    #[test]
+    fn epoch_change_without_profile_id_never_reuses_old_owner() {
+        let mut o = Online::default();
+        o.replace_plugins(vec![Plugin {
+            id: "a".into(),
+            package: "a".into(),
+            enabled: true,
+            ..Default::default()
+        }]);
+        o.replace_accounts(&json!({"platforms":[{
+            "source":{"id":"a","pluginId":"a"},
+            "auth":{"loggedIn":true,"updatedAt":1,"profile":{"id":"user-1","nickname":"旧号"}}
+        }]}));
+        assert_eq!(o.plugins[0].owner, "user-1");
+        o.replace_accounts(&json!({"platforms":[{
+            "source":{"id":"a","pluginId":"a"},
+            "auth":{"loggedIn":true,"updatedAt":2,"profile":{"nickname":"无编号会话"}}
+        }]}));
+        assert!(o.plugins[0].owner.is_empty());
+        assert_eq!(o.plugins[0].epoch, "2");
+        assert_eq!(o.take_suspended_source().as_deref(), Some("a"));
     }
 }

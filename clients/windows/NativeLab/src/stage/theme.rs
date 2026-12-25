@@ -105,14 +105,7 @@ fn gradient(p: &Paint, r: Rect, colors: [u32; 3], middle: f32, radius: f32) -> R
             &gradient,
         )?;
         if radius > 0. {
-            dc.FillRoundedRectangle(
-                &D2D1_ROUNDED_RECT {
-                    rect: r,
-                    radiusX: radius,
-                    radiusY: radius,
-                },
-                &brush,
-            );
+            dc.FillGeometry(&p.squircle(r, radius)?, &brush, None);
         } else {
             dc.FillRectangle(&r, &brush);
         }

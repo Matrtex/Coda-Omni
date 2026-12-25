@@ -1,18 +1,23 @@
 // 搜索页的无限唱片墙、悬停信息、按需取图和独立声源范围控制。
 mod catalog;
 pub(crate) use catalog::valid_album;
+pub mod hub;
+use hub::SearchHubPalette;
+#[cfg(test)]
+use hub::{
+    clear_button_rect, hot_edge_fade, scope_rect, search_input_rect, search_pill_rect,
+    should_show_hot_words, EdgeFade,
+};
 mod layout;
 mod motion;
 #[cfg(test)]
 mod tests;
 
 use crate::{
-    glass::{self, Variant},
-    model::{Action, Model, Page},
+    model::{Action, Model},
     paint::{inside, rect, rgba, Font::*, Paint, Rect},
-    shell::{Cmd, Edit, Tween},
+    shell::Tween,
     view::{ink, Scene},
-    widgets::response,
 };
 use layout::{Cell, Lattice, TILE};
 use std::{
@@ -74,6 +79,13 @@ impl Paint {
 pub struct Mosaic {
     pub library_only: bool,
     pub glide: motion::Glide,
+    pub(crate) draft_empty: Option<bool>,
+    pub(crate) hot_offset: f32,
+    pub(crate) hot_max: f32,
+    pub(crate) hot_strip: Option<Rect>,
+    pub(crate) hot_rects: Vec<(usize, Rect)>,
+    pub(crate) clear_rect: Option<Rect>,
+    pub(crate) last_online_query: String,
     pool: Vec<catalog::Album>,
     stamp: Option<u64>,
     seed: u32,
@@ -161,20 +173,18 @@ impl Scene {
             self.caption(m)?;
         } else {
             let loading = m.media.importing || (!m.mosaic.library_only && m.shell.busy);
-            let mid = self.h * 0.50 - 56.;
-            self.p.text(
-                if loading {
-                    "正在加载专辑墙…"
-                } else {
-                    "输入歌曲、歌手或专辑名开始检索"
-                },
-                rect(area.left, mid, self.w - 240., 32.),
-                17.,
-                Center,
-                ink(m),
-                0.9,
-            )?;
-            if !loading {
+            if loading {
+                self.p.loading_full(m, area, "正在加载专辑墙…", "")?;
+            } else {
+                let mid = self.h * 0.50 - 56.;
+                self.p.text(
+                    "输入歌曲、歌手或专辑名开始检索",
+                    rect(area.left, mid, self.w - 240., 32.),
+                    17.,
+                    Center,
+                    ink(m),
+                    0.9,
+                )?;
                 self.p.text(
                     "支持跨平台聚合搜索与本地资料库即时检索",
                     rect(area.left, mid + 36., self.w - 240., 24.),
@@ -186,11 +196,12 @@ impl Scene {
             }
         }
         m.request_albums();
-        self.search_controls(m)
+        self.search_controls(m, false)
     }
 
     fn tiles(&self, m: &mut Model, area: Rect) -> Result<()> {
         let (dx, dy) = (m.wall.0 - 36., m.wall.1 + 108.);
+        let pal = SearchHubPalette::for_theme(m.light);
         let w = &mut m.mosaic;
         let first_row = (-dy / TILE).floor() as i32;
         let last_row = ((self.h - dy) / TILE).floor() as i32;
@@ -248,7 +259,7 @@ impl Scene {
                     key
                 };
                 let scale = 1. + w.scales.get(&cell).map_or(0., |t| t.v * 0.045);
-                self.draw_album(r, image, scale)?;
+                self.draw_album(r, image, scale, pal)?;
                 m.hotspots.push((hit, Action::WallAlbum(id)));
                 w.discover(row, column);
             }
@@ -257,9 +268,10 @@ impl Scene {
         Ok(())
     }
 
-    fn draw_album(&self, r: Rect, key: usize, scale: f32) -> Result<()> {
+    fn draw_album(&self, r: Rect, key: usize, scale: f32, pal: SearchHubPalette) -> Result<()> {
+        let bitmap = self.p.albums.bitmap(key, false);
         let (mut width, mut height) = (TILE * scale, TILE * scale);
-        if let Some(image) = self.p.albums.bitmap(key, false) {
+        if let Some(image) = bitmap {
             let size = unsafe { image.GetSize() };
             let fit = width / size.width.min(size.height).max(1.);
             width = size.width * fit;
@@ -267,20 +279,25 @@ impl Scene {
         }
         // 相邻封套共享像素边界，放大仅发生在磁贴内，旁边的唱片位置不变。
         self.p.clip(r);
-        self.p.image(
-            key,
-            rect(
-                r.left + (TILE - width) * 0.5,
-                r.top + (TILE - height) * 0.5,
-                width,
-                height,
-            ),
-            0.,
-            false,
-            1.,
-        )?;
+        if bitmap.is_some() || self.p.local_theme.is_none() {
+            self.p.image(
+                key,
+                rect(
+                    r.left + (TILE - width) * 0.5,
+                    r.top + (TILE - height) * 0.5,
+                    width,
+                    height,
+                ),
+                0.,
+                false,
+                1.,
+            )?;
+        } else {
+            // 封面未就绪前以明暗同步的中性哑光底板占位，避免整墙音符图标闪动。
+            self.p.fill(r, 0., pal.tile_matte, 1.);
+        }
         if scale <= 1.001 {
-            self.p.edge(r, 0., 0xffffff, 20. / 255.);
+            self.p.edge(r, 0., pal.tile_seam.0, pal.tile_seam.1);
         }
         self.p.unclip();
         Ok(())
@@ -326,105 +343,5 @@ impl Scene {
             0xffffff,
             alpha * 184. / 255.,
         )
-    }
-
-    fn search_controls(&mut self, m: &mut Model) -> Result<()> {
-        let area = self.w - 240.;
-        let scope_width = 170.;
-        self.p.fade_top(rect(240., 0., area, 142.), m.light, true)?;
-        let inner = (area - 72.).max(320.);
-        let (x, w) = if inner >= 840. {
-            let width = (inner - 420.).clamp(380., 520.);
-            (240. + (area - width) * 0.5, width)
-        } else {
-            (276., (inner - 210.).clamp(260., 420.))
-        };
-        let box_rect = rect(x, 40., w, 40.);
-        let input = Action::Do(Cmd::Input(Edit::Search));
-        let (col, a) = glass::ink(m.light, false);
-        // SearchHub 使用主题输入画刷和分段选择底色，独立浮钮才走玻璃材质。
-        self.p.fill(
-            box_rect,
-            20.,
-            if m.light { 0xffffff } else { 0x121318 },
-            if m.light { 232. / 255. } else { 216. / 255. },
-        );
-        if !m.light {
-            self.p.edge(box_rect, 20., 0xffffff, 24. / 255.);
-        }
-        self.p.text(
-            "\u{e721}",
-            rect(box_rect.left, box_rect.top, 40., 40.),
-            14.5,
-            Icon,
-            col,
-            a * 0.72,
-        )?;
-        self.p.text(
-            "搜索歌曲、歌手或专辑",
-            rect(box_rect.left + 40., box_rect.top, w - 54., 40.),
-            13.5,
-            Text,
-            col,
-            a * 0.68,
-        )?;
-        m.register(box_rect, input);
-        let x = self.w - 36. - scope_width;
-        let y = if x < box_rect.right + 8. { 88. } else { 43. };
-        let scope = rect(x, y, scope_width, 34.);
-        self.p.fill(
-            scope,
-            17.,
-            if m.light { 0xeef0f5 } else { 0x121318 },
-            if m.light { 220. / 255. } else { 204. / 255. },
-        );
-        self.p.edge(scope, 17., col, 0.08);
-        for (local, caption) in [(false, "全部声源"), (true, "你的资料库")] {
-            let part = rect(x + 3. + if local { 82. } else { 0. }, y + 3., 82., 28.);
-            let action = Action::LibraryScope(local);
-            let active = m.mosaic.library_only == local;
-            self.p.fill(
-                part,
-                14.,
-                0xffffff,
-                if active {
-                    if m.light {
-                        1.
-                    } else {
-                        46. / 255.
-                    }
-                } else {
-                    0.08 * response(m, part, action)
-                },
-            );
-            self.p.text(
-                caption,
-                part,
-                12.,
-                Center,
-                col,
-                a * if active { 1. } else { 0.74 },
-            )?;
-            m.register(part, action);
-        }
-        if m.mosaic.count > 0 {
-            let shuffle = rect(
-                self.w - 107.,
-                self.h - if area < 886. { 121. } else { 59. },
-                85.,
-                33.,
-            );
-            self.gpu.surface(
-                shuffle,
-                16.5,
-                m.light,
-                1.,
-                Variant::Standalone,
-                response(m, shuffle, Action::Wall),
-            )?;
-            self.p.text("↻ 换一批", shuffle, 11.5, Center, col, a)?;
-            m.register(shuffle, Action::Wall);
-        }
-        Ok(())
     }
 }

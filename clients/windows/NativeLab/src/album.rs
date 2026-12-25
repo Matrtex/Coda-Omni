@@ -150,13 +150,22 @@ impl Albums {
     }
 }
 fn reduce(p: &Pixels, ratio: u32) -> Option<Pixels> {
-    if ratio <= 1 || p.width <= 512 / ratio {
+    let max_side = (512 / ratio.max(1)).max(1);
+    if ratio <= 1 || (p.width <= max_side && p.height <= max_side) {
         return None;
     }
-    let width = 512 / ratio;
-    let mut bgra = Vec::with_capacity((width * width * 4) as usize);
-    for y in 0..width {
-        let row = ((2 * y + 1) * p.height / (2 * width)) * p.width;
+    let (width, height) = if p.width >= p.height {
+        let w = max_side;
+        let h = ((p.height as u64 * w as u64 + p.width as u64 / 2) / p.width as u64).max(1) as u32;
+        (w, h)
+    } else {
+        let h = max_side;
+        let w = ((p.width as u64 * h as u64 + p.height as u64 / 2) / p.height as u64).max(1) as u32;
+        (w, h)
+    };
+    let mut bgra = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        let row = ((2 * y + 1) * p.height / (2 * height)) * p.width;
         for x in 0..width {
             let i = ((row + (2 * x + 1) * p.width / (2 * width)) * 4) as usize;
             bgra.extend_from_slice(&p.bgra[i..i + 4]);
@@ -164,10 +173,11 @@ fn reduce(p: &Pixels, ratio: u32) -> Option<Pixels> {
     }
     Some(Pixels {
         width,
-        height: width,
+        height,
         bgra,
     })
 }
+
 pub(crate) fn upload(dc: &ID2D1DeviceContext, p: &Pixels) -> Result<ID2D1Bitmap1> {
     let props = D2D1_BITMAP_PROPERTIES1 {
         pixelFormat: D2D1_PIXEL_FORMAT {
@@ -185,4 +195,36 @@ pub(crate) fn upload(dc: &ID2D1DeviceContext, p: &Pixels) -> Result<ID2D1Bitmap1
     assert!(p.width > 0 && p.height > 0 && p.width <= 512 && p.height <= 512);
     assert_eq!(p.bgra.len(), (p.width * p.height * 4) as usize);
     unsafe { dc.CreateBitmap(size, Some(p.bgra.as_ptr().cast()), p.width * 4, &props) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reduce_preserves_aspect_ratio_for_non_square_artwork() {
+        let landscape = Pixels {
+            width: 512,
+            height: 256,
+            bgra: vec![0x80; 512 * 256 * 4],
+        };
+        let reduced = reduce(&landscape, 2).unwrap();
+        assert_eq!((reduced.width, reduced.height), (256, 128));
+        assert_eq!(reduced.bgra.len(), (256 * 128 * 4) as usize);
+
+        let portrait = Pixels {
+            width: 200,
+            height: 400,
+            bgra: vec![0x40; 200 * 400 * 4],
+        };
+        let reduced_p = reduce(&portrait, 2).unwrap();
+        assert_eq!((reduced_p.width, reduced_p.height), (128, 256));
+
+        let small = Pixels {
+            width: 128,
+            height: 96,
+            bgra: vec![0x20; 128 * 96 * 4],
+        };
+        assert!(reduce(&small, 2).is_none());
+    }
 }

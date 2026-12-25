@@ -187,20 +187,30 @@ impl Model {
                 } else {
                     &self.online.shelves
                 };
-                if let Some(item) = list.get(i).cloned() {
-                    if self.page == Page::Search {
-                        self.shell.saved_search = Some(SearchState {
-                            query: self.shell.query.clone(),
-                            source: self.online.selected.clone(),
-                            scroll: self.scroll,
-                            results: std::mem::take(&mut self.online.results),
-                            songs: std::mem::take(&mut self.online.songs),
-                        });
+                self.open_remote_detail(list.get(i).cloned());
+            }
+            SongDetail(i, recommend, artist) => {
+                let rows = if recommend {
+                    &self.online.recommend
+                } else {
+                    &self.online.songs
+                };
+                let item = rows.get(i).and_then(|s| {
+                    if artist {
+                        s.artist_shelf()
+                    } else {
+                        s.album_shelf()
                     }
-                    self.shell.heading = item.name.clone();
-                    self.online.open(item);
-                    self.navigate(Page::Remote);
-                }
+                });
+                self.open_remote_detail(item);
+            }
+            ShelfArtist(i, result) => {
+                let rows = if result {
+                    &self.online.results
+                } else {
+                    &self.online.shelves
+                };
+                self.open_remote_detail(rows.get(i).and_then(crate::online::Shelf::artist_shelf));
             }
             Quality(i) => {
                 let requested = self.online.qualities.get(i).cloned().unwrap_or_default();
@@ -223,7 +233,40 @@ impl Model {
             _ => {}
         }
     }
+    pub fn open_remote_detail(&mut self, target: Option<Shelf>) {
+        let Some(item) = target else {
+            self.shell.notice("缺少精确的歌手或专辑标识");
+            return;
+        };
+        self.shell.fetch = None;
+        self.shell.shelf_start = 0;
+        if self.page == Page::Search {
+            self.shell.saved_search = Some(SearchState {
+                query: self.shell.query.clone(),
+                source: self.online.selected.clone(),
+                scroll: self.scroll,
+                results: std::mem::take(&mut self.online.results),
+                songs: std::mem::take(&mut self.online.songs),
+            });
+        }
+        self.shell.heading = item.name.clone();
+        self.online.open(item);
+        self.navigate(Page::Remote);
+    }
+    pub fn request_qualities(&mut self) {
+        if let Some((_, song)) = self
+            .shell
+            .current
+            .as_ref()
+            .filter(|(id, _)| *id == self.index())
+        {
+            self.online.refresh_qualities(song.clone());
+        }
+    }
     pub fn request_comments(&mut self, latest: bool) {
+        self.online.comments_latest = latest;
+        self.online.comment_total = 0;
+        self.shell.scroll_to = 0.;
         if let Some((_, song)) = self
             .shell
             .current
@@ -240,6 +283,7 @@ impl Model {
             .media
             .favorites
             .iter()
+            .filter(|i| !self.media.cloud_likes.contains(i))
             .filter_map(|i| self.shell.streams.get(i).cloned())
             .collect();
         self.online.sync(push, songs);
@@ -257,6 +301,24 @@ impl Model {
             }
         }
         let mut dirty = self.online.poll();
+        if let Some(songs) = self.online.take_likes() {
+            let mut known = self
+                .media
+                .favorites
+                .iter()
+                .copied()
+                .collect::<std::collections::HashSet<_>>();
+            for s in songs {
+                let i = self.media.prepare_stream(&key(&s), track(&s));
+                if known.insert(i) {
+                    self.shell.covers.insert(i, s.cover.clone());
+                    self.shell.streams.insert(i, s);
+                    self.media.favorites.push(i);
+                    self.media.cloud_likes.insert(i);
+                }
+            }
+            dirty = true;
+        }
         if let Some(songs) = self.online.snapshot.take() {
             for s in songs.into_iter().rev() {
                 let i = self.media.prepare_stream(&key(&s), track(&s));
@@ -301,6 +363,14 @@ impl Model {
             {
                 self.cancel_resolution();
             }
+            let affected = ids
+                .iter()
+                .copied()
+                .collect::<std::collections::HashSet<_>>();
+            self.media
+                .favorites
+                .retain(|i| !affected.contains(i) || !self.media.cloud_likes.contains(i));
+            self.media.cloud_likes.retain(|i| !affected.contains(i));
             if revoked {
                 self.shell.streams.retain(|_, song| song.source != source);
                 self.media.invalidate_source(&source);
@@ -349,6 +419,18 @@ impl Model {
                 }
             }
         }
+        if let Some(error) = self.online.take_quality_error() {
+            if self
+                .shell
+                .resolve
+                .as_ref()
+                .is_some_and(|(_, q)| q.is_some())
+            {
+                self.shell.resolve = None;
+            }
+            self.shell.notice(error);
+            dirty = true;
+        }
         if let Some(p) = self.online.take_playback() {
             let song = p.song;
             if let Some((i, quality)) = self.shell.resolve.take().filter(|(i, _)| {
@@ -369,11 +451,15 @@ impl Model {
                 {
                     self.shell.covers.insert(i, song.cover.clone());
                     self.shell.current = Some((i, song));
+                    if self.stage.open {
+                        self.request_qualities();
+                    }
                 }
             }
             dirty = true;
         }
         if let Some(quality) = self.media.take_quality() {
+            self.online.current_quality_id.clone_from(&quality);
             self.shell.prefs.quality = quality;
             self.save();
             dirty = true;
@@ -389,7 +475,7 @@ impl Model {
                 dirty = true;
             }
         }
-        let busy = self.online.busy();
+        let busy = self.online.loading_content();
         if busy != self.shell.busy {
             self.shell.busy = busy;
             dirty = true;

@@ -1,16 +1,13 @@
 // 用独占数据目录和 Job Object 管理随附桥接进程，后台任务按用途分组取消。
-use super::{transport::Client, Online, Result};
+use super::{process::Child, transport::Client, Online, Result};
 use std::{
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader},
-    net::{Ipv4Addr, TcpListener},
     os::windows::{
         fs::OpenOptionsExt,
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
-        process::CommandExt,
+        io::{FromRawHandle, OwnedHandle},
     },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
@@ -19,13 +16,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use windows::{
-    core::PCWSTR,
-    Win32::{
-        Foundation::HANDLE,
-        System::{JobObjects::*, Threading::CREATE_NO_WINDOW},
-    },
-};
+use windows::{core::PCWSTR, Win32::System::JobObjects::*};
 
 pub struct Bridge {
     process: Child,
@@ -47,12 +38,12 @@ impl Drop for Bridge {
 impl Bridge {
     fn launch(exe: &Path, dir: &Path) -> Result<Self> {
         if !dir.is_absolute() {
-            return Err("无法确定测试版插件目录，本地曲库仍可用");
+            return Err("无法确定插件目录，本地曲库仍可用");
         }
         if !exe.is_absolute() || !exe.is_file() {
-            return Err("缺少 coda-bridge.exe，请解压完整测试包后点击刷新");
+            return Err("缺少 coda-bridge.exe，请解压完整安装包后点击刷新");
         }
-        let data = dir.join("bridge");
+        let data = dir.join(crate::product::BRIDGE_DATA);
         fs::create_dir_all(&data).map_err(|_| "无法创建插件目录")?;
         let lock = OpenOptions::new()
             .create(true)
@@ -61,54 +52,25 @@ impl Bridge {
             .share_mode(0)
             .open(data.join("instance.lock"))
             .map_err(|e| match e.raw_os_error() {
-                Some(32 | 33) => "插件服务正由另一测试窗口使用，请关闭该窗口后点击刷新",
-                _ => "测试版插件目录不可写，请检查本机权限后点击刷新",
+                Some(32 | 33) => "插件服务正由另一窗口使用，请关闭该窗口后点击刷新",
+                _ => "插件目录不可写，请检查本机权限后点击刷新",
             })?;
-        let reservation =
-            TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| "无法分配本机端口")?;
-        let port = reservation
-            .local_addr()
-            .map_err(|_| "无法读取本机端口")?
-            .port();
+        // 在加载插件前先检测手动运行的服务，子进程负责持有此锁。
+        let _ = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .share_mode(0)
+            .open(data.join("bridge.lock"))
+            .map_err(|_| "插件目录已由其他服务使用或无法写入")?;
         let job = job_object().map_err(|_| "创建插件进程组失败")?;
-        let mut command = Command::new(exe);
-        command
-            .creation_flags(CREATE_NO_WINDOW.0)
-            .current_dir(&data)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .env_clear();
-        // 不继承开发目录、代理令牌、调试变量与正式版的引导配置。
-        for key in [
-            "SystemRoot",
-            "WINDIR",
-            "TEMP",
-            "TMP",
-            "USERPROFILE",
-            "LOCALAPPDATA",
-            "APPDATA",
-            "ProgramData",
-        ] {
-            if let Some(val) = std::env::var_os(key) {
-                command.env(key, val);
-            }
-        }
-        command
-            .env("CODA_BRIDGE_HOST", "127.0.0.1")
-            .env("CODA_BRIDGE_PORT", port.to_string())
-            .env("CODA_DATA_DIR", &data)
-            .env("CODA_BRIDGE_READY_SIGNAL", "1");
-        drop(reservation);
-        let mut process = command.spawn().map_err(|_| "未能启动插件服务")?;
-        let assigned = unsafe {
-            AssignProcessToJobObject(HANDLE(job.as_raw_handle()), HANDLE(process.as_raw_handle()))
-        };
-        if assigned.is_err() {
-            let _ = process.kill();
-            return Err("无法托管插件进程");
-        }
-        let stdout = process.stdout.take().ok_or("无法读取插件启动信号")?;
+        let session = format!(
+            "{}{}",
+            super::challenge::nonce()?,
+            super::challenge::nonce()?
+        );
+        let (process, stdout) = super::process::launch(exe, &data, &session, &job)
+            .map_err(|_| "无法安全启动本机插件服务")?;
         let (signal, rx) = mpsc::sync_channel(1);
         thread::Builder::new()
             .name("bridge-ready".into())
@@ -118,17 +80,25 @@ impl Bridge {
                     .lines()
                     .map_while(std::result::Result::ok)
                 {
-                    if !signalled && line == "CODA_BRIDGE_READY" {
+                    if signalled {
+                        continue;
+                    }
+                    if let Some(port) = line
+                        .strip_prefix("CODA_BRIDGE_READY ")
+                        .and_then(|number| number.parse::<u16>().ok())
+                        .filter(|p| *p > 0)
+                    {
                         signalled = true;
-                        let _ = signal.send(());
+                        let _ = signal.send(port);
                     }
                 }
             })
             .map_err(|_| "插件启动线程不可用")?;
-        rx.recv_timeout(Duration::from_secs(15))
+        let port = rx
+            .recv_timeout(Duration::from_secs(15))
             .map_err(|_| "插件服务未能就绪")?;
         let live = Arc::new(AtomicBool::new(true));
-        let client = Arc::new(Client::new(port, live.clone()));
+        let client = Arc::new(Client::new(port, live.clone(), session));
         let mut bridge = Self {
             process,
             _job: job,
@@ -158,7 +128,7 @@ impl Bridge {
     }
 
     fn alive(&mut self) -> bool {
-        matches!(self.process.try_wait(), Ok(None))
+        self.process.active()
     }
 }
 
@@ -180,6 +150,9 @@ fn job_object() -> windows::core::Result<OwnedHandle> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Group {
+    Update,
+    Likes,
+    Qualities,
     Discovery,
     Snapshot,
     Sources,
@@ -216,7 +189,7 @@ impl Task {
 enum Event {
     Ready(Result<Bridge>),
     Data(Arc<AtomicBool>, Box<dyn FnOnce(&mut Online) + Send>),
-    Done,
+    Done(Group),
 }
 
 type Work = Box<dyn FnOnce() + Send>;
@@ -244,6 +217,7 @@ struct Engine {
     rx: Receiver<Event>,
     pools: [SyncSender<Work>; 4],
     pending: usize,
+    images: usize,
     tickets: std::collections::HashMap<Group, Arc<AtomicBool>>,
     bridge: Option<Bridge>,
 }
@@ -292,6 +266,7 @@ impl Online {
                 rx,
                 pools,
                 pending: 1,
+                images: 0,
                 tickets: Default::default(),
                 bridge: None,
             })
@@ -302,8 +277,27 @@ impl Online {
         }
     }
 
+    pub fn loading_content(&self) -> bool {
+        self.runtime
+            .0
+            .as_ref()
+            .is_some_and(|e| e.pending > e.images)
+    }
+
     pub fn busy(&self) -> bool {
         self.runtime.0.as_ref().is_some_and(|e| e.pending > 0)
+    }
+
+    #[cfg(test)]
+    pub(super) fn verify_isolation(&self) {
+        let bridge = self.runtime.0.as_ref().unwrap().bridge.as_ref().unwrap();
+        assert!(bridge.process.assigned(&bridge._job));
+        let stranger = Client::new(
+            bridge.client.port,
+            Arc::new(AtomicBool::new(true)),
+            "0".repeat(64),
+        );
+        assert!(stranger.get("/api/plugins").is_err());
     }
 
     #[cfg(test)]
@@ -399,7 +393,12 @@ impl Online {
                 }
                 Event::Data(ticket, f) if ticket.load(Ordering::Acquire) => f(self),
                 Event::Data(_, _) => (),
-                Event::Done => engine.pending -= 1,
+                Event::Done(group) => {
+                    engine.pending -= 1;
+                    if group == Group::Image {
+                        engine.images -= 1;
+                    }
+                }
             }
         }
         changed
@@ -448,7 +447,7 @@ impl Online {
                     let _ = task.deliver(move |o| o.status = e.to_string());
                 }
             }
-            let _ = task.tx.send(Event::Done);
+            let _ = task.tx.send(Event::Done(group));
         });
         if engine.pools[lane].try_send(job).is_err() {
             if group != Group::Image {
@@ -457,6 +456,28 @@ impl Online {
             return false;
         }
         engine.pending += 1;
+        if group == Group::Image {
+            engine.images += 1;
+        }
         true
+    }
+}
+
+#[cfg(test)]
+pub(super) fn check_job_close(exe: &Path, dir: &Path) {
+    for instant in [true, false] {
+        let job = job_object().unwrap();
+        let session = "e".repeat(64);
+        let (process, mut stdout) = super::process::launch(exe, dir, &session, &job).unwrap();
+        assert!(process.assigned(&job));
+        if !instant {
+            let mut line = String::new();
+            BufReader::new(&mut stdout).read_line(&mut line).unwrap();
+            assert!(line.starts_with("CODA_BRIDGE_READY "));
+        }
+        assert!(process.active());
+        drop(job);
+        process.wait().unwrap();
+        assert!(!process.active());
     }
 }

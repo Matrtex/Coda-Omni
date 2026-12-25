@@ -1,19 +1,27 @@
 // 隔离的在线音乐状态，只保存界面所需的数据，不持有账号凭据。
 mod access;
 mod artwork;
+mod cache;
 mod catalog;
 mod challenge;
 mod content;
 mod discovery;
 mod engine;
+mod likes;
 mod pages;
 mod plugin_web_auth_window;
+mod process;
 mod proxy;
 mod qr;
+mod quality;
+mod release;
 mod results;
 mod session;
 mod snapshot;
 mod transport;
+mod updates;
+
+pub use quality::QualityOption;
 
 use serde_json::Value;
 use std::path::PathBuf;
@@ -24,6 +32,8 @@ type Result<T> = std::result::Result<T, &'static str>;
 pub struct Plugin {
     pub id: String,
     pub name: String,
+    pub installed_version: String,
+    pub latest_version: String,
     pub version: String,
     pub installed: bool,
     pub enabled: bool,
@@ -38,7 +48,7 @@ pub struct Plugin {
     methods: Vec<crate::signin::Method>,
     package: String,
     entry: String,
-    lx: bool,
+    pub(crate) lx: bool,
     has_library: bool,
     owner: String,
     epoch: String,
@@ -52,6 +62,16 @@ impl Plugin {
             .collect::<Vec<_>>()
             .join(" / ")
     }
+
+    pub fn version_badge(&self) -> String {
+        if self.update && !self.latest_version.is_empty() && !self.version.is_empty() {
+            format!("{} → {}", self.version, self.latest_version)
+        } else if self.update && !self.installed_version.is_empty() && !self.version.is_empty() {
+            format!("{} → {}", self.installed_version, self.version)
+        } else {
+            self.version.clone()
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -63,6 +83,7 @@ pub struct Song {
     pub source: String,
     pub id: String,
     pub duration: f64,
+    artist_id: String,
     album_id: String,
     data: Value,
 }
@@ -74,9 +95,48 @@ pub struct Shelf {
     pub source: String,
     pub cover: String,
     pub kind: String,
+    pub track_count: Option<u64>,
+    artist_id: String,
     account: bool,
 }
+impl Shelf {
+    pub fn artist_shelf(&self) -> Option<Self> {
+        if self.kind != "album" || !valid_id(&self.artist_id) || self.artist.trim().is_empty() {
+            return None;
+        }
+        Some(Self {
+            id: self.artist_id.clone(),
+            name: self.artist.clone(),
+            source: self.source.clone(),
+            kind: "artist".into(),
+            ..Default::default()
+        })
+    }
+}
 impl Song {
+    pub fn artist_shelf(&self) -> Option<Shelf> {
+        let primary = self
+            .artist
+            .split('/')
+            .next()
+            .map(str::trim)
+            .unwrap_or_default();
+        if !valid_id(&self.artist_id) || primary.is_empty() {
+            return None;
+        }
+        Some(Shelf {
+            id: self.artist_id.clone(),
+            source: self.source.clone(),
+            name: primary.to_string(),
+            artist: primary.to_string(),
+            cover: String::new(),
+            kind: "artist".into(),
+            track_count: None,
+            artist_id: self.artist_id.clone(),
+            account: false,
+        })
+    }
+
     pub fn album_shelf(&self) -> Option<Shelf> {
         if self.album_id.trim().is_empty() || self.album.trim().is_empty() {
             return None;
@@ -88,6 +148,8 @@ impl Song {
             artist: self.artist.clone(),
             cover: self.cover.clone(),
             kind: "album".into(),
+            track_count: None,
+            artist_id: self.artist_id.clone(),
             account: false,
         })
     }
@@ -110,6 +172,8 @@ pub struct Online {
     qr_file: Option<std::fs::File>,
     paged: bool,
     cursor: Option<pages::Cursor>,
+    pub likes: likes::Likes,
+    pub release: release::Release,
     pub status: String,
     pub plugins: Vec<Plugin>,
     pub catalog: Vec<Plugin>,
@@ -124,7 +188,19 @@ pub struct Online {
     pub hot_words: Vec<String>,
     pub results: Vec<Shelf>,
     pub comments: Vec<String>,
+    pub local_notes: Vec<String>,
+    pub comment_total: usize,
+    pub comments_latest: bool,
     pub qualities: Vec<String>,
+    pub quality_options: Vec<QualityOption>,
+    pub supports_quality_switch: bool,
+    pub current_quality_id: String,
+    pub page_total: Option<usize>,
+    quality_state: quality::QualityState,
+    search_cache: cache::SearchCache,
+    updates: updates::UpdateReminder,
+    plugin_ver: u64,
+    account_ver: u64,
     root: PathBuf,
     retry_catalog: bool,
     invalidated: Vec<String>,

@@ -211,6 +211,7 @@ impl Media {
             return;
         }
         if let Some(p) = self.favorites.iter().position(|&v| v == i) {
+            self.cloud_likes.remove(&i);
             self.favorites.remove(p);
         } else {
             self.favorites.insert(0, i);

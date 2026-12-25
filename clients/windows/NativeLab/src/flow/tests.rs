@@ -80,6 +80,48 @@ fn album_playback_stays_on_one_source_and_preserves_motion() {
 }
 
 #[test]
+fn stage_and_fallback_materials_follow_light_and_dark_themes() {
+    let light_stage = materials::stage_palette(true);
+    let dark_stage = materials::stage_palette(false);
+    assert_eq!(light_stage.floor_rgb, 0x141518);
+    assert_eq!(dark_stage.floor_rgb, 0xffffff);
+    assert!(light_stage.horizon_alpha > 0.);
+    assert_eq!(dark_stage.horizon_alpha, 0.);
+    assert!(light_stage.glow_opacity < dark_stage.glow_opacity);
+
+    let light_card = materials::fallback_palette(true);
+    let dark_card = materials::fallback_palette(false);
+    assert_eq!(light_card.bg_start, 0xeceef2);
+    assert_eq!(light_card.bg_end, 0xe1e4ea);
+    assert_eq!(light_card.mark_rgb, 0x000000);
+    assert_eq!(dark_card.bg_start, 0x181a20);
+    assert_eq!(dark_card.bg_end, 0x12141a);
+    assert_eq!(dark_card.mark_rgb, 0xffffff);
+}
+
+#[test]
+fn reflection_optics_controls_layout_and_cloud_liked_deck_align() {
+    // 90° 倒影光学高度比例与正式端 ReflectionHeight / (QuadHalfExtent * 2) 一致。
+    assert!(((REFLECTION / SIZE) - (0.78 / 2.28)).abs() < 0.0001);
+    let controls = control_layout(770., 701.);
+    assert!(controls.prev.right < controls.play.left);
+    assert!(controls.play.right < controls.flip.left);
+    assert!(controls.flip.right < controls.next.left);
+    assert_eq!(flip_button_label(false), "翻转曲目");
+    assert_eq!(flip_button_label(true), "返回封面");
+
+    let mut m = Model::new();
+    let mut item = crate::online::Shelf::default();
+    item.name = "我喜欢的音乐".into();
+    item.kind = "liked".into();
+    item.source = "cloud-a".into();
+    m.online.shelves.push(item);
+    m.reset_flow();
+    assert_eq!(m.shell.flow.items.len(), 1);
+    assert_eq!(m.shell.flow.items[0].title, "我喜欢的音乐");
+}
+
+#[test]
 #[ignore = "需要可创建 Direct2D 交换链的隐藏窗口"]
 fn projected_textures_and_flip_on_device() -> Result<()> {
     use crate::{model::Page, shell::Panel};

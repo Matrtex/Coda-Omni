@@ -1,6 +1,7 @@
 // 汇合本机曲库、播放队列和授权音频流，在主线程按帧消费后台导入及歌词结果。
 
 mod legacy;
+mod legacy_snapshot;
 mod library;
 mod lyrics;
 mod output;
@@ -51,6 +52,7 @@ pub struct Media {
     pub importing: bool,
     pub queue: Vec<usize>,
     pub favorites: Vec<usize>,
+    pub cloud_likes: HashSet<usize>,
     pub history: Vec<usize>,
     pub records: Vec<ListeningRecord>,
     observed: Option<Instant>,
@@ -87,6 +89,7 @@ pub struct Media {
     lyrics_worker: Option<LyricsTask>,
     lyrics_task: Option<u64>,
     lyrics_generation: u64,
+    pub lyrics_revision: u64,
     words: Vec<Vec<Word>>,
 }
 
@@ -204,6 +207,17 @@ impl Media {
         // 每次只合并一批，长目录扫描不会挤占当前帧。
         match scan.result.try_recv() {
             Ok(Event::Rows(batch)) => self.merge(batch),
+            Ok(Event::UpgradeFailed(reason)) => {
+                // 首次升级失败时保留重试机会，关窗不得以空会话覆盖旧资料。
+                self.block_save = true;
+                self.restoring = false;
+                self.importing = false;
+                self.scan = None;
+                self.profile = None;
+                self.status = format!("{reason}，本次仅使用内存，下次启动重试");
+                let queued = std::mem::take(&mut self.queued);
+                self.import(queued);
+            }
             Ok(Event::MigrationRejected(reason)) => {
                 self.migrating = false;
                 self.restoring = false;
@@ -313,6 +327,7 @@ impl Media {
             Ok(lines) => {
                 self.lyrics_task = None;
                 if generation == self.lyrics_generation {
+                    self.lyrics_revision = self.lyrics_revision.wrapping_add(1);
                     self.lyrics = lines.rows;
                     self.lyric_end = lines.ends;
                     self.words = lines.words;
@@ -403,6 +418,7 @@ impl Media {
     }
 
     fn clear_lyrics(&mut self) {
+        self.lyrics_revision = self.lyrics_revision.wrapping_add(1);
         self.lyrics.clear();
         self.lyric_end.clear();
         self.words.clear();

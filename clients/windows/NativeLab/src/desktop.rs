@@ -17,7 +17,10 @@ use windows::{
         Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{
+            Controls::WM_MOUSELEAVE, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*,
+            WindowsAndMessaging::*,
+        },
     },
 };
 
@@ -28,6 +31,7 @@ struct Gesture {
     down: u8,
     offset: POINT,
     command: u8,
+    tracking: bool,
 }
 
 thread_local! {
@@ -68,19 +72,36 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
                 state.down = 0;
                 let _ = ReleaseCapture();
-            } else if state.down == 6 && GetCapture() == hwnd {
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    pt.x - state.offset.x,
-                    pt.y - state.offset.y,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
-                );
+            } else {
+                if !state.tracking {
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    if TrackMouseEvent(&mut track).is_ok() {
+                        state.tracking = true;
+                    }
+                }
+                if state.down == 6 && GetCapture() == hwnd {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        pt.x - state.offset.x,
+                        pt.y - state.offset.y,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
+                }
             }
         }
-        WM_CAPTURECHANGED | WM_CANCELMODE => state.down = 0,
+        WM_MOUSELEAVE => state.tracking = false,
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            state.down = 0;
+            state.tracking = false;
+        }
         WM_CLOSE => state.command = 5,
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => return LRESULT(1),
@@ -101,11 +122,16 @@ impl Desktop {
         self.locked
     }
 
-    pub fn toggle_lock(&mut self) {
-        self.locked = !self.locked;
+    pub fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
         if let Some(win) = self.window.as_mut() {
             win.lock(self.locked);
         }
+    }
+
+    pub fn toggle_lock(&mut self) -> bool {
+        self.set_locked(!self.locked);
+        self.locked
     }
 
     pub fn sync(&mut self, m: &mut Model) -> bool {
@@ -138,7 +164,10 @@ impl Desktop {
             1 => m.click(Action::Step(-1)),
             2 => m.click(Action::Toggle),
             3 => m.click(Action::Step(1)),
-            4 => self.toggle_lock(),
+            4 => {
+                self.set_locked(true);
+                m.shell.notice("桌面歌词已锁定穿透，可在右下角托盘菜单解锁");
+            }
             5 => {
                 m.shell.prefs.desktop = false;
                 self.window = None;
@@ -188,22 +217,51 @@ fn clamp(anchor: POINT, size: SIZE, work: RECT, dpi: u32) -> POINT {
     }
 }
 
+fn anchor_from_rect(r: RECT) -> POINT {
+    POINT {
+        x: r.left + (r.right - r.left) / 2,
+        y: r.top,
+    }
+}
+
+fn resolve_anchor(saved: Option<(i32, i32)>, work: RECT, dpi: u32) -> POINT {
+    let default_y = work.bottom - 132 * dpi.max(96) as i32 / 96;
+    let safe = saved.map_or(
+        POINT {
+            x: work.left + (work.right - work.left) / 2,
+            y: default_y,
+        },
+        |(x, y)| POINT { x, y },
+    );
+    POINT {
+        x: safe.x.clamp(work.left, work.right),
+        y: safe.y.clamp(work.top, work.bottom),
+    }
+}
+
 fn current(m: &Model) -> (&str, &str, f32) {
     let i = m.active();
     let Some((begin, text)) = m.lines().get(i) else {
         return ("暂无同步歌词", "", 0.);
     };
     // 选行、逐字填色和逐行估算全部与主播放页使用相同时间轴。
-    let seconds = m.time() + m.shell.prefs.offset as f32 * 0.5;
-    let p = m.media.word_progress(i, seconds as f64).unwrap_or_else(|| {
+    let seconds = m.time() as f64 + m.shell.prefs.offset as f64 * 0.5;
+    let p = m.media.word_progress(i, seconds).unwrap_or_else(|| {
         let end = m
             .media
             .lyric_end
             .get(i)
             .copied()
-            .unwrap_or_else(|| m.lines().get(i + 1).map_or(m.duration() as f64, |s| s.0));
+            .filter(|&e| e.is_finite() && e > *begin)
+            .unwrap_or_else(|| {
+                m.lines()
+                    .get(i + 1)
+                    .map(|s| s.0)
+                    .filter(|&e| e.is_finite() && e > *begin)
+                    .unwrap_or_else(|| (*begin + 4.2).max(m.duration() as f64))
+            });
         let count = text.graphemes(true).count().max(1);
-        crate::motion::sung_cursor(count, seconds - *begin as f32, (end - *begin) as f32)
+        crate::motion::sung_cursor(count, (seconds - *begin) as f32, (end - *begin) as f32)
             / count as f32
     });
     let translated = if m.shell.prefs.show_lyrics {
@@ -228,6 +286,15 @@ fn follow(p: f32, target: f32, dt: f32) -> f32 {
     }
 }
 
+fn next_progress(current: f32, target: f32, dt: f32, line_changed: bool, playing: bool) -> f32 {
+    let target = target.clamp(0., 1.);
+    if line_changed || !playing {
+        target
+    } else {
+        follow(current, target, dt)
+    }
+}
+
 struct Overlay {
     hwnd: HWND,
     canvas: Option<Canvas>,
@@ -240,6 +307,7 @@ struct Overlay {
     frame: Frame,
     clock: Instant,
     timer: bool,
+    redraw: bool,
 }
 
 impl Overlay {
@@ -257,10 +325,7 @@ impl Overlay {
             |(x, y)| POINT { x, y },
         );
         let work = area(safe);
-        let anchor = POINT {
-            x: safe.x.clamp(work.left, work.right),
-            y: safe.y.clamp(work.top, work.bottom),
-        };
+        let anchor = resolve_anchor(saved, work, 96);
         let hwnd = unsafe {
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
             let class = w!("CodaNativeLab.DesktopLyrics");
@@ -291,10 +356,7 @@ impl Overlay {
             )?
         };
         INPUT.set(Gesture::default());
-        let mut anchor = anchor;
-        if saved.is_none() {
-            anchor.y = work.bottom - 132 * unsafe { GetDpiForWindow(hwnd) }.max(96) as i32 / 96;
-        }
+        let anchor = resolve_anchor(saved, work, unsafe { GetDpiForWindow(hwnd) }.max(96));
         Ok(Self {
             hwnd,
             canvas: None,
@@ -313,6 +375,7 @@ impl Overlay {
             },
             clock: Instant::now(),
             timer: false,
+            redraw: true,
         })
     }
 
@@ -320,22 +383,39 @@ impl Overlay {
         unsafe {
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
             let bit = WS_EX_TRANSPARENT.0 as isize;
-            SetWindowLongPtrW(
-                self.hwnd,
-                GWL_EXSTYLE,
-                if locked { ex | bit } else { ex & !bit },
-            );
+            let next = if locked { ex | bit } else { ex & !bit };
+            if next != ex {
+                SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, next);
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+            if locked && GetCapture() == self.hwnd {
+                let _ = ReleaseCapture();
+            }
+        }
+        if locked {
+            INPUT.set(Gesture::default());
         }
         self.hover = false;
         self.opacity = 0.;
         self.from = 0.;
+        self.hover_since = Instant::now();
+        self.redraw = true;
     }
 
     fn save_anchor(&mut self, r: RECT) {
-        self.anchor = POINT {
-            x: r.left + (r.right - r.left) / 2,
-            y: r.top,
-        };
+        let next = anchor_from_rect(r);
+        if next == self.anchor {
+            return;
+        }
+        self.anchor = next;
         if let Some(file) = &self.file {
             let temp = file.with_extension("tmp");
             if let Ok(bytes) = serde_json::to_vec(&(self.anchor.x, self.anchor.y)) {
@@ -347,20 +427,29 @@ impl Overlay {
     }
 
     fn pointer(&mut self, locked: bool, down: u8, active: bool) -> Result<()> {
-        let mut at = POINT::default();
-        let hover = unsafe {
-            GetCursorPos(&mut at)?;
-            !locked && (down != 0 || WindowFromPoint(at) == self.hwnd)
+        let (hover, to) = if locked {
+            self.hover = false;
+            self.opacity = 0.;
+            self.from = 0.;
+            (false, 0.)
+        } else {
+            let mut at = POINT::default();
+            let hover = unsafe {
+                GetCursorPos(&mut at)?;
+                down != 0 || WindowFromPoint(at) == self.hwnd
+            };
+            if self.hover != hover {
+                self.hover = hover;
+                self.from = self.opacity;
+                self.hover_since = Instant::now();
+            }
+            let duration = if hover { 0.16 } else { 0.21 };
+            let p = (self.hover_since.elapsed().as_secs_f32() / duration).min(1.);
+            let to = if hover { 1. } else { 0. };
+            self.opacity = to + (self.from - to) * (1. - p).powi(3);
+            (hover, to)
         };
-        if self.hover != hover {
-            self.hover = hover;
-            self.from = self.opacity;
-            self.hover_since = Instant::now();
-        }
-        let duration = if hover { 0.16 } else { 0.21 };
-        let p = (self.hover_since.elapsed().as_secs_f32() / duration).min(1.);
-        let to = if hover { 1. } else { 0. };
-        self.opacity = to + (self.from - to) * (1. - p).powi(3);
+        let _ = hover;
         let moving = self.opacity != to || active;
         if moving != self.timer {
             unsafe {
@@ -400,33 +489,40 @@ impl Overlay {
         let canvas = self.canvas.as_mut().ok_or_else(Error::empty)?;
         let (line, translation, target) = current(m);
         let changed = canvas.measure(line, translation)?;
-        let progress = if changed {
-            target
-        } else {
-            follow(
-                self.frame.progress,
-                target,
-                self.clock.elapsed().as_secs_f32(),
-            )
-        };
+        let progress = next_progress(
+            self.frame.progress,
+            target,
+            self.clock.elapsed().as_secs_f32(),
+            changed,
+            m.playing(),
+        );
         let pos = clamp(self.anchor, canvas.size, work, dpi);
+        let state_changed = self.frame.light != m.light
+            || self.frame.playing != m.playing()
+            || self.frame.pressed != down;
         if !reset
             && !moved
             && !changed
+            && !self.redraw
+            && !state_changed
             && self.frame.progress == progress
             && self.frame.hover == self.opacity
-            && self.frame.pressed == down
-            && self.frame.light == m.light
-            && self.frame.playing == m.playing()
             && pos.x == bounds.left
             && pos.y == bounds.top
         {
             return Ok(());
         }
-        if !changed && !reset && !moved && self.clock.elapsed() < Duration::from_millis(12) {
+        if !changed
+            && !reset
+            && !moved
+            && !self.redraw
+            && !state_changed
+            && self.clock.elapsed() < Duration::from_millis(12)
+        {
             return Ok(());
         }
         self.clock = Instant::now();
+        self.redraw = false;
         self.frame = Frame {
             progress,
             hover: self.opacity,
@@ -456,82 +552,4 @@ impl Drop for Overlay {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn follows_stage_offset_translation_toggle_and_romanization() {
-        let mut m = Model::new();
-        m.media.lyrics = vec![(2., "甲".into()), (5., "乙".into())];
-        m.media.lyric_end = vec![5., 10.];
-        m.media.position = 4.6;
-        m.media.translations = vec!["第一句".into(), "第二句".into()];
-        m.media.romanizations = vec!["jia".into(), "yi".into()];
-        m.shell.prefs.offset = 2;
-        m.shell.prefs.show_lyrics = true;
-        let (text, translation, p) = current(&m);
-        assert_eq!((text, translation), ("乙", "第二句"));
-        assert!((p - 0.5).abs() < 0.001);
-        m.media.translations[1].clear();
-        assert_eq!(current(&m).1, "yi");
-        m.shell.prefs.show_lyrics = false;
-        assert_eq!(current(&m).1, "");
-        m.shell.prefs.offset = -2;
-        assert_eq!(current(&m), ("甲", "", 1.));
-    }
-
-    #[test]
-    fn follows_wave_and_clamps_across_negative_screens() {
-        assert_eq!(follow(0.75, 0.2, 0.016), 0.2);
-        assert_eq!(follow(0.0, 0.8, 0.016), 0.8);
-        let progress = follow(0.4, 0.5, 0.016);
-        assert!((0.4..0.5).contains(&progress));
-        let work = RECT {
-            left: -1920,
-            top: -100,
-            right: 0,
-            bottom: 980,
-        };
-        let pos = clamp(
-            POINT { x: -3000, y: 2000 },
-            SIZE { cx: 420, cy: 124 },
-            work,
-            144,
-        );
-        assert_eq!((pos.x, pos.y), (-1908, 844));
-    }
-
-    #[test]
-    #[ignore = "需要 Windows 分层窗和 DirectWrite，始终隐藏"]
-    fn layered_window_draws_both_themes_and_does_not_post_quit() -> Result<()> {
-        let mut win = Overlay::open(None)?;
-        for dpi in [96, 144, 192] {
-            let mut c = Canvas::new(dpi, 820.)?;
-            assert!(c.measure("短句", "")?);
-            assert_eq!((c.width, c.height), (232., 98.));
-            assert!(c.measure("测试桌面歌词波峰", "测试翻译")?);
-            assert_eq!(c.height, 124.);
-            for light in [true, false] {
-                for progress in [0., 0.01, 0.5, 1.] {
-                    let f = Frame {
-                        progress,
-                        hover: 1.,
-                        playing: true,
-                        light,
-                        pressed: 2,
-                    };
-                    c.present(win.hwnd, POINT::default(), &f)?;
-                }
-            }
-        }
-        win.lock(true);
-        assert_ne!(
-            unsafe { GetWindowLongPtrW(win.hwnd, GWL_EXSTYLE) } & WS_EX_TRANSPARENT.0 as isize,
-            0
-        );
-        win.lock(false);
-        drop(win);
-        let mut msg = MSG::default();
-        assert!(!unsafe { PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
-        Ok(())
-    }
-}
+mod tests;

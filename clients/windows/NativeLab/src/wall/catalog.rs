@@ -1,6 +1,6 @@
 // 只从有专辑归属的音轨和真实专辑条目创建墙面，按唱片身份和封面去重。
 use super::*;
-use crate::online::Shelf;
+use crate::{model::Page, online::Shelf};
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -311,15 +311,14 @@ impl Model {
 
     pub(super) fn request_albums(&mut self) {
         let w = &mut self.mosaic;
-        if self.page != Page::Wall
-            || self.stage.open
-            || w.library_only
-            || w.count >= 240
-            || !self.online.ready
+        let browse_page = self.page == Page::Wall
+            || (self.page == Page::Search && self.shell.query.trim().is_empty());
+        if !browse_page || self.stage.open || w.library_only || w.count >= 240 || !self.online.ready
         {
             return;
         }
-        let initial = w.last_probe.is_none() && w.count < 24;
+        let need_hot = w.last_probe.is_none() && self.online.hot_words.is_empty();
+        let initial = w.last_probe.is_none() && (w.count < 24 || need_hot);
         if !(initial || w.force || w.more) {
             return;
         }

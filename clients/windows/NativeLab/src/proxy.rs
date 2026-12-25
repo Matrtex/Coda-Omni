@@ -73,7 +73,7 @@ impl Scene {
         )?;
         top += 40.;
         p.text(
-            "仅更改测试版的网络连接，Windows 系统设置保持不变。",
+            "仅更改播放器的网络连接，Windows 系统设置保持不变。",
             rect(x, top, w, 26.),
             12.,
             Text,

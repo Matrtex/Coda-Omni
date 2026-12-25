@@ -1,13 +1,81 @@
-// 主框架共享侧栏、声源入口、按需展开的窗口工具与页面分发。
+// 主框架共享侧栏、声源入口、羽化导航选中态与页面分发。
+mod titlebar;
+
 use crate::{
     glass::Variant,
+    glyphs,
+    interactions::{scaled, Kind},
     model::{Action, Model, Page},
     paint::{Font::*, *},
     shell::{Cmd, Edit, Panel},
-    view::{button, ink, Scene},
+    view::{ink, Scene},
     widgets::*,
 };
-use windows::core::Result;
+use windows::{
+    core::{Interface, Result},
+    Win32::Graphics::Direct2D::{Common::*, *},
+};
+use windows_numerics::Vector2;
+
+pub(super) fn icon_tone(light: bool, active: bool) -> u32 {
+    match (light, active) {
+        (true, false) => 0x4e525c,
+        (true, true) => 0x141518,
+        (false, false) => 0x9a9ea8,
+        (false, true) => 0xf6f7fa,
+    }
+}
+
+fn nav_text_ink(light: bool, active: bool) -> (u32, f32) {
+    match (light, active) {
+        (true, true) => (0x101624, 245. / 255.),
+        (true, false) => (0x1d2433, 180. / 255.),
+        (false, true) => (0xffffff, 1.),
+        (false, false) => (0xffffff, 170. / 255.),
+    }
+}
+
+/// 绘制与 CodaTheme / CodaThemeLight 一致的侧栏导航横向羽化悬停底带（NavHoverBrush）。
+fn nav_hover_fill(p: &Paint, r: Rect, light: bool, strength: f32) -> Result<()> {
+    if strength <= 0.001 {
+        return Ok(());
+    }
+    let stops: [(f32, f32); 4] = if light {
+        [(0., 0.), (0.14, 150. / 255.), (0.58, 102. / 255.), (1., 0.)]
+    } else {
+        [(0., 0.), (0.18, 18. / 255.), (0.56, 11. / 255.), (1., 0.)]
+    };
+    let colors: Vec<_> = stops
+        .into_iter()
+        .map(|(position, a)| D2D1_GRADIENT_STOP {
+            position,
+            color: rgba(0xffffff, a * strength),
+        })
+        .collect();
+    let shape = p.squircle(r, 11.)?;
+    unsafe {
+        let target: ID2D1RenderTarget = p.dc.cast()?;
+        let collection =
+            target.CreateGradientStopCollection(&colors, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+        let brush = target.CreateLinearGradientBrush(
+            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: Vector2 {
+                    X: r.left,
+                    Y: (r.top + r.bottom) * 0.5,
+                },
+                endPoint: Vector2 {
+                    X: r.right,
+                    Y: (r.top + r.bottom) * 0.5,
+                },
+            },
+            None,
+            &collection,
+        )?;
+        target.FillGeometry(&shape, &brush, None);
+    }
+    Ok(())
+}
+
 impl Scene {
     pub fn home(&mut self, m: &mut Model) -> Result<()> {
         self.p.fill(
@@ -29,69 +97,181 @@ impl Scene {
         self.sidebar(m)?;
         Ok(())
     }
+
+    /// 统一渲染侧栏导航项与歌单项背景：选中态使用 FeatheredNav 玻璃，悬停触发横向羽化与 3px 微滑。
+    fn nav_surface(&mut self, m: &mut Model, r: Rect, a: Action, active: bool) -> Result<f32> {
+        let (_, hover, press) = m.effect(Kind::Button, a, r);
+        let shift = 3. * hover;
+        let visual = scaled(
+            Rect {
+                left: r.left + shift,
+                right: r.right + shift,
+                ..r
+            },
+            1. - 0.025 * press,
+            0.,
+        );
+        if active {
+            self.gpu.surface(
+                visual,
+                11.,
+                m.light,
+                1.,
+                Variant::FeatheredNav,
+                response(m, r, a),
+            )?;
+        }
+        if hover > 0.001 {
+            nav_hover_fill(&self.p, visual, m.light, hover)?;
+        }
+        Ok(shift)
+    }
+
     fn sidebar(&mut self, m: &mut Model) -> Result<()> {
-        let p = &self.p;
+        let light = m.light;
         let c = ink(m);
-        p.fill(
+        let hover_tint = if light { 0x000000 } else { 0xffffff };
+        self.p.fill(
             rect(0., 0., 240., self.h),
             0.,
-            if m.light { 0xf3f3f5 } else { 0x111114 },
+            if light { 0xf3f3f5 } else { 0x111114 },
             1.,
         );
-        p.poster_grain(
+        self.p.poster_grain(
             rect(0., 0., 240., self.h),
-            m.light,
-            if m.light { 0.044 } else { 0.056 },
+            light,
+            if light { 0.044 } else { 0.056 },
         );
-        p.fill(
+        self.p.fill(
             rect(239.2, 0., 0.8, self.h),
             0.,
             c,
-            if m.light { 0.05 } else { 0.08 },
+            if light { 10. / 255. } else { 0.08 },
         );
-        let light = m.light;
-        let icon_ink = |active| match (light, active) {
-            (true, false) => 0x4e525c,
-            (true, true) => 0x141518,
-            (false, false) => 0x9a9ea8,
-            (false, true) => 0xf6f7fa,
+        let neutral = icon_tone(light, false);
+        let active_icon = icon_tone(light, true);
+
+        // 1. 顶部纯净品牌标识与插件更新徽标。
+        let updates = {
+            let n = m.online.update_count();
+            if n > 0 {
+                n
+            } else {
+                m.online.catalog.iter().filter(|p| p.update).count()
+            }
         };
-        let neutral = icon_ink(false);
-        p.logo(rect(20., 16., 30., 30.), m.light)?;
-        p.text("Coda-Omni", rect(59., 15., 161., 31.), 15.5, Bold, c, 0.97)?;
-        m.register(rect(14., 10., 210., 38.), Action::Home);
-        let updates = m.online.catalog.iter().filter(|p| p.update).count();
+        self.p.logo(rect(20., 16., 30., 30.), light)?;
+        let title_w = if updates != 0 { 92. } else { 161. };
+        self.p.text(
+            "Coda-Omni",
+            rect(59., 15., title_w, 31.),
+            15.5,
+            Bold,
+            c,
+            0.97,
+        )?;
+        m.register(
+            rect(14., 10., if updates != 0 { 138. } else { 210. }, 38.),
+            Action::Home,
+        );
         if updates != 0 {
+            let badge = if m.online.update_count() > 0 {
+                m.online.update_badge()
+            } else {
+                format!("{updates} 更新")
+            };
             label(
-                p,
+                &self.p,
                 m,
-                rect(158., 18., 65., 25.),
-                &format!("{updates} 更新"),
+                rect(152., 18., 74., 25.),
+                &badge,
                 Cmd::Go(Page::Sources),
             )?;
         }
+
+        // 2. Apple 极简声源选择器胶囊（全部声源显示聚合图标，具体声源显示状态圆点，零商业 LOGO）。
         let mut y = 58.;
         if !m.online.plugins.is_empty() {
-            p.text("音乐声源", rect(20., y, 120., 18.), 10.5, Bold, c, 0.52)?;
-            p.text("管理", rect(180., y, 44., 18.), 11., Center, c, 0.62)?;
+            self.p
+                .text("音乐声源", rect(20., y, 120., 18.), 10.5, Bold, c, 0.52)?;
+            self.p
+                .text("管理", rect(180., y, 44., 18.), 10.5, Center, c, 0.62)?;
             m.register(rect(176., y, 48., 21.), Action::Do(Cmd::Go(Page::Sources)));
             y += 24.;
             let r = rect(16., y, 208., 36.);
             let a = Action::Do(Cmd::Pop(Panel::Sources));
-            self.gpu
-                .surface(r, 18., m.light, 1., Variant::Pill, response(m, r, a))?;
-            let name = m
+            let glow = if m.pressed(a) {
+                0.72
+            } else if inside(r, m.cursor.0, m.cursor.1) {
+                0.45
+            } else {
+                0.
+            };
+            self.gpu.surface(r, 18., light, 1., Variant::Pill, glow)?;
+            let selected = m
                 .online
                 .plugins
                 .iter()
-                .find(|p| p.id == m.online.selected)
-                .map_or("全部声源", |p| p.name.as_str());
-            p.text("\u{e80a}", rect(27., y, 18., 36.), 14., Icon, c, 0.93)?;
-            p.text(name, rect(54., y, 142., 36.), 13., Bold, c, 0.93)?;
-            p.text("\u{e70d}", rect(194., y, 20., 36.), 10., Icon, c, 0.62)?;
+                .find(|p| p.enabled && p.id == m.online.selected);
+            let enabled_count = m.online.plugins.iter().filter(|p| p.enabled).count();
+            let (name, badge, specific_logged) = match selected {
+                Some(plugin) => (
+                    plugin.name.as_str(),
+                    if plugin.logged_in {
+                        "已登录".to_string()
+                    } else {
+                        String::new()
+                    },
+                    Some(plugin.logged_in),
+                ),
+                None => (
+                    "全部声源",
+                    if enabled_count > 0 {
+                        format!("{enabled_count} 声源")
+                    } else {
+                        String::new()
+                    },
+                    None,
+                ),
+            };
+            if let Some(logged) = specific_logged {
+                let dot = if logged {
+                    0x22c55e
+                } else if light {
+                    0x6b7280
+                } else {
+                    0x9ca3af
+                };
+                self.p.fill(rect(30., y + 14.75, 6.5, 6.5), 3.25, dot, 1.);
+            } else {
+                self.p.text(
+                    "\u{e80a}",
+                    rect(28., y, 14.5, 36.),
+                    14.5,
+                    Icon,
+                    active_icon,
+                    1.,
+                )?;
+            }
+            let badge_w = if badge.is_empty() { 0. } else { 42. };
+            self.p
+                .text(name, rect(50., y, 146. - badge_w, 36.), 12.6, Bold, c, 0.95)?;
+            if !badge.is_empty() {
+                self.p.text(
+                    &badge,
+                    rect(196. - badge_w, y, badge_w, 36.),
+                    10.5,
+                    Center,
+                    c,
+                    0.50,
+                )?;
+            }
+            glyphs::draw_dual_chevron(&self.p.dc, rect(203., y + 12.5, 8., 11.), rgba(c, 0.50))?;
             m.register(r, a);
             y += 48.;
         }
+
+        // 3. 主导航、资料库与个人歌单滚动区。
         let top = y;
         y -= m.shell.side_offset;
         let bottom = self.h - 66.;
@@ -109,7 +289,8 @@ impl Scene {
         for (i, (page, title, glyph)) in rows.into_iter().enumerate() {
             if i == 5 {
                 if y >= top && y + 36. <= bottom {
-                    p.text("资料库", rect(20., y + 10., 160., 24.), 11., Bold, c, 0.47)?;
+                    self.p
+                        .text("资料库", rect(25., y + 12., 160., 22.), 11., Bold, c, 0.45)?;
                 }
                 y += 38.;
             }
@@ -121,96 +302,136 @@ impl Scene {
                     _ => Action::Do(Cmd::Go(page)),
                 };
                 let r = rect(14., y, 212., 34.);
-                let active = i != 4 && (m.page == page || i == 0 && m.page == Page::Search);
-                if active {
-                    self.gpu.surface(
-                        r,
-                        11.,
-                        m.light,
-                        1.,
-                        Variant::FeatheredNav,
-                        response(m, r, a),
-                    )?;
-                } else if inside(r, m.cursor.0, m.cursor.1) {
-                    p.fill(r, 11., c, 0.045);
-                }
-                let alpha = if active { 0.97 } else { 0.71 };
-                p.text(
+                let active = if i == 4 {
+                    m.stage.open
+                } else {
+                    !m.stage.open && (m.page == page || (i == 0 && m.page == Page::Search))
+                };
+                let shift = self.nav_surface(m, r, a, active)?;
+                let (fg, fg_a) = nav_text_ink(light, active);
+                self.p.text(
                     glyph,
-                    rect(25., y, 17.5, 34.),
+                    rect(25. + shift, y, 17.5, 34.),
                     17.5,
                     Icon,
-                    icon_ink(active),
+                    icon_tone(light, active),
                     1.,
                 )?;
-                p.text(
+                self.p.text(
                     title,
-                    rect(53., y, 148., 34.),
+                    rect(52.5 + shift, y, 140., 34.),
                     13.5,
                     if active { Bold } else { Text },
-                    c,
-                    alpha,
+                    fg,
+                    fg_a,
                 )?;
                 if i == 5 && !m.media.favorites.is_empty() {
-                    p.text(
+                    self.p.text(
                         &m.media.favorites.len().to_string(),
-                        rect(180., y, 38., 34.),
+                        rect(182. + shift, y, 36., 34.),
                         11.,
                         Center,
                         c,
-                        0.5,
+                        0.46,
                     )?;
                 }
                 m.register(r, a);
             }
             y += 37.;
         }
+
+        // 4. 「我的歌单」头部与分组列表。
         y += 14.;
-        if y >= top && y + 32. <= bottom {
-            p.text("我的歌单  ›", rect(20., y, 144., 30.), 11., Bold, c, 0.57)?;
+        if y >= top && y + 30. <= bottom {
+            let has_lists = !m.media.playlists.is_empty();
+            self.p
+                .text("我的歌单", rect(25., y, 52., 26.), 11., Bold, c, 0.52)?;
+            if has_lists {
+                self.p
+                    .text("\u{e76c}", rect(76., y + 9.5, 8., 8.), 8., Icon, c, 0.50)?;
+            }
             m.register(
-                rect(14., y, 146., 32.),
+                rect(14., y, 146., 28.),
                 Action::Do(Cmd::Go(Page::Collection)),
             );
-            icon(
-                p,
+            let has_cloud = m.online.plugins.iter().any(|p| p.enabled && p.logged_in);
+            if has_cloud {
+                circle_button(
+                    &self.p,
+                    m,
+                    Action::Do(Cmd::Refresh),
+                    rect(176., y + 2., 22., 22.),
+                    "\u{e72c}",
+                    c,
+                    0.52,
+                    12.,
+                    hover_tint,
+                    light,
+                )?;
+            }
+            circle_button(
+                &self.p,
                 m,
-                rect(193., y, 30., 30.),
+                Action::Do(Cmd::Input(Edit::Create)),
+                rect(200., y + 2., 22., 22.),
                 "\u{e710}",
-                Cmd::Input(Edit::Create),
+                c,
+                0.52,
+                11.5,
+                hover_tint,
+                light,
             )?;
         }
-        y += 34.;
+        y += 30.;
         for i in 0..m.media.playlists.len() {
-            if y >= top && y + 34. <= bottom {
-                let r = rect(14., y, 212., 34.);
-                if m.page == Page::Playlist(i) || inside(r, m.cursor.0, m.cursor.1) {
-                    p.fill(r, 10., c, 0.06);
-                }
-                let list = &m.media.playlists[i];
-                if let Some(&id) = list.tracks.first() {
-                    p.queue_cover(m, id);
-                    p.image(id, rect(24., y + 6., 22., 22.), 5., false, 1.)?;
+            if y >= top && y + 35. <= bottom {
+                let r = rect(14., y, 212., 35.);
+                let a = Action::Do(Cmd::Go(Page::Playlist(i)));
+                let active = !m.stage.open && m.page == Page::Playlist(i);
+                let shift = self.nav_surface(m, r, a, active)?;
+                let (fg, fg_a) = nav_text_ink(light, active);
+                let first_track = m.media.playlists[i].tracks.first().copied();
+                let name = m.media.playlists[i].name.clone();
+                let count = m.media.playlists[i].tracks.len().to_string();
+                let cover = rect(25. + shift, y + 6., 23., 23.);
+                if let Some(id) = first_track {
+                    self.p.queue_cover(m, id);
+                    self.p.image(id, cover, 6., false, 1.)?;
                 } else {
-                    p.text("\u{e8d6}", rect(24., y, 22., 34.), 13., Icon, c, 0.5)?;
+                    self.p.fill(
+                        cover,
+                        6.,
+                        if light { 0x000000 } else { 0xffffff },
+                        if light { 9. / 255. } else { 18. / 255. },
+                    );
+                    self.p.text("\u{e8d6}", cover, 12., Icon, c, 0.56)?;
                 }
-                p.text(&list.name, rect(54., y, 130., 34.), 12.5, Text, c, 0.76)?;
-                p.text(
-                    &list.tracks.len().to_string(),
-                    rect(188., y, 31., 34.),
-                    10.,
+                self.p.text(
+                    &name,
+                    rect(57. + shift, y, 128., 35.),
+                    12.6,
+                    if active { Bold } else { Text },
+                    fg,
+                    fg_a,
+                )?;
+                self.p.text(
+                    &count,
+                    rect(187. + shift, y, 31., 35.),
+                    10.5,
                     Center,
                     c,
-                    0.49,
+                    0.46,
                 )?;
-                m.register(r, Action::Do(Cmd::Go(Page::Playlist(i))));
+                m.register(r, a);
             }
             y += 37.;
         }
         m.shell.side_limit = (y + m.shell.side_offset - bottom + 12.).max(0.);
         m.shell.side_offset = m.shell.side_offset.min(m.shell.side_limit);
+
+        // 5. 底部快捷工具栏（账号/插件入口复用 NavItemButtonStyle + 本地导入 + 桌面歌词）。
         let y = self.h - 48.;
-        p.fill(rect(20., y - 10., 200., 0.7), 0., c, 0.07);
+        self.p.fill(rect(20., y - 10., 200., 0.7), 0., c, 0.07);
         let account = m
             .online
             .plugins
@@ -227,84 +448,66 @@ impl Scene {
                 }
             })
             .unwrap_or_else(|| "音乐平台与插件".into());
+        let src_rect = rect(14., y, 148., 34.);
+        let src_action = Action::Do(Cmd::Go(Page::Sources));
+        let src_active = !m.stage.open && m.page == Page::Sources;
+        let shift = self.nav_surface(m, src_rect, src_action, src_active)?;
+        let (fg, fg_a) = nav_text_ink(light, src_active);
         let tx = if avatar.is_empty() {
-            p.text(
+            self.p.text(
                 "\u{e77b}",
-                rect(25., y, 17., 34.),
+                rect(25. + shift, y, 17., 34.),
                 17.,
                 Icon,
-                icon_ink(m.page == Page::Sources),
+                icon_tone(light, src_active),
                 1.,
             )?;
-            51.
+            51. + shift
         } else {
-            self.remote_image(m, &avatar, rect(25., y + 6., 22., 22.), 11.)?;
-            56.
+            self.remote_image(m, &avatar, rect(25. + shift, y + 6., 22., 22.), 11.)?;
+            56. + shift
         };
-        p.text(&title, rect(tx, y, 161. - tx, 34.), 12.5, Text, c, 0.78)?;
-        m.register(rect(14., y, 151., 34.), Action::Do(Cmd::Go(Page::Sources)));
-        button(
-            p,
+        self.p.text(
+            &title,
+            rect(tx, y, (158. - tx).max(1.), 34.),
+            12.5,
+            if src_active { Bold } else { Text },
+            fg,
+            fg_a,
+        )?;
+        m.register(src_rect, src_action);
+        circle_button(
+            &self.p,
             m,
             Action::Do(Cmd::Files),
             rect(166., y + 2., 30., 30.),
             "\u{e8b7}",
             neutral,
+            1.,
             16.,
+            hover_tint,
+            light,
         )?;
-        button(
-            p,
+        let desktop_r = rect(196., y + 2., 30., 30.);
+        if m.shell.prefs.desktop {
+            self.p
+                .fill(desktop_r, 15., c, if light { 0.08 } else { 0.14 });
+        }
+        circle_button(
+            &self.p,
             m,
             Action::Do(Cmd::Desktop),
-            rect(196., y + 2., 30., 30.),
+            desktop_r,
             "\u{e7f4}",
             if m.shell.prefs.desktop {
-                icon_ink(true)
+                active_icon
             } else {
                 neutral
             },
+            1.,
             16.,
+            hover_tint,
+            light,
         )
-    }
-    pub fn titlebar(&mut self, m: &mut Model) -> Result<()> {
-        let k = m.shell.chrome.v;
-        let c = ink(m);
-        let right = self.w - 10.;
-        let hot = rect(right - 173., 0., 183., 44.);
-        m.shell.area = Some(hot);
-        m.register(hot, Action::Do(Cmd::Block));
-        for i in 0..3 {
-            self.p.fill(
-                rect(right - 43. + i as f32 * 12., 22., 5., 5.),
-                2.5,
-                c,
-                (1. - k) * if m.light { 0.28 } else { 0.34 },
-            );
-        }
-        if k < 0.001 {
-            return Ok(());
-        }
-        let w = 169. * (0.44 + 0.56 * k);
-        let r = rect(right - w, 9. + 1.28 * (1. - k), w, 32. * (0.92 + 0.08 * k));
-        self.gpu.surface(r, 16., m.light, k, Variant::Pill, 0.)?;
-        if k > 0.3 {
-            self.p.layer(r, 16., k)?;
-            for (i, (glyph, action)) in [
-                ("\u{e713}", Action::Do(Cmd::Go(Page::Settings))),
-                (if m.light { "\u{e708}" } else { "\u{e706}" }, Action::Theme),
-                ("\u{e921}", Action::Do(Cmd::Minimize)),
-                ("\u{e922}", Action::Do(Cmd::Maximize)),
-                ("\u{e8bb}", Action::Do(Cmd::Close)),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let x =
-                    right - 163. + 30. * i as f32 + if i >= 2 { 8. } else { 0. } + 10. * (1. - k);
-                button(&self.p, m, action, rect(x, 13., 28., 24.), glyph, c, 12.)?;
-            }
-            self.p.pop();
-        }
-        Ok(())
     }
 }

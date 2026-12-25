@@ -39,15 +39,13 @@ impl Online {
     }
 
     fn sync_catalog_state(&mut self) {
-        for p in &mut self.catalog {
-            let local = self
-                .plugins
-                .iter()
-                .find(|x| !x.lx && (x.package == p.id || x.id == p.id));
-            p.installed = local.is_some();
-            p.enabled = local.is_some_and(|x| x.enabled);
-            p.update = p.update && local.is_some_and(|x| x.version != p.version);
-        }
+        let (count, details) = super::updates::reconcile_catalog_updates(
+            &mut self.catalog,
+            &mut self.plugins,
+            self.updates.catalog_stale,
+        );
+        self.updates.count = count;
+        self.updates.details = details;
     }
 
     pub fn refresh(&mut self) {
@@ -60,16 +58,29 @@ impl Online {
         }
         self.sync_plugins();
         self.cancel(Group::Hub);
-        self.submit(Group::Hub, |task| {
+        self.updates.catalog_gen = self.updates.catalog_gen.wrapping_add(1);
+        self.updates.next_check = Some(std::time::Instant::now() + super::updates::RETRY_INTERVAL);
+        let gen = self.updates.catalog_gen;
+        self.submit(Group::Hub, move |task| {
             let root = task.http.get("/api/bootstrap?refresh=1")?;
-            task.deliver(move |o| o.apply_hub(&root))
+            task.deliver(move |o| {
+                if o.updates.catalog_gen != gen {
+                    return;
+                }
+                if o.apply_hub(&root, false) && !o.updates.catalog_stale {
+                    o.updates.next_check =
+                        Some(std::time::Instant::now() + super::updates::CHECK_INTERVAL);
+                }
+            })
         });
     }
 
-    fn apply_hub(&mut self, root: &Value) {
-        if !root["availablePlatforms"].is_array() || root["error"].is_string() {
+    pub(super) fn apply_hub(&mut self, root: &Value, keep_input: bool) -> bool {
+        let stale = root["stale"] == true;
+        let has_err = root["error"].is_string() && !string(&root["error"]).is_empty();
+        if !root["availablePlatforms"].is_array() || (has_err && !stale) {
             self.status = "插件目录暂不可用，已保留已有列表".into();
-            return;
+            return false;
         }
         self.catalog = array(&root["availablePlatforms"])
             .filter_map(|v| {
@@ -81,6 +92,8 @@ impl Online {
                     id,
                     name: string(&v["name"]),
                     version: string(&v["version"]),
+                    installed_version: string(&v["installedVersion"]),
+                    description: string(&v["description"]),
                     installed: v["installed"] == true,
                     enabled: v["enabled"] == true,
                     update: v["updateAvailable"] == true,
@@ -88,14 +101,19 @@ impl Online {
                 })
             })
             .collect();
-        self.hub = string(&root["repoUrl"]);
+        if !keep_input {
+            self.hub = string(&root["repoUrl"]);
+        }
         self.accepted = root["disclaimerAccepted"] == true;
-        self.status = if root["stale"] == true {
+        self.updates.catalog_stale = stale;
+        self.sync_catalog_state();
+        self.status = if stale {
             "正在显示上次缓存的目录"
         } else {
             "插件目录已更新"
         }
         .into();
+        true
     }
 
     pub fn configure(&mut self, hub: &str) {
@@ -105,13 +123,19 @@ impl Online {
             return;
         }
         self.cancel(Group::Hub);
+        self.updates.catalog_gen = self.updates.catalog_gen.wrapping_add(1);
         self.status = "正在连接插件目录…".into();
         self.submit(Group::Mutation, move |task| {
             let root = task.http.post(
                 "/api/bootstrap/config",
                 &json!({"repoUrl":hub,"reset":hub.is_empty()}),
             )?;
-            task.deliver(move |o| o.apply_hub(&root))
+            task.deliver(move |o| {
+                if o.apply_hub(&root, false) && !o.updates.catalog_stale {
+                    o.updates.next_check =
+                        Some(std::time::Instant::now() + super::updates::CHECK_INTERVAL);
+                }
+            })
         });
     }
 
@@ -145,21 +169,32 @@ impl Online {
         }
         let id = plugin.id.clone();
         let hub = self.hub.clone();
+        self.updates.catalog_gen = self.updates.catalog_gen.wrapping_add(1);
         self.status = "正在下载并校验插件…".into();
         self.submit(Group::Mutation, move |task| {
-            let root = task.http.post(
-                "/api/bootstrap/connect",
-                &json!({
-                    "ids":[id],"force":false,"acceptDisclaimer":false,"repoUrl":hub
-                }),
-            )?;
+            let mut body = json!({
+                "ids": [id],
+                "force": false,
+                "acceptDisclaimer": false
+            });
+            if !hub.is_empty() {
+                body["repoUrl"] = json!(hub);
+            }
+            let root = task.http.post("/api/bootstrap/connect", &body)?;
             if root["ok"] == false
                 || !array(&root["installed"]).any(|v| v == &id)
                 || array(&root["failed"]).any(|x| x["id"] == id)
             {
                 return Err("插件服务未确认安装，请检查目录或版本");
             }
-            task.deliver(|o| o.mutated("插件已安装"))
+            let stale = root["stale"] == true;
+            task.deliver(move |o| {
+                o.mutated(if stale {
+                    "插件已安装（本次使用缓存目录）"
+                } else {
+                    "插件已安装"
+                })
+            })
         });
     }
 

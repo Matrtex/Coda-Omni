@@ -1,0 +1,464 @@
+// 声源选择、动态音质与播放列表/评论等浮层内容绘制，对齐原生 WPF 布局与选中态。
+use crate::{
+    glass, glyphs,
+    model::{Action, Model, Page},
+    paint::{Font::*, *},
+    shell::Cmd,
+    view::time,
+    widgets::*,
+};
+use windows::core::Result;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct QualityRow {
+    pub label: String,
+    pub right: String,
+    pub selected: bool,
+    pub cmd_index: Option<usize>,
+}
+
+/// 将在线插件返回的动态音质目录映射为可绘制项，保留不可用档位原因且严格对齐 Cmd::Quality 索引。
+pub(super) fn build_quality_rows(m: &Model) -> Vec<QualityRow> {
+    let active_id = if !m.online.current_quality_id.is_empty() {
+        m.online.current_quality_id.as_str()
+    } else {
+        m.shell.prefs.quality.as_str()
+    };
+    if !m.online.quality_options.is_empty() {
+        return m
+            .online
+            .quality_options
+            .iter()
+            .map(|opt| {
+                let cmd_index = (opt.available && opt.selectable)
+                    .then(|| m.online.qualities.iter().position(|id| id == &opt.id))
+                    .flatten();
+                let right = if cmd_index.is_none() && !opt.reason.is_empty() {
+                    opt.reason.clone()
+                } else if !opt.badge.is_empty() {
+                    opt.badge.clone()
+                } else {
+                    opt.detail.clone()
+                };
+                QualityRow {
+                    label: if opt.label.is_empty() {
+                        opt.id.clone()
+                    } else {
+                        opt.label.clone()
+                    },
+                    right,
+                    selected: !active_id.is_empty() && opt.id == active_id,
+                    cmd_index,
+                }
+            })
+            .collect();
+    }
+    let mut rows = Vec::with_capacity(m.online.qualities.len());
+    for (i, id) in m.online.qualities.iter().enumerate() {
+        rows.push(QualityRow {
+            label: id.clone(),
+            right: String::new(),
+            selected: id == active_id,
+            cmd_index: Some(i),
+        });
+    }
+    rows
+}
+
+pub(super) fn quality_source_name(m: &Model) -> Option<&str> {
+    let id = m.display_index();
+    let stream = m.shell.streams.get(&id)?;
+    m.online
+        .plugins
+        .iter()
+        .find(|p| p.id == stream.source)
+        .map(|p| p.name.as_str())
+}
+
+pub(super) fn render_sources_body(
+    p: &Paint,
+    m: &mut Model,
+    r: Rect,
+    light: bool,
+    t: &mut f32,
+    start: f32,
+) -> Result<()> {
+    let (c, alpha) = glass::ink(light, false);
+    let (sub, sub_a) = glass::ink(light, true);
+    let sel_tint = if light { 0x0f172a } else { 0xffffff };
+    let sel_alpha = if light { 22. / 255. } else { 24. / 255. };
+    let hover_alpha = if light { 0.055 } else { 0.085 };
+    let x = r.left + 7.;
+    let w = (r.right - r.left - 14.).max(1.);
+    let is_all =
+        m.online.selected.is_empty() || m.online.selected.eq_ignore_ascii_case("aggregate");
+
+    // 全部声源聚合选项（35px 整行可点 + 选中底纹 + 对勾）。
+    let all_row = rect(x, *t, w, 35.);
+    if all_row.bottom > start && all_row.top < r.bottom {
+        if is_all {
+            p.fill(all_row, 11., sel_tint, sel_alpha);
+        }
+        if inside(all_row, m.cursor.0, m.cursor.1) {
+            p.fill(all_row, 11., c, hover_alpha);
+        }
+        p.text(
+            "\u{e80a}",
+            rect(x + 10., *t, 14.5, 35.),
+            14.5,
+            Icon,
+            if is_all { c } else { sub },
+            if is_all { alpha } else { sub_a },
+        )?;
+        p.text(
+            "全部声源",
+            rect(x + 33.5, *t, (w - 58.).max(1.), 35.),
+            12.5,
+            if is_all { Bold } else { Text },
+            if is_all { c } else { sub },
+            if is_all { alpha } else { sub_a },
+        )?;
+        if is_all {
+            glyphs::draw_checkmark(
+                &p.dc,
+                rect(all_row.right - 23., *t + 12.5, 11., 10.),
+                rgba(c, alpha),
+            )?;
+        }
+        m.register(all_row, Action::Do(Cmd::Choose(None)));
+    }
+    *t += 39.;
+    if *t > start && *t < r.bottom {
+        p.fill(rect(x + 8., *t, (w - 16.).max(1.), 0.7), 0., c, 0.09);
+    }
+    *t += 5.;
+
+    let enabled: Vec<(usize, String, String, bool)> = m
+        .online
+        .plugins
+        .iter()
+        .enumerate()
+        .filter(|(_, pl)| pl.enabled)
+        .map(|(i, pl)| (i, pl.id.clone(), pl.name.clone(), pl.logged_in))
+        .collect();
+    for (idx, id, name, logged_in) in enabled {
+        let row = rect(x, *t, w, 34.);
+        if row.bottom > start && row.top < r.bottom {
+            let selected = id == m.online.selected;
+            if selected {
+                p.fill(row, 11., sel_tint, sel_alpha);
+            }
+            if inside(row, m.cursor.0, m.cursor.1) {
+                p.fill(row, 11., c, hover_alpha);
+            }
+            let dot = if logged_in {
+                0x22c55e
+            } else if light {
+                0x6b7280
+            } else {
+                0x9ca3af
+            };
+            p.fill(rect(x + 13., *t + 13.75, 6.5, 6.5), 3.25, dot, 1.);
+            let right_reserve = if logged_in { 58. } else { 26. };
+            p.text(
+                &name,
+                rect(x + 29.5, *t, (w - 29.5 - right_reserve).max(1.), 34.),
+                12.5,
+                if selected { Bold } else { Text },
+                if selected { c } else { sub },
+                if selected { alpha } else { sub_a },
+            )?;
+            if logged_in {
+                let badge_x = if selected {
+                    row.right - 58.
+                } else {
+                    row.right - 44.
+                };
+                p.text(
+                    "已登录",
+                    rect(badge_x, *t, 34., 34.),
+                    10.,
+                    Center,
+                    0x22c55e,
+                    0.95,
+                )?;
+            }
+            if selected {
+                glyphs::draw_checkmark(
+                    &p.dc,
+                    rect(row.right - 23., *t + 12., 11., 10.),
+                    rgba(c, alpha),
+                )?;
+            }
+            m.register(row, Action::Do(Cmd::Choose(Some(idx))));
+        }
+        *t += 36.;
+    }
+    Ok(())
+}
+
+pub(super) fn render_quality_body(
+    p: &Paint,
+    m: &mut Model,
+    r: Rect,
+    light: bool,
+    t: &mut f32,
+    start: f32,
+) -> Result<()> {
+    let (c, alpha) = glass::ink(light, false);
+    let (sub, sub_a) = glass::ink(light, true);
+    let x = r.left + 6.;
+    let w = (r.right - r.left - 12.).max(1.);
+    let rows = build_quality_rows(m);
+    for item in rows {
+        let row = rect(x, *t, w, 29.);
+        if row.bottom > start && row.top < r.bottom {
+            let can_click = item.cmd_index.is_some();
+            let opacity = if can_click { 1. } else { 0.45 };
+            if item.selected {
+                p.fill(row, 10., c, if light { 0.08 } else { 0.13 });
+            } else if can_click && inside(row, m.cursor.0, m.cursor.1) {
+                p.fill(row, 10., c, if light { 0.055 } else { 0.085 });
+            }
+            let text_x = if item.selected {
+                p.fill(
+                    rect(x + 10., *t + 11.75, 5.5, 5.5),
+                    2.75,
+                    c,
+                    alpha * opacity,
+                );
+                x + 23.5
+            } else {
+                x + 10.
+            };
+            let right_w = if item.right.is_empty() {
+                0.
+            } else {
+                (item.right.chars().count() as f32 * 8.2 + 8.).min(92.)
+            };
+            p.text(
+                &item.label,
+                rect(text_x, *t, (row.right - text_x - right_w - 8.).max(1.), 29.),
+                12.5,
+                if item.selected { Bold } else { Text },
+                c,
+                alpha * opacity,
+            )?;
+            if !item.right.is_empty() {
+                p.text(
+                    &item.right,
+                    rect(row.right - right_w - 8., *t, right_w, 29.),
+                    10.5,
+                    Center,
+                    sub,
+                    sub_a * opacity,
+                )?;
+            }
+            if let Some(cmd_idx) = item.cmd_index {
+                m.register(row, Action::Do(Cmd::Quality(cmd_idx)));
+            }
+        }
+        *t += 31.;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_queue_body(
+    p: &Paint,
+    m: &mut Model,
+    r: Rect,
+    x: f32,
+    w: f32,
+    light: bool,
+    t: &mut f32,
+    start: f32,
+) -> Result<()> {
+    let (c, alpha) = glass::ink(light, false);
+    let (sub, sub_a) = glass::ink(light, true);
+    let hover_tint = if light { 0x000000 } else { 0xffffff };
+    let n = m.media.queue.len();
+    if n == 0 {
+        let mid_y = start + ((r.bottom - start - 160.) * 0.45).max(16.);
+        let badge = rect(x + (w - 54.) * 0.5, mid_y, 54., 54.);
+        p.fill(badge, 16., c, if light { 0.04 } else { 0.07 });
+        p.text("\u{e8d6}", badge, 24., Icon, sub, sub_a)?;
+        p.text(
+            "播放列表还是空的",
+            rect(x, mid_y + 68., w, 24.),
+            15.,
+            Bold,
+            c,
+            alpha,
+        )?;
+        p.text(
+            "在主页或搜索中点击任意歌曲即可加入待播队列",
+            rect(x, mid_y + 96., w, 22.),
+            12.,
+            Center,
+            sub,
+            sub_a,
+        )?;
+        label(
+            p,
+            m,
+            rect(x + (w - 132.) * 0.5, mid_y + 130., 132., 34.),
+            "去主页发现音乐",
+            Cmd::Go(Page::Home),
+        )?;
+        return Ok(());
+    }
+    let first = (m.shell.offset / 56.).floor().max(0.) as usize;
+    let end = n.min(first + ((r.bottom - start) / 56.).ceil() as usize + 1);
+    let playing = m.playing();
+    let phase = m.time();
+    for j in first..end {
+        let i = m.media.queue[j];
+        let y = *t + j as f32 * 56.;
+        let row = rect(x, y, w, 54.);
+        let hover = inside(row, m.cursor.0, m.cursor.1);
+        let is_current = i == m.index();
+        if hover || is_current {
+            p.fill(row, 9., c, if is_current { 0.085 } else { 0.055 });
+        }
+        m.register(row, Action::Do(Cmd::QueuePlay(i)));
+        let cover = rect(x + 4., y + 7., 40., 40.);
+        p.image(i, cover, 8., false, 1.)?;
+        if is_current {
+            p.fill(cover, 8., 0x000000, 106. / 255.);
+            glyphs::draw_wave_indicator(&p.dc, cover, playing, phase, rgba(0xffffff, 1.))?;
+        }
+        let (title, artist) = m.info(i);
+        let sub_line = m
+            .media
+            .tracks
+            .get(i)
+            .filter(|tr| !tr.artist.is_empty() && !tr.album.is_empty())
+            .map(|tr| format!("{} · {}", tr.artist, tr.album));
+        let dur = m
+            .media
+            .tracks
+            .get(i)
+            .map(|tr| tr.duration as f32)
+            .unwrap_or(0.);
+        let trailing = if hover { 100. } else { 72. };
+        let text_w = (w - 54. - trailing).max(1.);
+        p.text(
+            title,
+            rect(x + 54., y + 7., text_w, 20.),
+            13.,
+            Bold,
+            if is_current { 0xfa2d48 } else { c },
+            if is_current { 1. } else { alpha },
+        )?;
+        p.text(
+            sub_line.as_deref().unwrap_or(artist),
+            rect(x + 54., y + 28., text_w, 18.),
+            11.,
+            Text,
+            sub,
+            sub_a,
+        )?;
+        if hover {
+            if j > 0 {
+                circle_button(
+                    p,
+                    m,
+                    Action::Do(Cmd::Move(j, -1)),
+                    rect(x + w - 88., y + 14., 26., 26.),
+                    "\u{e70e}",
+                    sub,
+                    sub_a,
+                    11.,
+                    hover_tint,
+                    light,
+                )?;
+            }
+            if j + 1 < n {
+                circle_button(
+                    p,
+                    m,
+                    Action::Do(Cmd::Move(j, 1)),
+                    rect(x + w - 60., y + 14., 26., 26.),
+                    "\u{e70d}",
+                    sub,
+                    sub_a,
+                    11.,
+                    hover_tint,
+                    light,
+                )?;
+            }
+        } else if dur > 0. {
+            p.text(
+                &time(dur),
+                rect(x + w - 68., y + 15., 36., 24.),
+                11.,
+                Center,
+                sub,
+                sub_a * 0.85,
+            )?;
+        }
+        circle_button(
+            p,
+            m,
+            Action::Do(Cmd::Remove(i)),
+            rect(x + w - 30., y + 15., 24., 24.),
+            "\u{e711}",
+            sub,
+            sub_a,
+            9.5,
+            hover_tint,
+            light,
+        )?;
+    }
+    *t += n as f32 * 56.;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_comments_body(
+    p: &Paint,
+    m: &Model,
+    r: Rect,
+    x: f32,
+    w: f32,
+    light: bool,
+    t: &mut f32,
+    start: f32,
+) -> Result<()> {
+    let (c, alpha) = glass::ink(light, false);
+    let (sub, sub_a) = glass::ink(light, true);
+    if m.online.comments.is_empty() && m.online.local_notes.is_empty() {
+        p.text(
+            if m.shell.busy {
+                "正在加载歌曲评论…"
+            } else {
+                "当前歌曲暂无评论"
+            },
+            rect(x, *t + 24., w, 38.),
+            13.5,
+            Center,
+            sub,
+            sub_a,
+        )?;
+        return Ok(());
+    }
+    for line in m.online.local_notes.iter().chain(&m.online.comments) {
+        if *t < r.bottom && *t + 76. > start {
+            let avatar = rect(x, *t + 4., 32., 32.);
+            p.fill(avatar, 16., c, if light { 0.08 } else { 0.14 });
+            let initial = line.chars().next().unwrap_or('评').to_string();
+            p.text(&initial, avatar, 12.5, Bold, c, alpha)?;
+            p.wrapped(
+                line,
+                rect(x + 42., *t, (w - 42.).max(1.), 68.),
+                13.,
+                c,
+                alpha,
+            )?;
+            p.fill(rect(x, *t + 75., w, 0.7), 0., c, 0.08);
+        }
+        *t += 84.;
+    }
+    Ok(())
+}

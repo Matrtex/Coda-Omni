@@ -1,20 +1,60 @@
 // 浮层固定采样底图，只平移内容；退场期间拦截穿透点击。
+mod popovers;
+
 use crate::{
     glass::{self, Variant},
+    interactions::scaled,
     model::{Action, Model, Page},
     paint::{Font::*, *},
     shell::{Cmd, Edit, Panel},
     slider::{self, Style},
+    stage::layout::StageLayout,
     view::{ink, Scene},
     widgets::*,
 };
+use popovers::*;
 use windows::core::Result;
+
+fn volume_pill_rect(bar: Option<Rect>, w: f32, h: f32, slide: f32) -> Rect {
+    let fallback = rect(w - 220., h - 68., 180., 52.);
+    let b = bar.unwrap_or(fallback);
+    let right = b.right - 12.;
+    let cy = (b.top + b.bottom) * 0.5;
+    let pw = 156. * (0.24 + 0.76 * slide.clamp(0., 1.));
+    rect(right - pw, cy - 18., pw, 36.)
+}
+
+fn sources_popover_rect(enabled_count: usize, h: f32, slide: f32) -> Rect {
+    let base_h = (92. + enabled_count as f32 * 36.).min((h - 148.).max(112.));
+    let base = rect(12., 124., 216., base_h);
+    let scale = 0.94 + 0.06 * slide.clamp(0., 1.);
+    let dy = -6. * (1. - slide.clamp(0., 1.));
+    scaled(base, scale, dy)
+}
+
 impl Scene {
     pub fn overlay_bounds(&self, m: &Model) -> Option<Rect> {
         let area = match m.shell.panel {
             Some(Panel::Queue | Panel::Comments) => rect(self.w - 390., 48., 376., self.h - 136.),
-            Some(Panel::Sources) => rect(14., 123., 216., self.h - 167.),
-            Some(Panel::Volume) => rect(self.w * 0.5 + 100., self.h - 152., 518., 147.),
+            Some(Panel::Sources) => rect(8., 116., 224., (self.h - 140.).max(120.)),
+            Some(Panel::Volume) => {
+                let r = volume_pill_rect(m.shell.bar, self.w, self.h, 1.);
+                rect(r.left - 24., r.top - 48., r.right - r.left + 40., 104.)
+            }
+            Some(Panel::Quality) => {
+                let count = if !m.online.quality_options.is_empty() {
+                    m.online.quality_options.len()
+                } else {
+                    m.online.qualities.len() + 1
+                };
+                let q = StageLayout::quality_popover(self.w, self.h, count);
+                rect(
+                    (q.left - 12.).max(0.),
+                    (q.top - 16.).max(0.),
+                    q.right - q.left + 24.,
+                    q.bottom - q.top + 24.,
+                )
+            }
             Some(_) => rect(self.w * 0.5 - 262., 15., 524., self.h - 30.),
             None if m.shell.ttl > 0. || m.shell.edit.is_some() => {
                 rect(self.w * 0.14, self.h * 0.48 - 114., self.w * 0.72, 230.)
@@ -24,6 +64,7 @@ impl Scene {
         };
         Some(area)
     }
+
     pub fn overlays(&mut self, m: &mut Model) -> Result<()> {
         if let Some(panel) = m.shell.panel {
             m.hotspots.clear();
@@ -37,11 +78,12 @@ impl Scene {
                 m.hotspots.clear();
             }
         }
-        if let Some(kind) = m.shell.edit {
+        if let Some(kind) = m.shell.edit.filter(|kind| *kind != Edit::Search) {
             let r = rect((self.w - 492.) / 2., (self.h - 160.) / 2., 492., 160.);
             self.gpu.surface(r, 22., m.light, 1., Variant::Panel, 0.)?;
             let heading = match kind {
                 Edit::Search => "搜索歌曲、歌手、专辑",
+                Edit::Note(_) => "听歌笔记 · 仅本机本次播放可见",
                 Edit::Hub => "输入插件源地址",
                 Edit::Proxy => "输入代理地址",
                 Edit::Create => "输入新歌单名称",
@@ -86,29 +128,28 @@ impl Scene {
         }
         Ok(())
     }
+
     fn popover(&mut self, m: &mut Model, panel: Panel) -> Result<()> {
         use Panel::*;
         let k = m.shell.fade.v;
+        let slide = m.shell.slide.v;
         let right = self.w;
         let height = self.h;
         let centered = |w, h| rect((right - w) * 0.5, (height - h) * 0.5, w, h);
+        let enabled_sources = m.online.plugins.iter().filter(|p| p.enabled).count();
+        let quality_count = if !m.online.quality_options.is_empty() {
+            m.online.quality_options.len()
+        } else {
+            m.online.qualities.len() + 1
+        };
         let r = match panel {
             Queue | Comments => rect(right - 390., 48., 376., height - 136.),
-            Volume => {
-                let end = m.shell.bar.map_or(right - 40., |r| r.right);
-                let w = 209. * (0.24 + 0.76 * m.shell.slide.v);
-                rect(end - 4. - w, height - 63.5, w, 43.)
+            Volume => volume_pill_rect(m.shell.bar, right, height, slide),
+            Sources => sources_popover_rect(enabled_sources, height, slide),
+            Quality => {
+                let base = StageLayout::quality_popover(right, height, quality_count);
+                scaled(base, 0.88 + 0.12 * slide, -10. * (1. - slide))
             }
-            Sources => rect(
-                14.,
-                123.,
-                216.,
-                (99. + m.online.plugins.len() as f32 * 39.).min(height - 167.),
-            ),
-            Quality => centered(
-                288.,
-                (136. + m.online.qualities.len() as f32 * 39.).min(height - 108.),
-            ),
             Track(_) => centered(293., 420.),
             Add(_) => centered(
                 341.,
@@ -125,105 +166,238 @@ impl Scene {
         }
         let light = m.light;
         let (c, alpha) = glass::ink(light, false);
+        let (sub, sub_a) = glass::ink(light, true);
+        let hover_tint = if light { 0x000000 } else { 0xffffff };
         let (variant, rad) = match panel {
-            Volume => (Variant::Pill, 21.5),
-            Sources => (Variant::Pill, 18.),
+            Volume => (Variant::Pill, 18.),
+            Sources => (Variant::Pill, 20.),
             Quality => (Variant::Panel, 16.),
             _ => (Variant::Panel, 22.),
         };
         self.gpu.surface(r, rad, light, k, variant, 0.)?;
         let p = &self.p;
         p.layer(r, rad, k)?;
+
+        // 1. 悬浮播放条内嵌式向左展开音量药丸（左滑杆 + 右动态音量键 + 上方百分比微气泡）。
+        if panel == Volume {
+            let pw = r.right - r.left;
+            if pw >= 56. {
+                let cy = (r.top + r.bottom) * 0.5;
+                let slider_w = (pw - 13. - 8. - 28. - 5.).max(0.);
+                if slider_w > 8. {
+                    slider::draw(
+                        p,
+                        m,
+                        rect(r.left + 13., cy - 10., slider_w, 20.),
+                        Style::PillVolume,
+                        light,
+                    )?;
+                }
+                circle_button(
+                    p,
+                    m,
+                    Action::Do(Cmd::Pop(Volume)),
+                    rect(r.right - 33., cy - 14., 28., 28.),
+                    volume_glyph(m.media.volume()),
+                    c,
+                    alpha,
+                    15.5,
+                    hover_tint,
+                    light,
+                )?;
+            }
+            p.pop();
+            self.volume_hud(
+                m.media.volume(),
+                light,
+                r.right,
+                r.top,
+                m.shell.micro.hud,
+                k,
+            )?;
+            return Ok(());
+        }
+
         let dx = if matches!(panel, Queue | Comments) {
-            (1. - m.shell.slide.v) * if m.shell.leaving { 14. } else { 18. }
+            (1. - slide) * if m.shell.leaving { 14. } else { 18. }
         } else {
             0.
         };
         let x = r.left + 17. + dx;
-        let w = r.right - r.left - 34.;
+        let w = (r.right - r.left - 34.).max(1.);
         let y = r.top + 13.;
-        if panel == Volume && w < 56. {
-            p.pop();
-            return Ok(());
-        }
-        if panel == Volume {
-            icon(
-                p,
-                m,
-                rect(x - 9., r.top + 6., 31., 31.),
-                "\u{e995}",
-                Cmd::Mute,
-            )?;
-            slider::draw(
-                p,
-                m,
-                rect(x + 26., r.top + 9., w - 26., 25.),
-                Style::PillVolume,
-                light,
-            )?;
-            p.pop();
-            if m.shell.micro.hud > 0. {
-                let hud = rect(r.right - 98., r.top - 49., 92., 37.);
-                let a = (m.shell.micro.hud / 0.2).min(1.) * k;
-                self.gpu.surface(hud, 18.5, light, a, Variant::Pill, 0.)?;
-                self.p.text(
-                    &format!("{:.0}%", m.media.volume() * 100.),
-                    hud,
-                    13.,
+
+        // 2. 紧凑菜单头（声源切换与动态音质）vs 标准抽屉/对话框头。
+        let mut start = match panel {
+            Sources => {
+                p.text(
+                    "切换音乐声源",
+                    rect(r.left + 17., r.top + 10., 120., 20.),
+                    10.5,
+                    Bold,
+                    sub,
+                    sub_a,
+                )?;
+                p.text(
+                    "管理",
+                    rect(r.right - 47., r.top + 10., 34., 20.),
+                    10.5,
                     Center,
+                    sub,
+                    sub_a,
+                )?;
+                m.register(
+                    rect(r.right - 50., r.top + 8., 40., 24.),
+                    Action::Do(Cmd::Go(Page::Sources)),
+                );
+                r.top + 36.
+            }
+            Quality => {
+                let heading = quality_source_name(m)
+                    .map(|name| format!("{name} · 播放音质"))
+                    .unwrap_or_else(|| "选择播放音质".into());
+                p.text(
+                    &heading,
+                    rect(
+                        r.left + 14.,
+                        r.top + 8.,
+                        (r.right - r.left - 28.).max(1.),
+                        20.,
+                    ),
+                    10.5,
+                    Bold,
+                    sub,
+                    sub_a,
+                )?;
+                r.top + 32.
+            }
+            _ => {
+                let title = match panel {
+                    Quit => "关闭 Coda-Omni",
+                    Qr => "扫码登录",
+                    Queue => "播放列表",
+                    Comments => "歌曲评论",
+                    Delete(_) => "删除歌单",
+                    RemovePlugin(_) => "卸载插件",
+                    Add(_) => "加入歌单",
+                    Sleep => "定时关闭",
+                    Disclaimer => "第三方插件使用说明",
+                    _ => "",
+                };
+                p.text(
+                    title,
+                    rect(x, y, (w - 36.).max(1.), 30.),
+                    16.5,
+                    Bold,
                     c,
-                    alpha * a,
+                    alpha,
+                )?;
+                if panel == Queue && !m.media.queue.is_empty() {
+                    p.text(
+                        &format!("{} 首", m.media.queue.len()),
+                        rect(x + 76., y + 2., 58., 28.),
+                        11.5,
+                        Text,
+                        sub,
+                        sub_a,
+                    )?;
+                    label(
+                        p,
+                        m,
+                        rect(x + w - 178., y + 1., 76., 27.),
+                        m.media.mode.label(),
+                        Cmd::Mode,
+                    )?;
+                    label(
+                        p,
+                        m,
+                        rect(x + w - 96., y + 1., 58., 27.),
+                        "清空",
+                        Cmd::Clear,
+                    )?;
+                } else if panel == Comments
+                    && (m.online.comment_total > 0 || !m.online.local_notes.is_empty())
+                {
+                    p.text(
+                        &format!(
+                            "{} 条",
+                            m.online
+                                .comment_total
+                                .saturating_add(m.online.local_notes.len())
+                        ),
+                        rect(x + 76., y + 2., 64., 28.),
+                        11.5,
+                        Text,
+                        sub,
+                        sub_a,
+                    )?;
+                }
+                circle_button(
+                    p,
+                    m,
+                    Action::Do(Cmd::Dismiss),
+                    rect(x + w - 28., y + 1., 28., 28.),
+                    "\u{e8bb}",
+                    sub,
+                    sub_a,
+                    11.,
+                    hover_tint,
+                    light,
+                )?;
+                if matches!(panel, Queue | Comments) {
+                    p.fill(rect(r.left, y + 39., r.right - r.left, 0.8), 0., c, 0.08);
+                }
+                y + 46.
+            }
+        };
+
+        if panel == Comments {
+            let pill = rect(x, start, 152., 30.);
+            p.fill(
+                rect(
+                    x + if m.online.comments_latest { 77. } else { 3. },
+                    start + 3.,
+                    72.,
+                    24.,
+                ),
+                12.,
+                c,
+                0.12,
+            );
+            if m.count() > 0 {
+                label(
+                    p,
+                    m,
+                    rect(x + w - 108., start + 1., 108., 28.),
+                    "写听歌笔记",
+                    Cmd::Input(Edit::Note(m.index())),
                 )?;
             }
-            return Ok(());
-        }
-        let title = match panel {
-            Quit => "关闭 Coda-Omni",
-            Qr => "扫码登录",
-            Queue => "播放队列",
-            Sources => "切换音乐声源",
-            Quality => "播放音质",
-            Track(_) => "歌曲操作",
-            Comments => "歌曲评论",
-            Delete(_) => "删除歌单",
-            RemovePlugin(_) => "卸载插件",
-            Add(_) => "加入歌单",
-            Sleep => "定时关闭",
-            Disclaimer => "第三方插件使用说明",
-            _ => "",
-        };
-        p.text(
-            title,
-            rect(x, y, w - 32., 30.),
-            if panel == Sources { 14. } else { 17. },
-            Bold,
-            c,
-            alpha,
-        )?;
-        icon(
-            p,
-            m,
-            rect(x + w - 29., y, 29., 29.),
-            "\u{e8bb}",
-            Cmd::Dismiss,
-        )?;
-        if panel == Queue {
-            label(p, m, rect(x + w - 102., y, 62., 28.), "清空", Cmd::Clear)?;
-        }
-        let mut start = y + 44.;
-        if panel == Comments {
-            label(p, m, rect(x, start, 82., 28.), "热门", Cmd::Comments(false))?;
+            p.fill(pill, 15., c, if light { 0.06 } else { 0.09 });
             label(
                 p,
                 m,
-                rect(x + 90., start, 82., 28.),
+                rect(x + 3., start + 3., 72., 24.),
+                "热门",
+                Cmd::Comments(false),
+            )?;
+            label(
+                p,
+                m,
+                rect(x + 77., start + 3., 72., 24.),
                 "最新",
                 Cmd::Comments(true),
             )?;
-            start += 39.;
+            start += 40.;
         }
+
         let mut t = start - m.shell.offset;
-        let clip = rect(r.left, start, r.right - r.left, r.bottom - start - 12.);
+        let clip = rect(
+            r.left,
+            start,
+            r.right - r.left,
+            (r.bottom - start - 10.).max(1.),
+        );
         if let (Qr, Some((id, path))) = (panel, &m.online.qr) {
             let key = *id | (1usize << 62);
             p.queue_path(key, path);
@@ -237,109 +411,19 @@ impl Scene {
                 0.75,
             )?;
         }
+
         p.clip(clip);
         let cursor = m.hotspots.len();
         match panel {
-            Queue => {
-                let n = m.media.queue.len();
-                if n == 0 {
-                    p.text(
-                        "队列里还没有歌曲",
-                        rect(x, t + 30., w, 36.),
-                        14.,
-                        Center,
-                        c,
-                        0.57,
-                    )?;
-                }
-                let first = (m.shell.offset / 54.).floor() as usize;
-                let end = n.min(first + ((r.bottom - start) / 54.).ceil() as usize + 1);
-                for j in first..end {
-                    let i = m.media.queue[j];
-                    let y = t + j as f32 * 54.;
-                    let row = rect(x, y, w, 53.);
-                    let hover = inside(row, m.cursor.0, m.cursor.1);
-                    if hover || i == m.index() {
-                        p.fill(row, 9., c, 0.07);
-                    }
-                    m.register(row, Action::Do(Cmd::QueuePlay(i)));
-                    p.image(i, rect(x + 4., y + 8., 37., 37.), 7., false, 1.)?;
-                    let (title, artist) = m.info(i);
-                    let width = w - if hover { 143. } else { 83. };
-                    p.text(
-                        title,
-                        rect(x + 52., y + 6., width, 22.),
-                        13.,
-                        Bold,
-                        c,
-                        alpha,
-                    )?;
-                    p.text(
-                        artist,
-                        rect(x + 52., y + 27., width, 20.),
-                        11.,
-                        Text,
-                        c,
-                        0.63,
-                    )?;
-                    if hover {
-                        if j > 0 {
-                            icon(
-                                p,
-                                m,
-                                rect(x + w - 90., y + 12., 28., 28.),
-                                "\u{e70e}",
-                                Cmd::Move(j, -1),
-                            )?;
-                        }
-                        if j + 1 < n {
-                            icon(
-                                p,
-                                m,
-                                rect(x + w - 61., y + 12., 28., 28.),
-                                "\u{e70d}",
-                                Cmd::Move(j, 1),
-                            )?;
-                        }
-                    }
-                    icon(
-                        p,
-                        m,
-                        rect(x + w - 32., y + 12., 28., 28.),
-                        "\u{e711}",
-                        Cmd::Remove(i),
-                    )?;
-                }
-                t += n as f32 * 54.;
-            }
-            Comments => {
-                if m.online.comments.is_empty() {
-                    p.text(
-                        if m.shell.busy {
-                            "正在加载评论…"
-                        } else {
-                            "当前歌曲暂无评论"
-                        },
-                        rect(x, t + 12., w, 38.),
-                        14.,
-                        Center,
-                        c,
-                        0.63,
-                    )?;
-                }
-                for line in &m.online.comments {
-                    if t < r.bottom && t + 75. > start {
-                        p.wrapped(line, rect(x, t, w, 67.), 13., c, alpha)?;
-                        p.fill(rect(x, t + 73., w, 0.6), 0., c, 0.08);
-                    }
-                    t += 84.;
-                }
-            }
+            Sources => render_sources_body(p, m, r, light, &mut t, start)?,
+            Quality => render_quality_body(p, m, r, light, &mut t, start)?,
+            Queue => render_queue_body(p, m, r, x, w, light, &mut t, start)?,
+            Comments => render_comments_body(p, m, r, x, w, light, &mut t, start)?,
             Quit => {
                 p.logo(rect(x, t, 38., 38.), light)?;
                 p.text(
                     "是否保留后台播放？",
-                    rect(x + 48., t, w - 48., 38.),
+                    rect(x + 48., t, (w - 48.).max(1.), 38.),
                     14.,
                     Text,
                     c,
@@ -400,24 +484,6 @@ impl Scene {
             _ => {
                 let mut ops: Vec<(String, Cmd)> = vec![];
                 match panel {
-                    Sources => {
-                        ops.push(("全部声源".into(), Cmd::Choose(None)));
-                        for (i, p) in m
-                            .online
-                            .plugins
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, p)| p.enabled)
-                        {
-                            ops.push((p.name.clone(), Cmd::Choose(Some(i))));
-                        }
-                    }
-                    Quality => {
-                        ops.push(("自动选择音质".into(), Cmd::Quality(usize::MAX)));
-                        for (i, name) in m.online.qualities.iter().enumerate() {
-                            ops.push((name.clone(), Cmd::Quality(i)));
-                        }
-                    }
                     Track(i) => {
                         ops.extend(
                             [
@@ -478,3 +544,6 @@ impl Scene {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

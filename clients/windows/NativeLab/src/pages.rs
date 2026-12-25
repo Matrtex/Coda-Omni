@@ -8,7 +8,11 @@ use crate::{
     widgets::*,
 };
 use windows::core::Result;
+pub(crate) mod badges;
+mod search;
+mod search_sections;
 mod sources;
+pub(crate) mod spinner;
 const X: f32 = 276.;
 impl Model {
     fn title(&self) -> &str {
@@ -59,7 +63,6 @@ impl Model {
                     .filter(|&i| !media.tracks[i].path.as_os_str().is_empty())
                     .take(16),
             ),
-            Page::Search => ids.extend(&self.shell.results),
             Page::Favorites => ids.extend(&media.favorites),
             Page::History => ids.extend(&media.history),
             Page::Report => ids.extend(media.records.iter().map(|r| r.track)),
@@ -92,6 +95,9 @@ impl Model {
 }
 impl Scene {
     pub fn page(&mut self, m: &mut Model) -> Result<()> {
+        if m.page == Page::Search {
+            return self.search_hub(m);
+        }
         m.populate();
         let w = self.w - X - 36.;
         let c = ink(m);
@@ -125,7 +131,7 @@ impl Scene {
                     "本地桥接服务未就绪，仍可使用本地曲库"
                 }
             }
-            Page::Settings => "Coda-Omni  ·  Windows 原生测试版",
+            Page::Settings => concat!(env!("APP_PRODUCT"), "  ·  Windows  v", env!("APP_VERSION")),
             Page::Flow | Page::Wall => "导入本地音乐后即可浏览",
             Page::Report => "本机听歌记录",
             _ => "",
@@ -190,48 +196,9 @@ impl Scene {
                     t = self.welcome(m, t)?;
                 }
             }
-            Page::Search => {
-                let q = if m.shell.query.is_empty() {
-                    "搜索歌曲、歌手、专辑…".to_owned()
-                } else {
-                    m.shell.query.clone()
-                };
-                label(
-                    p,
-                    m,
-                    rect(X, t, w - 100., 38.),
-                    &q,
-                    Cmd::Input(Edit::Search),
-                )?;
-                label(
-                    p,
-                    m,
-                    rect(X + w - 90., t, 90., 38.),
-                    "搜索",
-                    Cmd::Input(Edit::Search),
-                )?;
-                t += 64.;
-                if !m.mosaic.library_only && !m.online.results.is_empty() {
-                    t = self.shelves(m, t, true)?;
-                }
-                if !m.mosaic.library_only && !m.online.songs.is_empty() && !m.shell.query.is_empty()
-                {
-                    t = self.remote_rows(m, t, false)?;
-                }
-                t = self.songs(m, t, "本地结果")?;
-            }
+            Page::Search => {}
             Page::Remote => {
-                if !m.online.results.is_empty() {
-                    t = self.shelves(m, t, true)?;
-                }
-                t = self.remote_rows(m, t, false)?;
-                if m.online.can_prefetch() && t - self.h < 360. {
-                    m.online.more();
-                }
-                if m.online.has_more {
-                    label(p, m, rect(X, t, 128., 34.), "加载更多", Cmd::More)?;
-                    t += 46.;
-                }
+                t = self.remote_detail(m, t)?;
             }
             Page::Sources => {
                 t = self.source_page(m, t)?;
@@ -283,6 +250,23 @@ impl Scene {
                             Cmd::Pop(Panel::Delete(i)),
                         )?;
                     }
+                    Page::Favorites => {
+                        p.text(
+                            &m.online.likes.message,
+                            rect(X + w - 365., y + 32., 245., 32.),
+                            12.,
+                            Text,
+                            c,
+                            0.7,
+                        )?;
+                        label(
+                            p,
+                            m,
+                            rect(X + w - 110., y + 32., 110., 32.),
+                            "同步喜欢",
+                            Cmd::SyncLikes,
+                        )?;
+                    }
                     Page::History => label(
                         p,
                         m,
@@ -309,33 +293,35 @@ impl Scene {
             1.,
         );
         let busy = m.media.importing || m.shell.busy;
-        let title = if m.media.importing {
-            "正在导入本地音乐…"
-        } else if busy {
-            "正在加载首页推荐…"
+        if busy {
+            self.p.loading_full(
+                m,
+                rect(X, t + 10., w, 100.),
+                if m.media.importing {
+                    "正在导入本地音乐…"
+                } else {
+                    "正在加载首页推荐…"
+                },
+                "歌单和歌曲会陆续显示",
+            )?;
         } else {
-            "欢迎使用 Coda-Omni 纯净音乐播放器"
-        };
-        self.p.text(
-            title,
-            rect(cx - 171., t + 28., 390., 34.),
-            20.,
-            Bold,
-            c,
-            0.95,
-        )?;
-        self.p.text(
-            if busy {
-                "歌单和歌曲会陆续显示"
-            } else {
-                "将音乐文件或文件夹拖到窗口，或在插件中心添加音乐声源。"
-            },
-            rect(X + 12., t + 66., w - 24., 24.),
-            13.,
-            Center,
-            c,
-            0.62,
-        )?;
+            self.p.text(
+                "欢迎使用 Coda-Omni 纯净音乐播放器",
+                rect(X + 12., t + 28., w - 24., 34.),
+                20.,
+                Center,
+                c,
+                0.95,
+            )?;
+            self.p.text(
+                "将音乐文件或文件夹拖到窗口，或在插件中心添加音乐声源。",
+                rect(X + 12., t + 66., w - 24., 24.),
+                13.,
+                Center,
+                c,
+                0.62,
+            )?;
+        }
         self.material_button(
             m,
             rect(cx - 158., t + 115., 155., 36.),
@@ -357,13 +343,14 @@ impl Scene {
         let w = self.w - X - 36.;
         let cols = ((w + 12.) / 232.).floor().max(1.) as usize;
         let item = (w + 12.) / cols as f32;
+        p.text("我的歌单", rect(X, t, 86., 28.), 19., Bold, ink(m), 0.94)?;
         p.text(
-            "我的歌单  ›",
-            rect(X, t, 180., 28.),
-            19.,
-            Bold,
+            "\u{e76c}",
+            rect(X + 86., t + 2., 14., 26.),
+            11.5,
+            Icon,
             ink(m),
-            0.94,
+            0.48,
         )?;
         m.register(rect(X, t, 126., 28.), Action::Do(Cmd::Go(Page::Collection)));
         label(
@@ -426,13 +413,15 @@ impl Scene {
         let step = (w + 16.) / cols as f32;
         let side = step - 16.;
         let c = ink(m);
+        self.p
+            .text("热门唱片与发现", rect(X, t, 148., 32.), 20., Bold, c, 0.95)?;
         self.p.text(
-            "热门唱片与发现  ›",
-            rect(X, t, 275., 32.),
-            20.,
-            Bold,
+            "\u{e76c}",
+            rect(X + 150., t + 2., 14., 30.),
+            12.,
+            Icon,
             c,
-            0.95,
+            0.48,
         )?;
         m.register(rect(X, t, 171., 32.), Action::Wall);
         for n in 0..cols.min(m.shell.selection.len()) {
@@ -480,18 +469,11 @@ impl Scene {
         let c = ink(m);
         p.text(title, rect(X, t, 260., 32.), 20., Bold, c, 0.95)?;
         if m.shell.selection.is_empty() {
-            p.text(
-                if m.shell.busy {
-                    "正在加载…"
-                } else {
-                    "暂无歌曲"
-                },
-                rect(X, t + 55., w, 46.),
-                15.,
-                Center,
-                c,
-                0.52,
-            )?;
+            if m.shell.busy {
+                p.loading_compact(m, rect(X, t + 48., w, 36.), "正在加载…", true, 1.)?;
+            } else {
+                p.text("暂无歌曲", rect(X, t + 55., w, 46.), 15., Center, c, 0.52)?;
+            }
             return Ok(t + 111.);
         }
         label(

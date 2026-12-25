@@ -312,3 +312,208 @@ fn capture_preserves_foreground_and_is_scoped() -> Result<()> {
     assert!(gpu.backdrop.is_none());
     Ok(())
 }
+
+fn create_composition_window() -> Result<Window> {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        Ok(Window(CreateWindowExW(
+            WS_EX_NOREDIRECTIONBITMAP,
+            w!("STATIC"),
+            w!("CodaChrome"),
+            WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX,
+            0,
+            0,
+            1000,
+            680,
+            None,
+            None,
+            None,
+            None,
+        )?))
+    }
+}
+
+#[test]
+#[ignore = "需要支持 DirectComposition 的隐藏窗口验证圆角、外阴影、描边、颗粒与最大化切换"]
+fn framed_chrome_corners_shadow_stroke_grain_and_maximize() -> Result<()> {
+    let window = create_composition_window()?;
+    let bgra = |bmp: &[u8], w: usize, x: usize, y: usize| {
+        let i = 54 + 4 * (y * w + x);
+        [bmp[i], bmp[i + 1], bmp[i + 2], bmp[i + 3]]
+    };
+
+    // 1. 跨 DPI 验证 24 DIP 连续圆角、10 DIP 外阴影留白、深浅背景色、银盐微颗粒、深浅边缘框与波纹裁切。
+    for dpi in [96u32, 120, 144, 192] {
+        let total_w = 1000 * dpi / 96;
+        let total_h = 680 * dpi / 96;
+        let layout = FrameLayout::new(total_w, total_h, dpi, true, false);
+        let mut gpu = Gpu::new_framed(window.0, layout)?;
+        let paint = crate::paint::Paint::new(gpu.context())?;
+        let draw_shell = |gpu: &mut Gpu, light: bool, wave: Option<f32>| -> Result<Vec<u8>> {
+            gpu.set_theme(light);
+            gpu.begin();
+            paint.clear(if light { 0xfafafb } else { 0x0b0b0d }, 1.0);
+            paint.poster_grain(
+                crate::paint::rect(
+                    240.0,
+                    0.0,
+                    layout.content_w_dip - 240.0,
+                    layout.content_h_dip,
+                ),
+                light,
+                if light { 0.052 } else { 0.068 },
+            );
+            paint.fill(
+                crate::paint::rect(0.0, 0.0, 240.0, layout.content_h_dip),
+                0.0,
+                if light { 0xf3f3f5 } else { 0x111114 },
+                1.0,
+            );
+            paint.poster_grain(
+                crate::paint::rect(0.0, 0.0, 240.0, layout.content_h_dip),
+                light,
+                if light { 0.044 } else { 0.056 },
+            );
+            gpu.finish_and_readback(wave.map(|k| (layout.content_w_dip - 50.0, 20.0, k)), true)
+        };
+
+        let dark = draw_shell(&mut gpu, false, None)?;
+        let light = draw_shell(&mut gpu, true, None)?;
+        let w = total_w as usize;
+        let inset = layout.inset_px as usize;
+        let scale = dpi as f32 / 96.0;
+
+        // 左上角外留白极角透明无色，右下阴影留白有纯黑投影且深色强于浅色。
+        let outer_tl = bgra(&dark, w, 0, 0);
+        assert_eq!(&outer_tl[..3], &[0, 0, 0]);
+        assert!(outer_tl[3] <= 3, "dpi={dpi} outer_tl={outer_tl:?}");
+
+        let shadow_x = total_w as usize - inset + 1;
+        let shadow_y = total_h as usize / 2;
+        let dark_shadow = bgra(&dark, w, shadow_x, shadow_y);
+        let light_shadow = bgra(&light, w, shadow_x, shadow_y);
+        assert_eq!(&dark_shadow[..3], &[0, 0, 0]);
+        assert_eq!(&light_shadow[..3], &[0, 0, 0]);
+        assert!(dark_shadow[3] > 0, "dpi={dpi} dark_shadow={dark_shadow:?}");
+        assert!(
+            light_shadow[3] > 0,
+            "dpi={dpi} light_shadow={light_shadow:?}"
+        );
+        assert!(dark_shadow[3] >= light_shadow[3]);
+
+        // 24 DIP 连续圆角外接框角点位于圆角外，必须保持透明/极轻阴影；圆角内侧满不透明。
+        let corner_outside = bgra(&dark, w, inset, inset);
+        assert!(
+            corner_outside[3] < 40,
+            "dpi={dpi} corner={corner_outside:?}"
+        );
+        let inside_pt = inset + (26.0 * scale).round() as usize;
+        assert_eq!(bgra(&dark, w, inside_pt, inside_pt)[3], 255);
+        assert_eq!(bgra(&light, w, inside_pt, inside_pt)[3], 255);
+
+        // 核对深浅主题工作区与侧栏基准底色及银盐颗粒实际扰动。
+        let ws_x0 = inset + (320.0 * scale).round() as usize;
+        let ws_y0 = inset + (120.0 * scale).round() as usize;
+        let sb_x0 = inset + (60.0 * scale).round() as usize;
+        let check_grain_region = |bmp: &[u8], x0: usize, y0: usize, expected_rgb: [u8; 3]| {
+            let mut sum = [0u64; 3];
+            let mut min_r = 255u8;
+            let mut max_r = 0u8;
+            let mut n = 0u64;
+            for y in y0..y0 + 32 {
+                for x in x0..x0 + 32 {
+                    let p = bgra(bmp, w, x, y);
+                    assert_eq!(p[3], 255);
+                    let rgb = [p[2], p[1], p[0]];
+                    min_r = min_r.min(rgb[0]);
+                    max_r = max_r.max(rgb[0]);
+                    for k in 0..3 {
+                        sum[k] += u64::from(rgb[k]);
+                    }
+                    n += 1;
+                }
+            }
+            for k in 0..3 {
+                let mean = (sum[k] / n) as u8;
+                assert!(
+                    mean.abs_diff(expected_rgb[k]) <= 3,
+                    "dpi={dpi} mean={mean} expected={expected_rgb:?}"
+                );
+            }
+            assert!(max_r > min_r, "dpi={dpi} 银盐颗粒未生效 ({min_r}..{max_r})");
+        };
+        check_grain_region(&dark, ws_x0, ws_y0, [0x0b, 0x0b, 0x0d]);
+        check_grain_region(&light, ws_x0, ws_y0, [0xfa, 0xfa, 0xfb]);
+        check_grain_region(&dark, sb_x0, ws_y0, [0x11, 0x11, 0x14]);
+        check_grain_region(&light, sb_x0, ws_y0, [0xf3, 0xf3, 0xf5]);
+
+        // 边缘框：深色顶边叠加亚像素亮微边，浅色顶边零黑边。
+        let top_mid_x = total_w as usize / 2;
+        let dark_edge = bgra(&dark, w, top_mid_x, inset);
+        let light_edge = bgra(&light, w, top_mid_x, inset);
+        assert!(dark_edge[2] > 0x0b, "dpi={dpi} dark_edge={dark_edge:?}");
+        assert!(light_edge[2] >= 0xf6, "dpi={dpi} light_edge={light_edge:?}");
+
+        // 主题波纹进行中仍严格裁切在 24 DIP 圆角内。
+        let wave = draw_shell(&mut gpu, false, Some(0.35))?;
+        assert!(bgra(&wave, w, inset, inset)[3] < 40);
+
+        drop(paint);
+        drop(gpu);
+
+        // 2. 最大化态：取消 10 DIP 阴影留白和圆角，(0, 0) 像素直接满不透明且可反复重建目标。
+        let max_layout = FrameLayout::new(total_w, total_h, dpi, true, true);
+        let mut max_gpu = Gpu::new_framed(window.0, max_layout)?;
+        let max_paint = crate::paint::Paint::new(max_gpu.context())?;
+        max_gpu.set_theme(false);
+        max_gpu.begin();
+        max_paint.clear(0x111114, 1.0);
+        let max_bmp = max_gpu.finish_and_readback(None, true)?;
+        let max_tl = bgra(&max_bmp, w, 0, 0);
+        assert_eq!(
+            max_tl,
+            [0x14, 0x11, 0x11, 255],
+            "dpi={dpi} max_tl={max_tl:?}"
+        );
+        drop(max_paint);
+        drop(max_gpu);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "读取真实交换链，区分连续曲率与普通圆弧"]
+fn continuous_fill_clip_and_outline_match_at_all_four_corners() -> Result<()> {
+    use crate::paint::{rect, Paint};
+    let window = create_window()?;
+    let mut gpu = Gpu::new(window.0, 960, 480, 96)?;
+    let p = Paint::new(gpu.context())?;
+    let a = rect(16., 24., 432., 432.);
+    let b = rect(496., 24., 432., 432.);
+    gpu.begin();
+    p.clear(0, 1.);
+    p.fill(a, 120., 0xffffff, 1.);
+    p.layer(b, 120., 1.)?;
+    p.fill(b, 0., 0xffffff, 1.);
+    p.pop();
+    let bmp = gpu.finish_and_readback(None, true)?;
+    let at = |bmp: &[u8], x: usize, y: usize| bmp[54 + 4 * (y * 960 + x)];
+    // 按原版首段 t=0.75，距角水平约 99.39 时轮廓高度约 4.76，圆弧则约 1.78。
+    for offset in [16, 496] {
+        for x in [99, 432 - 100] {
+            for y in [2, 432 - 3] {
+                assert!(at(&bmp, offset + x, 24 + y) < 16);
+            }
+            for y in [6, 432 - 7] {
+                assert!(at(&bmp, offset + x, 24 + y) > 235);
+            }
+        }
+    }
+    gpu.begin();
+    p.clear(0, 1.);
+    p.edge(a, 120., 0xffffff, 1.);
+    let edge = gpu.finish_and_readback(None, true)?;
+    assert!(at(&edge, 115, 26) < 16);
+    assert!(at(&edge, 115, 28) > 50);
+    Ok(())
+}

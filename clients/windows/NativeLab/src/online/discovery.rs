@@ -58,6 +58,46 @@ fn parse(data: &mut Value, included: &[String]) -> Vec<Shelf> {
 }
 
 impl Online {
+    /// 空搜索框获焦时按需加载当前范围的热搜词，避免未滚动专辑墙时缺少热词。
+    pub fn load_hot_words(&mut self) -> bool {
+        if !self.ready || !self.hot_words.is_empty() {
+            return false;
+        }
+        let scope = if self.selected.is_empty() {
+            "aggregate"
+        } else {
+            &self.selected
+        };
+        if !self.plugins.iter().any(|p| self.available(&p.id)) {
+            return false;
+        }
+        let url = format!("/api/search/hot?sourceId={}", escape(scope));
+        let expected = self.selected.clone();
+        self.submit(Group::Discovery, move |task| {
+            if let Ok(root) = task.http.get(&url) {
+                let mut words = Vec::<String>::new();
+                for kw in array(&root["keywords"])
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .take(48)
+                {
+                    if !kw.is_empty()
+                        && kw.len() <= 256
+                        && !words.iter().any(|w| w.eq_ignore_ascii_case(kw))
+                    {
+                        words.push(kw.to_owned());
+                    }
+                }
+                task.deliver(move |o| {
+                    if o.selected == expected {
+                        o.hot_words = words;
+                    }
+                })?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn discover_albums(&mut self, cursor: usize) -> bool {
         if self.discovery_pending || !self.ready {
             return false;
@@ -72,31 +112,7 @@ impl Online {
             return false;
         }
         if cursor == 0 && self.hot_words.is_empty() {
-            let scope = if self.selected.is_empty() {
-                "aggregate"
-            } else {
-                &self.selected
-            };
-            let url = format!("/api/search/hot?sourceId={}", escape(scope));
-            self.submit(Group::Discovery, move |task| {
-                if let Ok(root) = task.http.get(&url) {
-                    let mut words = Vec::<String>::new();
-                    for kw in array(&root["keywords"])
-                        .filter_map(Value::as_str)
-                        .map(str::trim)
-                        .take(48)
-                    {
-                        if !kw.is_empty()
-                            && kw.len() <= 256
-                            && !words.iter().any(|w| w.eq_ignore_ascii_case(kw))
-                        {
-                            words.push(kw.to_owned());
-                        }
-                    }
-                    task.deliver(move |o| o.hot_words = words)?;
-                }
-                Ok(())
-            });
+            self.load_hot_words();
         }
         let mut request = json!({"type":"albums","keyword":keyword(&self.hot_words,cursor),"limit":15,"offset":0});
         if !self.selected.is_empty() {

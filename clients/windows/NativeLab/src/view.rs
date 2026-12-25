@@ -68,8 +68,18 @@ impl Scene {
         let f = m.stage.frame;
         m.hotspots.clear();
         self.p.matrix(transform(1., 0., 0.));
+        self.p.clear(if m.light { 0xfafafb } else { 0x0b0b0d }, 1.);
         if f.opacity < 1. || f.scale < 1. || f.y.abs() > 0.001 {
             self.home(m)?;
+            if !matches!(m.page, crate::model::Page::Wall | crate::model::Page::Flow)
+                && m.scroll > 0.
+            {
+                self.p.scroll_fade(
+                    rect(240., 0., (self.w - 240.).max(0.), 56.),
+                    m.light,
+                    (m.scroll / 28.).clamp(0., 1.),
+                )?;
+            }
             if !m.stage.open {
                 if let Some(bounds) = self.overlay_bounds(m) {
                     self.gpu.capture_backdrop(bounds)?;
@@ -107,6 +117,25 @@ impl Scene {
         let overlays = self.titlebar(m).and_then(|_| self.overlays(m));
         m.light = theme;
         overlays?;
+        if !m.stage.open
+            && m.shell.panel.is_none()
+            && m.shell.edit.is_none()
+            && inside(rect(152., 18., 74., 25.), m.cursor.0, m.cursor.1)
+            && m.online.update_count() > 0
+        {
+            let detail = m.online.update_details();
+            let height = 20. * (detail.lines().count().clamp(1, 6) as f32) + 14.;
+            let tip = rect(142., 48., 320., height);
+            self.p
+                .fill(tip, 10., if theme { 0xffffff } else { 0x222328 }, 0.98);
+            self.p.wrapped(
+                detail,
+                rect(154., 55., 296., height - 14.),
+                12.,
+                ink(m),
+                0.95,
+            )?;
+        }
         self.gpu.clear_backdrop();
         for (r, a) in m.hotspots.iter().rev() {
             if let Action::Select(i)
@@ -131,36 +160,4 @@ impl Scene {
         self.gpu.set_theme(m.light);
         self.gpu.finish(m.wave, capture, !m.stage.open)
     }
-}
-pub fn transport(
-    p: &Paint,
-    m: &mut Model,
-    x: f32,
-    y: f32,
-    step: f32,
-    col: u32,
-    size: f32,
-) -> Result<()> {
-    let play = if m.playing() { "\u{e769}" } else { "\u{e768}" };
-    for (dx, glyph, a) in [
-        (-step, "\u{e892}", Action::Step(-1)),
-        (0., play, Action::Toggle),
-        (step, "\u{e893}", Action::Step(1)),
-    ] {
-        let side = step.min(46.);
-        button(
-            p,
-            m,
-            a,
-            rect(x + dx - side * 0.5, y - side * 0.5, side, side),
-            glyph,
-            col,
-            if dx == 0. {
-                (size * 1.18).round()
-            } else {
-                size
-            },
-        )?;
-    }
-    Ok(())
 }

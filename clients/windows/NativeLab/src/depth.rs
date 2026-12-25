@@ -14,8 +14,8 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
-const MAX_ROWS: usize = 24;
-const MAX_PIXELS: u64 = 4 * 1024 * 1024;
+const MAX_ROWS: usize = 32;
+const MAX_PIXELS: u64 = 6 * 1024 * 1024;
 const WHITE: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 1.0,
     g: 1.0,
@@ -97,8 +97,8 @@ impl Depth {
             let mut y = 0.0;
             self.dc.GetDpi(&mut x, &mut y);
             let extent = D2D_SIZE_U {
-                width: (layout.GetMaxWidth() * x / 96.0).ceil() as u32,
-                height: (layout.GetMaxHeight() * y / 96.0).ceil() as u32,
+                width: (layout.GetMaxWidth() * x / 96.0).ceil().max(1.0) as u32,
+                height: (layout.GetMaxHeight() * y / 96.0).ceil().max(1.0) as u32,
             };
             let format = D2D1_PIXEL_FORMAT {
                 format: DXGI_FORMAT_B8G8R8A8_UNORM,

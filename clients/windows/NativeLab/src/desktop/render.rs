@@ -19,25 +19,34 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
+pub(super) fn body_stops(p: f32) -> [(f32, u32); 6] {
+    let front = -0.02 + p.clamp(0., 1.) * 1.06;
+    if p >= 0.999 {
+        return [
+            (0., 0xffffffff),
+            (0.95, 0xffffffff),
+            (1., 0xffffffff),
+            (1., 0xffffffff),
+            (1., 0xffffffff),
+            (1., 0xffffffff),
+        ];
+    }
+    [
+        (0., 0xffffffff),
+        (front - 0.09, 0xf6eff8ff),
+        (front - 0.036, 0xffa8ecff),
+        (front, 0xffffffff),
+        (front + 0.028, 0xb0c8dcff),
+        (front + 0.056, 0x00ffffff),
+    ]
+}
+
 fn point(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
 fn color(argb: u32, opacity: f32) -> D2D1_COLOR_F {
     rgba(argb & 0xFFFFFF, opacity * ((argb >> 24) as f32 / 255.))
-}
-
-fn pill(x: f32, y: f32, w: f32, h: f32, r: f32) -> D2D1_ROUNDED_RECT {
-    D2D1_ROUNDED_RECT {
-        rect: D2D_RECT_F {
-            left: x,
-            top: y,
-            right: x + w,
-            bottom: y + h,
-        },
-        radiusX: r,
-        radiusY: r,
-    }
 }
 
 struct Bitmap {
@@ -148,6 +157,7 @@ pub(super) struct Frame {
 }
 
 pub(super) struct Canvas {
+    contours: crate::paint::Contours,
     factory: IDWriteFactory,
     target: ID2D1DCRenderTarget,
     buffer: Bitmap,
@@ -198,6 +208,7 @@ impl Canvas {
             })
             .collect::<Result<_>>()?;
             Ok(Self {
+                contours: crate::paint::Contours::new(d2d),
                 primary: label(&factory, "", 30., limit)?,
                 translation: label(&factory, "", 15.5, limit)?,
                 factory,
@@ -279,10 +290,11 @@ impl Canvas {
     fn toolbar(&self, f: &Frame) -> Result<()> {
         let h = f.hover;
         let t = &self.target;
-        let outer = pill(4., 2., self.width - 8., self.height - 4., 16.);
+        let pill = |x, y, w, h, r| self.contours.get(crate::paint::rect(x, y, w, h), r);
+        let outer = pill(4., 2., self.width - 8., self.height - 4., 16.)?;
         unsafe {
             // 极低透明度仅保留歌词区域鼠标命中，锁定时由窗口样式真正穿透。
-            t.FillRoundedRectangle(&outer, &self.solid(0x01000000, 1.)?);
+            t.FillGeometry(&outer, &self.solid(0x01000000, 1.)?, None);
             if h < 0.001 {
                 return Ok(());
             }
@@ -291,10 +303,10 @@ impl Canvas {
             } else {
                 (0x360e1320, 0x36ffffff)
             };
-            t.FillRoundedRectangle(&outer, &self.solid(bg, h)?);
-            t.DrawRoundedRectangle(&outer, &self.solid(border, h)?, 0.85, None);
+            t.FillGeometry(&outer, &self.solid(bg, h)?, None);
+            t.DrawGeometry(&outer, &self.solid(border, h)?, 0.85, None);
             let x = self.width * 0.5 - 80.5;
-            let shape = pill(x, 7., 161., 30., 14.);
+            let shape = pill(x, 7., 161., 30., 14.)?;
             let style = glass::standalone(f.light);
             let lens = glass::Lens::new([161., 30.], 14., f.light, glass::Variant::Standalone, 0.);
             let [blur, depth, opacity, plate] = lens.shadow;
@@ -308,17 +320,18 @@ impl Canvas {
                     161. + delta * 2.,
                     30. + delta * 2.,
                     14. + delta,
-                );
-                t.FillRoundedRectangle(&shadow, &shade);
+                )?;
+                t.FillGeometry(&shadow, &shade, None);
             }
             let start = point(x, 7.);
             let end = point(x + 161., 37.);
-            t.FillRoundedRectangle(
+            t.FillGeometry(
                 &shape,
                 &self.gradient(start, point(x, 37.), &style.face, h)?,
+                None,
             );
-            t.FillRoundedRectangle(&shape, &self.gradient(start, end, &style.sheen, h)?);
-            t.DrawRoundedRectangle(
+            t.FillGeometry(&shape, &self.gradient(start, end, &style.sheen, h)?, None);
+            t.DrawGeometry(
                 &shape,
                 &self.gradient(start, end, &style.rim, h)?,
                 0.85,
@@ -331,9 +344,10 @@ impl Canvas {
                 let (icon, size) = &self.icons[idx];
                 let mid = self.width * 0.5 + dx;
                 if f.pressed == (i + 1) as u8 {
-                    t.FillRoundedRectangle(
-                        &pill(mid - 12., 10., 24., 24., 12.),
+                    t.FillGeometry(
+                        &pill(mid - 12., 10., 24., 24., 12.)?,
                         &self.solid(style.press, h)?,
+                        None,
                     );
                 }
                 let mut prior = windows_numerics::Matrix3x2::default();
@@ -424,19 +438,8 @@ impl Canvas {
         let front = -0.02 + p * 1.06;
         let from = point(at.X, at.Y + 0.34 * self.primary.height);
         let to = point(at.X + self.primary.width, at.Y + 0.66 * self.primary.height);
-        let body = self.gradient(
-            from,
-            to,
-            &[
-                (0., 0xffffffff),
-                (front - 0.09, 0xf6eff8ff),
-                (front - 0.036, 0xffa8ecff),
-                (front, 0xffffffff),
-                (front + 0.028, 0xb0c8dcff),
-                (front + 0.056, 0x00ffffff),
-            ],
-            1.,
-        )?;
+        let stops = body_stops(p);
+        let body = self.gradient(from, to, &stops, 1.)?;
         let intensity = 0.25 + 0.75 * (p * std::f32::consts::PI).sin();
         let crest = self.gradient(
             from,

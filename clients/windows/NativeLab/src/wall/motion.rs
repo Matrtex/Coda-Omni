@@ -89,6 +89,9 @@ impl Glide {
     }
     pub fn wheel(&mut self, rows: f32, velocity: &mut Point) {
         let horizontal = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
+        self.wheel_axis(rows, velocity, horizontal);
+    }
+    pub fn wheel_axis(&mut self, rows: f32, velocity: &mut Point, horizontal: bool) {
         let axis = if horizontal {
             &mut velocity.0
         } else {

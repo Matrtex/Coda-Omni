@@ -3,7 +3,7 @@
 use super::{library::local, stream::valid_ticket};
 use coda_native::audio::{Player, Snapshot, ENDED, FAILED, OPENING, READY};
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::{Result, HSTRING};
@@ -48,10 +48,14 @@ impl Output {
     }
 
     pub fn set_volume(&self, volume: f32) {
+        if !volume.is_finite() {
+            return;
+        }
+        let clamped = volume.clamp(0., 1.);
         match self {
-            Self::Native(p, _) => p.set_volume(volume),
+            Self::Native(p, _) => p.set_volume(clamped),
             Self::Windows(p) => {
-                let _ = p.player.SetVolume(volume as f64);
+                let _ = p.player.SetVolume(clamped as f64);
             }
         }
     }
@@ -80,10 +84,21 @@ pub(super) struct SystemPlayer {
     player: MediaPlayer,
     clock: MediaPlaybackSession,
     state: Arc<AtomicU32>,
+    cancelled: Arc<AtomicBool>,
     started: Instant,
     paused: bool,
     opened: bool,
     seek: Option<u64>,
+}
+
+fn mark_terminal(state: &AtomicU32, next: u32) {
+    // 终止状态一旦写入不再互相覆盖，避免设备抖动把 ENDED 改成 FAILED。
+    if state
+        .compare_exchange(OPENING, next, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        let _ = state.compare_exchange(READY, next, Ordering::AcqRel, Ordering::Acquire);
+    }
 }
 
 impl SystemPlayer {
@@ -95,19 +110,30 @@ impl SystemPlayer {
         let _ = player.CommandManager().and_then(|c| c.SetIsEnabled(false));
         let clock = player.PlaybackSession()?;
         let state = Arc::new(AtomicU32::new(OPENING));
+        let cancelled = Arc::new(AtomicBool::new(false));
         let opened = state.clone();
+        let opened_cancel = cancelled.clone();
         player.MediaOpened(&TypedEventHandler::new(move |_, _| {
-            let _ = opened.compare_exchange(OPENING, READY, Ordering::AcqRel, Ordering::Acquire);
+            if !opened_cancel.load(Ordering::Acquire) {
+                let _ =
+                    opened.compare_exchange(OPENING, READY, Ordering::AcqRel, Ordering::Acquire);
+            }
             Ok(())
         }))?;
         let ended = state.clone();
+        let ended_cancel = cancelled.clone();
         player.MediaEnded(&TypedEventHandler::new(move |_, _| {
-            ended.store(ENDED, Ordering::Release);
+            if !ended_cancel.load(Ordering::Acquire) {
+                mark_terminal(&ended, ENDED);
+            }
             Ok(())
         }))?;
         let failed = state.clone();
+        let failed_cancel = cancelled.clone();
         player.MediaFailed(&TypedEventHandler::new(move |_, _| {
-            failed.store(FAILED, Ordering::Release);
+            if !failed_cancel.load(Ordering::Acquire) {
+                mark_terminal(&failed, FAILED);
+            }
             Ok(())
         }))?;
         if let Some(ticket) = ticket {
@@ -123,12 +149,18 @@ impl SystemPlayer {
             let request = StorageFile::GetFileFromPathAsync(&HSTRING::from(native))?;
             let target = player.clone();
             let completion = state.clone();
+            let pending_cancel = cancelled.clone();
             request.when(move |file| {
+                if pending_cancel.load(Ordering::Acquire)
+                    || completion.load(Ordering::Acquire) != OPENING
+                {
+                    return;
+                }
                 let open = file
                     .and_then(|f| MediaSource::CreateFromStorageFile(&f))
                     .and_then(|s| target.SetSource(&s));
                 if open.is_err() {
-                    completion.store(FAILED, Ordering::Release);
+                    mark_terminal(&completion, FAILED);
                 }
             })?;
         }
@@ -136,6 +168,7 @@ impl SystemPlayer {
             player,
             clock,
             state,
+            cancelled,
             started: Instant::now(),
             paused: false,
             opened: false,
@@ -154,15 +187,19 @@ impl SystemPlayer {
     fn sample(&mut self) -> Result<Snapshot> {
         let mut state = self.state.load(Ordering::Acquire);
         if state == OPENING && self.started.elapsed() > Duration::from_secs(15) {
-            state = FAILED;
+            self.cancelled.store(true, Ordering::Release);
+            mark_terminal(&self.state, FAILED);
+            state = self.state.load(Ordering::Acquire);
         }
         let mut position_ms = self.seek.unwrap_or(0);
         let mut duration_ms = 0;
         if state == READY {
             if let Some(ms) = self.seek.take() {
+                let capped = ms.min(i64::MAX as u64 / 10_000) as i64;
                 self.clock.SetPosition(TimeSpan {
-                    Duration: (ms as i64).saturating_mul(10_000),
+                    Duration: capped.saturating_mul(10_000),
                 })?;
+                position_ms = capped as u64;
             } else {
                 position_ms = self.clock.Position()?.Duration.max(0) as u64 / 10_000;
             }
@@ -182,6 +219,7 @@ impl SystemPlayer {
 
 impl Drop for SystemPlayer {
     fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
         let _ = self.player.Pause();
         let _ = self.player.Close();
     }

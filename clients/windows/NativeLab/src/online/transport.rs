@@ -13,12 +13,21 @@ use windows::{
 
 pub struct Client {
     pub port: u16,
+    session: String,
     live: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Client {
-    pub fn new(port: u16, live: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
-        Self { port, live }
+    pub fn new(
+        port: u16,
+        live: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        session: String,
+    ) -> Self {
+        Self {
+            port,
+            live,
+            session,
+        }
     }
 
     pub fn alive(&self) -> bool {
@@ -98,12 +107,14 @@ impl Client {
         } else {
             "Content-Type: application/json; charset=utf-8\r\n"
         };
-        let headers: Vec<u16> = headers.encode_utf16().collect();
+        let headers: Vec<u16> = format!("{headers}X-Coda-Session: {}\r\n", self.session)
+            .encode_utf16()
+            .collect();
         let start = Instant::now();
         let err = "连接插件服务失败或已超时";
         unsafe {
             let session = Internet::new(WinHttpOpen(
-                w!("CodaNativeLab/1"),
+                w!("Coda-Omni/Windows"),
                 WINHTTP_ACCESS_TYPE_NO_PROXY,
                 PCWSTR::null(),
                 PCWSTR::null(),
@@ -156,6 +167,7 @@ impl Client {
             .map_err(|_| err)?;
             if !(200..300).contains(&status) {
                 return Err(match status {
+                    401 | 403 if path == "/api/health" => "本机插件服务验证未通过，请重启应用",
                     401 | 403 => "平台未授权，请先登录或检查权限",
                     404 => "当前音乐源不支持此操作",
                     413 => "上传内容过大",

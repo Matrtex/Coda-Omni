@@ -6,10 +6,14 @@ mod materials;
 mod tests;
 
 use crate::{
-    glass::Variant,
+    glass::{self, Variant},
     model::{Action, Model},
-    paint::{rect, Font::Center, Rect},
-    shell::Cmd,
+    paint::{
+        rect,
+        Font::{Center, Icon},
+        Rect,
+    },
+    shell::{Cmd, Panel},
     view::{ink, Scene},
     widgets::response,
 };
@@ -186,6 +190,31 @@ fn queue(m: &mut Model, s: &Scene, i: usize) -> Option<usize> {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ControlLayout {
+    pub(super) prev: Rect,
+    pub(super) play: Rect,
+    pub(super) flip: Rect,
+    pub(super) next: Rect,
+}
+
+pub(super) fn control_layout(cx: f32, y: f32) -> ControlLayout {
+    ControlLayout {
+        prev: rect(cx - 159., y, 34., 34.),
+        play: rect(cx - 115., y, 114., 34.),
+        flip: rect(cx + 9., y, 106., 34.),
+        next: rect(cx + 125., y, 34., 34.),
+    }
+}
+
+pub(super) fn flip_button_label(flipped: bool) -> &'static str {
+    if flipped {
+        "返回封面"
+    } else {
+        "翻转曲目"
+    }
+}
+
 impl Scene {
     pub fn coverflow(&mut self, m: &mut Model) -> Result<()> {
         let width = self.w - 240.;
@@ -195,12 +224,16 @@ impl Scene {
         let count = m.shell.flow.items.len();
         if count == 0 {
             let loading = m.shell.busy || m.media.importing;
+            if loading {
+                return self.p.loading_full(
+                    m,
+                    area,
+                    "正在加载 3D 唱片封面流…",
+                    "封面与歌单就绪后自动呈现",
+                );
+            }
             self.p.text(
-                if loading {
-                    "正在加载 3D 唱片封面流…"
-                } else {
-                    "暂无可浏览的唱片与歌单"
-                },
+                "暂无可浏览的唱片与歌单",
                 rect(260., area.bottom * 0.5, width - 40., 32.),
                 20.,
                 Center,
@@ -208,11 +241,7 @@ impl Scene {
                 0.93,
             )?;
             return self.p.text(
-                if loading {
-                    "封面与歌单就绪后自动呈现"
-                } else {
-                    "登录平台或导入本地无损音频后即可使用 3D 封面流"
-                },
+                "登录平台或导入本地无损音频后即可使用 3D 封面流",
                 rect(260., area.bottom * 0.5 + 36., width - 40., 22.),
                 12.5,
                 Center,
@@ -242,7 +271,7 @@ impl Scene {
         }
         self.p.clip(area);
         let mut materials = self.p.flow.0.borrow_mut();
-        materials.begin(&self.p, area)?;
+        materials.begin(&self.p, area, m.light)?;
         for slot in [0, 10, 1, 9, 2, 8, 3, 7, 4, 6, 5] {
             let Some((i, id)) = cards[slot] else {
                 continue;
@@ -301,39 +330,105 @@ impl Scene {
             0.58,
         )?;
         let y = self.h - 139.;
-        self.material_button(
-            m,
-            rect(cx - 154., y, 34., 34.),
-            "〈",
-            Cmd::Flow(-1),
-            Variant::Standalone,
-        )?;
-        let play = rect(cx - 110., y, 114., 34.);
-        let action = Action::Do(Cmd::FlowPlay);
+        let controls = control_layout(cx, y);
+        let (glass_fg, glass_a) = glass::ink(m.light, false);
+        let flipped = m.shell.panel == Some(Panel::Flip) && !m.shell.leaving;
+
+        let draw_nav =
+            |this: &mut Self, m: &mut Model, r: Rect, glyph: &str, cmd: Cmd| -> Result<()> {
+                let act = Action::Do(cmd);
+                let (face, hover, press) = m.effect(crate::interactions::Kind::Glass, act, r);
+                this.gpu.surface(
+                    face,
+                    17.,
+                    m.light,
+                    1.,
+                    Variant::Standalone,
+                    (0.45 * hover + 0.55 * press).min(1.),
+                )?;
+                this.p.text(
+                    glyph,
+                    face,
+                    14. * (1. + 0.032 * hover - 0.067 * press),
+                    Icon,
+                    glass_fg,
+                    glass_a,
+                )?;
+                m.register(r, act);
+                Ok(())
+            };
+
+        draw_nav(self, m, controls.prev, "\u{e76b}", Cmd::Flow(-1))?;
+
+        let play = controls.play;
+        let play_action = Action::Do(Cmd::FlowPlay);
         self.p
-            .fill(play, 17., c, 0.96 - response(m, play, action) * 0.18);
+            .fill(play, 17., c, 0.96 - response(m, play, play_action) * 0.18);
+        let play_fg = if m.light { 0xffffff } else { 0x141518 };
         self.p.text(
-            "▶  播放全部",
-            play,
-            13.,
-            Center,
-            if m.light { 0xffffff } else { 0x141518 },
+            "\u{e768}",
+            rect(play.left + 19., play.top, 14., 34.),
+            12.,
+            Icon,
+            play_fg,
             1.,
         )?;
-        m.register(play, action);
-        self.material_button(
-            m,
-            rect(cx + 14., y, 96., 34.),
-            "↻ 翻转曲目",
-            Cmd::Flow(0),
-            Variant::Standalone,
+        self.p.text(
+            "播放全部",
+            rect(play.left + 35., play.top, play.right - play.left - 44., 34.),
+            13.,
+            Center,
+            play_fg,
+            1.,
         )?;
-        self.material_button(
-            m,
-            rect(cx + 120., y, 34., 34.),
-            "〉",
-            Cmd::Flow(1),
+        m.register(play, play_action);
+
+        let flip_cmd = if flipped { Cmd::Dismiss } else { Cmd::Flow(0) };
+        let flip_act = Action::Do(flip_cmd);
+        let (flip_face, hover, press) =
+            m.effect(crate::interactions::Kind::Glass, flip_act, controls.flip);
+        self.gpu.surface(
+            flip_face,
+            17.,
+            m.light,
+            1.,
             Variant::Standalone,
-        )
+            (0.45 * hover + 0.55 * press).min(1.),
+        )?;
+        if flipped {
+            self.p.text(
+                flip_button_label(true),
+                flip_face,
+                13.,
+                Center,
+                glass_fg,
+                glass_a,
+            )?;
+        } else {
+            self.p.text(
+                "\u{e72c}",
+                rect(flip_face.left + 14., flip_face.top, 14., 34.),
+                11.5,
+                Icon,
+                glass_fg,
+                glass_a,
+            )?;
+            self.p.text(
+                flip_button_label(false),
+                rect(
+                    flip_face.left + 30.,
+                    flip_face.top,
+                    flip_face.right - flip_face.left - 38.,
+                    34.,
+                ),
+                13.,
+                Center,
+                glass_fg,
+                glass_a,
+            )?;
+        }
+        m.register(controls.flip, flip_act);
+
+        draw_nav(self, m, controls.next, "\u{e76c}", Cmd::Flow(1))
     }
 }

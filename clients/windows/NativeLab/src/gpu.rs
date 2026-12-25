@@ -1,10 +1,13 @@
-// 在同一 D3D11 设备上交替提交 Direct2D 图层、玻璃和主题波纹。
+// 在同一 D3D11 设备上交替提交 Direct2D 图层、玻璃、主题波纹与透明圆角窗口外壳。
 mod capture;
+mod chrome;
+mod composition;
 mod effects;
 mod surface;
 #[cfg(test)]
 mod tests;
 
+use crate::window_rect::FrameLayout;
 use effects::{Effect, Effects, Pass};
 use std::path::Path;
 use windows::{
@@ -28,9 +31,12 @@ const SAMPLE: DXGI_SAMPLE_DESC = DXGI_SAMPLE_DESC {
 
 pub struct Gpu {
     dc: ID2D1DeviceContext,
+    canvas_target: ID2D1Bitmap1,
     target: ID3D11RenderTargetView,
     back: ID3D11Texture2D,
+    chrome: Option<chrome::Chrome>,
     swap: IDXGISwapChain1,
+    _composition: Option<composition::Composition>,
     device: ID3D11Device,
     commands: ID3D11DeviceContext,
     effects: Effects,
@@ -88,25 +94,31 @@ impl Snapshot {
     }
 }
 
+thread_local! { static SOFTWARE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)}; }
+
+pub fn recover_on_software() {
+    SOFTWARE.set(true);
+}
+
 impl Gpu {
+    #[cfg(test)]
     pub fn new(hwnd: HWND, width: u32, height: u32, dpi: u32) -> Result<Self> {
-        if width == 0 || height == 0 || dpi == 0 || hwnd.is_invalid() {
+        Self::new_framed(hwnd, FrameLayout::plain(width, height, dpi))
+    }
+
+    pub fn new_framed(hwnd: HWND, layout: FrameLayout) -> Result<Self> {
+        if layout.total_w_px == 0 || layout.total_h_px == 0 || layout.dpi == 0 || hwnd.is_invalid()
+        {
             return Err(E_INVALIDARG.into());
         }
-        let create = |driver| Self::create(hwnd, width, height, dpi, driver);
-        if std::env::var_os("CODA_LAB_WARP").is_some() {
+        let create = |driver| Self::create(hwnd, layout, driver);
+        if SOFTWARE.get() || std::env::var_os("CODA_LAB_WARP").is_some() {
             return create(D3D_DRIVER_TYPE_WARP);
         }
         create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| create(D3D_DRIVER_TYPE_WARP))
     }
 
-    fn create(
-        hwnd: HWND,
-        width: u32,
-        height: u32,
-        dpi: u32,
-        driver: D3D_DRIVER_TYPE,
-    ) -> Result<Self> {
+    fn create(hwnd: HWND, layout: FrameLayout, driver: D3D_DRIVER_TYPE) -> Result<Self> {
         unsafe {
             let mut device = None;
             let mut commands = None;
@@ -146,42 +158,81 @@ impl Gpu {
             let dc = D2D1CreateDevice(&dxgi, None)?
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let effects = Effects::new(&device)?;
+            let width = layout.content_w_px;
+            let height = layout.content_h_px;
+            let dpi = layout.dpi;
+            dc.SetDpi(dpi as f32, dpi as f32);
             let scene = Snapshot::new(&device, width, height)?;
             let latest = Snapshot::new(&device, width, height)?;
             let desc = DXGI_SWAP_CHAIN_DESC1 {
-                Width: width,
-                Height: height,
+                Width: layout.total_w_px,
+                Height: layout.total_h_px,
                 Format: FORMAT,
                 SampleDesc: SAMPLE,
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                 BufferCount: 2,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                AlphaMode: if layout.framed {
+                    DXGI_ALPHA_MODE_PREMULTIPLIED
+                } else {
+                    DXGI_ALPHA_MODE_IGNORE
+                },
                 ..Default::default()
             };
-            let swap = factory.CreateSwapChainForHwnd(&device, hwnd, &desc, None, None)?;
-            factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
-            let back: ID3D11Texture2D = swap.GetBuffer(0)?;
+            let (swap, composition) = if layout.framed {
+                let swap = factory.CreateSwapChainForComposition(&device, &desc, None)?;
+                let comp = composition::Composition::attach(&dxgi, hwnd, &swap)?;
+                (swap, Some(comp))
+            } else {
+                let swap = factory.CreateSwapChainForHwnd(&device, hwnd, &desc, None, None)?;
+                factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
+                (swap, None)
+            };
+            let swap_back: ID3D11Texture2D = swap.GetBuffer(0)?;
+            let (back, chrome, canvas_alpha) = if layout.has_chrome() {
+                let canvas_desc = D3D11_TEXTURE2D_DESC {
+                    Width: width,
+                    Height: height,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: FORMAT,
+                    SampleDesc: SAMPLE,
+                    BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                    ..Default::default()
+                };
+                let mut canvas_tex = None;
+                device.CreateTexture2D(&canvas_desc, None, Some(&mut canvas_tex))?;
+                let canvas = canvas_tex.ok_or_else(Error::empty)?;
+                let chrome = chrome::Chrome::new(&dc, swap_back, &canvas, layout)?;
+                (canvas, Some(chrome), D2D1_ALPHA_MODE_IGNORE)
+            } else if layout.framed {
+                (swap_back, None, D2D1_ALPHA_MODE_PREMULTIPLIED)
+            } else {
+                (swap_back, None, D2D1_ALPHA_MODE_IGNORE)
+            };
             let mut target = None;
             device.CreateRenderTargetView(&back, None, Some(&mut target))?;
             let surface: IDXGISurface = back.cast()?;
             let props = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format: FORMAT,
-                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                    alphaMode: canvas_alpha,
                 },
                 dpiX: dpi as f32,
                 dpiY: dpi as f32,
                 bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
                 ..Default::default()
             };
-            dc.SetTarget(&dc.CreateBitmapFromDxgiSurface(&surface, Some(&props))?);
-            dc.SetDpi(dpi as f32, dpi as f32);
+            let canvas_target = dc.CreateBitmapFromDxgiSurface(&surface, Some(&props))?;
+            dc.SetTarget(&canvas_target);
             Ok(Self {
                 dc,
+                canvas_target,
                 target: target.ok_or_else(Error::empty)?,
                 back,
+                chrome,
                 swap,
+                _composition: composition,
                 device,
                 commands,
                 effects,
@@ -272,6 +323,29 @@ impl Gpu {
         capture: Option<&Path>,
         keep_frame: bool,
     ) -> Result<()> {
+        let bmp = self.finish_inner(wave, capture.is_some(), keep_frame)?;
+        if let (Some(path), Some(bytes)) = (capture, bmp) {
+            std::fs::write(path, bytes)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn finish_and_readback(
+        &mut self,
+        wave: Option<(f32, f32, f32)>,
+        keep_frame: bool,
+    ) -> Result<Vec<u8>> {
+        self.finish_inner(wave, true, keep_frame)?
+            .ok_or_else(Error::empty)
+    }
+
+    fn finish_inner(
+        &mut self,
+        wave: Option<(f32, f32, f32)>,
+        readback: bool,
+        keep_frame: bool,
+    ) -> Result<Option<Vec<u8>>> {
         unsafe { self.dc.EndDraw(None, None)? };
         if let Some((x, y, k)) = wave.filter(|_| self.ready) {
             self.composite_wave(x, y, k)?;
@@ -280,24 +354,34 @@ impl Gpu {
             self.frozen = None;
         }
         // 播放舞台内没有主题入口，稳定播放时省去每帧全屏复制。
-        let remember = keep_frame || capture.is_some() || wave.is_some();
+        let remember = keep_frame || readback || wave.is_some();
         if remember {
             unsafe { self.commands.CopyResource(&self.latest.pixels, &self.back) };
         }
-        if let Some(path) = capture {
-            let bmp = capture::bmp(&self.device, &self.commands, &self.latest.pixels)?;
-            std::fs::write(path, bmp)?;
+        if let Some(chrome) = &self.chrome {
+            chrome.composite(&self.dc, &self.canvas_target, self.light)?;
         }
+        // 在 FLIP_DISCARD Present 之前读回呈现表面，避免呈现后后台缓冲内容被丢弃。
+        let bytes = if readback {
+            let source = self
+                .chrome
+                .as_ref()
+                .map_or(&self.latest.pixels, |c| c.swap_back());
+            Some(capture::bmp(&self.device, &self.commands, source)?)
+        } else {
+            None
+        };
         unsafe { self.swap.Present(1, DXGI_PRESENT(0)).ok()? };
         self.ready = remember;
         self.end_backdrop_frame();
-        Ok(())
+        Ok(bytes)
     }
 }
 
 impl Drop for Gpu {
     fn drop(&mut self) {
-        // 释放窗口表面引用，使缩放后可为同一个 HWND 重新创建翻转链。
+        // 释放窗口表面引用，使缩放与切换最大化后可为同一个 HWND 重新创建交换链。
+        self.chrome = None;
         unsafe {
             self.dc.SetTarget(None);
             self.commands.ClearState();

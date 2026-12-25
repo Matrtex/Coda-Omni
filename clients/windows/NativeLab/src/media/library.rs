@@ -25,7 +25,7 @@ pub(super) struct Scan {
 }
 
 pub(super) enum Request {
-    Resume,
+    Resume(Option<PathBuf>),
     Migrate(PathBuf),
     Import(Vec<PathBuf>),
 }
@@ -35,6 +35,7 @@ pub(super) enum Event {
     Rows(Vec<(String, Track)>),
     Recheck(Vec<String>),
     Cached,
+    UpgradeFailed(&'static str),
     MigrationRejected(&'static str),
     Done,
     Failed,
@@ -77,6 +78,14 @@ impl Scan {
                             let Some(root) = dir.as_deref() else {
                                 break;
                             };
+                            if let Request::Resume(Some(source)) = &other {
+                                if let Err(reason) = super::legacy::upgrade(root, source) {
+                                    if tx.send(Event::UpgradeFailed(reason)).is_err() {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                            }
                             if let Request::Migrate(source) = other {
                                 if let Err(reason) = super::legacy::migrate(root, &source) {
                                     if tx.send(Event::MigrationRejected(reason)).is_err() {
@@ -190,6 +199,11 @@ fn import_batch(files: &[PathBuf], db: &Path, tx: &Tx) -> Result<(), ()> {
         tx.send(Event::Recheck(paths)).map_err(|_| ())?;
     }
     Ok(())
+}
+
+pub(super) fn initialize(db: &Path) -> Result<(), ()> {
+    let (tx, _rx) = sync_channel(1);
+    execute(json!({"db":db,"op":"page","limit":1}), &tx).map(|_| ())
 }
 
 fn resume(root: &Path, db: &Path, tx: &Tx, running: &Weak<()>) -> Result<(), ()> {

@@ -1,0 +1,264 @@
+// 正在播放舞台右栏：变高折行景深歌词、跨折行逐字高亮、前奏锁亮、手动浏览时间标与偏移微调。
+use super::{layout::StageLayout, theme::Theme};
+use crate::{
+    interactions::{scaled, Kind},
+    model::{Action, Model, ROW},
+    motion,
+    paint::{
+        lyrics_flow::{row_text_width, SECONDARY_INSET},
+        Font::*,
+        *,
+    },
+    shell::Cmd,
+    view::time,
+};
+use unicode_segmentation::UnicodeSegmentation;
+use windows::core::Result;
+use windows_numerics::Matrix3x2;
+
+/// 与 KaraokeLyricHelper.ComputeEffectiveLineProgress 一致的行尾回退逻辑，避免 0 值行尾阻断高亮。
+pub(super) fn effective_line_end(
+    start: f32,
+    explicit_end: Option<f64>,
+    next_start: Option<f64>,
+    duration: f32,
+) -> f32 {
+    if let Some(end) = explicit_end.map(|t| t as f32).filter(|&e| e > start + 0.01) {
+        return end;
+    }
+    if let Some(next) = next_start.map(|t| t as f32).filter(|&n| n > start + 0.01) {
+        return next;
+    }
+    duration.max(start + 4.2)
+}
+
+/// 计算演唱行逐字游标：前奏、起句前 200ms 零游标与句末间奏保持完整实心聚焦色，防止骤暗闪烁。
+pub(super) fn karaoke_cursor(
+    chars: usize,
+    clock: f32,
+    start: f32,
+    end: f32,
+    word_progress: Option<f32>,
+) -> f32 {
+    if chars == 0 {
+        return 0.;
+    }
+    let count = chars as f32;
+    if clock < start {
+        return count;
+    }
+    let raw = word_progress
+        .map(|v| v.clamp(0., 1.) * count)
+        .unwrap_or_else(|| motion::sung_cursor(chars, clock - start, end - start));
+    if raw <= 0.005 && clock - start <= 0.2 {
+        return count;
+    }
+    if clock >= end && word_progress.is_none() {
+        return count;
+    }
+    raw.clamp(0., count)
+}
+
+fn sub_line_for(m: &Model, i: usize) -> Option<&str> {
+    if !m.shell.prefs.show_lyrics {
+        return None;
+    }
+    m.media
+        .translations
+        .get(i)
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            m.media
+                .romanizations
+                .get(i)
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+        })
+}
+
+pub(super) fn render_right_column(
+    p: &Paint,
+    m: &mut Model,
+    layout: &StageLayout,
+    theme: Theme,
+    base: Matrix3x2,
+    current: bool,
+    h: f32,
+) -> Result<()> {
+    let f = m.stage.frame;
+    let ink = theme.ink;
+    let light = theme.light;
+    let lx = layout.lx;
+    let end_x = layout.end_x;
+    let column_w = (end_x - lx).max(1.);
+    let offset = m.shell.prefs.offset as f32 * 0.5;
+    let clock = m.time() + offset;
+
+    // 底部低调歌词偏移微调条（支持悬停/按下弹性微反馈）。
+    if current && !m.lines().is_empty() {
+        for (n, step) in [-1, 1].into_iter().enumerate() {
+            let r = rect(end_x - 134. + n as f32 * 67., h - 61., 62., 28.);
+            let action = Action::Do(Cmd::Offset(step));
+            let (_, hover, press) = m.effect(Kind::Button, action, r);
+            let face = scaled(r, 1. + 0.032 * hover - 0.065 * press, -1.2 * hover);
+            p.fill(
+                face,
+                14.,
+                ink,
+                theme.badge * (0.85 + 0.45 * hover + 0.25 * press),
+            );
+            p.text(
+                if step < 0 { "−0.5s" } else { "+0.5s" },
+                face,
+                11.,
+                Center,
+                theme.sub,
+                (theme.secondary + 0.2 * hover).min(1.),
+            )?;
+            m.register(r, action);
+        }
+        if offset != 0. {
+            p.text(
+                &format!("{offset:+.1}s"),
+                rect(end_x - 204., h - 61., 64., 28.),
+                11.5,
+                Center,
+                theme.muted,
+                theme.small,
+            )?;
+        }
+    }
+
+    let origin = layout.origin;
+    let viewport = layout.viewport;
+    let line_count = if current { m.lines().len() } else { 0 };
+    if line_count == 0 {
+        p.clip(viewport);
+        let middle = (viewport.top + viewport.bottom) * 0.5;
+        p.text(
+            "暂无同步歌词",
+            rect(lx, middle - 36., column_w, 40.),
+            28.,
+            Bold,
+            theme.sub,
+            theme.secondary,
+        )?;
+        p.wrapped(
+            "轻点任意支持歌词的曲目，享受景深聚焦同步歌词",
+            rect(lx, middle + 12., column_w, 44.),
+            13.5,
+            theme.muted,
+            theme.small,
+        )?;
+        p.unclip();
+        return Ok(());
+    }
+
+    let flow = p.lyrics_flow(
+        column_w,
+        m.shell.prefs.show_lyrics,
+        m.media.lyrics_revision,
+        (0..line_count).map(|i| {
+            (
+                m.lines()[i].1.as_str(),
+                sub_line_for(m, i),
+                m.media.secondary.get(i) == Some(&true),
+            )
+        }),
+        line_count,
+    )?;
+    let focal_y = flow.focal_y(m.lyrics.offset);
+    let visible = flow.visible_range(focal_y, origin, viewport);
+    let active_idx = m.active();
+
+    p.clip(viewport);
+    let masked = p.push_lyrics_mask(viewport)?;
+    for i in visible {
+        let row = flow.rows[i];
+        let dy = row.center_y - focal_y;
+        let center = origin + dy;
+        let cull_half = row.slot_h * 0.5 + 12.;
+        if center + cull_half < viewport.top || center - cull_half > viewport.bottom {
+            continue;
+        }
+        let d = dy / ROW;
+        let is_playback_active = i == active_idx;
+        let locked_active = is_playback_active && !m.lyrics.manual;
+        let (scale, mut alpha, mut blur) = m.lyrics.focus(d, is_playback_active);
+        // 对齐 LyricModels.ApplyContinuousFocus：播放态当前句始终清晰锐利不发暗。
+        if locked_active {
+            alpha = 1.;
+            blur = 0.;
+        }
+        if let Some(hit) = row.hit_rect(lx, end_x, center, viewport) {
+            m.register(hit, Action::Lyric(i));
+        }
+        let secondary = m.media.secondary.get(i) == Some(&true);
+        let inset = if secondary { SECONDARY_INSET } else { 0. };
+        let text_w = row_text_width(column_w, secondary);
+        let boxes = row.local_boxes(inset, text_w);
+        let (start, line) = &m.lines()[i];
+        let extra = sub_line_for(m, i);
+
+        let line_base = transform(
+            f.scale * scale,
+            base.M31 + f.scale * lx,
+            base.M32 + f.scale * center,
+        );
+        p.matrix(line_base);
+        let active_alpha = if light { 220. / 255. } else { 1. };
+        let row_opacity = if is_playback_active || d.abs() < 0.48 {
+            active_alpha
+        } else if light {
+            180. / 255.
+        } else {
+            232. / 255.
+        };
+        if locked_active {
+            let end = effective_line_end(
+                *start as f32,
+                m.media.lyric_end.get(i).copied(),
+                m.lines().get(i + 1).map(|s| s.0),
+                m.duration(),
+            );
+            let cursor = karaoke_cursor(
+                line.graphemes(true).count(),
+                clock,
+                *start as f32,
+                end,
+                m.media.word_progress(i, clock as f64),
+            );
+            p.lyrics(line, boxes.primary, cursor)?;
+            if let (Some(sub_line), Some(sub_rect)) = (extra, boxes.sub) {
+                p.lyric_sub_sharp(sub_line, sub_rect, ink, 0.72 * active_alpha * alpha)?;
+            }
+        } else {
+            p.faded(line, boxes.primary, row_opacity * alpha, blur)?;
+            if let (Some(sub_line), Some(sub_rect)) = (extra, boxes.sub) {
+                p.faded_sub(sub_line, sub_rect, 0.72 * row_opacity * alpha, blur)?;
+            }
+        }
+        p.matrix(base);
+    }
+    if masked {
+        p.pop();
+    }
+    p.unclip();
+
+    if m.lyrics.manual {
+        if let Some(focus) = flow.focus_index(m.lyrics.offset) {
+            if let Some((t, _)) = m.lines().get(focus) {
+                p.text(
+                    &time(*t as f32),
+                    rect(lx - 57., origin - 14., 51., 28.),
+                    12.,
+                    Text,
+                    ink,
+                    0.70,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}

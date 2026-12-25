@@ -11,49 +11,70 @@ use windows::{
 use windows_numerics::{Matrix3x2, Vector2};
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 
-fn name(s: &str) -> Option<&'static str> {
-    Some(match s {
-        "\u{e80f}" => "home",
-        "\u{e721}" => "search",
-        "\u{e707}" => "explore",
-        "\u{e9d9}" => "nowPlaying",
-        "\u{eb51}" | "\u{eb52}" => "liked",
-        "\u{e9d2}" => "report",
-        "\u{e80a}" => "allPlatforms",
-        "\u{e8a9}" => "coverFlow",
-        "\u{e77b}" => "platforms",
-        "\u{e8b7}" => "localMusic",
-        "\u{e7f4}" => "desktopLyrics",
-        "\u{e713}" => "settings",
-        "\u{e706}" => "themeLight",
-        "\u{e708}" => "themeDark",
-        "\u{e768}" => "play",
-        "\u{e769}" => "pause",
-        "\u{e892}" => "prev",
-        "\u{e893}" => "next",
-        "\u{e8ee}" => "repeatAll",
-        "\u{e8ed}" => "repeatOne",
-        "\u{e8b1}" => "shuffle",
-        "\u{e992}" => "volumeLow",
-        "\u{e995}" => "volumeHigh",
-        "\u{e8fd}" => "queue",
-        "\u{e90a}" => "comments",
-        "\u{e8f0}" => "lyrics",
-        "\u{e72c}" => "refresh",
-        "\u{e710}" => "plus",
-        "\u{e711}" | "\u{e8bb}" => "close",
-        "\u{e921}" => "minimize",
-        "\u{e922}" => "maximize",
-        "\u{e923}" => "restore",
-        "\u{e70d}" => "chevronDown",
-        "\u{e76c}" => "chevronRight",
-        "\u{e72b}" | "\u{e76b}" => "chevronLeft",
-        "\u{e8d6}" => "musicNote",
-        "\u{e74f}" => "volumeMute",
-        "\u{e72e}" => "lock",
-        "\u{e740}" => "expandDiagonal",
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedGlyph {
+    pub key: &'static str,
+    pub flip_y: bool,
+}
+
+/// 将应用内全部图标码位或原版 CodaIconFactory 键名解析为共享矢量轮廓，避免回退系统细线字体。
+pub fn resolve(s: &str) -> Option<ResolvedGlyph> {
+    if let Some(&(key, _)) = ICONS.iter().find(|&&(k, _)| k == s) {
+        return Some(ResolvedGlyph { key, flip_y: false });
+    }
+    let (key, flip_y) = match s {
+        "\u{e80f}" => ("home", false),
+        "\u{e721}" => ("search", false),
+        "\u{e707}" => ("explore", false),
+        "\u{e9d9}" => ("nowPlaying", false),
+        "\u{eb51}" | "\u{eb52}" => ("liked", false),
+        "\u{e9d2}" | "\u{e81c}" => ("report", false),
+        "\u{e80a}" => ("allPlatforms", false),
+        "\u{e8f1}" => ("library", false),
+        "\u{e8a9}" => ("coverFlow", false),
+        "\u{e77b}" => ("platforms", false),
+        "\u{e8b7}" => ("localMusic", false),
+        "\u{e7f4}" => ("desktopLyrics", false),
+        "\u{e713}" => ("settings", false),
+        "\u{e706}" => ("themeLight", false),
+        "\u{e708}" => ("themeDark", false),
+        "\u{e768}" => ("play", false),
+        "\u{e769}" => ("pause", false),
+        "\u{e892}" => ("prev", false),
+        "\u{e893}" => ("next", false),
+        "\u{e8ee}" => ("repeatAll", false),
+        "\u{e8ed}" => ("repeatOne", false),
+        "\u{e8b1}" => ("shuffle", false),
+        "\u{e8ab}" => ("sequence", false),
+        "\u{e992}" => ("volumeLow", false),
+        "\u{e995}" => ("volumeHigh", false),
+        "\u{e8fd}" => ("queue", false),
+        "\u{e90a}" => ("comments", false),
+        "\u{e8f0}" => ("lyrics", false),
+        "\u{e72c}" => ("refresh", false),
+        "\u{e710}" => ("plus", false),
+        "\u{e711}" | "\u{e8bb}" => ("close", false),
+        "\u{e921}" => ("minimize", false),
+        "\u{e922}" => ("maximize", false),
+        "\u{e923}" => ("restore", false),
+        "\u{e70d}" => ("chevronDown", false),
+        "\u{e70e}" => ("chevronDown", true),
+        "\u{e76c}" => ("chevronRight", false),
+        "\u{e72b}" | "\u{e76b}" => ("chevronLeft", false),
+        "\u{e74a}" => ("sendUp", false),
+        "\u{e8e1}" => ("thumbUp", false),
+        "\u{e8d6}" => ("musicNote", false),
+        "\u{e74f}" => ("volumeMute", false),
+        "\u{e72e}" => ("lock", false),
+        "\u{e737}" => ("windowApp", false),
+        "\u{e7e8}" => ("power", false),
+        "\u{e740}" => ("expandDiagonal", false),
+        "\u{e946}" => ("info", false),
+        "\u{e735}" => ("starFill", false),
+        "\u{e734}" => ("starOutline", false),
         _ => return None,
-    })
+    };
+    Some(ResolvedGlyph { key, flip_y })
 }
 
 pub fn path(factory: &ID2D1Factory, d: &str) -> Result<ID2D1PathGeometry> {
@@ -122,6 +143,100 @@ pub fn path(factory: &ID2D1Factory, d: &str) -> Result<ID2D1PathGeometry> {
         Ok(path)
     }
 }
+
+fn round_stroke(factory: &ID2D1Factory) -> Result<ID2D1StrokeStyle> {
+    let props = D2D1_STROKE_STYLE_PROPERTIES {
+        startCap: D2D1_CAP_STYLE_ROUND,
+        endCap: D2D1_CAP_STYLE_ROUND,
+        lineJoin: D2D1_LINE_JOIN_ROUND,
+        ..Default::default()
+    };
+    unsafe { factory.CreateStrokeStyle(&props, None) }
+}
+
+/// 绘制与 SidebarView 声源选择器一致的上下双箭头（8×11 矢量坐标）。
+pub fn draw_dual_chevron(dc: &ID2D1DeviceContext, r: Rect, color: D2D1_COLOR_F) -> Result<()> {
+    unsafe {
+        let factory = dc.GetFactory()?;
+        let style = round_stroke(&factory)?;
+        let brush = dc.CreateSolidColorBrush(&color, None)?;
+        let cx = (r.left + r.right) * 0.5;
+        let cy = (r.top + r.bottom) * 0.5;
+        let sx = ((r.right - r.left) / 8.).min((r.bottom - r.top) / 11.);
+        let pt = |x: f32, y: f32| Vector2 {
+            X: cx + (x - 4.) * sx,
+            Y: cy + (y - 5.5) * sx,
+        };
+        let stroke = 1.35 * sx;
+        dc.DrawLine(pt(1., 4.2), pt(4., 1.2), &brush, stroke, Some(&style));
+        dc.DrawLine(pt(4., 1.2), pt(7., 4.2), &brush, stroke, Some(&style));
+        dc.DrawLine(pt(1., 6.8), pt(4., 9.8), &brush, stroke, Some(&style));
+        dc.DrawLine(pt(4., 9.8), pt(7., 6.8), &brush, stroke, Some(&style));
+    }
+    Ok(())
+}
+
+/// 绘制与 SidebarView 弹层选中行一致的圆润对勾（11×10 矢量坐标）。
+pub fn draw_checkmark(dc: &ID2D1DeviceContext, r: Rect, color: D2D1_COLOR_F) -> Result<()> {
+    unsafe {
+        let factory = dc.GetFactory()?;
+        let style = round_stroke(&factory)?;
+        let brush = dc.CreateSolidColorBrush(&color, None)?;
+        let cx = (r.left + r.right) * 0.5;
+        let cy = (r.top + r.bottom) * 0.5;
+        let sx = ((r.right - r.left) / 11.2).min((r.bottom - r.top) / 10.);
+        let pt = |x: f32, y: f32| Vector2 {
+            X: cx + (x - 5.6) * sx,
+            Y: cy + (y - 5.) * sx,
+        };
+        let stroke = 1.7 * sx;
+        dc.DrawLine(pt(1., 5.2), pt(4.1, 8.3), &brush, stroke, Some(&style));
+        dc.DrawLine(pt(4.1, 8.3), pt(10.2, 1.8), &brush, stroke, Some(&style));
+    }
+    Ok(())
+}
+
+/// 绘制播放列表当前曲目的三柱律动音浪（对齐 NowPlayingWaveIndicator）。
+pub fn draw_wave_indicator(
+    dc: &ID2D1DeviceContext,
+    r: Rect,
+    playing: bool,
+    phase: f32,
+    color: D2D1_COLOR_F,
+) -> Result<()> {
+    let cx = (r.left + r.right) * 0.5;
+    let bottom = (r.top + r.bottom) * 0.5 + 7.;
+    let heights = if playing {
+        [
+            4.5 + 7.5 * (0.5 + 0.5 * (phase * 7.2).sin()),
+            5.5 + 8.5 * (0.5 + 0.5 * (phase * 7.2 + 2.1).sin()),
+            4.0 + 7.0 * (0.5 + 0.5 * (phase * 7.2 + 4.2).sin()),
+        ]
+    } else {
+        [5.5, 9.5, 6.5]
+    };
+    unsafe {
+        let brush = dc.CreateSolidColorBrush(&color, None)?;
+        for (i, h) in heights.into_iter().enumerate() {
+            let x = cx - 6.5 + i as f32 * 5.;
+            dc.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: Rect {
+                        left: x,
+                        top: bottom - h,
+                        right: x + 3.,
+                        bottom,
+                    },
+                    radiusX: 1.5,
+                    radiusY: 1.5,
+                },
+                &brush,
+            );
+        }
+    }
+    Ok(())
+}
+
 fn grain(dc: &ID2D1DeviceContext, light: bool, poster: bool) -> Result<ID2D1BitmapBrush> {
     let mut state: u32 = match (poster, light) {
         (true, true) => 0x7e4b219f,
@@ -173,12 +288,14 @@ fn grain(dc: &ID2D1DeviceContext, light: bool, poster: bool) -> Result<ID2D1Bitm
         Ok(brush)
     }
 }
+
 pub struct Icons {
     shapes: HashMap<&'static str, ID2D1PathGeometry>,
     brush: ID2D1SolidColorBrush,
     noise: [ID2D1BitmapBrush; 2],
     poster: [ID2D1BitmapBrush; 2],
 }
+
 impl Icons {
     pub fn new(dc: &ID2D1DeviceContext) -> Result<Self> {
         let factory = unsafe { dc.GetFactory()? };
@@ -194,6 +311,7 @@ impl Icons {
             poster: [grain(dc, false, true)?, grain(dc, true, true)?],
         })
     }
+
     pub fn poster(&self, dc: &ID2D1DeviceContext, r: Rect, light: bool, opacity: f32) {
         let brush = &self.poster[usize::from(light)];
         unsafe {
@@ -201,6 +319,7 @@ impl Icons {
             dc.FillRectangle(&r, brush);
         }
     }
+
     pub fn draw(
         &self,
         dc: &ID2D1DeviceContext,
@@ -209,19 +328,29 @@ impl Icons {
         size: f32,
         color: D2D1_COLOR_F,
     ) -> Result<bool> {
-        let Some(key) = name(s) else { return Ok(false) };
-        let shape = &self.shapes[key];
+        let Some(glyph) = resolve(s) else {
+            return Ok(false);
+        };
+        let shape = &self.shapes[glyph.key];
         let light = color.r * 0.299 + color.g * 0.587 + color.b * 0.114 >= 0.52;
         let grain = &self.noise[usize::from(light)];
         unsafe {
             let mut old = Matrix3x2::default();
             dc.GetTransform(&mut old);
             let factor = size / 24.;
-            let delta = transform(
-                factor,
-                (r.left + r.right - size) * 0.5,
-                (r.top + r.bottom - size) * 0.5,
-            );
+            let left = (r.left + r.right - size) * 0.5;
+            let top = (r.top + r.bottom - size) * 0.5;
+            let delta = if glyph.flip_y {
+                Matrix3x2 {
+                    M11: -factor,
+                    M22: -factor,
+                    M31: left + size,
+                    M32: top + size,
+                    ..Default::default()
+                }
+            } else {
+                transform(factor, left, top)
+            };
             dc.SetTransform(&(delta * old));
             self.brush.SetColor(&color);
             dc.FillGeometry(shape, &self.brush, None);
@@ -232,12 +361,34 @@ impl Icons {
         Ok(true)
     }
 }
+
 #[test]
 fn every_original_silhouette_builds() {
     let f: ID2D1Factory =
         unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).unwrap() };
     for &(key, d) in ICONS {
         assert!(path(&f, d).is_ok(), "{key}");
+        assert_eq!(resolve(key), Some(ResolvedGlyph { key, flip_y: false }));
     }
     assert_eq!(ICONS.len(), 48);
+}
+
+#[test]
+fn ui_codepoints_all_resolve_to_coda_icon_factory() {
+    let required = [
+        "\u{e80f}", "\u{e721}", "\u{e707}", "\u{e9d9}", "\u{eb51}", "\u{eb52}", "\u{e9d2}",
+        "\u{e81c}", "\u{e80a}", "\u{e8f1}", "\u{e8a9}", "\u{e77b}", "\u{e8b7}", "\u{e7f4}",
+        "\u{e713}", "\u{e706}", "\u{e708}", "\u{e768}", "\u{e769}", "\u{e892}", "\u{e893}",
+        "\u{e8ee}", "\u{e8ed}", "\u{e8b1}", "\u{e8ab}", "\u{e992}", "\u{e995}", "\u{e8fd}",
+        "\u{e90a}", "\u{e8f0}", "\u{e72c}", "\u{e710}", "\u{e711}", "\u{e8bb}", "\u{e921}",
+        "\u{e922}", "\u{e923}", "\u{e70d}", "\u{e70e}", "\u{e76c}", "\u{e72b}", "\u{e76b}",
+        "\u{e74a}", "\u{e8e1}", "\u{e8d6}", "\u{e74f}", "\u{e72e}", "\u{e737}", "\u{e7e8}",
+        "\u{e740}", "\u{e946}", "\u{e735}", "\u{e734}",
+    ];
+    for code in required {
+        assert!(resolve(code).is_some(), "未映射码位 {code:?}");
+    }
+    let up = resolve("\u{e70e}").unwrap();
+    assert_eq!(up.key, "chevronDown");
+    assert!(up.flip_y);
 }

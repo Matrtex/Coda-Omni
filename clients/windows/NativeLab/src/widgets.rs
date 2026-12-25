@@ -1,13 +1,16 @@
-// 共用玻璃按钮、悬浮播放条和歌曲操作，统一按下反馈与前景对比度。
+// 共用玻璃按钮、悬浮播放条、音量微气泡和歌曲操作，统一按下反馈与前景对比度。
 use crate::{
     glass::{self, Variant},
+    interactions::{scaled, Kind},
+    media::PlayMode,
     model::{Action, Model},
     paint::{Font::*, *},
     shell::{Cmd, Panel},
     slider::{self, Style},
-    view::{button, ink, time, transport, Scene},
+    view::{button, ink, time, Scene},
 };
 use windows::core::Result;
+
 pub fn response(m: &Model, r: Rect, a: Action) -> f32 {
     if m.pressed(a) {
         1.
@@ -17,10 +20,21 @@ pub fn response(m: &Model, r: Rect, a: Action) -> f32 {
         0.
     }
 }
+
+pub fn volume_glyph(vol: f32) -> &'static str {
+    if vol <= 0.001 {
+        "\u{e74f}"
+    } else if vol < 0.5 {
+        "\u{e992}"
+    } else {
+        "\u{e995}"
+    }
+}
+
 pub fn label(p: &Paint, m: &mut Model, r: Rect, s: &str, c: Cmd) -> Result<()> {
     let a = Action::Do(c);
     let col = ink(m);
-    let (face, k, pressed) = m.effect(crate::interactions::Kind::Button, a, r);
+    let (face, k, pressed) = m.effect(Kind::Button, a, r);
     p.fill(
         face,
         (face.bottom - face.top) * 0.5,
@@ -31,9 +45,94 @@ pub fn label(p: &Paint, m: &mut Model, r: Rect, s: &str, c: Cmd) -> Result<()> {
     m.register(r, a);
     Ok(())
 }
+
 pub fn icon(p: &Paint, m: &mut Model, r: Rect, glyph: &str, c: Cmd) -> Result<()> {
     button(p, m, Action::Do(c), r, glyph, ink(m), 14.)
 }
+
+/// 对应原版 IconCircleButtonStyle：悬停 1.11x 微弹，按下 0.90x 回缩，透明圆底轻柔提亮。
+#[allow(clippy::too_many_arguments)]
+pub fn circle_button(
+    p: &Paint,
+    m: &mut Model,
+    action: Action,
+    r: Rect,
+    glyph: &str,
+    color: u32,
+    alpha: f32,
+    size: f32,
+    hover_tint: u32,
+    light: bool,
+) -> Result<()> {
+    m.register(r, action);
+    let (_, hover, press) = m.effect(Kind::Button, action, r);
+    let scale = 1. + 0.11 * hover - 0.10 * press;
+    let face = scaled(r, scale, 0.);
+    if hover > 0.001 {
+        let hover_alpha = if light { 0.055 } else { 0.085 } * hover * alpha;
+        p.fill(
+            face,
+            (face.bottom - face.top) * 0.5,
+            hover_tint,
+            hover_alpha,
+        );
+    }
+    p.text(glyph, face, size * scale, Icon, color, alpha)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BarLayout {
+    bar: Rect,
+    left: [Rect; 5],
+    mid: f32,
+    end: f32,
+    right: [Rect; 3],
+}
+
+fn bar_layout(w: f32, h: f32, bar_y: f32, lift: f32) -> BarLayout {
+    let workspace = w - 240.;
+    let base_w = (workspace * 0.618)
+        .round()
+        .clamp(540., 720.)
+        .min((workspace - 48.).max(420.));
+    let width = base_w * (1. + 0.006 * lift);
+    let height = 52. * (1. + 0.006 * lift);
+    let x = 240. + (workspace - width) * 0.5;
+    let y = h - 68. + bar_y - 1.2 * lift;
+    let bar = rect(x, y, width, height);
+    let cy = y + height * 0.5;
+    // 对齐 FloatingPlayerBarView.xaml：Margin="13,0,12,0" 内 26 / 28 / 32 / 28 / 26 五键零重叠。
+    let left = [
+        rect(x + 13., cy - 13., 26., 26.),
+        rect(x + 40., cy - 14., 28., 28.),
+        rect(x + 69., cy - 16., 32., 32.),
+        rect(x + 102., cy - 14., 28., 28.),
+        rect(x + 131., cy - 13., 26., 26.),
+    ];
+    let mid = x + 169.;
+    let end = bar.right - 110.;
+    let right = [
+        rect(bar.right - 100., cy - 14., 28., 28.),
+        rect(bar.right - 70., cy - 14., 28., 28.),
+        rect(bar.right - 40., cy - 14., 28., 28.),
+    ];
+    BarLayout {
+        bar,
+        left,
+        mid,
+        end,
+        right,
+    }
+}
+
+fn bar_subtitle(m: &Model, selected: usize) -> Option<String> {
+    m.media
+        .tracks
+        .get(selected)
+        .filter(|t| !t.artist.is_empty() && !t.album.is_empty())
+        .map(|t| format!("{} · {}", t.artist, t.album))
+}
+
 impl Scene {
     pub fn material_button(
         &mut self,
@@ -44,7 +143,7 @@ impl Scene {
         variant: Variant,
     ) -> Result<()> {
         let a = Action::Do(c);
-        let (face, hover, press) = m.effect(crate::interactions::Kind::Glass, a, r);
+        let (face, hover, press) = m.effect(Kind::Glass, a, r);
         self.gpu.surface(
             face,
             (face.bottom - face.top) * 0.5,
@@ -65,18 +164,37 @@ impl Scene {
         m.register(r, a);
         Ok(())
     }
+
+    /// 绘制调节音量时浮现于右侧上方的极简数值微气泡（对齐 FloatingPlayerBarView VolumeHudPill）。
+    pub fn volume_hud(
+        &mut self,
+        volume: f32,
+        light: bool,
+        right: f32,
+        anchor_top: f32,
+        hud_ttl: f32,
+        opacity: f32,
+    ) -> Result<()> {
+        if hud_ttl <= 0. || opacity <= 0.001 {
+            return Ok(());
+        }
+        let a = (hud_ttl / 0.2).min(1.) * opacity * 0.96;
+        let text = format!("{:.0}%", volume * 100.);
+        let w = (text.len() as f32 * 6.5 + 16.).max(36.);
+        let dy = 4. * (1. - (hud_ttl / 0.14).min(1.));
+        let hud = rect(right - w, anchor_top - 29. + dy, w, 20.);
+        self.gpu
+            .surface(hud, 8., light, a, Variant::Standalone, 0.)?;
+        let (col, alpha) = glass::ink(light, false);
+        self.p.text(&text, hud, 10., Bold, col, alpha * a)?;
+        Ok(())
+    }
+
     pub fn bar(&mut self, m: &mut Model) -> Result<()> {
         let f = m.stage.frame;
-        let k = m.shell.lift.v;
-        let workspace = self.w - 240.;
-        let width = (workspace * 0.618)
-            .round()
-            .clamp(540., 720.)
-            .min((workspace - 48.).max(420.))
-            * (1. + 0.006 * k);
-        let x = 240. + (self.w - 240. - width) * 0.5;
-        let y = self.h - 68. + f.bar_y - 1.2 * k;
-        let r = rect(x, y, width, 52. * (1. + 0.006 * k));
+        let layout = bar_layout(self.w, self.h, f.bar_y, m.shell.lift.v);
+        let r = layout.bar;
+        let y = r.top;
         m.shell.bar = Some(r);
         m.register(r, Action::Stage);
         self.gpu.surface(
@@ -88,42 +206,53 @@ impl Scene {
             0.45 * m.shell.glow.v,
         )?;
         let p = &self.p;
-        let (col, a) = glass::ink(m.light, false);
-        let (sub, b) = glass::ink(m.light, true);
+        let light = m.light;
+        let (col, a) = glass::ink(light, false);
+        let (sub, b) = glass::ink(light, true);
+        let tertiary_alpha = if light { 0.40 } else { 0.36 };
+        let hover_tint = if light { 0x000000 } else { 0xffffff };
         if f.bar_opacity < 1. {
             p.layer(r, 0., f.bar_opacity)?;
         }
-        let cy = y + 26.;
-        transport(p, m, x + 84., cy, 31., col, 16.)?;
-        let shuffle = matches!(m.media.mode, crate::media::PlayMode::Shuffle);
-        let repeat = matches!(
-            m.media.mode,
-            crate::media::PlayMode::RepeatAll | crate::media::PlayMode::RepeatOne
-        );
-        button(
-            p,
-            m,
-            Action::Do(Cmd::Shuffle),
-            rect(x + 12., cy - 13., 26., 26.),
-            "\u{e8b1}",
-            if shuffle { 0xfa2d48 } else { sub },
-            13.,
-        )?;
-        button(
-            p,
-            m,
-            Action::Do(Cmd::Mode),
-            rect(x + 129., cy - 13., 26., 26.),
-            if matches!(m.media.mode, crate::media::PlayMode::RepeatOne) {
-                "\u{e8ed}"
-            } else {
-                "\u{e8ee}"
-            },
-            if repeat { col } else { sub },
-            13.5,
-        )?;
-        let mid = x + 169.;
-        let end = r.right - 110.;
+
+        // 左侧 Apple 5 键播控：随机、上一首、播放/暂停、下一首、循环。
+        let shuffle = m.media.mode == PlayMode::Shuffle;
+        let repeat = matches!(m.media.mode, PlayMode::RepeatAll | PlayMode::RepeatOne);
+        let repeat_glyph = if m.media.mode == PlayMode::RepeatOne {
+            "\u{e8ed}"
+        } else {
+            "\u{e8ee}"
+        };
+        let play_glyph = if m.playing() { "\u{e769}" } else { "\u{e768}" };
+        let left_buttons = [
+            (
+                Action::Do(Cmd::Shuffle),
+                "\u{e8b1}",
+                if shuffle { col } else { sub },
+                if shuffle { a } else { tertiary_alpha },
+                13.5,
+            ),
+            (Action::Step(-1), "\u{e892}", col, a, 16.),
+            (Action::Toggle, play_glyph, col, a, 19.),
+            (Action::Step(1), "\u{e893}", col, a, 16.),
+            (
+                Action::Do(Cmd::Mode),
+                repeat_glyph,
+                if repeat { col } else { sub },
+                if repeat { a } else { tertiary_alpha },
+                13.5,
+            ),
+        ];
+        for (slot, (action, glyph, tint, alpha, size)) in layout.left.into_iter().zip(left_buttons)
+        {
+            circle_button(
+                p, m, action, slot, glyph, tint, alpha, size, hover_tint, light,
+            )?;
+        }
+
+        // 中央封面 + 双行信息 + 红心 + 底部独立磨砂进度交互带。
+        let mid = layout.mid;
+        let end = layout.end;
         let selected = m.display_index();
         let frost = if f.bar_opacity >= 1. {
             m.shell.scrub.v
@@ -131,34 +260,46 @@ impl Scene {
             0.
         };
         let area = rect(mid, y + 3., end - mid, 35.);
-        p.frost_info(area, m.light, frost, || {
-            let cover = rect(mid, y + 5., 32., 32.);
-            p.image(selected, cover, 7.5, false, 1.)?;
-            let (symbol, hover, _) =
-                m.effect(crate::interactions::Kind::Cover, Action::Stage, cover);
-            if hover > 0. {
-                p.fill(cover, 7.5, 0, 0.35 * hover);
+        p.frost_info(area, light, frost, || {
+            let cover = rect(mid, y + 4.5, 32., 32.);
+            let (_, raw_hover, _) = m.effect(Kind::Cover, Action::Stage, cover);
+            let hover = if frost > 0.01 { 0. } else { raw_hover };
+            if hover > 0.001 {
+                p.layer(cover, 7.5, 1.)?;
+                p.image(
+                    selected,
+                    scaled(cover, 1. + 0.045 * hover, 0.),
+                    0.,
+                    false,
+                    1.,
+                )?;
+                p.fill(cover, 7.5, 0x0a0c12, 90. / 255. * hover);
                 p.text(
                     "\u{e740}",
-                    symbol,
-                    14. * (0.76 + 0.24 * hover),
+                    cover,
+                    14.5 * (0.76 + 0.24 * hover),
                     Icon,
                     0xffffff,
-                    hover,
+                    250. / 255. * hover,
                 )?;
+                p.pop();
+            } else {
+                p.image(selected, cover, 7.5, false, 1.)?;
             }
             let (title, artist) = m.info(selected);
+            let sub_line = bar_subtitle(m, selected);
+            let text_w = (end - mid - 41. - if selected != usize::MAX { 28. } else { 0. }).max(1.);
             p.text(
                 title,
-                rect(mid + 40., y + 4., end - mid - 70., 17.),
+                rect(mid + 41., y + 4.5, text_w, 17.),
                 12.2,
                 Bold,
                 col,
                 a,
             )?;
             p.text(
-                artist,
-                rect(mid + 40., y + 21., end - mid - 70., 15.),
+                sub_line.as_deref().unwrap_or(artist),
+                rect(mid + 41., y + 21.5, text_w, 15.),
                 10.5,
                 Text,
                 sub,
@@ -166,26 +307,30 @@ impl Scene {
             )?;
             if selected != usize::MAX {
                 let liked = m.media.favorites.contains(&selected);
-                button(
+                circle_button(
                     p,
                     m,
                     Action::Do(Cmd::Favorite(selected)),
-                    rect(end - 24., y + 9., 22., 22.),
+                    rect(end - 22., y + 10., 22., 22.),
                     if liked { "\u{eb52}" } else { "\u{eb51}" },
                     if liked { 0xfa2d48 } else { sub },
+                    if liked { 1. } else { tertiary_alpha },
                     13.,
+                    hover_tint,
+                    light,
                 )?;
             }
             Ok(())
         })?;
-        let zone = rect(mid, y + 36., end - mid, 14.);
+
+        let zone = rect(mid, y + 37.5, end - mid, 13.5);
         // 整个交互带保持可命中；拖动开始后沿用按下时的轨道范围。
         m.register(zone, Action::Seek);
         let inset = 37. * frost;
         if frost > 0. {
             p.text(
                 &time(m.time()),
-                rect(mid, y + 36., 32., 14.),
+                rect(mid, y + 37.5, 32., 13.5),
                 10.,
                 Center,
                 col,
@@ -193,7 +338,7 @@ impl Scene {
             )?;
             p.text(
                 &time(m.duration()),
-                rect(end - 32., y + 36., 32., 14.),
+                rect(end - 32., y + 37.5, 32., 13.5),
                 10.,
                 Center,
                 col,
@@ -203,40 +348,92 @@ impl Scene {
         slider::draw(
             p,
             m,
-            rect(mid + inset, y + 36., end - mid - 2. * inset, 14.),
+            rect(mid + inset, y + 37.5, end - mid - 2. * inset, 13.5),
             Style::Slim,
-            m.light,
+            light,
         )?;
-        for (i, (glyph, action)) in [
-            ("\u{e8fd}", Action::Do(Cmd::Pop(Panel::Queue))),
-            ("\u{e8f0}", Action::Stage),
-            (
-                if m.media.volume() == 0. {
-                    "\u{e74f}"
-                } else if m.media.volume() < 0.5 {
-                    "\u{e992}"
+
+        // 右侧三图标：音量胶囊展开时平滑淡出，收起后错峰恢复。
+        let volume_open = m.shell.panel == Some(Panel::Volume);
+        let tools_alpha = if volume_open {
+            (1. - m.shell.fade.v).clamp(0., 1.)
+        } else {
+            1.
+        };
+        if tools_alpha > 0.01 {
+            let right_tools = [
+                ("\u{e8fd}", Action::Do(Cmd::Pop(Panel::Queue)), 14.5),
+                ("\u{e8f0}", Action::Stage, 14.5),
+                (
+                    volume_glyph(m.media.volume()),
+                    Action::Do(Cmd::Pop(Panel::Volume)),
+                    15.5,
+                ),
+            ];
+            for (slot, (glyph, action, size)) in layout.right.into_iter().zip(right_tools) {
+                if volume_open {
+                    p.text(glyph, slot, size, Icon, col, a * tools_alpha)?;
                 } else {
-                    "\u{e995}"
-                },
-                Action::Do(Cmd::Pop(Panel::Volume)),
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            button(
-                p,
-                m,
-                action,
-                rect(end + 6. + i as f32 * 30., cy - 14., 28., 28.),
-                glyph,
-                col,
-                if i == 2 { 15.5 } else { 14.5 },
-            )?;
+                    circle_button(
+                        p,
+                        m,
+                        action,
+                        slot,
+                        glyph,
+                        col,
+                        a * tools_alpha,
+                        size,
+                        hover_tint,
+                        light,
+                    )?;
+                }
+            }
         }
         if f.bar_opacity < 1. {
             p.pop();
         }
+        // 未展开音量药丸时滚轮调节音量，同样在音量图标上方浮现极简百分比微气泡。
+        if !volume_open && f.bar_opacity >= 0.99 && m.shell.micro.hud > 0. {
+            self.volume_hud(
+                m.media.volume(),
+                light,
+                r.right - 12.,
+                y + 10.,
+                m.shell.micro.hud,
+                f.bar_opacity,
+            )?;
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floating_bar_controls_match_golden_width_and_never_overlap() {
+        for (w, expected_w) in [(900., 540.), (1300., 655.), (1920., 720.)] {
+            let l = bar_layout(w, 840., 0., 0.);
+            assert_eq!(l.bar.right - l.bar.left, expected_w);
+            for pair in l.left.windows(2) {
+                assert!(pair[0].right <= pair[1].left, "左侧播控重叠: {pair:?}");
+            }
+            assert!(l.left[4].right < l.mid);
+            assert!(l.end < l.right[0].left);
+            for pair in l.right.windows(2) {
+                assert!(pair[0].right <= pair[1].left, "右侧图标重叠: {pair:?}");
+            }
+            assert!(l.right[2].right <= l.bar.right - 11.9);
+        }
+    }
+
+    #[test]
+    fn volume_glyph_follows_mute_low_high_thresholds() {
+        assert_eq!(volume_glyph(0.), "\u{e74f}");
+        assert_eq!(volume_glyph(0.0005), "\u{e74f}");
+        assert_eq!(volume_glyph(0.25), "\u{e992}");
+        assert_eq!(volume_glyph(0.5), "\u{e995}");
+        assert_eq!(volume_glyph(1.0), "\u{e995}");
     }
 }

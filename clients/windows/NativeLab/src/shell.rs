@@ -1,4 +1,4 @@
-// 页面导航、可逆弹层动画、曲目操作与独立测试配置。
+// 页面导航、可逆弹层动画、曲目操作与配置持久化。
 mod commands;
 use crate::{
     model::{Action, Model, Page},
@@ -27,6 +27,7 @@ pub enum Panel {
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Edit {
+    Note(usize),
     Proxy,
     Search,
     Create,
@@ -73,7 +74,9 @@ pub enum Cmd {
     Exit,
     Policy(u8),
     Prefer(u8),
+    SyncLikes,
     Sync(bool),
+    DesktopUpdate(bool),
     More,
     Shift(i32),
     Sleep(u32),
@@ -87,6 +90,8 @@ pub enum Cmd {
     Auth(usize),
     Accept,
     Remote(usize, bool),
+    SongDetail(usize, bool, bool),
+    ShelfArtist(usize, bool),
     Shelf(usize, bool),
     Quality(usize),
     Comments(bool),
@@ -104,6 +109,7 @@ pub struct Prefs {
     pub hotkeys: bool,
     pub seconds: f64,
     pub quality: String,
+    pub source: String,
     pub compact: bool,
     pub show_lyrics: bool,
 }
@@ -134,6 +140,8 @@ impl Tween {
 }
 #[derive(Default)]
 pub struct Shell {
+    pub maximized: bool,
+    flow_wheel: f64,
     pub shelf_start: usize,
     pub shelf_max: usize,
     pub resolve: Option<(usize, Option<String>)>,
@@ -167,7 +175,7 @@ pub struct Shell {
     pub side_limit: f32,
     pub pending: Option<Cmd>,
     pub query: String,
-    pub results: Vec<usize>,
+    pub local_search: Option<(String, u64, usize, usize, usize)>,
     pub heading: String,
     pub toast: String,
     pub ttl: f32,
@@ -214,27 +222,31 @@ impl Shell {
 }
 impl Model {
     pub fn restore(&mut self) {
-        let Some(dir) =
-            std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("CodaNativeLab"))
-        else {
+        let Some(paths) = crate::product::Paths::current() else {
+            self.shell.notice("无法确定用户资料目录");
             return;
         };
-        if std::fs::create_dir_all(&dir).is_err() {
-            self.shell.notice("无法保存测试配置");
+        if std::fs::create_dir_all(&paths.local).is_err() {
+            self.shell.notice("无法保存用户配置");
             return;
         }
-        if let Some(p) = std::fs::read(dir.join("preferences.json"))
-            .ok()
-            .and_then(|v| serde_json::from_slice(&v).ok())
-        {
-            self.shell.prefs = p;
-            self.light = !self.shell.prefs.dark;
+        self.shell.prefs = paths.preferences();
+        self.light = !self.shell.prefs.dark;
+        self.online.selected.clone_from(&self.shell.prefs.source);
+        self.media
+            .restore_upgrading(paths.local.clone(), paths.legacy);
+        if let Some(bridge) = paths.bridge {
+            self.online.start(bridge);
         }
-        self.media.restore(dir.clone());
-        self.online.start(dir.join("Bridge"));
-        self.shell.folder = Some(dir);
+        if self.media.owns_profile() {
+            self.shell.folder = Some(paths.local);
+        }
     }
     pub fn save(&mut self) {
+        if !self.media.owns_profile() {
+            return;
+        }
+        self.shell.prefs.source.clone_from(&self.online.selected);
         self.shell.prefs.dark = !self.light;
         if let Some(dir) = &self.shell.folder {
             let path = dir.join("preferences.json");
@@ -274,7 +286,9 @@ impl Model {
             self.shell.back.push(self.page);
         }
         self.shell.cached = None;
+        self.shell.local_search = None;
         self.page = page;
+        self.shell.flow_wheel = 0.;
         self.shell.focus = None;
         self.scroll = 0.;
         self.target = 0.;
@@ -293,33 +307,24 @@ impl Model {
         } else {
             self.shell.flow.suspend();
         }
-        if page == Page::Search {
-            self.filter();
-        }
-    }
-    pub fn filter(&mut self) {
-        let q = self.shell.query.to_lowercase();
-        self.shell.results = self
-            .media
-            .tracks
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| {
-                !t.path.as_os_str().is_empty()
-                    && (q.is_empty()
-                        || [&t.title, &t.artist, &t.album]
-                            .iter()
-                            .any(|v| v.to_lowercase().contains(&q)))
-            })
-            .map(|(i, _)| i)
-            .collect();
     }
     pub fn submit(&mut self, kind: Edit, text: &str) {
         let text = text.trim();
         match kind {
+            Edit::Note(id) if self.index() == id && !text.is_empty() => {
+                self.online
+                    .local_notes
+                    .insert(0, format!("我的听歌笔记 · 仅本机可见    {text}"));
+                self.shell.scroll_to = 0.;
+                self.shell.notice("已添加本机听歌笔记");
+            }
             Edit::Search => {
                 self.shell.fetch = None;
                 self.shell.saved_search = None;
+                if text.is_empty() {
+                    self.clear_search_hub();
+                    return;
+                }
                 self.shell.query = text.to_owned();
                 self.navigate(Page::Search);
                 self.shell.shelf_start = 0;
@@ -358,6 +363,9 @@ impl Model {
         self.shell.panel = Some(p);
         self.shell.leaving = false;
         self.shell.focus = None;
+        if p == Panel::Quality {
+            self.request_qualities();
+        }
         if p == Panel::Comments {
             self.request_comments(false);
         }
@@ -390,18 +398,24 @@ impl Model {
             return true;
         }
         if self.page == Page::Flow {
-            s.flow.change(rows.signum() as i32);
+            // 触控板常将一格拆成多条消息，按系统滚轮单位累加，反向滚动先抵消余量。
+            s.flow_wheel += (rows as f64 * 120.).round();
+            let steps = (s.flow_wheel / 120.).trunc() as i32;
+            if steps != 0 {
+                s.flow_wheel -= steps as f64 * 120.;
+                s.flow.change(steps);
+            }
             return true;
         }
         false
     }
     pub fn update_shell(&mut self, dt: f32) -> bool {
         let mut dirty = self.update_online();
+        if self.online.release.exit {
+            self.shell.pending = Some(Cmd::Exit);
+        }
         if self.shell.previous_count != self.count() {
             self.shell.previous_count = self.count();
-            if self.page == Page::Search {
-                self.filter();
-            }
             if self.page == Page::Flow {
                 self.reset_flow();
             }
@@ -476,4 +490,22 @@ impl Model {
         s.flow.tick(dt);
         dirty
     }
+}
+
+#[cfg(test)]
+#[test]
+fn high_resolution_flow_scroll_retains_fractional_steps() {
+    let mut m = Model::new();
+    m.page = Page::Flow;
+    m.cursor = (500., 250.);
+    for _ in 0..119 {
+        assert!(m.scroll_overlay(1. / 120.));
+    }
+    assert_eq!(m.shell.flow_wheel, 119.);
+    m.scroll_overlay(1. / 120.);
+    assert_eq!(m.shell.flow_wheel, 0.);
+    m.scroll_overlay(-1.75);
+    assert_eq!(m.shell.flow_wheel, -90.);
+    m.scroll_overlay(0.75);
+    assert_eq!(m.shell.flow_wheel, 0.);
 }

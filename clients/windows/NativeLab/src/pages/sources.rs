@@ -87,7 +87,7 @@ impl Scene {
                     } else {
                         plug.description.clone()
                     };
-                    let detail = format!("{}    {hints}", plug.version);
+                    let detail = format!("{}    {hints}", plug.version_badge());
                     if !image.is_empty() {
                         self.remote_image(
                             m,
@@ -213,7 +213,7 @@ impl Scene {
             label(p, m, rect(X + n as f32 * 117., t, 107., 33.), name, cmd)?;
         }
         p.text(
-            "Ctrl + O 导入音乐     Ctrl + F 搜索     空格 播放或暂停     Esc 返回",
+            "Ctrl + O 导入音乐     Ctrl + K 搜索     空格 播放或暂停     Esc 返回",
             rect(X, t + 52., w, 32.),
             12.,
             Text,
@@ -221,7 +221,11 @@ impl Scene {
             0.59,
         )?;
         p.text(
-            "测试版使用独立曲库与插件目录，退出后可再次打开继续使用。",
+            if crate::product::LAB {
+                "测试版使用独立曲库与插件目录。"
+            } else {
+                "升级后会保留旧版曲库原件。手动导入仅适用于空白资料库。"
+            },
             rect(X, t + 84., w, 32.),
             12.,
             Text,
@@ -244,6 +248,31 @@ impl Scene {
             0.7,
         )?;
         t += 194.;
+        let app = format!("Windows  x64    v{}", crate::product::VERSION);
+        p.text(&app, rect(X, t, w - 280., 34.), 15., Bold, c, 0.9)?;
+        let action = m.online.release.action();
+        label(
+            p,
+            m,
+            rect(X + w - 258., t, 124., 34.),
+            action,
+            Cmd::DesktopUpdate(false),
+        )?;
+        label(
+            p,
+            m,
+            rect(X + w - 126., t, 124., 34.),
+            "热刷新插件",
+            Cmd::DesktopUpdate(true),
+        )?;
+        t += 44.;
+        for text in [&m.online.release.message, &m.online.release.notes] {
+            if !text.is_empty() {
+                p.text(text, rect(X, t, w, 27.), 12., Text, c, 0.72)?;
+                t += 29.;
+            }
+        }
+        t += 14.;
         let quality = match m.shell.prefs.quality.as_str() {
             "high" => 1,
             "standard" => 2,
@@ -308,7 +337,7 @@ impl Scene {
             Cmd::Sync(false),
         )?;
         p.text(
-            "仅使用测试版的本机桥接服务，快照不含本地文件路径或登录凭据。",
+            "使用本机桥接服务，快照不含本地文件路径或登录凭据。",
             rect(X, t + 41., w, 29.),
             12.,
             Text,
@@ -383,7 +412,11 @@ impl Scene {
                     0.94,
                 )?;
                 self.p.text(
-                    &item.source,
+                    if item.artist_shelf().is_some() {
+                        &item.artist
+                    } else {
+                        &item.source
+                    },
                     rect(x, r.bottom + 29., side, 18.),
                     11.,
                     Text,
@@ -394,6 +427,12 @@ impl Scene {
                     rect(x, r.top, side, side + 46.),
                     Action::Do(Cmd::Shelf(i, result)),
                 );
+                if item.artist_shelf().is_some() {
+                    m.register(
+                        rect(x, r.bottom + 29., side, 18.),
+                        Action::Do(Cmd::ShelfArtist(i, result)),
+                    );
+                }
             }
         }
         m.shell.shelf_max = count.saturating_sub(cols);
@@ -415,6 +454,18 @@ impl Scene {
             c,
             0.94,
         )?;
+        if !recommend && m.page == Page::Remote {
+            if let Some((done, total)) = m.online.page_progress() {
+                self.p.text(
+                    &format!("已加载 {done} / {total} 首"),
+                    rect(X + 135., t, w - 155., 33.),
+                    12.,
+                    Text,
+                    c,
+                    0.65,
+                )?;
+            }
+        }
         let start = t + 42.;
         let row = 62.;
         for i in ((-start / row).floor().max(0.) as usize)
@@ -465,6 +516,18 @@ impl Scene {
                 0.59,
             )?;
             m.register(r, Action::Do(Cmd::Remote(i, recommend)));
+            if song.artist_shelf().is_some() {
+                m.register(
+                    rect(X + 61., y + 32., w * 0.49, 20.),
+                    Action::Do(Cmd::SongDetail(i, recommend, true)),
+                );
+            }
+            if song.album_shelf().is_some() {
+                m.register(
+                    rect(X + w * 0.58, y, w * 0.27, row),
+                    Action::Do(Cmd::SongDetail(i, recommend, false)),
+                );
+            }
         }
         Ok(start + row * count as f32 + 14.)
     }
