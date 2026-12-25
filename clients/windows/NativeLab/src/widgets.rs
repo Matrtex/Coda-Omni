@@ -126,6 +126,15 @@ struct BarLayout {
     right: [Rect; 3],
 }
 
+fn mode_button_style(light: bool, active: bool) -> (u32, f32, f32) {
+    let (col, primary_a) = glass::ink(light, false);
+    if active {
+        (col, primary_a, if light { 0.09 } else { 0.15 })
+    } else {
+        (col, if light { 0.72 } else { 0.74 }, 0.)
+    }
+}
+
 fn bar_layout(w: f32, h: f32, bar_y: f32, lift: f32) -> BarLayout {
     let workspace = w - 240.;
     let base_w = (workspace * 0.618)
@@ -138,12 +147,12 @@ fn bar_layout(w: f32, h: f32, bar_y: f32, lift: f32) -> BarLayout {
     let y = h - 68. + bar_y - 1.2 * lift;
     let bar = rect(x, y, width, height);
     let cy = y + height * 0.5;
-    // 左侧 4 键播控：上一首、播放/暂停、下一首与单一播放模式循环键（与舞台水珠及托盘菜单一致）。
+    // 左侧 4 键播控：[播放模式] [上一首] [播放/暂停] [下一首]，模式键置于上一首左侧。
     let left = [
-        rect(x + 14., cy - 14., 28., 28.),
-        rect(x + 44., cy - 16., 32., 32.),
-        rect(x + 78., cy - 14., 28., 28.),
-        rect(x + 109., cy - 13., 26., 26.),
+        rect(x + 12., cy - 13., 26., 26.),
+        rect(x + 40., cy - 14., 28., 28.),
+        rect(x + 70., cy - 16., 32., 32.),
+        rect(x + 104., cy - 14., 28., 28.),
     ];
     let mid = x + 146.;
     let end = bar.right - 110.;
@@ -260,24 +269,30 @@ impl Scene {
             p.layer(r, 0., f.bar_opacity)?;
         }
 
-        // 左侧 4 键播控：上一首、播放/暂停、下一首 + 单一 Cmd::Mode 四态循环键。
+        // 左侧 4 键播控：[播放模式] [上一首] [播放/暂停] [下一首]，保持深浅双主题清晰对比度。
         let mode_active = m.media.mode != PlayMode::Sequence;
+        let (mode_col, mode_alpha, mode_bg_alpha) = mode_button_style(light, mode_active);
         let mode_glyph = crate::stage::play_mode_glyph(m.media.mode);
         let play_glyph = if m.playing() { "\u{e769}" } else { "\u{e768}" };
         let left_buttons = [
-            (Action::Step(-1), "\u{e892}", col, a, 16.),
-            (Action::Toggle, play_glyph, col, a, 19.),
-            (Action::Step(1), "\u{e893}", col, a, 16.),
             (
                 Action::Do(Cmd::Mode),
                 mode_glyph,
-                if mode_active { col } else { sub },
-                if mode_active { a } else { tertiary_alpha },
+                mode_col,
+                mode_alpha,
                 13.5,
+                mode_bg_alpha,
             ),
+            (Action::Step(-1), "\u{e892}", col, a, 16., 0.),
+            (Action::Toggle, play_glyph, col, a, 19., 0.),
+            (Action::Step(1), "\u{e893}", col, a, 16., 0.),
         ];
-        for (slot, (action, glyph, tint, alpha, size)) in layout.left.into_iter().zip(left_buttons)
+        for (slot, (action, glyph, tint, alpha, size, active_bg)) in
+            layout.left.into_iter().zip(left_buttons)
         {
+            if active_bg > 0.001 {
+                p.fill(slot, (slot.bottom - slot.top) * 0.5, col, active_bg);
+            }
             circle_button(
                 p, m, action, slot, glyph, tint, alpha, size, hover_tint, light,
             )?;
@@ -477,6 +492,26 @@ mod tests {
                 assert!(pair[0].right <= pair[1].left, "右侧图标重叠: {pair:?}");
             }
             assert!(l.right[2].right <= l.bar.right - 11.9);
+        }
+    }
+
+    #[test]
+    fn mode_button_sits_left_of_prev_with_crisp_contrast_in_both_themes() {
+        let l = bar_layout(1300., 840., 0., 0.);
+        // 顺序：[Mode] [Prev] [Play/Pause] [Next]
+        assert_eq!(l.left[0].right - l.left[0].left, 26.);
+        assert_eq!(l.left[1].right - l.left[1].left, 28.);
+        assert_eq!(l.left[2].right - l.left[2].left, 32.);
+        assert_eq!(l.left[3].right - l.left[3].left, 28.);
+        assert!(l.left[0].right < l.left[1].left);
+        assert!(l.left[3].right < l.mid);
+        for light in [true, false] {
+            let (seq_col, seq_a, seq_bg) = mode_button_style(light, false);
+            let (act_col, act_a, act_bg) = mode_button_style(light, true);
+            assert_eq!(seq_col, act_col);
+            assert!(seq_a >= 0.70, "顺序模式图标不得发灰过淡");
+            assert_eq!(seq_bg, 0.);
+            assert!(act_a > seq_a && act_bg > 0.05, "激活模式需明显高亮");
         }
     }
 

@@ -276,7 +276,8 @@ impl Scene {
                 (item, 0., 0.)
             };
             let name = opt.map_or("最高可用", |idx| {
-                m.online.plugins[i].levels[idx].label.as_str()
+                let lv = &m.online.plugins[i].levels[idx];
+                crate::stage::localized_quality_label(&lv.id, &lv.label)
             });
             let a = if enabled { 1. } else { 0.4 };
             self.p.fill(

@@ -552,6 +552,16 @@ impl Model {
                 }
                 self.save();
             }
+            AnimationFps(mode) => {
+                if self.shell.prefs.animation_fps != mode {
+                    self.shell.prefs.animation_fps = mode;
+                    self.save();
+                }
+            }
+            CloudPlaylistReadOnly => {
+                self.shell
+                    .notice("云端歌单暂不支持直接写入，可新建本地歌单收藏");
+            }
             Quality(i) => {
                 self.shell.droplet.close();
                 self.network_command(Quality(i));

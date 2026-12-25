@@ -282,6 +282,11 @@ impl Scene {
         let end = items
             .len()
             .min(((bounds.right - bounds.left + offset) / step).ceil() as usize + 1);
+        if hstrip_cache::try_draw_hscroll(
+            self, m, row, bounds, edges, offset, &items, first, end, w, h, step,
+        )? {
+            return Ok(next);
+        }
         let strip_key = strip_cache_key(
             m,
             row,

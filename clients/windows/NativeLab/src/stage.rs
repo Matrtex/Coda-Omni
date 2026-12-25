@@ -5,14 +5,16 @@ pub mod droplet;
 mod droplet_content;
 mod inline;
 mod inline_comments;
+mod layer_cache;
 pub mod layout;
 mod lyrics;
 #[cfg(test)]
 mod tests;
 mod theme;
 
-pub(crate) use controls::play_mode_glyph;
+pub(crate) use controls::{localized_quality_label, play_mode_glyph};
 pub(crate) use inline::inline_panel;
+pub(crate) use layer_cache::StageLayerCache;
 
 use crate::{
     interactions::Kind,
@@ -45,6 +47,17 @@ pub fn render(scene: &mut Scene, m: &mut Model) -> Result<()> {
     let light = theme.light;
     let hover_tint = if light { 0x141620 } else { 0xffffff };
     p.depth.palette(light, &p.ramp);
+    let layout = StageLayout::compute(w, h);
+
+    // 稳态仅歌词动效期间复用静态舞台离屏层（背景光幕 + 银盐柔光 + 左栏封面与曲目 + 静息底控）。
+    if layer_cache::eligible(m, p, layered) && scene.overlay_bounds(m).is_none() {
+        layer_cache::render_cached_static(scene, m, &layout, theme, id, current)?;
+        lyrics::render_right_column(&scene.p, m, &layout, theme, base, current, h)?;
+        dock::render_bottom_progress(&scene.p, m, &layout, theme, current, 1.0)?;
+        scene.p.matrix(transform(1., 0., 0.));
+        return Ok(());
+    }
+
     p.fill(area, 0., 0x12131a, 1.);
     if m.demo() {
         if m.crossfade < 1. {
@@ -91,7 +104,6 @@ pub fn render(scene: &mut Scene, m: &mut Model) -> Result<()> {
         light,
     )?;
 
-    let layout = StageLayout::compute(w, h);
     controls::render_left_column(p, m, &layout, theme, id, current)?;
     if let Some(panel) = inline_panel(m) {
         let fade = m.shell.fade.v.clamp(0., 1.);

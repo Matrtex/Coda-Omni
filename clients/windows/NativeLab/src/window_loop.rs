@@ -24,9 +24,20 @@ pub const CAPTURE_LOST: u32 = WM_APP + 1;
 pub const ASYNC_WAKE: u32 = WM_APP + 2;
 pub const POINTER_LEAVE: u32 = WM_APP + 3;
 pub const NC_HOVER_MOVE: u32 = WM_APP + 4;
+pub const NC_MAXIMIZE: u32 = WM_APP + 9;
 
 thread_local! {
     static PENDING_CAPTURE_LOST: Cell<bool> = const { Cell::new(false) };
+    static NC_MAX_PRESSED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 记录非客户区最大化按钮（HTMAXBUTTON）按下态，确保 WS_POPUP 无标题栏窗口松手时可靠触发最大化/还原。
+pub fn set_nc_max_pressed(pressed: bool) {
+    NC_MAX_PRESSED.set(pressed);
+}
+
+pub fn take_nc_max_pressed() -> bool {
+    NC_MAX_PRESSED.replace(false)
 }
 
 /// 记录捕获/焦点丢失待取消状态，防止模态尺寸循环嵌套泵吞掉 PostMessage 的 CAPTURE_LOST。

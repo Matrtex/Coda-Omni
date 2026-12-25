@@ -38,8 +38,12 @@ pub struct Interactions {
     pub hud: f32,
     pub last: f32,
     pub blend: Vec<(usize, f32)>,
+    resting_bake: bool,
 }
 impl Interactions {
+    pub fn set_resting_bake(&mut self, resting: bool) {
+        self.resting_bake = resting;
+    }
     pub fn moving(&self) -> bool {
         self.high_refresh_moving() || self.marquee.moving()
     }
@@ -193,6 +197,9 @@ pub fn scaled(r: Rect, scale: f32, dy: f32) -> Rect {
 }
 impl Model {
     pub fn effect(&mut self, kind: Kind, a: Action, r: Rect) -> (Rect, f32, f32) {
+        if self.shell.micro.resting_bake {
+            return (r, 0., 0.);
+        }
         let state = &mut self.shell.micro;
         let current = state
             .active

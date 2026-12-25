@@ -42,13 +42,9 @@ pub(crate) fn build_quality_rows(m: &Model) -> Vec<QualityRow> {
                     opt.detail.clone()
                 };
                 QualityRow {
-                    label: if opt.label.is_empty() {
-                        opt.id.clone()
-                    } else {
-                        opt.label.clone()
-                    },
+                    label: crate::stage::localized_quality_label(&opt.id, &opt.label).to_owned(),
                     right,
-                    selected: !active_id.is_empty() && opt.id == active_id,
+                    selected: !active_id.is_empty() && opt.id.eq_ignore_ascii_case(active_id),
                     cmd_index,
                 }
             })
@@ -57,9 +53,9 @@ pub(crate) fn build_quality_rows(m: &Model) -> Vec<QualityRow> {
     let mut rows = Vec::with_capacity(m.online.qualities.len());
     for (i, id) in m.online.qualities.iter().enumerate() {
         rows.push(QualityRow {
-            label: id.clone(),
+            label: crate::stage::localized_quality_label(id, "").to_owned(),
             right: String::new(),
-            selected: id == active_id,
+            selected: id.eq_ignore_ascii_case(active_id),
             cmd_index: Some(i),
         });
     }

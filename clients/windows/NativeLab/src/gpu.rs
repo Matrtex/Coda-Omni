@@ -13,7 +13,7 @@ mod targets;
 #[cfg(test)]
 mod tests;
 
-pub use pacing::{pace_frame, wait_pacing, FramePacer, WaitOutcome};
+pub use pacing::{pace_frame, wait_pacing, AnimationFps, FramePacer, WaitOutcome};
 pub use profile::GpuStage;
 
 use crate::window_rect::FrameLayout;

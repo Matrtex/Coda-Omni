@@ -21,6 +21,7 @@ pub struct Scene {
     pub w: f32,
     pub h: f32,
     cache: cache::CacheState,
+    pub(crate) stage_cache: stage::StageLayerCache,
 }
 pub fn time(seconds: f32) -> String {
     let t = seconds as u32;
@@ -121,6 +122,7 @@ impl Scene {
             w: layout.content_w_dip,
             h: layout.content_h_dip,
             cache: cache::CacheState::default(),
+            stage_cache: stage::StageLayerCache::default(),
         })
     }
 
@@ -131,6 +133,7 @@ impl Scene {
         self.cache.reset();
         self.cache.clear_debounce();
         self.cache.clear_retained();
+        self.stage_cache.clear();
         self.p.carousel_optics.clear_strips();
         Ok(())
     }
@@ -322,13 +325,18 @@ impl Scene {
         m.shell.carousels.begin_frame();
         self.p.matrix(transform(1., 0., 0.));
         let bg_color = if m.light { 0xfafafb } else { 0x0b0b0d };
-        if !can_retain_sidebar {
+        let show_browse = f.opacity < 1. || f.scale < 1. || f.y.abs() > 0.001;
+        if show_browse && !can_retain_sidebar {
             self.gpu.profile_begin(GpuStage::ClearCanvas);
-            self.p.clear(bg_color, 1.);
+            if self.h >= 200. {
+                self.p.fill(rect(240., 0., (self.w - 240.).max(0.), self.h), 0., bg_color, 1.);
+            } else {
+                self.p.clear(bg_color, 1.);
+            }
             self.gpu.profile_end(GpuStage::ClearCanvas);
         }
         let mut deferred_slider: Option<Rect> = None;
-        if f.opacity < 1. || f.scale < 1. || f.y.abs() > 0.001 {
+        if show_browse {
             if can_retain_sidebar {
                 let seam_x = self.cache.retained_sidebar.as_ref().map_or(240., |r| r.seam_x);
                 let ws_rect = rect(seam_x, 0., (self.w - seam_x).max(0.), self.h);
@@ -411,6 +419,8 @@ impl Scene {
         }
         if m.stage.open {
             m.hotspots.clear();
+        } else if f.opacity <= 0.001 {
+            self.stage_cache.clear();
         }
         if f.opacity > 0. {
             let bookmark = m.hotspots.len();
@@ -430,6 +440,8 @@ impl Scene {
                 }
             }
         }
+        // 模态弹层会清空底层热点，先为工作区可见曲目排入/钉住封面，再绘制顶栏与弹层。
+        retain::queue_hotspot_covers(&self.p, m, self.w, self.h);
         let theme = m.light;
         if m.stage.open {
             m.light = self.p.albums.stage_light(m.display_index());
@@ -459,21 +471,7 @@ impl Scene {
             )?;
         }
         self.gpu.clear_backdrop();
-        for (r, a) in m.hotspots.iter().rev() {
-            if let Action::Select(i)
-            | Action::Do(crate::shell::Cmd::Play(i) | crate::shell::Cmd::QueuePlay(i)) = a
-            {
-                if r.bottom > 0. && r.top < self.h && r.left < self.w && r.right > r.left {
-                    if let Some(url) = m.shell.covers.get(i) {
-                        if let Some(path) = m.online.cover(url) {
-                            self.p.queue_path(*i, &path);
-                        }
-                    } else {
-                        self.p.queue_cover(m, *i);
-                    }
-                }
-            }
-        }
+        retain::queue_hotspot_covers(&self.p, m, self.w, self.h);
         if let Some(active) = m.shell.focus {
             if let Some((r, _)) = m.hotspots.iter().find(|(_, a)| *a == active) {
                 self.p.edge(*r, 7., ink(m), 0.68);

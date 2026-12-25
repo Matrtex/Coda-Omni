@@ -334,19 +334,33 @@ mod tests {
     #[test]
     fn snap_hit_follows_actual_pill_and_leaves_grabber_draggable() {
         for dpi in [96, 120, 144, 168, 192] {
-            let layout = FrameLayout::new(1800, 1200, dpi, true, false);
-            let w = layout.content_w_dip;
-            let inset = layout.inset_dip;
-            let state = Caption {
-                maximize: Some(crate::paint::rect(w - 72., 13., 28., 24.)),
-                stage: true,
-            };
-            let hit = |x, y| control_hit(layout, (x + inset, y + inset), true, state);
-            assert_eq!(hit(w - 60., 21.), HTMAXBUTTON);
-            assert_eq!(hit(w - 60., 4.), HTTOP);
-            assert_eq!(hit(w * 0.5, 16.), HTCLIENT);
-            assert_eq!(hit(w * 0.25, 16.), HTCAPTION);
-            assert_eq!(hit(w - 22., 21.), HTCLIENT);
+            for maximized in [false, true] {
+                let layout = FrameLayout::new(1800, 1200, dpi, true, maximized);
+                let w = layout.content_w_dip;
+                let inset = layout.inset_dip;
+                let slots = crate::sidebar::caption_slots(w, maximized, 1.0);
+                let state = Caption {
+                    maximize: Some(slots.max),
+                    stage: true,
+                };
+                let hit = |x, y| control_hit(layout, (x + inset, y + inset), true, state);
+                let mid = |r: crate::paint::Rect| ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+                // 最小化、最大化、关闭三键四边与中心点在恢复/最大化双态下全部精确对齐。
+                let (mx, my) = mid(slots.max);
+                assert_eq!(hit(mx, my), HTMAXBUTTON);
+                assert_eq!(hit(slots.max.left + 1., slots.max.top + 1.), HTMAXBUTTON);
+                assert_eq!(hit(slots.max.right - 1., slots.max.bottom - 1.), HTMAXBUTTON);
+                let (minx, miny) = mid(slots.min);
+                assert_eq!(hit(minx, miny), HTCLIENT);
+                let (cx, cy) = mid(slots.close);
+                assert_eq!(hit(cx, cy), HTCLIENT);
+                assert_eq!(hit(slots.close.right - 1., slots.close.top + 1.), HTCLIENT);
+                if !maximized {
+                    assert_eq!(hit(mx, 4.), HTTOP);
+                }
+                assert_eq!(hit(w * 0.5, 16.), HTCLIENT);
+                assert_eq!(hit(w * 0.25, 16.), HTCAPTION);
+            }
         }
     }
 

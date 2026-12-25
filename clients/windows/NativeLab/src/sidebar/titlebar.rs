@@ -10,6 +10,13 @@ use crate::{
 };
 use windows::core::Result;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CaptionSlots {
+    pub min: Rect,
+    pub max: Rect,
+    pub close: Rect,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TitlebarLayout {
     pub(super) hot: Rect,
@@ -18,16 +25,32 @@ pub(super) struct TitlebarLayout {
     pub(super) divider: Option<Rect>,
 }
 
+/// 统一计算右上角 `[−][□][×]` 可见绘制区与点击热点区（恢复/最大化、浏览/舞台完全同源）。
+pub(crate) fn caption_slots(w: f32, maximized: bool, k: f32) -> CaptionSlots {
+    let right = w - 10.;
+    let shift = if maximized { 3. } else { 0. };
+    // BackEase 过冲时 k 可能略大于 1.0，钳制到 1.0 防止按钮命中区反向漂移。
+    let slide_x = 10. * (1. - k.clamp(0., 1.));
+    let y = 11. - shift;
+    CaptionSlots {
+        min: rect(right - 95. + slide_x, y, 30., 28.),
+        max: rect(right - 65. + slide_x, y, 30., 28.),
+        close: rect(right - 35. + slide_x, y, 30., 28.),
+    }
+}
+
 pub(super) fn titlebar_layout(w: f32, stage_open: bool, k: f32) -> TitlebarLayout {
     let right = w - 10.;
     let show_utility = !stage_open;
     let full_width = if show_utility { 169. } else { 100. };
     let hot_w = full_width + 16.;
     let hot = rect(right - hot_w, 0., hot_w + 10., 49.);
-    let pw = full_width * (0.44 + 0.56 * k);
-    let ph = 32. * (0.92 + 0.08 * k);
+    let kc = k.clamp(0., 1.06);
+    let pw = full_width * (0.44 + 0.56 * kc);
+    let ph = 32. * (0.92 + 0.08 * kc);
     let pill = rect(right - pw, 9. + (32. - ph) * 0.5, pw, ph);
-    let divider = show_utility.then(|| rect(right - 101. + 10. * (1. - k), 19., 1., 12.));
+    let divider =
+        show_utility.then(|| rect(right - 101. + 10. * (1. - k.clamp(0., 1.)), 19., 1., 12.));
     TitlebarLayout {
         hot,
         pill,
@@ -82,8 +105,8 @@ impl Scene {
             .surface(layout.pill, 16., light, k, Variant::Pill, 0.)?;
         if k > 0.2 {
             let row_alpha = ((k - 0.15) / 0.85).clamp(0., 1.);
-            let row_scale = 0.88 + 0.12 * k;
-            let slide_x = 10. * (1. - k);
+            let row_scale = 0.88 + 0.12 * k.clamp(0., 1.);
+            let slide_x = 10. * (1. - k.clamp(0., 1.));
             self.p.layer(layout.pill, 16., row_alpha)?;
             let caption_ink = if stage_open {
                 if light {
@@ -133,7 +156,7 @@ impl Scene {
 
             if layout.show_utility {
                 draw_caption(
-                    rect(right - 163. + slide_x, 13. - shift, 28., 24.),
+                    rect(right - 163. + slide_x, 11. - shift, 28., 28.),
                     Action::Do(Cmd::Go(Page::Settings)),
                     "\u{e713}",
                     14.5,
@@ -142,7 +165,7 @@ impl Scene {
                     false,
                 )?;
                 draw_caption(
-                    rect(right - 133. + slide_x, 13. - shift, 28., 24.),
+                    rect(right - 133. + slide_x, 11. - shift, 28., 28.),
                     Action::Theme,
                     if light { "\u{e708}" } else { "\u{e706}" },
                     14.5,
@@ -154,22 +177,20 @@ impl Scene {
                     self.p.fill(div, 0.5, c, if light { 0.08 } else { 0.14 });
                 }
             }
-            for (i, (glyph, action, size, is_close)) in [
-                ("\u{e921}", Action::Do(Cmd::Minimize), 12., false),
+            let slots = caption_slots(self.w, maximized, k);
+            for (slot, glyph, action, size, is_close) in [
+                (slots.min, "\u{e921}", Action::Do(Cmd::Minimize), 12., false),
                 (
+                    slots.max,
                     if maximized { "\u{e923}" } else { "\u{e922}" },
                     Action::Do(Cmd::Maximize),
                     12.,
                     false,
                 ),
-                ("\u{e8bb}", Action::Do(Cmd::Close), 11.5, true),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let x = right - 94. + 30. * i as f32 + slide_x;
+                (slots.close, "\u{e8bb}", Action::Do(Cmd::Close), 11.5, true),
+            ] {
                 draw_caption(
-                    rect(x, 13. - shift, 28., 24.),
+                    slot,
                     action,
                     glyph,
                     size,
@@ -199,5 +220,32 @@ mod tests {
         assert!(stage.hot.left > browse.hot.left);
         assert_eq!(browse.pill.right, 1290.);
         assert_eq!(stage.pill.right, 1290.);
+    }
+
+    #[test]
+    fn caption_slots_align_inside_pill_and_clear_resize_grips_for_all_states() {
+        for maximized in [false, true] {
+            for stage_open in [false, true] {
+                let layout = titlebar_layout(1300., stage_open, 1.);
+                let shift = if maximized { 3. } else { 0. };
+                let pill = Rect {
+                    top: layout.pill.top - shift,
+                    bottom: layout.pill.bottom - shift,
+                    ..layout.pill
+                };
+                let slots = caption_slots(1300., maximized, 1.);
+                assert_eq!(slots.min.right, slots.max.left);
+                assert_eq!(slots.max.right, slots.close.left);
+                for slot in [slots.min, slots.max, slots.close] {
+                    assert!(slot.left >= pill.left && slot.right <= pill.right);
+                    assert!(slot.top >= pill.top && slot.bottom <= pill.bottom);
+                    if !maximized {
+                        assert!(slot.top > crate::window_rect::RESIZE_GRIP);
+                        assert!(slot.right < 1300. - crate::window_rect::RESIZE_GRIP);
+                    }
+                }
+                assert_eq!(caption_slots(1300., maximized, 1.07), slots);
+            }
+        }
     }
 }

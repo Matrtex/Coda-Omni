@@ -63,6 +63,14 @@ fn update_notes_text(notes: &str) -> &str {
     }
 }
 
+fn animation_fps_desc(mode: crate::gpu::AnimationFps) -> &'static str {
+    match mode {
+        crate::gpu::AnimationFps::Fps60 => "60 Hz 省电模式 · 核显与续航推荐",
+        crate::gpu::AnimationFps::Fps120 => "120 Hz 均衡推荐 · 165 Hz 及以下原生同步，180 Hz+ 限顶约 120 Hz",
+        crate::gpu::AnimationFps::Native => "跟随屏幕原生刷新率 · 最高 240 Hz 极致顺滑",
+    }
+}
+
 fn runtime_channel_text(lab: bool) -> &'static str {
     if lab {
         "Windows x64 原生测试通道（独立曲库与插件目录）"
@@ -381,7 +389,7 @@ impl Scene {
 
         self.draw_section_title(m, top, "更多偏好与窗口行为")?;
         let card_top = top + SECTION_HEAD_H;
-        let card_h = stacked_card_height(5);
+        let card_h = stacked_card_height(6);
         if !visible_in_viewport(card_top, card_top + card_h, self.h) {
             return Ok(card_top + card_h + SECTION_GAP);
         }
@@ -448,6 +456,33 @@ impl Scene {
             );
             m.register(hit, Action::Do(cmd));
         }
+
+        self.draw_card_divider(m, ix, iw, stacked_divider_y(card_top, 4));
+        let fps = m.shell.prefs.animation_fps;
+        self.settings_pills_row(
+            m,
+            (ix, ir, stacked_row_y(card_top, 5), ROW_H),
+            "动画帧率",
+            animation_fps_desc(fps),
+            (28., 24.),
+            [
+                (
+                    "60 Hz",
+                    Cmd::AnimationFps(crate::gpu::AnimationFps::Fps60),
+                    fps == crate::gpu::AnimationFps::Fps60,
+                ),
+                (
+                    "120 Hz",
+                    Cmd::AnimationFps(crate::gpu::AnimationFps::Fps120),
+                    fps == crate::gpu::AnimationFps::Fps120,
+                ),
+                (
+                    "跟随屏幕原生",
+                    Cmd::AnimationFps(crate::gpu::AnimationFps::Native),
+                    fps == crate::gpu::AnimationFps::Native,
+                ),
+            ],
+        )?;
 
         Ok(card_top + card_h + SECTION_GAP)
     }
@@ -522,67 +557,5 @@ impl Scene {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::proxy::proxy_card_layout;
-
-    #[test]
-    fn settings_sections_match_wpf_vertical_rhythm() {
-        let general_card_top = 142. + SECTION_HEAD_H;
-        let general_card_h = stacked_card_height(4);
-        assert_eq!((general_card_top, general_card_h), (178., 268.));
-        assert_eq!(stacked_divider_y(general_card_top, 0), 246.);
-        assert_eq!(stacked_divider_y(general_card_top, 1), 312.);
-        assert_eq!(stacked_divider_y(general_card_top, 2), 378.);
-
-        let proxy_top = general_card_top + general_card_h + SECTION_GAP;
-        assert_eq!(proxy_top, 468.);
-        let proxy = proxy_card_layout(proxy_top, 928., true, false, 0);
-        assert_eq!((proxy.card_top, proxy.next_top), (504., 723.));
-        assert_eq!(proxy.next_top + SECTION_HEAD_H, 759.);
-    }
-
-    #[test]
-    fn settings_copy_avoids_legacy_hot_terms_and_covers_all_modes() {
-        assert!(close_behavior_desc(false, false).contains("每次关闭时询问"));
-        assert!(close_behavior_desc(true, false).contains("系统托盘"));
-        assert!(close_behavior_desc(false, true).contains("停止播放"));
-
-        let samples = [
-            update_status_text("", "0.1.16"),
-            update_status_text("已是最新版本", "0.1.16"),
-            update_notes_text("").to_owned(),
-            runtime_channel_text(false).to_owned(),
-            runtime_channel_text(true).to_owned(),
-        ];
-        let banned = [concat!("热", "更新"), concat!("热", "刷新")];
-        for text in samples {
-            for word in banned {
-                assert!(!text.contains(word), "包含禁用词: {text}");
-            }
-        }
-    }
-
-    #[test]
-    fn viewport_culling_skips_offscreen_elements() {
-        assert!(!visible_in_viewport(-40., 0., 840.));
-        assert!(!visible_in_viewport(840., 880., 840.));
-        assert!(visible_in_viewport(-10., 20., 840.));
-        assert!(visible_in_viewport(820., 860., 840.));
-        assert!(visible_in_viewport(178., 446., 840.));
-    }
-
-    #[test]
-    fn eco_glass_preference_defaults_false_and_persists() {
-        let mut m = Model::new();
-        assert!(!m.shell.prefs.eco_glass);
-        m.command(Cmd::Preferences(4));
-        assert!(m.shell.prefs.eco_glass);
-        let json = serde_json::to_string(&m.shell.prefs).unwrap();
-        let parsed: crate::shell::Prefs = serde_json::from_str(&json).unwrap();
-        assert!(parsed.eco_glass);
-        // 旧版配置缺少 eco_glass 字段时默认回退 false，保留独显完整液态玻璃。
-        let legacy: crate::shell::Prefs = serde_json::from_str("{}").unwrap();
-        assert!(!legacy.eco_glass);
-    }
-}
+#[path = "settings_tests.rs"]
+mod tests;

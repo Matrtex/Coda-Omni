@@ -134,6 +134,8 @@ pub enum Cmd {
     Quality(usize),
     Comments(bool),
     Preferences(u8),
+    AnimationFps(crate::gpu::AnimationFps),
+    CloudPlaylistReadOnly,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -154,26 +156,16 @@ pub struct Prefs {
     pub show_lyrics: bool,
     pub favorites_sort: crate::media::FavoriteSort,
     pub eco_glass: bool,
+    pub animation_fps: crate::gpu::AnimationFps,
 }
 impl Default for Prefs {
     fn default() -> Self {
         Self {
-            dark: true,
-            show_lyrics: true,
-            eco_glass: false,
-            tray: false,
-            exit: false,
-            pinned: false,
-            desktop: false,
-            hotkeys: false,
-            compact: false,
-            seconds: 0.,
-            offset: 0,
-            platform_qualities: Default::default(),
-            source: String::new(),
-            primary_source: String::new(),
-            source_order: Vec::new(),
-            favorites_sort: Default::default(),
+            dark: true, show_lyrics: true, eco_glass: false, tray: false, exit: false,
+            pinned: false, desktop: false, hotkeys: false, compact: false, seconds: 0.,
+            offset: 0, platform_qualities: Default::default(), source: String::new(),
+            primary_source: String::new(), source_order: Vec::new(),
+            favorites_sort: Default::default(), animation_fps: Default::default(),
         }
     }
 }
@@ -268,17 +260,8 @@ impl Shell {
     }
     pub fn moving(&self) -> bool {
         [
-            &self.chrome,
-            &self.detail_tools,
-            &self.fade,
-            &self.slide,
-            &self.lift,
-            &self.glow,
-            &self.scrub,
-            &self.thumb,
-            &self.stretch,
-            &self.volume,
-            &self.expansion,
+            &self.chrome, &self.detail_tools, &self.fade, &self.slide, &self.lift,
+            &self.glow, &self.scrub, &self.thumb, &self.stretch, &self.volume, &self.expansion,
         ]
         .iter()
         .any(|v| v.active())

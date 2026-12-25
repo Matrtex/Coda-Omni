@@ -174,11 +174,18 @@ pub(super) struct Stage {
     front: Option<Surface>,
     back: Option<Surface>,
     began: Option<Instant>,
+    revision: u64,
 }
 
 impl Stage {
     pub(super) fn has_pending(&self) -> bool {
         self.pending.is_some() || self.began.is_some()
+    }
+    pub(super) fn is_fading(&self) -> bool {
+        self.began.is_some()
+    }
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
     }
     /// 舞台关闭或进入演示态时清理残余淡变并排空后台结果，避免阻塞下次打开或拖住稳态休眠。
     pub(super) fn drain_closed(&mut self) {
@@ -243,6 +250,7 @@ impl Stage {
                         };
                         self.back = self.front.replace(next);
                         self.began = self.back.as_ref().map(|_| Instant::now());
+                        self.revision = self.revision.wrapping_add(1);
                         return Ok(true);
                     }
                 }
@@ -257,7 +265,11 @@ impl Stage {
             if missing {
                 self.began = None;
                 self.back = None;
-                return Ok(self.front.take().is_some());
+                let removed = self.front.take().is_some();
+                if removed {
+                    self.revision = self.revision.wrapping_add(1);
+                }
+                return Ok(removed);
             }
             if let Some(sample) = sample.filter(|_| self.pending.is_none()) {
                 if self.worker.is_none() {
@@ -274,6 +286,7 @@ impl Stage {
             if self.progress() >= 1. {
                 self.back = None;
                 self.began = None;
+                self.revision = self.revision.wrapping_add(1);
             }
             return Ok(true);
         }

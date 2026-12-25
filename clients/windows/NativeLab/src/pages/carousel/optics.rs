@@ -24,11 +24,12 @@ pub(crate) struct Cache {
     strip_stops: ID2D1GradientStopCollection,
     fade_stops: [ID2D1GradientStopCollection; 3],
     // 动态滚动期间直接在主画布上叠加左右边缘背景渐变，避免逐帧 PushLayer / CommandList / GaussianBlur。
-    motion_left: [ID2D1LinearGradientBrush; 2],
-    motion_right: [ID2D1LinearGradientBrush; 2],
+    pub(super) motion_left: [ID2D1LinearGradientBrush; 2],
+    pub(super) motion_right: [ID2D1LinearGradientBrush; 2],
     shade_brush: ID2D1LinearGradientBrush,
     strips: RefCell<Vec<CachedStrip>>,
     pub(crate) rows: super::row_cache::RowCache,
+    pub(crate) hstrips: super::hstrip_cache::HStripCache,
 }
 
 impl Cache {
@@ -127,6 +128,7 @@ impl Cache {
                 shade_brush,
                 strips: RefCell::new(Vec::new()),
                 rows: super::row_cache::RowCache::default(),
+                hstrips: super::hstrip_cache::HStripCache::default(),
             })
         }
     }
@@ -134,6 +136,7 @@ impl Cache {
     pub fn clear_strips(&self) {
         self.strips.borrow_mut().clear();
         self.rows.clear();
+        self.hstrips.clear();
     }
 }
 

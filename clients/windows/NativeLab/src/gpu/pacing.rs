@@ -1,4 +1,5 @@
-// 交换链帧延迟同步、等待句柄 RAII 与非 VSync 绝对截止防空转保护。
+// 交换链帧延迟同步、等待句柄 RAII、用户可选动画帧率档位与非 VSync 绝对截止防空转保护。
+use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
@@ -22,23 +23,85 @@ const VSYNC_LEAD_MARGIN: Duration = Duration::from_micros(700);
 /// 动画期未呈帧时的轻量防空转间隔。
 const SKIPPED_FRAME_GUARD: Duration = Duration::from_millis(2);
 
-/// 按显示器刷新率计算活跃动画的整数 VSync 分频：144/165 Hz 及以下保持原生 VSync，180 Hz+ 自动分频至 ~120 Hz。
-pub fn active_sync_interval(refresh_hz: u32) -> u32 {
-    if refresh_hz >= 180 {
-        ((refresh_hz + 60) / 120).clamp(2, 4)
-    } else {
-        1
+/// 设置页可选的动画帧率档位（支持旧配置缺省与未知字符串平滑回退 120 Hz 默认均衡档）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimationFps {
+    Fps60,
+    #[default]
+    Fps120,
+    Native,
+}
+
+impl<'de> Deserialize<'de> for AnimationFps {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer).unwrap_or_default();
+        Ok(match raw.trim().to_ascii_lowercase().as_str() {
+            "fps60" | "60" | "60hz" => Self::Fps60,
+            "native" | "240" | "240hz" => Self::Native,
+            _ => Self::Fps120,
+        })
     }
 }
 
-/// 180 Hz+ 高刷显示器返回约 120 Hz 的目标帧周期，确保即使 DWM 忽略 SyncInterval>1 仍稳定在 ~120 Hz。
-pub fn active_ceiling_period(refresh_hz: u32) -> Option<Duration> {
-    if refresh_hz < 180 {
-        return None;
+/// 按显示器刷新率与用户动画帧率档位计算活跃动画的整数 VSync 分频。
+pub fn active_sync_interval_for(refresh_hz: u32, mode: AnimationFps) -> u32 {
+    match mode {
+        AnimationFps::Native => 1,
+        AnimationFps::Fps120 => {
+            if refresh_hz >= 180 {
+                ((refresh_hz + 60) / 120).clamp(2, 4)
+            } else {
+                1
+            }
+        }
+        AnimationFps::Fps60 => {
+            if refresh_hz >= 90 {
+                ((refresh_hz + 30) / 60).clamp(2, 4)
+            } else {
+                1
+            }
+        }
     }
-    let divisor = active_sync_interval(refresh_hz);
-    let exact_us = (1_000_000u64 * u64::from(divisor)) / u64::from(refresh_hz);
-    Some(Duration::from_micros(exact_us.max(6_500)))
+}
+
+/// 计算当前刷新率与帧率档位下的活跃动画目标帧周期上限，`None` 表示不额外限顶（走原生 VSync）。
+pub fn active_ceiling_period_for(refresh_hz: u32, mode: AnimationFps) -> Option<Duration> {
+    match mode {
+        AnimationFps::Native => None,
+        AnimationFps::Fps120 => {
+            if refresh_hz < 180 {
+                return None;
+            }
+            let divisor = active_sync_interval_for(refresh_hz, mode);
+            let exact_us = (1_000_000u64 * u64::from(divisor)) / u64::from(refresh_hz);
+            Some(Duration::from_micros(exact_us.max(6_500)))
+        }
+        AnimationFps::Fps60 => {
+            if refresh_hz > 0 && refresh_hz <= 65 {
+                return None;
+            }
+            let exact_us = if refresh_hz >= 90 {
+                let divisor = active_sync_interval_for(refresh_hz, mode);
+                (1_000_000u64 * u64::from(divisor)) / u64::from(refresh_hz)
+            } else {
+                LOW_RATE_PERIOD.as_micros() as u64
+            };
+            Some(Duration::from_micros(exact_us.max(16_000)))
+        }
+    }
+}
+
+/// 按显示器刷新率计算默认 120 Hz 档位的整数 VSync 分频。
+#[cfg(test)]
+pub fn active_sync_interval(refresh_hz: u32) -> u32 {
+    active_sync_interval_for(refresh_hz, AnimationFps::Fps120)
+}
+
+/// 按显示器刷新率返回默认 120 Hz 档位的活跃动画目标帧周期上限。
+#[cfg(test)]
+pub fn active_ceiling_period(refresh_hz: u32) -> Option<Duration> {
+    active_ceiling_period_for(refresh_hz, AnimationFps::Fps120)
 }
 
 /// DXGI 帧延迟等待对象 RAII 封装，防止初始化中途失败或销毁时泄漏裸句柄。
@@ -133,6 +196,7 @@ pub fn pace_frame(last_present: Instant, min_ms: u32) {
 /// 分层刷新率节拍保护器：60/120/144 Hz 走原生 VSync，180 Hz+ 活跃动画稳态限顶 ~120 Hz，纯背景微动效降至 60 Hz。
 pub struct FramePacer {
     period: Duration,
+    mode: AnimationFps,
     active_ceiling: Option<Duration>,
     last_present: Option<Instant>,
     deadline: Option<Instant>,
@@ -149,6 +213,7 @@ impl FramePacer {
     pub fn with_period(period: Duration) -> Self {
         Self {
             period,
+            mode: AnimationFps::default(),
             active_ceiling: None,
             last_present: None,
             deadline: None,
@@ -158,10 +223,22 @@ impl FramePacer {
         }
     }
 
-    /// 按当前显示器刷新率更新活跃动画上限周期（返回推荐的 DXGI Present SyncInterval）。
+    /// 按当前显示器刷新率与动画帧率档位即时更新限顶周期并返回推荐 DXGI SyncInterval。
+    pub fn set_pacing(&mut self, refresh_hz: u32, mode: AnimationFps) -> u32 {
+        if self.mode != mode {
+            self.deadline = None;
+            self.fast_streak = 0;
+            self.unhealthy = false;
+        }
+        self.mode = mode;
+        self.active_ceiling = active_ceiling_period_for(refresh_hz, mode);
+        active_sync_interval_for(refresh_hz, mode)
+    }
+
+    /// 按当前显示器刷新率沿用现有帧率档位更新上限周期。
+    #[cfg(test)]
     pub fn set_display_hz(&mut self, refresh_hz: u32) -> u32 {
-        self.active_ceiling = active_ceiling_period(refresh_hz);
-        active_sync_interval(refresh_hz)
+        self.set_pacing(refresh_hz, self.mode)
     }
 
     pub fn reset_idle(&mut self) {
@@ -327,251 +404,5 @@ impl FramePacer {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pace_frame_returns_immediately_when_budget_elapsed() {
-        let past = Instant::now() - Duration::from_millis(32);
-        assert_eq!(frame_remaining_ms(past, 16), 0);
-        let start = Instant::now();
-        pace_frame(past, 16);
-        assert!(start.elapsed() < Duration::from_millis(10));
-    }
-
-    #[test]
-    fn frame_remaining_ms_reports_positive_budget_before_deadline() {
-        let now = Instant::now();
-        let rem = frame_remaining_ms(now, 16);
-        assert!((1..=16).contains(&rem));
-    }
-
-    #[test]
-    fn healthy_239hz_vsync_never_adds_extra_sleep() {
-        let mut pacer = FramePacer::new();
-        let t0 = Instant::now();
-        for i in 0..8u64 {
-            let start = t0 + Duration::from_micros(i * 4_184);
-            let end = start + Duration::from_micros(4_184);
-            let wait = pacer.record_frame(
-                start,
-                end,
-                true,
-                WaitOutcome::Signaled(Duration::from_micros(3_100)),
-            );
-            assert_eq!(wait, None);
-            assert_eq!(pacer.pending_wait(end), None);
-        }
-    }
-
-    #[test]
-    fn fast_600us_frame_does_not_stall_past_239hz_budget() {
-        let mut pacer = FramePacer::new();
-        let t0 = Instant::now();
-        // 空闲首帧：等待对象已就绪，渲染耗时 0.6ms，不得额外睡 4ms 导致超过 4.184ms。
-        let f1_start = t0 + Duration::from_millis(50);
-        let f1_end = f1_start + Duration::from_micros(600);
-        assert_eq!(
-            pacer.record_frame(
-                f1_start,
-                f1_end,
-                true,
-                WaitOutcome::Signaled(Duration::from_micros(10)),
-            ),
-            None
-        );
-
-        // 慢帧后的偶发 0.6ms 快帧也不得误触发 4ms 惩罚睡眠。
-        let slow_start = f1_end;
-        let slow_end = slow_start + Duration::from_millis(8);
-        assert_eq!(
-            pacer.record_frame(
-                slow_start,
-                slow_end,
-                true,
-                WaitOutcome::Signaled(Duration::from_micros(50)),
-            ),
-            None
-        );
-        let fast_start = slow_end;
-        let fast_end = fast_start + Duration::from_micros(600);
-        assert_eq!(
-            pacer.record_frame(
-                fast_start,
-                fast_end,
-                true,
-                WaitOutcome::Signaled(Duration::from_micros(10)),
-            ),
-            None
-        );
-
-        // 随后恢复正常 VSync 阻塞帧，连续计数清零。
-        let vsync_start = fast_end;
-        let vsync_end = vsync_start + Duration::from_micros(4_180);
-        assert_eq!(
-            pacer.record_frame(
-                vsync_start,
-                vsync_end,
-                true,
-                WaitOutcome::Signaled(Duration::from_micros(3_400)),
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn unthrottled_850us_spin_engages_absolute_deadline_and_resists_early_wake() {
-        let mut pacer = FramePacer::new();
-        let mut cursor = Instant::now();
-        let frame_cost = Duration::from_micros(850);
-
-        // 前两帧建立连续无背压观测，第三帧立即切入绝对截止兜底，避免 1000+ FPS 空转。
-        for _ in 0..2 {
-            let start = cursor;
-            cursor += frame_cost;
-            assert_eq!(
-                pacer.record_frame(
-                    start,
-                    cursor,
-                    true,
-                    WaitOutcome::Signaled(Duration::from_micros(10)),
-                ),
-                None
-            );
-        }
-
-        let start3 = cursor;
-        cursor += frame_cost;
-        let wait3 = pacer
-            .record_frame(
-                start3,
-                cursor,
-                true,
-                WaitOutcome::Signaled(Duration::from_micros(10)),
-            )
-            .expect("连续 0.85ms 无背压呈帧必须触发兜底等待");
-        // 按帧起点锚定绝对截止：4.167ms - 0.85ms = 3.317ms，绝不重置到帧尾。
-        assert_eq!(wait3, DEFAULT_FALLBACK_PERIOD - frame_cost);
-
-        // 中途被离散消息唤醒时，pending_wait 仍拒绝提前放行呈帧。
-        let early_wake = cursor + Duration::from_millis(1);
-        assert_eq!(
-            pacer.pending_wait(early_wake),
-            Some(wait3 - Duration::from_millis(1))
-        );
-
-        // 到达截止时刻后进入下一帧，因仍无 VSync 背压，继续稳态按 4.167ms 绝对周期节流。
-        let start4 = cursor + wait3;
-        assert_eq!(pacer.pending_wait(start4), None);
-        let end4 = start4 + frame_cost;
-        let wait4 = pacer
-            .record_frame(
-                start4,
-                end4,
-                true,
-                WaitOutcome::Signaled(Duration::from_micros(10)),
-            )
-            .expect("持续无背压应保持绝对截止节流");
-        assert_eq!(wait4, DEFAULT_FALLBACK_PERIOD - frame_cost);
-    }
-
-    #[test]
-    fn failed_handle_caps_unthrottled_frames_without_penalizing_blocking_present() {
-        let mut pacer = FramePacer::new();
-        let t0 = Instant::now();
-        // 句柄失效且 Present 无阻塞（0.85ms）：首帧立即按绝对截止补足至 4.167ms。
-        let end1 = t0 + Duration::from_micros(850);
-        assert_eq!(
-            pacer.record_frame(t0, end1, true, WaitOutcome::InvalidHandle),
-            Some(DEFAULT_FALLBACK_PERIOD - Duration::from_micros(850))
-        );
-
-        // 句柄失效但 Present(1,0) 自身已正常阻塞 4.184ms：零额外睡眠。
-        let start2 = t0 + Duration::from_millis(20);
-        let end2 = start2 + Duration::from_micros(4_184);
-        assert_eq!(
-            pacer.record_frame(start2, end2, true, WaitOutcome::Failed),
-            None
-        );
-    }
-
-    #[test]
-    fn wait_frame_reports_invalid_handle() {
-        assert_eq!(
-            wait_frame(&WaitableHandle::default(), 5),
-            WaitOutcome::InvalidHandle
-        );
-    }
-
-    #[test]
-    fn background_micro_animation_paces_at_60hz_and_promotes_immediately_on_interaction() {
-        let mut pacer = FramePacer::new();
-        let t0 = Instant::now();
-        let end = t0 + Duration::from_micros(600);
-        let wait = pacer
-            .record_frame_tiered(
-                t0,
-                end,
-                true,
-                WaitOutcome::Signaled(Duration::from_micros(300)),
-                false,
-            )
-            .expect("纯背景微动效应锁定 60 Hz 节拍");
-        assert_eq!(wait, LOW_RATE_PERIOD - Duration::from_micros(600));
-        assert!(pacer.pending_wait(end + Duration::from_millis(2)).is_some());
-
-        // 交互事件到来后立即升档至原生高刷，不得残留 60 Hz 等待。
-        pacer.promote_high_refresh();
-        assert_eq!(pacer.pending_wait(end + Duration::from_millis(2)), None);
-        let hi_start = end + Duration::from_millis(2);
-        let hi_end = hi_start + Duration::from_micros(4_184);
-        assert_eq!(
-            pacer.record_frame_tiered(
-                hi_start,
-                hi_end,
-                true,
-                WaitOutcome::Signaled(Duration::from_micros(3_200)),
-                true,
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn high_refresh_display_caps_active_animations_at_120hz_while_keeping_60_120_144_native() {
-        assert_eq!(active_sync_interval(60), 1);
-        assert_eq!(active_sync_interval(120), 1);
-        assert_eq!(active_sync_interval(144), 1);
-        assert_eq!(active_sync_interval(239), 2);
-        assert_eq!(active_sync_interval(240), 2);
-        assert_eq!(active_sync_interval(360), 3);
-        assert_eq!(active_ceiling_period(144), None);
-
-        let mut pacer = FramePacer::new();
-        assert_eq!(pacer.set_display_hz(239), 2);
-        let t0 = Instant::now();
-        // 情况 A：Present(2, 0) 已等待完整 2 个 VBlank（8.368 ms），零额外睡眠。
-        assert_eq!(
-            pacer.record_frame_tiered(
-                t0,
-                t0 + Duration::from_micros(8_368),
-                true,
-                WaitOutcome::Signaled(Duration::from_micros(7_800)),
-                true,
-            ),
-            None
-        );
-        // 情况 B：DWM 只等待 1 个 VBlank（4.184 ms），补足至第 2 个 VBlank 前 0.7 ms 唤醒（~119.5 Hz）。
-        let t1 = t0 + Duration::from_millis(20);
-        let wait = pacer
-            .record_frame_tiered(
-                t1,
-                t1 + Duration::from_micros(4_184),
-                true,
-                WaitOutcome::Signaled(Duration::from_micros(3_500)),
-                true,
-            )
-            .expect("239 Hz 单 VBlank 呈帧应补足至 ~120 Hz");
-        assert!(wait >= Duration::from_micros(3_000) && wait <= Duration::from_micros(4_200));
-    }
-}
+#[path = "pacing_tests.rs"]
+mod tests;

@@ -68,10 +68,15 @@ fn stage_layout_b3_enlarges_cover_aligns_bottom_dock_and_clamps_droplets() {
     assert_eq!(dur.right, layout.body_right);
     assert!(dur.left < layout.body_right);
 
-    // 2. 紧凑窗口 (900×640) 与宽屏 (1920×1080)：水珠浮层均完整夹紧在视口内。
+    // 2. 紧凑窗口 (900×640) 与宽屏全屏 (1920×1080)：宽屏平滑放宽版心与封面，音质浮层避开曲名区且完整夹紧。
+    let wide = StageLayout::compute(1920., 1080.);
+    assert!(wide.body_right - wide.body_left > 1450. && wide.body_right - wide.body_left <= 1680.);
+    assert!(wide.side > 480. && wide.side <= 540.);
+    let wide_qp = StageLayout::quality_popover(1920., 1080., 6);
+    assert!(wide_qp.top >= wide.top + 54. + 7., "宽屏音质浮层应让开封面底缘与曲名区");
     for (w, h) in [(900., 640.), (1920., 1080.)] {
         let l = StageLayout::compute(w, h);
-        assert!(l.side >= 260. && l.side <= 408.);
+        assert!(l.side >= 260. && l.side <= 540.);
         let qp = StageLayout::quality_popover(w, h, 8);
         let vp = l.volume_droplet(w, h);
         let tp = l.tools_droplet(w, h);
@@ -203,6 +208,17 @@ fn stage_mode_glyphs_badges_and_quality_label_match_wpf() {
     m.online.qualities.push("lossless".into());
     m.online.supports_quality_switch = true;
     assert!(controls::has_quality_menu(&m, true));
+    // 原始接口音质键（jyeffect/jymaster/sky/exhigh/flac24bit 等）无论是否已拉取目录均须中文显示。
+    for (raw, expected) in [
+        ("jyeffect", "高清臻音"),
+        ("jymaster", "母带"),
+        ("sky", "全景声"),
+        ("exhigh", "极高"),
+        ("flac24bit", "Hi-Res"),
+    ] {
+        m.online.current_quality_id = raw.into();
+        assert_eq!(controls::quality_badge_text(&m, true), expected);
+    }
 }
 
 #[test]
@@ -370,18 +386,8 @@ fn adaptive_backdrop_on_silent_files() -> Result<()> {
     let window = unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         Window(CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("STATIC"),
-            w!("Stage"),
-            WS_OVERLAPPEDWINDOW,
-            0,
-            0,
-            1300,
-            840,
-            None,
-            None,
-            None,
-            None,
+            WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Stage"), WS_OVERLAPPEDWINDOW,
+            0, 0, 1300, 840, None, None, None, None,
         )?)
     };
     let mut scene = Scene::new(window.0, 1300, 840, 96)?;
@@ -495,18 +501,8 @@ fn b3_stage_and_droplets_render_cleanly_on_gpu() -> Result<()> {
     let window = unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         Window(CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            w!("STATIC"),
-            w!("StageB3"),
-            WS_OVERLAPPEDWINDOW,
-            0,
-            0,
-            1300,
-            840,
-            None,
-            None,
-            None,
-            None,
+            WINDOW_EX_STYLE::default(), w!("STATIC"), w!("StageB3"), WS_OVERLAPPEDWINDOW,
+            0, 0, 1300, 840, None, None, None, None,
         )?)
     };
     let out = std::env::var_os("CODA_STAGE_B3_OUT").map(PathBuf::from);

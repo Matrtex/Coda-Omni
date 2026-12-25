@@ -19,6 +19,27 @@ pub(crate) fn play_mode_glyph(mode: PlayMode) -> &'static str {
     }
 }
 
+/// 将常见协议/插件原始音质键统一映射为规范中文展示名，杜绝 `jyeffect` 等内部键名直接露出。
+pub(crate) fn localized_quality_label<'a>(id: &'a str, label: &'a str) -> &'a str {
+    let trimmed_id = id.trim();
+    let trimmed_label = label.trim();
+    if !trimmed_label.is_empty() && !trimmed_label.eq_ignore_ascii_case(trimmed_id) {
+        return trimmed_label;
+    }
+    match trimmed_id.to_ascii_lowercase().as_str() {
+        "standard" | "128k" | "low" => "标准",
+        "higher" | "192k" | "medium" => "较高",
+        "exhigh" | "high" | "320k" | "hq" => "极高",
+        "lossless" | "sq" | "flac" => "无损",
+        "hires" | "hr" | "hi-res" | "hi_res" | "flac24bit" => "Hi-Res",
+        "jyeffect" | "effect" | "surround" => "高清臻音",
+        "sky" | "atmos" | "dolby" | "spatial" | "immersive" => "全景声",
+        "jymaster" | "master" => "母带",
+        _ if !trimmed_label.is_empty() => trimmed_label,
+        _ => trimmed_id,
+    }
+}
+
 pub(super) fn quality_badge_text(m: &Model, remote: bool) -> String {
     if !remote {
         return "本地播放".into();
@@ -33,11 +54,21 @@ pub(super) fn quality_badge_text(m: &Model, remote: bool) -> String {
             .online
             .quality_options
             .iter()
-            .find(|o| o.id == current_id && !o.label.is_empty())
+            .find(|o| o.id.eq_ignore_ascii_case(current_id))
         {
-            return opt.label.clone();
+            return localized_quality_label(&opt.id, &opt.label).to_owned();
         }
-        return current_id.to_owned();
+        let id = m.display_index();
+        if let Some(level) = m
+            .shell
+            .streams
+            .get(&id)
+            .and_then(|s| m.online.plugins.iter().find(|p| p.id == s.source))
+            .and_then(|p| p.levels.iter().find(|l| l.id.eq_ignore_ascii_case(current_id)))
+        {
+            return localized_quality_label(&level.id, &level.label).to_owned();
+        }
+        return localized_quality_label(current_id, "").to_owned();
     }
     "自动音质".into()
 }

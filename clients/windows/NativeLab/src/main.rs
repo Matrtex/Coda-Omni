@@ -116,7 +116,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
+        WM_NCLBUTTONDOWN if platform::CUSTOM.get() && wp.0 == HTMAXBUTTON as usize => {
+            window_loop::set_nc_max_pressed(true);
+            return LRESULT(0);
+        }
+        WM_NCLBUTTONUP if platform::CUSTOM.get() && wp.0 == HTMAXBUTTON as usize => {
+            if window_loop::take_nc_max_pressed() {
+                let _ = PostMessageW(Some(hwnd), window_loop::NC_MAXIMIZE, WPARAM(0), LPARAM(0));
+            }
+            return LRESULT(0);
+        }
         windows::Win32::UI::Controls::WM_MOUSELEAVE | WM_NCMOUSELEAVE => {
+            window_loop::set_nc_max_pressed(false);
             let _ = PostMessageW(Some(hwnd), POINTER_LEAVE, WPARAM(0), LPARAM(0));
         }
         WM_NCCALCSIZE if platform::CUSTOM.get() => return LRESULT(0),
@@ -131,15 +142,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_DPICHANGED => {
             let r = &*(lp.0 as *const RECT);
-            let _ = SetWindowPos(
-                hwnd,
-                None,
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+            let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE if wp.0 != SIZE_MINIMIZED as usize => {
@@ -169,6 +172,7 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, w: f32, h: f32, inset: 
     let y = (msg.lParam.0 >> 16) as i16 as f32 * scale - inset;
     match msg.message {
         platform::CLOSE => m.command(shell::Cmd::Close),
+        window_loop::NC_MAXIMIZE => m.command(shell::Cmd::Maximize),
         WM_HOTKEY => match msg.wParam.0 {
             81 => m.click(Action::Toggle),
             82 => m.click(Action::Step(-1)),
@@ -292,6 +296,7 @@ fn interactive(
     let mut zero_paced = Instant::now() - Duration::from_millis(16);
     let mut size = (0u32, 0u32, 96u32, false);
     let mut display_hz = (0u32, Instant::now() - Duration::from_secs(2));
+    let mut applied_fps: Option<gpu::AnimationFps> = None;
     let mut dwm_light: Option<bool> = None;
     let mut scene: Option<Scene> = None;
     let mut redraw = true;
@@ -451,6 +456,7 @@ fn interactive(
                     Ok(next) => {
                         scene = Some(next);
                         display_hz.0 = 0;
+                        applied_fps = None;
                     }
                     Err(e) if failed => return Err(e),
                     Err(_) => {
@@ -465,13 +471,18 @@ fn interactive(
             dirty = true;
         }
         let Some(s) = &mut scene else { continue };
+        let wanted_fps = m.shell.prefs.animation_fps;
         if display_hz.0 == 0 || display_hz.1.elapsed() >= Duration::from_secs(1) {
             let hz = window_rect::monitor_refresh_hz(hwnd);
             display_hz.1 = Instant::now();
             if hz != display_hz.0 {
                 display_hz.0 = hz;
-                s.gpu.set_sync_interval(pacer.set_display_hz(hz));
+                applied_fps = None;
             }
+        }
+        if applied_fps != Some(wanted_fps) {
+            s.gpu.set_sync_interval(pacer.set_pacing(display_hz.0, wanted_fps));
+            applied_fps = Some(wanted_fps);
         }
         if m.high_refresh_animated() {
             pacer.promote_high_refresh();
@@ -576,12 +587,7 @@ fn main() -> std::process::ExitCode {
             eprintln!("{e:?}");
         } else {
             unsafe {
-                MessageBoxW(
-                    None,
-                    &HSTRING::from(e.to_string()),
-                    w!("Coda-Omni 初始化失败"),
-                    MB_ICONERROR,
-                );
+                MessageBoxW(None, &HSTRING::from(e.to_string()), w!("Coda-Omni 初始化失败"), MB_ICONERROR);
             }
         }
         return std::process::ExitCode::FAILURE;

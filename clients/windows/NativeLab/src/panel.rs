@@ -204,10 +204,7 @@ impl Scene {
                 let base = StageLayout::quality_popover(right, height, quality_count);
                 scaled(base, 0.88 + 0.12 * slide, -10. * (1. - slide))
             }
-            Add(_) => centered(
-                341.,
-                (135. + m.media.playlists.len() as f32 * 39.).min(height - 110.),
-            ),
+            Add(i) => centered(364., add_panel_height(m, i, height)),
             Disclaimer => centered(495., 270.),
             Sleep => centered(294., 300.),
             _ => centered(369., 184.),

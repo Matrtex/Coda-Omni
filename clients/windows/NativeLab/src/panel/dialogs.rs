@@ -365,6 +365,85 @@ pub(super) fn render_confirm_body(
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CloudPlaylistEntry {
+    pub name: String,
+    pub source_name: String,
+    pub track_count: Option<u64>,
+}
+
+/// 筛选与当前账号声源（及待加入曲目来源）匹配的云端自建歌单，保证与侧栏「创建的歌单」一致。
+pub(super) fn matching_cloud_created_playlists(
+    m: &Model,
+    track_idx: usize,
+) -> Vec<CloudPlaylistEntry> {
+    use std::collections::HashMap;
+    let selected = m.online.selected.trim();
+    let aggregate = selected.is_empty() || selected.eq_ignore_ascii_case("aggregate");
+    let track_source = m.shell.streams.get(&track_idx).map(|s| s.source.as_str());
+    let eligible: HashMap<&str, (usize, &str)> = m
+        .online
+        .plugins
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| {
+            p.enabled
+                && !p.lx
+                && p.logged_in
+                && (aggregate || p.id == selected || track_source == Some(p.id.as_str()))
+        })
+        .map(|(rank, p)| {
+            let name = if p.name.trim().is_empty() {
+                p.id.as_str()
+            } else {
+                p.name.as_str()
+            };
+            (p.id.as_str(), (rank, name))
+        })
+        .collect();
+    if eligible.is_empty() {
+        return Vec::new();
+    }
+    let mut rows: Vec<(usize, usize, CloudPlaylistEntry)> = Vec::new();
+    for (idx, shelf) in m.online.shelves.iter().enumerate() {
+        if !shelf.account
+            || shelf.kind != "playlist"
+            || shelf.id.trim().is_empty()
+            || shelf.name.trim().is_empty()
+        {
+            continue;
+        }
+        let group = shelf.group.trim();
+        if !group.is_empty() && group != "创建的歌单" {
+            continue;
+        }
+        let Some(&(rank, source_name)) = eligible.get(shelf.source.as_str()) else {
+            continue;
+        };
+        rows.push((
+            rank,
+            idx,
+            CloudPlaylistEntry {
+                name: shelf.name.clone(),
+                source_name: source_name.to_owned(),
+                track_count: shelf.track_count,
+            },
+        ));
+    }
+    rows.sort_by_key(|(rank, idx, _)| (*rank, *idx));
+    rows.into_iter().map(|(_, _, entry)| entry).collect()
+}
+
+/// 计算「加入歌单」弹窗理想高度：同时涵盖新建键、本机歌单与云端自建歌单分区并夹紧在视口内。
+pub(super) fn add_panel_height(m: &Model, track_idx: usize, viewport_h: f32) -> f32 {
+    let cloud = matching_cloud_created_playlists(m, track_idx);
+    let mut h = 135. + m.media.playlists.len() as f32 * 39.;
+    if !cloud.is_empty() {
+        h += 34. + cloud.len() as f32 * 40.;
+    }
+    h.min((viewport_h - 110.).max(180.))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_menu_ops_body(
     p: &Paint,
@@ -376,24 +455,104 @@ pub(super) fn render_menu_ops_body(
     t: &mut f32,
     start: f32,
 ) -> Result<()> {
+    if let Panel::Add(i) = panel {
+        let light = m.light;
+        let (fg, fg_a) = glass::ink(light, false);
+        let (sub, sub_a) = glass::ink(light, true);
+        if *t + 35. > start && *t < r.bottom {
+            label(p, m, rect(x, *t, w, 32.), "＋  新建本地歌单", Cmd::Input(Edit::Create))?;
+        }
+        *t += 39.;
+        for j in 0..m.media.playlists.len() {
+            let row = rect(x, *t, w, 34.);
+            if row.bottom > start && row.top < r.bottom {
+                let name = m.media.playlists[j].name.clone();
+                let count_label = format!("{} 首", m.media.playlists[j].tracks.len());
+                let action = Action::Do(Cmd::Add(j, i));
+                let (face, hover, press) = m.effect(Kind::Row, action, row);
+                p.fill(
+                    face,
+                    10.,
+                    fg,
+                    0.055 + hover * 0.06 + press * 0.08,
+                );
+                p.text(
+                    &name,
+                    rect(face.left + 12., face.top, (w - 76.).max(1.), 34.),
+                    12.5,
+                    Text,
+                    fg,
+                    fg_a,
+                )?;
+                p.text(
+                    &count_label,
+                    rect(face.right - 56., face.top, 46., 34.),
+                    11.,
+                    Center,
+                    sub,
+                    sub_a,
+                )?;
+                m.register(row, action);
+            }
+            *t += 39.;
+        }
+        let cloud = matching_cloud_created_playlists(m, i);
+        if !cloud.is_empty() {
+            if *t + 26. > start && *t < r.bottom {
+                p.fill(rect(x, *t + 4., w, 0.7), 0., fg, if light { 0.08 } else { 0.12 });
+                p.text(
+                    &format!("云端创建的歌单（{}）· 只读同步", cloud.len()),
+                    rect(x + 2., *t + 10., w - 4., 18.),
+                    11.,
+                    Bold,
+                    sub,
+                    sub_a,
+                )?;
+            }
+            *t += 32.;
+            for entry in cloud {
+                let row = rect(x, *t, w, 34.);
+                if row.bottom > start && row.top < r.bottom {
+                    let action = Action::Do(Cmd::CloudPlaylistReadOnly);
+                    let (face, hover, _) = m.effect(Kind::Row, action, row);
+                    p.fill(face, 10., fg, 0.035 + hover * 0.04);
+                    let badge = match entry.track_count.filter(|&n| n > 0) {
+                        Some(n) => format!("{n} 首 · 只读"),
+                        None => format!("{} · 只读", entry.source_name),
+                    };
+                    let badge_w = (badge.chars().count() as f32 * 8.2 + 12.).min(108.);
+                    p.text(
+                        &entry.name,
+                        rect(face.left + 12., face.top, (w - badge_w - 20.).max(1.), 34.),
+                        12.5,
+                        Text,
+                        fg,
+                        fg_a * 0.74,
+                    )?;
+                    p.text(
+                        &badge,
+                        rect(face.right - badge_w - 8., face.top, badge_w, 34.),
+                        10.5,
+                        Center,
+                        sub,
+                        sub_a * 0.85,
+                    )?;
+                    m.register(row, action);
+                }
+                *t += 39.;
+            }
+        }
+        return Ok(());
+    }
     let mut ops: Vec<(String, Cmd)> = vec![];
-    match panel {
-        Panel::Add(i) => {
-            ops.push(("新建歌单".into(), Cmd::Input(Edit::Create)));
-            for (j, l) in m.media.playlists.iter().enumerate() {
-                ops.push((l.name.clone(), Cmd::Add(j, i)));
-            }
+    if panel == Panel::Sleep {
+        for n in [15, 30, 45, 60, 90] {
+            ops.push((format!("{n} 分钟后停止"), Cmd::Sleep(n)));
         }
-        Panel::Sleep => {
-            for n in [15, 30, 45, 60, 90] {
-                ops.push((format!("{n} 分钟后停止"), Cmd::Sleep(n)));
-            }
-            ops.push((
-                format!("取消定时  ·  剩余 {} 分钟", m.media.sleep_left()),
-                Cmd::Sleep(0),
-            ));
-        }
-        _ => {}
+        ops.push((
+            format!("取消定时  ·  剩余 {} 分钟", m.media.sleep_left()),
+            Cmd::Sleep(0),
+        ));
     }
     for (s, c) in ops {
         if *t + 35. > start && *t < r.bottom {

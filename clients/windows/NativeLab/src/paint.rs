@@ -184,8 +184,10 @@ impl Paint {
         }
         unsafe {
             self.brush.SetColor(&rgba(col, a));
-            // 仅直角和完全收拢的胶囊可直接使用系统图元，其他尺寸与封面裁剪共用曲线。
-            if radius <= 0.05 || radius >= half {
+            // 直角填充直走 FillRectangle 硬件快路径，避免 FillRoundedRectangle 额外细分开销。
+            if radius <= 0.05 && !edge {
+                self.dc.FillRectangle(&r, &self.brush);
+            } else if radius <= 0.05 || radius >= half {
                 let t = if radius <= 0.05 { 0. } else { half };
                 let shape = D2D1_ROUNDED_RECT {
                     rect: r,
@@ -381,6 +383,9 @@ impl Paint {
         let key = (id % 6, backdrop);
         let mut images = self.art.borrow_mut();
         let bitmap = if let Some(image) = self.albums.bitmap(id, backdrop) {
+            if !backdrop {
+                self.albums.pin_if_loaded(id);
+            }
             image
         } else {
             match images.entry(key) {

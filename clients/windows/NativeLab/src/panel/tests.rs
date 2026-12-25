@@ -190,3 +190,57 @@ fn track_context_menu_records_right_click_anchor_and_passes_through_outside_inpu
     assert_eq!(m.target, before);
     assert!(m.shell.scroll_to > 0.);
 }
+
+#[test]
+fn add_to_playlist_modal_lists_matching_cloud_created_playlists_and_handles_readonly() {
+    use crate::online::{Plugin, Shelf};
+
+    let mut m = Model::new();
+    let mut pl = Plugin::default();
+    pl.id = "cloud_a".into();
+    pl.name = "云音乐A".into();
+    pl.enabled = true;
+    pl.logged_in = true;
+    m.online.plugins.push(pl);
+
+    for i in 0..11 {
+        let mut s = Shelf::default();
+        s.source = "cloud_a".into();
+        s.id = format!("c-{i}");
+        s.kind = "playlist".into();
+        s.account = true;
+        s.group = "创建的歌单".into();
+        s.name = format!("我的歌单 {i}");
+        s.track_count = Some(20 + i as u64);
+        m.online.shelves.push(s);
+    }
+    let mut fav = Shelf::default();
+    fav.source = "cloud_a".into();
+    fav.id = "f-1".into();
+    fav.kind = "playlist".into();
+    fav.account = true;
+    fav.group = "收藏的歌单".into();
+    fav.name = "别人创建的歌单".into();
+    m.online.shelves.push(fav);
+
+    let matched = matching_cloud_created_playlists(&m, 0);
+    assert_eq!(matched.len(), 11);
+    assert_eq!(matched[0].name, "我的歌单 0");
+    assert_eq!(matched[0].source_name, "云音乐A");
+    assert!(add_panel_height(&m, 0, 840.) > 400.);
+
+    // 点击云端只读歌单给出清晰提示而不崩溃。
+    m.command(Cmd::CloudPlaylistReadOnly);
+    assert!(m.shell.ttl > 0. && m.shell.toast.contains("本地歌单"));
+}
+
+#[test]
+fn quality_rows_localize_raw_api_keys_even_without_plugin_labels() {
+    let mut m = Model::new();
+    m.online.current_quality_id = "jyeffect".into();
+    m.online.qualities = vec!["standard".into(), "exhigh".into(), "jyeffect".into(), "jymaster".into()];
+    let rows = build_quality_rows(&m);
+    let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+    assert_eq!(labels, ["标准", "极高", "高清臻音", "母带"]);
+    assert!(rows[2].selected);
+}

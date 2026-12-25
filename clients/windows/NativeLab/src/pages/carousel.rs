@@ -3,6 +3,7 @@ use super::*;
 use std::time::{Duration, Instant};
 mod cards;
 mod collection;
+mod hstrip_cache;
 pub(crate) mod optics;
 mod play_button;
 mod row_cache;

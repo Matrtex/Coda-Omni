@@ -300,3 +300,94 @@ fn home_scroll_retains_sidebar_eliminates_copies_and_caches_rows() -> Result<()>
     assert_eq!(fade_st.regional_copies, 0);
     Ok(())
 }
+
+#[test]
+#[ignore = "验证水平条带与舞台静态层缓存零启动预分配、高命中率及切歌/水珠/缩放失效"]
+fn hstrip_and_stage_layer_caches_build_lazily_hit_and_invalidate() -> Result<()> {
+    use crate::{
+        model::{Action, Model, Page},
+        online::{Plugin, Shelf},
+        stage::droplet::StageDroplet,
+        shell::Cmd,
+        view::Scene,
+        window_rect::FrameLayout,
+    };
+
+    let window = create_composition_window()?;
+    let layout = FrameLayout::new(1300, 840, 96, true, false);
+    let mut scene = Scene::new_for_layout(window.0, layout)?;
+    let mut m = Model::fixture();
+    m.light = false;
+    m.navigate(Page::Home);
+    let mut pl = Plugin::default();
+    pl.id = "alpha".into();
+    pl.name = "云声源".into();
+    pl.enabled = true;
+    m.online.plugins.push(pl);
+    for i in 0..12 {
+        let mut s = Shelf::default();
+        s.id = format!("rec-{i}");
+        s.name = format!("推荐歌单 {i}");
+        s.kind = "playlist".into();
+        s.source = "alpha".into();
+        m.online.shelves.push(s);
+    }
+    m.scroll = 140.;
+    m.target = 140.;
+    m.cursor = (520., 280.);
+    m.tick(0.0);
+    scene.frame(&mut m, None)?;
+
+    // 1. 零启动预分配：静止首帧不得提前构造水平条带或舞台静态层缓存。
+    assert_eq!(scene.p.carousel_optics.hstrips.stats(), (0, 0));
+    assert_eq!(scene.stage_cache.stats(), (0, 0));
+
+    // 2. 活跃横向滚动：首帧懒构建 1 张条带，后续帧全命中缓存。
+    assert!(m.carousel_wheel(1.0, scene.h, true));
+    for _ in 0..8 {
+        m.tick(0.016);
+        scene.frame(&mut m, None)?;
+    }
+    let (h_hits, h_misses) = scene.p.carousel_optics.hstrips.stats();
+    assert!(h_misses >= 1 && h_hits >= 5, "水平条带缓存应懒构建并持续命中: ({h_hits}, {h_misses})");
+
+    // 3. 打开舞台进入稳态歌词动画：首帧懒构建静态层，后续帧持续命中；切歌/开水珠/缩放自动失效。
+    m.click(Action::Toggle);
+    m.click(Action::Stage);
+    for _ in 0..40 {
+        m.tick(0.016);
+    }
+    for _ in 0..6 {
+        m.tick(0.016);
+        scene.frame(&mut m, None)?;
+    }
+    let (s_hits, s_misses) = scene.stage_cache.stats();
+    assert_eq!(s_misses, 1, "稳态舞台动画应仅懒构建 1 次静态底图");
+    assert_eq!(s_hits, 5, "后续 5 帧舞台歌词动画应全部命中静态底图缓存");
+
+    // 切歌并收敛后必须重建静态底图，不得残留旧封面。
+    m.click(Action::Step(1));
+    for _ in 0..25 {
+        m.tick(0.016);
+    }
+    scene.frame(&mut m, None)?;
+    let (_, s_misses_after_track) = scene.stage_cache.stats();
+    assert_eq!(s_misses_after_track, 2, "切歌后必须失效并重建舞台静态底图");
+
+    // 打开液态玻璃水珠时绕过静态层缓存，不误命中。
+    m.command(Cmd::StageDroplet(StageDroplet::Tools));
+    m.tick(0.016);
+    let before_drop = scene.stage_cache.stats();
+    scene.frame(&mut m, None)?;
+    assert_eq!(scene.stage_cache.stats(), before_drop, "水珠可见期间应回退实时渲染");
+
+    // 缩放窗口自动清空两类缓存。
+    scene.resize(FrameLayout::new(1400, 900, 96, true, false))?;
+    m.command(Cmd::CloseDroplet);
+    for _ in 0..25 {
+        m.tick(0.016);
+    }
+    scene.frame(&mut m, None)?;
+    assert_eq!(scene.stage_cache.stats().1, 3, "缩放后应重建匹配新分辨率的舞台静态底图");
+    Ok(())
+}

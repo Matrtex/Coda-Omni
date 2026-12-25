@@ -102,21 +102,16 @@ pub(super) fn tools_has_active_indicator(m: &Model) -> bool {
         )
 }
 
-pub(super) fn render_bottom_dock(
+pub(super) fn render_bottom_progress(
     p: &Paint,
     m: &mut Model,
     layout: &StageLayout,
     theme: Theme,
-    id: usize,
     current: bool,
+    dim: f32,
 ) -> Result<()> {
     let light = theme.light;
     let ink = theme.ink;
-    let hover_tint = if light { 0x141620 } else { 0xffffff };
-    let droplet_active = m.shell.droplet.active_if_visible();
-    let dim = if droplet_active.is_some() { 0.72 } else { 1.0 };
-
-    // 1. 顶部全宽细进度条 + 双端等宽时间，直接落于连续舞台画布（零背景板）。
     let elapsed_label = time(m.time());
     stage_text(
         p,
@@ -145,6 +140,22 @@ pub(super) fn render_bottom_dock(
             0.14,
         );
     }
+    Ok(())
+}
+
+pub(super) fn render_bottom_controls_static(
+    p: &Paint,
+    m: &mut Model,
+    layout: &StageLayout,
+    theme: Theme,
+    id: usize,
+    current: bool,
+    dim: f32,
+) -> Result<()> {
+    let light = theme.light;
+    let ink = theme.ink;
+    let hover_tint = if light { 0x141620 } else { 0xffffff };
+    let droplet_active = m.shell.droplet.active_if_visible();
     let dur_label = time(m.duration());
     stage_text(
         p,
@@ -278,4 +289,21 @@ pub(super) fn render_bottom_dock(
     }
 
     Ok(())
+}
+
+pub(super) fn render_bottom_dock(
+    p: &Paint,
+    m: &mut Model,
+    layout: &StageLayout,
+    theme: Theme,
+    id: usize,
+    current: bool,
+) -> Result<()> {
+    let dim = if m.shell.droplet.active_if_visible().is_some() {
+        0.72
+    } else {
+        1.0
+    };
+    render_bottom_progress(p, m, layout, theme, current, dim)?;
+    render_bottom_controls_static(p, m, layout, theme, id, current, dim)
 }

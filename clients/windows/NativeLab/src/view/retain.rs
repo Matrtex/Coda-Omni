@@ -11,6 +11,25 @@ use crate::{
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+/// 将当前可见曲目热点对应的本地/在线封面排入解码并驻留，避免模态弹层清空热点前导致封面被淘汰。
+pub(crate) fn queue_hotspot_covers(p: &Paint, m: &mut Model, w: f32, h: f32) {
+    for (r, a) in m.hotspots.iter().rev() {
+        if let Action::Select(i)
+        | Action::Do(crate::shell::Cmd::Play(i) | crate::shell::Cmd::QueuePlay(i)) = a
+        {
+            if r.bottom > 0. && r.top < h && r.left < w && r.right > r.left {
+                if let Some(url) = m.shell.covers.get(i) {
+                    if let Some(path) = m.online.cover(url) {
+                        p.queue_path(*i, &path);
+                    }
+                } else {
+                    p.queue_cover(m, *i);
+                }
+            }
+        }
+    }
+}
+
 pub(crate) struct RetainedSidebar {
     pub key: u64,
     pub seam_x: f32,

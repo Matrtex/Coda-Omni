@@ -4,6 +4,8 @@ mod header;
 mod titlebar;
 
 pub(crate) use cloud::{account_summary, group_key};
+#[cfg(test)]
+pub(crate) use titlebar::caption_slots;
 
 use crate::{
     glass::Variant,
@@ -97,16 +99,14 @@ fn nav_visual(r: Rect, hover: f32, press: f32) -> (f32, Rect) {
 
 impl Scene {
     pub fn workspace(&mut self, m: &mut Model, grain_left: f32) -> Result<()> {
-        if grain_left > 240.0 {
-            self.p.clip(rect(grain_left, 0., (self.w - grain_left).max(0.), self.h));
-        }
-        self.p.poster_grain(
-            rect(240., 0., self.w - 240., self.h),
-            m.light,
-            if m.light { 0.052 } else { 0.068 },
-        );
-        if grain_left > 240.0 {
-            self.p.unclip();
+        let left = grain_left.max(240.0);
+        let width = (self.w - left).max(0.);
+        if width > 0. {
+            self.p.poster_grain(
+                rect(left, 0., width, self.h),
+                m.light,
+                if m.light { 0.052 } else { 0.068 },
+            );
         }
         match m.page {
             Page::Wall => self.wall(m)?,

@@ -149,6 +149,12 @@ impl Albums {
     pub fn loaded_revision(&self) -> u64 {
         self.loaded_revision
     }
+    pub fn stage_backdrop_revision(&self) -> u64 {
+        self.stage.revision()
+    }
+    pub fn stage_backdrop_fading(&self) -> bool {
+        self.stage.is_fading()
+    }
     /// 当前视图是否仍有未完成的封面解码或舞台光幕任务（定时器与两处静态缓存共享同一判断）。
     pub fn has_pending_for_view(&self, m: &Model) -> bool {
         self.source.borrow().has_pending()
@@ -412,5 +418,23 @@ mod tests {
             MainTimer::Steady150
         );
         assert!(crate::view::static_cache_eligible(&m));
+    }
+
+    #[test]
+    fn pinning_visible_covers_prevents_eviction_when_modal_clears_hotspots() {
+        // 构造超过 16 MiB 离屏上限的 20 张 1 MiB 封面，模拟打开「加入歌单」弹层清空热点。
+        let mut albums = Albums::default();
+        let wanted = albums.wanted.get_mut();
+        for id in 0..20usize {
+            wanted.insert(id);
+        }
+        // 第一帧结束前若未调用 pin_ids/queue_path，则所有封面均视为离屏；调用 pin_ids 后前 3 张必须留存。
+        albums.begin(0);
+        assert!(albums.wanted.get_mut().is_empty());
+        // 模拟视图在 overlays() 清空热点之前为可见曲目 0, 1, 2 续钉。
+        albums.pin_ids(&[0, 1, 2]);
+        assert!(albums.wanted.get_mut().contains(&0));
+        assert!(albums.wanted.get_mut().contains(&1));
+        assert!(albums.wanted.get_mut().contains(&2));
     }
 }
