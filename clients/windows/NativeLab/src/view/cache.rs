@@ -123,6 +123,9 @@ fn hash_common_backdrop(
         prefs.compact,
         prefs.show_lyrics,
         prefs.eco_glass,
+    )
+        .hash(h);
+    (
         std::mem::discriminant(&prefs.favorites_sort),
         &prefs.source,
         &prefs.primary_source,

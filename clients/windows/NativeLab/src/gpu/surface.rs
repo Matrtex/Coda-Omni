@@ -416,6 +416,7 @@ impl Gpu {
 
         let blur_w = width.div_ceil(2).max(1);
         let blur_h = height.div_ceil(2).max(1);
+        let shadow_radius = lens.shadow[0];
         let make_optics = |tex_w: u32,
                            tex_h: u32,
                            color_pairs: u32,
@@ -479,7 +480,7 @@ impl Gpu {
         Scratch::fit(self, blur_w, blur_h)?;
         let mut weights = [[0.0; 4]; PAIRS];
         let color_pairs = kernel_downsampled(&mut weights, 0, blur.floor() * self.scale);
-        let shadow_pairs = kernel_downsampled(&mut weights, 2, lens.shadow[0] * self.scale);
+        let shadow_pairs = kernel_downsampled(&mut weights, 2, shadow_radius * self.scale);
         let (scratch_w, scratch_h) = {
             let s = self.scratch.as_ref().ok_or_else(Error::empty)?;
             (s.width, s.height)

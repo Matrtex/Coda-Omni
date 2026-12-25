@@ -1,5 +1,6 @@
 // 使用系统选择器导入本地音乐、目录和用户选定的插件包。
 use super::*;
+use std::os::windows::ffi::OsStringExt;
 pub(super) unsafe fn pick(hwnd: HWND, c: Cmd) -> Result<Vec<PathBuf>> {
     let picker: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
     let mut options =

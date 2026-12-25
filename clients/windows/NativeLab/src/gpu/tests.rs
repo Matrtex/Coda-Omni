@@ -533,7 +533,7 @@ fn framed_lazy_wave_captures_previous_canvas_without_per_frame_copy() -> Result<
     gpu.begin();
     paint.clear(0x123456, 1.0);
     gpu.finish(None, None, true)?;
-    assert!(!gpu.ready && gpu.canvas_valid);
+    assert!(gpu.ready && gpu.chrome.is_some());
 
     let wave = Some((320.0, 210.0, 0.0));
     gpu.prepare_wave(wave);

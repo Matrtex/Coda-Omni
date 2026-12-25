@@ -88,6 +88,7 @@ impl Online {
             .map(|p| p.id.as_str())
     }
 
+    #[cfg(test)]
     pub fn source_rank(&self, source_id: &str) -> usize {
         let target = source_id.trim();
         if target.is_empty() {
