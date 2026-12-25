@@ -6,8 +6,10 @@ pub mod desktop_auth;
 pub mod discovery;
 mod favorites_sort;
 mod image_cache;
+pub mod image_resize;
 mod liked_time;
 mod media;
+mod media_comments;
 mod media_detail_page;
 mod media_lyrics;
 mod media_match;
@@ -222,7 +224,11 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/network/proxy/test", post(network::test_proxy_connectivity))
         .route("/api/recommend", get(media_recommend::aggregate_recommend))
         .route("/api/recommend/stream", get(media_recommend::recommend_stream))
-        .route("/api/comments", post(media::resolve_comments))
+        .route("/api/comments", post(media_comments::resolve_comments))
+        .route(
+            "/api/tracks/{source}/{id}/comments",
+            get(media_comments::get_track_comments),
+        )
         .route("/api/detail", post(media::resolve_detail))
         .route("/api/detail/page", post(media_detail_page::resolve_detail_page))
         .route("/api/search/hot", get(media_lyrics::hot_search_keywords))
@@ -298,6 +304,8 @@ async fn health(State(st): State<Arc<BridgeState>>) -> Response {
         "sortedFavorites": true,
         "strictSourceDetail": true,
         "platformProfiles": true,
+        "imageResize": true,
+        "trackComments": true,
         "builtinPlatformCount": 0,
         "pluginCount": st.plugin_manager.list_plugins().len(),
         "residentPluginCount": st.plugin_manager.resident_plugin_count(),

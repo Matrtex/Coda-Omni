@@ -156,25 +156,67 @@ pub(crate) fn classify_unavailable_error(raw: &str, source_name: &str) -> (&'sta
         source_name.trim().to_string()
     };
 
-    if low.contains("drm_protected") || low.contains("drm") || low.contains("加密") {
+    if low.contains("drm_protected")
+        || low.contains("drm")
+        || low.contains("fairplay")
+        || low.contains("widevine")
+        || low.contains("加密")
+    {
         return ("drm_protected", format!("{prefix} 该曲目受平台 DRM 加密保护，暂无法播放"));
     }
-    if low.contains("vip_required") || low.contains("vip") || low.contains("会员") || low.contains("付费") {
+    if low.contains("vip_required")
+        || low.contains("vip")
+        || low.contains("svip")
+        || low.contains("会员")
+        || low.contains("付费")
+        || low.contains("黑胶")
+        || low.contains("绿钻")
+        || low.contains("digital album")
+        || low.contains("数字专辑")
+        || low.contains("purchase required")
+    {
         return ("vip_required", format!("{prefix} 该曲目需要平台会员或购买数字专辑，暂无法播放"));
     }
-    if low.contains("copyright") || low.contains("版权") || low.contains("下架") {
+    if low.contains("copyright")
+        || low.contains("版权")
+        || low.contains("下架")
+        || low.contains("takedown")
+        || low.contains("not available in catalog")
+    {
         return ("copyright_restricted", format!("{prefix} 该曲目受版权限制或已下架，暂无法播放"));
     }
-    if low.contains("region") || low.contains("地区") || low.contains("海外") {
+    if low.contains("region")
+        || low.contains("geoblock")
+        || low.contains("geo_blocked")
+        || low.contains("territory")
+        || low.contains("地区")
+        || low.contains("海外")
+        || low.contains("区域限制")
+    {
         return ("region_locked", format!("{prefix} 该曲目受地区版权限制，暂无法播放"));
     }
-    if low.contains("login_required") || low.contains("unauthorized") || low.contains("未登录") {
+    if low.contains("login_required")
+        || low.contains("unauthorized")
+        || low.contains("未登录")
+        || low.contains("请登录")
+        || low.contains("需要登录")
+    {
         return ("login_required", format!("{prefix} 需要登录账号后才可播放该曲目"));
     }
-    if low.contains("quality_unsupported") || low.contains("unsupported quality") {
+    if low.contains("quality_unsupported")
+        || low.contains("unsupported quality")
+        || low.contains("不支持该音质")
+        || low.contains("无此音质")
+    {
         return ("quality_unsupported", format!("{prefix} 当前曲目不支持所选音质"));
     }
-    if low.contains("timeout") || low.contains("network") || low.contains("超时") {
+    if low.contains("timeout")
+        || low.contains("timed out")
+        || low.contains("network")
+        || low.contains("dns")
+        || low.contains("超时")
+        || low.contains("网络")
+    {
         return ("network_error", format!("{prefix} 获取音频地址超时，请检查网络后重试"));
     }
     let cleaned = raw
@@ -301,4 +343,16 @@ fn special_preference_falls_back_to_the_best_authorized_tier() {
     let tail = json!({"qualities":[{"id":"high","bitrateKbps":320},
         {"id":"member","bitrateKbps":128,"requiresVip":true}]});
     assert_eq!(preferred_tiers(Some(&tail), "member", false).unwrap(), ["high"]);
+}
+
+#[test]
+fn classify_unavailable_error_normalizes_all_platform_reasons() {
+    assert_eq!(classify_unavailable_error("FairPlay DRM protected", "Apple Music").0, "drm_protected");
+    assert_eq!(classify_unavailable_error("需要绿钻会员才可播放", "QQ 音乐").0, "vip_required");
+    assert_eq!(classify_unavailable_error("因版权方要求已下架", "网易云音乐").0, "copyright_restricted");
+    assert_eq!(classify_unavailable_error("geo_blocked in current territory", "Apple Music").0, "region_locked");
+    assert_eq!(classify_unavailable_error("请登录后重试", "酷狗音乐").0, "login_required");
+    assert_eq!(classify_unavailable_error("不支持该音质", "咪咕音乐").0, "quality_unsupported");
+    assert_eq!(classify_unavailable_error("request timed out", "汽水音乐").0, "network_error");
+    assert_eq!(classify_unavailable_error("404 resource gone", "Bilibili").0, "unavailable");
 }

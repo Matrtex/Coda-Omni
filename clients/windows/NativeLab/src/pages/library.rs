@@ -97,7 +97,8 @@ impl Scene {
                 .map(|s| s.cover.clone())
                 .filter(|s| !s.is_empty())
             {
-                self.remote_image(m, &cover, art, 18.)?;
+                let id = self.p.queue_remote(&mut m.online, &cover);
+                self.p.image(id, art, 18., false, 1.)?;
             } else if let Some(i) = m.shell.selection.first().copied() {
                 self.p.queue_cover(m, i);
                 self.p.image(i, art, 18., false, 1.)?;

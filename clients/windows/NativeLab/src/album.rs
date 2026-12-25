@@ -24,6 +24,8 @@ struct Entry {
     cover: ID2D1Bitmap1,
     sample: Option<std::sync::Arc<Sample>>,
     bytes: usize,
+    path_hash: u64,
+    hi_res: bool,
 }
 #[derive(Default)]
 pub struct Albums {
@@ -32,6 +34,7 @@ pub struct Albums {
     loaded_revision: u64,
     stage: bokeh::Stage,
     loaded: HashMap<usize, Entry>,
+    pending_meta: RefCell<HashMap<usize, (u64, bool)>>,
     frame: u64,
     wanted: RefCell<HashSet<usize>>,
     pin_log: RefCell<Option<Vec<usize>>>,
@@ -68,34 +71,47 @@ impl Paint {
             }
         }
     }
-    // 专辑墙和详情页共用同一张纹理。只要仍然驻留就续用，避免每帧再查网络缓存。
+    // 专辑墙和详情页共用同一张纹理。只要仍然驻留且清晰度满足就续用，避免每帧再查网络缓存。
     pub fn queue_remote(&self, online: &mut crate::online::Online, url: &str) -> usize {
-        self.queue_remote_inner(online, url, false)
+        self.queue_remote_inner(online, url, crate::online::CoverSize::Full, false)
     }
     pub fn queue_remote_priority(&self, online: &mut crate::online::Online, url: &str) -> usize {
-        self.queue_remote_inner(online, url, true)
+        self.queue_remote_inner(online, url, crate::online::CoverSize::Full, true)
+    }
+    pub fn queue_remote_sized(
+        &self,
+        online: &mut crate::online::Online,
+        url: &str,
+        size: crate::online::CoverSize,
+    ) -> usize {
+        self.queue_remote_inner(online, url, size, false)
+    }
+    pub fn queue_remote_sized_priority(
+        &self,
+        online: &mut crate::online::Online,
+        url: &str,
+        size: crate::online::CoverSize,
+    ) -> usize {
+        self.queue_remote_inner(online, url, size, true)
     }
     fn queue_remote_inner(
         &self,
         online: &mut crate::online::Online,
         url: &str,
+        size: crate::online::CoverSize,
         priority: bool,
     ) -> usize {
         let mut hash = DefaultHasher::new();
         url.hash(&mut hash);
         let id = hash.finish() as usize | (1usize << (usize::BITS - 1));
-        if !url.is_empty() && !self.albums.pin_if_loaded(id) {
+        if !url.is_empty() && !self.albums.pin_if_loaded_for(id, size.is_full()) {
             let path = if priority {
-                online.cover_priority(url)
+                online.cover_sized_priority(url, size)
             } else {
-                online.cover(url)
+                online.cover_sized(url, size)
             };
             if let Some(path) = path {
-                if priority {
-                    self.queue_path_priority(id, &path);
-                } else {
-                    self.queue_path(id, &path);
-                }
+                self.queue_path_inner(id, &path, priority, size.is_full());
             } else if let Some(pending) = self.albums.pending_remote_log.borrow_mut().as_mut() {
                 pending.push(url.to_string());
             }
@@ -103,26 +119,53 @@ impl Paint {
         id
     }
     pub fn queue_path(&self, id: usize, path: &std::path::Path) {
-        self.queue_path_inner(id, path, false);
+        self.queue_path_inner(id, path, false, true);
     }
     pub fn queue_path_priority(&self, id: usize, path: &std::path::Path) {
-        self.queue_path_inner(id, path, true);
+        self.queue_path_inner(id, path, true, true);
     }
-    fn queue_path_inner(&self, id: usize, path: &std::path::Path, priority: bool) {
+    pub fn queue_path_sized(&self, id: usize, path: &std::path::Path, hi_res: bool) {
+        self.queue_path_inner(id, path, false, hi_res);
+    }
+    fn queue_path_inner(
+        &self,
+        id: usize,
+        path: &std::path::Path,
+        priority: bool,
+        hi_res: bool,
+    ) {
         if let Some(log) = self.albums.pin_log.borrow_mut().as_mut() {
             log.push(id);
         }
         let mut wanted = self.albums.wanted.borrow_mut();
-        if !wanted.insert(id) && !priority {
+        let inserted = wanted.insert(id);
+        let path_hash = hash_path(path);
+        if let Some(existing) = self.albums.loaded.get(&id) {
+            // 已缓存缩略图但当前需要高清原图（舞台/Hero/Cover Flow）时，原地无闪烁升级。
+            if hi_res && !existing.hi_res && existing.path_hash != path_hash {
+                self.albums
+                    .pending_meta
+                    .borrow_mut()
+                    .insert(id, (path_hash, true));
+                self.albums
+                    .source
+                    .borrow_mut()
+                    .request_upgrade(id, path, priority);
+            }
             return;
         }
-        if !self.albums.loaded.contains_key(&id) {
-            let mut src = self.albums.source.borrow_mut();
-            if priority {
-                src.request_priority(id, path);
-            } else {
-                src.request(id, path);
-            }
+        if !inserted && !priority {
+            return;
+        }
+        self.albums
+            .pending_meta
+            .borrow_mut()
+            .insert(id, (path_hash, hi_res));
+        let mut src = self.albums.source.borrow_mut();
+        if priority {
+            src.request_priority(id, path);
+        } else {
+            src.request(id, path);
         }
     }
     pub fn poll_covers(&mut self, m: &Model) -> Result<bool> {
@@ -153,6 +196,12 @@ impl Paint {
             let cover = upload(&self.dc, preview.as_ref().unwrap_or(&pixels))?;
             let size = unsafe { cover.GetPixelSize() };
             let bytes = size.width as usize * size.height as usize * 4;
+            let (path_hash, hi_res) = self
+                .albums
+                .pending_meta
+                .get_mut()
+                .remove(&id)
+                .unwrap_or((0, true));
             self.albums.loaded.insert(
                 id,
                 Entry {
@@ -160,6 +209,8 @@ impl Paint {
                     cover,
                     sample,
                     bytes,
+                    path_hash,
+                    hi_res,
                 },
             );
             self.albums.loaded_revision = self.albums.loaded_revision.wrapping_add(1);
@@ -277,14 +328,17 @@ impl Albums {
         self.source.borrow().missing(id)
     }
     pub fn pin_if_loaded(&self, id: usize) -> bool {
-        if !self.loaded.contains_key(&id) {
+        self.pin_if_loaded_for(id, false)
+    }
+    pub fn pin_if_loaded_for(&self, id: usize, require_hi_res: bool) -> bool {
+        let Some(entry) = self.loaded.get(&id) else {
             return false;
-        }
+        };
         if let Some(log) = self.pin_log.borrow_mut().as_mut() {
             log.push(id);
         }
         self.wanted.borrow_mut().insert(id);
-        true
+        !require_hi_res || entry.hi_res
     }
     pub fn begin_pin_record(&self) {
         *self.pin_log.borrow_mut() = Some(Vec::new());
@@ -381,6 +435,12 @@ impl Albums {
         self.stage.draw(dc, area);
     }
 }
+fn hash_path(path: &std::path::Path) -> u64 {
+    let mut h = DefaultHasher::new();
+    path.hash(&mut h);
+    h.finish()
+}
+
 fn reduce(p: &Pixels, ratio: u32) -> Option<Pixels> {
     let max_side = (512 / ratio.max(1)).max(1);
     if ratio <= 1 || (p.width <= max_side && p.height <= max_side) {
@@ -430,126 +490,5 @@ pub(crate) fn upload(dc: &ID2D1DeviceContext, p: &Pixels) -> Result<ID2D1Bitmap1
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reduce_preserves_aspect_ratio_for_non_square_artwork() {
-        let landscape = Pixels {
-            width: 512,
-            height: 256,
-            bgra: vec![0x80; 512 * 256 * 4],
-        };
-        let reduced = reduce(&landscape, 2).unwrap();
-        assert_eq!((reduced.width, reduced.height), (256, 128));
-        assert_eq!(reduced.bgra.len(), (256 * 128 * 4) as usize);
-
-        let portrait = Pixels {
-            width: 200,
-            height: 400,
-            bgra: vec![0x40; 200 * 400 * 4],
-        };
-        let reduced_p = reduce(&portrait, 2).unwrap();
-        assert_eq!((reduced_p.width, reduced_p.height), (128, 256));
-
-        let small = Pixels {
-            width: 128,
-            height: 96,
-            bgra: vec![0x20; 128 * 96 * 4],
-        };
-        assert!(reduce(&small, 2).is_none());
-    }
-
-    #[test]
-    fn closing_stage_with_pending_began_or_idle_bokeh_restores_steady150_and_static_cache() {
-        use crate::window_loop::{desired_timer, MainTimer};
-
-        let make_playing_model = || {
-            let mut m = Model::new();
-            m.media.tracks.push(crate::media::Track {
-                path: std::path::PathBuf::from("C:/demo/a.flac"),
-                title: "A".into(),
-                artist: "Artist".into(),
-                album: "Album".into(),
-                duration: 180.,
-            });
-            m.media.queue = vec![0];
-            m.media.current = 0;
-            m.media.playing = true;
-            m.stage.set_open(true);
-            m.tick(0.5);
-            assert!(m.stage.open && !m.demo());
-            m
-        };
-
-        // 1. pending 分支：后台光幕仍在排队/待取结果时关闭舞台。
-        let mut m = make_playing_model();
-        let mut albums = Albums::default();
-        let _tx = albums.stage.test_set_pending_with_result(0, true);
-        assert!(albums.has_pending_for_view(&m));
-
-        m.stage.set_open(false);
-        m.tick(0.5);
-        assert!(!m.stage.open && !m.stage.moving());
-        assert!(!albums.has_pending_for_view(&m));
-        assert_eq!(
-            desired_timer(false, true, m.animated(), m.playing(), albums.has_pending_for_view(&m), false),
-            MainTimer::Steady150
-        );
-        assert!(crate::view::static_cache_eligible(&m) && !albums.has_pending_for_view(&m));
-        // 关闭后的排空会取走已完成结果并清零 pending，避免再次打开舞台被旧任务阻塞。
-        albums.stage.drain_closed();
-        assert!(!albums.stage.has_pending());
-        m.stage.set_open(true);
-        assert!(!albums.has_pending_for_view(&m));
-
-        // 2. began 分支：320ms 淡变尚未结束时关闭舞台。
-        let mut m = make_playing_model();
-        let mut albums = Albums::default();
-        albums.stage.test_set_began();
-        assert!(albums.has_pending_for_view(&m));
-
-        m.stage.set_open(false);
-        m.tick(0.5);
-        assert!(!albums.has_pending_for_view(&m));
-        assert_eq!(
-            desired_timer(false, true, m.animated(), m.playing(), albums.has_pending_for_view(&m), false),
-            MainTimer::Steady150
-        );
-        assert!(crate::view::static_cache_eligible(&m) && !albums.has_pending_for_view(&m));
-        albums.stage.drain_closed();
-        assert!(!albums.stage.has_pending());
-
-        // 3. 普通关闭分支：光幕已稳态时关闭舞台。
-        let mut m = make_playing_model();
-        let mut albums = Albums::default();
-        assert!(!albums.has_pending_for_view(&m));
-        m.stage.set_open(false);
-        m.tick(0.5);
-        albums.stage.drain_closed();
-        assert!(!albums.has_pending_for_view(&m));
-        assert_eq!(
-            desired_timer(false, true, m.animated(), m.playing(), albums.has_pending_for_view(&m), false),
-            MainTimer::Steady150
-        );
-        assert!(crate::view::static_cache_eligible(&m));
-    }
-
-    #[test]
-    fn pinning_visible_covers_prevents_eviction_when_modal_clears_hotspots() {
-        // 构造超过 16 MiB 离屏上限的 20 张 1 MiB 封面，模拟打开「加入歌单」弹层清空热点。
-        let mut albums = Albums::default();
-        let wanted = albums.wanted.get_mut();
-        for id in 0..20usize {
-            wanted.insert(id);
-        }
-        // 第一帧结束前若未调用 pin_ids/queue_path，则所有封面均视为离屏；调用 pin_ids 后前 3 张必须留存。
-        albums.begin(0);
-        assert!(albums.wanted.get_mut().is_empty());
-        // 模拟视图在 overlays() 清空热点之前为可见曲目 0, 1, 2 续钉。
-        albums.pin_ids(&[0, 1, 2]);
-        assert!(albums.wanted.get_mut().contains(&0));
-        assert!(albums.wanted.get_mut().contains(&1));
-        assert!(albums.wanted.get_mut().contains(&2));
-    }
-}
+#[path = "album/tests.rs"]
+mod tests;

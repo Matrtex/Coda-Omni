@@ -530,7 +530,7 @@ pub(crate) async fn resolve_playback(
 
     // 1. 严格优先歌曲原来源插件：默认绝不跨平台或切 UGC 翻唱，避免曲目信息与音源错位
     let primary = resolve_from_single_plugin(&st, source_id, &body.song, &requested, allow_downgrade, best_available, target_duration_ms).await;
-    match primary {
+    let primary_err = match primary {
         Ok(audio) => {
             if !is_trial_audio(&audio) {
                 return session.respond(audio, session.primary.clone(), cache_key);
@@ -550,8 +550,8 @@ pub(crate) async fn resolve_playback(
             }
             return unavailable_resp(source_id, &source_name, reason, message, &available_qualities);
         }
-        Err(_) => {}
-    }
+        Err(err) => Some(err),
+    };
 
     // 2. 仅当调用方显式开启 allowCrossSourceFallback 时，才尝试跨插件原唱匹配与自定义音源
     if let Some(fallback) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, false).await {
@@ -588,11 +588,8 @@ pub(crate) async fn resolve_playback(
         return session.respond(lx_audio, session.primary.clone(), None);
     }
 
-    unavailable_resp(
-        source_id,
-        &source_name,
-        "unavailable",
-        format!("{source_name} 暂无法解析该曲目的可用音频流"),
-        &available_qualities,
-    )
+    let (reason, message) = primary_err.unwrap_or_else(|| {
+        ("unavailable", format!("{source_name} 暂无法解析该曲目的可用音频流"))
+    });
+    unavailable_resp(source_id, &source_name, reason, message, &available_qualities)
 }

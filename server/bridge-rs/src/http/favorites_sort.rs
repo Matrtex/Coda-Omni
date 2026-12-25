@@ -75,26 +75,50 @@ fn cmp_text_nonempty_first(a: &str, b: &str) -> Ordering {
     }
 }
 
+fn normalize_sort_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_space = true;
+    for ch in raw.chars() {
+        let mapped = match ch {
+            '\u{3000}' => ' ',
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(ch as u32 - 0xFEE0).unwrap_or(ch),
+            _ => ch,
+        };
+        if mapped.is_whitespace() {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            for low in mapped.to_lowercase() {
+                out.push(low);
+            }
+            prev_space = false;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
 fn extract_title_lower(item: &Value) -> String {
-    item.get("title")
-        .or_else(|| item.get("name"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_lowercase()
+    normalize_sort_text(
+        item.get("title")
+            .or_else(|| item.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    )
 }
 
 fn extract_artist_lower(item: &Value) -> String {
     let artist = extract_artist_text(item);
-    let trimmed = artist.trim();
-    if !trimmed.is_empty() && trimmed != "未知歌手" {
-        return trimmed.to_lowercase();
+    let normalized = normalize_sort_text(&artist);
+    if matches!(normalized.as_str(), "" | "未知歌手" | "unknown" | "unknown artist") {
+        String::new()
+    } else {
+        normalized
     }
-    item.get("album")
-        .and_then(|v| v.as_str().or_else(|| v.get("name").and_then(Value::as_str)))
-        .unwrap_or("")
-        .trim()
-        .to_lowercase()
 }
 
 /// 对跨平台合并后的完整喜欢列表在内存中一次性稳定排序，确保后续任意 offset/limit 分页严格单调不乱序。
@@ -117,6 +141,7 @@ pub(crate) fn sort_liked_songs(
         orig_pos: usize,
         liked_at: Option<u64>,
         source_id: String,
+        track_id: String,
         group_order: usize,
         source_rank: usize,
         title_key: String,
@@ -133,6 +158,10 @@ pub(crate) fn sort_liked_songs(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
+        let track_id = item
+            .get("id")
+            .and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_i64().map(|n| n.to_string())))
+            .unwrap_or_default();
         let group_order = order_map
             .get(source_id.as_str())
             .copied()
@@ -154,6 +183,7 @@ pub(crate) fn sort_liked_songs(
             orig_pos,
             liked_at,
             source_id,
+            track_id,
             group_order,
             source_rank,
             title_key,
@@ -176,7 +206,9 @@ pub(crate) fn sort_liked_songs(
             (Some(ta), Some(tb)) => tb
                 .cmp(&ta)
                 .then_with(|| a.group_order.cmp(&b.group_order))
-                .then_with(|| a.orig_pos.cmp(&b.orig_pos)),
+                .then_with(|| a.source_id.cmp(&b.source_id))
+                .then_with(|| a.orig_pos.cmp(&b.orig_pos))
+                .then_with(|| a.track_id.cmp(&b.track_id)),
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
             (None, None) => a
@@ -190,7 +222,9 @@ pub(crate) fn sort_liked_songs(
             (Some(ta), Some(tb)) => ta
                 .cmp(&tb)
                 .then_with(|| a.group_order.cmp(&b.group_order))
-                .then_with(|| a.orig_pos.cmp(&b.orig_pos)),
+                .then_with(|| a.source_id.cmp(&b.source_id))
+                .then_with(|| a.orig_pos.cmp(&b.orig_pos))
+                .then_with(|| a.track_id.cmp(&b.track_id)),
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
             (None, None) => {
@@ -214,10 +248,12 @@ pub(crate) fn sort_liked_songs(
         LikedSort::TitleAsc => cmp_text_nonempty_first(&a.title_key, &b.title_key)
             .then_with(|| cmp_text_nonempty_first(&a.artist_key, &b.artist_key))
             .then_with(|| a.group_order.cmp(&b.group_order))
+            .then_with(|| a.source_id.cmp(&b.source_id))
             .then_with(|| a.orig_pos.cmp(&b.orig_pos)),
         LikedSort::ArtistAsc => cmp_text_nonempty_first(&a.artist_key, &b.artist_key)
             .then_with(|| cmp_text_nonempty_first(&a.title_key, &b.title_key))
             .then_with(|| a.group_order.cmp(&b.group_order))
+            .then_with(|| a.source_id.cmp(&b.source_id))
             .then_with(|| a.orig_pos.cmp(&b.orig_pos)),
         LikedSort::Platform => a
             .group_order
@@ -351,11 +387,12 @@ pub(crate) async fn get_favorites_liked_songs_page(
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let sort_mode = LikedSort::parse(query.sort.as_deref()).unwrap_or(LikedSort::AddedDesc);
 
+    let mut seen_req = std::collections::HashSet::new();
     let requested_ids: Vec<String> =
         if let Some(raw) = query.sources.as_deref().filter(|s| !s.trim().is_empty()) {
             raw.split(',')
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
+                .filter(|s| !s.is_empty() && seen_req.insert((*s).to_owned()))
                 .map(str::to_owned)
                 .collect()
         } else {
@@ -463,103 +500,5 @@ pub(crate) async fn get_favorites_liked_songs_page(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn song(source: &str, id: &str, title: &str, artist: &str, liked_at: Option<u64>) -> Value {
-        let mut obj = json!({
-            "sourceId": source,
-            "id": id,
-            "title": title,
-            "artists": [{ "name": artist }],
-        });
-        if let Some(ts) = liked_at {
-            obj["likedAt"] = json!(ts);
-        }
-        obj
-    }
-
-    fn ids(list: &[Value]) -> Vec<String> {
-        list.iter()
-            .map(|v| format!("{}:{}", v["sourceId"].as_str().unwrap(), v["id"].as_str().unwrap()))
-            .collect()
-    }
-
-    #[test]
-    fn parses_all_sort_modes_and_aliases() {
-        assert_eq!(LikedSort::parse(None), None);
-        assert_eq!(LikedSort::parse(Some("")), None);
-        assert_eq!(LikedSort::parse(Some("addedDesc")), Some(LikedSort::AddedDesc));
-        assert_eq!(LikedSort::parse(Some("addedAsc")), Some(LikedSort::AddedAsc));
-        assert_eq!(LikedSort::parse(Some("titleAsc")), Some(LikedSort::TitleAsc));
-        assert_eq!(LikedSort::parse(Some("artistAsc")), Some(LikedSort::ArtistAsc));
-        assert_eq!(LikedSort::parse(Some("platform")), Some(LikedSort::Platform));
-        assert_eq!(LikedSort::parse(Some("platformDefault")), Some(LikedSort::Platform));
-        assert_eq!(LikedSort::parse(Some("unknown")), Some(LikedSort::AddedDesc));
-    }
-
-    #[test]
-    fn sorts_all_five_modes_across_platforms_and_paginates_monotonically() {
-        let order = vec!["netease".to_string(), "kugou".to_string(), "qq".to_string()];
-        let sample = vec![
-            song("netease", "n0", "Delta", "Zoe", None),
-            song("netease", "n1", "alpha", "Bob", None),
-            song("netease", "n2", "Echo", "Amy", None),
-            song("kugou", "k0", "Charlie", "David", None),
-            song("kugou", "k1", "Bravo", "Alice", None),
-            song("qq", "q0", "100种生活", "Charlie", Some(1_720_000_000_000)),
-        ];
-
-        // 1. addedDesc: 有时间戳最前，无时间戳跨平台按各自 rank 交错。
-        let desc = sort_liked_songs(sample.clone(), LikedSort::AddedDesc, &order);
-        assert_eq!(
-            ids(&desc),
-            ["qq:q0", "netease:n0", "kugou:k0", "netease:n1", "kugou:k1", "netease:n2"]
-        );
-
-        // 2. addedAsc: 有时间戳升序在前，无时间戳各平台最老的曲目交错排前。
-        let asc = sort_liked_songs(sample.clone(), LikedSort::AddedAsc, &order);
-        assert_eq!(
-            ids(&asc),
-            ["qq:q0", "netease:n2", "kugou:k1", "netease:n1", "kugou:k0", "netease:n0"]
-        );
-
-        // 3. titleAsc: 全局跨平台按歌名字典序稳定排列。
-        let by_title = sort_liked_songs(sample.clone(), LikedSort::TitleAsc, &order);
-        assert_eq!(
-            ids(&by_title),
-            ["qq:q0", "netease:n1", "kugou:k1", "kugou:k0", "netease:n0", "netease:n2"]
-        );
-
-        // 4. artistAsc: 全局跨平台按歌手稳定排列。
-        let by_artist = sort_liked_songs(sample.clone(), LikedSort::ArtistAsc, &order);
-        assert_eq!(
-            ids(&by_artist),
-            ["kugou:k1", "netease:n2", "netease:n1", "qq:q0", "kugou:k0", "netease:n0"]
-        );
-
-        // 5. platform: 严格按平台顺序分组并保留各平台原序。
-        let by_platform = sort_liked_songs(sample, LikedSort::Platform, &order);
-        assert_eq!(
-            ids(&by_platform),
-            ["netease:n0", "netease:n1", "netease:n2", "kugou:k0", "kugou:k1", "qq:q0"]
-        );
-
-        // 6. 分页切片逐页拼接与全局排序完全一致，零重复、零漏项、零逆序插入。
-        let mut combined = Vec::new();
-        let mut offset = 0;
-        loop {
-            let (page, total, start, next_offset, has_more) = slice_sorted_page(&by_title, offset, 2);
-            assert_eq!(total, by_title.len());
-            assert_eq!(start, offset);
-            combined.extend(page);
-            if !has_more {
-                assert_eq!(next_offset, total);
-                break;
-            }
-            offset = next_offset;
-        }
-        assert_eq!(ids(&combined), ids(&by_title));
-    }
-}
+#[path = "favorites_sort_tests.rs"]
+mod tests;

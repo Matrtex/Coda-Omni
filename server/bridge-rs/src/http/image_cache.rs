@@ -110,7 +110,13 @@ fn set_client_lifetime(headers: &mut HeaderMap, seconds: u64) {
 }
 
 impl ImageCache {
-    pub async fn start(&self, url: &str, referer: Option<&str>, headers: &HeaderMap) -> ImageRequest<'_> {
+    pub async fn start(
+        &self,
+        url: &str,
+        referer: Option<&str>,
+        size: Option<u32>,
+        headers: &HeaderMap,
+    ) -> ImageRequest<'_> {
         if [
             header::RANGE,
             header::AUTHORIZATION,
@@ -128,7 +134,10 @@ impl ImageCache {
         if url::Url::parse(url).map_or(true, |u| !u.username().is_empty() || u.password().is_some()) {
             return ImageRequest::Bypass;
         }
-        let key = sha256_hex(format!("{url}\0{}", referer.unwrap_or_default()).as_bytes());
+        let size_tag = size.map(|s| s.to_string()).unwrap_or_default();
+        let key = sha256_hex(
+            format!("{url}\0{}\0{size_tag}", referer.unwrap_or_default()).as_bytes(),
+        );
         let gate = {
             let Ok(mut index) = self.0.lock() else {
                 return ImageRequest::Bypass;

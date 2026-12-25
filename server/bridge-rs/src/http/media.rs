@@ -1,7 +1,7 @@
 // 纯插件媒体聚合、跨插件完整音源匹配、搜索、热搜、歌词回退、评论与详情路由。
 
 use super::{err_resp, ok, BridgeState};
-use crate::domain::models::{extract_artist_text, PluginEnableMode};
+use crate::domain::models::PluginEnableMode;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -39,22 +39,9 @@ pub(super) fn shuffle_slice<T>(items: &mut [T]) {
     }
 }
 
-/// 规范化图片 URL：补全协议相对地址（//）并展开常见的 {size} 尺寸模板占位。
+/// 规范化图片 URL：补全协议相对地址（//）并展开常见的 {size} / {w} / {h} 尺寸模板占位。
 pub(crate) fn normalize_image_url(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let upgraded = if trimmed.starts_with("//") {
-        format!("https:{trimmed}")
-    } else {
-        trimmed.to_string()
-    };
-    if upgraded.contains("{size}") {
-        upgraded.replace("{size}", "400")
-    } else {
-        upgraded
-    }
+    super::image_resize::rewrite_image_url_for_size(raw, None)
 }
 
 fn rewrite_url_field(obj: &mut serde_json::Map<String, Value>, key: &str, referer: &str) {
@@ -92,12 +79,24 @@ pub(crate) fn rewrite_item_cover_proxy(item: &mut Value) {
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    for key in ["coverUrl", "avatarUrl", "avatar", "picUrl", "imgUrl", "pic", "userPic"] {
+    for key in [
+        "coverUrl",
+        "coverImgUrl",
+        "artworkUrl",
+        "avatarUrl",
+        "avatar",
+        "picUrl",
+        "imgUrl",
+        "pic",
+        "userPic",
+        "sizable_cover",
+        "sizable_avatar",
+    ] {
         rewrite_url_field(obj, key, &referer);
     }
-    for nested in ["artist", "album", "user"] {
+    for nested in ["artist", "album", "user", "artwork"] {
         if let Some(sub) = obj.get_mut(nested).and_then(Value::as_object_mut) {
-            for key in ["coverUrl", "avatarUrl", "avatar", "picUrl", "imgUrl", "pic"] {
+            for key in ["url", "coverUrl", "coverImgUrl", "artworkUrl", "avatarUrl", "avatar", "picUrl", "imgUrl", "pic"] {
                 rewrite_url_field(sub, key, &referer);
             }
         }
@@ -123,130 +122,6 @@ fn rewrite_detail_covers(detail: &mut Value, source_id: &str, source_name: &str)
             }
         }
     }
-}
-
-#[derive(Deserialize)]
-pub(crate) struct CommentsBody {
-    song: Value,
-    sort: Option<String>,
-    limit: Option<u64>,
-    offset: Option<u64>,
-}
-
-async fn invoke_comments_on_source(
-    st: &BridgeState,
-    source_id: &str,
-    song: &Value,
-    sort: &str,
-    limit: u64,
-    offset: u64,
-) -> Option<(Vec<Value>, u64, bool)> {
-    let rt = st.plugin_manager.get_source_runtime(source_id)?;
-    let raw = if rt.capabilities.iter().any(|c| c == "coda.comments@1") {
-        st.plugin_manager
-            .invoke_capability(
-                source_id,
-                "coda.comments@1",
-                "getComments",
-                &[song.clone(), Value::String(sort.to_string()), Value::from(offset), Value::from(limit)],
-            )
-            .await
-            .ok()?
-    } else if rt.capabilities.iter().any(|c| c == "comments@1") {
-        st.plugin_manager
-            .invoke_capability(
-                source_id,
-                "comments@1",
-                "getSongComments",
-                &[song.clone(), Value::from(limit), Value::from(offset)],
-            )
-            .await
-            .ok()?
-    } else {
-        return None;
-    };
-    let mut items = raw
-        .get("items")
-        .or_else(|| raw.get("comments"))
-        .or_else(|| raw.get("hotComments"))
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    for item in &mut items {
-        rewrite_item_cover_proxy(item);
-    }
-    let total = raw.get("total").and_then(|v| v.as_u64()).unwrap_or(items.len() as u64);
-    let has_more = raw.get("hasMore").and_then(|v| v.as_bool()).unwrap_or(total > items.len() as u64);
-    Some((items, total, has_more))
-}
-
-/// 评论转发：优先原音源插件，若不支持评论则按歌名+歌手跨已安装支持评论的插件自动匹配。
-pub(crate) async fn resolve_comments(
-    State(st): State<Arc<BridgeState>>,
-    Json(body): Json<CommentsBody>,
-) -> Response {
-    let source_id = body.song.get("sourceId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let limit = body.limit.unwrap_or(20);
-    let offset = body.offset.unwrap_or(0);
-    let sort = body.sort.unwrap_or_else(|| "hot".to_string());
-
-    if let Some((items, total, has_more)) =
-        invoke_comments_on_source(&st, &source_id, &body.song, &sort, limit, offset).await
-    {
-        if !items.is_empty() {
-            return ok(json!({ "items": items, "total": total, "hasMore": has_more }));
-        }
-    }
-
-    let title = body.song.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
-    if !title.is_empty() {
-        let artist = extract_artist_text(&body.song);
-        let primary_artist = artist.split('/').next().unwrap_or("").trim();
-        let kw = if primary_artist.is_empty() || primary_artist == "未知歌手" {
-            title.to_string()
-        } else {
-            format!("{title} {primary_artist}")
-        };
-        for cand in st.plugin_manager.list_sources() {
-            if cand.id == source_id || cand.mode != PluginEnableMode::Enabled {
-                continue;
-            }
-            let has_comment = cand.capabilities.iter().any(|c| c == "coda.comments@1" || c == "comments@1");
-            let has_search = cand.capabilities.iter().any(|c| c == "search@1");
-            if !has_comment || !has_search {
-                continue;
-            }
-            if let Ok(page) = st
-                .plugin_manager
-                .invoke_capability(&cand.id, "search@1", "searchSongs", &[Value::String(kw.clone()), Value::from(5), Value::from(0)])
-                .await
-            {
-                let best_hit = page
-                    .get("items")
-                    .and_then(|v| v.as_array())
-                    .and_then(|arr| {
-                        arr.iter()
-                            .filter_map(|h| {
-                                super::media_playback::score_cross_match_candidate(&body.song, &cand.id, h, false)
-                                    .map(|sc| (sc, h))
-                            })
-                            .max_by_key(|(sc, _)| *sc)
-                            .map(|(_, h)| h)
-                    });
-                if let Some(matched) = best_hit {
-                    if let Some((items, total, has_more)) =
-                        invoke_comments_on_source(&st, &cand.id, matched, &sort, limit, offset).await
-                    {
-                        if !items.is_empty() {
-                            return ok(json!({ "items": items, "total": total, "hasMore": has_more }));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    ok(json!({ "items": [], "total": 0, "hasMore": false }))
 }
 
 #[derive(Deserialize)]

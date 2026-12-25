@@ -125,3 +125,72 @@ fn disk_cache_hydrates_from_background_index_without_ui_syscalls() {
     assert!(PruneGuard::try_acquire().is_some());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn size_aware_cache_keys_isolate_thumbs_and_reuse_larger_cached_images() {
+    let url = "https://p2.music.126.net/abc/10995.jpg";
+    assert_eq!(CoverSize::for_extent(44.0), CoverSize::Thumb160);
+    assert_eq!(CoverSize::for_extent(164.0), CoverSize::Card300);
+    assert_eq!(CoverSize::for_extent(240.0), CoverSize::Full);
+
+    assert_eq!(
+        route_sized(url, CoverSize::Thumb160).as_deref(),
+        Some("/api/proxy/image?url=https%3A%2F%2Fp2.music.126.net%2Fabc%2F10995.jpg&size=160")
+    );
+    assert_eq!(
+        route_sized(url, CoverSize::Card300).as_deref(),
+        Some("/api/proxy/image?url=https%3A%2F%2Fp2.music.126.net%2Fabc%2F10995.jpg&size=300")
+    );
+    assert_eq!(
+        route_sized(url, CoverSize::Full).as_deref(),
+        Some("/api/proxy/image?url=https%3A%2F%2Fp2.music.126.net%2Fabc%2F10995.jpg")
+    );
+    assert_eq!(
+        route_sized("/api/proxy/image?url=https%3A%2F%2Fa.test%2Fx.jpg&referer=https%3A%2F%2Fb.test", CoverSize::Thumb160).as_deref(),
+        Some("/api/proxy/image?url=https%3A%2F%2Fa.test%2Fx.jpg&referer=https%3A%2F%2Fb.test&size=160")
+    );
+    assert_eq!(
+        route_sized("/api/plugins/netease/icon", CoverSize::Thumb160).as_deref(),
+        Some("/api/plugins/netease/icon")
+    );
+
+    let full_stem = cache_stem_for_sized(url, CoverSize::Full);
+    let card_stem = cache_stem_for_sized(url, CoverSize::Card300);
+    let thumb_stem = cache_stem_for_sized(url, CoverSize::Thumb160);
+    assert_ne!(full_stem, thumb_stem);
+    assert_ne!(full_stem, card_stem);
+    assert_ne!(card_stem, thumb_stem);
+
+    // 1. 仅存在 160 缩略图时，请求 Thumb160 命中，但请求 Full 绝不降级复用缩略图。
+    let dir = std::env::temp_dir().join(format!("coda-art-size-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let cache_dir = dir.join("artwork-cache");
+    let thumb_data = b"\x89PNG\r\n\x1a\nthumb160";
+    let (thumb_path, _) = store_cached(&cache_dir, &thumb_stem, thumb_data, 1).unwrap();
+
+    let mut online = Online {
+        root: dir.clone(),
+        ready: false,
+        ..Default::default()
+    };
+    online.start_disk_cache_index();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !online.images.disk_index_loaded && Instant::now() < deadline {
+        let _ = online.poll();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(online.cover_sized(url, CoverSize::Thumb160), Some(thumb_path.clone()));
+    assert!(online.cover_ready(url));
+    assert_eq!(online.cover_sized(url, CoverSize::Card300), None);
+    assert_eq!(online.cover(url), None);
+
+    // 2. 当 Full 原图落盘后，Thumb160 / Card300 / Full 均可直接复用高清原图且互不覆盖。
+    let full_data = b"\x89PNG\r\n\x1a\nfull-hi-res-image";
+    let (full_path, full_size) = store_cached(&cache_dir, &full_stem, full_data, 2).unwrap();
+    online.images.disk_index.insert(full_stem, (full_path.clone(), full_size));
+    assert_eq!(online.cover(url), Some(full_path.clone()));
+    assert_eq!(online.cover_sized(url, CoverSize::Card300), Some(full_path.clone()));
+    assert_eq!(online.cover_sized(url, CoverSize::Thumb160), Some(full_path));
+    assert!(thumb_path.is_file());
+    let _ = fs::remove_dir_all(&dir);
+}

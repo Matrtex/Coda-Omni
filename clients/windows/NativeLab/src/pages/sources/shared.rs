@@ -321,7 +321,7 @@ impl Scene {
         }
     }
 
-    /// 绘制在线封面，图片未就绪时渲染中性 InputBgBrush 底板与音符占位，避免黑框闪烁。
+    /// 绘制在线封面，按绘制尺寸选用缩略图档；图片未就绪时渲染中性 InputBgBrush 底板与音符占位。
     pub(super) fn draw_cover_or_placeholder(
         &self,
         m: &mut Model,
@@ -329,9 +329,32 @@ impl Scene {
         r: Rect,
         radius: f32,
     ) -> Result<()> {
+        let size = crate::online::CoverSize::for_extent((r.right - r.left).max(r.bottom - r.top));
+        self.draw_cover_or_placeholder_sized(m, url, r, radius, size)
+    }
+
+    /// 绘制详情页头图等高清封面，始终保持原图分辨率。
+    pub(super) fn draw_cover_or_placeholder_full(
+        &self,
+        m: &mut Model,
+        url: &str,
+        r: Rect,
+        radius: f32,
+    ) -> Result<()> {
+        self.draw_cover_or_placeholder_sized(m, url, r, radius, crate::online::CoverSize::Full)
+    }
+
+    fn draw_cover_or_placeholder_sized(
+        &self,
+        m: &mut Model,
+        url: &str,
+        r: Rect,
+        radius: f32,
+        size: crate::online::CoverSize,
+    ) -> Result<()> {
         let pal = Palette::of(m.light);
         if !url.is_empty() {
-            let key = self.p.queue_remote(&mut m.online, url);
+            let key = self.p.queue_remote_sized(&mut m.online, url, size);
             if self.p.albums.bitmap(key, false).is_some() {
                 return self.p.image(key, r, radius, false, 1.);
             }

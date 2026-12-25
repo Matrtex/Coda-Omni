@@ -26,6 +26,7 @@ mod snapshot;
 mod transport;
 mod updates;
 
+pub use artwork::CoverSize;
 pub use pages::DetailSnapshot;
 pub(crate) use priority::merge_active_order;
 pub use priority::sort_plugins_by_priority;
@@ -434,16 +435,18 @@ pub(super) fn normalize_image_url(raw: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    let upgraded = if trimmed.starts_with("//") {
+    let mut upgraded = if trimmed.starts_with("//") {
         format!("https:{trimmed}")
     } else {
         trimmed.to_string()
     };
     if upgraded.contains("{size}") {
-        upgraded.replace("{size}", "400")
-    } else {
-        upgraded
+        upgraded = upgraded.replace("{size}", "400");
     }
+    if upgraded.contains("{w}") || upgraded.contains("{h}") {
+        upgraded = upgraded.replace("{w}", "600").replace("{h}", "600");
+    }
+    upgraded
 }
 
 fn valid_id(id: &str) -> bool {

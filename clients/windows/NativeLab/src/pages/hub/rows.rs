@@ -280,7 +280,11 @@ impl Scene {
         )?;
         if logged && enabled {
             let r = rect(left, row_y + 33., 14., 14.);
-            let id = self.p.queue_remote(&mut m.online, &avatar);
+            let id = self.p.queue_remote_sized(
+                &mut m.online,
+                &avatar,
+                crate::online::CoverSize::Thumb160,
+            );
             if !avatar.is_empty() && self.p.albums.bitmap(id, false).is_some() {
                 self.p.image(id, r, 7., false, 1.)?;
                 left += 19.;

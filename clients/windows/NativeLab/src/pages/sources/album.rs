@@ -46,7 +46,7 @@ impl Scene {
         let cover_r = rect(X, t, COVER_SIZE, COVER_SIZE);
         if cover_r.bottom > 0. && cover_r.top < self.h {
             self.cover_shadow(cover_r, 18., 26., 8., 0.24);
-            self.draw_cover_or_placeholder(m, &cover_url, cover_r, 18.)?;
+            self.draw_cover_or_placeholder_full(m, &cover_url, cover_r, 18.)?;
         }
 
         let info_x = X + COVER_SIZE + 28.;

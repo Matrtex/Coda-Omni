@@ -47,14 +47,22 @@ pub(crate) fn finish_startup_slice(p: &Paint, m: &Model, is_capture: bool) -> bo
 
 /// 将当前可见曲目热点对应的本地/在线封面排入解码并驻留，避免模态弹层清空热点前导致封面被淘汰。
 pub(crate) fn queue_hotspot_covers(p: &Paint, m: &mut Model, w: f32, h: f32) {
+    let cur = m.display_index();
     for (r, a) in m.hotspots.iter().rev() {
         if let Action::Select(i)
         | Action::Do(crate::shell::Cmd::Play(i) | crate::shell::Cmd::QueuePlay(i)) = a
         {
             if r.bottom > 0. && r.top < h && r.left < w && r.right > r.left {
                 if let Some(url) = m.shell.covers.get(i) {
-                    if let Some(path) = m.online.cover(url) {
-                        p.queue_path(*i, &path);
+                    let size = if *i == cur {
+                        crate::online::CoverSize::Full
+                    } else {
+                        crate::online::CoverSize::for_extent(
+                            (r.right - r.left).min(r.bottom - r.top),
+                        )
+                    };
+                    if let Some(path) = m.online.cover_sized(url, size) {
+                        p.queue_path_sized(*i, &path, size.is_full());
                     }
                 } else {
                     p.queue_cover(m, *i);

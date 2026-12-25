@@ -2,6 +2,7 @@
 
 use super::desktop_auth;
 use super::image_cache::ImageRequest;
+use super::image_resize::{clamp_image_size, rewrite_image_url_for_size};
 use super::BridgeState;
 use crate::domain::models::now_ms;
 use crate::domain::session_scope::Scope;
@@ -92,6 +93,7 @@ pub(crate) struct ProxyQuery {
     url: Option<String>,
     referer: Option<String>,
     ticket: Option<String>,
+    size: Option<u32>,
 }
 
 pub(crate) async fn proxy_audio(
@@ -110,7 +112,7 @@ pub(crate) async fn proxy_audio(
                 false,
             );
         };
-        return stream_proxy_with_state(&st, &headers, None, None, Some(ticket), false, false, is_head).await;
+        return stream_proxy_with_state(&st, &headers, None, None, Some(ticket), None, false, false, is_head).await;
     }
     let Ok(Query(q)) = Query::<ProxyQuery>::try_from_uri(&uri) else {
         return json_err(StatusCode::BAD_REQUEST, "无效的代理查询参数", true);
@@ -121,6 +123,7 @@ pub(crate) async fn proxy_audio(
         q.url.as_deref(),
         q.referer.as_deref(),
         q.ticket.as_deref(),
+        None,
         false,
         true,
         is_head,
@@ -140,6 +143,7 @@ pub(crate) async fn proxy_image(
         q.url.as_deref(),
         q.referer.as_deref(),
         q.ticket.as_deref(),
+        q.size,
         true,
         allow_cors,
         false,
@@ -154,6 +158,7 @@ async fn stream_proxy_with_state(
     url_param: Option<&str>,
     referer_param: Option<&str>,
     ticket_param: Option<&str>,
+    size_param: Option<u32>,
     is_image: bool,
     allow_cors: bool,
     is_head: bool,
@@ -161,7 +166,15 @@ async fn stream_proxy_with_state(
     let (preview_url, overseas) = ticket_param
         .and_then(|tid| st.proxy_tickets.resolve(tid))
         .map(|t| (t.url, t.overseas))
-        .unwrap_or_else(|| (url_param.unwrap_or_default().to_string(), false));
+        .unwrap_or_else(|| {
+            let raw = url_param.unwrap_or_default();
+            let resolved = if is_image {
+                rewrite_image_url_for_size(raw, size_param)
+            } else {
+                raw.to_string()
+            };
+            (resolved, false)
+        });
     let client = st.network.client_for_plugin(overseas, &preview_url);
     stream_proxy_inner(
         &client,
@@ -170,6 +183,7 @@ async fn stream_proxy_with_state(
         url_param,
         referer_param,
         ticket_param,
+        size_param,
         is_image,
         allow_cors,
         is_head,
@@ -196,6 +210,31 @@ pub async fn stream_proxy(
     ticket_param: Option<&str>,
     is_image: bool,
 ) -> Response {
+    stream_proxy_sized(
+        client,
+        tickets,
+        req_headers,
+        url_param,
+        referer_param,
+        ticket_param,
+        None,
+        is_image,
+    )
+    .await
+}
+
+/// 支持按需指定缩略图尺寸的代理入口，便于外部集成测试与跨端统一复用。
+#[allow(clippy::too_many_arguments)]
+pub async fn stream_proxy_sized(
+    client: &reqwest::Client,
+    tickets: &ProxyTicketStore,
+    req_headers: &HeaderMap,
+    url_param: Option<&str>,
+    referer_param: Option<&str>,
+    ticket_param: Option<&str>,
+    size_param: Option<u32>,
+    is_image: bool,
+) -> Response {
     stream_proxy_inner(
         client,
         tickets,
@@ -203,6 +242,7 @@ pub async fn stream_proxy(
         url_param,
         referer_param,
         ticket_param,
+        size_param,
         is_image,
         true,
         false,
@@ -218,11 +258,17 @@ async fn stream_proxy_inner(
     url_param: Option<&str>,
     referer_param: Option<&str>,
     ticket_param: Option<&str>,
+    size_param: Option<u32>,
     is_image: bool,
     allow_cors: bool,
     is_head: bool,
 ) -> Response {
-    let (target_url, extra_headers, scope) = if let Some(tid) = ticket_param.filter(|s| !s.is_empty()) {
+    let clamped_size = if is_image {
+        size_param.map(clamp_image_size)
+    } else {
+        None
+    };
+    let (original_url, extra_headers, scope) = if let Some(tid) = ticket_param.filter(|s| !s.is_empty()) {
         let Some(ticket) = tickets.resolve(tid) else {
             return json_err(StatusCode::NOT_FOUND, "代理票据无效或已过期", allow_cors);
         };
@@ -239,13 +285,22 @@ async fn stream_proxy_inner(
         }
         (raw.to_string(), hdrs, Scope::default())
     };
+    let target_url = if is_image {
+        rewrite_image_url_for_size(&original_url, clamped_size)
+    } else {
+        original_url.clone()
+    };
 
     if !is_safe_external_url(&target_url) {
         return json_err(StatusCode::BAD_REQUEST, "无效或不允许的代理地址", allow_cors);
     }
 
     let download = if is_image && ticket_param.is_none() {
-        match tickets.images.start(&target_url, referer_param, req_headers).await {
+        match tickets
+            .images
+            .start(&target_url, referer_param, clamped_size, req_headers)
+            .await
+        {
             ImageRequest::Hit(hit) => return hit,
             ImageRequest::Download(download) => Some(download),
             ImageRequest::Bypass => None,
@@ -281,7 +336,7 @@ async fn stream_proxy_inner(
     } else {
         client.get(&target_url)
     }
-    .headers(upstream_headers);
+    .headers(upstream_headers.clone());
     if is_image {
         req = req.timeout(Duration::from_secs(12));
     }
@@ -294,10 +349,26 @@ async fn stream_proxy_inner(
             Err(_) => Err("上游音频响应头超时".to_string()),
         }
     };
-    let upstream = match send_result {
+    let mut upstream = match send_result {
         Ok(r) => r,
         Err(msg) => return json_err(StatusCode::BAD_GATEWAY, &msg, allow_cors),
     };
+    // 若缩略图重写档位上游返回 400/404，安全回退至原始封面 URL，保证零破图。
+    if is_image
+        && target_url != original_url
+        && matches!(upstream.status().as_u16(), 400 | 404)
+        && is_safe_external_url(&original_url)
+    {
+        if let Ok(fallback) = client
+            .get(&original_url)
+            .headers(upstream_headers)
+            .timeout(Duration::from_secs(12))
+            .send()
+            .await
+        {
+            upstream = fallback;
+        }
+    }
 
     if !scope.current() {
         return json_err(StatusCode::NOT_FOUND, "代理会话已结束", allow_cors);

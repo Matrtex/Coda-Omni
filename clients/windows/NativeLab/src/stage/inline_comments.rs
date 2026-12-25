@@ -276,7 +276,11 @@ pub(super) fn render_comments(
                 let avatar = rect(x, t + 14., 34., 34.);
                 let mut drew_photo = false;
                 if !avatar_url.is_empty() {
-                    let key = p.queue_remote(&mut m.online, &avatar_url);
+                    let key = p.queue_remote_sized(
+                        &mut m.online,
+                        &avatar_url,
+                        crate::online::CoverSize::Thumb160,
+                    );
                     if p.albums.bitmap(key, false).is_some() {
                         p.image(key, avatar, 17., false, 1.)?;
                         drew_photo = true;

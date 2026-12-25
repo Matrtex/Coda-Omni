@@ -124,7 +124,7 @@ impl Online {
         self.comment_count_cache.insert(key.to_owned(), count);
     }
 
-    /// 舞台态按曲目静默预取评论总数（limit=1，走隔离 Comments 通道并按曲目缓存，非舞台态不调用）。
+    /// 舞台态按曲目静默预取评论总数（走标准化 GET /api/tracks/{source}/{id}/comments?limit=1&countOnly=1）。
     pub fn prefetch_comment_count(&mut self, song: Song) {
         if song.source.is_empty() || song.id.is_empty() {
             return;
@@ -143,17 +143,13 @@ impl Online {
             return;
         }
         self.comment_count_requested = Some(active_key.clone());
-        let payload = song.request();
+        let path = format!(
+            "/api/tracks/{}/{}/comments?limit=1&countOnly=1",
+            super::transport::escape(&song.source),
+            super::transport::escape(&song.id),
+        );
         self.submit(Group::Comments, move |task| {
-            let Ok(root) = task.http.post(
-                "/api/comments",
-                &json!({
-                    "song": payload,
-                    "sort": "hot",
-                    "limit": 1,
-                    "offset": 0
-                }),
-            ) else {
+            let Ok(root) = task.http.get(&path) else {
                 // 静默预取失败不污染全局状态栏，仅清掉请求标记留待打开面板时重试。
                 let _ = task.deliver(move |o| {
                     if o.comment_count_requested.as_deref() == Some(active_key.as_str()) {

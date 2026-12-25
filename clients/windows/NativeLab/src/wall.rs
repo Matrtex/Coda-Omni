@@ -302,7 +302,8 @@ impl Scene {
         media: &crate::media::Media,
     ) -> usize {
         if let Some(s) = &item.online {
-            self.p.queue_remote(online, &s.cover)
+            self.p
+                .queue_remote_sized(online, &s.cover, crate::online::CoverSize::Card300)
         } else {
             let key = item.local.expect("本地唱片必须保留曲目编号");
             if let Some(t) = media.tracks.get(key) {

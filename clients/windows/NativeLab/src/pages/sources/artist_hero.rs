@@ -105,7 +105,7 @@ impl Scene {
         let portrait_key = if portrait_url.is_empty() {
             None
         } else {
-            Some(self.p.queue_remote(&mut m.online, &portrait_url))
+            Some(self.p.queue_remote_priority(&mut m.online, &portrait_url))
         };
         let has_portrait = portrait_key.is_some_and(|k| self.p.albums.bitmap(k, false).is_some());
 

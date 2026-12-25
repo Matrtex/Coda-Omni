@@ -586,12 +586,14 @@ impl Model {
 }
 impl Scene {
     pub fn remote_image(&self, m: &mut Model, url: &str, r: Rect, radius: f32) -> Result<()> {
-        let id = self.p.queue_remote(&mut m.online, url);
+        let size = crate::online::CoverSize::for_extent((r.right - r.left).max(r.bottom - r.top));
+        let id = self.p.queue_remote_sized(&mut m.online, url, size);
         self.p.image(id, r, radius, false, 1.)
     }
 
     pub fn remote_image_priority(&self, m: &mut Model, url: &str, r: Rect, radius: f32) -> Result<()> {
-        let id = self.p.queue_remote_priority(&mut m.online, url);
+        let size = crate::online::CoverSize::for_extent((r.right - r.left).max(r.bottom - r.top));
+        let id = self.p.queue_remote_sized_priority(&mut m.online, url, size);
         self.p.image(id, r, radius, false, 1.)
     }
 }

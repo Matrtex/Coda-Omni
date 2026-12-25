@@ -219,10 +219,8 @@ impl Scene {
             0.56,
         )?;
         if !avatar_url.is_empty() {
-            let key = cover_key(avatar_url);
-            if let Some(path) = m.online.cover(avatar_url) {
-                self.p.queue_path(key, &path);
-            }
+            let cover_size = crate::online::CoverSize::for_extent(size);
+            let key = self.p.queue_remote_sized(&mut m.online, avatar_url, cover_size);
             if self.p.albums.bitmap(key, false).is_some() {
                 self.p.image(key, r, radius, false, 1.)?;
             }

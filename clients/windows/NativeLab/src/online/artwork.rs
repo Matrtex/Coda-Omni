@@ -15,6 +15,50 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+/// 封面请求尺寸档位：小缩略图走轻量 CDN 档加速列表/侧栏/头像加载，大图保持原始高清。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CoverSize {
+    /// 列表行、侧栏歌单、评论/账号头像（<= 80 DIP，请求 160px 缩略图）
+    Thumb160,
+    /// 首页/搜索卡片、专辑墙磁贴（81..=184 DIP，请求 300px 缩略图）
+    Card300,
+    /// 舞台主封面、Cover Flow 与歌手/专辑/歌单详情 Hero（保持原图高清）
+    Full,
+}
+
+impl CoverSize {
+    pub fn for_extent(side_dip: f32) -> Self {
+        if side_dip <= 80.0 {
+            Self::Thumb160
+        } else if side_dip <= 184.0 {
+            Self::Card300
+        } else {
+            Self::Full
+        }
+    }
+
+    pub const fn size_param(self) -> Option<u32> {
+        match self {
+            Self::Thumb160 => Some(160),
+            Self::Card300 => Some(300),
+            Self::Full => None,
+        }
+    }
+
+    pub const fn is_full(self) -> bool {
+        matches!(self, Self::Full)
+    }
+
+    /// 优先复用已就绪的更大尺寸缓存，杜绝小图覆盖大图，同时避免重复下载。
+    const fn reuse_candidates(self) -> &'static [Self] {
+        match self {
+            Self::Thumb160 => &[Self::Full, Self::Card300, Self::Thumb160],
+            Self::Card300 => &[Self::Full, Self::Card300],
+            Self::Full => &[Self::Full],
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Images {
     items: HashMap<String, Entry>,
@@ -154,11 +198,19 @@ impl Online {
     }
 
     pub fn cover(&mut self, url: &str) -> Option<PathBuf> {
-        self.fetch_cover(url, false)
+        self.fetch_cover(url, CoverSize::Full, false)
     }
 
     pub fn cover_priority(&mut self, url: &str) -> Option<PathBuf> {
-        self.fetch_cover(url, true)
+        self.fetch_cover(url, CoverSize::Full, true)
+    }
+
+    pub fn cover_sized(&mut self, url: &str, size: CoverSize) -> Option<PathBuf> {
+        self.fetch_cover(url, size, false)
+    }
+
+    pub fn cover_sized_priority(&mut self, url: &str, size: CoverSize) -> Option<PathBuf> {
+        self.fetch_cover(url, size, true)
     }
 
     pub fn cover_failed(&self, url: &str) -> bool {
@@ -169,10 +221,13 @@ impl Online {
     }
 
     pub fn cover_ready(&self, url: &str) -> bool {
-        matches!(
-            self.images.items.get(url).map(|e| &e.state),
-            Some(State::Ready { .. })
-        )
+        CoverSize::Thumb160.reuse_candidates().iter().any(|&size| {
+            let key = item_key_for(url, size);
+            matches!(
+                self.images.items.get(&key).map(|e| &e.state),
+                Some(State::Ready { .. })
+            )
+        })
     }
 
     pub fn cancel_images(&mut self) {
@@ -190,7 +245,7 @@ impl Online {
         self.images.deferred
     }
 
-    fn fetch_cover(&mut self, url: &str, priority: bool) -> Option<PathBuf> {
+    fn fetch_cover(&mut self, url: &str, size: CoverSize, priority: bool) -> Option<PathBuf> {
         if url.is_empty() || url.len() > 8192 {
             return None;
         }
@@ -199,7 +254,18 @@ impl Online {
         } else {
             IMAGE_RETRY_COOLDOWN
         };
-        if let Some(entry) = self.images.items.get_mut(url) {
+        let key = item_key_for(url, size);
+        // 1. 若更大或相同尺寸已在内存中就绪，直接复用，避免重复网络请求。
+        for &cand in size.reuse_candidates() {
+            let cand_key = item_key_for(url, cand);
+            if let Some(entry) = self.images.items.get_mut(&cand_key) {
+                if let State::Ready { path, .. } = &entry.state {
+                    entry.last = Instant::now();
+                    return Some(path.clone());
+                }
+            }
+        }
+        if let Some(entry) = self.images.items.get_mut(&key) {
             entry.last = Instant::now();
             match &entry.state {
                 State::Ready { path, .. } => return Some(path.clone()),
@@ -209,22 +275,26 @@ impl Online {
                 State::Failed(_) => (),
             }
         }
-        // 仅查询内存索引（UI 线程零文件系统调用）；索引尚未启动时触发一次后台扫描。
-        let cache_stem = cache_stem_for(url);
+        // 2. 仅查询内存索引（UI 线程零文件系统调用）；优先复用更大尺寸的磁盘缓存，绝不用小图顶替大图。
+        let cache_stem = cache_stem_for_sized(url, size);
         if !self.root.as_os_str().is_empty() {
             if !self.images.disk_index_loaded && self.images.disk_index_rx.is_none() {
                 self.start_disk_cache_index();
             }
-            if let Some((path, size)) = self.images.disk_index.get(&cache_stem).cloned() {
-                self.images.update(
-                    url.into(),
-                    State::Ready {
-                        path: path.clone(),
-                        size,
-                        _handle: None,
-                    },
-                );
-                return Some(path);
+            for &cand in size.reuse_candidates() {
+                let stem = cache_stem_for_sized(url, cand);
+                if let Some((path, bytes)) = self.images.disk_index.get(&stem).cloned() {
+                    let cand_key = item_key_for(url, cand);
+                    self.images.update(
+                        cand_key,
+                        State::Ready {
+                            path: path.clone(),
+                            size: bytes,
+                            _handle: None,
+                        },
+                    );
+                    return Some(path);
+                }
             }
         }
         if !self.ready {
@@ -239,8 +309,7 @@ impl Online {
                 *rem -= 1;
             }
         }
-        let request = route(url)?;
-        let key = url.to_string();
+        let request = route_sized(url, size)?;
         let cache_dir = self.root.join("artwork-cache");
         let temp_dir = self.root.join("artwork");
         self.images.serial = self.images.serial.wrapping_add(1);
@@ -250,6 +319,7 @@ impl Online {
         } else {
             Group::Image
         };
+        let deliver_key = key.clone();
         if self.submit(group, move |task| {
             let (state, indexed) = match task
                 .http
@@ -257,15 +327,15 @@ impl Online {
                 .ok()
             {
                 Some(data) => {
-                    if let Some((path, size)) = store_cached(&cache_dir, &cache_stem, &data, serial)
+                    if let Some((path, bytes)) = store_cached(&cache_dir, &cache_stem, &data, serial)
                     {
                         (
                             State::Ready {
                                 path: path.clone(),
-                                size,
+                                size: bytes,
                                 _handle: None,
                             },
-                            Some((cache_stem, path, size)),
+                            Some((cache_stem, path, bytes)),
                         )
                     } else {
                         (
@@ -278,14 +348,13 @@ impl Online {
                 None => (State::Failed(Instant::now()), None),
             };
             task.deliver(move |o| {
-                if let Some((stem, path, size)) = indexed {
-                    o.images.disk_index.insert(stem, (path, size));
+                if let Some((stem, path, bytes)) = indexed {
+                    o.images.disk_index.insert(stem, (path, bytes));
                 }
-                o.images.update(key, state);
+                o.images.update(deliver_key, state);
             })
         }) {
-            self.images
-                .update(url.into(), State::Downloading { priority });
+            self.images.update(key, State::Downloading { priority });
         }
         None
     }
@@ -353,7 +422,19 @@ impl Images {
     }
 }
 
+fn item_key_for(url: &str, size: CoverSize) -> String {
+    match size.size_param() {
+        Some(s) => format!("{url}\0s{s}"),
+        None => url.to_string(),
+    }
+}
+
+#[cfg(test)]
 fn route(url: &str) -> Option<String> {
+    route_sized(url, CoverSize::Full)
+}
+
+fn route_sized(url: &str, size: CoverSize) -> Option<String> {
     if url.contains(['\\', '#']) || url.chars().any(char::is_control) {
         return None;
     }
@@ -367,9 +448,18 @@ fn route(url: &str) -> Option<String> {
     let normalized = super::normalize_image_url(url);
     let url = normalized.as_str();
     if url.starts_with("/api/proxy/image?url=") {
+        if let Some(s) = size.size_param() {
+            if !url.contains("&size=") {
+                return Some(format!("{url}&size={s}"));
+            }
+        }
         Some(url.to_string())
     } else if url.starts_with("https://") || url.starts_with("http://") {
-        Some(format!("/api/proxy/image?url={}", escape(url)))
+        if let Some(s) = size.size_param() {
+            Some(format!("/api/proxy/image?url={}&size={s}", escape(url)))
+        } else {
+            Some(format!("/api/proxy/image?url={}", escape(url)))
+        }
     } else {
         None
     }
@@ -388,6 +478,14 @@ fn detect_extension(data: &[u8]) -> Option<&'static str> {
         Some("bmp")
     } else {
         None
+    }
+}
+
+fn cache_stem_for_sized(url: &str, size: CoverSize) -> String {
+    let base = cache_stem_for(url);
+    match size.size_param() {
+        Some(s) => format!("{base}-s{s}"),
+        None => base,
     }
 }
 
