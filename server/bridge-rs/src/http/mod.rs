@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod bootstrap;
+pub mod desktop_auth;
 pub mod discovery;
 mod image_cache;
 mod media;
@@ -23,6 +24,7 @@ pub mod update;
 use crate::domain::auth_store::AuthSessionStore;
 use crate::domain::session_scope::Scope;
 use crate::domain::models::BRIDGE_VERSION;
+use crate::http::desktop_auth::DesktopSession;
 use crate::http::network::NetworkProxyManager;
 use crate::http::proxy::ProxyTicketStore;
 use crate::http::update::UpdateManager;
@@ -116,6 +118,7 @@ pub struct BridgeState {
     pub network: Arc<NetworkProxyManager>,
     pub http_client: reqwest::Client,
     pub media_cache: MediaResponseCache,
+    pub desktop_session: Option<DesktopSession>,
 }
 
 impl BridgeState {
@@ -132,6 +135,13 @@ impl BridgeState {
     }
 
     pub fn new(data_dir: PathBuf) -> Result<Arc<Self>, String> {
+        Self::new_with_desktop_session(data_dir, None)
+    }
+
+    pub fn new_with_desktop_session(
+        data_dir: PathBuf,
+        desktop_session: Option<DesktopSession>,
+    ) -> Result<Arc<Self>, String> {
         fs::create_dir_all(&data_dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
         let network = Arc::new(NetworkProxyManager::new(&data_dir)?);
         let http_client = network.direct_client();
@@ -149,6 +159,7 @@ impl BridgeState {
             network,
             http_client,
             media_cache: MediaResponseCache::new(256),
+            desktop_session,
         }))
     }
 
@@ -159,19 +170,8 @@ impl BridgeState {
 }
 
 pub fn create_router(state: Arc<BridgeState>) -> Router {
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PUT,
-            Method::PATCH,
-            Method::DELETE,
-            Method::OPTIONS,
-        ])
-        .allow_headers(Any);
-
-    Router::new()
+    let desktop_session = state.desktop_session.clone();
+    let router = Router::new()
         .route("/api/health", get(health))
         .route("/api/bootstrap", get(bootstrap::get_bootstrap))
         .route("/api/bootstrap/config", post(bootstrap::set_bootstrap_config))
@@ -234,9 +234,29 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/update/download", post(update::download_update))
         .route("/api/update/status", get(update::get_update_status))
         .route("/api/update/hot-refresh", post(update::hot_refresh_runtime))
-        .layer(DefaultBodyLimit::max(25 * 1024 * 1024))
-        .layer(cors)
-        .with_state(state)
+        .layer(DefaultBodyLimit::max(25 * 1024 * 1024));
+
+    if let Some(session) = desktop_session {
+        router
+            .layer(axum::middleware::from_fn_with_state(
+                (session, state.clone()),
+                desktop_auth::guard,
+            ))
+            .with_state(state)
+    } else {
+        let cors = CorsLayer::new()
+            .allow_origin(Any)
+            .allow_methods([
+                Method::GET,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ])
+            .allow_headers(Any);
+        router.layer(cors).with_state(state)
+    }
 }
 
 fn scoped_response(scope:&Scope,payload:Value)->Response {

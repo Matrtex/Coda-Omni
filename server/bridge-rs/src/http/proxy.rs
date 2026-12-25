@@ -1,5 +1,6 @@
 // 流式音频与封面防盗链代理路由：支持 HTTP Range 断点拖拽、SSRF 阻断与短时上游 Header 票据透传。
 
+use super::desktop_auth;
 use super::image_cache::ImageRequest;
 use super::BridgeState;
 use crate::domain::models::now_ms;
@@ -8,7 +9,7 @@ use futures_util::StreamExt;
 use crate::runtime::cookie_jar::is_safe_external_url;
 use axum::body::Body;
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::json;
@@ -87,10 +88,36 @@ pub(crate) struct ProxyQuery {
 
 pub(crate) async fn proxy_audio(
     State(st): State<Arc<BridgeState>>,
+    method: Method,
+    uri: Uri,
     headers: HeaderMap,
-    Query(q): Query<ProxyQuery>,
 ) -> Response {
-    stream_proxy_with_state(&st, &headers, q.url.as_deref(), q.referer.as_deref(), q.ticket.as_deref(), false).await
+    let allow_cors = st.desktop_session.is_none();
+    let is_head = method == Method::HEAD;
+    if !allow_cors {
+        let Some(ticket) = desktop_auth::extract_audio_ticket_query(uri.query()) else {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "桌面严格模式下音频代理仅允许 ticket 参数",
+                false,
+            );
+        };
+        return stream_proxy_with_state(&st, &headers, None, None, Some(ticket), false, false, is_head).await;
+    }
+    let Ok(Query(q)) = Query::<ProxyQuery>::try_from_uri(&uri) else {
+        return json_err(StatusCode::BAD_REQUEST, "无效的代理查询参数", true);
+    };
+    stream_proxy_with_state(
+        &st,
+        &headers,
+        q.url.as_deref(),
+        q.referer.as_deref(),
+        q.ticket.as_deref(),
+        false,
+        true,
+        is_head,
+    )
+    .await
 }
 
 pub(crate) async fn proxy_image(
@@ -98,9 +125,21 @@ pub(crate) async fn proxy_image(
     headers: HeaderMap,
     Query(q): Query<ProxyQuery>,
 ) -> Response {
-    stream_proxy_with_state(&st, &headers, q.url.as_deref(), q.referer.as_deref(), q.ticket.as_deref(), true).await
+    let allow_cors = st.desktop_session.is_none();
+    stream_proxy_with_state(
+        &st,
+        &headers,
+        q.url.as_deref(),
+        q.referer.as_deref(),
+        q.ticket.as_deref(),
+        true,
+        allow_cors,
+        false,
+    )
+    .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn stream_proxy_with_state(
     st: &BridgeState,
     req_headers: &HeaderMap,
@@ -108,6 +147,8 @@ async fn stream_proxy_with_state(
     referer_param: Option<&str>,
     ticket_param: Option<&str>,
     is_image: bool,
+    allow_cors: bool,
+    is_head: bool,
 ) -> Response {
     let preview_url = ticket_param
         .and_then(|tid| st.proxy_tickets.resolve(tid))
@@ -115,13 +156,26 @@ async fn stream_proxy_with_state(
         .or_else(|| url_param.map(|s| s.to_string()))
         .unwrap_or_default();
     let client = st.http_for_url(&preview_url);
-    stream_proxy(&client, &st.proxy_tickets, req_headers, url_param, referer_param, ticket_param, is_image).await
+    stream_proxy_inner(
+        &client,
+        &st.proxy_tickets,
+        req_headers,
+        url_param,
+        referer_param,
+        ticket_param,
+        is_image,
+        allow_cors,
+        is_head,
+    )
+    .await
 }
 
-fn json_err(status: StatusCode, msg: &str) -> Response {
+fn json_err(status: StatusCode, msg: &str, allow_cors: bool) -> Response {
     let mut res = (status, axum::Json(json!({ "error": msg }))).into_response();
-    res.headers_mut()
-        .insert("access-control-allow-origin", HeaderValue::from_static("*"));
+    if allow_cors {
+        res.headers_mut()
+            .insert("access-control-allow-origin", HeaderValue::from_static("*"));
+    }
     res
 }
 
@@ -135,14 +189,40 @@ pub async fn stream_proxy(
     ticket_param: Option<&str>,
     is_image: bool,
 ) -> Response {
+    stream_proxy_inner(
+        client,
+        tickets,
+        req_headers,
+        url_param,
+        referer_param,
+        ticket_param,
+        is_image,
+        true,
+        false,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream_proxy_inner(
+    client: &reqwest::Client,
+    tickets: &ProxyTicketStore,
+    req_headers: &HeaderMap,
+    url_param: Option<&str>,
+    referer_param: Option<&str>,
+    ticket_param: Option<&str>,
+    is_image: bool,
+    allow_cors: bool,
+    is_head: bool,
+) -> Response {
     let (target_url, extra_headers, scope) = if let Some(tid) = ticket_param.filter(|s| !s.is_empty()) {
         let Some(ticket) = tickets.resolve(tid) else {
-            return json_err(StatusCode::NOT_FOUND, "代理票据无效或已过期");
+            return json_err(StatusCode::NOT_FOUND, "代理票据无效或已过期", allow_cors);
         };
         (ticket.url, ticket.headers, ticket.scope)
     } else {
         let Some(raw) = url_param.filter(|s| !s.is_empty()) else {
-            return json_err(StatusCode::BAD_REQUEST, "缺少目标代理地址 url");
+            return json_err(StatusCode::BAD_REQUEST, "缺少目标代理地址 url", allow_cors);
         };
         let mut hdrs = HashMap::new();
         if let Some(rf) = referer_param.filter(|s| !s.is_empty()) {
@@ -154,7 +234,7 @@ pub async fn stream_proxy(
     };
 
     if !is_safe_external_url(&target_url) {
-        return json_err(StatusCode::BAD_REQUEST, "无效或不允许的代理地址");
+        return json_err(StatusCode::BAD_REQUEST, "无效或不允许的代理地址", allow_cors);
     }
 
     let download = if is_image && ticket_param.is_none() {
@@ -185,7 +265,9 @@ pub async fn stream_proxy(
         upstream_headers.insert(reqwest::header::RANGE, range_val.clone());
     }
 
-    if !scope.current() { return json_err(StatusCode::NOT_FOUND, "代理会话已结束"); }
+    if !scope.current() {
+        return json_err(StatusCode::NOT_FOUND, "代理会话已结束", allow_cors);
+    }
     let upstream = match client
         .get(&target_url)
         .headers(upstream_headers)
@@ -194,13 +276,17 @@ pub async fn stream_proxy(
         .await
     {
         Ok(r) => r,
-        Err(e) => return json_err(StatusCode::BAD_GATEWAY, &format!("上游流代理失败: {e}")),
+        Err(e) => return json_err(StatusCode::BAD_GATEWAY, &format!("上游流代理失败: {e}"), allow_cors),
     };
 
-    if !scope.current() { return json_err(StatusCode::NOT_FOUND, "代理会话已结束"); }
+    if !scope.current() {
+        return json_err(StatusCode::NOT_FOUND, "代理会话已结束", allow_cors);
+    }
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
     let mut out_headers = HeaderMap::new();
-    out_headers.insert("access-control-allow-origin", HeaderValue::from_static("*"));
+    if allow_cors {
+        out_headers.insert("access-control-allow-origin", HeaderValue::from_static("*"));
+    }
     out_headers.insert("cache-control", HeaderValue::from_static("no-store"));
     for name in ["content-type", "content-length", "content-range", "accept-ranges"] {
         if let Some(val) = upstream.headers().get(name) {
@@ -226,10 +312,12 @@ pub async fn stream_proxy(
         out_headers.insert("accept-ranges", HeaderValue::from_static("bytes"));
     }
 
-    let body = if let Some(download) = download {
+    let body = if is_head {
+        Body::empty()
+    } else if let Some(download) = download {
         match download.body(upstream, &mut out_headers).await {
             Ok(body) => body,
-            Err(_) => return json_err(StatusCode::BAD_GATEWAY, "读取上游封面失败"),
+            Err(_) => return json_err(StatusCode::BAD_GATEWAY, "读取上游封面失败", allow_cors),
         }
     } else {
         Body::from_stream(upstream.bytes_stream().take_while(move |_| std::future::ready(scope.current())))
