@@ -54,11 +54,10 @@ impl Interactions {
             e.seen = false;
         }
     }
-    /// 检测指定区域内是否有正在播放悬停/按压过渡的交互元素。
+    /// 检测指定区域内是否有正在播放悬停/按压过渡的交互元素（`begin()` 已在帧首裁剪过期条目）。
     pub fn moving_in(&self, zone: Rect) -> bool {
         self.active.iter().any(|e| {
-            e.seen
-                && (e.hover.active() || e.press.active() || e.pulse > 0.)
+            (e.hover.active() || e.press.active() || e.pulse > 0.)
                 && e.r.right > zone.left
                 && e.r.left < zone.right
                 && e.r.bottom > zone.top
@@ -92,7 +91,7 @@ impl Interactions {
             }
         }
     }
-    /// 仅哈希与给定玻璃取景区（含模糊外扩边距）相交的活动交互元素，避免远离玻璃的悬停击穿模糊缓存。
+    /// 仅哈希与给定玻璃取景区（含模糊外扩边距）相交的活动交互元素（`begin()` 已裁剪过期条目，帧首/帧中均可调用）。
     pub fn hash_hover_overlapping(
         &self,
         zones: [Option<Rect>; 2],
@@ -103,9 +102,6 @@ impl Interactions {
     ) {
         use std::hash::Hash;
         for (idx, e) in self.active.iter().enumerate() {
-            if !e.seen {
-                continue;
-            }
             let overlaps = zones.into_iter().flatten().any(|z| {
                 e.r.right > z.left - pad
                     && e.r.left < z.right + pad
@@ -336,4 +332,47 @@ fn quick_click_rebounds_and_dragging_away_releases_the_button() {
     let (idle, down) = frame(&mut m, 0.3);
     assert_eq!((idle, down), (40., 0.));
     assert!(!m.shell.micro.moving());
+}
+
+#[test]
+fn begin_preserves_previous_frame_entries_for_moving_in_and_overlapping_hash() {
+    use crate::shell::Cmd;
+    use std::hash::{DefaultHasher, Hasher};
+
+    let mut m = Model::new();
+    let card = rect(620., 680., 180., 120.);
+    let bar = rect(440., 760., 560., 52.);
+    let far_zone = rect(20., 20., 100., 80.);
+    let action = Action::Do(Cmd::Play(0));
+
+    let hash_overlap = |model: &Model, zones: [Option<Rect>; 2]| {
+        let mut h = DefaultHasher::new();
+        model
+            .shell
+            .micro
+            .hash_hover_overlapping(zones, 40.0, model.cursor.0, model.cursor.1, &mut h);
+        h.finish()
+    };
+
+    // 第 1 帧注册卡片并完成绘制。
+    m.shell.micro.begin();
+    m.hotspots.clear();
+    m.register(card, action);
+    let _ = m.effect(Kind::Card, action, card);
+    let idle_hash = hash_overlap(&m, [Some(bar), None]);
+
+    // 悬停进入卡片并在下一帧首调用 begin()（模拟 view.rs:192），此时 seen 已重置为 false。
+    m.pointer(700., 720.);
+    m.motion_tick(0.05);
+    m.shell.micro.begin();
+
+    assert!(m.shell.micro.moving_in(bar));
+    assert!(!m.shell.micro.moving_in(far_zone));
+    assert_ne!(hash_overlap(&m, [Some(bar), None]), idle_hash);
+    assert_eq!(hash_overlap(&m, [Some(far_zone), None]), idle_hash);
+
+    // 若本帧未再绘制该卡片，则下一帧 begin() 必须将其裁剪，不再污染后续查询。
+    m.shell.micro.begin();
+    assert!(!m.shell.micro.moving_in(bar));
+    assert_eq!(hash_overlap(&m, [Some(bar), None]), idle_hash);
 }

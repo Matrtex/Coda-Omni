@@ -57,6 +57,78 @@ fn drag_capture_and_fade_limits() {
     assert_eq!(m.shell.carousels.rows[0].arrange(b, 490.), 0.);
 }
 
+#[test]
+fn right_edge_hover_skips_or_invalidates_stale_blur_strip() {
+    use crate::interactions::Kind;
+
+    let mut m = example();
+    let bounds = rect(272., 180., 960., 296.);
+    let items = Row::Featured.items(&m);
+    let key_of = |model: &Model| {
+        shelves::strip_cache_key(
+            model,
+            Row::Featured,
+            bounds,
+            (false, true),
+            0.,
+            &items,
+            0,
+            items.len().min(6),
+            96,
+            1,
+        )
+    };
+
+    // 第 1 帧注册一张横跨右缘区的宽卡（左半在 right_zone 外，右半伸入模糊条带）。
+    let right_card = rect(bounds.right - 190., bounds.top + 8., 226., 266.);
+    let card_action = Action::Do(Cmd::Play(0));
+    m.shell.micro.begin();
+    m.hotspots.clear();
+    m.register(bounds, Action::Do(Cmd::Block));
+    m.register(right_card, card_action);
+    let _ = m.effect(Kind::Card, card_action, right_card);
+
+    // 光标远离右缘时应稳定命中条带缓存键。
+    m.cursor = (320., 240.);
+    let idle = key_of(&m).expect("远离右缘时应生成可复用条带缓存键");
+
+    // 模拟新一帧 frame_full：先 begin()、清空热点并仅注册行级 Cmd::Block，尚未注册卡片热点。
+    m.cursor = (bounds.right - 40., bounds.top + 80.);
+    m.shell.micro.begin();
+    m.hotspots.clear();
+    m.register(bounds, Action::Do(Cmd::Block));
+    assert_eq!(
+        key_of(&m),
+        None,
+        "光标落入右缘 120 DIP 时必须跳过条带缓存，避免卡片热点未注册命中旧条带"
+    );
+
+    // 重新注册该宽卡并从右缘 120 DIP 之外悬停其左半：过渡中跳过缓存，稳态后缓存键必须区别于未悬停态。
+    m.register(right_card, card_action);
+    let _ = m.effect(Kind::Card, card_action, right_card);
+    m.pointer(bounds.right - 150., bounds.top + 80.);
+    m.motion_tick(0.05);
+    m.shell.micro.begin();
+    assert_eq!(
+        key_of(&m),
+        None,
+        "伸入右缘的卡片在悬停微动效过渡期必须跳过条带缓存"
+    );
+
+    // 推进至悬停动画收敛，重新注册后检验稳态悬停键不与空闲旧键冲突。
+    for _ in 0..40 {
+        m.register(right_card, card_action);
+        let _ = m.effect(Kind::Card, card_action, right_card);
+        m.motion_tick(0.02);
+        m.shell.micro.begin();
+    }
+    let settled_hover = key_of(&m).expect("右缘外稳态悬停收敛后可重新缓存");
+    assert_ne!(
+        settled_hover, idle,
+        "伸入右缘的卡片稳态悬停键不得与未悬停旧条带键相同"
+    );
+}
+
 fn example() -> Model {
     let mut m = Model::fixture();
     m.light = false;

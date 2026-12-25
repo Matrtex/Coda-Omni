@@ -69,8 +69,13 @@ impl Media {
         self.changed();
     }
 
+    fn bump_lists(&mut self) {
+        self.list_revision = self.list_revision.wrapping_add(1);
+    }
+
     fn edit_queue(&mut self) {
         self.manual_queue = true;
+        self.bump_lists();
         self.changed();
     }
 
@@ -252,6 +257,7 @@ impl Media {
             },
         );
         self.records.truncate(1000);
+        self.bump_lists();
         self.changed();
     }
 
@@ -262,6 +268,7 @@ impl Media {
             self.history.retain(|&v| v != self.current);
             self.history.insert(0, self.current);
             self.history.truncate(1000);
+            self.bump_lists();
             self.changed();
         }
     }
@@ -271,6 +278,7 @@ impl Media {
         self.records.clear();
         self.observed = None;
         self.listened = Default::default();
+        self.bump_lists();
         self.changed();
     }
 
@@ -283,6 +291,7 @@ impl Media {
             name,
             tracks: Vec::new(),
         });
+        self.bump_lists();
         self.changed();
         Some(self.playlists.len() - 1)
     }
@@ -293,6 +302,7 @@ impl Media {
         };
         if p < self.playlists.len() && !self.playlists.iter().any(|list| list.name == name) {
             self.playlists[p].name = name;
+            self.bump_lists();
             self.changed();
         }
     }
@@ -300,6 +310,7 @@ impl Media {
     pub fn delete_playlist(&mut self, p: usize) {
         if p < self.playlists.len() {
             self.playlists.remove(p);
+            self.bump_lists();
             self.changed();
         }
     }
@@ -311,6 +322,7 @@ impl Media {
         if let Some(list) = self.playlists.get_mut(p) {
             if !list.tracks.contains(&i) {
                 list.tracks.push(i);
+                self.bump_lists();
                 self.changed();
             }
         }
@@ -318,8 +330,29 @@ impl Media {
 
     pub fn remove_from_playlist(&mut self, p: usize, i: usize) {
         if let Some(list) = self.playlists.get_mut(p) {
+            let before = list.tracks.len();
             list.tracks.retain(|&v| v != i);
+            if list.tracks.len() != before {
+                self.bump_lists();
+            }
             self.changed();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remember_bumps_list_revision_when_reordering_history_in_place() {
+        let mut media = Media::default();
+        media.history = vec![0, 1];
+        media.current = 1;
+        let before = media.list_revision;
+        media.remember();
+        assert_eq!(media.history, vec![1, 0]);
+        assert_ne!(media.list_revision, before);
+        assert_eq!(media.revision, 0);
     }
 }

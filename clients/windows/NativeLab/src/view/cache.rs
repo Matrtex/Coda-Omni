@@ -106,6 +106,7 @@ fn hash_common_backdrop(
     m.demo().hash(h);
     m.media.revision.hash(h);
     m.media.favorites_revision.hash(h);
+    m.media.list_revision.hash(h);
     m.media.tracks.len().hash(h);
     m.media.queue.len().hash(h);
     m.media.favorites.len().hash(h);
@@ -359,5 +360,90 @@ mod tests {
         m.save();
         assert_eq!(m.shell.prefs.platform_qualities.len(), 1);
         assert_ne!(h2, hash_of(&m));
+    }
+
+    #[test]
+    fn list_revision_bumps_on_in_place_playlist_queue_and_history_edits() {
+        let mut m = Model::fixture();
+        m.media.tracks = (0..3)
+            .map(|i| crate::media::Track {
+                path: format!("C:\\demo\\track-{i}.flac").into(),
+                title: format!("Track {i}"),
+                artist: "Artist".into(),
+                album: "Album".into(),
+                duration: 180.0,
+            })
+            .collect();
+        m.media.queue = vec![0, 1, 2];
+
+        let r0 = m.media.list_revision;
+        m.media.move_queue(0, 2);
+        assert_eq!(m.media.queue.len(), 3);
+        let r1 = m.media.list_revision;
+        assert_ne!(r1, r0);
+
+        let p = m.media.create_playlist("原名").unwrap();
+        let r2 = m.media.list_revision;
+        assert_ne!(r2, r1);
+        m.media.rename_playlist(p, "新名");
+        assert_eq!(m.media.playlists.len(), 1);
+        let r3 = m.media.list_revision;
+        assert_ne!(r3, r2);
+
+        m.media.add_to_playlist(p, 0);
+        let r4 = m.media.list_revision;
+        assert_ne!(r4, r3);
+        m.media.remove_from_playlist(p, 0);
+        let r5 = m.media.list_revision;
+        assert_ne!(r5, r4);
+
+        m.media.history = vec![0, 1];
+        m.media.clear_history();
+        assert!(m.media.history.is_empty());
+        let r6 = m.media.list_revision;
+        assert_ne!(r6, r5);
+
+        m.media.current = 0;
+        m.media.play_next(2);
+        assert_eq!(m.media.queue.len(), 3);
+        assert_ne!(m.media.list_revision, r6);
+        // 列表编辑不得误推曲库封面版本号 media.revision。
+        assert_eq!(m.media.revision, 0);
+    }
+
+    #[test]
+    fn backdrop_hover_hash_invalidates_after_micro_begin() {
+        use crate::interactions::Kind;
+        use crate::shell::Cmd;
+
+        let mut m = Model::fixture();
+        let bar = rect(400., 760., 600., 52.);
+        let card = rect(560., 660., 180., 120.);
+        m.shell.bar = Some(bar);
+        let action = Action::Do(Cmd::Play(0));
+
+        let backdrop_hover_sig = |model: &Model| {
+            let mut h = DefaultHasher::new();
+            model.shell.micro.hash_hover_overlapping(
+                [model.shell.bar, model.shell.area],
+                40.0,
+                model.cursor.0,
+                model.cursor.1,
+                &mut h,
+            );
+            h.finish()
+        };
+
+        m.shell.micro.begin();
+        m.hotspots.clear();
+        m.register(card, action);
+        let _ = m.effect(Kind::Card, action, card);
+        let idle = backdrop_hover_sig(&m);
+
+        m.pointer(620., 700.);
+        m.motion_tick(0.06);
+        // 模拟 view.rs:192 先调用 begin() 再在 view.rs:210 计算 backdrop_version。
+        m.shell.micro.begin();
+        assert_ne!(backdrop_hover_sig(&m), idle);
     }
 }

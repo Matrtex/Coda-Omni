@@ -147,8 +147,11 @@ mod tests {
     use super::*;
     use windows::core::w;
 
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn active_guard_tracks_source_and_restores_minimized_window() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use windows::Win32::Foundation::COLORREF;
         unsafe {
             let hwnd = CreateWindowExW(
@@ -185,6 +188,7 @@ mod tests {
 
     #[test]
     fn cross_thread_raise_posts_async_without_blocking() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use windows::Win32::Foundation::COLORREF;
         unsafe {
             let hwnd = CreateWindowExW(

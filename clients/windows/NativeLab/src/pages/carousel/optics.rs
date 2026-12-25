@@ -262,6 +262,17 @@ pub(super) fn draw(
     draw_cached(p, b, edges, None, render)
 }
 
+struct BlurInputGuard<'a>(&'a ID2D1Effect);
+
+impl Drop for BlurInputGuard<'_> {
+    fn drop(&mut self) {
+        // 无论正常结束还是中途出错返回，均及时解绑输入，避免缓存效果持有临时 CommandList。
+        unsafe {
+            self.0.SetInput(0, None, true);
+        }
+    }
+}
+
 pub(super) fn draw_cached(
     p: &Paint,
     b: Rect,
@@ -353,6 +364,7 @@ pub(super) fn draw_cached(
         };
         draw_img(&list, b);
         cache.blur.SetInput(0, &list, true);
+        let _blur_guard = BlurInputGuard(&cache.blur);
         let strip_w = (strip.right - strip.left).max(0.);
         let strip_h = (strip.bottom - strip.top).max(0.);
         let strip_res = if let Some(key) = strip_key.filter(|_| strip_w > 1. && strip_h > 1.) {
@@ -424,8 +436,7 @@ pub(super) fn draw_cached(
                 p.pop();
             })
         };
-        // 及时解绑输入，避免缓存的高斯模糊效果持有临时 CommandList。
-        cache.blur.SetInput(0, None, true);
+        drop(_blur_guard);
         strip_res?;
     }
     Ok(())

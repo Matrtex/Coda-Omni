@@ -311,32 +311,10 @@ impl View {
             *self.chrome.borrow_mut() = None;
             match chrome::ChromeSurface::new(hwnd, w.max(1) as u32, h.max(1) as u32, dpi) {
                 Ok(surface) => *self.chrome.borrow_mut() = Some(surface),
-                Err(_) => {
-                    self.framed.set(false);
-                    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                    let cleared = ex & !(WS_EX_NOREDIRECTIONBITMAP.0 as isize);
-                    if cleared != ex {
-                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, cleared);
-                        let _ = SetWindowPos(
-                            hwnd,
-                            None,
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                        );
-                    }
-                    crate::window_rect::apply_dwm_chrome(hwnd, !self.canvas.light, false);
-                    let fb_w = px(WIDTH);
-                    let fb_h = px(self.layout.height);
-                    let (mut fb_x, mut fb_y) = (anchor.left, anchor.top);
-                    if center {
-                        fb_x += (anchor.right - fb_x - fb_w).max(0) / 2;
-                        fb_y += (anchor.bottom - fb_y - fb_h).max(0) / 2;
-                    }
-                    SetWindowPos(hwnd, None, fb_x, fb_y, fb_w, fb_h, flags)?;
-                }
+                // 运行期 DPI 变更无法移除已创建窗口的 WS_EX_NOREDIRECTIONBITMAP，直接返回错误让调用方安全关闭。
+                Err(err) if !center => return Err(err),
+                // 首次创建失败时留空 chrome，由 Form::new 销毁后重建非分层普通窗口。
+                Err(_) => return Ok(()),
             }
         }
         let font = CreateFontW(

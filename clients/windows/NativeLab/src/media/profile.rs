@@ -455,6 +455,7 @@ impl Media {
             }
         }
         self.favorites_revision = self.favorites_revision.wrapping_add(1);
+        self.list_revision = self.list_revision.wrapping_add(1);
         merge(&mut self.history, indices(saved.history));
         self.history.truncate(1000);
         self.records.extend(saved.records.into_iter().filter_map(

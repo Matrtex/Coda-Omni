@@ -61,6 +61,7 @@ pub struct Media {
     pub cloud_likes: HashSet<usize>,
     pub(crate) favorite_meta: HashMap<usize, FavoriteMeta>,
     pub favorites_revision: u64,
+    pub list_revision: u64,
     pub history: Vec<usize>,
     pub records: Vec<ListeningRecord>,
     observed: Option<Instant>,

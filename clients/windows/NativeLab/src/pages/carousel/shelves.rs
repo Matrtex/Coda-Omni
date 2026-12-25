@@ -86,6 +86,65 @@ impl Row {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn strip_cache_key(
+    m: &Model,
+    row: Row,
+    bounds: Rect,
+    edges: (bool, bool),
+    offset: f32,
+    items: &[Item],
+    first: usize,
+    end: usize,
+    dpi: u32,
+    albums_revision: u64,
+) -> Option<u64> {
+    if !edges.1 {
+        return None;
+    }
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let (w, _, gap) = row.metrics();
+    let step = w + gap;
+    let right_zone = rect(
+        bounds.right - 120.,
+        bounds.top - 16.,
+        136.,
+        bounds.bottom - bounds.top + 32.,
+    );
+    let right_edge_active = inside(right_zone, m.cursor.0, m.cursor.1);
+    // 指针位于右缘 120 DIP 或右缘卡片正在微动效/播放波纹中时跳过条带缓存，避免卡片热点尚未注册导致命中旧条带。
+    let strip_dynamic = right_edge_active
+        || m.shell.micro.moving_in(right_zone)
+        || (m.playing()
+            && items.iter().enumerate().take(end).skip(first).any(|(n, &it)| {
+                let inset = if row == Row::Mine { 10. } else { 4. };
+                let x = X + inset + n as f32 * step - offset;
+                x + w > bounds.right - 96. && super::play_button::is_item_playing(m, it)
+            }));
+    if strip_dynamic {
+        return None;
+    }
+    let mut hasher = DefaultHasher::new();
+    (row as u8).hash(&mut hasher);
+    (bounds.right - bounds.left).to_bits().hash(&mut hasher);
+    (bounds.bottom - bounds.top).to_bits().hash(&mut hasher);
+    dpi.hash(&mut hasher);
+    m.light.hash(&mut hasher);
+    edges.0.hash(&mut hasher);
+    offset.to_bits().hash(&mut hasher);
+    albums_revision.hash(&mut hasher);
+    m.media.revision.hash(&mut hasher);
+    m.media.list_revision.hash(&mut hasher);
+    m.online.hash_ui(&mut hasher);
+    m.playing().hash(&mut hasher);
+    m.display_index().hash(&mut hasher);
+    // 宽卡左半在右缘区外稳态悬停时，其右半可能伸入模糊条带，纳入交叠微动效状态防止回落旧条带。
+    m.shell
+        .micro
+        .hash_hover_overlapping([Some(right_zone), None], 0.0, m.cursor.0, m.cursor.1, &mut hasher);
+    Some(hasher.finish())
+}
+
 impl Scene {
     pub(in crate::pages) fn carousel(&self, m: &mut Model, mut t: f32, row: Row) -> Result<f32> {
         let items = row.items(m);
@@ -154,45 +213,18 @@ impl Scene {
         let end = items
             .len()
             .min(((bounds.right - bounds.left + offset) / step).ceil() as usize + 1);
-        let strip_key = edges.1.then(|| {
-            use std::hash::{DefaultHasher, Hash, Hasher};
-            let right_zone = rect(
-                bounds.right - 120.,
-                bounds.top - 16.,
-                136.,
-                bounds.bottom - bounds.top + 32.,
-            );
-            let right_edge_active = inside(right_zone, m.cursor.0, m.cursor.1);
-            let strip_dynamic = m.shell.micro.moving_in(right_zone)
-                || (right_edge_active && m.loading > 0.0)
-                || (m.playing()
-                    && items.iter().enumerate().take(end).skip(first).any(|(n, &it)| {
-                        let inset = if row == Row::Mine { 10. } else { 4. };
-                        let x = X + inset + n as f32 * step - offset;
-                        x + w > bounds.right - 96.
-                            && super::play_button::is_item_playing(m, it)
-                    }));
-            if strip_dynamic {
-                return None;
-            }
-            let mut hasher = DefaultHasher::new();
-            (row as u8).hash(&mut hasher);
-            (bounds.right - bounds.left).to_bits().hash(&mut hasher);
-            (bounds.bottom - bounds.top).to_bits().hash(&mut hasher);
-            self.gpu.dpi().hash(&mut hasher);
-            m.light.hash(&mut hasher);
-            edges.0.hash(&mut hasher);
-            offset.to_bits().hash(&mut hasher);
-            self.p.albums.loaded_revision().hash(&mut hasher);
-            m.media.revision.hash(&mut hasher);
-            m.online.hash_ui(&mut hasher);
-            m.playing().hash(&mut hasher);
-            m.display_index().hash(&mut hasher);
-            if right_edge_active {
-                m.hit_slot(m.cursor.0, m.cursor.1).hash(&mut hasher);
-            }
-            Some(hasher.finish())
-        }).flatten();
+        let strip_key = strip_cache_key(
+            m,
+            row,
+            bounds,
+            edges,
+            offset,
+            &items,
+            first,
+            end,
+            self.gpu.dpi(),
+            self.p.albums.loaded_revision(),
+        );
         optics::draw_cached(&self.p, bounds, edges, strip_key, || {
             for (n, &item) in items.iter().enumerate().take(end).skip(first) {
                 let inset = if row == Row::Mine { 10. } else { 4. };
