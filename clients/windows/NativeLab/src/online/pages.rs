@@ -64,6 +64,7 @@ impl Online {
 
     pub(super) fn reset_search(&mut self) {
         self.cancel(Group::Search);
+        self.search_buckets.clear();
         self.has_more = false;
         self.paging_paused = false;
         self.cursor = None;

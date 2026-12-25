@@ -15,8 +15,11 @@ fn follows_stage_offset_translation_toggle_and_romanization() {
     let (text, translation, p) = current(&m);
     assert_eq!((text, translation), ("乙", "第二句"));
     assert!((p - 0.5).abs() < 0.001);
-    m.media.translations[1].clear();
+    m.media.translations[1] = "   ".into();
     assert_eq!(current(&m).1, "yi");
+    m.media.romanizations[1] = "  \t ".into();
+    assert_eq!(current(&m).1, "");
+    m.media.romanizations[1] = "yi".into();
     m.shell.prefs.show_lyrics = false;
     assert_eq!(current(&m).1, "");
     m.shell.prefs.offset = -2;
@@ -44,12 +47,17 @@ fn follows_wave_snaps_on_pause_or_line_change_and_keeps_completed_edge() {
     assert_eq!(next_progress(0.8, 0.1, 0.016, true, true), 0.1);
     assert!((next_progress(0.4, 0.5, 0.016, false, true) - progress).abs() < 1e-6);
 
-    for p in [0.01_f32, 0.5, 0.99, 1.0] {
+    for p in [0.01_f32, 0.5, 0.92, 0.96, 0.99, 1.0] {
         let stops = render::body_stops(p);
         for pair in stops.windows(2) {
             assert!(pair[0].0.clamp(0., 1.) <= pair[1].0.clamp(0., 1.));
         }
     }
+    let almost = render::body_stops(0.95);
+    assert!(
+        (almost[5].1 >> 24) > 0x40 && (almost[5].1 >> 24) < 0xFF,
+        "接近句末时尾部透明度应平滑过渡"
+    );
     let done = render::body_stops(1.0);
     assert_eq!(done[5].1 >> 24, 0xFF, "唱完的歌词末尾不应出现透明截断");
 }
@@ -82,6 +90,26 @@ fn clamps_and_resolves_anchor_across_negative_and_disconnected_screens() {
         }),
         POINT { x: -800, y: 200 }
     );
+    assert_eq!(
+        clamp_anchor_to_work(
+            POINT { x: -2400, y: 1200 },
+            SIZE { cx: 420, cy: 124 },
+            work,
+            144,
+        ),
+        POINT { x: -1908, y: 844 }
+    );
+}
+
+#[test]
+fn toolbar_hit_test_maps_all_five_buttons_and_drag_surface() {
+    for (idx, &cx) in CENTERS.iter().enumerate() {
+        assert_eq!(button_at(cx, 22.0), (idx + 1) as u8);
+    }
+    // 按钮间距分隔线和主歌词区均归为拖动热区。
+    assert_eq!(button_at(13.5, 22.0), 6);
+    assert_eq!(button_at(0.0, 62.0), 6);
+    assert_eq!(button_at(-90.0, 22.0), 6);
 }
 
 #[test]
@@ -114,6 +142,7 @@ fn layered_window_draws_both_themes_and_does_not_post_quit() -> Result<()> {
                     playing: true,
                     light,
                     pressed: 2,
+                    hovered: 3,
                 };
                 c.present(win.hwnd, POINT::default(), &f)?;
             }

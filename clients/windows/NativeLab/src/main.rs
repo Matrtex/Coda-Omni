@@ -97,9 +97,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_CLOSE if platform::CUSTOM.get() => {
             let _ = PostMessageW(Some(hwnd), platform::CLOSE, WPARAM(0), LPARAM(0));
         }
-        platform::TRAY => {
-            let _ = PostMessageW(Some(hwnd), platform::MENU, wp, lp);
-        }
+        platform::TRAY => platform::tray_callback(hwnd, wp, lp),
         WM_GETMINMAXINFO => {
             window_rect::limits(hwnd, &mut *(lp.0 as *mut MINMAXINFO));
         }
@@ -133,23 +131,6 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
     LRESULT(0)
-}
-
-impl Scene {
-    fn new(hwnd: HWND, width: u32, height: u32, dpi: u32) -> Result<Self> {
-        Self::new_for_layout(hwnd, window_rect::FrameLayout::plain(width, height, dpi))
-    }
-
-    fn new_for_layout(hwnd: HWND, layout: window_rect::FrameLayout) -> Result<Self> {
-        let gpu = gpu::Gpu::new_framed(hwnd, layout)?;
-        let p = paint::Paint::new(gpu.context())?;
-        Ok(Self {
-            p,
-            gpu,
-            w: layout.content_w_dip,
-            h: layout.content_h_dip,
-        })
-    }
 }
 
 fn dropped(wp: WPARAM) -> Vec<PathBuf> {
@@ -254,10 +235,17 @@ fn input(hwnd: HWND, msg: &MSG, m: &mut Model, dpi: u32, h: f32, inset: f32) -> 
                 }
             }
             let area = m.hit(m.cursor.0, m.cursor.1);
-            if matches!(
-                area,
-                Some(Action::Volume | Action::Do(shell::Cmd::Pop(shell::Panel::Volume)))
-            ) {
+            let stage_vol = m.stage.open
+                && m.shell.droplet.active == Some(stage::droplet::StageDroplet::Volume)
+                && !m.shell.droplet.leaving;
+            if (stage_vol && area == Some(Action::Do(shell::Cmd::Block)))
+                || matches!(
+                    area,
+                    Some(Action::Volume
+                        | Action::Do(shell::Cmd::Pop(shell::Panel::Volume)
+                            | shell::Cmd::StageDroplet(stage::droplet::StageDroplet::Volume)))
+                )
+            {
                 m.media.set_volume(m.media.volume() - rows * 0.05);
                 m.shell.micro.hud = 0.95;
                 return true;
@@ -332,6 +320,7 @@ fn interactive(
     }
     let mut msg = MSG::default();
     let mut last = Instant::now();
+    let mut paced_at = Instant::now();
     let mut size = (0u32, 0u32, 96u32, false);
     let mut dwm_light: Option<bool> = None;
     let mut scene: Option<Scene> = None;
@@ -342,12 +331,15 @@ fn interactive(
         let mut dirty = redraw;
         let mut client = RECT::default();
         unsafe {
-            if !redraw
-                && (!m.animated()
+            if !redraw {
+                let inactive = !m.animated()
                     || IsIconic(hwnd).as_bool()
-                    || (visible && !IsWindowVisible(hwnd).as_bool()))
-            {
-                WaitMessage()?;
+                    || (visible && !IsWindowVisible(hwnd).as_bool());
+                if inactive {
+                    WaitMessage()?;
+                } else {
+                    gpu::pace_frame(paced_at, 16);
+                }
             }
             // 按消息到达前的状态结算时间，避免空闲计时器的等待被算进新动画首帧。
             // 最小化期间继续消化曲库批次与播放状态，避免后台有界队列停摆。
@@ -444,6 +436,7 @@ fn interactive(
             unsafe { IsZoomed(hwnd).as_bool() },
         );
         if now.0 == 0 || now.1 == 0 {
+            paced_at = Instant::now();
             continue;
         }
         if size != now || scene.is_none() {
@@ -459,6 +452,10 @@ fn interactive(
         let Some(s) = &mut scene else { continue };
         let result = s.p.poll_covers(&m).and_then(|changed| {
             if dirty || changed {
+                if visible {
+                    s.gpu.wait_frame(50);
+                }
+                paced_at = Instant::now();
                 s.frame(&mut m, None)?;
                 window_rect::remember_controls(&m);
                 Ok(true)
@@ -467,7 +464,7 @@ fn interactive(
             }
         });
         match result {
-            Ok(false) => continue,
+            Ok(false) => paced_at = Instant::now(),
             Ok(true) => {
                 failed = false;
                 observe(&m);

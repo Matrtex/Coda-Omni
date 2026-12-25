@@ -51,7 +51,7 @@ impl Model {
                 Action::Lyric(_) | Action::Do(crate::shell::Cmd::LyricArea) => {
                     self.lyrics.start_drag(y)
                 }
-                Action::Volume => self.volume(x),
+                Action::Volume => self.volume(x, y),
                 _ => {}
             }
         }
@@ -81,7 +81,7 @@ impl Model {
         let dt = p.at.elapsed().as_secs_f32().max(0.001);
         let (dx, dy) = (x - p.last.0, y - p.last.1);
         if matches!(p.action, Action::Seek | Action::Volume) {
-            self.shell.micro.strength = (dx.abs() / dt / 1100.).min(1.);
+            self.shell.micro.strength = (dx.hypot(dy) / dt / 1100.).min(1.);
         }
         p.at = Instant::now();
         p.last = (x, y);
@@ -133,7 +133,7 @@ impl Model {
             }
             Action::Lyric(_) | Action::Do(crate::shell::Cmd::LyricArea) => self.lyrics.drag(y, dt),
             Action::Seek => self.scrub(x),
-            Action::Volume => self.volume(x),
+            Action::Volume => self.volume(x, y),
             _ if p.wall
                 && p.dragging
                 && self.page == Page::Wall

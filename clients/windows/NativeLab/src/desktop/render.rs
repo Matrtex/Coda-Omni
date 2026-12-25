@@ -19,25 +19,30 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
+fn lerp_argb(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0., 1.);
+    let mix = |shift: u32| -> u32 {
+        let ca = ((a >> shift) & 0xff) as f32;
+        let cb = ((b >> shift) & 0xff) as f32;
+        ((ca + (cb - ca) * t).round() as u32).min(0xff) << shift
+    };
+    mix(24) | mix(16) | mix(8) | mix(0)
+}
+
 pub(super) fn body_stops(p: f32) -> [(f32, u32); 6] {
-    let front = -0.02 + p.clamp(0., 1.) * 1.06;
-    if p >= 0.999 {
-        return [
-            (0., 0xffffffff),
-            (0.95, 0xffffffff),
-            (1., 0xffffffff),
-            (1., 0xffffffff),
-            (1., 0xffffffff),
-            (1., 0xffffffff),
-        ];
-    }
+    let p = p.clamp(0., 1.);
+    let front = -0.02 + p * 1.06;
+    // 接近句末平滑过渡尾部不透明度，消除 0.999 处突变闪跳并确保唱完不截断。
+    let tail = ((p - 0.90) / 0.10).clamp(0., 1.);
+    let post = lerp_argb(0xb0c8dcff, 0xffffffff, tail);
+    let end = lerp_argb(0x00ffffff, 0xffffffff, tail);
     [
         (0., 0xffffffff),
-        (front - 0.09, 0xf6eff8ff),
-        (front - 0.036, 0xffa8ecff),
-        (front, 0xffffffff),
-        (front + 0.028, 0xb0c8dcff),
-        (front + 0.056, 0x00ffffff),
+        ((front - 0.09).clamp(0., 1.), 0xf6eff8ff),
+        ((front - 0.036).clamp(0., 1.), 0xffa8ecff),
+        (front.clamp(0., 1.), 0xffffffff),
+        ((front + 0.028).clamp(0., 1.), post),
+        ((front + 0.056).clamp(0., 1.), end),
     ]
 }
 
@@ -137,7 +142,9 @@ fn label(factory: &IDWriteFactory, text: &str, size: f32, width: f32) -> Result<
         )?;
         let mut metrics = DWRITE_TEXT_METRICS::default();
         glyphs.GetMetrics(&mut metrics)?;
-        let width = metrics.width.ceil().min(width).max(1.);
+        // 留出 2 DIP 字形外伸余量，避免 DirectWrite 对未超宽歌词误触发末尾省略号。
+        let measured = metrics.widthIncludingTrailingWhitespace.max(metrics.width);
+        let width = (measured + 2.0).ceil().min(width).max(1.);
         glyphs.SetMaxWidth(width)?;
         Ok(Label {
             text: text.into(),
@@ -154,6 +161,7 @@ pub(super) struct Frame {
     pub playing: bool,
     pub light: bool,
     pub pressed: u8,
+    pub hovered: u8,
 }
 
 pub(super) struct Canvas {
@@ -339,14 +347,23 @@ impl Canvas {
             );
             let (ink, a) = glass::ink(f.light, false);
             let pen = self.solid(ink | 0xff000000, a * h)?;
-            for (i, &dx) in super::CENTERS.iter().enumerate() {
+            let hover_fill = if f.light { 0x18000000 } else { 0x24ffffff };
+            for (i, &dx) in super::layout::CENTERS.iter().enumerate() {
                 let idx = if i == 1 && f.playing { 5 } else { i };
                 let (icon, size) = &self.icons[idx];
                 let mid = self.width * 0.5 + dx;
-                if f.pressed == (i + 1) as u8 {
+                let btn = (i + 1) as u8;
+                let radius = if i == 1 { 13. } else { 12. };
+                if f.pressed == btn {
                     t.FillGeometry(
-                        &pill(mid - 12., 10., 24., 24., 12.)?,
+                        &pill(mid - radius, 22. - radius, radius * 2., radius * 2., radius)?,
                         &self.solid(style.press, h)?,
+                        None,
+                    );
+                } else if f.hovered == btn {
+                    t.FillGeometry(
+                        &pill(mid - radius, 22. - radius, radius * 2., radius * 2., radius)?,
+                        &self.solid(hover_fill, h)?,
                         None,
                     );
                 }
@@ -380,19 +397,29 @@ impl Canvas {
             t.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             t.BeginDraw();
             t.Clear(Some(&rgba(0, 0.)));
-            for (label, y, base, blur, depth, strength) in [
-                (&self.primary, 60., 0xb8c8d4e4, 11., 1.6, 0.82_f32),
-                (&self.translation, 95., 0xe2f0f6ff, 10., 1.5, 0.72_f32),
+            for (label, y, base, halo_r, halo_a, blur, depth, strength) in [
+                (&self.primary, 60., 0xb8c8d4e4, 1.3, 0.24_f32, 9.5, 1.6, 0.88_f32),
+                (&self.translation, 95., 0xe2f0f6ff, 1.05, 0.20_f32, 8.5, 1.4, 0.78_f32),
             ] {
                 if label.text.is_empty() {
                     continue;
                 }
                 let x = (self.width - label.width) * 0.5;
                 let y = y - label.height * 0.5;
-                let shade = self.solid(0xff080b12, 1. - (1. - strength).powf(1. / 36.))?;
-                // 在高斯分布上等面积分层采样，减少逐像素读回与通道重排。
-                for i in 0..36 {
-                    let u = (i as f32 + 0.5) / 36.;
+                // 贴边深色描边轮廓确保浅色/纯白窗口上方仍保持高可读性，再用柔和投影还原纵深。
+                let halo = self.solid(0xff080b12, halo_a)?;
+                for i in 0..8 {
+                    let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                    t.DrawTextLayout(
+                        point(x + halo_r * cos, y + halo_r * sin + 0.5),
+                        &label.glyphs,
+                        &halo,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
+                let shade = self.solid(0xff080b12, 1. - (1. - strength).powf(1. / 24.))?;
+                for i in 0..24 {
+                    let u = (i as f32 + 0.5) / 24.;
                     let r = blur / 3. * (-2. * u.ln()).sqrt();
                     let (sin, cos) = (i as f32 * 2.3999631).sin_cos();
                     t.DrawTextLayout(
@@ -469,9 +496,18 @@ impl Canvas {
                     (front, 0xff74d8ff),
                     (front + 0.055, 0x0074d8ff),
                 ],
-                0.17 * intensity,
+                0.10 * intensity,
             )?;
-            for (dx, dy) in [(-2., 0.), (2., 0.), (0., -2.), (0., 2.)] {
+            for (dx, dy) in [
+                (-2.0, 0.0),
+                (2.0, 0.0),
+                (0.0, -2.0),
+                (0.0, 2.0),
+                (-1.4, -1.4),
+                (1.4, -1.4),
+                (-1.4, 1.4),
+                (1.4, 1.4),
+            ] {
                 draw(point(at.X + dx, at.Y + dy), &glow);
             }
             draw(at, &crest);

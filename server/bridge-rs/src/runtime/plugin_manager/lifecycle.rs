@@ -230,6 +230,7 @@ impl PluginSlot {
                     glyph: glyph.clone(),
                     icon_url: icon_url.clone(),
                     order,
+                    overseas: parsed.overseas,
                     capabilities: source.capabilities.clone(),
                     foreign_songs: source.foreign_songs,
                     profile: profile.clone(),

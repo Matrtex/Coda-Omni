@@ -64,6 +64,7 @@ pub struct Paint {
     icons: crate::glyphs::Icons,
     pub local_theme: Option<bool>,
     pub(crate) depth: Depth,
+    pub(crate) carousel_optics: crate::pages::carousel::optics::Cache,
     contours: Contours,
     brush: ID2D1SolidColorBrush,
     surfaces: surfaces::Brushes,
@@ -88,6 +89,7 @@ impl Paint {
             let lyrics = lyrics::LyricsPaint::new(&factory)?;
             Ok(Self {
                 depth: Depth::new(dc)?,
+                carousel_optics: crate::pages::carousel::optics::Cache::new(dc)?,
                 dc: dc.clone(),
                 logos: Default::default(),
                 icons: crate::glyphs::Icons::new(dc)?,

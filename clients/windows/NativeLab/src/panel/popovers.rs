@@ -11,7 +11,7 @@ use crate::{
 use windows::core::Result;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct QualityRow {
+pub(crate) struct QualityRow {
     pub label: String,
     pub right: String,
     pub selected: bool,
@@ -19,7 +19,7 @@ pub(super) struct QualityRow {
 }
 
 /// 将在线插件返回的动态音质目录映射为可绘制项，保留不可用档位原因且严格对齐 Cmd::Quality 索引。
-pub(super) fn build_quality_rows(m: &Model) -> Vec<QualityRow> {
+pub(crate) fn build_quality_rows(m: &Model) -> Vec<QualityRow> {
     let active_id = if !m.online.current_quality_id.is_empty() {
         m.online.current_quality_id.as_str()
     } else {
@@ -66,7 +66,7 @@ pub(super) fn build_quality_rows(m: &Model) -> Vec<QualityRow> {
     rows
 }
 
-pub(super) fn quality_source_name(m: &Model) -> Option<&str> {
+pub(crate) fn quality_source_name(m: &Model) -> Option<&str> {
     let id = m.display_index();
     let stream = m.shell.streams.get(&id)?;
     m.online

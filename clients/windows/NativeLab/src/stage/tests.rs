@@ -3,7 +3,12 @@
 mod inline_tests;
 #[path = "lyrics_tests.rs"]
 mod lyrics_tests;
-use super::{controls, layout::StageLayout, lyrics, *};
+use super::{
+    controls,
+    droplet::{viscous_pose, DropletState, StageDroplet},
+    layout::StageLayout,
+    lyrics, *,
+};
 use crate::{
     media::{PlayMode, Track},
     model::{Page, ROW},
@@ -30,27 +35,137 @@ impl Drop for Window {
 }
 
 #[test]
-fn stage_layout_anchors_quality_popover_below_badge_and_aligns_duration() {
+fn stage_layout_b3_enlarges_cover_aligns_bottom_dock_and_clamps_droplets() {
+    // 1. 标准桌面 (1300×840)：封面放大至 408px，底部进度条/三栏裸控沿统一版心对齐且与右栏零重叠。
     let layout = StageLayout::compute(1300., 840.);
-    assert_eq!(layout.side, 348.);
-    assert!(layout.span >= 340. && layout.span <= 354.);
-    assert_eq!(layout.transport_step, 75.);
-    assert_eq!(layout.transport_edge, 130.);
+    assert_eq!(layout.side, 408.);
+    assert_eq!(layout.cover.left, layout.body_left);
+    assert_eq!(layout.span, layout.side);
+    assert!(layout.right_column(840.).bottom <= layout.progress_bar.top);
+    assert!(layout.viewport.bottom <= layout.progress_bar.top);
+    assert!(layout.progress_bar.left > layout.time_left.right);
+    assert!(layout.progress_bar.right < layout.duration_rect("12:34").left);
+    assert!(layout.volume_trigger.right < layout.tools_trigger.left);
 
-    let badge = layout.quality_badge(96.);
-    let pop = StageLayout::quality_popover(1300., 840., 4);
-    assert_eq!(pop.right - pop.left, 228.);
-    assert!((pop.top - (badge.bottom + 6.)).abs() < 0.01);
-    assert!(((pop.left + pop.right) * 0.5 - layout.cx).abs() < 0.01);
+    // 三个水珠浮层全部向上锚定在各自触发点上方 12 DIP，且完整位于视口内。
+    let q_pop = StageLayout::quality_popover(1300., 840., 4);
+    assert_eq!(q_pop.right - q_pop.left, 224.);
+    assert!((q_pop.bottom - (layout.controls_y - 30.)).abs() < 0.01);
+    assert!((q_pop.left - layout.body_left).abs() < 0.01);
+
+    let v_pop = layout.volume_droplet(1300., 840.);
+    assert_eq!(v_pop.right - v_pop.left, 52.);
+    assert_eq!(v_pop.bottom - v_pop.top, 152.);
+    assert!((v_pop.bottom - (layout.volume_trigger.top - 12.)).abs() < 0.01);
+
+    let t_pop = layout.tools_droplet(1300., 840.);
+    assert_eq!(t_pop.right - t_pop.left, 288.);
+    assert_eq!(t_pop.bottom - t_pop.top, 154.);
+    assert!((t_pop.right - layout.tools_trigger.right).abs() < 0.01);
+    assert!((t_pop.bottom - (layout.tools_trigger.top - 12.)).abs() < 0.01);
 
     let dur = layout.duration_rect("12:34");
-    assert_eq!(dur.right, layout.right);
-    assert!(dur.left < layout.right);
+    assert_eq!(dur.right, layout.body_right);
+    assert!(dur.left < layout.body_right);
 
-    // 紧凑窗口下音质浮层仍完整保留在舞台视口内。
-    let compact = StageLayout::quality_popover(1000., 660., 8);
-    assert!(compact.left >= 16. && compact.right <= 984.);
-    assert!(compact.top >= 16. && compact.bottom <= 646.);
+    // 2. 紧凑窗口 (900×640) 与宽屏 (1920×1080)：水珠浮层均完整夹紧在视口内。
+    for (w, h) in [(900., 640.), (1920., 1080.)] {
+        let l = StageLayout::compute(w, h);
+        assert!(l.side >= 260. && l.side <= 408.);
+        let qp = StageLayout::quality_popover(w, h, 8);
+        let vp = l.volume_droplet(w, h);
+        let tp = l.tools_droplet(w, h);
+        for pop in [qp, vp, tp] {
+            assert!(pop.left >= 16. && pop.right <= w - 16.);
+            assert!(pop.top >= 16. && pop.bottom <= h - 16.);
+        }
+    }
+}
+
+#[test]
+fn droplet_state_is_mutually_exclusive_bounded_and_returns_to_idle_sleep() {
+    let mut state = DropletState::default();
+    assert!(!state.visible() && !state.moving());
+
+    // 展开约 320ms 有界弹性动画，结束后 moving() 立即归零以回归 WaitMessage() 休眠。
+    state.toggle(StageDroplet::Tools);
+    assert_eq!(state.active, Some(StageDroplet::Tools));
+    state.tick(0.016);
+    assert!(state.moving() && state.progress.v > 0.);
+    for _ in 0..25 {
+        state.tick(0.016);
+    }
+    assert!(!state.moving(), "水珠完全展开后必须停止动画以保证 0% 闲置 GPU");
+    assert!((state.progress.v - 1.0).abs() < 1e-4);
+    assert!((state.fade.v - 1.0).abs() < 1e-4);
+
+    // 互斥切换：点开音量水珠立即替换工具水珠并重新执行有界展开。
+    state.toggle(StageDroplet::Volume);
+    assert_eq!(state.active, Some(StageDroplet::Volume));
+    assert!(!state.leaving);
+    for _ in 0..25 {
+        state.tick(0.016);
+    }
+    assert!(!state.moving());
+
+    // 收起后完全归零并清空状态，不再触发任何玻璃绘制。
+    state.toggle(StageDroplet::Volume);
+    assert!(state.leaving);
+    for _ in 0..20 {
+        state.tick(0.016);
+    }
+    assert_eq!(state.active, None);
+    assert!(!state.visible() && !state.moving());
+
+    // 黏性平滑半径 k 仅在展开/收起过渡中段非零，静息态 (0 / 1) 严格归零。
+    let layout = StageLayout::compute(1300., 840.);
+    let target = layout.volume_droplet(1300., 840.);
+    let mid = viscous_pose(StageDroplet::Volume, layout.volume_trigger, target, 0.5, 0.8);
+    let settled = viscous_pose(StageDroplet::Volume, layout.volume_trigger, target, 1.0, 1.0);
+    assert!(mid.smooth_k > 10.0);
+    assert_eq!(settled.smooth_k, 0.0);
+    assert!((settled.panel.top - target.top).abs() < 1e-3);
+}
+
+#[test]
+fn stage_droplet_tools_volume_and_escape_priority_work_together() {
+    let mut m = Model::fixture();
+    m.click(Action::Stage);
+    m.tick(0.5);
+    assert!(m.stage.open);
+
+    // 工具水珠可切换右栏队列/评论/歌词、桌面歌词、随机循环与歌词偏移，且不误关内联队列。
+    m.command(Cmd::StageDroplet(StageDroplet::Tools));
+    m.tick(0.4);
+    assert_eq!(m.shell.droplet.active, Some(StageDroplet::Tools));
+    m.command(Cmd::Desktop);
+    assert_eq!(m.shell.pending, Some(Cmd::Desktop));
+    m.shell.pending = None;
+    m.command(Cmd::Offset(1));
+    assert_eq!(m.shell.prefs.offset, 1);
+    assert_eq!(m.shell.droplet.active, Some(StageDroplet::Tools));
+
+    // 从工具水珠切换至内联队列后自动收起水珠；再打开音量水珠时内联队列仍保留。
+    m.command(Cmd::StageView(1));
+    m.tick(0.3);
+    assert_eq!(m.shell.panel, Some(Panel::Queue));
+    assert_eq!(m.shell.droplet.active, None);
+    m.command(Cmd::StageDroplet(StageDroplet::Volume));
+    m.tick(0.4);
+    assert_eq!(m.shell.panel, Some(Panel::Queue));
+    assert_eq!(m.shell.droplet.active, Some(StageDroplet::Volume));
+
+    // Esc 三级退出：先关水珠 → 再关内联队列 → 最后关大屏。
+    m.escape();
+    assert!(m.shell.droplet.leaving && m.shell.panel == Some(Panel::Queue) && m.stage.open);
+    m.tick(0.3);
+    assert_eq!(m.shell.droplet.active, None);
+    m.escape();
+    assert!(m.shell.leaving && m.stage.open);
+    m.tick(0.3);
+    assert_eq!(m.shell.panel, None);
+    m.escape();
+    assert!(!m.stage.open);
 }
 
 #[test]
@@ -120,9 +235,9 @@ fn stage_interactions_cover_drag_seek_volume_hud_lyrics_and_track_switch() {
     m.tick(0.5);
     assert!(m.stage.open && !m.stage.moving());
 
-    // 1. 舞台进度条拖动按水滴中心可移动区间映射，端点精确贴边，松手前不提交。
+    // 1. 舞台底部全宽进度条拖动按水滴中心可移动区间映射，端点精确贴边，松手前不提交。
     let layout = StageLayout::compute(1300., 840.);
-    let seek_rect = rect(layout.x, layout.top + 61., layout.span, 22.);
+    let seek_rect = layout.progress_bar;
     m.register(seek_rect, Action::Seek);
     let before = m.time();
     m.down(seek_rect.left + 4., seek_rect.top + 11.);
@@ -132,16 +247,17 @@ fn stage_interactions_cover_drag_seek_volume_hud_lyrics_and_track_switch() {
     m.up(seek_rect.right - 2., seek_rect.top + 11., true);
     assert_eq!(m.time(), before);
 
-    // 2. 舞台音量条拖动实时生效且触发 HUD，左端归零右端满格。
-    let vol_rect = layout.volume_bar;
+    // 2. 音量水珠内垂直滑杆拖动实时生效且触发 HUD，底端归零顶端满格。
+    let v_pop = layout.volume_droplet(1300., 840.);
+    let vol_rect = rect(v_pop.left + 9., v_pop.top + 30., 34., 112.);
     m.register(vol_rect, Action::Volume);
-    m.down(vol_rect.left + 4., vol_rect.top + 11.);
+    m.down(vol_rect.left + 17., vol_rect.bottom - 2.);
     assert_eq!(m.media.volume(), 0.);
-    m.pointer(vol_rect.right - 3., vol_rect.top + 11.);
+    m.pointer(vol_rect.left + 17., vol_rect.top + 2.);
     assert_eq!(m.media.volume(), 1.);
     m.tick(0.016);
     assert!(m.shell.micro.hud > 0.);
-    m.up(vol_rect.right - 3., vol_rect.top + 11., false);
+    m.up(vol_rect.left + 17., vol_rect.top + 2., false);
 
     // 3. 歌词滚轮浏览、偏移微调、切歌打断与手动浏览重置。
     m.wheel(2., 840.);
@@ -364,5 +480,87 @@ fn adaptive_backdrop_on_silent_files() -> Result<()> {
                     | Cmd::Pop(Panel::Quality | Panel::Comments)
             )
     )));
+    Ok(())
+}
+
+#[test]
+#[ignore = "使用隐藏窗口真实渲染 B3 零背景舞台与三类统一液态玻璃水珠（含黏性拉丝中段）"]
+fn b3_stage_and_droplets_render_cleanly_on_gpu() -> Result<()> {
+    let window = unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        Window(CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            w!("StageB3"),
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            1300,
+            840,
+            None,
+            None,
+            None,
+            None,
+        )?)
+    };
+    let out = std::env::var_os("CODA_STAGE_B3_OUT").map(PathBuf::from);
+    let mut scene = Scene::new(window.0, 1300, 840, 96)?;
+    let mut m = Model::fixture();
+    m.online.supports_quality_switch = true;
+    m.online.qualities = vec!["hires".into(), "lossless".into(), "high".into()];
+    m.online.current_quality_id = "hires".into();
+    m.online.quality_options = vec![
+        QualityOption {
+            id: "hires".into(),
+            label: "Hi-Res 无损".into(),
+            badge: "96k/24b".into(),
+            available: true,
+            selectable: true,
+            ..Default::default()
+        },
+        QualityOption {
+            id: "lossless".into(),
+            label: "无损 FLAC".into(),
+            badge: "16bit".into(),
+            available: true,
+            selectable: true,
+            ..Default::default()
+        },
+        QualityOption {
+            id: "high".into(),
+            label: "极高 320k".into(),
+            badge: "MP3".into(),
+            available: true,
+            selectable: true,
+            ..Default::default()
+        },
+    ];
+    m.click(Action::Stage);
+    m.tick(0.5);
+    assert!(m.stage.open);
+
+    let capture = |s: &mut Scene, m: &mut Model, name: &str| {
+        let p = out.as_ref().map(|d| d.join(name));
+        s.frame(m, p.as_deref())
+    };
+    capture(&mut scene, &mut m, "b3-rest.bmp")?;
+    assert!(!m.shell.droplet.visible());
+
+    m.command(Cmd::StageDroplet(StageDroplet::Volume));
+    m.tick(0.14);
+    capture(&mut scene, &mut m, "b3-vol-mid.bmp")?;
+    m.tick(0.30);
+    capture(&mut scene, &mut m, "b3-vol-open.bmp")?;
+    assert!(!m.shell.droplet.moving());
+
+    m.command(Cmd::StageDroplet(StageDroplet::Tools));
+    m.tick(0.40);
+    capture(&mut scene, &mut m, "b3-tools-open.bmp")?;
+    assert!(!m.shell.droplet.moving());
+
+    m.command(Cmd::StageDroplet(StageDroplet::Quality));
+    m.tick(0.40);
+    capture(&mut scene, &mut m, "b3-quality-open.bmp")?;
+    assert!(!m.shell.droplet.moving());
     Ok(())
 }

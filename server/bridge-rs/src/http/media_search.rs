@@ -16,9 +16,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-const SEARCH_SINGLE_TIMEOUT_MS: u64 = 4_200;
-const SEARCH_AGGREGATE_TIMEOUT_MS: u64 = 3_500;
+const SEARCH_SINGLE_TIMEOUT_MS: u64 = 6_000;
+const SEARCH_AGGREGATE_TIMEOUT_MS: u64 = 5_000;
+const SEARCH_OVERSEAS_SINGLE_TIMEOUT_MS: u64 = 10_500;
+const SEARCH_OVERSEAS_AGGREGATE_TIMEOUT_MS: u64 = 9_500;
 const SEARCH_SOURCE_CACHE_TTL_SECS: u64 = 120;
+
+fn source_timeout_ms(single_source: bool, overseas: bool) -> u64 {
+    match (single_source, overseas) {
+        (true, true) => SEARCH_OVERSEAS_SINGLE_TIMEOUT_MS,
+        (false, true) => SEARCH_OVERSEAS_AGGREGATE_TIMEOUT_MS,
+        (true, false) => SEARCH_SINGLE_TIMEOUT_MS,
+        (false, false) => SEARCH_AGGREGATE_TIMEOUT_MS,
+    }
+}
 
 #[derive(Deserialize)]
 pub(crate) struct SearchBody {
@@ -89,11 +100,7 @@ pub(crate) async fn aggregate_search(
     let limit = body.limit.unwrap_or(20);
     let offset = body.offset.unwrap_or(0);
     let filter_ids = body.source_ids.unwrap_or_default();
-    let timeout_ms = if filter_ids.len() == 1 {
-        SEARCH_SINGLE_TIMEOUT_MS
-    } else {
-        SEARCH_AGGREGATE_TIMEOUT_MS
-    };
+    let single_source = filter_ids.len() == 1;
 
     let targets: Vec<_> = st
         .plugin_manager
@@ -108,6 +115,7 @@ pub(crate) async fn aggregate_search(
         let st_cl = st.clone();
         let kw = body.keyword.clone();
         let stype_owned = stype.to_string();
+        let timeout_ms = source_timeout_ms(single_source, src.overseas);
         handles.push(tokio::spawn(async move {
             let scope=st_cl.auth_store.scope(&src.id);
             let ck = source_cache_key(&stype_owned, &src.id, limit, offset, &kw);
@@ -168,11 +176,7 @@ pub(crate) async fn aggregate_search_stream(
     let artist_lim = body.artist_limit.unwrap_or(14).clamp(1, 20);
     let album_lim = body.album_limit.unwrap_or(15).clamp(1, 25);
     let offset = body.offset.unwrap_or(0);
-    let timeout_ms = if filter_ids.len() == 1 {
-        SEARCH_SINGLE_TIMEOUT_MS
-    } else {
-        SEARCH_AGGREGATE_TIMEOUT_MS
-    };
+    let single_source = filter_ids.len() == 1;
 
     let targets: Vec<_> = st
         .plugin_manager
@@ -188,6 +192,7 @@ pub(crate) async fn aggregate_search_stream(
             let st_cl = st.clone();
             let kw_cl = kw.clone();
             let tx_cl = tx.clone();
+            let timeout_ms = source_timeout_ms(single_source, src.overseas);
             tokio::spawn(async move {
                 let t0 = Instant::now();
                 let scope=st_cl.auth_store.scope(&src.id);
@@ -230,7 +235,7 @@ pub(crate) async fn aggregate_search_stream(
                                 tag_search_items(bundle.get("artists").unwrap_or(&Value::Null), &src.id, &src.name),
                                 tag_search_items(bundle.get("albums").unwrap_or(&Value::Null), &src.id, &src.name),
                             ),
-                            _ => {
+                            Ok(Err(_)) => {
                                 // 兼容不支持 __bundle 的 QPlayer 插件，回退为仅单曲快速查询
                                 let fallback = tokio::time::timeout(
                                     Duration::from_millis(timeout_ms),
@@ -248,6 +253,7 @@ pub(crate) async fn aggregate_search_stream(
                                 };
                                 (s, Vec::new(), Vec::new())
                             }
+                            Err(_) => (Vec::new(), Vec::new(), Vec::new()),
                         };
                         let ttl = Duration::from_secs(SEARCH_SOURCE_CACHE_TTL_SECS);
                         if !s_items.is_empty() || !ar_items.is_empty() || !al_items.is_empty() {
@@ -274,6 +280,7 @@ pub(crate) async fn aggregate_search_stream(
                 let line = json!({
                     "sourceId": src.id,
                     "sourceName": src.name,
+                    "order": src.order,
                     "songs": songs,
                     "artists": artists,
                     "albums": albums,
@@ -300,4 +307,17 @@ pub(crate) async fn aggregate_search_stream(
         Body::from_stream(body_stream),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overseas_sources_receive_longer_search_timeout_without_slowing_domestic() {
+        assert!(source_timeout_ms(false, true) > source_timeout_ms(false, false));
+        assert!(source_timeout_ms(true, true) >= source_timeout_ms(false, true));
+        assert!(source_timeout_ms(true, false) >= source_timeout_ms(false, false));
+        assert!(source_timeout_ms(false, true) >= 9_000);
+    }
 }

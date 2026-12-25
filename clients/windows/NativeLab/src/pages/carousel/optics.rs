@@ -1,4 +1,4 @@
-// 录制一次可见卡片，按滚动位置羽化，仅在右侧还有内容时模糊末端的窄带。
+// 录制一次可见卡片，按滚动位置羽化，并复用 D2D 高斯模糊效果与遮罩画刷。
 use super::*;
 use std::mem::ManuallyDrop;
 use windows::{
@@ -6,6 +6,79 @@ use windows::{
     Win32::Graphics::Direct2D::{Common::*, *},
 };
 use windows_numerics::{Matrix3x2, Vector2};
+
+pub(crate) struct Cache {
+    blur: ID2D1Effect,
+    blur_output: ID2D1Image,
+    strip_mask: ID2D1LinearGradientBrush,
+    fade_stops: [ID2D1GradientStopCollection; 3],
+}
+
+fn alpha_stops<const N: usize>(
+    dc: &ID2D1DeviceContext,
+    points: [(f32, f32); N],
+) -> Result<ID2D1GradientStopCollection> {
+    let stops = points.map(|(position, a)| D2D1_GRADIENT_STOP {
+        position,
+        color: rgba(0, a),
+    });
+    unsafe {
+        let rt: &ID2D1RenderTarget = dc;
+        rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+    }
+}
+
+impl Cache {
+    pub(crate) fn new(dc: &ID2D1DeviceContext) -> Result<Self> {
+        unsafe {
+            let blur = dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
+            blur.SetValue(
+                D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32,
+                D2D1_PROPERTY_TYPE_FLOAT,
+                &(10_f32 / 3.).to_ne_bytes(),
+            )?;
+            let blur_output = blur.GetOutput()?;
+            let strip_stops = alpha_stops(dc, [(0., 0.), (0.46, 0.92 * 168. / 255.), (1., 0.)])?;
+            let strip_mask = dc.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: Vector2 { X: 0., Y: 0. },
+                    endPoint: Vector2 { X: 1., Y: 0. },
+                },
+                None,
+                &strip_stops,
+            )?;
+            let fade_stops = [
+                alpha_stops(
+                    dc,
+                    [
+                        (0., 1.),
+                        (0.04, 1.),
+                        (0.89, 1.),
+                        (0.95, 136. / 255.),
+                        (1., 0.),
+                    ],
+                )?,
+                alpha_stops(dc, [(0., 0.), (0.04, 1.), (0.89, 1.), (0.95, 1.), (1., 1.)])?,
+                alpha_stops(
+                    dc,
+                    [
+                        (0., 0.),
+                        (0.04, 1.),
+                        (0.89, 1.),
+                        (0.95, 136. / 255.),
+                        (1., 0.),
+                    ],
+                )?,
+            ];
+            Ok(Self {
+                blur,
+                blur_output,
+                strip_mask,
+                fade_stops,
+            })
+        }
+    }
+}
 
 fn gradient<const N: usize>(
     p: &Paint,
@@ -45,8 +118,7 @@ fn gradient<const N: usize>(
     }
 }
 
-fn mask<const N: usize>(p: &Paint, b: Rect, points: [(f32, f32); N]) -> Result<()> {
-    let brush = gradient(p, b, points, false)?;
+fn push_mask_brush(p: &Paint, b: Rect, brush: &ID2D1LinearGradientBrush) -> Result<()> {
     unsafe {
         let mut params = D2D1_LAYER_PARAMETERS1 {
             contentBounds: b,
@@ -59,6 +131,32 @@ fn mask<const N: usize>(p: &Paint, b: Rect, points: [(f32, f32); N]) -> Result<(
         ManuallyDrop::drop(&mut params.opacityBrush);
     }
     Ok(())
+}
+
+// CommandList 延迟回放期间会读取画刷端点，每行使用缓存止点创建独立端点画刷避免串行。
+fn fade_mask(p: &Paint, b: Rect, left: bool, right: bool) -> Result<()> {
+    let slot = match (left, right) {
+        (false, true) => 0,
+        (true, false) => 1,
+        _ => 2,
+    };
+    let brush = unsafe {
+        p.dc.CreateLinearGradientBrush(
+            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: Vector2 {
+                    X: b.left,
+                    Y: b.top,
+                },
+                endPoint: Vector2 {
+                    X: b.right,
+                    Y: b.top,
+                },
+            },
+            None,
+            &p.carousel_optics.fade_stops[slot],
+        )?
+    };
+    push_mask_brush(p, b, &brush)
 }
 pub(super) fn shade(p: &Paint, r: Rect) -> Result<()> {
     let strip = Rect {
@@ -172,16 +270,9 @@ pub(super) fn draw(
     (left, right): (bool, bool),
     render: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    let fade = [
-        (0., if left { 0. } else { 1. }),
-        (0.04, 1.),
-        (0.89, 1.),
-        (0.95, if right { 136. / 255. } else { 1. }),
-        (1., if right { 0. } else { 1. }),
-    ];
     if !right {
         if left {
-            mask(p, b, fade)?
+            fade_mask(p, b, true, false)?
         } else {
             p.clip(b)
         }
@@ -198,7 +289,7 @@ pub(super) fn draw(
         let list = dc.CreateCommandList()?;
         let original = dc.GetTarget()?;
         dc.SetTarget(&list);
-        let result = mask(p, b, fade).and_then(|_| {
+        let result = fade_mask(p, b, left, true).and_then(|_| {
             let result = render();
             p.pop();
             result
@@ -224,17 +315,20 @@ pub(super) fn draw(
             left: (b.right - 72.).max(b.left),
             ..b
         };
-        let blur = dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
-        blur.SetInput(0, &list, true);
-        blur.SetValue(
-            D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32,
-            D2D1_PROPERTY_TYPE_FLOAT,
-            &(10_f32 / 3.).to_ne_bytes(),
-        )?;
-        let output = blur.GetOutput()?;
-        mask(p, strip, [(0., 0.), (0.46, 0.92 * 168. / 255.), (1., 0.)])?;
-        draw(&output, strip);
+        let optics = &p.carousel_optics;
+        optics.blur.SetInput(0, &list, true);
+        optics.strip_mask.SetStartPoint(Vector2 {
+            X: strip.left,
+            Y: strip.top,
+        });
+        optics.strip_mask.SetEndPoint(Vector2 {
+            X: strip.right,
+            Y: strip.top,
+        });
+        push_mask_brush(p, strip, &optics.strip_mask)?;
+        draw(&optics.blur_output, strip);
         p.pop();
+        optics.blur.SetInput(0, None::<&ID2D1Image>, true);
     }
     Ok(())
 }

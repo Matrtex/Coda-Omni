@@ -1,5 +1,5 @@
 // 验证主舞台右栏内联评论与播放列表的布局切换、键鼠热点保留、滚动、悬停按压与退场动画。
-use super::super::{controls, inline, inline_comments, layout::StageLayout, lyrics, theme::Theme};
+use super::super::{controls, dock, inline, inline_comments, layout::StageLayout, lyrics, theme::Theme};
 use crate::{
     media::Track,
     model::{Action, Model, Page},
@@ -153,7 +153,8 @@ fn stage_inline_comments_and_queue_preserve_controls_scrolling_hover_and_exit() 
             m.hotspots.clear();
             dc.BeginDraw();
             dc.Clear(None);
-            controls::render_left_column(&paint, &mut m, &layout, theme, 0, true, 840.)?;
+            controls::render_left_column(&paint, &mut m, &layout, theme, 0, true)?;
+            dock::render_bottom_dock(&paint, &mut m, &layout, theme, 0, true)?;
             let comments_fade = m.shell.fade.v;
             inline::render_right_panel(
                 &paint,
@@ -236,7 +237,8 @@ fn stage_inline_comments_and_queue_preserve_controls_scrolling_hover_and_exit() 
         m.hotspots.clear();
         dc.BeginDraw();
         dc.Clear(None);
-        controls::render_left_column(&paint, &mut m, &layout, theme, 0, true, 840.)?;
+        controls::render_left_column(&paint, &mut m, &layout, theme, 0, true)?;
+        dock::render_bottom_dock(&paint, &mut m, &layout, theme, 0, true)?;
         let queue_fade = m.shell.fade.v;
         inline::render_right_panel(
             &paint,

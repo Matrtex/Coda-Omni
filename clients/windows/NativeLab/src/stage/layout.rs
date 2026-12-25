@@ -1,96 +1,149 @@
-// 正在播放舞台的共享几何布局，确保左栏控件、音质浮层锚点与右栏歌词视口精确对齐。
+// 播放大屏方案 B3 共享几何布局：上栏放大封面与宽裕歌词区，底缘零背景统一进度与三栏锚点。
 use crate::paint::{rect, Rect};
 
 #[derive(Clone, Copy, Debug)]
 pub struct StageLayout {
-    pub cx: f32,
+    pub body_left: f32,
+    pub body_right: f32,
     pub side: f32,
     pub cover: Rect,
     pub span: f32,
     pub x: f32,
     pub right: f32,
     pub top: f32,
-    pub transport_y: f32,
-    pub transport_step: f32,
-    pub transport_edge: f32,
-    pub volume_bar: Rect,
     pub lx: f32,
     pub end_x: f32,
     pub origin: f32,
     pub viewport: Rect,
+    pub bottom_top: f32,
+    pub progress_y: f32,
+    pub time_left: Rect,
+    pub progress_bar: Rect,
+    pub controls_y: f32,
+    pub transport_cx: f32,
+    pub transport_step: f32,
+    pub volume_trigger: Rect,
+    pub tools_trigger: Rect,
 }
 
 impl StageLayout {
     pub fn compute(w: f32, h: f32) -> Self {
-        // 正式版双栏最多占 1160 DIP，列间距 64 DIP。小窗只缩短封面，不挤占底栏。
+        // 版心锁定在 340..1160 DIP，封面、歌词与底部进度/裸控沿同一左右边界对齐。
         let body = (w - 136.).clamp(340., 1160.);
-        let left = (body - 64.) * 0.44;
-        let cx = (w - body + left) * 0.5;
-        let side = left.min(348.).min(h - 374.).max(96.);
-        let y = 52. + ((h - 130. - side - 244.) * 0.5).max(0.);
-        let cover = rect(cx - side / 2., y, side, side);
-        // 对齐 NowPlayingPageView LeftColumnHost MaxWidth="390" 与左右 18 DIP 留白。
-        let span = left.clamp(228., 390.) - 36.;
-        let x = cx - span / 2.;
-        let right = cx + span / 2.;
-        let top = cover.bottom + 26.;
-        let transport_y = top + 147.;
-        let transport_step = (span * 0.27).min(75.);
-        let transport_edge = (span * 0.5 - 18.).min(130.);
-        let volume_bar = rect(x + 24., top + 189., (span - 48.).max(20.), 22.);
-        let lx = (w - body) * 0.5 + left + 76.;
-        let end_x = (w + body) * 0.5;
-        let origin = 52. + (h - 130.) * 0.38;
-        let viewport = rect(
-            lx - 12.,
-            52.,
-            (end_x - lx + 12.).max(1.),
-            (h - 130.).max(1.),
+        let body_left = (w - body) * 0.5;
+        let body_right = body_left + body;
+
+        // 底部零背景统一控制区：进度行 (h-86..h-64) + 三栏裸控行 (h-56..h-20)。
+        let bottom_top = (h - 98.).max(140.);
+        let progress_y = h - 86.;
+        let time_w = 42.;
+        let time_left = rect(body_left, progress_y, time_w, 22.);
+        let progress_bar = rect(
+            body_left + time_w + 8.,
+            progress_y,
+            (body - (time_w + 8.) * 2.).max(40.),
+            22.,
         );
+        let controls_y = h - 38.;
+        let transport_cx = w * 0.5;
+        let transport_step = (body * 0.056).clamp(46., 66.);
+        let tools_trigger = rect(body_right - 36., controls_y - 18., 36., 36.);
+        let volume_trigger = rect(body_right - 82., controls_y - 18., 36., 36.);
+
+        // 上半舞台：左栏仅放放大封面 + 标题/歌手/红心/睡眠定时，右栏留给宽裕歌词/队列/评论。
+        let avail_h = (bottom_top - 52.).max(140.);
+        let gap = (body * 0.055).clamp(40., 64.);
+        let left_col = (body - gap) * 0.42;
+        let side = left_col.min(408.).min((avail_h - 76.).max(100.)).max(100.);
+        let meta_block_h = 54.;
+        let cover_y = 52. + ((avail_h - side - 18. - meta_block_h) * 0.5).max(0.);
+        let cover = rect(body_left, cover_y, side, side);
+        let x = cover.left;
+        let right = cover.right;
+        let span = side;
+        let top = cover.bottom + 18.;
+
+        let lx = body_left + side + gap;
+        let end_x = body_right;
+        let origin = 52. + avail_h * 0.42;
+        let viewport = rect(lx - 12., 52., (end_x - lx + 12.).max(1.), avail_h.max(1.));
+
         Self {
-            cx,
+            body_left,
+            body_right,
             side,
             cover,
             span,
             x,
             right,
             top,
-            transport_y,
-            transport_step,
-            transport_edge,
-            volume_bar,
             lx,
             end_x,
             origin,
             viewport,
+            bottom_top,
+            progress_y,
+            time_left,
+            progress_bar,
+            controls_y,
+            transport_cx,
+            transport_step,
+            volume_trigger,
+            tools_trigger,
         }
     }
 
-    pub fn quality_badge(&self, width: f32) -> Rect {
-        rect(self.cx - width * 0.5, self.top + 85., width, 21.)
+    /// 底部左侧音源/音质裸文字触发区，宽度自动受限于中央播控左缘，避免小窗挤压重叠。
+    pub fn quality_trigger(&self, width: f32) -> Rect {
+        let max_w = (self.transport_cx - self.transport_step - 32. - self.body_left).max(72.);
+        let w = width.clamp(72., max_w);
+        rect(self.body_left - 4., self.controls_y - 18., w, 36.)
     }
 
-    /// 音质浮层宽 228 DIP，紧贴舞台音质胶囊正下方 6 DIP，并自动夹紧在视口内。
+    /// 音质水珠浮层：宽 224 DIP，向上锚定在底部左侧音源/音质触发点上方 12 DIP，并夹紧于视口内。
     pub fn quality_popover(w: f32, h: f32, option_count: usize) -> Rect {
         let layout = Self::compute(w, h);
-        let popover_w = 228.;
-        let rows = option_count.clamp(1, 10) as f32;
-        let popover_h = (38. + rows * 31.).min((h - 32.).max(72.));
-        let badge_bottom = layout.top + 85. + 21.;
-        let left = (layout.cx - popover_w * 0.5).clamp(16., (w - popover_w - 16.).max(16.));
-        let top = (badge_bottom + 6.).min((h - popover_h - 14.).max(16.));
+        let popover_w = 224.;
+        let rows = option_count.clamp(1, 8) as f32;
+        let popover_h = (46. + rows * 31.).min((layout.controls_y - 46.).max(92.));
+        let left = layout.body_left.clamp(16., (w - popover_w - 16.).max(16.));
+        let top = (layout.controls_y - 18. - 12. - popover_h).max(16.);
         rect(left, top, popover_w, popover_h)
+    }
+
+    /// 音量水珠浮层：52×152 垂直液柱胶囊，居中锚定在右侧音量图标正上方 12 DIP。
+    pub fn volume_droplet(&self, w: f32, _h: f32) -> Rect {
+        let pw = 52.;
+        let ph = 152.;
+        let vcx = (self.volume_trigger.left + self.volume_trigger.right) * 0.5;
+        let left = (vcx - pw * 0.5).clamp(16., (w - pw - 16.).max(16.));
+        let top = (self.volume_trigger.top - 12. - ph).max(16.);
+        rect(left, top, pw, ph)
+    }
+
+    /// 聚合工具水珠浮层：288×154 双层胶囊，右对齐锚定在右侧「⋯」图标正上方 12 DIP。
+    pub fn tools_droplet(&self, w: f32, _h: f32) -> Rect {
+        let pw = 288.;
+        let ph = 154.;
+        let left = (self.tools_trigger.right - pw).clamp(16., (w - pw - 16.).max(16.));
+        let top = (self.tools_trigger.top - 12. - ph).max(16.);
+        rect(left, top, pw, ph)
     }
 
     /// 估算总时长右对齐区域，避免两位分钟数溢出右缘。
     pub fn duration_rect(&self, label: &str) -> Rect {
         let width = (label.len() as f32 * 6.8 + 4.).max(28.);
-        rect(self.right - width, self.top + 85., width, 22.)
+        rect(self.body_right - width, self.progress_y, width, 22.)
     }
 
-    /// 右栏完整内容区域，与 WPF NowPlayingPageView Grid.Column="2" 及底栏下缘齐平。
-    pub fn right_column(&self, h: f32) -> Rect {
+    /// 右栏完整内容区域，底部干净止步于零背景进度条上方，确保内联队列/评论零重叠。
+    pub fn right_column(&self, _h: f32) -> Rect {
         let left = self.lx - 12.;
-        rect(left, 52., (self.end_x - left).max(1.), (h - 86.).max(1.))
+        rect(
+            left,
+            52.,
+            (self.end_x - left).max(1.),
+            (self.bottom_top - 52.).max(1.),
+        )
     }
 }

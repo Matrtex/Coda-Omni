@@ -4,15 +4,32 @@ use crate::{
     model::{Action, Model},
     paint::{Font::*, *},
     stage,
+    window_rect::FrameLayout,
 };
 use std::path::Path;
-use windows::core::Result;
+use windows::{core::Result, Win32::Foundation::HWND};
 
 pub struct Scene {
     pub p: Paint,
     pub gpu: Gpu,
     pub w: f32,
     pub h: f32,
+}
+impl Scene {
+    pub fn new(hwnd: HWND, width: u32, height: u32, dpi: u32) -> Result<Self> {
+        Self::new_for_layout(hwnd, FrameLayout::plain(width, height, dpi))
+    }
+
+    pub fn new_for_layout(hwnd: HWND, layout: FrameLayout) -> Result<Self> {
+        let gpu = Gpu::new_framed(hwnd, layout)?;
+        let p = Paint::new(gpu.context())?;
+        Ok(Self {
+            p,
+            gpu,
+            w: layout.content_w_dip,
+            h: layout.content_h_dip,
+        })
+    }
 }
 pub fn time(seconds: f32) -> String {
     let t = seconds as u32;
@@ -67,6 +84,7 @@ impl Scene {
             }
         }
         self.p.queue_cover(m, m.display_index());
+        self.gpu.prepare_wave(m.wave);
         self.gpu.begin();
         let f = m.stage.frame;
         m.hotspots.clear();

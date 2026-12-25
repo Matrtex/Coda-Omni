@@ -271,6 +271,7 @@ impl Model {
             }
             Action::Stage => {
                 self.hide_panel();
+                self.shell.droplet.close();
                 if !self.stage.open {
                     self.lyrics.reset(self.active() as f32 * ROW);
                 }
@@ -281,6 +282,7 @@ impl Model {
             }
             Action::Grab => {
                 self.hide_panel();
+                self.shell.droplet.close();
                 self.stage.set_open(false);
             }
             Action::Toggle => {
@@ -351,14 +353,14 @@ impl Model {
                 && !self.stage.open)
             || self.wave.is_some()
             || self.crossfade < 1.
-            || (self.stage.open && self.lyrics.moving())
+            || (self.stage.open
+                && (self.lyrics.moving() || (self.playing() && !self.lines().is_empty())))
             || self.scroll != self.target
             || (self.page == Page::Wall
                 && self.mosaic.populated()
                 && !self.stage.open
                 && self.press.is_none()
                 && self.shell.panel.is_none())
-            || self.playing()
     }
     pub fn tick(&mut self, dt: f32) -> bool {
         let running = self.animated();
@@ -403,6 +405,7 @@ impl Model {
         }
         if self.running {
             self.clock = (self.clock + dt).rem_euclid(self.duration());
+            dirty = true;
         }
         self.stage.tick(dt);
         if let Some((_, _, ref mut k)) = self.wave {

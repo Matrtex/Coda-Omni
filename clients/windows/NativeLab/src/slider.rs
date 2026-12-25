@@ -89,7 +89,9 @@ fn gradient(p: &Paint, r: Rect, stops: &[(f32, u32)], a: f32, border: bool) -> R
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Style {
     Slim,
+    #[cfg(test)]
     Stage,
+    StageCanvas,
     Volume,
     PillVolume,
 }
@@ -139,6 +141,7 @@ fn layout(
     speed: f32,
 ) -> Metrics {
     let slim = style == Style::Slim;
+    let stage_canvas = style == Style::StageCanvas;
     let pill = style == Style::PillVolume;
     let volume = pill || style == Style::Volume;
     let hover = if has_span { hover.clamp(0., 1.) } else { 0. };
@@ -146,6 +149,8 @@ fn layout(
     let ratio = if has_span { ratio.clamp(0., 1.) } else { 0. };
     let track_h = if slim {
         2.4 * (1. + 1.08 * hover + 0.07 * drag)
+    } else if stage_canvas {
+        3.2 * (1. + 0.56 * hover + 0.14 * drag)
     } else if pill {
         5.6 * (1. + 0.16 * hover + 0.08 * drag)
     } else {
@@ -155,6 +160,8 @@ fn layout(
         0.
     } else if slim {
         drag
+    } else if stage_canvas {
+        hover.max(drag)
     } else if volume {
         0.96 + 0.04 * hover
     } else {

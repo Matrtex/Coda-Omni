@@ -21,6 +21,8 @@ pub(super) struct Effect {
     pub fade: f32,
     pub backdrop_origin: [f32; 2],
     pub phase: [f32; 4],
+    pub orb_rect: [f32; 4],
+    pub orb_meta: [f32; 4],
 }
 
 impl Effect {
@@ -61,7 +63,7 @@ pub(super) enum Pass<'a> {
     Prepare,
     Horizontal(&'a Snapshot),
     Vertical(&'a Snapshot),
-    Glass(&'a Snapshot),
+    Glass(Option<&'a Snapshot>),
 }
 
 pub(super) struct Effects {
@@ -157,7 +159,7 @@ impl Effects {
             Pass::Prepare => (&self.prepare, None),
             Pass::Horizontal(texture) => (&self.horizontal, Some(texture)),
             Pass::Vertical(texture) => (&self.vertical, Some(texture)),
-            Pass::Glass(texture) => (&self.glass, Some(texture)),
+            Pass::Glass(texture) => (&self.glass, texture),
         };
         let views = [
             Some(scene.view.clone()),
@@ -165,7 +167,7 @@ impl Effects {
             Some(self.grain.clone()),
         ];
         unsafe {
-            if matches!(pass, Pass::Prepare | Pass::Wave(_)) {
+            if matches!(pass, Pass::Prepare | Pass::Wave(_) | Pass::Glass(None)) {
                 ctx.UpdateSubresource(
                     &self.constants,
                     0,
@@ -199,7 +201,8 @@ mod tests {
 
     #[test]
     fn wave_covers_corners_and_fades_out() {
-        assert_eq!(size_of::<Effect>(), 64);
+        assert_eq!(size_of::<Effect>(), 96);
+        assert_eq!(Effect::default().orb_meta, [0.0; 4]);
         for p in [[0.0, 0.0], [1300.0, 840.0], [1100.0, 25.0], [650.0, 420.0]] {
             let wave = |k| Effect::wave([1300.0, 840.0], 0.5, p, k, true);
             let end = wave(1.0);

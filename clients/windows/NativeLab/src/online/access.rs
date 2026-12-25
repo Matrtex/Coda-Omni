@@ -72,6 +72,9 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
         return false;
     }
     p.description = plain(&string(&a["description"]), 200);
+    if let Some(ord) = row["source"]["order"].as_i64().and_then(|v| i32::try_from(v).ok()) {
+        p.order = ord;
+    }
     p.icon = icon(&row["source"]["iconUrl"], &p.package);
     if p.icon.is_empty() {
         p.icon = icon(&a["iconUrl"], &p.package);

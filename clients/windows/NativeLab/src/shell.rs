@@ -46,6 +46,9 @@ pub enum Cmd {
     Go(Page),
     Back,
     Pop(Panel),
+    StageDroplet(crate::stage::droplet::StageDroplet),
+    CloseDroplet,
+    StageView(u8),
     Dismiss,
     Block,
     LyricArea,
@@ -192,6 +195,7 @@ pub struct Shell {
     pub followed: std::collections::HashSet<(String, String)>,
     pub panel: Option<Panel>,
     pub leaving: bool,
+    pub droplet: crate::stage::droplet::DropletState,
     pub fade: Tween,
     pub slide: Tween,
     pub lift: Tween,
@@ -251,6 +255,7 @@ impl Shell {
         ]
         .iter()
         .any(|v| v.active())
+            || self.droplet.moving()
             || self.micro.moving()
             || self.scrolling.moving()
             || self.ttl > 0.
@@ -342,6 +347,7 @@ impl Model {
         self.scroll = 0.;
         self.target = 0.;
         self.hide_panel();
+        self.shell.droplet.reset();
         if self.stage.open {
             self.stage.set_open(false);
         }
@@ -365,6 +371,9 @@ impl Model {
         }
     }
     pub fn show_panel(&mut self, p: Panel) {
+        if !matches!(p, Panel::Queue | Panel::Comments) {
+            self.shell.droplet.close();
+        }
         if self.shell.panel != Some(p) {
             if self.shell.panel == Some(Panel::Qr) && self.online.sign_in.is_some() {
                 self.online.cancel_login();
@@ -397,7 +406,9 @@ impl Model {
         }
     }
     pub fn escape(&mut self) {
-        if self.shell.panel.is_some() {
+        if self.stage.open && self.shell.droplet.is_open() {
+            self.shell.droplet.close();
+        } else if self.shell.panel.is_some() {
             self.command(Cmd::Dismiss);
         } else if self.stage.open {
             self.stage.set_open(false);
@@ -407,6 +418,13 @@ impl Model {
     }
     pub fn scroll_overlay(&mut self, rows: f32) -> bool {
         let s = &mut self.shell;
+        if self.stage.open
+            && s.droplet.active == Some(crate::stage::droplet::StageDroplet::Quality)
+            && !s.droplet.leaving
+        {
+            s.droplet.scroll_to = (s.droplet.scroll_to + rows * 62.).clamp(0., s.droplet.scroll_limit);
+            return true;
+        }
         if s.panel.is_some() {
             s.scroll_to = (s.scroll_to + rows * 78.).clamp(0., s.panel_limit);
             return true;
@@ -521,6 +539,7 @@ impl Model {
             s.leaving = false;
             dirty = true;
         }
+        s.droplet.tick(dt);
         s.ttl = (s.ttl - dt).max(0.);
         s.flow.tick(dt);
         dirty

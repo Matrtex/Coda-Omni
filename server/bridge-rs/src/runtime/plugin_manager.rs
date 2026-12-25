@@ -30,6 +30,7 @@ pub struct SourceRuntimeEntry {
     pub glyph: Option<String>,
     pub icon_url: Option<String>,
     pub order: i32,
+    pub overseas: bool,
     pub capabilities: Vec<String>,
     pub foreign_songs: bool,
     pub profile: Option<Value>,
@@ -132,7 +133,19 @@ impl PluginManager {
     }
 
     pub fn list_plugins(&self) -> Vec<InstalledPluginRecord> {
-        self.records.read().map(|m| m.values().cloned().collect()).unwrap_or_default()
+        let mut out: Vec<InstalledPluginRecord> =
+            self.records.read().map(|m| m.values().cloned().collect()).unwrap_or_default();
+        out.sort_by(|a, b| {
+            let order_of = |r: &InstalledPluginRecord| {
+                r.registered_sources
+                    .first()
+                    .map(|s| s.order)
+                    .or_else(|| r.manifest.get("order").and_then(|v| v.as_i64()).map(|v| v as i32))
+                    .unwrap_or(if r.format == PluginFormat::Qplug { 200 } else { 100 })
+            };
+            order_of(a).cmp(&order_of(b)).then_with(|| a.id.cmp(&b.id))
+        });
+        out
     }
 
     /// 按远端最新目录的 order 权重同步已安装插件排序（不重置用户账号态或重新下载，冷启动/刷新即生效）。
@@ -165,7 +178,7 @@ impl PluginManager {
                 id: s.source_id.clone(), plugin_id: s.plugin_id.clone(), name: s.name.clone(), short_name: s.short_name.clone(),
                 mode, capabilities: s.capabilities.clone(), palette: s.palette.clone(), glyph: s.glyph.clone(),
                 icon_url: s.icon_url.clone(), brand_color: s.brand_color.clone(),
-                description: (!s.description.is_empty()).then(|| s.description.clone()), order: s.order, format: s.format,
+                description: (!s.description.is_empty()).then(|| s.description.clone()), order: s.order, overseas: s.overseas, format: s.format,
                 profile: s.profile.clone(),
             })
         }).collect();
@@ -202,6 +215,7 @@ impl PluginManager {
                         brand_color: parsed.brand_color.clone(),
                         description: (!parsed.description.is_empty()).then(|| parsed.description.clone()),
                         order: parsed.order,
+                        overseas: parsed.overseas,
                         format: rec.format,
                         profile: decl.profile,
                     });

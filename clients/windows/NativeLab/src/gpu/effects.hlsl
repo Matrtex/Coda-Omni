@@ -14,6 +14,8 @@ cbuffer Effect : register(b0) {
     float fade;
     float2 backdropOrigin;
     float4 phase;
+    float4 orbRect;
+    float4 orbMeta;
 };
 
 cbuffer Optics : register(b1) {
@@ -89,6 +91,27 @@ float cover(float dist) {
     return saturate(0.5 + dist / dipPerPixel);
 }
 
+float smax(float a, float b, float k) {
+    float m = max(a, b);
+    [branch] if (k > 0.001) {
+        float h = max(k - abs(a - b), 0.0) / k;
+        m += h * h * k * 0.25;
+    }
+    return m;
+}
+
+float dropletSdf(float2 posDip) {
+    float dPanel = contour(posDip - center, halfSize, radius);
+    float dOrb = contour(posDip - orbRect.xy, orbRect.zw, orbMeta.x);
+    return smax(dPanel, dOrb, orbMeta.y);
+}
+
+float dropletPlateAlpha(float2 posDip) {
+    float dPanel = contour(posDip - center, max(halfSize - 1.2, 0.5), max(0.0, radius - 0.5));
+    float dOrb = contour(posDip - orbRect.xy, max(orbRect.zw - 1.2, 0.5), max(0.0, orbMeta.x - 0.5));
+    return shadow.w * cover(smax(dPanel, dOrb, orbMeta.y));
+}
+
 float plateAlpha(float2 p) {
     float2 halfPlate = halfSize - 1.2;
     float alpha = shadow.w;
@@ -101,11 +124,22 @@ float plateAlpha(float2 p) {
     return alpha * cover(contour(p, halfPlate, max(0, radius - 0.5)));
 }
 
-// 只输入已经画好的背景，阴影和文字不会进入折射采样。
+// 只输入已经画好的背景，阴影和文字不会进入折射采样；半分辨率模式下用双线性完成 2x2 盒滤下采样。
 float4 prepare(float4 pixel : SV_Position) : SV_Target {
-    float2 pos = pixel.xy + origin;
+    float ds = phase.z;
+    float2 pos = pixel.xy * ds + origin;
     float2 p = pos * dipPerPixel - center;
-    return float4(scene.Load(int3(pos - backdropOrigin, 0)).rgb, plateAlpha(p));
+    float3 rgb;
+    [branch] if (ds > 1.5) {
+        uint sw, sh;
+        scene.GetDimensions(sw, sh);
+        float2 uv = (pos - backdropOrigin) / float2(sw, sh);
+        rgb = scene.SampleLevel(linearClamp, uv, 0).rgb;
+    } else {
+        rgb = scene.Load(int3(pos - backdropOrigin, 0)).rgb;
+    }
+    float alpha = (orbMeta.z > 0.5) ? dropletPlateAlpha(pos * dipPerPixel) : plateAlpha(p);
+    return float4(rgb, alpha);
 }
 
 float2 textureUV(float2 pixel) {
@@ -140,7 +174,53 @@ float4 frosted(float2 uv) {
     // 半像素边界向透镜中心取邻，避免浮点舍入在同一条边上交替选中两侧像素。
     float2 tie = sign(0.5 - uv) * 0.0001;
     float2 local = floor(pos / dipPerPixel + 0.5 + tie - phase.xy) + phase.xy;
-    return auxiliary.SampleLevel(linearClamp, textureUV(local + 0.5 - origin), 0);
+    return auxiliary.SampleLevel(linearClamp, textureUV((local + 0.5 - origin) / phase.z), 0);
+}
+
+float4 frostedDip(float2 posDip) {
+    float2 local = floor(posDip / dipPerPixel + 0.5 - phase.xy) + phase.xy;
+    return auxiliary.SampleLevel(linearClamp, textureUV((local + 0.5 - origin) / phase.z), 0);
+}
+
+// 复用与 LightLiquidGlassEffect.fx 一致的深浅双模式液态玻璃光学公式，用于黏性合体水珠折射。
+float3 refractDroplet(float2 posDip, float edgeDist) {
+    float eps = 0.5;
+    float dx = dropletSdf(posDip + float2(eps, 0.0)) - dropletSdf(posDip - float2(eps, 0.0));
+    float dy = dropletSdf(posDip + float2(0.0, eps)) - dropletSdf(posDip - float2(0.0, eps));
+    float2 grad = float2(dx, dy);
+    float invLen = rsqrt(dot(grad, grad) + 0.0001);
+    float2 n = -grad * invLen;
+
+    float inset = saturate(edgeDist * Params5.y);
+    float om = 1.0 - inset;
+    float bevelSlope = om * om * om;
+
+    float2 nDip = n * bevelSlope;
+    float2 basePos = posDip - nDip * Params2.x;
+    float2 dispDip = nDip * Params2.y;
+
+    float3 rgb = float3(
+        frostedDip(basePos - dispDip).r,
+        frostedDip(basePos).g,
+        frostedDip(basePos + dispDip).b
+    );
+
+    float luma = dot(rgb, float3(0.299, 0.587, 0.114));
+    rgb = saturate(rgb + (rgb - luma) * (Params2.z * saturate(luma * 4.35 - 0.22)));
+
+    float veil = saturate((Params3.y * luma + Params3.x) * luma + Params2.w);
+    rgb = lerp(rgb, Params4.xyz, veil) + Params3.w - saturate(1.0 - edgeDist * 0.714) * Params3.z;
+
+    float crispRim = saturate(1.0 - abs(edgeDist - 0.75) * 1.54);
+    float dotL = dot(n, float2(-0.741, -0.671));
+    float d2 = dotL * dotL;
+    float specMask = 0.12 + (d2 * d2) * ((dotL >= 0.0) ? 0.88 : 0.48);
+    float3 envLight = rgb * 0.798 + float3(0.535, 0.548, 0.571);
+    rgb += envLight * (crispRim * specMask * Params4.w);
+
+    float2 orbNorm = (posDip - orbRect.xy) / max(orbRect.zw, 1.0);
+    rgb = saturate(rgb + saturate(1.0 - dot(orbNorm, orbNorm)) * Params5.z);
+    return rgb;
 }
 
 #include "lens.hlsli"
@@ -189,11 +269,52 @@ float3 feathered(float3 bg, float2 uv, float edge) {
     return lerp(rgb, 1, rim * cover(finish.w - edge) / 255);
 }
 
+// 无背景模糊的独立表面跳过离屏模糊通道，按连续圆角有向距离与误差函数解析合成投影。
+float analyticShadow(float2 px) {
+    if (shadow.z <= 0 || shadow.w <= 0) {
+        return 0;
+    }
+    float2 sp = (px - float2(0, floor(shadow.y / dipPerPixel))) * dipPerPixel - center;
+    float2 halfPlate = halfSize - 1.2;
+    float dist = contour(sp, halfPlate, max(0, radius - 0.5));
+    float sigma = max(phase.w, dipPerPixel * 0.5);
+    float z = clamp(dist / sigma, -5.0, 5.0);
+    float blurCover = 0.5 + 0.5 * tanh(0.79788456 * (z + 0.044715 * z * z * z));
+    float alpha = shadow.w;
+    if (finish.x == 2.0) {
+        float x = saturate(0.5 + sp.x / max(1.0, 2 * halfPlate.x));
+        float a = floor(alpha * 255 * 0.58) / 255;
+        float b = floor(alpha * 255 * 0.26) / 255;
+        alpha = lerp(lerp(a, b, saturate(x / 0.38)), 0, saturate((x - 0.38) / 0.34));
+    }
+    return alpha * blurCover;
+}
+
 float4 glass(float4 pixel : SV_Position) : SV_Target {
     float2 p = pixel.xy * dipPerPixel - center;
     float3 bg = scene.Load(int3(pixel.xy, 0)).rgb;
-    float2 shadowUV = textureUV(pixel.xy - origin - float2(0, floor(shadow.y / dipPerPixel)));
-    float3 under = bg * (1 - auxiliary.SampleLevel(linearClamp, shadowUV, 0).a * shadow.z);
+    float shadowAlpha;
+    [branch] if (colorPairs == 0) {
+        shadowAlpha = analyticShadow(pixel.xy);
+    } else {
+        float2 shadowUV = textureUV((pixel.xy - origin - float2(0, floor(shadow.y / dipPerPixel))) / phase.z);
+        shadowAlpha = auxiliary.SampleLevel(linearClamp, shadowUV, 0).a;
+    }
+    float3 under = bg * (1 - shadowAlpha * shadow.z);
+    [branch] if (orbMeta.z > 0.5) {
+        float2 posDip = pixel.xy * dipPerPixel;
+        float edge = dropletSdf(posDip);
+        float coverage = cover(edge);
+        [branch] if (coverage > 0) {
+            float3 rgb = refractDroplet(posDip, edge);
+            float2 dust = grain.Load(int3(int2(floor(posDip)) & 255, 0)).rg;
+            float3 face8 = round(saturate(rgb) * 255);
+            float2 film8 = round(dust * (finish.z * 255));
+            rgb = (face8 + film8.x - round(film8.y * face8 / 255)) / 255;
+            under = lerp(under, rgb, coverage);
+        }
+        return float4(lerp(bg, under, fade), 1);
+    }
     float edge = contour(p, halfSize, radius);
     // WPF 在轮廓之外还有一次矩形裁剪，非整数 DPI 下两个覆盖率都参与边缘混合。
     float2 box = halfSize - abs(p);

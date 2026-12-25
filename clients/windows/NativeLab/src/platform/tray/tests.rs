@@ -112,3 +112,50 @@ fn tray_menu_dispatches_mode_volume_mute_lyrics_lock_and_settings() {
     );
     assert_eq!(dispatch(CMD_EXIT, &mut m, &mut desktop), Outcome::Exit);
 }
+
+#[test]
+fn tray_callback_filters_noise_and_debounces_duplicate_context_menu() {
+    assert!(!is_actionable_tray_message(WM_MOUSEMOVE));
+    assert!(!is_actionable_tray_message(WM_LBUTTONDOWN));
+    assert!(!is_actionable_tray_message(WM_RBUTTONDOWN));
+    assert!(is_actionable_tray_message(WM_LBUTTONUP));
+    assert!(is_actionable_tray_message(WM_LBUTTONDBLCLK));
+    assert!(is_actionable_tray_message(WM_RBUTTONUP));
+    assert!(is_actionable_tray_message(WM_CONTEXTMENU));
+    // 高 16 位带托盘图标 ID 时仍按低 16 位消息码识别。
+    assert!(is_actionable_tray_message((1 << 16) | WM_RBUTTONUP));
+
+    assert_eq!(
+        popup::classify_tray_message(WM_MOUSEMOVE, 500),
+        popup::TrayAction::Ignore
+    );
+    assert_eq!(
+        popup::classify_tray_message(WM_CONTEXTMENU, 40),
+        popup::TrayAction::Ignore
+    );
+    assert_eq!(
+        popup::classify_tray_message(WM_RBUTTONUP, 40),
+        popup::TrayAction::Ignore
+    );
+    assert_eq!(
+        popup::classify_tray_message(WM_RBUTTONUP, 300),
+        popup::TrayAction::Dismiss
+    );
+    assert_eq!(
+        popup::classify_tray_message(WM_CONTEXTMENU, 300),
+        popup::TrayAction::Dismiss
+    );
+    assert_eq!(
+        popup::classify_tray_message(WM_LBUTTONUP, 10),
+        popup::TrayAction::Restore
+    );
+    assert_eq!(
+        popup::classify_tray_message(WM_LBUTTONDBLCLK, 10),
+        popup::TrayAction::Restore
+    );
+
+    let now = Instant::now();
+    assert!(should_skip_duplicate_context(WM_CONTEXTMENU, Some(now)));
+    assert!(!should_skip_duplicate_context(WM_RBUTTONUP, Some(now)));
+    assert!(!should_skip_duplicate_context(WM_CONTEXTMENU, None));
+}

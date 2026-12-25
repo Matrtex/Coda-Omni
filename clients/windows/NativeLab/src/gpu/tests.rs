@@ -518,3 +518,28 @@ fn continuous_fill_clip_and_outline_match_at_all_four_corners() -> Result<()> {
     assert!(at(&edge, 115, 28) > 50);
     Ok(())
 }
+
+#[test]
+#[ignore = "验证独立画布跳过每帧全屏拷贝后，主题波纹首帧仍按需锁存上一帧"]
+fn framed_lazy_wave_captures_previous_canvas_without_per_frame_copy() -> Result<()> {
+    let window = create_composition_window()?;
+    let layout = FrameLayout::new(640, 420, 96, true, false);
+    let mut gpu = Gpu::new_framed(window.0, layout)?;
+    let paint = crate::paint::Paint::new(gpu.context())?;
+    gpu.set_theme(false);
+    gpu.begin();
+    paint.clear(0x123456, 1.0);
+    gpu.finish(None, None, true)?;
+    assert!(!gpu.ready && gpu.canvas_valid);
+
+    let wave = Some((320.0, 210.0, 0.0));
+    gpu.prepare_wave(wave);
+    assert!(gpu.ready);
+    gpu.set_theme(true);
+    gpu.begin();
+    paint.clear(0xfefefe, 1.0);
+    let bmp = gpu.finish_and_readback(wave, true)?;
+    let mid = 54 + 4 * (210 * 640 + 320);
+    assert_eq!(&bmp[mid..mid + 3], &[0x56, 0x34, 0x12]);
+    Ok(())
+}

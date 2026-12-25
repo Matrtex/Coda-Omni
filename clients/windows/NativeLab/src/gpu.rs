@@ -9,17 +9,19 @@ mod tests;
 
 use crate::window_rect::FrameLayout;
 use effects::{Effect, Effects, Pass};
-use std::path::Path;
+use std::{path::Path, time::Instant};
 use windows::{
     core::{Error, Interface, Result},
     Win32::{
-        Foundation::{E_INVALIDARG, HMODULE, HWND},
+        Foundation::{CloseHandle, E_INVALIDARG, HANDLE, HMODULE, HWND},
         Graphics::{
             Direct2D::{Common::*, *},
             Direct3D::*,
             Direct3D11::*,
             Dxgi::{Common::*, *},
         },
+        System::Threading::WaitForSingleObjectEx,
+        UI::WindowsAndMessaging::{MsgWaitForMultipleObjectsEx, MWMO_INPUTAVAILABLE, QS_ALLINPUT},
     },
 };
 
@@ -36,6 +38,7 @@ pub struct Gpu {
     back: ID3D11Texture2D,
     chrome: Option<chrome::Chrome>,
     swap: IDXGISwapChain1,
+    frame_waitable: Option<HANDLE>,
     _composition: Option<composition::Composition>,
     device: ID3D11Device,
     commands: ID3D11DeviceContext,
@@ -47,6 +50,7 @@ pub struct Gpu {
     frozen: Option<Snapshot>,
     transition: Option<(bool, [f32; 2], f32)>,
     ready: bool,
+    canvas_valid: bool,
     adapter: String,
     width: u32,
     height: u32,
@@ -98,6 +102,22 @@ thread_local! { static SOFTWARE:std::cell::Cell<bool>=const{std::cell::Cell::new
 
 pub fn recover_on_software() {
     SOFTWARE.set(true);
+}
+
+// 活动动画按目标帧预算让出 CPU，同时保留对新窗口输入消息的即时唤醒。
+pub fn pace_frame(since: Instant, budget_ms: u32) {
+    let elapsed_ms = since.elapsed().as_millis();
+    let remaining = u64::from(budget_ms).saturating_sub(elapsed_ms as u64);
+    if remaining > 0 {
+        unsafe {
+            let _ = MsgWaitForMultipleObjectsEx(
+                None,
+                remaining as u32,
+                QS_ALLINPUT,
+                MWMO_INPUTAVAILABLE,
+            );
+        }
+    }
 }
 
 impl Gpu {
@@ -177,6 +197,7 @@ impl Gpu {
                 } else {
                     DXGI_ALPHA_MODE_IGNORE
                 },
+                Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32,
                 ..Default::default()
             };
             let (swap, composition) = if layout.framed {
@@ -188,6 +209,11 @@ impl Gpu {
                 factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
                 (swap, None)
             };
+            let frame_waitable = swap.cast::<IDXGISwapChain2>().ok().and_then(|swap2| {
+                let _ = swap2.SetMaximumFrameLatency(1);
+                let handle = swap2.GetFrameLatencyWaitableObject();
+                (!handle.is_invalid()).then_some(handle)
+            });
             let swap_back: ID3D11Texture2D = swap.GetBuffer(0)?;
             let (back, chrome, canvas_alpha) = if layout.has_chrome() {
                 let canvas_desc = D3D11_TEXTURE2D_DESC {
@@ -232,6 +258,7 @@ impl Gpu {
                 back,
                 chrome,
                 swap,
+                frame_waitable,
                 _composition: composition,
                 device,
                 commands,
@@ -243,6 +270,7 @@ impl Gpu {
                 frozen: None,
                 transition: None,
                 ready: false,
+                canvas_valid: false,
                 adapter,
                 width,
                 height,
@@ -263,6 +291,23 @@ impl Gpu {
     // 浮层可因封面明暗单独换色，主题波纹只取窗口的全局主题。
     pub fn set_theme(&mut self, light: bool) {
         self.light = light;
+    }
+
+    // 独立画布在 FLIP_DISCARD Present 后仍保留上一帧，仅在波纹真正启动时按需锁存。
+    pub fn prepare_wave(&mut self, wave: Option<(f32, f32, f32)>) {
+        if wave.is_some() && !self.ready && self.canvas_valid && self.chrome.is_some() {
+            unsafe { self.commands.CopyResource(&self.latest.pixels, &self.back) };
+            self.ready = true;
+        }
+    }
+
+    // 与 Present 1:1 配对等待交换链帧延迟信号，防止高刷屏或合成链无限堆积未呈现帧。
+    pub fn wait_frame(&self, timeout_ms: u32) {
+        if let Some(handle) = self.frame_waitable {
+            unsafe {
+                let _ = WaitForSingleObjectEx(handle, timeout_ms, false);
+            }
+        }
     }
 
     pub fn begin(&self) {
@@ -353,8 +398,8 @@ impl Gpu {
             self.transition = None;
             self.frozen = None;
         }
-        // 播放舞台内没有主题入口，稳定播放时省去每帧全屏复制。
-        let remember = keep_frame || readback || wave.is_some();
+        // 独立离屏画布跨帧保留内容，常规浏览免去每帧全屏复制；最大化/测试无外壳时保留快照。
+        let remember = readback || wave.is_some() || (keep_frame && self.chrome.is_none());
         if remember {
             unsafe { self.commands.CopyResource(&self.latest.pixels, &self.back) };
         }
@@ -373,6 +418,7 @@ impl Gpu {
         };
         unsafe { self.swap.Present(1, DXGI_PRESENT(0)).ok()? };
         self.ready = remember;
+        self.canvas_valid = keep_frame && self.chrome.is_some();
         self.end_backdrop_frame();
         Ok(bytes)
     }
@@ -382,6 +428,11 @@ impl Drop for Gpu {
     fn drop(&mut self) {
         // 释放窗口表面引用，使缩放与切换最大化后可为同一个 HWND 重新创建交换链。
         self.chrome = None;
+        if let Some(handle) = self.frame_waitable.take() {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+        }
         unsafe {
             self.dc.SetTarget(None);
             self.commands.ClearState();

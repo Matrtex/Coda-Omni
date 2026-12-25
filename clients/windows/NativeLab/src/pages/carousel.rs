@@ -3,7 +3,7 @@ use super::*;
 use std::time::{Duration, Instant};
 mod cards;
 mod collection;
-mod optics;
+pub(crate) mod optics;
 mod play_button;
 mod shelves;
 #[cfg(test)]

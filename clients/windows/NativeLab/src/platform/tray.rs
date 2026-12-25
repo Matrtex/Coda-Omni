@@ -12,6 +12,7 @@ use crate::{
     model::{Action, Model, Page},
     shell::Cmd,
 };
+use std::time::Instant;
 use windows::{
     core::HSTRING,
     Win32::{Foundation::*, UI::Shell::*, UI::WindowsAndMessaging::*},
@@ -20,6 +21,7 @@ use windows::{
 const TRAY_ID: u32 = 1;
 const MAX_TIP_UTF16: usize = 127;
 const MAX_HEADER_CHARS: usize = 64;
+const CONTEXT_DEDUP_MS: u128 = 250;
 
 const CMD_RESTORE: usize = 1;
 const CMD_TOGGLE: usize = 2;
@@ -147,12 +149,30 @@ fn base_data(hwnd: HWND) -> NOTIFYICONDATAW {
     }
 }
 
+pub fn is_actionable_tray_message(kind: u32) -> bool {
+    matches!(
+        kind & 0xFFFF,
+        WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONUP | WM_CONTEXTMENU
+    )
+}
+
+pub unsafe fn handle_callback(hwnd: HWND, wp: WPARAM, lp: LPARAM) {
+    if is_actionable_tray_message(lp.0 as u32) {
+        let _ = PostMessageW(Some(hwnd), super::MENU, wp, lp);
+    }
+}
+
+fn should_skip_duplicate_context(kind: u32, last_open: Option<Instant>) -> bool {
+    (kind & 0xFFFF) == WM_CONTEXTMENU
+        && last_open.is_some_and(|t| t.elapsed().as_millis() < CONTEXT_DEDUP_MS)
+}
+
 fn add_data(hwnd: HWND, tip: &str) -> NOTIFYICONDATAW {
     let mut data = base_data(hwnd);
     // 静默入托盘：仅注册回调消息、图标与悬浮文本，不发送系统通知。
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = super::TRAY;
-    data.hIcon = super::app_icon().unwrap_or_default();
+    data.hIcon = super::small_app_icon().unwrap_or_default();
     data.szTip = encode_tip(tip);
     data
 }
@@ -244,7 +264,8 @@ unsafe fn build_menu(m: &Model, desktop_locked: bool) -> windows::core::Result<H
     let menu = CreatePopupMenu()?;
     append_item(menu, MF_STRING | MF_GRAYED, 0, &header_label(m));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-    append_item(menu, MF_STRING, CMD_RESTORE, "显示主窗口");
+    let restore_label = format!("显示 {} 主窗口", env!("APP_PRODUCT"));
+    append_item(menu, MF_STRING, CMD_RESTORE, &restore_label);
     let _ = SetMenuDefaultItem(menu, CMD_RESTORE as u32, 0);
     append_item(
         menu,
@@ -370,7 +391,8 @@ unsafe fn build_menu(m: &Model, desktop_locked: bool) -> windows::core::Result<H
     );
     append_item(menu, MF_STRING, CMD_SETTINGS, "设置与检查更新");
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-    append_item(menu, MF_STRING, CMD_EXIT, "退出");
+    let exit_label = format!("退出 {}", env!("APP_PRODUCT"));
+    append_item(menu, MF_STRING, CMD_EXIT, &exit_label);
     Ok(menu)
 }
 
@@ -380,6 +402,7 @@ pub struct Tray {
     attempted: bool,
     tooltip: String,
     last_track: Option<(usize, u64, usize)>,
+    last_context_open: Option<Instant>,
 }
 
 impl Tray {
@@ -450,6 +473,10 @@ impl Tray {
         let cmd = match kind & 0xFFFF {
             WM_LBUTTONUP | WM_LBUTTONDBLCLK => CMD_RESTORE,
             WM_RBUTTONUP | WM_CONTEXTMENU => {
+                if should_skip_duplicate_context(kind, self.last_context_open) {
+                    return;
+                }
+                self.last_context_open = Some(Instant::now());
                 let mut pt = POINT::default();
                 let _ = GetCursorPos(&mut pt);
                 if let Ok(outcome) = popup::show(hwnd, pt, m, desktop) {
@@ -498,6 +525,7 @@ unsafe fn apply_outcome(hwnd: HWND, outcome: Outcome) {
                 SW_SHOW
             };
             let _ = ShowWindow(hwnd, mode);
+            let _ = BringWindowToTop(hwnd);
             let _ = SetForegroundWindow(hwnd);
         }
         Outcome::Exit => {

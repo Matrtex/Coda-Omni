@@ -91,6 +91,25 @@ pub fn app_icon() -> Result<HICON> {
         )
     }
 }
+pub fn small_app_icon() -> Result<HICON> {
+    unsafe {
+        let cx = GetSystemMetrics(SM_CXSMICON).max(16);
+        let cy = GetSystemMetrics(SM_CYSMICON).max(16);
+        LoadImageW(
+            Some(GetModuleHandleW(None)?.into()),
+            windows::core::PCWSTR(101usize as *const u16),
+            IMAGE_ICON,
+            cx,
+            cy,
+            LR_SHARED,
+        )
+        .map(|h| HICON(h.0))
+        .or_else(|_| app_icon())
+    }
+}
+pub unsafe fn tray_callback(hwnd: HWND, wp: WPARAM, lp: LPARAM) {
+    tray::handle_callback(hwnd, wp, lp);
+}
 unsafe fn field_font(kind: Edit, scale: i32) -> HFONT {
     CreateFontW(
         if kind == Edit::Search {
@@ -522,7 +541,13 @@ pub fn keyboard(m: &mut Model, key: VIRTUAL_KEY) -> bool {
 pub fn menu(m: &mut Model, x: f32, y: f32) {
     if matches!(
         m.hit(x, y),
-        Some(Action::Volume | Action::Do(Cmd::Pop(Panel::Volume)))
+        Some(
+            Action::Volume
+                | Action::Do(
+                    Cmd::Pop(Panel::Volume)
+                        | Cmd::StageDroplet(crate::stage::droplet::StageDroplet::Volume)
+                )
+        )
     ) {
         m.command(Cmd::Mute);
         m.shell.micro.hud = 0.95;

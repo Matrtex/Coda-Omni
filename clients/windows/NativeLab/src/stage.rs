@@ -1,5 +1,8 @@
-// 双栏播放舞台的切歌混合、顶部抓手、左右栏调度与背景取景隔离。
+// 双栏播放舞台的切歌混合、顶部抓手、左右栏调度、零背景底控与按需液态玻璃水珠。
 mod controls;
+mod dock;
+pub mod droplet;
+mod droplet_content;
 mod inline;
 mod inline_comments;
 pub mod layout;
@@ -88,7 +91,7 @@ pub fn render(scene: &mut Scene, m: &mut Model) -> Result<()> {
     )?;
 
     let layout = StageLayout::compute(w, h);
-    controls::render_left_column(p, m, &layout, theme, id, current, h)?;
+    controls::render_left_column(p, m, &layout, theme, id, current)?;
     if let Some(panel) = inline_panel(m) {
         let fade = m.shell.fade.v.clamp(0., 1.);
         let slide = m.shell.slide.v.clamp(0., 1.);
@@ -134,11 +137,21 @@ pub fn render(scene: &mut Scene, m: &mut Model) -> Result<()> {
     } else {
         lyrics::render_right_column(p, m, &layout, theme, base, current, h)?;
     }
+    dock::render_bottom_dock(p, m, &layout, theme, id, current)?;
 
     if layered {
         p.pop();
     }
     p.matrix(transform(1., 0., 0.));
+    // 按需凝结液态玻璃水珠在图层与剪裁栈完全平衡后渲染，静息态零 GPU 表面与零模糊开销。
+    if m.stage.open
+        && !layered
+        && (f.scale - 1.0).abs() < 0.001
+        && f.y.abs() < 0.5
+        && m.shell.droplet.visible()
+    {
+        droplet::render_droplet(scene, m, &layout, theme, id, current)?;
+    }
     Ok(())
 }
 

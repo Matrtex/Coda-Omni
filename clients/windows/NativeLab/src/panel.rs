@@ -16,6 +16,7 @@ use crate::{
     widgets::*,
 };
 use dialogs::*;
+pub(crate) use popovers::{build_quality_rows, quality_source_name};
 use popovers::*;
 use windows::core::Result;
 

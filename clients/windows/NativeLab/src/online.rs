@@ -31,7 +31,7 @@ use std::path::PathBuf;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Plugin {
     pub id: String,
     pub name: String,
@@ -50,6 +50,7 @@ pub struct Plugin {
     pub avatar: String,
     pub description: String,
     pub icon: String,
+    pub order: i32,
     methods: Vec<crate::signin::Method>,
     package: String,
     entry: String,
@@ -57,6 +58,38 @@ pub struct Plugin {
     has_library: bool,
     owner: String,
     epoch: String,
+}
+
+impl Default for Plugin {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            installed_version: String::new(),
+            latest_version: String::new(),
+            version: String::new(),
+            installed: false,
+            enabled: false,
+            update: false,
+            logged_in: false,
+            can_login: false,
+            nickname: String::new(),
+            membership: String::new(),
+            vip: false,
+            levels: Vec::new(),
+            avatar: String::new(),
+            description: String::new(),
+            icon: String::new(),
+            order: 100,
+            methods: Vec::new(),
+            package: String::new(),
+            entry: String::new(),
+            lx: false,
+            has_library: false,
+            owner: String::new(),
+            epoch: String::new(),
+        }
+    }
 }
 
 impl Plugin {
@@ -221,6 +254,7 @@ pub struct Online {
     pub page_total: Option<usize>,
     quality_state: quality::QualityState,
     search_cache: cache::SearchCache,
+    search_buckets: results::SearchBuckets,
     updates: updates::UpdateReminder,
     plugin_ver: u64,
     account_ver: u64,

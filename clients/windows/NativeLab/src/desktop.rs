@@ -1,8 +1,15 @@
 // 独立透明桌面歌词窗，跟随当前时间轴和主题，支持多屏拖动、迷你工具栏与锁定穿透。
 
+mod layout;
 mod render;
 
 use crate::model::{Action, Model};
+use layout::{
+    anchor_from_rect, button_at, clamp, clamp_anchor_to_work, current, monitor_work_and_dpi,
+    next_progress, resolve_anchor,
+};
+#[cfg(test)]
+use layout::{follow, CENTERS};
 use render::{Canvas, Frame};
 use std::{
     cell::Cell,
@@ -10,12 +17,10 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use unicode_segmentation::UnicodeSegmentation;
 use windows::{
-    core::{w, Error, Result},
+    core::{w, Error, Result, HSTRING},
     Win32::{
         Foundation::*,
-        Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::WM_MOUSELEAVE, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*,
@@ -24,14 +29,14 @@ use windows::{
     },
 };
 
-const CENTERS: [f32; 5] = [-58.5, -31.5, -4.5, 32.5, 58.5];
-
 #[derive(Clone, Copy, Default)]
 struct Gesture {
     down: u8,
+    hover_btn: u8,
     offset: POINT,
     command: u8,
     tracking: bool,
+    display_changed: bool,
 }
 
 thread_local! {
@@ -42,17 +47,34 @@ fn button(hwnd: HWND, at: POINT, r: RECT) -> u8 {
     let scale = 96. / unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
     let x = (at.x - r.left) as f32 * scale - (r.right - r.left) as f32 * scale * 0.5;
     let y = (at.y - r.top) as f32 * scale;
-    if (7.0..37.).contains(&y) {
-        if let Some(i) = CENTERS.iter().position(|dx| (x - dx).abs() < 12.5) {
-            return i as u8 + 1;
-        }
+    button_at(x, y)
+}
+
+fn hover_button(hwnd: HWND, at: POINT, r: RECT) -> u8 {
+    let b = button(hwnd, at, r);
+    if b <= 5 {
+        b
+    } else {
+        0
     }
-    6
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let mut state = INPUT.get();
     match msg {
+        WM_SETCURSOR if (lp.0 as u16 as u32) == HTCLIENT => {
+            let id = if state.down == 6 {
+                IDC_SIZEALL
+            } else if state.hover_btn != 0 {
+                IDC_HAND
+            } else {
+                IDC_ARROW
+            };
+            if let Ok(cursor) = LoadCursorW(None, id) {
+                SetCursor(Some(cursor));
+            }
+            return LRESULT(1);
+        }
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE => {
             let mut pt = POINT::default();
             let mut bounds = RECT::default();
@@ -61,6 +83,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             if msg == WM_LBUTTONDOWN {
                 state.down = button(hwnd, pt, bounds);
+                state.hover_btn = if state.down <= 5 { state.down } else { 0 };
                 state.offset = POINT {
                     x: pt.x - bounds.left,
                     y: pt.y - bounds.top,
@@ -71,6 +94,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     state.command = state.down;
                 }
                 state.down = 0;
+                state.hover_btn = hover_button(hwnd, pt, bounds);
                 let _ = ReleaseCapture();
             } else {
                 if !state.tracking {
@@ -85,6 +109,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     }
                 }
                 if state.down == 6 && GetCapture() == hwnd {
+                    state.hover_btn = 0;
                     let _ = SetWindowPos(
                         hwnd,
                         None,
@@ -94,14 +119,24 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         0,
                         SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
                     );
+                } else {
+                    state.hover_btn = hover_button(hwnd, pt, bounds);
                 }
             }
         }
-        WM_MOUSELEAVE => state.tracking = false,
+        WM_MOUSELEAVE => {
+            state.tracking = false;
+            state.hover_btn = 0;
+        }
         WM_CAPTURECHANGED | WM_CANCELMODE => {
+            if state.down == 6 {
+                state.command = 6;
+            }
             state.down = 0;
+            state.hover_btn = 0;
             state.tracking = false;
         }
+        WM_DPICHANGED | WM_DISPLAYCHANGE => state.display_changed = true,
         WM_CLOSE => state.command = 5,
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => return LRESULT(1),
@@ -159,6 +194,7 @@ impl Desktop {
         }
         let mut state = INPUT.get();
         let cmd = std::mem::take(&mut state.command);
+        let display_changed = std::mem::take(&mut state.display_changed);
         INPUT.set(state);
         match cmd {
             1 => m.click(Action::Step(-1)),
@@ -178,120 +214,16 @@ impl Desktop {
             _ => {}
         }
         if let Some(w) = self.window.as_mut() {
-            w.update(m, self.locked, state.down, cmd == 6)?;
+            w.update(
+                m,
+                self.locked,
+                state.down,
+                state.hover_btn,
+                cmd == 6,
+                display_changed,
+            )?;
         }
         Ok(cmd != 0)
-    }
-}
-
-fn area(pt: POINT) -> RECT {
-    unsafe {
-        let monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if GetMonitorInfoW(monitor, &mut info).as_bool() {
-            info.rcWork
-        } else {
-            RECT {
-                left: 0,
-                top: 0,
-                right: GetSystemMetrics(SM_CXSCREEN),
-                bottom: GetSystemMetrics(SM_CYSCREEN),
-            }
-        }
-    }
-}
-
-fn clamp(anchor: POINT, size: SIZE, work: RECT, dpi: u32) -> POINT {
-    let gap = (dpi.max(96) as i32 * 8) / 96;
-    let x = work.left + gap;
-    let y = work.top + gap;
-    POINT {
-        x: anchor
-            .x
-            .saturating_sub(size.cx / 2)
-            .clamp(x, (work.right - size.cx - gap).max(x)),
-        y: anchor.y.clamp(y, (work.bottom - size.cy - gap).max(y)),
-    }
-}
-
-fn anchor_from_rect(r: RECT) -> POINT {
-    POINT {
-        x: r.left + (r.right - r.left) / 2,
-        y: r.top,
-    }
-}
-
-fn resolve_anchor(saved: Option<(i32, i32)>, work: RECT, dpi: u32) -> POINT {
-    let default_y = work.bottom - 132 * dpi.max(96) as i32 / 96;
-    let safe = saved.map_or(
-        POINT {
-            x: work.left + (work.right - work.left) / 2,
-            y: default_y,
-        },
-        |(x, y)| POINT { x, y },
-    );
-    POINT {
-        x: safe.x.clamp(work.left, work.right),
-        y: safe.y.clamp(work.top, work.bottom),
-    }
-}
-
-fn current(m: &Model) -> (&str, &str, f32) {
-    let i = m.active();
-    let Some((begin, text)) = m.lines().get(i) else {
-        return ("暂无同步歌词", "", 0.);
-    };
-    // 选行、逐字填色和逐行估算全部与主播放页使用相同时间轴。
-    let seconds = m.time() as f64 + m.shell.prefs.offset as f64 * 0.5;
-    let p = m.media.word_progress(i, seconds).unwrap_or_else(|| {
-        let end = m
-            .media
-            .lyric_end
-            .get(i)
-            .copied()
-            .filter(|&e| e.is_finite() && e > *begin)
-            .unwrap_or_else(|| {
-                m.lines()
-                    .get(i + 1)
-                    .map(|s| s.0)
-                    .filter(|&e| e.is_finite() && e > *begin)
-                    .unwrap_or_else(|| (*begin + 4.2).max(m.duration() as f64))
-            });
-        let count = text.graphemes(true).count().max(1);
-        crate::motion::sung_cursor(count, (seconds - *begin) as f32, (end - *begin) as f32)
-            / count as f32
-    });
-    let translated = if m.shell.prefs.show_lyrics {
-        m.media
-            .translations
-            .get(i)
-            .filter(|s| !s.is_empty())
-            .or_else(|| m.media.romanizations.get(i))
-            .map_or("", String::as_str)
-    } else {
-        ""
-    };
-    (text, translated, p)
-}
-
-fn follow(p: f32, target: f32, dt: f32) -> f32 {
-    let delta = target - p;
-    if !(-0.10..=0.35).contains(&delta) || delta.abs() < 0.0003 {
-        target
-    } else {
-        (p + delta * (1. - (-24. * dt.clamp(0.001, 0.05)).exp())).clamp(0., 1.)
-    }
-}
-
-fn next_progress(current: f32, target: f32, dt: f32, line_changed: bool, playing: bool) -> f32 {
-    let target = target.clamp(0., 1.);
-    if line_changed || !playing {
-        target
-    } else {
-        follow(current, target, dt)
     }
 }
 
@@ -316,16 +248,22 @@ impl Overlay {
             .as_ref()
             .and_then(|p| fs::read(p).ok())
             .and_then(|v| serde_json::from_slice::<(i32, i32)>(&v).ok());
-        let monitor = area(POINT::default());
+        let (primary_work, primary_dpi) = monitor_work_and_dpi(POINT::default());
         let safe = saved.map_or(
             POINT {
-                x: (monitor.left + monitor.right) / 2,
-                y: monitor.bottom - 132,
+                x: (primary_work.left + primary_work.right) / 2,
+                y: primary_work.bottom - 132 * primary_dpi as i32 / 96,
             },
             |(x, y)| POINT { x, y },
         );
-        let work = area(safe);
-        let anchor = resolve_anchor(saved, work, 96);
+        let (work, dpi) = monitor_work_and_dpi(safe);
+        let anchor = resolve_anchor(saved, work, dpi);
+        let init_size = SIZE {
+            cx: (232 * dpi as i32) / 96,
+            cy: (98 * dpi as i32) / 96,
+        };
+        let init_pos = clamp(anchor, init_size, work, dpi);
+        let title = HSTRING::from(format!("{} 桌面歌词", env!("APP_PRODUCT")));
         let hwnd = unsafe {
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
             let class = if crate::product::LAB {
@@ -347,12 +285,12 @@ impl Overlay {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 class,
-                w!("Coda-Omni 桌面歌词"),
+                &title,
                 WS_POPUP,
-                anchor.x,
-                anchor.y,
-                232,
-                98,
+                init_pos.x,
+                init_pos.y,
+                init_size.cx,
+                init_size.cy,
                 None,
                 None,
                 Some(instance),
@@ -360,7 +298,6 @@ impl Overlay {
             )?
         };
         INPUT.set(Gesture::default());
-        let anchor = resolve_anchor(saved, work, unsafe { GetDpiForWindow(hwnd) }.max(96));
         Ok(Self {
             hwnd,
             canvas: None,
@@ -376,6 +313,7 @@ impl Overlay {
                 playing: false,
                 light: false,
                 pressed: 0,
+                hovered: 0,
             },
             clock: Instant::now(),
             timer: false,
@@ -390,16 +328,16 @@ impl Overlay {
             let next = if locked { ex | bit } else { ex & !bit };
             if next != ex {
                 SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, next);
-                let _ = SetWindowPos(
-                    self.hwnd,
-                    None,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
             }
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
             if locked && GetCapture() == self.hwnd {
                 let _ = ReleaseCapture();
             }
@@ -415,12 +353,21 @@ impl Overlay {
     }
 
     fn save_anchor(&mut self, r: RECT) {
-        let next = anchor_from_rect(r);
+        let raw = anchor_from_rect(r);
+        let (work, dpi) = monitor_work_and_dpi(raw);
+        let size = SIZE {
+            cx: (r.right - r.left).max(1),
+            cy: (r.bottom - r.top).max(1),
+        };
+        let next = clamp_anchor_to_work(raw, size, work, dpi);
         if next == self.anchor {
             return;
         }
         self.anchor = next;
         if let Some(file) = &self.file {
+            if let Some(parent) = file.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
             let temp = file.with_extension("tmp");
             if let Ok(bytes) = serde_json::to_vec(&(self.anchor.x, self.anchor.y)) {
                 if fs::write(&temp, bytes).is_ok() {
@@ -468,7 +415,15 @@ impl Overlay {
         Ok(())
     }
 
-    fn update(&mut self, m: &Model, locked: bool, down: u8, moved: bool) -> Result<()> {
+    fn update(
+        &mut self,
+        m: &Model,
+        locked: bool,
+        down: u8,
+        hover_btn: u8,
+        moved: bool,
+        display_changed: bool,
+    ) -> Result<()> {
         let mut bounds = RECT::default();
         unsafe {
             GetWindowRect(self.hwnd, &mut bounds)?;
@@ -480,9 +435,17 @@ impl Overlay {
         if down == 6 {
             return Ok(());
         }
-        let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
-        let work = area(self.anchor);
+        let (work, mon_dpi) = monitor_work_and_dpi(self.anchor);
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(mon_dpi).max(96);
         let limit = ((work.right - work.left) as f32 * 96. / dpi as f32 - 64.).clamp(232., 820.);
+        if display_changed {
+            self.redraw = true;
+            let cur_size = SIZE {
+                cx: (bounds.right - bounds.left).max(1),
+                cy: (bounds.bottom - bounds.top).max(1),
+            };
+            self.anchor = clamp_anchor_to_work(self.anchor, cur_size, work, dpi);
+        }
         let reset = self
             .canvas
             .as_ref()
@@ -501,9 +464,11 @@ impl Overlay {
             m.playing(),
         );
         let pos = clamp(self.anchor, canvas.size, work, dpi);
+        let hovered = if !locked && self.hover { hover_btn } else { 0 };
         let state_changed = self.frame.light != m.light
             || self.frame.playing != m.playing()
-            || self.frame.pressed != down;
+            || self.frame.pressed != down
+            || self.frame.hovered != hovered;
         if !reset
             && !moved
             && !changed
@@ -533,11 +498,20 @@ impl Overlay {
             playing: m.playing(),
             light: m.light,
             pressed: down,
+            hovered,
         };
         canvas.present(self.hwnd, pos, &self.frame)?;
-        if reset {
+        if reset || display_changed {
             unsafe {
-                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
             }
         }
         Ok(())

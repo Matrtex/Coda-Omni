@@ -4,7 +4,7 @@ use windows::core::PCWSTR;
 thread_local! {static SHAPE:std::cell::Cell<PCWSTR>=const{std::cell::Cell::new(IDC_ARROW)};}
 fn shape(hit: Option<Action>) -> PCWSTR {
     match hit {
-        None | Some(Action::Do(Cmd::Block | Cmd::LyricArea)) => IDC_ARROW,
+        None | Some(Action::Do(Cmd::Block | Cmd::CloseDroplet | Cmd::LyricArea)) => IDC_ARROW,
         Some(Action::Do(Cmd::Input(Edit::Search))) => IDC_IBEAM,
         Some(Action::Do(Cmd::PanelThumb | Cmd::Scrollbar(_)) | Action::Grab) => IDC_SIZENS,
         Some(Action::Pan) => IDC_SIZEALL,

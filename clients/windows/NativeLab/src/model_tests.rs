@@ -151,3 +151,24 @@ fn drag_does_not_click_and_sidebar_does_not_pan() {
     assert_ne!(m.wall, (0., 0.));
     assert!(!m.stage.open);
 }
+
+#[test]
+fn steady_playback_sleeps_off_stage_and_animates_stage_lyrics() {
+    let mut m = Model::fixture();
+    m.click(Action::Toggle);
+    assert!(m.playing());
+    // 非舞台稳态播放不进入高帧率空转，改由低频定时器按需刷新进度。
+    assert!(!m.animated());
+    assert!(m.tick(0.085));
+
+    // 打开播放舞台后，过渡阶段与有词播放阶段需要保持高帧率流畅渲染。
+    m.click(Action::Stage);
+    assert!(m.animated());
+    m.tick(0.5);
+    assert!(m.stage.open && !m.stage.moving());
+    assert!(m.animated());
+
+    // 无歌词曲目在舞台稳态播放时同样可回落低频定时器。
+    m.lines.clear();
+    assert!(!m.animated());
+}

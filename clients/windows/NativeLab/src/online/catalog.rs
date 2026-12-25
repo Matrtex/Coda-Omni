@@ -131,6 +131,7 @@ impl Online {
                     installed_version: string(&v["installedVersion"]),
                     description: string(&v["description"]),
                     icon: catalog_icon(v, &root["repoUrl"]).unwrap_or_default(),
+                    order: super::results::parse_order(&v["order"], 100),
                     installed: v["installed"] == true,
                     enabled: v["enabled"] == true,
                     update: v["updateAvailable"] == true,
@@ -144,6 +145,9 @@ impl Online {
         self.accepted = root["disclaimerAccepted"] == true;
         self.updates.catalog_stale = stale;
         self.sync_catalog_state();
+        if !stale && super::results::sync_catalog_orders(&mut self.plugins, &self.catalog) {
+            self.search_cache.clear_aggregate();
+        }
         self.status = if stale {
             "正在显示上次缓存的目录"
         } else {
@@ -372,7 +376,7 @@ impl Online {
     }
 }
 
-fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
+pub(super) fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
     if !plugins["plugins"].is_array() || !lx["sources"].is_array() {
         return Err("无法读取插件清单");
     }
@@ -390,11 +394,14 @@ fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
         if name.is_empty() {
             name = package.clone();
         }
+        let fallback = if row["format"] == "qplug" { 200 } else { 100 };
+        let order = super::results::parse_order(&manifest["order"], fallback);
         let base = Plugin {
             name,
             id: package.clone(),
             package,
             version: string(&manifest["version"]),
+            order,
             enabled: row["mode"] != "disabled",
             installed: true,
             ..Default::default()
@@ -421,6 +428,7 @@ fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
                 p.levels = super::quality::parse_catalog(profile).options;
             }
             p.id = id;
+            p.order = super::results::parse_order(&source["order"], order);
             let title = string(&source["name"]);
             if !title.is_empty() {
                 p.name = title;
@@ -439,6 +447,7 @@ fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
                 id,
                 name: string(&row["name"]),
                 version: string(&row["version"]),
+                order: 10_000,
                 lx: true,
                 enabled: row["enabled"] == true,
                 installed: true,
@@ -446,7 +455,7 @@ fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
             });
         }
     }
-    items.sort_by(|a, b| a.id.cmp(&b.id));
+    super::results::sort_plugins(&mut items);
     Ok(items)
 }
 

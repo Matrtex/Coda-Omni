@@ -1,7 +1,6 @@
-// 正在播放舞台右栏：变高折行景深歌词、跨折行逐字高亮、前奏锁亮、手动浏览时间标与偏移微调。
+// 正在播放舞台右栏：变高折行景深歌词、跨折行逐字高亮、前奏锁亮与手动浏览时间标。
 use super::{layout::StageLayout, theme::Theme};
 use crate::{
-    interactions::{scaled, Kind},
     model::{Action, Model, ROW},
     motion,
     paint::{
@@ -126,7 +125,7 @@ fn render_lyrics_inner(
     theme: Theme,
     base: Matrix3x2,
     current: bool,
-    h: f32,
+    _h: f32,
     interactive: bool,
 ) -> Result<()> {
     let f = m.stage.frame;
@@ -137,47 +136,6 @@ fn render_lyrics_inner(
     let column_w = (end_x - lx).max(1.);
     let offset = m.shell.prefs.offset as f32 * 0.5;
     let clock = m.time() + offset;
-
-    // 底部低调歌词偏移微调条（支持悬停/按下弹性微反馈）。
-    if current && !m.lines().is_empty() {
-        for (n, step) in [-1, 1].into_iter().enumerate() {
-            let r = rect(end_x - 134. + n as f32 * 67., h - 61., 62., 28.);
-            let action = Action::Do(Cmd::Offset(step));
-            let (_, hover, press) = if interactive {
-                m.effect(Kind::Button, action, r)
-            } else {
-                (r, 0., 0.)
-            };
-            let face = scaled(r, 1. + 0.032 * hover - 0.065 * press, -1.2 * hover);
-            p.fill(
-                face,
-                14.,
-                ink,
-                theme.badge * (0.85 + 0.45 * hover + 0.25 * press),
-            );
-            p.text(
-                if step < 0 { "−0.5s" } else { "+0.5s" },
-                face,
-                11.,
-                Center,
-                theme.sub,
-                (theme.secondary + 0.2 * hover).min(1.),
-            )?;
-            if interactive {
-                m.register(r, action);
-            }
-        }
-        if offset != 0. {
-            p.text(
-                &format!("{offset:+.1}s"),
-                rect(end_x - 204., h - 61., 64., 28.),
-                11.5,
-                Center,
-                theme.muted,
-                theme.small,
-            )?;
-        }
-    }
 
     let origin = layout.origin;
     let viewport = layout.viewport;

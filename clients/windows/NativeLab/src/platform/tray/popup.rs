@@ -34,6 +34,29 @@ use windows::{
 
 const TIMER_ANIM: usize = 1;
 const TIMER_SYNC: usize = 2;
+const REOPEN_DEBOUNCE_MS: u128 = 250;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TrayAction {
+    Ignore,
+    Dismiss,
+    Restore,
+}
+
+/// 过滤弹层打开期间转发来的托盘消息，避免 WM_MOUSEMOVE 或同一次右键附带的 WM_CONTEXTMENU 误关菜单。
+pub(super) fn classify_tray_message(kind: u32, elapsed_ms: u128) -> TrayAction {
+    match kind & 0xffff {
+        WM_LBUTTONUP | WM_LBUTTONDBLCLK => TrayAction::Restore,
+        WM_RBUTTONUP | WM_CONTEXTMENU => {
+            if elapsed_ms < REOPEN_DEBOUNCE_MS {
+                TrayAction::Ignore
+            } else {
+                TrayAction::Dismiss
+            }
+        }
+        _ => TrayAction::Ignore,
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 enum PopupEvent {
@@ -131,7 +154,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             push_event(PopupEvent::Dismiss);
             LRESULT(0)
         }
-        WM_KILLFOCUS if ARMED.get() => {
+        WM_KILLFOCUS if ARMED.get() && GetForegroundWindow() != hwnd => {
             push_event(PopupEvent::Dismiss);
             LRESULT(0)
         }
@@ -249,7 +272,7 @@ pub(super) unsafe fn show(
         pos.y,
         renderer.size.cx,
         renderer.size.cy,
-        Some(owner),
+        None,
         None,
         Some(instance),
         None,
@@ -262,7 +285,8 @@ pub(super) unsafe fn show(
     };
     let mut state = MenuState::from_model(m, desktop.locked());
     let start = Instant::now();
-    (state.anim_opacity, state.anim_scale, state.anim_offset_y) = entrance_transform(0.0);
+    // 首帧保留微弱可见度，避免 0 透明度分层窗在首帧前无法命中。
+    (state.anim_opacity, state.anim_scale, state.anim_offset_y) = entrance_transform(16.0);
 
     let mut covers = Covers::default();
     let mut requested_cover: Option<usize> = None;
@@ -276,14 +300,24 @@ pub(super) unsafe fn show(
 
     // 首帧渲染成功才显示弹窗，任何异常立即交回上层回退原 Win32 菜单。
     renderer.present(hwnd, pos, &state)?;
-    let _ = SetForegroundWindow(owner);
     let _ = ShowWindow(hwnd, SW_SHOW);
+    let _ = SetWindowPos(
+        hwnd,
+        Some(HWND_TOPMOST),
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE,
+    );
+    let _ = BringWindowToTop(hwnd);
     let _ = SetForegroundWindow(hwnd);
     let _ = SetFocus(Some(hwnd));
     ARMED.set(true);
 
     guard.anim_timer = SetTimer(Some(hwnd), TIMER_ANIM, 16, None) != 0;
-    guard.sync_timer = SetTimer(Some(hwnd), TIMER_SYNC, 60, None) != 0;
+    let mut sync_fast = m.shell.prefs.desktop && m.playing();
+    guard.sync_timer = SetTimer(Some(hwnd), TIMER_SYNC, if sync_fast { 16 } else { 60 }, None) != 0;
 
     let mut animating = true;
     let mut last_tick = Instant::now();
@@ -301,13 +335,14 @@ pub(super) unsafe fn show(
             break;
         }
         if msg.hwnd == owner && msg.message == crate::platform::MENU {
-            if matches!(
-                (msg.lParam.0 as u32) & 0xffff,
-                WM_LBUTTONUP | WM_LBUTTONDBLCLK
-            ) {
-                outcome = Outcome::Restore;
+            match classify_tray_message(msg.lParam.0 as u32, start.elapsed().as_millis()) {
+                TrayAction::Ignore => continue,
+                TrayAction::Restore => {
+                    outcome = Outcome::Restore;
+                    break;
+                }
+                TrayAction::Dismiss => break,
             }
-            break;
         }
         if msg.hwnd == owner && msg.message == crate::platform::CLOSE {
             let _ = PostMessageW(Some(owner), crate::platform::CLOSE, msg.wParam, msg.lParam);
@@ -423,6 +458,12 @@ pub(super) unsafe fn show(
                 break;
             }
             let _ = desktop.sync(m);
+            let want_fast = m.shell.prefs.desktop && m.playing();
+            if want_fast != sync_fast {
+                sync_fast = want_fast;
+                guard.sync_timer =
+                    SetTimer(Some(hwnd), TIMER_SYNC, if sync_fast { 16 } else { 60 }, None) != 0;
+            }
             dirty |= input::refresh_cover(
                 &mut covers,
                 &mut requested_cover,

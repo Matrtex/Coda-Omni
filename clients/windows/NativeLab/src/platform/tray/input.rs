@@ -113,12 +113,14 @@ pub(super) fn activate(control: Control, m: &mut Model, desktop: &mut Desktop) -
         }
         Control::Lyrics => {
             m.shell.prefs.desktop = !m.shell.prefs.desktop;
+            m.save();
             let _ = desktop.sync(m);
             None
         }
         Control::LyricsLock => {
             if !m.shell.prefs.desktop {
                 m.shell.prefs.desktop = true;
+                m.save();
             }
             if desktop.toggle_lock() {
                 m.shell.notice("桌面歌词已锁定穿透，可在右下角托盘菜单解锁");

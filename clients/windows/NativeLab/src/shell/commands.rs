@@ -216,6 +216,28 @@ impl Model {
                     self.show_panel(p)
                 }
             }
+            StageDroplet(kind) => {
+                self.shell.droplet.toggle(kind);
+                if self.shell.droplet.active == Some(crate::stage::droplet::StageDroplet::Quality)
+                    && !self.shell.droplet.leaving
+                {
+                    self.request_qualities();
+                }
+            }
+            CloseDroplet => self.shell.droplet.close(),
+            StageView(view) => {
+                match view {
+                    0 => {
+                        if matches!(panel, Some(Panel::Queue | Panel::Comments)) {
+                            self.hide_panel();
+                        }
+                    }
+                    1 => self.show_panel(Panel::Queue),
+                    2 => self.show_panel(Panel::Comments),
+                    _ => {}
+                }
+                self.shell.droplet.close();
+            }
             Dismiss => {
                 if panel == Some(Panel::Disclaimer) {
                     self.shell.pending_files.clear();
@@ -386,6 +408,10 @@ impl Model {
                     _ => p.show_lyrics = !p.show_lyrics,
                 }
                 self.save();
+            }
+            Quality(i) => {
+                self.shell.droplet.close();
+                self.network_command(Quality(i));
             }
             _ => self.network_command(c),
         }

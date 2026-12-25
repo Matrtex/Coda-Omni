@@ -96,7 +96,20 @@ fn kernel(weights: &mut [[f32; 4]; PAIRS], offset: usize, radius: f32) -> u32 {
         return 0;
     }
     let r = (radius as usize).clamp(1, PAIRS - 1);
-    let sigma = r as f32 / 3.0;
+    kernel_with_sigma(weights, offset, r, r as f32 / 3.0)
+}
+
+// 半分辨率模糊按连续标准差建核，避免奇数半径除以 2 被整数截断后偏锐。
+fn kernel_downsampled(weights: &mut [[f32; 4]; PAIRS], offset: usize, full_radius: f32, ds: f32) -> u32 {
+    if full_radius <= 0.0 {
+        return 0;
+    }
+    let scaled = full_radius / ds;
+    let r = (scaled.ceil() as usize).clamp(1, PAIRS - 1);
+    kernel_with_sigma(weights, offset, r, scaled / 3.0)
+}
+
+fn kernel_with_sigma(weights: &mut [[f32; 4]; PAIRS], offset: usize, r: usize, sigma: f32) -> u32 {
     let sample = |i: f32| (-0.5 * (i / sigma).powi(2)).exp();
     let mut sum = 0.0;
     for (i, pair) in weights[..=r].iter_mut().enumerate() {
@@ -222,28 +235,133 @@ impl Gpu {
         variant: Variant,
         press: f32,
     ) -> Result<()> {
+        self.render_surface(rect, radius, None, light, opacity, variant, press)
+    }
+
+    /// 单次局部模糊 + 统一深浅液态玻璃通道合成黏性水珠（主浮层 + 触发点凝结微珠 + 解析平滑液颈）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn droplet_surface(
+        &mut self,
+        panel: D2D_RECT_F,
+        panel_radius: f32,
+        orb: D2D_RECT_F,
+        orb_radius: f32,
+        smooth_k: f32,
+        light: bool,
+        opacity: f32,
+        variant: Variant,
+        press: f32,
+    ) -> Result<()> {
+        let (ow, oh) = (orb.right - orb.left, orb.bottom - orb.top);
+        if ow <= 0.0 || oh <= 0.0 {
+            return self.surface(panel, panel_radius, light, opacity, variant, press);
+        }
+        let r = orb_radius.min(ow.min(oh) * 0.5).max(0.0);
+        let orb_rect = [
+            orb.left + ow * 0.5,
+            orb.top + oh * 0.5,
+            ow * 0.5,
+            oh * 0.5,
+        ];
+        let orb_meta = [r, smooth_k.max(0.0), 1.0, 0.0];
+        self.render_surface(
+            panel,
+            panel_radius,
+            Some((orb, orb_rect, orb_meta)),
+            light,
+            opacity,
+            variant,
+            press,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_surface(
+        &mut self,
+        rect: D2D_RECT_F,
+        radius: f32,
+        droplet: Option<(D2D_RECT_F, [f32; 4], [f32; 4])>,
+        light: bool,
+        opacity: f32,
+        variant: Variant,
+        press: f32,
+    ) -> Result<()> {
         let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
         if opacity <= 0.0 || w <= 0.0 || h <= 0.0 {
             return Ok(());
         }
+        let (bounds, orb_rect, orb_meta) = if let Some((orb, o_rect, o_meta)) = droplet {
+            (
+                D2D_RECT_F {
+                    left: rect.left.min(orb.left),
+                    top: rect.top.min(orb.top),
+                    right: rect.right.max(orb.right),
+                    bottom: rect.bottom.max(orb.bottom),
+                },
+                o_rect,
+                o_meta,
+            )
+        } else {
+            (rect, [0.0; 4], [0.0; 4])
+        };
         let lens = Lens::new([w, h], radius, light, variant, press);
         let (blur, bleed) = backdrop(light, variant);
         let pad = bleed.max(lens.shadow[0] + lens.shadow[1] + 1.0);
-        let source = self.crop(rect, pad);
-        let width = source.right - source.left;
-        let height = source.bottom - source.top;
+        let mut source = self.crop(bounds, pad);
+        let mut width = source.right - source.left;
+        let mut height = source.bottom - source.top;
         if width == 0 || height == 0 {
             return Ok(());
         }
-        Scratch::fit(self, width, height)?;
-        let scratch = self.scratch.as_ref().ok_or_else(Error::empty)?;
+        let color_radius = blur.floor() * self.scale;
+        let needs_blur = color_radius > 0.0;
+        // 含背景模糊时尝试对齐偶数区域并降到半分辨率，减少约 8 倍模糊带宽；无背景模糊跳过离屏模糊。
+        let mut downsample = 1u32;
+        if needs_blur && width >= 2 && height >= 2 && self.width >= 2 && self.height >= 2 {
+            let mut even = source;
+            if width % 2 == 1 {
+                if even.right < self.width {
+                    even.right += 1;
+                } else if even.left > 0 {
+                    even.left -= 1;
+                }
+            }
+            if height % 2 == 1 {
+                if even.bottom < self.height {
+                    even.bottom += 1;
+                } else if even.top > 0 {
+                    even.top -= 1;
+                }
+            }
+            let (ew, eh) = (even.right - even.left, even.bottom - even.top);
+            let covers_even = self
+                .backdrop
+                .as_ref()
+                .filter(|b| b.covers(&source))
+                .is_none_or(|b| b.covers(&even));
+            if ew % 2 == 0 && eh % 2 == 0 && covers_even {
+                source = even;
+                width = ew;
+                height = eh;
+                downsample = 2;
+            }
+        }
+        let (blur_w, blur_h) = (width / downsample, height / downsample);
+        if needs_blur {
+            Scratch::fit(self, blur_w, blur_h)?;
+        }
         let (backdrop, origin) = self
             .backdrop
             .as_ref()
-            .filter(|b| blur > 0.0 && b.covers(&source))
+            .filter(|b| droplet.is_none() && needs_blur && b.covers(&source))
             .map_or((&self.scene, [0., 0.]), |b| {
                 (&b.image, [b.region.left as f32, b.region.top as f32])
             });
+        let shadow_sigma_dip = if lens.shadow[0] > 0.0 {
+            (lens.shadow[0] * self.scale).floor().max(1.0) / 3.0 * self.scale.recip()
+        } else {
+            0.0
+        };
         let params = Effect {
             backdrop_origin: origin,
             extent: self.extent(),
@@ -254,34 +372,57 @@ impl Gpu {
             radius: lens.params[5][0],
             fade: opacity.min(1.0),
             // 先在控件自己的像素网格内取整，再投回窗口，保留居中布局的半像素。
+            // phase.z 存模糊下采样倍率，phase.w 存解析阴影高斯标准差（DIP）。
             phase: [
-                (rect.left * self.scale).rem_euclid(1.),
-                (rect.top * self.scale).rem_euclid(1.),
-                0.,
-                0.,
+                (bounds.left * self.scale).rem_euclid(1.),
+                (bounds.top * self.scale).rem_euclid(1.),
+                downsample as f32,
+                shadow_sigma_dip,
             ],
+            orb_rect,
+            orb_meta,
         };
         let mut weights = [[0.0; 4]; PAIRS];
+        let (color_pairs, shadow_pairs, inv_tex, span) = if needs_blur {
+            let scratch = self.scratch.as_ref().ok_or_else(Error::empty)?;
+            let ds = downsample as f32;
+            let (cp, sp) = if downsample > 1 {
+                (
+                    kernel_downsampled(&mut weights, 0, color_radius, ds),
+                    kernel_downsampled(&mut weights, 2, (lens.shadow[0] * self.scale).floor(), ds),
+                )
+            } else {
+                (
+                    kernel(&mut weights, 0, color_radius),
+                    kernel(&mut weights, 2, lens.shadow[0] * self.scale),
+                )
+            };
+            (
+                cp,
+                sp,
+                [1.0 / scratch.width as f32, 1.0 / scratch.height as f32],
+                [blur_w as f32, blur_h as f32],
+            )
+        } else {
+            (0, 0, [1.0, 1.0], [width as f32, height as f32])
+        };
         let optics = Optics {
             origin: [source.left as f32, source.top as f32],
-            inverse_texture: [1.0 / scratch.width as f32, 1.0 / scratch.height as f32],
-            span: [width as f32, height as f32],
-            color_pairs: kernel(&mut weights, 0, blur.floor() * self.scale),
-            shadow_pairs: kernel(&mut weights, 2, lens.shadow[0] * self.scale),
+            inverse_texture: inv_tex,
+            span,
+            color_pairs,
+            shadow_pairs,
             palette: standalone(light).palette(),
             weights,
             lens,
         };
-        let local = D3D11_VIEWPORT {
+        let output = D3D11_VIEWPORT {
+            TopLeftX: optics.origin[0],
+            TopLeftY: optics.origin[1],
             Width: width as f32,
             Height: height as f32,
             MaxDepth: 1.0,
             ..Default::default()
-        };
-        let output = D3D11_VIEWPORT {
-            TopLeftX: optics.origin[0],
-            TopLeftY: optics.origin[1],
-            ..local
         };
         // 背景截取在阴影绘制之前，避免玻璃把自身投影或上一帧的前景文字再次取样。
         unsafe {
@@ -298,27 +439,49 @@ impl Gpu {
             );
         }
         self.effects.bind_optics(&self.commands, &optics);
-        let draw = |target, pass, viewport| {
-            let input = if matches!(pass, Pass::Prepare) {
-                backdrop
-            } else {
-                &self.scene
+        if needs_blur {
+            let scratch = self.scratch.as_ref().ok_or_else(Error::empty)?;
+            let local = D3D11_VIEWPORT {
+                Width: blur_w as f32,
+                Height: blur_h as f32,
+                MaxDepth: 1.0,
+                ..Default::default()
             };
-            self.effects
-                .draw(&self.commands, target, input, pass, viewport, &params)
-        };
-        draw(&scratch.first.target, Pass::Prepare, local);
-        draw(
-            &scratch.second.target,
-            Pass::Horizontal(&scratch.first.texture),
-            local,
-        );
-        draw(
-            &scratch.first.target,
-            Pass::Vertical(&scratch.second.texture),
-            local,
-        );
-        draw(&self.target, Pass::Glass(&scratch.first.texture), output);
+            let draw = |target, pass, viewport| {
+                let input = if matches!(pass, Pass::Prepare) {
+                    backdrop
+                } else {
+                    &self.scene
+                };
+                self.effects
+                    .draw(&self.commands, target, input, pass, viewport, &params)
+            };
+            draw(&scratch.first.target, Pass::Prepare, local);
+            draw(
+                &scratch.second.target,
+                Pass::Horizontal(&scratch.first.texture),
+                local,
+            );
+            draw(
+                &scratch.first.target,
+                Pass::Vertical(&scratch.second.texture),
+                local,
+            );
+            draw(
+                &self.target,
+                Pass::Glass(Some(&scratch.first.texture)),
+                output,
+            );
+        } else {
+            self.effects.draw(
+                &self.commands,
+                &self.target,
+                &self.scene,
+                Pass::Glass(None),
+                output,
+                &params,
+            );
+        }
         unsafe {
             self.dc.BeginDraw();
         }

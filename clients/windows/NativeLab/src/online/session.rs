@@ -32,6 +32,7 @@ impl Online {
         self.release_card_source(id);
         self.clear_discovery();
         self.search_cache.remove_source(id);
+        self.search_buckets.remove_source(id);
         self.cancel(Group::Snapshot);
         self.cancel(Group::Likes);
         self.likes = Default::default();
@@ -120,9 +121,24 @@ impl Online {
         for id in interrupted {
             self.suspend(&id);
         }
+        let prev_order: Vec<(String, i32)> = self
+            .plugins
+            .iter()
+            .filter(|p| !p.lx)
+            .map(|p| (p.id.clone(), p.order))
+            .collect();
         self.plugin_ver = self.plugin_ver.wrapping_add(1);
         self.quality_state.invalidate_cache();
         self.plugins = next;
+        let next_order: Vec<(String, i32)> = self
+            .plugins
+            .iter()
+            .filter(|p| !p.lx)
+            .map(|p| (p.id.clone(), p.order))
+            .collect();
+        if prev_order != next_order {
+            self.search_cache.clear_aggregate();
+        }
     }
 
     pub(super) fn replace_accounts(&mut self, summary: &Value) {
@@ -156,7 +172,23 @@ impl Online {
                 self.suspend(id);
             }
         }
+        let prev_order: Vec<(String, i32)> = self
+            .plugins
+            .iter()
+            .filter(|p| !p.lx)
+            .map(|p| (p.id.clone(), p.order))
+            .collect();
+        super::results::sort_plugins(&mut next);
         self.plugins = next;
+        let next_order: Vec<(String, i32)> = self
+            .plugins
+            .iter()
+            .filter(|p| !p.lx)
+            .map(|p| (p.id.clone(), p.order))
+            .collect();
+        if prev_order != next_order {
+            self.search_cache.clear_aggregate();
+        }
         if !changed.is_empty() {
             self.account_ver = self.account_ver.wrapping_add(1);
             self.quality_state.invalidate_cache();

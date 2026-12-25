@@ -99,6 +99,11 @@ impl SearchCache {
         });
     }
 
+    /// 清空跨平台聚合缓存（当平台优先级 order 变更时触发，单平台切片仍可保留）。
+    pub(super) fn clear_aggregate(&mut self) {
+        self.entries.retain(|(scope, _), _| scope != "aggregate");
+    }
+
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
         self.entries.len()
@@ -187,8 +192,10 @@ impl Online {
                         if !o.available(&source) || o.keyword != kw_tag {
                             return;
                         }
+                        let (ranked_songs, ranked_results) =
+                            o.rank_source_slice(&kw_tag, &tracks, &results);
                         o.search_cache
-                            .insert(&source, &kw_tag, tracks.clone(), results.clone());
+                            .insert(&source, &kw_tag, ranked_songs, ranked_results);
                         o.append_results(initial, tracks, results);
                     })
                 },
