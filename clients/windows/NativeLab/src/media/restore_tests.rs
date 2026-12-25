@@ -123,6 +123,7 @@ fn session_omits_network_ticket_metadata_and_lyrics() {
         Stream {
             url: "临时网址".into(),
             lyrics: "[00:00]临时文本".into(),
+            cover: String::new(),
             suspended: false,
         },
     );
@@ -368,6 +369,7 @@ fn restores_minimal_online_references_without_any_playable_credentials() {
     m.restore(root.clone());
     wait(&mut m, |m| !m.importing);
     let i = m.prepare_stream("4:demo:123", online_item("远程歌名"));
+    m.set_stream_cover(i, "https://img.example.test/cover/123.jpg");
     m.streams.get_mut(&i).unwrap().url = "http://127.0.0.1:1/api/proxy/audio?ticket=secret".into();
     m.streams.get_mut(&i).unwrap().lyrics = "临时歌词".into();
     m.select(i);
@@ -377,6 +379,7 @@ fn restores_minimal_online_references_without_any_playable_credentials() {
     drop(m);
     let data = fs::read_to_string(root.join("session.json")).unwrap();
     assert!(!data.contains("secret") && !data.contains("127.0.0.1") && !data.contains("临时歌词"));
+    assert!(data.contains("https://img.example.test/cover/123.jpg"));
     let mut m = Media::default();
     m.restore(root.clone());
     wait(&mut m, |m| !m.importing);
@@ -384,6 +387,7 @@ fn restores_minimal_online_references_without_any_playable_credentials() {
         m.take_restored_streams(),
         vec![(0, "demo".into(), "123".into())]
     );
+    assert_eq!(m.stream_cover(0), "https://img.example.test/cover/123.jpg");
     assert!(m.take_restored_streams().is_empty());
     assert_eq!(m.favorites, [0]);
     assert_eq!(m.playlists[0].tracks, [0]);

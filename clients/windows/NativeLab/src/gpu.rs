@@ -310,6 +310,10 @@ impl Gpu {
         self.ready
     }
 
+    pub fn has_chrome(&self) -> bool {
+        self.chrome.is_some()
+    }
+
     pub fn frame_stats(&self) -> FrameStats {
         self.frame_stats
     }

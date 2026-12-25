@@ -80,6 +80,7 @@ impl Model {
         }
         for song in &self.online.songs[f.seen..] {
             let i = self.media.prepare_stream(&key(song), track(song));
+            self.media.set_stream_cover(i, &song.cover);
             self.shell.streams.insert(i, song.clone());
             if self.shell.covers.get(&i).is_none_or(|cur| cur != &song.cover) {
                 self.shell.covers.insert(i, song.cover.clone());
@@ -198,6 +199,7 @@ impl Model {
                         continue;
                     };
                     let id = self.media.prepare_stream(&key(song), track(song));
+                    self.media.set_stream_cover(id, &song.cover);
                     self.shell.streams.insert(id, song.clone());
                     if self.shell.covers.get(&id).is_none_or(|cur| cur != &song.cover) {
                         self.shell.covers.insert(id, song.cover.clone());
@@ -318,6 +320,7 @@ impl Model {
         }?
         .clone();
         let id = self.media.prepare_stream(&key(&song), track(&song));
+        self.media.set_stream_cover(id, &song.cover);
         self.shell.set_cover(id, song.cover.clone());
         self.shell.streams.insert(id, song);
         Some(id)
@@ -370,6 +373,7 @@ impl Model {
         }
         let id = self.media.prepare_stream(&identity, track(&song));
         if !song.cover.is_empty() {
+            self.media.set_stream_cover(id, &song.cover);
             self.shell.set_cover(id, song.cover.clone());
         }
         self.shell.streams.insert(id, song);
@@ -378,10 +382,9 @@ impl Model {
     pub fn update_online(&mut self) -> bool {
         for (i, source, id) in self.media.take_restored_streams() {
             if let Some(t) = self.media.tracks.get(i) {
-                self.shell
-                    .streams
-                    .entry(i)
-                    .or_insert_with(|| Song::restored(source, id, t));
+                let cover = self.media.stream_cover(i).to_owned();
+                if !cover.is_empty() { self.shell.set_cover(i, cover.clone()); }
+                self.shell.streams.entry(i).or_insert_with(|| Song::restored_with_cover(source, id, t, cover));
             }
         }
         if let Some(i) = self.media.take_pending_stream() {
@@ -523,7 +526,13 @@ impl Model {
                     .play_stream(&key(&song), track(&song), &p.url, &p.lrc)
                     == Some(i)
                 {
-                    self.shell.set_cover(i, song.cover.clone());
+                    if !song.cover.is_empty() {
+                        self.media.set_stream_cover(i, &song.cover);
+                        self.shell.set_cover(i, song.cover.clone());
+                        if let Some(existing) = self.shell.streams.get_mut(&i) {
+                            if existing.cover.is_empty() { existing.cover.clone_from(&song.cover); }
+                        }
+                    }
                     self.shell.current = Some((i, song));
                     if self.stage.open {
                         self.request_qualities();
@@ -579,13 +588,7 @@ impl Scene {
         self.p.image(id, r, radius, false, 1.)
     }
 
-    pub fn remote_image_priority(
-        &self,
-        m: &mut Model,
-        url: &str,
-        r: Rect,
-        radius: f32,
-    ) -> Result<()> {
+    pub fn remote_image_priority(&self, m: &mut Model, url: &str, r: Rect, radius: f32) -> Result<()> {
         let id = self.p.queue_remote_priority(&mut m.online, url);
         self.p.image(id, r, radius, false, 1.)
     }

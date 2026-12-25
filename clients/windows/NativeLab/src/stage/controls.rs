@@ -40,9 +40,9 @@ pub(crate) fn localized_quality_label<'a>(id: &'a str, label: &'a str) -> &'a st
     }
 }
 
-pub(super) fn quality_badge_text(m: &Model, remote: bool) -> String {
+pub(super) fn quality_badge_text(m: &Model, remote: bool) -> Option<String> {
     if !remote {
-        return "本地播放".into();
+        return Some("本地播放".into());
     }
     let current_id = if !m.online.current_quality_id.is_empty() {
         m.online.current_quality_id.as_str()
@@ -56,7 +56,7 @@ pub(super) fn quality_badge_text(m: &Model, remote: bool) -> String {
             .iter()
             .find(|o| o.id.eq_ignore_ascii_case(current_id))
         {
-            return localized_quality_label(&opt.id, &opt.label).to_owned();
+            return Some(localized_quality_label(&opt.id, &opt.label).to_owned());
         }
         let id = m.display_index();
         if let Some(level) = m
@@ -66,11 +66,11 @@ pub(super) fn quality_badge_text(m: &Model, remote: bool) -> String {
             .and_then(|s| m.online.plugins.iter().find(|p| p.id == s.source))
             .and_then(|p| p.levels.iter().find(|l| l.id.eq_ignore_ascii_case(current_id)))
         {
-            return localized_quality_label(&level.id, &level.label).to_owned();
+            return Some(localized_quality_label(&level.id, &level.label).to_owned());
         }
-        return localized_quality_label(current_id, "").to_owned();
+        return Some(localized_quality_label(current_id, "").to_owned());
     }
-    "自动音质".into()
+    None
 }
 
 pub(super) fn has_quality_menu(m: &Model, remote: bool) -> bool {
@@ -216,9 +216,6 @@ pub(super) fn render_left_column(
     }
     if has_cover {
         p.image(id, cover, 16., false, m.crossfade)?;
-    }
-    if current {
-        m.register(cover, Action::Toggle);
     }
 
     // 纯净左栏信息行：曲名、歌手 · 专辑、红心与睡眠定时。

@@ -130,16 +130,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             window_loop::set_nc_max_pressed(false);
             let _ = PostMessageW(Some(hwnd), POINTER_LEAVE, WPARAM(0), LPARAM(0));
         }
-        WM_NCCALCSIZE if platform::CUSTOM.get() => return LRESULT(0),
+        WM_NCCALCSIZE if platform::CUSTOM.get() => return window_rect::nc_calc_size(hwnd, wp, lp),
+        WM_WINDOWPOSCHANGING if platform::CUSTOM.get() => {
+            window_rect::clamp_window_pos(hwnd, &mut *(lp.0 as *mut WINDOWPOS));
+        }
         WM_QUERYENDSESSION if platform::CUSTOM.get() => return LRESULT(1),
         WM_ENDSESSION if wp.0 != 0 && platform::CUSTOM.get() => PostQuitMessage(0),
         WM_CLOSE if platform::CUSTOM.get() => {
             let _ = PostMessageW(Some(hwnd), platform::CLOSE, WPARAM(0), LPARAM(0));
         }
         platform::TRAY => platform::tray_callback(hwnd, wp, lp),
-        WM_GETMINMAXINFO => {
-            window_rect::limits(hwnd, &mut *(lp.0 as *mut MINMAXINFO));
-        }
+        WM_GETMINMAXINFO => window_rect::limits(hwnd, &mut *(lp.0 as *mut MINMAXINFO)),
         WM_DPICHANGED => {
             let r = &*(lp.0 as *const RECT);
             let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -490,7 +491,7 @@ fn interactive(
         if m.high_refresh_animated() {
             pacer.promote_high_refresh();
         }
-        if m.animated() {
+        if m.animated() && !m.wave.is_some_and(|w| w.2 == 0.) {
             if let Some(rem) = pacer.pending_wait(Instant::now()) {
                 gpu::wait_pacing(rem);
                 redraw = dirty;

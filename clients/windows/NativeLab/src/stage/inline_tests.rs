@@ -391,3 +391,104 @@ fn stage_inline_comments_and_queue_preserve_controls_scrolling_hover_and_exit() 
         Ok(())
     }
 }
+
+#[test]
+fn stage_cover_has_no_click_to_pause_and_quality_label_never_flashes_auto() {
+    use crate::{
+        online::{Plugin, Song},
+        stage::{dock::quality_trigger_width, layout::StageLayout},
+    };
+    let mut m = Model::new();
+    let mut pl = Plugin::default();
+    pl.id = "demo-cloud".into();
+    pl.name = "云音乐".into();
+    pl.enabled = true;
+    pl.logged_in = true;
+    m.online.plugins.push(pl);
+    let mut song = Song::default();
+    song.source = "demo-cloud".into();
+    song.id = "42".into();
+    song.title = "Always Online".into();
+    song.artist = "林俊杰".into();
+    let id = m.media.prepare_stream(
+        "10:demo-cloud:42",
+        Track {
+            path: Default::default(),
+            title: song.title.clone(),
+            artist: song.artist.clone(),
+            album: String::new(),
+            duration: 220.,
+        },
+    );
+    m.shell.streams.insert(id, song.clone());
+    m.media.queue.push(id);
+    m.media.current = id;
+
+    // 切歌解析尚未返回实际音质且未设置平台偏好时，仅展示平台名，不闪现「自动音质」。
+    let (label, _, _, _) = quality_trigger_width(&m, id, true, true);
+    assert_eq!(label, "云音乐");
+    assert!(!label.contains("自动音质"));
+
+    // 解析完成后平滑切到真实音质展示。
+    m.online.current_quality_id = "jyeffect".into();
+    let (resolved, _, _, _) = quality_trigger_width(&m, id, true, true);
+    assert_eq!(resolved, "云音乐 · 高清臻音");
+
+    // 切歌时静默解析，不写入「正在解析播放地址…」弹窗状态。
+    m.online.resolve_song(song, "", false);
+    assert!(m.online.status.is_empty());
+
+    // 验证舞台左栏大封面不注册点击暂停（Action::Toggle），仅底部播控保留 Toggle。
+    let layout = StageLayout::compute(1300., 840.);
+    let cover_cx = (layout.cover.left + layout.cover.right) * 0.5;
+    let cover_cy = (layout.cover.top + layout.cover.bottom) * 0.5;
+    unsafe {
+        let mut device = None;
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_WARP,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )
+        .unwrap();
+        let dxgi: IDXGIDevice = device.unwrap().cast().unwrap();
+        let dc = D2D1CreateDevice(&dxgi, None)
+            .unwrap()
+            .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)
+            .unwrap();
+        let target = dc
+            .CreateBitmap(
+                D2D_SIZE_U {
+                    width: 1300,
+                    height: 840,
+                },
+                None,
+                0,
+                &D2D1_BITMAP_PROPERTIES1 {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.,
+                    dpiY: 96.,
+                    bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        dc.SetTarget(&target);
+        let paint = Paint::new(&dc).unwrap();
+        m.hotspots.clear();
+        dc.BeginDraw();
+        controls::render_left_column(&paint, &mut m, &layout, Theme::new(0.16), id, true).unwrap();
+        dock::render_bottom_dock(&paint, &mut m, &layout, Theme::new(0.16), id, true).unwrap();
+        dc.EndDraw(None, None).unwrap();
+    }
+    assert_eq!(m.hit(cover_cx, cover_cy), None);
+    assert_eq!(m.hit(layout.transport_cx, layout.controls_y), Some(Action::Toggle));
+}

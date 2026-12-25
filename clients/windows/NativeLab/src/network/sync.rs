@@ -67,7 +67,8 @@ impl Model {
                 if let (Some(t), Some(s)) =
                     (self.media.tracks.get(*i), self.shell.streams.get_mut(i))
                 {
-                    *s = Song::restored(source.clone(), s.id.clone(), t);
+                    let keep_cover = std::mem::take(&mut s.cover);
+                    *s = Song::restored_with_cover(source.clone(), s.id.clone(), t, keep_cover);
                 }
             }
         }

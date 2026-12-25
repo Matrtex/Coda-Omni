@@ -6,8 +6,9 @@ use std::{
     ptr::null_mut,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        mpsc, Arc, Mutex, OnceLock,
     },
+    thread,
     time::{Duration, Instant},
 };
 use windows::{
@@ -52,7 +53,61 @@ impl Drop for ActiveRequest {
     }
 }
 
-/// 分组取消令牌：标记失效并立即关闭所有在途 WinHTTP 请求句柄，释放阻塞线程与回环连接。
+enum CloseJob {
+    Requests(Vec<Arc<ActiveRequest>>),
+    Internet(usize),
+}
+
+fn close_worker() -> Option<&'static mpsc::Sender<CloseJob>> {
+    static TX: OnceLock<Option<mpsc::Sender<CloseJob>>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<CloseJob>();
+        thread::Builder::new()
+            .name("winhttp-cancel".into())
+            .spawn(move || {
+                for job in rx {
+                    match job {
+                        CloseJob::Requests(list) => {
+                            for req in list {
+                                req.close();
+                            }
+                        }
+                        CloseJob::Internet(raw) => unsafe {
+                            let _ = WinHttpCloseHandle(raw as *mut c_void);
+                        },
+                    }
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    })
+    .as_ref()
+}
+
+fn close_requests_async(handles: Vec<Arc<ActiveRequest>>) {
+    if handles.is_empty() {
+        return;
+    }
+    if let Some(tx) = close_worker() {
+        let _ = tx.send(CloseJob::Requests(handles));
+    }
+}
+
+fn close_internet_async(raw: *mut c_void) {
+    if raw.is_null() {
+        return;
+    }
+    if let Some(tx) = close_worker() {
+        if tx.send(CloseJob::Internet(raw as usize)).is_ok() {
+            return;
+        }
+    }
+    unsafe {
+        let _ = WinHttpCloseHandle(raw);
+    }
+}
+
+/// 分组取消令牌：标记失效并异步关闭在途 WinHTTP 请求句柄，严禁在 UI 线程同步阻塞等待网络 I/O。
 pub struct CancelToken {
     active: AtomicBool,
     in_flight: Mutex<Vec<Arc<ActiveRequest>>>,
@@ -82,9 +137,7 @@ impl CancelToken {
             let mut list = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             std::mem::take(&mut *list)
         };
-        for req in handles {
-            req.close();
-        }
+        close_requests_async(handles);
     }
 
     fn register(&self, req: &Arc<ActiveRequest>) -> bool {
@@ -111,9 +164,8 @@ unsafe impl Sync for SharedInternet {}
 impl Drop for SharedInternet {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            unsafe {
-                let _ = WinHttpCloseHandle(self.0);
-            }
+            close_internet_async(self.0);
+            self.0 = null_mut();
         }
     }
 }
@@ -501,5 +553,16 @@ mod tests {
         assert_eq!(received[0]["sourceId"], "中文");
         assert_eq!(received[1]["sourceId"], "late");
         assert_eq!(escape("a/中文?&#"), "a%2F%E4%B8%AD%E6%96%87%3F%26%23");
+    }
+
+    #[test]
+    fn cancel_token_flips_immediately_and_offloads_cleanup_without_blocking() {
+        let token = CancelToken::new();
+        assert!(token.is_active());
+        let start = Instant::now();
+        token.cancel();
+        assert!(!token.is_active());
+        assert!(start.elapsed() < Duration::from_millis(50));
+        assert!(close_worker().is_some());
     }
 }

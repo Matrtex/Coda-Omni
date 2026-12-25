@@ -101,6 +101,7 @@ pub struct Mosaic {
     cursor: usize,
     source: Option<String>,
     hover: Option<Cell>,
+    caption_cell: Option<Cell>,
     caption: Option<usize>,
     fade: Tween,
     scales: HashMap<Cell, Tween>,
@@ -114,6 +115,7 @@ impl Mosaic {
         self.explored = 0;
         self.more = false;
         self.hover = None;
+        self.caption_cell = None;
         self.caption = None;
         self.fade = Tween::default();
         self.scales.clear();
@@ -141,6 +143,10 @@ impl Mosaic {
             self.hover = None;
         }
         self.fade.step(self.hover.is_some(), dt, 0.16, 0.14);
+        if self.hover.is_none() && self.fade.v <= 0.001 {
+            self.caption_cell = None;
+            self.caption = None;
+        }
         self.scales.retain(|key, t| {
             let active = Some(*key) == self.hover;
             t.step(active, dt, 0.22, 0.18);
@@ -176,7 +182,6 @@ impl Scene {
             self.p.clip(area);
             self.tiles(m, area)?;
             self.p.unclip();
-            self.caption(m)?;
         } else {
             let loading = m.media.importing || (!m.mosaic.library_only && m.online.loading_wall());
             if loading {
@@ -224,6 +229,7 @@ impl Scene {
         let allow_hover =
             w.glide.hovering && m.wave.is_none() && !m.stage.open && m.shell.panel.is_none();
         let mut hover = None;
+        let mut caption_draw: Option<(Rect, usize, bool)> = None;
         for row in first_row..=last_row {
             let x0 = area.left + dx + layout::offset(row, w.seed);
             let y = dy + row as f32 * TILE;
@@ -243,14 +249,19 @@ impl Scene {
                     continue;
                 }
                 let id = *w.assigned.entry(cell).or_insert_with(|| lattice.at(cell));
-                if allow_hover && inside(hit, m.cursor.0, m.cursor.1) {
+                let is_hovered = allow_hover && inside(hit, m.cursor.0, m.cursor.1);
+                if is_hovered {
                     hover = Some(cell);
+                    w.caption_cell = Some(cell);
                     w.caption = Some(id);
                     w.scales.entry(cell).or_default();
                 }
                 let image = self.request_tile(&w.pool[id], &mut m.online, &m.media);
                 let scale = 1. + w.scales.get(&cell).map_or(0., |t| t.v * 0.045);
                 self.draw_album(r, image, scale, pal)?;
+                if w.caption_cell == Some(cell) && w.fade.v > 0.001 {
+                    caption_draw = Some((r, id, is_hovered));
+                }
                 m.hotspots.push((hit, Action::WallAlbum(id)));
                 w.discover(row, column);
             }
@@ -278,6 +289,9 @@ impl Scene {
             }
         }
         w.hover = hover;
+        if let Some((r, id, active)) = caption_draw {
+            self.draw_tile_caption(m, r, id, active)?;
+        }
         Ok(())
     }
 
@@ -332,50 +346,80 @@ impl Scene {
         Ok(())
     }
 
-    fn caption(&self, m: &mut Model) -> Result<()> {
+    /// 在悬停磁贴底部就地叠加暗色渐变遮罩与专辑信息，超宽文字停顿后就地平滑滚动，绝不跳出磁贴上方。
+    fn draw_tile_caption(&self, m: &mut Model, r: Rect, id: usize, active: bool) -> Result<()> {
         let alpha = m.mosaic.fade.v;
-        let Some((id, title, artist)) = m.mosaic.caption.and_then(|id| {
-            m.mosaic
-                .pool
-                .get(id)
-                .map(|item| (id, item.title.clone(), item.artist.clone()))
-        }) else {
+        let Some((title, artist)) = m
+            .mosaic
+            .pool
+            .get(id)
+            .map(|item| (item.title.clone(), item.artist.clone()))
+        else {
             return Ok(());
         };
-        if alpha <= 0. {
+        if alpha <= 0.001 {
             return Ok(());
         }
-        let width = self
-            .p
-            .measure_width(&title, 13., Bold)
-            .max(self.p.measure_width(&artist, 11., Text))
-            .clamp(48., 320.)
-            + 30.;
-        let x = 264.;
-        let left = (self.w + 240. - 644.) * 0.5;
-        let y = (self.h - if x + width + 8. > left { 136. } else { 78. }).max(110.);
-        let r = rect(x, y, width, 54.);
-        self.p.fill(r, 14., 0x101116, alpha * 220. / 255.);
-        self.p.edge(r, 14., 0xffffff, alpha * 40. / 255.);
-        let active = m.mosaic.hover.is_some();
-        self.hover_marquee(
-            m,
-            0x5741_0001 ^ (id as u64),
-            active,
-            &title,
-            rect(x + 14., y + 7., width - 28., 20.),
-            13.,
-            Bold,
-            0xffffff,
-            alpha * 252. / 255.,
-        )?;
-        self.p.text(
-            &artist,
-            rect(x + 14., y + 28., width - 28., 17.),
-            11.,
-            Text,
-            0xffffff,
-            alpha * 184. / 255.,
-        )
+        let scrim = rect(r.left, r.bottom - 68., TILE, 68.);
+        self.p.clip(r);
+        let stops_data = [
+            (0.0, rgba(0x0a0b10, 0.0)),
+            (0.38, rgba(0x0a0b10, alpha * 0.62)),
+            (1.0, rgba(0x0a0b10, alpha * 0.90)),
+        ]
+        .map(|(position, color)| D2D1_GRADIENT_STOP { position, color });
+        unsafe {
+            let rt: &ID2D1RenderTarget = &self.p.dc;
+            let stops = rt.CreateGradientStopCollection(
+                &stops_data,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            let brush = self.p.dc.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: Vector2 {
+                        X: scrim.left,
+                        Y: scrim.top,
+                    },
+                    endPoint: Vector2 {
+                        X: scrim.left,
+                        Y: scrim.bottom,
+                    },
+                },
+                None,
+                &stops,
+            )?;
+            self.p.dc.FillRectangle(&scrim, &brush);
+        }
+        let text_w = (TILE - 18.).max(1.);
+        let title_r = rect(r.left + 9., r.bottom - 41., text_w, 19.);
+        let artist_r = rect(r.left + 9., r.bottom - 22., text_w, 16.);
+        let draw_res = self
+            .hover_marquee(
+                m,
+                0x5741_0001 ^ (id as u64),
+                active,
+                &title,
+                title_r,
+                12.5,
+                Bold,
+                0xffffff,
+                alpha * 0.98,
+            )
+            .and_then(|_| {
+                self.hover_marquee(
+                    m,
+                    0x5741_0002 ^ (id as u64),
+                    active,
+                    &artist,
+                    artist_r,
+                    10.5,
+                    Text,
+                    0xffffff,
+                    alpha * 0.78,
+                )
+            });
+        self.p.unclip();
+        draw_res
     }
 }

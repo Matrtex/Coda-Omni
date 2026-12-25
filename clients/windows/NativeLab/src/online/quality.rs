@@ -201,12 +201,7 @@ impl Online {
         let payload = song.request();
         let lyrics_request = payload.clone();
         let context = (self.plugin_ver, self.account_ver, source_id.clone());
-        self.status = if switching {
-            "正在切换音质…"
-        } else {
-            "正在解析播放地址…"
-        }
-        .into();
+        self.status = if switching { "正在切换音质…" } else { "" }.into();
         self.submit(Group::Playback, move |task| {
             let automatic = requested.is_empty();
             let root = match task.http.post(
@@ -253,11 +248,28 @@ impl Online {
             let parsed_options = parse_options(&root, "availableQualities");
             let actual_quality = string(&root["audio"]["quality"]);
             let trial = root["status"] == "trial_only" || root["audio"]["isTrial"] == true;
+            let resolved_cover = [
+                &root["song"]["cover"],
+                &root["song"]["coverUrl"],
+                &root["song"]["picUrl"],
+                &root["cover"],
+                &root["coverUrl"],
+                &root["audio"]["cover"],
+            ]
+            .into_iter()
+            .map(string)
+            .find(|s| !s.is_empty())
+            .map(|s| super::normalize_image_url(&s))
+            .unwrap_or_default();
             let key_for_audio = active_key.clone();
             let ctx_for_audio = context.clone();
             task.deliver(move |o| {
                 if o.quality_state.song_key != key_for_audio {
                     return;
+                }
+                let mut song = song;
+                if song.cover.is_empty() && !resolved_cover.is_empty() {
+                    song.cover = resolved_cover;
                 }
                 if !switching && !actual_quality.is_empty() {
                     o.current_quality_id = actual_quality;

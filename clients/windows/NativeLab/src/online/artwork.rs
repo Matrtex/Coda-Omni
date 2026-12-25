@@ -1,12 +1,13 @@
-// 同一封面 URL 合并为一次请求，临时文件由内核在最后一个文件句柄关闭时回收。
+// 同一封面 URL 合并为一次请求，并维护有界磁盘缓存以在重启后即时秒显当前与可见封面。
 use super::{engine::Group, transport::escape, Online};
 use std::{
-    collections::HashMap,
+    collections::{hash_map::DefaultHasher, HashMap},
     fs::{self, File, OpenOptions},
+    hash::{Hash, Hasher},
     io::Write,
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[derive(Default)]
@@ -30,12 +31,15 @@ enum State {
     Ready {
         path: PathBuf,
         size: usize,
-        _handle: File,
+        _handle: Option<File>,
     },
 }
 
 const IMAGE_DOWNLOAD_TIMEOUT_MS: i32 = 12_000;
 const IMAGE_RETRY_COOLDOWN: Duration = Duration::from_secs(12);
+const PRIORITY_RETRY_COOLDOWN: Duration = Duration::from_secs(3);
+const MAX_DISK_CACHE_FILES: usize = 320;
+const CACHE_EXTENSIONS: [&str; 5] = ["jpg", "png", "webp", "gif", "bmp"];
 
 impl Online {
     pub fn cover(&mut self, url: &str) -> Option<PathBuf> {
@@ -76,18 +80,40 @@ impl Online {
     }
 
     fn fetch_cover(&mut self, url: &str, priority: bool) -> Option<PathBuf> {
-        if !self.ready || url.is_empty() || url.len() > 8192 {
+        if url.is_empty() || url.len() > 8192 {
             return None;
         }
+        let retry_cooldown = if priority {
+            PRIORITY_RETRY_COOLDOWN
+        } else {
+            IMAGE_RETRY_COOLDOWN
+        };
         if let Some(entry) = self.images.items.get_mut(url) {
             entry.last = Instant::now();
             match &entry.state {
                 State::Ready { path, .. } => return Some(path.clone()),
                 State::Downloading { priority: p } if !priority || *p => return None,
                 State::Downloading { .. } => (),
-                State::Failed(at) if at.elapsed() < IMAGE_RETRY_COOLDOWN => return None,
+                State::Failed(at) if at.elapsed() < retry_cooldown => return None,
                 State::Failed(_) => (),
             }
+        }
+        // 优先命中本机持久化磁盘缓存，冷启动/重启即使桥接尚未就绪也可首帧秒显封面。
+        if !self.root.as_os_str().is_empty() {
+            if let Some((path, size)) = lookup_disk_cache(&self.root.join("artwork-cache"), url) {
+                self.images.update(
+                    url.into(),
+                    State::Ready {
+                        path: path.clone(),
+                        size,
+                        _handle: None,
+                    },
+                );
+                return Some(path);
+            }
+        }
+        if !self.ready {
+            return None;
         }
         if !priority {
             if let Some(rem) = self.images.frame_budget.as_mut() {
@@ -100,9 +126,11 @@ impl Online {
         }
         let request = route(url)?;
         let key = url.to_string();
-        let dir = self.root.join("artwork");
+        let cache_dir = self.root.join("artwork-cache");
+        let temp_dir = self.root.join("artwork");
         self.images.serial = self.images.serial.wrapping_add(1);
         let serial = self.images.serial;
+        let cache_stem = cache_stem_for(url);
         let group = if priority {
             Group::PriorityImage
         } else {
@@ -113,7 +141,10 @@ impl Online {
                 .http
                 .download_with_timeout("GET", &request, &[], 8 << 20, IMAGE_DOWNLOAD_TIMEOUT_MS)
                 .ok()
-                .and_then(|data| store(&dir, &data, serial))
+                .and_then(|data| {
+                    store_cached(&cache_dir, &cache_stem, &data, serial)
+                        .or_else(|| store(&temp_dir, &data, serial))
+                })
                 .unwrap_or_else(|| State::Failed(Instant::now()));
             task.deliver(move |o| o.images.update(key, state))
         }) {
@@ -208,20 +239,110 @@ fn route(url: &str) -> Option<String> {
     }
 }
 
-fn store(dir: &Path, data: &[u8], serial: u64) -> Option<State> {
-    let extension = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "png"
+fn detect_extension(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
     } else if data.starts_with(b"\xff\xd8\xff") {
-        "jpg"
+        Some("jpg")
     } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
-        "webp"
+        Some("webp")
     } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        "gif"
+        Some("gif")
     } else if data.starts_with(b"BM") {
-        "bmp"
+        Some("bmp")
     } else {
-        return None;
+        None
+    }
+}
+
+fn cache_stem_for(url: &str) -> String {
+    let normalized = super::normalize_image_url(url);
+    let mut h1 = DefaultHasher::new();
+    0x636f_6461_5f61u64.hash(&mut h1);
+    normalized.hash(&mut h1);
+    let mut h2 = DefaultHasher::new();
+    0x6f6d_6e69_5f62u64.hash(&mut h2);
+    normalized.len().hash(&mut h2);
+    normalized.hash(&mut h2);
+    format!("c-{:016x}{:016x}", h1.finish(), h2.finish())
+}
+
+fn lookup_disk_cache(dir: &Path, url: &str) -> Option<(PathBuf, usize)> {
+    let stem = cache_stem_for(url);
+    for ext in CACHE_EXTENSIONS {
+        let path = dir.join(format!("{stem}.{ext}"));
+        let Ok(meta) = path.symlink_metadata() else {
+            continue;
+        };
+        if meta.is_file() && meta.len() > 0 && meta.len() <= 8 << 20 {
+            return Some((path, meta.len() as usize));
+        }
+    }
+    None
+}
+
+fn prune_disk_cache(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
     };
+    let mut files: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            let stamp = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            Some((stamp, e.path()))
+        })
+        .collect();
+    if files.len() <= MAX_DISK_CACHE_FILES {
+        return;
+    }
+    files.sort_unstable_by_key(|(t, _)| *t);
+    let excess = files.len() - MAX_DISK_CACHE_FILES;
+    for (_, path) in files.into_iter().take(excess) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn store_cached(dir: &Path, stem: &str, data: &[u8], serial: u64) -> Option<State> {
+    let extension = detect_extension(data)?;
+    fs::create_dir_all(dir).ok()?;
+    let target = dir.join(format!("{stem}.{extension}"));
+    let tmp = dir.join(format!(
+        "{stem}-{}-{serial:016x}.tmp",
+        std::process::id()
+    ));
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&tmp)
+        .ok()?;
+    if file.write_all(data).is_err() {
+        drop(file);
+        let _ = fs::remove_file(&tmp);
+        return None;
+    }
+    drop(file);
+    if fs::rename(&tmp, &target).is_err() {
+        let _ = fs::remove_file(&tmp);
+        if !target.is_file() {
+            return None;
+        }
+    }
+    if serial.is_multiple_of(32) {
+        prune_disk_cache(dir);
+    }
+    Some(State::Ready {
+        path: target,
+        size: data.len(),
+        _handle: None,
+    })
+}
+
+fn store(dir: &Path, data: &[u8], serial: u64) -> Option<State> {
+    let extension = detect_extension(data)?;
     fs::create_dir_all(dir).ok()?;
     let path = dir.join(format!("{}-{serial:016x}.{extension}", std::process::id()));
     let mut handle = OpenOptions::new()
@@ -234,7 +355,7 @@ fn store(dir: &Path, data: &[u8], serial: u64) -> Option<State> {
     Some(State::Ready {
         path,
         size: data.len(),
-        _handle: handle,
+        _handle: Some(handle),
     })
 }
 
@@ -324,5 +445,34 @@ mod tests {
         // 下一帧解除预算后延迟标志复位，避免永久占位或空转。
         o.begin_cover_budget(None);
         assert!(!o.has_deferred_covers());
+    }
+
+    #[test]
+    fn disk_cache_hydrates_cover_immediately_across_restarts_before_bridge_ready() {
+        let dir = std::env::temp_dir().join(format!("coda-art-persist-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let url = "https://example.invalid/cover/ai-bu-dan-xing.png";
+        let data = b"\x89PNG\r\n\x1a\npayload";
+        let cache_dir = dir.join("artwork-cache");
+        let stem = cache_stem_for(url);
+        let state = store_cached(&cache_dir, &stem, data, 1).unwrap();
+        let State::Ready { path, .. } = &state else {
+            panic!()
+        };
+        let saved_path = path.clone();
+        drop(state);
+        // 持久化缓存文件在进程重启/状态释放后仍保留在磁盘。
+        assert!(saved_path.is_file());
+
+        // 模拟重启后桥接尚未就绪 (ready = false)，优先封面直接命中本地磁盘缓存秒显。
+        let mut restarted = Online {
+            root: dir.clone(),
+            ready: false,
+            ..Default::default()
+        };
+        assert_eq!(restarted.cover_priority(url), Some(saved_path.clone()));
+        assert!(restarted.cover_ready(url));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

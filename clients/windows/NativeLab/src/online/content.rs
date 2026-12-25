@@ -270,12 +270,22 @@ pub(super) fn legacy_detail(
 
 impl Song {
     pub fn restored(source: String, id: String, t: &crate::media::Track) -> Self {
+        Self::restored_with_cover(source, id, t, String::new())
+    }
+
+    pub fn restored_with_cover(
+        source: String,
+        id: String,
+        t: &crate::media::Track,
+        cover: String,
+    ) -> Self {
         Self {
             source,
             id,
             title: t.title.clone(),
             artist: t.artist.clone(),
             album: t.album.clone(),
+            cover,
             duration: t.duration,
             ..Self::default()
         }

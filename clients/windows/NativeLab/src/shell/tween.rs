@@ -49,7 +49,7 @@ pub struct Marquee {
 }
 
 impl Marquee {
-    const HOLD_START: f32 = 0.45;
+    const HOLD_START: f32 = 0.80;
     const SPEED: f32 = 42.0;
     const HOLD_END: f32 = 0.90;
     const RETURN_SEC: f32 = 0.45;
@@ -248,17 +248,17 @@ mod marquee_tests {
         assert!(!mq.moving());
         assert_eq!(mq.dwell_remaining(), None);
 
-        // 1. 起始停留 0.45s：不报告 moving，但给出定时器唤醒剩余时间。
+        // 1. 起始停留 0.80s：不报告 moving，但给出定时器唤醒剩余时间。
         assert_eq!(mq.observe(1, 84.0, r), 0.0);
         assert!(!mq.moving());
         let rem = mq.dwell_remaining().expect("起始停留应请求定时唤醒");
-        assert!(rem >= Duration::from_millis(440) && rem <= Duration::from_millis(460));
+        assert!(rem >= Duration::from_millis(790) && rem <= Duration::from_millis(810));
 
-        // 2. 仍在起始停留段内保持静止；跨过 0.45s 后进入滚动段并开始移动。
-        mq.tick(0.20);
+        // 2. 仍在起始停留段内保持静止；跨过 0.80s 后进入滚动段并开始移动。
+        mq.tick(0.45);
         assert!(!mq.moving());
         assert_eq!(mq.offset(), 0.0);
-        mq.tick(0.30);
+        mq.tick(0.45);
         assert!(mq.moving());
         assert!(mq.offset() > 0.0);
         assert_eq!(mq.dwell_remaining(), None);
@@ -278,7 +278,7 @@ mod marquee_tests {
         // 5. 指针移开后下一帧立即归零。
         mq.begin_frame();
         mq.observe(2, 60.0, r);
-        mq.tick(0.60);
+        mq.tick(0.95);
         assert!(mq.moving());
         mq.begin_frame();
         mq.begin_frame();
@@ -297,8 +297,8 @@ mod marquee_tests {
         assert_eq!(mq.observe(20, 84.0, r2), 0.0);
         assert_eq!(mq.active_key, Some(10));
 
-        // 休眠 480ms 后唤醒，即使主循环 dt 被截断为 0.1s 也能立即跨过 0.45s 停留段起滚。
-        let woke = t0 + Duration::from_millis(480);
+        // 休眠 830ms 后唤醒，即使主循环 dt 被截断为 0.1s 也能立即跨过 0.80s 停留段起滚。
+        let woke = t0 + Duration::from_millis(830);
         assert!(mq.tick_at(0.1, woke));
         assert!(mq.moving());
         assert!(mq.offset() > 0.0);

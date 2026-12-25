@@ -484,6 +484,31 @@ fn framed_chrome_corners_shadow_stroke_grain_and_maximize() -> Result<()> {
         drop(max_paint);
         drop(max_gpu);
     }
+    // 3. 最大化播放舞台（含 StageLayerCache 稳态命中帧）所有像素保持严格不透明 (alpha == 255)，绝不透出桌面窗口。
+    {
+        let max_layout = FrameLayout::new(1280, 760, 96, true, true);
+        let mut scene = crate::view::Scene::new_for_layout(window.0, max_layout)?;
+        let mut m = crate::model::Model::fixture();
+        m.shell.maximized = true;
+        m.click(crate::model::Action::Toggle);
+        m.click(crate::model::Action::Stage);
+        for _ in 0..40 {
+            m.tick(0.016);
+        }
+        assert!(m.stage.open && !m.stage.moving());
+        let tmp = std::env::temp_dir().join(format!("coda-max-stage-{}.bmp", std::process::id()));
+        for frame_idx in 0..3 {
+            m.tick(0.016);
+            scene.frame(&mut m, Some(&tmp))?;
+            let bmp = std::fs::read(&tmp).unwrap();
+            for (px, py) in [(0, 0), (1279, 0), (0, 759), (1279, 759), (640, 380), (200, 500)] {
+                let p = bgra(&bmp, 1280, px, py);
+                assert_eq!(p[3], 255, "frame={frame_idx} ({px},{py}) alpha={}", p[3]);
+            }
+        }
+        let _ = std::fs::remove_file(&tmp);
+        assert!(scene.stage_cache.stats().0 >= 1);
+    }
     Ok(())
 }
 

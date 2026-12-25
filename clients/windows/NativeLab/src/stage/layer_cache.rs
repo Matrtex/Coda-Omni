@@ -249,6 +249,7 @@ pub(super) fn render_cached_static(
         dc.GetTransform(&mut prev_transform);
         dc.SetTarget(&bitmap);
         dc.SetTransform(&Matrix3x2::identity());
+        dc.Clear(Some(&rgba(0x12131a, 1.0)));
         // 烘焙静息底图时强制关闭悬停/按压态，杜绝播放/暂停按钮圆底被固化进缓存位图。
         m.shell.micro.set_resting_bake(true);
         let res = draw_static_layer(&scene.p, m, w, h, layout, theme, id, current);

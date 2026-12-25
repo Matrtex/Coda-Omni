@@ -147,24 +147,78 @@ pub fn initial(dpi: i32) -> RECT {
     }
 }
 
+fn work_and_monitor(hwnd: HWND) -> Option<(RECT, RECT)> {
+    let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let info = monitor_info(mon).or_else(|| {
+        let primary = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        monitor_info(primary)
+    })?;
+    Some((info.rcWork, info.rcMonitor))
+}
+
+fn maximized_limits_for(work: RECT, monitor: RECT, dpi: i32) -> (POINT, POINT, POINT) {
+    let max_pos = POINT {
+        x: work.left - monitor.left,
+        y: work.top - monitor.top,
+    };
+    let max_size = POINT {
+        x: (work.right - work.left).max(1),
+        y: (work.bottom - work.top).max(1),
+    };
+    let min_track = POINT {
+        x: ceil_dip(1000, dpi).min(max_size.x),
+        y: ceil_dip(660, dpi).min(max_size.y),
+    };
+    (max_pos, max_size, min_track)
+}
+
+fn clamp_maximized_rect(work: RECT) -> (i32, i32, i32, i32) {
+    (
+        work.left,
+        work.top,
+        (work.right - work.left).max(1),
+        (work.bottom - work.top).max(1),
+    )
+}
+
 pub unsafe fn limits(hwnd: HWND, info: &mut MINMAXINFO) {
     let dpi = GetDpiForWindow(hwnd).max(96) as i32;
-    let Some(m) = monitor_info(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)) else {
+    let Some((work, monitor)) = work_and_monitor(hwnd) else {
         return;
     };
-    let r = m.rcWork;
-    info.ptMaxPosition = POINT {
-        x: r.left - m.rcMonitor.left,
-        y: r.top - m.rcMonitor.top,
+    let (pos, size, min_track) = maximized_limits_for(work, monitor, dpi);
+    info.ptMaxPosition = pos;
+    info.ptMaxSize = size;
+    info.ptMinTrackSize = min_track;
+}
+
+/// 拦截系统对最大化无边框窗口越过工作区的尺寸提议，防止 WS_POPUP 覆盖任务栏触发全屏遮挡。
+pub unsafe fn clamp_window_pos(hwnd: HWND, pos: &mut WINDOWPOS) {
+    if !IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        return;
+    }
+    if (pos.flags.0 & SWP_NOSIZE.0) != 0 && (pos.flags.0 & SWP_NOMOVE.0) != 0 {
+        return;
+    }
+    let Some((work, _)) = work_and_monitor(hwnd) else {
+        return;
     };
-    info.ptMaxSize = POINT {
-        x: r.right - r.left,
-        y: r.bottom - r.top,
-    };
-    info.ptMinTrackSize = POINT {
-        x: ceil_dip(1000, dpi).min(info.ptMaxSize.x),
-        y: ceil_dip(660, dpi).min(info.ptMaxSize.y),
-    };
+    let (x, y, cx, cy) = clamp_maximized_rect(work);
+    pos.x = x;
+    pos.y = y;
+    pos.cx = cx;
+    pos.cy = cy;
+}
+
+/// 无标题栏自定义窗口的非客户区裁剪：最大化时将客户区严格锁定在显示器工作区内，绝不越界覆盖任务栏。
+pub unsafe fn nc_calc_size(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if wp.0 != 0 && IsZoomed(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
+        if let Some((work, _)) = work_and_monitor(hwnd) {
+            let params = &mut *(lp.0 as *mut NCCALCSIZE_PARAMS);
+            params.rgrc[0] = work;
+        }
+    }
+    LRESULT(0)
 }
 
 // 对齐 DwmGlassHelper.HitTestResizeBorder：外扩 4 DIP 容差 + 内缩 7 DIP 八向缩放区，最大化时关闭缩放边框。
@@ -213,11 +267,18 @@ pub fn hit_test_local(pt_dip: (f32, f32), layout: FrameLayout, stage_or_panel: b
 #[derive(Default, Clone, Copy)]
 struct Caption {
     maximize: Option<crate::paint::Rect>,
+    interactive: [Option<crate::paint::Rect>; 8],
     stage: bool,
 }
 
 thread_local! {
-    static CAPTION: std::cell::Cell<Caption> = const {std::cell::Cell::new(Caption{maximize:None,stage:false})};
+    static CAPTION: std::cell::Cell<Caption> = const {
+        std::cell::Cell::new(Caption {
+            maximize: None,
+            interactive: [None; 8],
+            stage: false,
+        })
+    };
 }
 
 pub fn remember_controls(m: &crate::model::Model) {
@@ -229,24 +290,62 @@ pub fn remember_controls(m: &crate::model::Model) {
         .iter()
         .rev()
         .find_map(|(r, a)| (free && matches!(a, Action::Do(Cmd::Maximize))).then_some(*r));
+    let mut interactive = [None; 8];
+    let mut count = 0usize;
+    if free {
+        for (r, a) in m.hotspots.iter().rev() {
+            if count >= interactive.len() {
+                break;
+            }
+            if r.top >= CAPTION_HEIGHT || r.bottom <= 0.0 || r.right <= r.left {
+                continue;
+            }
+            if matches!(
+                a,
+                Action::Pan | Action::Do(Cmd::Block | Cmd::Maximize | Cmd::LyricArea)
+            ) {
+                continue;
+            }
+            interactive[count] = Some(*r);
+            count += 1;
+        }
+    }
     CAPTION.set(Caption {
         maximize,
+        interactive,
         stage: m.stage.open && free,
     });
 }
 
 fn control_hit(layout: FrameLayout, point: (f32, f32), blocked: bool, state: Caption) -> u32 {
     let kind = hit_test_local(point, layout, blocked);
+    let (x, y) = (point.0 - layout.inset_dip, point.1 - layout.inset_dip);
+    if kind == HTCAPTION
+        && state
+            .interactive
+            .iter()
+            .flatten()
+            .any(|r| crate::paint::inside(*r, x, y))
+    {
+        return HTCLIENT;
+    }
     if kind != HTCLIENT {
         return kind;
     }
-    let (x, y) = (point.0 - layout.inset_dip, point.1 - layout.inset_dip);
     // 复用当帧控制簇真实位置，让系统接管最大化键的 Snap Layout 提示。
     if state
         .maximize
         .is_some_and(|r| crate::paint::inside(r, x, y))
     {
         return HTMAXBUTTON;
+    }
+    if state
+        .interactive
+        .iter()
+        .flatten()
+        .any(|r| crate::paint::inside(*r, x, y))
+    {
+        return HTCLIENT;
     }
     let width = layout.content_w_dip;
     if state.stage
@@ -328,168 +427,5 @@ pub unsafe fn apply_dwm_chrome(hwnd: HWND, dark_mode: bool, framed: bool) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn snap_hit_follows_actual_pill_and_leaves_grabber_draggable() {
-        for dpi in [96, 120, 144, 168, 192] {
-            for maximized in [false, true] {
-                let layout = FrameLayout::new(1800, 1200, dpi, true, maximized);
-                let w = layout.content_w_dip;
-                let inset = layout.inset_dip;
-                let slots = crate::sidebar::caption_slots(w, maximized, 1.0);
-                let state = Caption {
-                    maximize: Some(slots.max),
-                    stage: true,
-                };
-                let hit = |x, y| control_hit(layout, (x + inset, y + inset), true, state);
-                let mid = |r: crate::paint::Rect| ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
-                // 最小化、最大化、关闭三键四边与中心点在恢复/最大化双态下全部精确对齐。
-                let (mx, my) = mid(slots.max);
-                assert_eq!(hit(mx, my), HTMAXBUTTON);
-                assert_eq!(hit(slots.max.left + 1., slots.max.top + 1.), HTMAXBUTTON);
-                assert_eq!(hit(slots.max.right - 1., slots.max.bottom - 1.), HTMAXBUTTON);
-                let (minx, miny) = mid(slots.min);
-                assert_eq!(hit(minx, miny), HTCLIENT);
-                let (cx, cy) = mid(slots.close);
-                assert_eq!(hit(cx, cy), HTCLIENT);
-                assert_eq!(hit(slots.close.right - 1., slots.close.top + 1.), HTCLIENT);
-                if !maximized {
-                    assert_eq!(hit(mx, 4.), HTTOP);
-                }
-                assert_eq!(hit(w * 0.5, 16.), HTCLIENT);
-                assert_eq!(hit(w * 0.25, 16.), HTCAPTION);
-            }
-        }
-    }
-
-    #[test]
-    fn compact_work_areas_keep_controls_above_taskbar() {
-        for (x, y, width, height, dpi) in [
-            (0, 0, 1366, 728, 96),
-            (0, 0, 1920, 1020, 144),
-            (-2560, -240, 2560, 1400, 120),
-            (0, 0, 3840, 2100, 192),
-        ] {
-            let r = centered(
-                RECT {
-                    left: x,
-                    top: y,
-                    right: x + width,
-                    bottom: y + height,
-                },
-                dpi,
-            );
-            assert!(r.left >= x && r.right <= x + width && r.top >= y && r.bottom <= y + height);
-            assert!(((r.left - x) - (x + width - r.right)).abs() <= 1);
-            assert!(((r.top - y) - (y + height - r.bottom)).abs() <= 1);
-        }
-    }
-
-    #[test]
-    fn frame_layout_tracks_dpi_and_maximize_restore() {
-        for (dpi, expected_inset_px) in [(96, 10), (120, 13), (144, 15), (168, 18), (192, 20)] {
-            let w = (1300 * dpi) / 96;
-            let h = (840 * dpi) / 96;
-            let normal = FrameLayout::new(w, h, dpi, true, false);
-            assert!(normal.has_chrome());
-            assert_eq!(normal.inset_px, expected_inset_px);
-            assert_eq!(normal.content_w_px + normal.inset_px * 2, w);
-            assert_eq!(normal.content_h_px + normal.inset_px * 2, h);
-            assert_eq!(normal.radius_dip, 24.0);
-
-            let max = FrameLayout::new(w, h, dpi, true, true);
-            assert!(!max.has_chrome());
-            assert_eq!(max.inset_px, 0);
-            assert_eq!(max.inset_dip, 0.0);
-            assert_eq!(max.radius_dip, 0.0);
-            assert_eq!((max.content_w_px, max.content_h_px), (w, h));
-        }
-        assert_eq!(ceil_dip(1000, 96), 1000);
-        assert_eq!(ceil_dip(1000, 120), 1250);
-        assert_eq!(ceil_dip(660, 144), 990);
-        assert_eq!(ceil_dip(1000, 125), 1303);
-    }
-
-    #[test]
-    fn hit_test_matches_wpf_inset_slack_corners_and_maximize() {
-        for dpi in [96, 120, 144, 192] {
-            let w = 1300 * dpi / 96;
-            let h = 840 * dpi / 96;
-            let normal = FrameLayout::new(w, h, dpi, true, false);
-            let i = normal.inset_dip;
-            let fw = normal.content_w_dip;
-            let fh = normal.content_h_dip;
-
-            // 10 DIP 外阴影留白超出 4 DIP 容差后不响应命中。
-            assert_eq!(hit_test_local((0.5, 0.5), normal, false), HTNOWHERE);
-            assert_eq!(
-                hit_test_local((i - 4.5, i + 100.0), normal, false),
-                HTNOWHERE
-            );
-            assert_eq!(
-                hit_test_local((i + fw + 4.5, i + 100.0), normal, false),
-                HTNOWHERE
-            );
-
-            // 八方向缩放与 4 DIP 外容差。
-            assert_eq!(hit_test_local((i - 3.5, i - 3.5), normal, false), HTTOPLEFT);
-            assert_eq!(hit_test_local((i + 6.5, i + 6.5), normal, false), HTTOPLEFT);
-            assert_eq!(
-                hit_test_local((i + fw + 3.5, i - 3.5), normal, false),
-                HTTOPRIGHT
-            );
-            assert_eq!(
-                hit_test_local((i - 3.5, i + fh + 3.5), normal, false),
-                HTBOTTOMLEFT
-            );
-            assert_eq!(
-                hit_test_local((i + fw + 3.5, i + fh + 3.5), normal, false),
-                HTBOTTOMRIGHT
-            );
-            assert_eq!(hit_test_local((i - 2.0, i + 200.0), normal, false), HTLEFT);
-            assert_eq!(
-                hit_test_local((i + fw + 2.0, i + 200.0), normal, false),
-                HTRIGHT
-            );
-            assert_eq!(hit_test_local((i + 400.0, i + 5.0), normal, false), HTTOP);
-            assert_eq!(
-                hit_test_local((i + 400.0, i + fh - 5.0), normal, false),
-                HTBOTTOM
-            );
-
-            // 顶栏拖拽区避开侧栏、右上角控制簇与播放舞台。
-            assert_eq!(
-                hit_test_local((i + 400.0, i + 20.0), normal, false),
-                HTCAPTION
-            );
-            assert_eq!(
-                hit_test_local((i + 400.0, i + 20.0), normal, true),
-                HTCLIENT
-            );
-            assert_eq!(
-                hit_test_local((i + 120.0, i + 20.0), normal, false),
-                HTCLIENT
-            );
-            assert_eq!(
-                hit_test_local((i + fw - 80.0, i + 20.0), normal, false),
-                HTCLIENT
-            );
-            assert_eq!(
-                hit_test_local((i + 400.0, i + 200.0), normal, false),
-                HTCLIENT
-            );
-
-            // 最大化态：无缩放边框，顶部 0..36 DIP 直接可拖放还原。
-            let max = FrameLayout::new(w, h, dpi, true, true);
-            assert_eq!(hit_test_local((1.0, 1.0), max, false), HTCLIENT);
-            assert_eq!(hit_test_local((400.0, 2.0), max, false), HTCAPTION);
-            assert_eq!(hit_test_local((400.0, 2.0), max, true), HTCLIENT);
-            assert_eq!(
-                hit_test_local((max.content_w_dip - 1.0, 200.0), max, false),
-                HTCLIENT
-            );
-        }
-    }
-}
+#[path = "window_rect_tests.rs"]
+mod tests;

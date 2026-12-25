@@ -55,6 +55,8 @@ pub(super) struct StoredStream {
     pub(super) artist: String,
     pub(super) album: String,
     pub(super) duration: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) cover: String,
 }
 
 impl StoredStream {
@@ -78,6 +80,28 @@ impl StoredStream {
             String::new()
         } else {
             s.chars().filter(|c| !c.is_control()).take(512).collect()
+        }
+    }
+
+    pub(super) fn cover_url(s: &str) -> String {
+        let trimmed = s.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > 2048
+            || trimmed.contains(['\\', '\r', '\n', '\0'])
+            || trimmed.chars().any(char::is_control)
+            || trimmed.contains("ticket=")
+            || trimmed.contains("Bearer ")
+        {
+            return String::new();
+        }
+        if trimmed.starts_with("https://")
+            || trimmed.starts_with("http://")
+            || trimmed.starts_with("//")
+            || trimmed.starts_with("/api/proxy/image?url=")
+        {
+            trimmed.to_owned()
+        } else {
+            String::new()
         }
     }
     fn collect(m: &Media) -> Vec<(usize, Self)> {
@@ -114,6 +138,7 @@ impl StoredStream {
                         artist: Self::text(&track.artist),
                         album: Self::text(&track.album),
                         duration: track.duration,
+                        cover: Self::cover_url(m.stream_cover(i)),
                     },
                 ))
             })
@@ -415,6 +440,12 @@ impl Media {
                     duration: s.duration,
                 },
             );
+            let cover = StoredStream::cover_url(&s.cover);
+            if !cover.is_empty() {
+                if let Some(stream) = self.streams.get_mut(&i) {
+                    stream.cover = cover;
+                }
+            }
             self.restored_streams.push((i, s.source, s.id));
             restored.push((s.tag, i));
         }

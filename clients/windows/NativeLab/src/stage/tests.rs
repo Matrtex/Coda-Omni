@@ -200,9 +200,9 @@ fn stage_mode_glyphs_badges_and_quality_label_match_wpf() {
     assert_eq!(controls::comment_badge_text(1200).as_deref(), Some("999+"));
 
     let mut m = Model::new();
-    assert_eq!(controls::quality_badge_text(&m, false), "本地播放");
+    assert_eq!(controls::quality_badge_text(&m, false).as_deref(), Some("本地播放"));
     assert!(!controls::has_quality_menu(&m, false));
-    assert_eq!(controls::quality_badge_text(&m, true), "自动音质");
+    assert_eq!(controls::quality_badge_text(&m, true), None);
     assert!(!controls::has_quality_menu(&m, true));
     m.online.current_quality_id = "lossless".into();
     m.online.quality_options.push(QualityOption {
@@ -212,7 +212,7 @@ fn stage_mode_glyphs_badges_and_quality_label_match_wpf() {
         selectable: true,
         ..Default::default()
     });
-    assert_eq!(controls::quality_badge_text(&m, true), "无损 FLAC");
+    assert_eq!(controls::quality_badge_text(&m, true).as_deref(), Some("无损 FLAC"));
     assert!(!controls::has_quality_menu(&m, true));
     m.online.qualities.push("lossless".into());
     m.online.supports_quality_switch = true;
@@ -226,7 +226,7 @@ fn stage_mode_glyphs_badges_and_quality_label_match_wpf() {
         ("flac24bit", "Hi-Res"),
     ] {
         m.online.current_quality_id = raw.into();
-        assert_eq!(controls::quality_badge_text(&m, true), expected);
+        assert_eq!(controls::quality_badge_text(&m, true).as_deref(), Some(expected));
     }
 }
 

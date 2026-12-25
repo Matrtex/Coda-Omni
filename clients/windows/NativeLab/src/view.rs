@@ -28,11 +28,7 @@ pub fn time(seconds: f32) -> String {
     format!("{}:{:02}", t / 60, t % 60)
 }
 pub fn ink(m: &Model) -> u32 {
-    if m.light {
-        0x141518
-    } else {
-        0xffffff
-    }
+    if m.light { 0x141518 } else { 0xffffff }
 }
 
 pub fn button(
@@ -88,6 +84,7 @@ impl Scene {
             || m.shell
                 .area
                 .is_some_and(|a| inside(a, m.cursor.0, m.cursor.1));
+        let mut no_trim = false;
         if hovered && !occluded && !s.is_empty() {
             let full_w = self.p.measure_width(s, size, font);
             let overflows = if font == Font::CardTitle {
@@ -101,12 +98,13 @@ impl Scene {
                 key_seed.hash(&mut h);
                 s.hash(&mut h);
                 offset = m.shell.micro.marquee.observe(h.finish(), full_w - box_w, r);
-                if offset > 0.05 && font == Font::CardTitle {
+                no_trim = true;
+                if font == Font::CardTitle {
                     draw_rect.bottom = (draw_rect.top + size * 1.45).min(r.bottom);
                 }
             }
         }
-        self.p.marquee_text(s, draw_rect, size, font, col, a, offset)
+        self.p.marquee_text(s, draw_rect, size, font, col, a, offset, no_trim)
     }
 
     pub fn new(hwnd: HWND, width: u32, height: u32, dpi: u32) -> Result<Self> {
@@ -153,9 +151,9 @@ impl Scene {
         self.render_frame(m, None, true, false, wait_for_frame)
     }
 
-    /// 供 WM_SIZE 同步重绘使用：原地缩放后立即完整绘制并原子 Commit，避免缩放闪白/瞬隐。
+    /// 供 WM_SIZE 同步重绘使用：原地缩放后立即完整绘制并原子 Commit，避免缩放闪白或等待阻塞。
     pub fn frame_sync(&mut self, m: &mut Model) -> Result<()> {
-        let _ = self.render_frame(m, None, false, true, true)?;
+        let _ = self.render_frame(m, None, false, true, false)?;
         Ok(())
     }
 
@@ -325,9 +323,11 @@ impl Scene {
         self.p.matrix(transform(1., 0., 0.));
         let bg_color = if m.light { 0xfafafb } else { 0x0b0b0d };
         let show_browse = f.opacity < 1. || f.scale < 1. || f.y.abs() > 0.001;
-        if show_browse && !can_retain_sidebar {
+        if !can_retain_sidebar {
             self.gpu.profile_begin(GpuStage::ClearCanvas);
-            if self.h >= 200. {
+            if !show_browse {
+                self.p.clear(0x12131a, 1.);
+            } else if self.gpu.has_chrome() && self.h >= 200. {
                 self.p.fill(rect(240., 0., (self.w - 240.).max(0.), self.h), 0., bg_color, 1.);
             } else {
                 self.p.clear(bg_color, 1.);
@@ -338,7 +338,7 @@ impl Scene {
         if show_browse {
             if can_retain_sidebar {
                 let seam_x = self.cache.retained_sidebar.as_ref().map_or(240., |r| r.seam_x);
-                let ws_rect = rect(seam_x, 0., (self.w - seam_x).max(0.), self.h);
+                let ws_rect = rect(seam_x, 0., (self.w - seam_x + 1.).max(0.), self.h + 1.);
                 self.gpu.profile_begin(GpuStage::ClearCanvas);
                 self.p.fill(ws_rect, 0., bg_color, 1.);
                 self.gpu.profile_end(GpuStage::ClearCanvas);
@@ -579,19 +579,8 @@ impl Scene {
         let hover = m.cursor.0 > self.w - 15. && m.cursor.1 >= top;
         let w = if hover { 6.5 } else { 4.5 };
         let thumb = rect(self.w - w - 3.5, y, w, height);
-        self.p.fill(
-            thumb,
-            w * 0.5,
-            ink(m),
-            m.shell.scrolling.bars[0].opacity.v
-                * if hover {
-                    0.52
-                } else if m.light {
-                    0.21
-                } else {
-                    0.30
-                },
-        );
+        let alpha = if hover { 0.52 } else if m.light { 0.21 } else { 0.30 };
+        self.p.fill(thumb, w * 0.5, ink(m), m.shell.scrolling.bars[0].opacity.v * alpha);
         m.track_thumb(false, thumb, track, limit);
     }
 }

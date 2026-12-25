@@ -279,8 +279,9 @@ impl Paint {
         col: u32,
         a: f32,
         offset: f32,
+        no_trim: bool,
     ) -> Result<()> {
-        if offset <= 0.05 {
+        if offset <= 0.05 && !no_trim {
             return self.text(s, r, size, font, col, a);
         }
         let draw_font = if font == Font::CardTitle {

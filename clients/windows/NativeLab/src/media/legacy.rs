@@ -244,6 +244,7 @@ impl Catalog {
                     artist: StoredStream::text(&s.artist_text),
                     album: StoredStream::text(&s.album_name),
                     duration: s.duration_ms.max(0) as f64 / 1000.,
+                    cover: String::new(),
                 });
             return Some(entry.tag.clone());
         }

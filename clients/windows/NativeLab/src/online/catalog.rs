@@ -115,7 +115,7 @@ impl Online {
         let stale = root["stale"] == true;
         let has_err = root["error"].is_string() && !string(&root["error"]).is_empty();
         if !root["availablePlatforms"].is_array() || (has_err && !stale) {
-            self.status = "插件目录暂不可用，已保留已有列表".into();
+            if !keep_input { self.status = "插件目录暂不可用，已保留已有列表".into(); }
             return false;
         }
         self.catalog = array(&root["availablePlatforms"])
@@ -149,12 +149,9 @@ impl Online {
             self.apply_source_order();
             self.search_cache.clear_aggregate();
         }
-        self.status = if stale {
-            "正在显示上次缓存的目录"
-        } else {
-            "插件目录已更新"
+        if !keep_input {
+            self.status = if stale { "正在显示上次缓存的目录" } else { "插件目录已更新" }.into();
         }
-        .into();
         true
     }
 

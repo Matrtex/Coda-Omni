@@ -77,9 +77,10 @@ pub(super) fn quality_trigger_width(
     let can_pick = current && has_quality_menu(m, remote);
     let label = if !current {
         source.to_owned()
-    } else {
-        let quality = quality_badge_text(m, remote);
+    } else if let Some(quality) = quality_badge_text(m, remote) {
         format!("{source} · {quality}")
+    } else {
+        source.to_owned()
     };
     let text_w: f32 = label
         .chars()

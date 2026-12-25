@@ -221,5 +221,16 @@ mod tests {
         assert_eq!(o.update_badge(), "");
         o.updates.count = 120;
         assert_eq!(o.update_badge(), "插件更新 99+");
+
+        // 后台自动刷新目录静默更新，不弹出「插件目录已更新」提示；仅手动刷新/配置时写入状态。
+        let root = serde_json::json!({
+            "repoUrl": "https://repo.example.test/catalog.json",
+            "availablePlatforms": []
+        });
+        o.status.clear();
+        assert!(o.apply_hub(&root, true));
+        assert!(o.status.is_empty());
+        assert!(o.apply_hub(&root, false));
+        assert_eq!(o.status, "插件目录已更新");
     }
 }

@@ -66,7 +66,11 @@ pub fn render(scene: &mut Scene, m: &mut Model) -> Result<()> {
         return Ok(());
     }
 
-    p.fill(area, 0., 0x12131a, 1.);
+    if layered {
+        p.fill(area, 0., 0x12131a, 1.);
+    } else {
+        p.clear(0x12131a, 1.);
+    }
     if m.demo() {
         if m.crossfade < 1. {
             history(p, m, area, 0., true)?;

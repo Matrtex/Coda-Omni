@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub(super) struct Stream {
     pub url: String,
     pub lyrics: Arc<str>,
+    pub cover: String,
     pub(super) suspended: bool,
 }
 
@@ -50,10 +51,28 @@ impl Media {
             Stream {
                 url: String::new(),
                 lyrics: Arc::from(""),
+                cover: String::new(),
                 suspended: false,
             },
         );
         i
+    }
+
+    pub fn set_stream_cover(&mut self, i: usize, cover: &str) {
+        let trimmed = cover.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Some(stream) = self.streams.get_mut(&i) {
+            if stream.cover != trimmed {
+                stream.cover = trimmed.to_owned();
+                self.changed();
+            }
+        }
+    }
+
+    pub fn stream_cover(&self, i: usize) -> &str {
+        self.streams.get(&i).map_or("", |s| s.cover.as_str())
     }
 
     pub fn take_restored_streams(&mut self) -> Vec<(usize, String, String)> {
@@ -92,16 +111,21 @@ impl Media {
         }
         let i = self.prepare_stream(key, track);
         let old = self.streams.remove(&i);
+        let (old_lyrics, old_cover) = old.map_or_else(
+            || (Arc::from(""), String::new()),
+            |s| (s.lyrics, s.cover),
+        );
         let lyrics = if !lyrics.is_empty() && lyrics.len() <= MAX_LRC {
             Arc::from(lyrics)
         } else {
-            old.map_or_else(|| Arc::from(""), |s| s.lyrics)
+            old_lyrics
         };
         self.streams.insert(
             i,
             Stream {
                 url: url.into(),
                 lyrics,
+                cover: old_cover,
                 suspended: false,
             },
         );
