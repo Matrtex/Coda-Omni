@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -60,34 +61,36 @@ internal fun LiquidGlassDock(
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val sides = safeInsets.only(WindowInsetsSides.Horizontal)
-    val plate = Modifier.fillMaxWidth()
-        .iosLiquidGlass(cornerRadius = 0.dp, tintAlpha = 0.86f, elevation = 0.dp, isLight = isLight)
-        .background(spec.dockTint)
-        .drawBehind { drawLine(spec.inputFocusBorder, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
+    // 去掉旧的全宽底板背景，播放器胶囊与导航胶囊各自使用同款液态玻璃。
+    val container = Modifier.fillMaxWidth()
         .windowInsetsPadding(safeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+        .padding(horizontal = 12.dp)
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val padding = sides.asPaddingValues()
         val direction = LocalLayoutDirection.current
         val usableWidth = maxWidth - padding.calculateLeftPadding(direction) - padding.calculateRightPadding(direction)
         if (usableWidth >= 600.dp && maxWidth > maxHeight) {
-            Row(plate, verticalAlignment = Alignment.CenterVertically) {
+            Row(container, verticalAlignment = Alignment.CenterVertically) {
                 // 收起时只给唱片留位，导航可使用其余宽度。
                 val player = if (playerExpanded) Modifier.weight(1.2f) else Modifier.width(80.dp)
-                Box(player.padding(horizontal = 12.dp)) { miniPlayer() }
-                DockActions(activeTab, onSelectTab, spec, Modifier.weight(1f))
+                Box(player) { miniPlayer() }
+                CapsuleLiquidGlassBox(
+                    isLight = isLight,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp).height(60.dp),
+                ) {
+                    DockActions(activeTab, onSelectTab, spec, Modifier.fillMaxSize())
+                }
             }
         } else {
-            // 展开时共用底板，收起后让唱片左侧恢复透明和页面滚动。
-            Column(if (playerExpanded) plate else Modifier.fillMaxWidth()) {
-                val player = if (playerExpanded) Modifier else Modifier.windowInsetsPadding(sides)
-                Box(player.padding(horizontal = 12.dp)) { miniPlayer() }
-                val actions = if (playerExpanded) {
-                    Modifier.fillMaxWidth().drawBehind {
-                        drawLine(spec.dividerColor, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx())
-                    }
-                } else plate
-                DockActions(activeTab, onSelectTab, spec, actions)
+            Column(container, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.fillMaxWidth()) { miniPlayer() }
+                CapsuleLiquidGlassBox(
+                    isLight = isLight,
+                    modifier = Modifier.fillMaxWidth().height(60.dp),
+                ) {
+                    DockActions(activeTab, onSelectTab, spec, Modifier.fillMaxSize())
+                }
             }
         }
     }
