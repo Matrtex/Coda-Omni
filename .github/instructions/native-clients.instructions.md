@@ -1,5 +1,5 @@
 ---
-applyTo: "apple/**,clients/windows/**,clients/linux/**,clients/android/**,miniapps/**"
+applyTo: "clients/windows/**,clients/linux/**,clients/android/**,miniapps/**"
 ---
 
 # 原生桌面 / 移动 / 手表 / 小程序开发规范

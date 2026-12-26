@@ -327,7 +327,7 @@ function buildCodaHostObject(opts: ActivatePluginOptions, locales: Record<string
       toast: (text: string) => onLog(manifest.id, 'info', [`[Toast] ${text}`]),
     },
     device: {
-      platform: 'macos',
+      platform: process.platform === 'win32' ? 'windows' : process.platform,
       osVersion: `Coda-Omni-Bridge/${process.version}`,
       appVersion: '0.2.0',
       language: 'zh-Hans',

@@ -25,15 +25,13 @@ function pickAsset(assets: Array<Record<string, unknown>>, platform: string) {
   const patterns =
     p === 'windows'
       ? ['setup.exe', '.msi', 'windows-x64.exe', '.exe']
-      : p === 'macos'
-        ? ['.dmg', '.pkg']
-        : p === 'linux'
-          ? ['.deb', '.appimage', 'linux-x64.tar.gz']
-          : p === 'android'
-            ? ['android.apk', '.apk']
-            : p === 'ios'
-              ? ['.ipa']
-              : ['web.zip'];
+      : p === 'linux'
+        ? ['.deb', '.appimage', 'linux-x64.tar.gz']
+        : p === 'android'
+          ? ['android.apk', '.apk']
+          : p === 'web'
+            ? ['web.zip']
+            : [];
   for (const pat of patterns) {
     for (const a of assets) {
       const name = String(a.name || '');

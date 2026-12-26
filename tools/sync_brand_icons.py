@@ -1,4 +1,4 @@
-"""全平台统一 iOS 纯色填充微颗粒 UI 图标同步分发脚本：分发至 Linux SVG 与小程序 Tab 图标（零商业平台 Logo）。"""
+"""全平台统一 纯色填充微颗粒 UI 图标同步分发脚本：分发至 Linux SVG 与小程序 Tab 图标（零商业平台 Logo）。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# 与 core/src/design/icons.ts 1:1 完全一致的 24×24 iOS 纯色实心填充几何图标规范
+# 与 core/src/design/icons.ts 1:1 完全一致的 24×24 纯色实心填充几何图标规范
 ICON_SPECS: dict[str, list[str]] = {
     'home': [
         'M 11.3,3.8 L 3.8,10.3 C 3.2,10.8 3.6,11.8 4.4,11.8 H 5.6 V 18.6 C 5.6,19.6 6.4,20.4 7.4,20.4 H 9.8 V 15.2 C 9.8,14.4 10.4,13.8 11.2,13.8 H 12.8 C 13.6,13.8 14.2,14.4 14.2,15.2 V 20.4 H 16.6 C 17.6,20.4 18.4,19.6 18.4,18.6 V 11.8 H 19.6 C 20.4,11.8 20.8,10.8 20.2,10.3 L 12.7,3.8 C 12.3,3.4 11.7,3.4 11.3,3.8 Z',
@@ -158,7 +158,7 @@ def write_miniapp_icons() -> None:
 def main() -> int:
     write_linux_svg_icons()
     write_miniapp_icons()
-    print('[OK] 已完成全平台 iOS 纯色填充微颗粒 UI 图标同步分发（零商业平台图标）。')
+    print('[OK] 已完成全平台 纯色填充微颗粒 UI 图标同步分发（零商业平台图标）。')
     return 0
 
 

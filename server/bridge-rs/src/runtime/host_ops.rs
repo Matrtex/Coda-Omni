@@ -120,6 +120,7 @@ fn dispatch_sync(state: &SandboxState, op: &str, args: &Value) -> Result<Value, 
             "mainEntry": state.main_entry,
             "rawScript": state.raw_script,
             "deviceId": state.device_id,
+            "platform": std::env::consts::OS,
             "locales": state.locales,
         })),
         "log" => {

@@ -1,6 +1,6 @@
 # Coda-Omni `bridge-rs` 全量跨平台 HTTP API 契约
 
-本规范完整覆盖 `server/bridge-rs/src/http/mod.rs` 注册的 **57 个独立路径、63 个 HTTP 端点**，面向 **Windows（NativeLab）、Android、Apple（iOS / iPadOS / macOS）、Linux、Web 与小程序** 全客户端统一定义请求、响应、缓存、鉴权与安全边界。
+本规范完整覆盖 `server/bridge-rs/src/http/mod.rs` 注册的 **57 个独立路径、63 个 HTTP 端点**，面向 **Windows（NativeLab）、Android、Linux、Web 与小程序** 全客户端统一定义请求、响应、缓存、鉴权与安全边界。
 
 ## 架构职责边界
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | **外部音源插件** (`.codaplugin` / `.qplug` / LX) | 原生上游鉴权、请求签名、原始列表/详情/音轨拉取、声明平台能力与音质 Profile | 不承担跨平台聚合排序、客户端缩略图策略或跨端错误码翻译 |
 | **`bridge-rs` 网关** (`server/bridge-rs`) | 跨平台字段归一化、安全 CDN 缩略图重写与缓存代理、详情 `meta` 补齐、统一评论与计数契约、结构化不可播原因、全量排序与单调分页、会话代次隔离、SSRF 与 CORS/令牌安全防护 | 严禁内置任何商业平台业务代码或破解付费 DRM |
-| **各端原生客户端** (`clients/*`、`apple/`、`miniapps/`) | 纯原生 UI / 音频引擎消费本契约 JSON，按控件 DIP 尺寸选择合适的 `?size=` 档位，本地持久化与渲染 | 严禁按平台 ID 硬编码 CDN 拼接或错误文案特判 |
+| **各端原生客户端** (`clients/*`、`miniapps/`) | 纯原生 UI / 音频引擎消费本契约 JSON，按控件 DIP 尺寸选择合适的 `?size=` 档位，本地持久化与渲染 | 严禁按平台 ID 硬编码 CDN 拼接或错误文案特判 |
 
 ---
 
@@ -184,7 +184,7 @@
 | `POST` | `/api/network/proxy/test` | Body?: `NetworkProxyConfig`（同用户名下回传空串或 `"********"` 时复用已存密码；后台 `spawn_blocking` 探测系统代理） | `200` `{ ok, effectiveProxy(脱敏), checks[3] }`；`400` 配置非法 |
 | `GET` | `/api/sync` | 无 | `200` `{ snapshot: Value \| null }` |
 | `PUT` | `/api/sync` | Body: `{ snapshot: { version: 1, ... } }` | `200` `{ ok: true, updatedAt }`；`400` 格式无效；`500` 写盘失败 |
-| `GET` | `/api/update/check` | Query: `platform?="windows"`, `currentVersion?`, `delta?: bool=false` | `200` `{ ok, status, currentVersion, latestVersion, hasUpdate, assetName, assetUrl, assetSize, assetSha256?, hotUpdateSupported, message, ... }`；`502` 元数据解析失败 |
+| `GET` | `/api/update/check` | Query: `platform?="windows"`, `currentVersion?`, `delta?: bool=false` | `200` `{ ok, status, currentVersion, latestVersion, hasUpdate, assetName, assetUrl, assetSize, assetSha256?, hotUpdateSupported, message, ... }`；未匹配到平台时 `assetName` 和 `assetUrl` 为空，`assetSize` 为 0；`502` 元数据解析失败 |
 | `POST` | `/api/update/download` | Body: `{ url, assetName, version? }` | `200` `{ ok, state: "downloading", assetName, targetPath }`；`403` 未在已校验发行清单；`409` 下载中；`500` 建目录失败 |
 | `GET` | `/api/update/status` | 无 | `200` `UpdateDownloadStatus`（`state`、`version`、`assetName`、`downloadedBytes`、`totalBytes`、`percent`、`filePath`、`sha256`、`message`） |
 | `POST` | `/api/update/hot-refresh` | 无 | `200` `{ ok, version, refreshedAt, activePlatforms, message }`（当前为轻量状态回显占位接口，返回运行版本与活跃平台计数，不执行插件热重载） |

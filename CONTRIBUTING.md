@@ -22,7 +22,7 @@
    ```bash
    npm run check
    ```
-4. **提 PR 并通过全端 CI**：将主题分支推送后发起 Pull Request 至 `main`，自动触发全端 CI 校验（**Windows / Linux / Web / 小程序 / Android / Apple / Rust `cargo test`** 全部作为 Status Checks）。
+4. **提 PR 并通过全端 CI**：将主题分支推送后发起 Pull Request 至 `main`，自动触发全端 CI 校验（**Windows / Linux / Web / 小程序 / Android / Rust `cargo test`** 全部作为 Status Checks）。
 5. **全绿后合入（分支保护推荐）**：确认所有 Status Checks 全部通过后再执行 **Squash/Merge** 合入 `main`；仓库推荐配置 **Require a pull request before merging** + **Require status checks to pass**，并将 **Required approvals 设为 `0`**（或允许 `admin` 紧急旁路），兼顾 CI 守门与小团队效率。
 6. **发版与安全纪律**：勿将功能改动与版本号升级混入同一提交；功能 PR 都合完且 `main` 全绿后，再单独提交 `chore(release): 0.1.x` 并打 `v0.1.x` tag。定期排查并修复 GitHub Dependabot 依赖漏洞告警。
 7. **提交信息规范**：遵循中文 Conventional Commits 格式（例如 `feat: 实现原生 Windows WASAPI 双轨播放引擎`、`fix: 修复 TTML 对唱声部对齐偏差`）。
@@ -45,6 +45,6 @@ Thank you for helping improve **Coda-Omni**!
    ```bash
    npm run check
    ```
-4. **Open a Pull Request** targeting `main` to trigger full cross-platform CI (with **Windows / Linux / Web / Mini-Apps / Android / Apple / Rust `cargo test`** all tracked as Status Checks).
+4. **Open a Pull Request** targeting `main` to trigger full cross-platform CI (with **Windows / Linux / Web / Mini-Apps / Android / Rust `cargo test`** all tracked as Status Checks).
 5. **Squash/Merge** into `main` only after all Status Checks are green. Recommended branch protection / ruleset: **Require a pull request before merging** + **Require status checks to pass**, with **Required approvals set to `0`** (or admin bypass allowed) so CI gates merges without blocking solo work.
 6. **Release & Security Hygiene**: Keep feature PRs separate from version bumps. Once feature PRs are merged and `main` is green, create a standalone `chore(release): 0.1.x` commit and tag `v0.1.x`. Regularly triage and fix GitHub Dependabot alerts.

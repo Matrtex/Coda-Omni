@@ -4,7 +4,7 @@
 
 ## 1. 仓库顶层目录分类铁律
 
-根目录统一收敛为 7 个全小写业务顶层目录，禁止在根目录或大目录顶层散乱平铺业务文件：
+根目录统一收敛为 6 个全小写业务顶层目录，禁止在根目录或大目录顶层散乱平铺业务文件：
 
 ```text
 .
@@ -17,11 +17,13 @@
 │   │   ├── color/              # 封面四色流光主色调量化
 │   │   ├── analytics/          # 听歌报告多周期聚合
 │   │   └── design/             # 4px 网格与排版 Design Tokens
+│   ├── native/                 # Rust 音频引擎
+│   ├── library/                # SQLite 曲库
 │   └── test/                   # 核心单元测试
 ├── server/
+│   ├── bridge-rs/              # Rust + QuickJS 本地网关
 │   └── bridge/                 # 本地/自托管 Node.js 插件桥接与代理服务（@coda-omni/bridge）
-├── apple/                      # Apple 全端纯原生工程（iOS / iPadOS / iPod touch / macOS / watchOS，最低 iOS 15.0）
-├── clients/                    # 非 Apple 全端纯原生客户端（严禁任何 WebView / Electron 套壳）
+├── clients/                    # 各平台纯原生客户端（严禁任何 WebView / Electron 套壳）
 │   ├── web/                    # Phase 1：原生 Web 端（React 19 + Vite + PWA）
 │   ├── windows/                # Rust / Win32 原生桌面端，保留 WPF 设计资源
 │   ├── linux/                  # Phase 3：GTK4 / Libadwaita 纯原生桌面端
@@ -37,7 +39,7 @@
 ```
 
 ## 2. 命名与大小写约定
-- **目录**：除 C# / Swift 生态惯例目录外，全仓目录一律全小写或 `kebab-case`。
+- **目录**：除 C# 生态惯例目录外，全仓目录一律全小写或 `kebab-case`。
 - **TypeScript / React**：组件文件与组件名 `PascalCase.tsx`；工具/服务/样式 `kebab-case` 或 `camelCase`；Hook `useXxx.ts`；禁止新增 `var`。
 - **CSS**：所有样式表按职责拆分存放于 `clients/web/src/styles/`，文件名、类名与自定义变量统一 `kebab-case`，禁止压缩单行规则。
 - **Python**：`snake_case.py` 与 `snake_case` 函数变量，`PascalCase` 类，`UPPER_SNAKE_CASE` 常量。

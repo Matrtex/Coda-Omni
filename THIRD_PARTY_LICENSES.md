@@ -32,10 +32,10 @@ Windows Full 随附 RUST-NOTICES.txt，按锁定版本列出 Rust 构建依赖�
 
 | 生态参考 | 在 Coda-Omni 中的协议/思路应用 |
 | --- | --- |
-| `KRC` / `LRCX` / `YRC` / `AMLL TTML`（参考 Lyricify / Bodian / AMLL 开放格式） | 全端统一的逐字时间轴歌词解析器（`core/src/lyrics/parser.ts` 与 Windows/Apple/Android/Linux 原生解析器） |
+| `KRC` / `LRCX` / `YRC` / `AMLL TTML`（参考 Lyricify / Bodian / AMLL 开放格式） | 全端统一的逐字时间轴歌词解析器（`core/src/lyrics/parser.ts` 与 Windows/Android/Linux 原生解析器） |
 | `lyswht/lx-music-mobile` | 洛雪自定义音源脚本 `globalThis.lx` 扩展沙盒协议兼容 |
 | `chthollyphile/folia-major` / `.codaplugin` Format 1 | 插件能力清单与目录/检索/播放/详情接口契约 |
-| `jayfunc/BetterLyrics` / `youshen2/MeloX` | 封面氛围弥散背景、逐字聚焦与中心向两侧逐级虚化歌词动效、胶片颗粒质感与 iOS 弹性滚动思路 |
+| `jayfunc/BetterLyrics` / `youshen2/MeloX` | 封面氛围弥散背景、逐字聚焦与中心向两侧逐级虚化歌词动效、胶片颗粒质感与弹性滚动思路 |
 | `sparkle-project/Sparkle` | 应用内检查更新、版本清单元数据与原地热更新交互思路 |
 
 ## 4. Microsoft.Web.WebView2 SDK 1.0.3124.44

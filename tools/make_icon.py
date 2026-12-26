@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import io
-import json
 import shutil
 import struct
 from pathlib import Path
@@ -13,11 +12,6 @@ from PIL import Image, ImageDraw
 from icon_glass_renderer import IconMasterCache, MASTER_SIZE
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def write_json(path: Path, data: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
 def save_multi_source_ico(out_path: Path, main_master: Image.Image, small_master: Image.Image) -> None:
@@ -43,72 +37,6 @@ def save_multi_source_ico(out_path: Path, main_master: Image.Image, small_master
     out_path.write_bytes(header + bytes(entries) + b"".join(blobs))
 
 
-def export_apple_assets(
-    full_light: Image.Image,
-    full_dark: Image.Image,
-    full_tinted: Image.Image,
-    squircle_main_dark: Image.Image,
-    squircle_small_dark: Image.Image,
-) -> None:
-    xcassets = ROOT / "apple" / "Resources" / "Assets.xcassets"
-    write_json(xcassets / "Contents.json", {"info": {"author": "xcode", "version": 1}})
-
-    app_icon_dir = xcassets / "AppIcon.appiconset"
-    app_icon_dir.mkdir(parents=True, exist_ok=True)
-    full_dark.convert("RGB").save(app_icon_dir / "icon-1024.png", optimize=True)
-    full_dark.convert("RGB").save(app_icon_dir / "icon-dark.png", optimize=True)
-    full_tinted.convert("RGB").save(app_icon_dir / "icon-tinted.png", optimize=True)
-
-    images: list[dict] = [
-        {"filename": "icon-1024.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"},
-        {
-            "appearances": [{"appearance": "luminosity", "value": "dark"}],
-            "filename": "icon-dark.png",
-            "idiom": "universal",
-            "platform": "ios",
-            "size": "1024x1024",
-        },
-        {
-            "appearances": [{"appearance": "luminosity", "value": "tinted"}],
-            "filename": "icon-tinted.png",
-            "idiom": "universal",
-            "platform": "ios",
-            "size": "1024x1024",
-        },
-    ]
-    for pt in (16, 32, 128, 256, 512):
-        for scale in (1, 2):
-            px = pt * scale
-            fname = f"mac-icon-{pt}@{scale}x.png"
-            src = squircle_small_dark if px <= 32 else squircle_main_dark
-            src.resize((px, px), Image.Resampling.LANCZOS).save(app_icon_dir / fname, optimize=True)
-            images.append({"filename": fname, "idiom": "mac", "scale": f"{scale}x", "size": f"{pt}x{pt}"})
-    write_json(app_icon_dir / "Contents.json", {"images": images, "info": {"author": "xcode", "version": 1}})
-
-    watch_dir = xcassets / "WatchAppIcon.appiconset"
-    watch_dir.mkdir(parents=True, exist_ok=True)
-    full_dark.convert("RGB").save(watch_dir / "icon-1024.png", optimize=True)
-    write_json(
-        watch_dir / "Contents.json",
-        {
-            "images": [{"filename": "icon-1024.png", "idiom": "universal", "platform": "watchos", "size": "1024x1024"}],
-            "info": {"author": "xcode", "version": 1},
-        },
-    )
-
-    for set_name, img in (("AppIconJade", full_light), ("AppIconInk", full_tinted)):
-        alt_dir = xcassets / f"{set_name}.appiconset"
-        alt_dir.mkdir(parents=True, exist_ok=True)
-        img.convert("RGB").save(alt_dir / "icon-1024.png", optimize=True)
-        write_json(
-            alt_dir / "Contents.json",
-            {
-                "images": [{"filename": "icon-1024.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}],
-                "info": {"author": "xcode", "version": 1},
-            },
-        )
-
-
 def export_android_mipmaps(res_dir: Path, square_master: Image.Image, squircle_master: Image.Image) -> None:
     densities = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
     for density, px in densities.items():
@@ -132,8 +60,6 @@ def export_all() -> None:
     clean_sq_dark_tight = cache.render_clean_solid("dark", squircle=True, inset_ratio=0.036)
     clean_full_dark = cache.render_clean_solid("dark", squircle=False)
     clean_sq_light_tight = cache.render_clean_solid("light", squircle=True, inset_ratio=0.036)
-    clean_full_light = cache.render_clean_solid("light", squircle=False)
-    clean_full_tinted = cache.render_clean_solid("tinted", squircle=False)
 
     small_sq_dark = cache.render_flat_platinum("dark", squircle=True, inset_ratio=0.03125)
     small_sq_dark_tight = cache.render_flat_platinum("dark", squircle=True, inset_ratio=0.036)
@@ -150,9 +76,6 @@ def export_all() -> None:
 
     web_pub = ROOT / "clients" / "web" / "public"
     web_pub.mkdir(parents=True, exist_ok=True)
-    clean_full_dark.convert("RGB").resize((180, 180), Image.Resampling.LANCZOS).save(
-        web_pub / "apple-touch-icon.png", optimize=True
-    )
     clean_sq_dark.resize((192, 192), Image.Resampling.LANCZOS).save(web_pub / "pwa-icon-192.png", optimize=True)
     clean_sq_dark.resize((512, 512), Image.Resampling.LANCZOS).save(web_pub / "pwa-icon-512.png", optimize=True)
     clean_full_dark.convert("RGB").resize((512, 512), Image.Resampling.LANCZOS).save(
@@ -162,7 +85,6 @@ def export_all() -> None:
     if logo_svg.exists():
         shutil.copy2(logo_svg, web_pub / "icon.svg")
 
-    export_apple_assets(clean_full_light, clean_full_dark, clean_full_tinted, clean_sq_dark, small_sq_dark)
     export_android_mipmaps(ROOT / "clients" / "android" / "app" / "src" / "main" / "res", clean_full_dark, clean_sq_dark_tight)
     export_android_mipmaps(ROOT / "clients" / "android" / "wear" / "src" / "main" / "res", clean_full_dark, clean_sq_dark_tight)
 

@@ -391,7 +391,7 @@ export const SettingsPage: React.FC = () => {
           {updateMsg}
         </div>
         <p style={{ margin: '0 0 8px', fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
-          Coda-Omni 是采用干净室独立构建的全平台原生音乐播放器（覆盖 Windows / macOS / iOS / Android / Linux / Web / 小程序），坚持零 WebView、高性能与液态玻璃设计体系。
+          Coda-Omni 是采用干净室独立构建的音乐播放器，当前分支支持 Windows 和 Android，坚持零 WebView、高性能与液态玻璃设计体系。
         </p>
         <p style={{ margin: 0, fontSize: 13, color: 'var(--text-tertiary)' }}>
           许可证：<strong>PolyForm Noncommercial License 1.0.0</strong>（允许个人学习研究与非商业使用，严禁一切商业用途）。

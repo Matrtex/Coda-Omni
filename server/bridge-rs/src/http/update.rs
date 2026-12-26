@@ -106,14 +106,12 @@ fn pick_platform_asset(assets: &[Value], platform: &str) -> Option<(String, Stri
     let p = platform.to_lowercase();
     let patterns: &[&str] = match p.as_str() {
         "windows" | "win" | "win32" => &["setup.exe", ".msi", "windows-x64.exe", ".exe"],
-        "macos" | "darwin" | "mac" => &[".dmg", ".pkg"],
         "linux" => &[".deb", ".appimage", "linux-x64.tar.gz"],
         "android" => &["android.apk", ".apk"],
         "wearos" | "wear" => &["wearos.apk", ".apk"],
-        "ios" | "ipados" => &[".ipa"],
         "web" => &["web.zip"],
         "miniapps" => &["miniapps.zip"],
-        _ => &["setup.exe", ".dmg", ".deb", ".apk"],
+        _ => return None,
     };
 
     for pat in patterns {
@@ -458,4 +456,14 @@ pub(crate) async fn hot_refresh_runtime(State(st): State<Arc<BridgeState>>) -> R
         "activePlatforms": active_count,
         "message": format!("已完成 {active_count} 个已安装平台插件与网关配置热刷新（无需重启）")
     }))
+}
+
+#[test]
+fn update_assets_match_only_the_requested_platform() {
+    let assets = ["Windows-x64-Full-Setup.exe", "WearOS.apk", "Android.apk"]
+        .map(|name| json!({"name": name, "browser_download_url": format!("https://example.org/{name}")}));
+    assert_eq!(pick_platform_asset(&assets, "windows").unwrap().0, "Windows-x64-Full-Setup.exe");
+    assert_eq!(pick_platform_asset(&assets, "android").unwrap().0, "Android.apk");
+    assert_eq!(pick_platform_asset(&assets, "wear").unwrap().0, "WearOS.apk");
+    assert!(pick_platform_asset(&assets, "unknown").is_none());
 }

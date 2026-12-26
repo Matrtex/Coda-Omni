@@ -20,7 +20,6 @@ ALLOWED_TOP_DIRS = {
     '.coda-omni-data',
     'core',
     'server',
-    'apple',
     'clients',
     'miniapps',
     'tools',
@@ -51,7 +50,7 @@ ALLOWED_TOP_FILES = {
 
 SOURCE_EXTS = {
     '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.css', '.py', '.kt', '.kts',
-    '.swift', '.cs', '.rs', '.ets', '.ux', '.wxml', '.wxss', '.axml', '.acss', '.ttml', '.ttss',
+    '.cs', '.rs', '.ets', '.ux', '.wxml', '.wxss', '.axml', '.acss', '.ttml', '.ttss',
 }
 TEXT_EXTS = SOURCE_EXTS | {
     '.json', '.json5', '.yml', '.yaml', '.html', '.md', '.webmanifest', '.svg',
@@ -107,7 +106,6 @@ FORBIDDEN_PLATFORM_ASSET_DIRS = (
 )
 
 NATIVE_ONLY_ROOTS = {
-    'apple',
     'miniapps',
 }
 NATIVE_CLIENT_SUBDIRS = {'windows', 'linux', 'android'}
@@ -186,7 +184,6 @@ def check_workspace_versions(errors: list[str], expected_version: str | None = N
         )
 
     regex_targets = [
-        ('apple/project.yml', r'MARKETING_VERSION:\s*"([^"]+)"'),
         ('clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj', r'<Version>([^<]+)</Version>'),
         ('clients/linux/pyproject.toml', r'version\s*=\s*"([^"]+)"'),
         ('clients/linux/src/coda_omni_linux/__init__.py', r"__version__\s*=\s*'([^']+)'"),
