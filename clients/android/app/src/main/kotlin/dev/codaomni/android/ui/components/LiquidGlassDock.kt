@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,7 +121,8 @@ private fun DockActions(
                 Spacer(Modifier.width(1.dp).height(24.dp).background(spec.inputFocusBorder))
             }
             val selected = activeTab == item.id
-            val ink = if (selected) spec.activeAccent else spec.mutedInk
+            // 仅用字体/图标颜色区分 Active：高亮亮色 vs 非 Active 暗淡灰。
+            val ink = if (selected) spec.activeAccent else spec.mutedInk.copy(alpha = 0.55f)
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
             Column(
@@ -134,39 +136,33 @@ private fun DockActions(
                     )
                     .heightIn(min = 54.dp)
                     .drawBehind {
-                        // Apple 灰按压反馈，替代默认蓝紫水波纹。
-                        if (pressed || selected) {
-                            val gray = if (spec.isLight) Color(0xFF8E8E93) else Color(0xFF8E8E93)
-                            val alpha = when {
-                                pressed -> if (spec.isLight) 0.22f else 0.30f
-                                else -> if (spec.isLight) 0.12f else 0.16f
-                            }
+                        // 仅在手指按压瞬间给 Apple 灰反馈，Active 不使用常驻背景。
+                        if (pressed) {
+                            val alpha = if (spec.isLight) 0.22f else 0.30f
                             val corner = 12.dp.toPx()
                             drawRoundRect(
-                                color = gray.copy(alpha = alpha),
+                                color = Color(0xFF8E8E93).copy(alpha = alpha),
                                 topLeft = Offset.Zero,
                                 size = Size(size.width, size.height),
                                 cornerRadius = CornerRadius(corner, corner),
                             )
                         }
-                        if (selected) {
-                            val y = 1.dp.toPx()
-                            val half = 12.dp.toPx()
-                            drawLine(ink, Offset(center.x - half, y), Offset(center.x + half, y), 2.dp.toPx())
-                        }
                     }
-                    .padding(top = 5.dp, bottom = 2.dp),
+                    .padding(top = 4.dp, bottom = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                CodaIcon(kind = item.icon, tint = ink, size = 23.dp, active = selected)
+                CodaIcon(kind = item.icon, tint = ink, size = 22.dp)
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = item.label,
                     color = ink,
                     fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
