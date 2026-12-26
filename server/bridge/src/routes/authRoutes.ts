@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type http from 'node:http';
+import QRCode from 'qrcode';
 import type { PluginHostManager } from '../runtime/pluginHost.js';
 
 interface SavedSession {
@@ -180,13 +181,25 @@ export async function tryHandleAuthRoutes(
       'createQr',
       body.channel ? [body.channel] : []
     )) as Record<string, unknown>;
-    const imageBase64 = stripDataUrl((raw?.imageBase64 ?? raw?.qrImageBase64) as string | undefined);
+    let imageBase64 = stripDataUrl((raw?.imageBase64 ?? raw?.qrImageBase64) as string | undefined);
+    const qrUrl = raw?.url ?? raw?.qrUrl ?? raw?.qrcode;
+    let qrSvg: string | null = null;
+    if (typeof qrUrl === 'string' && qrUrl) {
+      const [svg, png] = await Promise.all([
+        QRCode.toString(qrUrl, { type: 'svg' }).catch(() => null),
+        imageBase64
+          ? Promise.resolve(null)
+          : QRCode.toDataURL(qrUrl).then((dataUrl) => stripDataUrl(dataUrl) ?? null).catch(() => null),
+      ]);
+      qrSvg = svg;
+      imageBase64 = imageBase64 ?? png ?? undefined;
+    }
     sendJson(res, 200, {
       key: String(raw?.key ?? raw?.sessionId ?? ''),
-      url: (raw?.url ?? raw?.qrUrl ?? raw?.qrcode ?? null) as string | null,
+      url: (qrUrl ?? null) as string | null,
       imageBase64: imageBase64 ?? null,
       imageDataUrl: imageBase64 ? `data:image/png;base64,${imageBase64}` : null,
-      qrSvg: null,
+      qrSvg,
       prompt: (raw?.prompt ?? raw?.message ?? null) as string | null,
     });
     return true;
