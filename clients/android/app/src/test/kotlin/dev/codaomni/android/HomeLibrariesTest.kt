@@ -128,6 +128,24 @@ class HomeLibrariesTest {
         assertEquals(old.drop(1), restarted.recoverable)
     }
 
+    @Test
+    fun distinguishesDeniedEmptyAndSingleSourceRetry() = runBlocking {
+        val accounts = listOf(account("a"), account("b"), account("c"))
+        state.sync(state.beginSync(), accounts) { source ->
+            when (source) {
+                "a" -> AccountLibrary(null, null, restricted = true)
+                "b" -> AccountLibrary(emptyList(), emptyList())
+                else -> null
+            }
+        }
+        assertTrue(state.messages.getValue("a").contains("权限"))
+        assertTrue(state.messages.getValue("b").contains("为空"))
+        assertTrue(state.messages.getValue("c").contains("失败"))
+        state.sync(state.beginSync(), accounts, "c") { data(it) }
+        assertTrue(state.messages.getValue("a").contains("权限"))
+        assertEquals("c", state.playlists.single().sourceId)
+    }
+
     @Test(expected = CancellationException::class)
     fun cancellationDoesNotBecomeAnEmptyLibrary() {
         runBlocking {

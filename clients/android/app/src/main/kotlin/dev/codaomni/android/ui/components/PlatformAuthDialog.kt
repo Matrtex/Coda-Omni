@@ -37,7 +37,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -114,7 +115,6 @@ fun PlatformAuthDialog(
     }
     var authorization by remember(platform) { mutableStateOf<PluginWebAuthorization?>(null) }
     var selectedChannel by remember(platform.sourceId) { mutableStateOf(platform.qrChannels.firstOrNull()?.id.orEmpty()) }
-    var qrKey by remember { mutableStateOf("") }
     var qrReloadToken by remember { mutableIntStateOf(0) }
     var qrStage by remember { mutableStateOf(QrStageState()) }
 
@@ -160,15 +160,8 @@ fun PlatformAuthDialog(
         }
     }
 
-    DisposableEffect(platform.sourceId) {
-        onDispose {
-            val k = qrKey
-            if (k.isNotBlank()) scope.launch { bridge.cancelQrLogin(platform.sourceId, k) }
-        }
-    }
-
     // 二维码生成与后台线程位图编码完全合批为单次原子状态切换，彻底杜绝加载瞬间白屏闪现
-    LaunchedEffect(mode, selectedChannel, qrReloadToken) {
+    LaunchedEffect(platform.sourceId, mode, selectedChannel, qrReloadToken) {
         if (mode != "qr") return@LaunchedEffect
         noticeMsg = ""
         noticeIsError = false
@@ -178,34 +171,43 @@ fun PlatformAuthDialog(
             qrStage = QrStageState(loading = false, status = "二维码获取失败，请检查网络后刷新", expired = true)
             return@LaunchedEffect
         }
-        val rendered = PlatformAuthHelpers.buildQrBitmap(res.imageBase64, res.url)
-        qrKey = res.key
-        qrStage = QrStageState(
-            loading = false,
-            rendered = rendered,
-            qrUrl = res.url,
-            status = res.prompt ?: "请使用对应平台手机 App 扫描二维码",
-            expired = rendered == null,
-        )
-        while (true) {
-            delay(1500L)
-            val poll = bridge.pollQrLogin(platform.sourceId, res.key) ?: continue
-            when (poll.status) {
-                "scanned" -> qrStage = qrStage.copy(status = poll.message ?: "已扫码，请在手机端点击确认登录")
-                "expired" -> {
-                    qrStage = qrStage.copy(status = poll.message ?: "二维码已过期，请点击刷新", expired = true)
-                    break
-                }
-                "confirmed" -> {
-                    qrKey = ""
-                    onLoggedIn(poll.nickname ?: "已认证听友")
+        var confirmed = false
+        try {
+            val rendered = PlatformAuthHelpers.buildQrBitmap(res.imageBase64, res.url)
+            qrStage = QrStageState(
+                loading = false,
+                rendered = rendered,
+                qrUrl = res.url,
+                status = res.prompt ?: "请使用对应平台手机 App 扫描二维码",
+                expired = rendered == null,
+            )
+            while (true) {
+                delay(1500L)
+                val poll = bridge.pollQrLogin(platform.sourceId, res.key) ?: run {
+                    qrStage = qrStage.copy(status = "确认失败，请检查连接后刷新", expired = true)
                     return@LaunchedEffect
                 }
-                "error" -> {
-                    noticeMsg = poll.message ?: "扫码异常，请刷新重试"
-                    noticeIsError = true
+                when (poll.status) {
+                    "scanned" -> qrStage = qrStage.copy(status = poll.message ?: "已扫码，请在手机端点击确认登录")
+                    "expired" -> {
+                        qrStage = qrStage.copy(status = poll.message ?: "二维码已过期，请点击刷新", expired = true)
+                        break
+                    }
+                    "confirmed" -> {
+                        confirmed = true
+                        onLoggedIn(poll.nickname ?: "已认证听友")
+                        return@LaunchedEffect
+                    }
+                    "error", "cancelled" -> {
+                        qrStage = qrStage.copy(expired = true, status = "授权未完成，请刷新")
+                        noticeMsg = poll.message ?: "扫码异常，请刷新重试"
+                        noticeIsError = true
+                        break
+                    }
                 }
             }
+        } finally {
+            if (!confirmed) withContext(NonCancellable) { bridge.cancelQrLogin(platform.sourceId, res.key) }
         }
     }
 

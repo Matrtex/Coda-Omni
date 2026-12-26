@@ -30,7 +30,7 @@ internal object PlatformAuthHelpers {
     suspend fun buildQrBitmap(imageBase64: String?, qrUrl: String?): RenderedQrBitmap? = withContext(Dispatchers.Default) {
         if (!imageBase64.isNullOrBlank()) {
             val bmp = runCatching {
-                val bytes = Base64.decode(imageBase64, Base64.DEFAULT)
+                val bytes = Base64.decode(imageBase64.substringAfter("base64,"), Base64.DEFAULT)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             }.getOrNull()
             if (bmp != null) return@withContext RenderedQrBitmap(bmp, bmp.asImageBitmap())

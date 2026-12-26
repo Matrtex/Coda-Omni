@@ -326,7 +326,14 @@ object MusicFormatters {
         val raw = quality?.trim()?.lowercase(Locale.US).orEmpty()
         return when (raw) {
             "" -> "lossless"
-            "high" -> "exhigh"
+            "128k", "low" -> "standard"
+            "192k", "medium" -> "higher"
+            "high", "320k", "hq" -> "exhigh"
+            "sq", "flac" -> "lossless"
+            "hr", "hi-res", "hi_res", "flac24bit" -> "hires"
+            "effect", "surround" -> "jyeffect"
+            "atmos", "dolby", "spatial", "immersive" -> "sky"
+            "master" -> "jymaster"
             else -> raw
         }
     }

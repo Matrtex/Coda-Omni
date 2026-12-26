@@ -49,7 +49,7 @@ fun PlatformsAdvancedSection(
     onPushSync: () -> Unit,
     onPullSync: () -> Unit,
     onInstallPluginUrl: (String) -> Unit,
-    onInstallLxScript: (String) -> Unit,
+    bridge: dev.codaomni.shared.BridgeApiClient,
     onTogglePluginMode: (PluginSummaryModel) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -133,29 +133,7 @@ fun PlatformsAdvancedSection(
             ) { Text("装包", fontSize = 12.sp, maxLines = 1, softWrap = false) }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = lxScriptInput,
-                onValueChange = onLxScriptChange,
-                placeholder = { Text("粘贴洛雪 globalThis.lx JS 脚本...") },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                shape = IosSquircleShape(14.dp),
-                colors = fieldColors,
-            )
-            Button(
-                onClick = {
-                    if (lxScriptInput.isNotBlank()) {
-                        onInstallLxScript(lxScriptInput.trim())
-                        onLxScriptChange("")
-                    }
-                },
-                shape = IosSquircleShape(99.dp),
-                colors = secondaryBtnColors,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier.height(36.dp),
-            ) { Text("导入LX", fontSize = 12.sp, maxLines = 1, softWrap = false) }
-        }
+        LxScriptSection(bridge, lxScriptInput, onLxScriptChange, spec, fieldColors, secondaryBtnColors)
 
         plugins.forEach { p ->
             val itemShape = IosSquircleShape(14.dp)

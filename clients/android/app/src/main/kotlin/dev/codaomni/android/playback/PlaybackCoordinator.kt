@@ -24,6 +24,7 @@ import dev.codaomni.shared.LyricParser
 import dev.codaomni.shared.QualityTierOption
 import dev.codaomni.shared.QueueController
 import dev.codaomni.shared.SongModel
+import dev.codaomni.shared.playableTiers
 import dev.codaomni.shared.TrackQualitiesModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -73,8 +74,6 @@ class PlaybackCoordinator(
         internal set
     var durationMs by mutableLongStateOf(0L)
         internal set
-    var preferredQuality by mutableStateOf(localStore?.loadPreferredQuality()?.trim().orEmpty().ifEmpty { "lossless" })
-        private set
     var currentQualityId by mutableStateOf("")
         private set
     private var resolvedQualityLabel by mutableStateOf("")
@@ -218,9 +217,20 @@ class PlaybackCoordinator(
             currentAudioUrl = song.localUri
             Uri.parse(song.localUri)
         } else {
+            val preferred = bridge.pluginEngine.preferences.quality(song.sourceId)
+            val info = bridge.fetchTrackQualities(song)
+            currentCoroutineContext().ensureActive()
+            qualityInfo = info
+            val tiers = info.playableTiers(preferred)
+            if (tiers.isEmpty()) {
+                showToast(info.qualities.firstNotNullOfOrNull { it.reason } ?: "当前账号暂无可用音质")
+                return false
+            }
             val resolved = bridge.resolveAudioFull(
                 song = song,
-                quality = preferredQuality,
+                tiers = tiers,
+                preferHighestAvailable = preferred.isBlank(),
+                quality = tiers.first(),
                 allowQualityDowngrade = true,
                 allowCrossSourceFallback = false,
             )
@@ -233,7 +243,7 @@ class PlaybackCoordinator(
             OemPlaybackBridge.currentAudioHeaders = resolved.headers
             resolvedQualityLabel = resolved.qualityLabel
             currentAudioUrl = resolved.url
-            currentQualityId = resolved.qualityId.ifBlank { preferredQuality }
+            currentQualityId = resolved.qualityId.ifBlank { tiers.first() }
             qualitySourceName = resolved.sourceName
             if (resolved.isTrial) showToast("当前曲目仅支持原平台试听片段")
             Uri.parse(resolved.url)
@@ -269,7 +279,7 @@ class PlaybackCoordinator(
     }
 
     private suspend fun loadQualities(song: SongModel) {
-        val info = runCatching { bridge.fetchTrackQualities(song) }.getOrNull() ?: return
+        val info = qualityInfo ?: return
         currentCoroutineContext().ensureActive()
         qualityInfo = info
         if (info.sourceName.isNotBlank()) qualitySourceName = info.sourceName
@@ -315,8 +325,7 @@ class PlaybackCoordinator(
             }
             val resumePos = positionMs.coerceAtLeast(0L)
             val shouldResume = isPlaying
-            preferredQuality = target
-            localStore?.savePreferredQuality(target)
+            bridge.pluginEngine.preferences.choose(song.sourceId, target)
             resolvedQualityLabel = resolved.qualityLabel
             currentQualityId = target
             if (currentAudioUrl != null && resolved.url == currentAudioUrl) {

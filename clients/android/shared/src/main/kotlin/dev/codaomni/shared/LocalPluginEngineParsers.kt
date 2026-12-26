@@ -17,7 +17,11 @@ internal fun songToPluginJson(song: SongModel): JSONObject = JSONObject()
     .put("coverUrl", song.coverUrl ?: "")
     .apply {
         if (!song.extraJson.isNullOrBlank()) {
-            runCatching { put("data", JSONObject(song.extraJson)) }
+            runCatching {
+                val data = JSONObject(song.extraJson)
+                put("data", data)
+                data.optCleanStringOrNull("lxSource")?.let { put("lxSource", it) }
+            }
         }
     }
 
@@ -38,7 +42,8 @@ internal fun parsePluginSong(s: JSONObject, fallbackSource: String): SongModel {
         ?: s.optCleanStringOrNull("albumName")
         ?: (s.opt("album") as? String)?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }
         ?: ""
-    val dataObj = s.optJSONObject("data")
+    val dataObj = s.optJSONObject("data") ?: JSONObject()
+    s.optCleanStringOrNull("lxSource")?.let { dataObj.put("lxSource", it) }
     return SongModel(
         id = s.optCleanString("id"),
         sourceId = s.optCleanString("sourceId", fallbackSource),
@@ -49,7 +54,7 @@ internal fun parsePluginSong(s: JSONObject, fallbackSource: String): SongModel {
         coverUrl = DirectHttp.normalizeHttpsUrl(s.optCleanStringOrNull("coverUrl")),
         artistId = s.optCleanString("artistId"),
         albumId = s.optCleanString("albumId", albumObj?.optCleanString("id").orEmpty()),
-        extraJson = dataObj?.toString(),
+        extraJson = dataObj.takeIf { it.length() > 0 }?.toString(),
         coverReferer = s.optCleanStringOrNull("coverReferer"),
     )
 }

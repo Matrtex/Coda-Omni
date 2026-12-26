@@ -46,6 +46,9 @@ data class PlatformAccountModel(
     val avatarUrl: String? = null,
     val membershipLabel: String = "",
     val qrChannels: List<QrChannelModel> = emptyList(),
+    val sessionError: String? = null,
+    val installedVersion: String = "",
+    val qualities: List<QualityTierOption> = emptyList(),
 )
 
 data class AuthActionResult(
@@ -93,7 +96,21 @@ data class BootstrapCatalogModel(
     val items: List<PluginRepoEntryModel> = emptyList(),
     val discoveryMode: String = "community",
     val disclaimerAccepted: Boolean = false,
-)
+    val fetchedAt: Long = 0,
+    val error: String? = null,
+    val stale: Boolean = false,
+) {
+    fun failed(reason: String) = copy(
+        error = reason, stale = fetchedAt > 0 || items.isNotEmpty(),
+        items = items.map { it.copy(updateAvailable = false) },
+    )
+
+    val feedback: String get() = when {
+        error != null -> error + if (stale) "，正在显示缓存，请重试" else "，请重试"
+        items.isEmpty() -> "「$catalogName」暂无扩展"
+        else -> "「$catalogName」共 ${items.size} 个扩展"
+    }
+}
 
 suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = withContext(Dispatchers.IO) {
     if (remoteBridgeOnline) {
@@ -127,6 +144,8 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                     add(
                         PlatformAccountModel(
                             sourceId = srcId,
+                            qualities = parseTrackQualitiesJson(src, srcId).qualities,
+                            installedVersion = src.optCleanString("version"),
                             pluginId = src.optCleanString("pluginId", srcId),
                             name = src.optCleanString("name", srcId),
                             shortName = src.optCleanString("shortName", src.optCleanString("name", srcId)),
@@ -161,7 +180,7 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                 }
             }
         }.getOrDefault(emptyList())
-        return@withContext remote
+        return@withContext pluginEngine.preferences.sorted(remote) { it.sourceId }
     }
     pluginEngine.listPlatformAccounts()
 }
@@ -180,7 +199,7 @@ suspend fun BridgeApiClient.createQrLogin(sourceId: String, channel: String? = n
                     prompt = root.optString("prompt").ifBlank { null },
                 )
             }.getOrNull()
-            if (remote != null && remote.key.isNotBlank()) return@withContext remote
+            return@withContext remote?.takeIf { it.key.isNotBlank() }
         }
         pluginEngine.createQrLogin(sourceId, channel)
     }
@@ -197,7 +216,13 @@ suspend fun BridgeApiClient.pollQrLogin(sourceId: String, key: String): QrPollMo
                 message = root.optString("message").ifBlank { null },
             )
         }.getOrNull()
-        if (remote != null) return@withContext remote
+        if (remote?.status in listOf("confirmed", "success")) {
+            if (fetchAuthSummary().none { it.sourceId == sourceId && it.loggedIn && it.enabled }) {
+                return@withContext QrPollModel("error", message = "Bridge 未恢复登录会话，请重试")
+            }
+            return@withContext remote?.copy(status = "confirmed")
+        }
+        return@withContext remote
     }
     pluginEngine.pollQrLogin(sourceId, key)
 }
@@ -354,10 +379,16 @@ suspend fun BridgeApiClient.fetchSourceLibraryLikedSongs(sourceId: String): List
 suspend fun BridgeApiClient.fetchBootstrap(refresh: Boolean = false): BootstrapCatalogModel = withContext(Dispatchers.IO) {
     if (remoteBridgeOnline) {
         val path = if (refresh) "/api/bootstrap?refresh=1" else "/api/bootstrap"
-        return@withContext runCatching { parseBootstrapObject(request("GET", path), baseUrl) }
-            .getOrDefault(BootstrapCatalogModel(false))
+        val endpoint = baseUrl
+        val result = runCatching { parseBootstrapObject(request("GET", path, expectedBaseUrl = endpoint), endpoint) }
+            .getOrElse { BootstrapCatalogModel(false).failed("Bridge 目录不可达或响应无效") }
+        coroutineContext.ensureActive()
+        if (endpoint != baseUrl) return@withContext BootstrapCatalogModel(false).failed("Bridge 已切换")
+        if (result.stale) return@withContext result.copy(fetchedAt = remoteCatalog?.fetchedAt ?: 0)
+        if (result.error == null) remoteCatalog = result
+        return@withContext if (result.error != null) remoteCatalog?.failed(result.error) ?: result else result
     }
-    pluginEngine.fetchBootstrap(refresh)
+    pluginEngine.fetchBootstrap(refresh, coroutineContext[kotlinx.coroutines.Job])
 }
 
 suspend fun BridgeApiClient.setBootstrapConfig(repoUrl: String, reset: Boolean = false): BootstrapCatalogModel = withContext(Dispatchers.IO) {
@@ -365,7 +396,7 @@ suspend fun BridgeApiClient.setBootstrapConfig(repoUrl: String, reset: Boolean =
         return@withContext parseBootstrapObject(
             request("POST", "/api/bootstrap/config", JSONObject().put("repoUrl", repoUrl).put("reset", reset).toString()),
             baseUrl,
-        )
+        ).also { remoteCatalog = it }
     }
     pluginEngine.setBootstrapConfig(repoUrl, reset)
 }
@@ -394,49 +425,52 @@ suspend fun BridgeApiClient.connectBootstrapPlatforms(
 
 private fun parseBootstrapObject(root: JSONObject, baseUrl: String): BootstrapCatalogModel {
     val configured = root.optBoolean("configured", false)
-    val repoUrl = root.optString("repoUrl", "")
+    val repoUrl = root.optCleanString("repoUrl")
     val name = root.optString("catalogName", "社区扩展目录")
     val discoveryMode = root.optString("discoveryMode", if (repoUrl.isBlank()) "community" else "custom")
     val disclaimerAccepted = root.optBoolean("disclaimerAccepted", false)
-    val arr = root.optJSONArray("availablePlatforms")
+    val arr = root.getJSONArray("availablePlatforms")
     val list = buildList {
-        if (arr != null) {
-            for (i in 0 until arr.length()) {
-                val row = arr.optJSONObject(i) ?: continue
-                val dl = row.optString("url")
-                if (dl.isBlank()) continue
-                val rawIcon = row.optString("iconUrl").ifBlank { null }
-                val fullIcon = rawIcon?.let { if (it.startsWith("/")) "$baseUrl$it" else it }
-                val badgesArr = row.optJSONArray("authBadges")
-                val badges = buildList {
-                    if (badgesArr != null) {
-                        for (j in 0 until badgesArr.length()) {
-                            val b = badgesArr.optString(j).trim()
-                            if (b.isNotEmpty()) add(b)
-                        }
+        for (i in 0 until arr.length()) {
+            val row = arr.getJSONObject(i)
+            val dl = row.optCleanString("url")
+            check(dl.isNotBlank())
+            val rawIcon = row.optString("iconUrl").ifBlank { null }
+            val fullIcon = rawIcon?.let { if (it.startsWith("/")) "$baseUrl$it" else it }
+            val badgesArr = row.optJSONArray("authBadges")
+            val badges = buildList {
+                if (badgesArr != null) {
+                    for (j in 0 until badgesArr.length()) {
+                        val b = badgesArr.optString(j).trim()
+                        if (b.isNotEmpty()) add(b)
                     }
                 }
-                add(
-                    PluginRepoEntryModel(
-                        id = row.optString("id", dl),
-                        name = row.optString("name", "未命名平台"),
-                        shortName = row.optString("shortName", row.optString("name", "未命名平台")),
-                        version = row.optString("version", "1.0.0"),
-                        installedVersion = row.optString("installedVersion", ""),
-                        description = row.optString("description", "按需下载至本地沙盒运行"),
-                        brandColor = row.optString("brandColor", "#5E9EFF").ifBlank { "#5E9EFF" },
-                        glyph = row.optString("glyph", "♪").ifBlank { "♪" },
-                        iconUrl = fullIcon,
-                        authBadges = badges,
-                        url = dl,
-                        sha256 = row.optString("sha256").ifBlank { null },
-                        installed = row.optBoolean("installed", false),
-                        updateAvailable = row.optBoolean("updateAvailable", false),
-                        enabled = row.optBoolean("enabled", false),
-                    ),
-                )
             }
+            add(
+                PluginRepoEntryModel(
+                    id = row.optString("id", dl),
+                    name = row.optString("name", "未命名平台"),
+                    shortName = row.optString("shortName", row.optString("name", "未命名平台")),
+                    version = row.optString("version", "1.0.0"),
+                    installedVersion = row.optString("installedVersion", ""),
+                    description = row.optString("description", "按需下载至本地沙盒运行"),
+                    brandColor = row.optString("brandColor", "#5E9EFF").ifBlank { "#5E9EFF" },
+                    glyph = row.optString("glyph", "♪").ifBlank { "♪" },
+                    iconUrl = fullIcon,
+                    authBadges = badges,
+                    url = dl,
+                    sha256 = row.optString("sha256").ifBlank { null },
+                    installed = row.optBoolean("installed", false),
+                    updateAvailable = row.optBoolean("updateAvailable", false),
+                    enabled = row.optBoolean("enabled", false),
+                ),
+            )
         }
     }
-    return BootstrapCatalogModel(configured, repoUrl, name, list, discoveryMode, disclaimerAccepted)
+    val model = BootstrapCatalogModel(configured, repoUrl, name, list.distinctBy { it.id }, discoveryMode, disclaimerAccepted)
+    return when {
+        root.optBoolean("stale") -> model.failed("Bridge 目录已过期").copy(stale = true)
+        root.optCleanString("error").isNotEmpty() -> model.failed("Bridge 获取目录失败")
+        else -> model.copy(fetchedAt = System.currentTimeMillis())
+    }
 }

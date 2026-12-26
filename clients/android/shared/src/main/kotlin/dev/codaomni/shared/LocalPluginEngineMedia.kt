@@ -54,7 +54,7 @@ suspend fun LocalPluginEngine.fetchRecommendBundle(pluginId: String? = null): Re
     val targets = if (filter.isEmpty() || filter.equals("aggregate", true)) {
         hosts
     } else {
-        hosts.filter { it.first.sourceId.equals(filter, true) || it.first.id.equals(filter, true) }
+        hosts.filter { it.first.sourceId.equals(filter, true) }
     }
 
     val perSource = targets.map { (rec, host) ->
@@ -142,13 +142,19 @@ suspend fun LocalPluginEngine.resolveAudio(
     quality: String = "lossless",
     allowCrossSourceFallback: Boolean = false,
     allowQualityDowngrade: Boolean = true,
+    tiers: List<String>? = null,
 ): ResolvedAudioModel? {
     val normQ = quality.trim().ifEmpty { "lossless" }
     var primaryResult: ResolvedAudioModel? = null
     val primaryPair = findHostForSource(song.sourceId)
+    suspend fun scriptAudio(): ResolvedAudioModel? {
+        if (!allowQualityDowngrade || song.sourceId == "local") return null
+        if (primaryPair == null && listInstalledSources().any { it.sourceId == song.sourceId }) return null
+        return withTimeoutOrNull(15_000L) { lxSources.resolve(song, normQ) }
+    }
     if (primaryPair == null) {
         if (!allowCrossSourceFallback) {
-            return ResolvedAudioModel(
+            return scriptAudio() ?: ResolvedAudioModel(
                 url = "",
                 qualityLabel = "暂不可播",
                 unavailable = true,
@@ -168,10 +174,14 @@ suspend fun LocalPluginEngine.resolveAudio(
                     song = song,
                     quality = normQ,
                     allowStandardFallback = allowQualityDowngrade,
+                    preferredTiers = tiers,
                     targetDurationMs = song.durationMs,
                 )
             }
         }
+        if (host.invalidated) return null
+        if (primaryResult == null) primaryResult = scriptAudio()
+        if (host.invalidated) return null
         if (!allowCrossSourceFallback) {
             return primaryResult ?: ResolvedAudioModel(
                 url = "",
@@ -245,9 +255,10 @@ private suspend fun invokeResolveAudio(
     quality: String,
     allowStandardFallback: Boolean = true,
     targetDurationMs: Long = 0L,
+    preferredTiers: List<String>? = null,
 ): ResolvedAudioModel? {
     val songObj = songToPluginJson(song)
-    val tiers = buildList {
+    val tiers = preferredTiers?.takeIf { allowStandardFallback } ?: buildList {
         add(quality)
         if (allowStandardFallback && quality != "standard") add("standard")
     }

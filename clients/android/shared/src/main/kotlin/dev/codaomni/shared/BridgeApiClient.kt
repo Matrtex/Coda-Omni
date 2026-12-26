@@ -18,6 +18,7 @@ class BridgeApiClient(
 ) {
     private var normalizedBase = initialBaseUrl.trim().trimEnd('/')
     val pluginEngine = LocalPluginEngine(storage)
+    @Volatile internal var remoteCatalog: BootstrapCatalogModel? = null
 
     @Volatile
     var remoteBridgeOnline: Boolean = false
@@ -26,6 +27,7 @@ class BridgeApiClient(
     var baseUrl: String
         get() = normalizedBase
         set(value) {
+            remoteCatalog = null
             normalizedBase = value.trim().trimEnd('/')
             remoteBridgeOnline = false
         }
@@ -93,13 +95,10 @@ class BridgeApiClient(
         }.getOrDefault(false)
     }
 
-    suspend fun installLxScript(code: String, filename: String = "custom-lx.js"): Boolean = withContext(Dispatchers.IO) {
-        if (!remoteBridgeOnline) return@withContext false
-        runCatching {
-            request("POST", "/api/lx-sources", JSONObject().put("code", code).put("filename", filename).toString())
-            true
-        }.getOrDefault(false)
-    }
+    internal val lxSources = pluginEngine.lxSources
+
+    suspend fun installLxScript(code: String, filename: String = "custom-lx.js"): Boolean =
+        importLxScript(code, filename).ok
 
     suspend fun fetchRecommend(): List<SongModel> = fetchRecommendBundle().tracks
 
@@ -299,13 +298,16 @@ class BridgeApiClient(
         quality: String = "lossless",
         allowQualityDowngrade: Boolean = true,
         allowCrossSourceFallback: Boolean = false,
+        tiers: List<String>? = null,
+        preferHighestAvailable: Boolean = false,
     ): ResolvedAudioModel? =
         withContext(Dispatchers.IO) {
             if (remoteBridgeOnline) {
                 return@withContext runCatching {
                     val body = JSONObject()
                         .put("song", songToJson(song))
-                        .put("quality", quality)
+                        .put("quality", if (preferHighestAvailable) null else quality)
+                        .put("preferHighestAvailable", preferHighestAvailable)
                         .put("allowQualityDowngrade", allowQualityDowngrade)
                         .put("allowCrossSourceFallback", allowCrossSourceFallback)
                     val (code, root) = requestMedia("/api/playback/resolve", body, acceptErrorBody = true)
@@ -353,7 +355,7 @@ class BridgeApiClient(
                     )
                 }.getOrNull()
             }
-            pluginEngine.resolveAudio(song, quality, allowCrossSourceFallback, allowQualityDowngrade)
+            pluginEngine.resolveAudio(song, quality, allowCrossSourceFallback, allowQualityDowngrade, tiers)
         }
 
     suspend fun resolveAudio(song: SongModel, quality: String = "lossless"): Pair<String, String>? =

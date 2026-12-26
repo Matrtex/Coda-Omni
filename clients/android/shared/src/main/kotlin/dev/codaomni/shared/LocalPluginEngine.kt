@@ -3,11 +3,14 @@
 package dev.codaomni.shared
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -17,16 +20,21 @@ import java.util.concurrent.ConcurrentHashMap
 class LocalPluginEngine(
     internal val storage: DirectStorage = MemoryDirectStorage(),
 ) {
+    val preferences = PlatformPreferences(storage)
+    internal val lxSources = LxRegistry(storage)
     private val hostMutex = Mutex()
     private val hosts = linkedMapOf<String, QuickJsPluginHost>()
     private val authInspectCache = ConcurrentHashMap<String, JSONObject>()
 
-    fun listInstalledPlugins(): List<InstalledLocalPlugin> = PluginZipInstaller.loadInstalledPlugins(storage)
+    internal fun listInstalledSources(): List<InstalledLocalPlugin> =
+        preferences.sorted(PluginZipInstaller.loadInstalledPlugins(storage)) { it.sourceId }
+
+    fun listInstalledPlugins(): List<InstalledLocalPlugin> = listInstalledSources().distinctBy { it.id }
 
     fun listPluginSummaries(): List<PluginSummaryModel> = listInstalledPlugins().map { p ->
         PluginSummaryModel(
             id = p.id,
-            name = p.name,
+            name = p.packageName,
             version = p.version,
             mode = p.mode,
             active = p.enabled,
@@ -35,23 +43,8 @@ class LocalPluginEngine(
 
     fun getHubUrl(): String = PluginZipInstaller.loadHubUrl(storage)
 
-    fun fetchBootstrap(refresh: Boolean = false): BootstrapCatalogModel {
-        val url = PluginZipInstaller.loadHubUrl(storage)
-        if (url.isBlank()) {
-            return CommunityPluginDiscovery.discover(storage, forceRefresh = refresh)
-        }
-        return runCatching { PluginZipInstaller.fetchHubCatalog(storage, url) }
-            .getOrDefault(
-                BootstrapCatalogModel(
-                    configured = true,
-                    repoUrl = url,
-                    catalogName = "自定义扩展目录",
-                    items = emptyList(),
-                    discoveryMode = "custom",
-                    disclaimerAccepted = CommunityPluginDiscovery.isDisclaimerAccepted(storage),
-                ),
-            )
-    }
+    fun fetchBootstrap(refresh: Boolean = false, job: kotlinx.coroutines.Job? = null): BootstrapCatalogModel =
+        CommunityPluginDiscovery.discover(storage, refresh, getHubUrl(), job)
 
     fun setBootstrapConfig(repoUrl: String, reset: Boolean = false): BootstrapCatalogModel {
         if (reset || repoUrl.isBlank()) {
@@ -59,7 +52,7 @@ class LocalPluginEngine(
             return CommunityPluginDiscovery.discover(storage, forceRefresh = true)
         }
         val normalized = PluginZipInstaller.normalizeCatalogUrl(repoUrl)
-        val catalog = PluginZipInstaller.fetchHubCatalog(storage, normalized)
+        val catalog = CommunityPluginDiscovery.discover(storage, true, normalized)
         PluginZipInstaller.saveHubUrl(storage, normalized)
         return catalog
     }
@@ -76,7 +69,7 @@ class LocalPluginEngine(
         val byId = catalog.items.associateBy { it.id }
         val installed = mutableListOf<String>()
         val errors = mutableListOf<String>()
-        for (id in ids) {
+        for (id in ids.distinct()) {
             val item = byId[id]
             if (item == null) {
                 errors.add("$id: 目录中未找到该插件")
@@ -87,7 +80,8 @@ class LocalPluginEngine(
                 continue
             }
             runCatching {
-                val rec = PluginZipInstaller.installFromUrl(storage, item.url, item.sha256)
+                check(!item.installed || !catalog.stale) { "目录已过期，请刷新后再更新" }
+                val rec = PluginZipInstaller.installFromUrl(storage, item.url, item.sha256, expectedId = item.id)
                 reloadHost(rec)
                 installed.add(rec.id)
             }.onFailure { err ->
@@ -97,8 +91,10 @@ class LocalPluginEngine(
         return installed to errors
     }
 
-    suspend fun installPluginFromUrl(url: String, sha256: String? = null): InstalledLocalPlugin {
-        val rec = PluginZipInstaller.installFromUrl(storage, url, sha256)
+    suspend fun installPluginFromUrl(
+        url: String, sha256: String? = null, expectedId: String? = null, progress: ((Long, Long) -> Unit)? = null,
+    ): InstalledLocalPlugin {
+        val rec = PluginZipInstaller.installFromUrl(storage, url, sha256, progress, expectedId)
         reloadHost(rec)
         return rec
     }
@@ -109,68 +105,77 @@ class LocalPluginEngine(
         return rec
     }
 
-    suspend fun uninstallPlugin(pluginId: String): Boolean {
-        val existing = listInstalledPlugins().firstOrNull { it.id == pluginId || it.sourceId == pluginId }
-        val targetId = existing?.id ?: pluginId
+    private val pendingQr = mutableMapOf<String, QuickJsPluginHost>()
+
+    private suspend fun retire(ids: Set<String>) {
+        val obsolete = ids.flatMap { id ->
+            authInspectCache.remove(id)
+            listOfNotNull(hosts.remove(id), pendingQr.remove(id))
+        }
+        obsolete.forEach { it.invalidate() }
+        withContext(NonCancellable) { obsolete.forEach { it.close() } }
+    }
+
+    suspend fun uninstallPlugin(pluginId: String): Boolean = hostMutex.withLock {
+        val installed = listInstalledSources()
+        val pkg = installed.find { it.id == pluginId } ?: installed.find { it.sourceId == pluginId } ?: return false
+        retire(installed.filter { it.id == pkg.id }.map { it.sourceId }.toSet())
+        PluginZipInstaller.uninstall(storage, pkg.id)
+    }
+
+    private suspend fun changeMode(mode: String, matches: (InstalledLocalPlugin) -> Boolean): Boolean = hostMutex.withLock {
+        val list = listInstalledSources()
+        val selected = list.filter(matches)
+        if (selected.isEmpty()) return false
+        retire(selected.map { it.sourceId }.toSet())
+        PluginZipInstaller.saveInstalledPlugins(storage, list.map { if (matches(it)) it.copy(mode = mode) else it })
+        true
+    }
+
+    suspend fun setPluginMode(pluginId: String, mode: String) = changeMode(mode) { it.id == pluginId }
+
+    suspend fun togglePlatform(sourceId: String, enabled: Boolean) =
+        changeMode(if (enabled) "enabled" else "disabled") { it.sourceId == sourceId }
+
+    private suspend fun reloadHost(rec: InstalledLocalPlugin) {
+        val records = listInstalledSources().filter { it.id == rec.id }
         hostMutex.withLock {
-            hosts.remove(targetId)?.close()
+            retire((hosts.values + pendingQr.values).filter { it.plugin.id == rec.id }.map { it.plugin.sourceId }.toSet())
         }
-        existing?.let { authInspectCache.remove(it.sourceId) }
-        return PluginZipInstaller.uninstall(storage, targetId)
-    }
-
-    suspend fun setPluginMode(pluginId: String, mode: String): Boolean {
-        val list = listInstalledPlugins().toMutableList()
-        val idx = list.indexOfFirst { it.id == pluginId || it.sourceId == pluginId }
-        if (idx < 0) return false
-        val updated = list[idx].copy(mode = mode)
-        list[idx] = updated
-        PluginZipInstaller.saveInstalledPlugins(storage, list)
-        if (!updated.enabled) {
-            hostMutex.withLock { hosts.remove(updated.id)?.close() }
-        }
-        return true
-    }
-
-    suspend fun togglePlatform(sourceId: String, enabled: Boolean): Boolean =
-        setPluginMode(sourceId, if (enabled) "enabled" else "disabled")
-
-    internal suspend fun reloadHost(rec: InstalledLocalPlugin) {
-        hostMutex.withLock {
-            hosts.remove(rec.id)?.close()
-        }
-        authInspectCache.remove(rec.sourceId)
-        if (rec.enabled) {
-            val host = getOrBootHost(rec)
-            restoreSavedSession(host, rec.sourceId)
+        for (source in records.filter { it.enabled }) {
+            val host = getOrBootHost(source)
+            restoreSavedSession(host, source.sourceId)
         }
     }
 
-    internal suspend fun getOrBootHost(rec: InstalledLocalPlugin): QuickJsPluginHost {
+    private suspend fun getOrBootHost(rec: InstalledLocalPlugin): QuickJsPluginHost {
         val host = hostMutex.withLock {
-            hosts.getOrPut(rec.id) { QuickJsPluginHost(rec, storage) }
+            check(rec in listInstalledSources()) { "插件状态已变更" }
+            hosts.getOrPut(rec.sourceId) { QuickJsPluginHost(rec, storage) }
         }
         host.ensureBooted()
         return host
     }
 
-    internal suspend fun findHostForSource(sourceId: String, includeDisabled: Boolean = false): Pair<InstalledLocalPlugin, QuickJsPluginHost>? {
-        val rec = listInstalledPlugins().firstOrNull {
-            (it.sourceId.equals(sourceId, true) || it.id.equals(sourceId, true)) && (includeDisabled || it.enabled)
+    internal suspend fun findHostForSource(sourceId: String, signingIn: Boolean = false): Pair<InstalledLocalPlugin, QuickJsPluginHost>? {
+        val rec = listInstalledSources().firstOrNull {
+            it.sourceId.equals(sourceId, true) && it.enabled
         } ?: return null
-        val host = getOrBootHost(rec)
-        restoreSavedSession(host, rec.sourceId)
-        return rec to host
+        return runCatching {
+            val host = getOrBootHost(rec)
+            if (!restoreSavedSession(host, rec.sourceId) && !signingIn && loadAuthSession(rec.sourceId) != null) return null
+            rec to host
+        }.getOrNull()
     }
 
     internal suspend fun enabledHosts(): List<Pair<InstalledLocalPlugin, QuickJsPluginHost>> = coroutineScope {
-        listInstalledPlugins()
+        listInstalledSources()
             .filter { it.enabled }
             .map { rec ->
                 async(Dispatchers.IO) {
                     runCatching {
                         val host = getOrBootHost(rec)
-                        restoreSavedSession(host, rec.sourceId)
+                        if (!restoreSavedSession(host, rec.sourceId) && loadAuthSession(rec.sourceId) != null) return@async null
                         rec to host
                     }.getOrNull()
                 }
@@ -179,18 +184,24 @@ class LocalPluginEngine(
             .filterNotNull()
     }
 
-    private val restoredSessions = ConcurrentHashMap.newKeySet<String>()
+    private suspend fun restoreSavedSession(host: QuickJsPluginHost, sourceId: String): Boolean =
+        host.sessionMutex.withLock {
+            if (host.sessionRestored) return@withLock true
+            val cred = loadAuthSession(sourceId)?.optCleanStringOrNull("credential") ?: return@withLock false
+            val restored = runCatching {
+                host.invoke(sourceId, "auth@1", "restoreSession", JSONArray().put(JSONObject().put("cookie", cred)))
+            }
+            currentCoroutineContext().ensureActive()
+            host.sessionRestored = restored.isSuccess && acceptedRestore(restored.getOrNull())
+            host.sessionRestored
+        }
 
-    private suspend fun restoreSavedSession(host: QuickJsPluginHost, sourceId: String) {
-        val session = loadAuthSession(sourceId) ?: return
-        val cred = session.optCleanString("credential").ifBlank { return }
-        val key = "${host.plugin.id}:$sourceId:${cred.hashCode()}"
-        if (!restoredSessions.add(key)) return
-        val ok = runCatching {
-            host.invoke(sourceId, "auth@1", "restoreSession", JSONArray().put(JSONObject().put("cookie", cred)))
-            true
-        }.getOrDefault(false)
-        if (!ok) restoredSessions.remove(key)
+    private fun acceptedRestore(reply: Any?): Boolean {
+        // 契约允许无返回值。显式拒绝、异常与无返回值的成功恢复需分开处理。
+        if (reply == false) return false
+        if (reply !is JSONObject) return true
+        return listOf("ok", "success", "loggedIn", "valid").none { reply.opt(it) == false } &&
+            reply.optCleanString("status") !in setOf("error", "failed", "expired", "denied")
     }
 
     private fun loadAuthSession(sourceId: String): JSONObject? {
@@ -206,23 +217,20 @@ class LocalPluginEngine(
         if (profile != null) obj.put("profile", profile)
         if (membership != null) obj.put("membership", membership)
         storage.putString("coda_plugin_auth_$sourceId", obj.toString())
-        restoredSessions.removeIf { it.contains(":$sourceId:") }
     }
 
     suspend fun listPlatformAccounts(): List<PlatformAccountModel> = coroutineScope {
-        val installed = listInstalledPlugins()
+        val installed = listInstalledSources()
         installed.map { rec ->
             async(Dispatchers.IO) {
-                val inspect = if (rec.enabled) {
-                    authInspectCache[rec.sourceId] ?: runCatching {
-                        val host = getOrBootHost(rec)
-                        restoreSavedSession(host, rec.sourceId)
-                        host.inspectAuth(rec.sourceId).also { authInspectCache[rec.sourceId] = it }
-                    }.getOrDefault(JSONObject())
-                } else {
-                    authInspectCache[rec.sourceId] ?: JSONObject()
-                }
-                val session = loadAuthSession(rec.sourceId)
+                var restored = false
+                val inspect = if (rec.enabled) runCatching {
+                    val host = getOrBootHost(rec)
+                    restored = restoreSavedSession(host, rec.sourceId)
+                    authInspectCache[rec.sourceId] ?: host.inspectAuth(rec.sourceId).also { authInspectCache[rec.sourceId] = it }
+                }.getOrDefault(JSONObject()) else JSONObject()
+                val saved = loadAuthSession(rec.sourceId)
+                val session = saved.takeIf { restored }
                 val prof = session?.optJSONObject("profile")
                 val mem = session?.optJSONObject("membership")
                 val channelsArr = inspect.optJSONArray("qrChannels")
@@ -248,6 +256,9 @@ class LocalPluginEngine(
                     order = rec.order,
                     enabled = rec.enabled,
                     supported = inspect.optBoolean("supported", false),
+                    sessionError = if (rec.enabled && saved != null && !restored) "会话恢复失败，请重新登录" else null,
+                    installedVersion = rec.version,
+                    qualities = readSourceQualities(rec),
                     loggedIn = session != null && session.optCleanString("credential").isNotBlank(),
                     supportsQr = inspect.optBoolean("qr", false),
                     supportsSms = inspect.optBoolean("sms", false),
@@ -273,53 +284,72 @@ class LocalPluginEngine(
     }
 
     suspend fun createQrLogin(sourceId: String, channel: String? = null): QrSessionModel? {
-        val (rec, host) = findHostForSource(sourceId) ?: return null
-        val args = JSONArray().apply {
-            if (!channel.isNullOrBlank()) put(channel)
+        // 换码使用独立临时实例，避免插件在 checkLogin 中提前修改当前账号或 Cookie。
+        val host = hostMutex.withLock {
+            val rec = listInstalledSources().find { it.sourceId == sourceId && it.enabled } ?: return null
+            pendingQr.remove(sourceId)?.let { it.invalidate(); it.close() }
+            val temporary = MemoryDirectStorage()
+            storage.getString("coda_device_id_v1")?.let { temporary.putString("coda_device_id_v1", it) }
+            QuickJsPluginHost(rec, temporary).also { pendingQr[sourceId] = it }
         }
-        val res = runCatching { host.invoke(rec.sourceId, "auth@1", "createQr", args) as? JSONObject }.getOrNull() ?: return null
-        val key = res.optString("key").ifBlank { res.optString("token") }
-        if (key.isBlank()) return null
+        val args = JSONArray().apply { if (!channel.isNullOrBlank()) put(channel) }
+        val res = runCatching { host.invoke(sourceId, "auth@1", "createQr", args) as? JSONObject }.getOrNull()
+        if (!currentCoroutineContext().isActive) {
+            discardQr(host)
+            currentCoroutineContext().ensureActive()
+        }
+        val key = res?.optCleanString("key")?.ifBlank { res.optCleanString("token") }.orEmpty()
+        if (res == null || key.isBlank() || host.invalidated) {
+            discardQr(host)
+            return null
+        }
+        host.qrKey = key
         return QrSessionModel(
-            key = key,
-            url = res.optString("url").ifBlank { null },
-            imageBase64 = res.optString("imageBase64").ifBlank { res.optString("qrImageBase64") }.ifBlank { null },
-            prompt = res.optString("prompt").ifBlank { null },
+            key, res.optCleanStringOrNull("url"),
+            res.optCleanStringOrNull("imageBase64") ?: res.optCleanStringOrNull("qrImageBase64"),
+            res.optCleanStringOrNull("prompt"),
         )
     }
 
-    suspend fun pollQrLogin(sourceId: String, key: String): QrPollModel? {
-        val (rec, host) = findHostForSource(sourceId) ?: return null
-        val res = runCatching {
-            host.invoke(rec.sourceId, "auth@1", "checkLogin", JSONArray().put(key)) as? JSONObject
-        }.getOrNull() ?: return null
-        val status = res.optString("status", "waiting")
-        if (status == "confirmed" || status == "success") {
-            val cred = extractCookieCredential(res)
-            if (cred.isNotBlank()) {
-                runCatching {
-                    host.invoke(rec.sourceId, "auth@1", "restoreSession", JSONArray().put(JSONObject().put("cookie", cred)))
-                }
-            }
-            val profile = fetchProfileSafe(host, rec.sourceId, cred) ?: res.optJSONObject("profile")
-            val membership = fetchMembershipSafe(host, rec.sourceId, cred) ?: res.optJSONObject("membership")
-            if (cred.isNotBlank()) saveAuthSession(rec.sourceId, cred, profile, membership)
-            return QrPollModel(
-                "confirmed",
-                profile?.optString("nickname")?.ifBlank { res.optString("nickname").ifBlank { "已认证听友" } } ?: "已认证听友",
-                "登录成功",
-            )
+    private suspend fun discardQr(host: QuickJsPluginHost) = withContext(NonCancellable) {
+        hostMutex.withLock {
+            if (pendingQr.remove(host.plugin.sourceId, host)) host.close()
         }
-        return QrPollModel(status, res.optString("nickname").ifBlank { null }, res.optString("message").ifBlank { null })
+    }
+
+    suspend fun pollQrLogin(sourceId: String, key: String): QrPollModel? {
+        val host = hostMutex.withLock { pendingQr[sourceId]?.takeIf { it.qrKey == key && key.isNotBlank() } }
+            ?: return QrPollModel("expired", message = "二维码已失效，请刷新")
+        val res = runCatching {
+            host.invoke(sourceId, "auth@1", "checkLogin", JSONArray().put(key)) as? JSONObject
+        }.getOrNull() ?: return QrPollModel("error", message = "扫码确认失败，请刷新重试")
+        val status = res.optCleanString("status", "waiting")
+        if (status != "confirmed" && status != "success") {
+            if (status in listOf("expired", "cancelled", "error")) discardQr(host)
+            return QrPollModel(status, message = res.optCleanStringOrNull("message"))
+        }
+        return try {
+            val result = finalizeCredentialLogin(host, sourceId, res, requireRestore = true, qr = true)
+            if (result.ok) QrPollModel("confirmed", result.nickname, "会话已恢复，正在同步资料库")
+            else QrPollModel("error", message = result.message.ifBlank { "会话恢复失败，请刷新重试" })
+        } finally {
+            discardQr(host)
+        }
     }
 
     suspend fun cancelQrLogin(sourceId: String, key: String) {
-        val (rec, host) = findHostForSource(sourceId) ?: return
-        runCatching { host.invoke(rec.sourceId, "auth@1", "cancelQr", JSONArray().put(key)) }
+        val host = hostMutex.withLock {
+            pendingQr[sourceId]?.takeIf { it.qrKey == key }?.also { pendingQr.remove(sourceId) }
+        } ?: return
+        try {
+            runCatching { host.invoke(sourceId, "auth@1", "cancelQr", JSONArray().put(key)) }
+        } finally {
+            withContext(NonCancellable) { host.close() }
+        }
     }
 
     suspend fun sendSmsCode(sourceId: String, phone: String, countryCode: String): AuthActionResult {
-        val (rec, host) = findHostForSource(sourceId) ?: return AuthActionResult(false, message = "未安装该平台插件")
+        val (rec, host) = findHostForSource(sourceId, signingIn = true) ?: return AuthActionResult(false, message = "未安装该平台插件")
         return runCatching {
             val payload = JSONObject().put("phone", phone.trim()).put("countryCode", countryCode.trim().ifEmpty { "86" })
             host.invoke(rec.sourceId, "auth@1", "sendSmsCode", JSONArray().put(payload))
@@ -328,7 +358,7 @@ class LocalPluginEngine(
     }
 
     suspend fun smsLogin(sourceId: String, phone: String, code: String, countryCode: String): AuthActionResult {
-        val (rec, host) = findHostForSource(sourceId) ?: return AuthActionResult(false, message = "未安装该平台插件")
+        val (rec, host) = findHostForSource(sourceId, signingIn = true) ?: return AuthActionResult(false, message = "未安装该平台插件")
         return runCatching {
             val payload = JSONObject()
                 .put("phone", phone.trim())
@@ -340,7 +370,7 @@ class LocalPluginEngine(
     }
 
     suspend fun passwordLogin(sourceId: String, account: String, password: String, countryCode: String): AuthActionResult {
-        val (rec, host) = findHostForSource(sourceId) ?: return AuthActionResult(false, message = "未安装该平台插件")
+        val (rec, host) = findHostForSource(sourceId, signingIn = true) ?: return AuthActionResult(false, message = "未安装该平台插件")
         return runCatching {
             val payload = JSONObject()
                 .put("phone", account.trim())
@@ -353,7 +383,7 @@ class LocalPluginEngine(
     }
 
     suspend fun cookieLogin(sourceId: String, cookie: String, expected: PlatformAccountModel? = null): String? {
-        val (rec, host) = findHostForSource(sourceId) ?: return null
+        val (rec, host) = findHostForSource(sourceId, signingIn = true) ?: return null
         val clean = cookie.trim()
         if (clean.isEmpty()) return null
         if (expected != null && (expected.pluginId != rec.id || expected.sourceId != rec.sourceId ||
@@ -385,12 +415,10 @@ class LocalPluginEngine(
 
     private fun extractCookieCredential(res: JSONObject?): String {
         if (res == null) return ""
-        val nested = res.optJSONObject("credentials")
-        if (nested != null) {
-            val ck = nested.optString("cookie").ifBlank { nested.optString("token") }
-            if (ck.isNotBlank()) return ck
-        }
-        return res.optString("credential").ifBlank { res.optString("cookie") }
+        fun JSONObject.value(key: String) = (opt(key) as? String)?.trim()?.takeUnless { it.equals("null", true) }.orEmpty()
+        val nested = res.optJSONObject("credentials") ?: res.optJSONObject("credential")
+        return nested?.value("cookie").orEmpty().ifBlank { nested?.value("token").orEmpty() }
+            .ifBlank { res.value("credential") }.ifBlank { res.value("cookie") }.ifBlank { res.value("token") }
     }
 
     private suspend fun finalizeCredentialLogin(
@@ -399,23 +427,31 @@ class LocalPluginEngine(
         res: JSONObject?,
         fallbackCredential: String = "",
         requireRestore: Boolean = false,
+        qr: Boolean = false,
     ): AuthActionResult {
         val cred = extractCookieCredential(res).ifBlank { fallbackCredential }
-        if (cred.isBlank()) return AuthActionResult(false, message = res?.optString("message").orEmpty().ifBlank { "未返回有效登录凭据" })
+        if (cred.isBlank()) return AuthActionResult(false, message = "未返回有效登录凭据，请重新授权")
         currentCoroutineContext().ensureActive()
         val restored = runCatching {
             host.invoke(sourceId, "auth@1", "restoreSession", JSONArray().put(JSONObject().put("cookie", cred)))
         }
         val reply = restored.getOrNull()
-        if (requireRestore && (restored.isFailure || reply == false || (reply is JSONObject && reply.opt("ok") == false))) {
-            return AuthActionResult(false)
+        if ((requireRestore && restored.isFailure) || !acceptedRestore(reply)) {
+            return AuthActionResult(false, message = "会话恢复失败，请重新授权")
         }
         val profile = fetchProfileSafe(host, sourceId, cred) ?: res?.optJSONObject("profile")
+            ?: res?.optCleanStringOrNull("nickname")?.let { JSONObject().put("nickname", it).put("avatarUrl", res.optCleanString("avatarUrl")) }
         val membership = fetchMembershipSafe(host, sourceId, cred) ?: res?.optJSONObject("membership")
         // 等待网络验证期间插件可能已被卸载、替换或停用，旧实例不能写回授权。
         hostMutex.withLock {
             currentCoroutineContext().ensureActive()
-            if (hosts[host.plugin.id] !== host) return AuthActionResult(false)
+            if (qr) {
+                if (!pendingQr.remove(sourceId, host)) return AuthActionResult(false)
+                retire(setOf(sourceId))
+                host.attachStorage(storage)
+                hosts[sourceId] = host
+            } else if (hosts[sourceId] !== host) return AuthActionResult(false)
+            host.sessionRestored = true
             saveAuthSession(sourceId, cred, profile, membership)
         }
         val nick = profile?.optString("nickname")?.ifBlank { res?.optString("nickname").orEmpty() }
@@ -433,13 +469,12 @@ class LocalPluginEngine(
         return runCatching { host.invoke(sourceId, "auth@1", "getMembership", args) as? JSONObject }.getOrNull()
     }
 
-    suspend fun logout(sourceId: String) {
-        val pair = findHostForSource(sourceId)
-        if (pair != null) {
-            val (rec, host) = pair
-            runCatching { host.invoke(rec.sourceId, "auth@1", "logout", JSONArray()) }
-            restoredSessions.removeIf { it.startsWith("${rec.id}:${rec.sourceId}:") }
-        }
-        storage.remove("coda_plugin_auth_$sourceId")
+    suspend fun logout(sourceId: String) = hostMutex.withLock {
+        val rec = listInstalledSources().find { it.sourceId == sourceId } ?: return@withLock
+        val host = hosts[sourceId]
+        pendingQr.remove(sourceId)?.let { it.invalidate(); it.close() }
+        if (host != null) runCatching { host.invoke(sourceId, "auth@1", "logout") }
+        retire(setOf(sourceId))
+        PluginZipInstaller.clearSourceState(storage, rec)
     }
 }

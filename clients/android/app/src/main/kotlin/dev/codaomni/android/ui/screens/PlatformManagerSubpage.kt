@@ -77,7 +77,12 @@ internal fun PlatformManagerSubpage(
     onPushSync: () -> Unit,
     onPullSync: () -> Unit,
     onInstallPluginUrl: (String) -> Unit,
-    onInstallLxScript: (String) -> Unit,
+    bridge: dev.codaomni.shared.BridgeApiClient,
+    progress: dev.codaomni.shared.PackageProgress?,
+    messages: Map<String, String>,
+    onMove: (String, Int) -> Unit,
+    onToggle: (PlatformAccountModel) -> Unit,
+    onRetry: () -> Unit,
     onTogglePluginMode: (PluginSummaryModel) -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -103,6 +108,12 @@ internal fun PlatformManagerSubpage(
                     onHubUrlChange = onHubUrlChange,
                     catalog = hubCatalog,
                     installedAccounts = platforms,
+                    preferences = bridge.pluginEngine.preferences,
+                    progress = progress,
+                    messages = messages,
+                    onMove = onMove,
+                    onToggle = onToggle,
+                    onRetry = onRetry,
                     busyPluginId = busyPluginId,
                     isLight = isLight,
                     spec = spec,
@@ -171,14 +182,14 @@ internal fun PlatformManagerSubpage(
                         onPushSync = onPushSync,
                         onPullSync = onPullSync,
                         onInstallPluginUrl = onInstallPluginUrl,
-                        onInstallLxScript = onInstallLxScript,
+                        bridge = bridge,
                         onTogglePluginMode = onTogglePluginMode,
                     )
                 }
             }
 
             item(key = "mgr-bottom-pad") {
-                Spacer(modifier = Modifier.height(bottomPad))
+                Spacer(modifier = Modifier.height(bottomPad + 24.dp))
             }
         }
     }

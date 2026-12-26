@@ -200,6 +200,7 @@ internal object DirectHttp {
         followRedirects: Boolean = true,
         insecureLocalTls: Boolean = false,
         onOpen: ((HttpURLConnection) -> Unit)? = null,
+        progress: ((Long, Long) -> Unit)? = null,
     ): DirectHttpResponse? = runCatching {
         val parsedUrl = URL(url)
         val conn = (parsedUrl.openConnection() as HttpURLConnection).apply {
@@ -237,6 +238,7 @@ internal object DirectHttp {
                     val n = input.read(buf)
                     if (n <= 0) break
                     out.write(buf, 0, n)
+                    progress?.invoke(out.size().toLong(), conn.contentLengthLong)
                 }
                 out.toByteArray()
             } ?: ByteArray(0)
