@@ -277,9 +277,10 @@ class LocalPluginEngine(
                     webLoginTokenLabel = inspect.optCleanStringOrNull("webLoginTokenLabel"),
                     loginButtonLabel = inspect.optCleanStringOrNull("loginButtonLabel"),
                     hasLibrary = inspect.optBoolean("hasLibrary", false),
-                    accountId = prof?.optCleanString("id").orEmpty(),
                     supportsSetLiked = inspect.optBoolean("supportsSetLiked"),
                     nickname = prof?.optCleanString("nickname").orEmpty(),
+                    accountId = prof?.optCleanString("id", prof.optCleanString("userId")).orEmpty()
+                        .ifEmpty { session?.optCleanString("updatedAt").orEmpty().let { if (it.isEmpty()) "" else "session-$it" } },
                     avatarUrl = DirectHttp.normalizeHttpsUrl(rawAvatar),
                     membershipLabel = mem?.optCleanString("label").orEmpty(),
                     qrChannels = channels,

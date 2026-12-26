@@ -48,66 +48,6 @@ suspend fun LocalPluginEngine.fetchHotSearchKeywords(sourceId: String = "aggrega
     seen.toMutableList().apply { shuffle() }.take(24)
 }
 
-suspend fun LocalPluginEngine.fetchRecommendBundle(pluginId: String? = null): RecommendBundleModel = coroutineScope {
-    val hosts = enabledHosts()
-    val filter = pluginId?.trim().orEmpty()
-    val targets = if (filter.isEmpty() || filter.equals("aggregate", true)) {
-        hosts
-    } else {
-        hosts.filter { it.first.sourceId.equals(filter, true) }
-    }
-
-    val perSource = targets.map { (rec, host) ->
-        async(Dispatchers.IO) {
-            withTimeoutOrNull(ENGINE_FEED_TIMEOUT_MS) {
-                val res: JSONObject = when {
-                    host.hasCapability(rec.sourceId, "recommendations@1") -> runCatching {
-                        host.invoke(rec.sourceId, "recommendations@1", "getRecommendations", JSONArray()) as? JSONObject
-                    }.getOrNull()
-                    host.hasCapability(rec.sourceId, "explore@1") -> runCatching {
-                        host.invoke(rec.sourceId, "explore@1", "getRecommend", JSONArray()) as? JSONObject
-                    }.getOrNull()
-                    host.hasCapability(rec.sourceId, "recommend@1") -> runCatching {
-                        host.invoke(rec.sourceId, "recommend@1", "getHome", JSONArray()) as? JSONObject
-                    }.getOrNull()
-                    else -> null
-                } ?: return@withTimeoutOrNull null
-
-                val tList = res.optJSONArray("tracks")?.let { arr ->
-                    buildList { for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(parsePluginSong(it, rec.sourceId)) } }.shuffled()
-                } ?: res.optJSONArray("songs")?.let { arr ->
-                    buildList { for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { add(parsePluginSong(it, rec.sourceId)) } }.shuffled()
-                }.orEmpty()
-
-                val pPersonal = mutableListOf<PlaylistItemModel>()
-                val pPublic = mutableListOf<PlaylistItemModel>()
-                res.optJSONArray("playlists")?.let { pArr ->
-                    for (i in 0 until pArr.length()) {
-                        val pl = parsePluginPlaylist(pArr.optJSONObject(i), rec) ?: continue
-                        if (pl.isPersonalized) pPersonal.add(pl) else pPublic.add(pl)
-                    }
-                }
-
-                val aList = res.optJSONArray("albums")?.let { aArr ->
-                    buildList { for (i in 0 until aArr.length()) parsePluginAlbum(aArr.optJSONObject(i), rec.sourceId)?.let { add(it) } }.shuffled()
-                }.orEmpty()
-                Triple(tList, pPersonal to pPublic, aList)
-            }
-        }
-    }.awaitAll().filterNotNull()
-
-    val trackBuckets = perSource.map { it.first }.filter { it.isNotEmpty() }
-    val personalPlaylists = perSource.flatMap { it.second.first }
-    val publicPlaylistBuckets = perSource.map { it.second.second.shuffled() }.filter { it.isNotEmpty() }
-    val albumBuckets = perSource.map { it.third }.filter { it.isNotEmpty() }
-
-    RecommendBundleModel(
-        tracks = interleaveBuckets(trackBuckets).take(48),
-        playlists = (personalPlaylists + interleaveBuckets(publicPlaylistBuckets)).take(30),
-        albums = interleaveBuckets(albumBuckets).take(24),
-    )
-}
-
 suspend fun LocalPluginEngine.searchSongs(keyword: String, sourceId: String = "aggregate"): List<SongModel> = coroutineScope {
     val kw = keyword.trim()
     if (kw.isEmpty()) return@coroutineScope emptyList()

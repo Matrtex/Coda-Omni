@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.codaomni.android.storage.AndroidLocalStore
+import dev.codaomni.android.ui.components.AlbumWallFilter
+import dev.codaomni.android.ui.components.AlbumWallPosition
 import dev.codaomni.android.ui.components.ScrollPositionRegistry
 import dev.codaomni.shared.AlbumItemModel
 import dev.codaomni.shared.ArtistItemModel
@@ -15,18 +17,23 @@ import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.RecommendBundleModel
+import dev.codaomni.shared.RecommendationShelf
+import dev.codaomni.shared.SearchBundleResult
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.aggregateSearchBundleStreaming
 import dev.codaomni.shared.fetchBootstrap
 import dev.codaomni.shared.PackageProgress
 import dev.codaomni.shared.PluginRepoEntryModel
 import dev.codaomni.shared.downloadPackages
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import dev.codaomni.shared.recommendations
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 
 @Stable
-class AppFeedState(store: AndroidLocalStore) {
+class AppFeedState(private val store: AndroidLocalStore) {
     internal val library = AccountLibraryState(store.loadLocalLikes(), store.loadLegacyLikes(), store::saveLocalLikes).apply {
         select(dev.codaomni.shared.LikeSort.entries.firstOrNull { it.name == store.getString("likes_sort") }
             ?: dev.codaomni.shared.LikeSort.NEWEST)
@@ -37,32 +44,31 @@ class AppFeedState(store: AndroidLocalStore) {
 
     fun clearAccountCaches() {
         accountRevision++
-        homeReqSeq.incrementAndGet()
         discoverReqSeq.incrementAndGet()
-        searchWallExtraAlbums = emptyList()
-        hotKeywordsCache.clear()
         discoverInitialized = false
         discoverSongs = emptyList()
         discoverArtists = emptyList()
         discoverAlbums = emptyList()
         details.clear()
-        homeSourceCache.clear()
-        homeBundle = RecommendBundleModel()
-        homeLoading = true
-        homeRefreshing = false
+        cachedSearch = emptyList()
+        hotKeywordsCache.clear()
+        home.clear()
+        wallPositions.clear()
+        searchWallExtraAlbums = emptyList()
+        store.remove("home_bundle_snapshot_v1")
     }
 
     // 全应用横/纵向滚动位置持久化注册表
     val scrollRegistry = ScrollPositionRegistry()
 
     // 主页持久化状态（跨 Tab 切换保持滚动与数据，支持按源缓存瞬切与冷启动快照瞬显）
-    var homeSourceId by mutableStateOf("aggregate")
-    var homeBundle by mutableStateOf(RecommendBundleModel())
+    internal val home = HomeRecommendations()
+    val homeSourceId get() = home.source
+    val homeBundle get() = home.bundle
     val homeUserPlaylists: List<PlaylistItemModel>
         get() = library.playlists.filter { homeSourceId == "aggregate" || it.sourceId.equals(homeSourceId, true) }
-    var homeLoading by mutableStateOf(true)
-    var homeRefreshing by mutableStateOf(false)
-    var homeInitialized by mutableStateOf(false)
+    val homeLoading get() = home.loading
+    val homeRefreshing get() = home.refreshing
 
     // 社区扩展目录持久化状态（进入「我的」首帧即显零空白）
     var hubCatalog by mutableStateOf(BootstrapCatalogModel(false))
@@ -107,79 +113,84 @@ class AppFeedState(store: AndroidLocalStore) {
     var discoverInitialized by mutableStateOf(false)
 
     // 搜索页无限二维专辑墙扩展发现池与随机重排种子
+    private val wallPositions = mutableMapOf<String, AlbumWallPosition>()
+    fun wallPosition(id: String) = wallPositions.getOrPut(id) { AlbumWallPosition() }
+    fun shuffleWall() {
+        wallPositions.clear()
+        searchWallSeed++
+    }
+
     var searchWallExtraAlbums by mutableStateOf<List<AlbumItemModel>>(emptyList())
     var searchWallSeed by mutableStateOf(0)
-    private var searchWallLoadingMore = false
+    private val wallRequests = mutableSetOf<String>()
     private var searchWallSeedCursor = 0
     private var lastSearchWallFetchMs = 0L
 
-    // 主页与热搜词按源缓存，详情数据绑定到各自的返回栈条目。
-    private val homeSourceCache = HashMap<String, RecommendBundleModel>()
     internal val details = DetailNavigation()
     private val hotKeywordsCache = HashMap<String, List<String>>()
 
-    private val homeReqSeq = AtomicLong(0L)
-    private val discoverReqSeq = AtomicLong(0L)
+    var primarySearchSource by mutableStateOf(store.getString("search_primary").orEmpty())
+        private set
+    var history by mutableStateOf(store.getString("search_history").orEmpty().lines().filter { it.isNotBlank() })
+        private set
+    var cachedSearch by mutableStateOf(emptyList<String>())
+        private set
 
-    fun seedHomeFromDiskSnapshot(snapshot: RecommendBundleModel?) {
-        if (snapshot == null || homeInitialized) return
-        homeBundle = snapshot
-        homeLoading = false
+    fun setSearchPriority(id: String) {
+        primarySearchSource = if (primarySearchSource == id) "" else id
+        store.putString("search_primary", primarySearchSource)
     }
 
-    fun getCachedHotKeywords(sourceId: String): List<String>? = hotKeywordsCache[sourceId]
+    fun recordSearch(query: String) {
+        history = (listOf(query) + history).distinctBy { it.lowercase() }.take(40)
+        store.putString("search_history", history.joinToString("\n"))
+    }
+
+    fun cacheSearch(batch: SearchBundleResult) {
+        cachedSearch = (batch.artists.map { it.name } + batch.albums.map { it.name } +
+            batch.songs.flatMap { listOf(it.title, it.artistText, it.albumName) } + cachedSearch)
+            .distinctBy { it.lowercase() }.take(500)
+    }
+
+    private val discoverReqSeq = AtomicLong(0L)
+
+    fun getCachedHotKeywords(sourceId: String): List<String>? =
+        hotKeywordsCache[sourceId] ?: store.getString("hot:$sourceId")?.lines()
 
     suspend fun fetchSearchHotKeywordsCached(bridge: BridgeApiClient, sourceId: String): List<String> {
+        if (sourceId == "library") return emptyList()
         hotKeywordsCache[sourceId]?.takeIf { it.isNotEmpty() }?.let { return it }
         val loaded = runCatching { bridge.fetchHotSearchKeywords(sourceId) }.getOrDefault(emptyList())
         if (loaded.isNotEmpty()) {
             hotKeywordsCache[sourceId] = loaded
+            store.putString("hot:$sourceId", loaded.joinToString("\n"))
         }
-        return loaded
+        return loaded.ifEmpty { getCachedHotKeywords(sourceId).orEmpty() }
     }
 
     /** 首页切换只刷新推荐，账号资料库按登录会话独立同步。 */
-    suspend fun loadHomeAtomically(
+    suspend fun loadHome(
         bridge: BridgeApiClient,
         authPlatforms: List<PlatformAccountModel>,
         sourceId: String = homeSourceId,
         forceRefresh: Boolean = false,
-        onSnapshotReady: ((RecommendBundleModel) -> Unit)? = null,
     ) {
-        val validSource = if (sourceId == "aggregate" ||
-            authPlatforms.any { it.enabled && it.sourceId.equals(sourceId, ignoreCase = true) }
-        ) {
-            sourceId
-        } else {
-            "aggregate"
-        }
-        val reqId = homeReqSeq.incrementAndGet()
-        homeSourceId = validSource
-
-        val cached = if (!forceRefresh) homeSourceCache[validSource] else null
-        if (cached != null) {
-            homeBundle = cached
-            homeInitialized = true
-            homeLoading = false
-            homeRefreshing = false
+        val enabled = authPlatforms.filter { it.enabled }
+        if (!bridge.remoteBridgeOnline && enabled.any { it.authorizationBridgeUrl != null }) {
+            home.unavailable()
             return
         }
-
-        val hasVisibleData = homeBundle.tracks.isNotEmpty() || homeBundle.playlists.isNotEmpty() || homeUserPlaylists.isNotEmpty()
-        if (!hasVisibleData) homeLoading = true else homeRefreshing = true
-
-        val filterId = if (validSource == "aggregate") null else validSource
-        val fetchedBundle = runCatching { bridge.fetchRecommendBundle(filterId) }.getOrDefault(RecommendBundleModel())
-        if (homeReqSeq.get() != reqId) return
-        if (fetchedBundle.tracks.isNotEmpty() || fetchedBundle.playlists.isNotEmpty() || fetchedBundle.albums.isNotEmpty()) {
-            homeSourceCache[validSource] = fetchedBundle
-        }
-        homeBundle = fetchedBundle
-        homeInitialized = true
-        homeLoading = false
-        homeRefreshing = false
-        if (validSource == "aggregate") {
-            onSnapshotReady?.invoke(fetchedBundle)
+        val sources = enabled.map { it.sourceId }.distinct()
+        val scope = snapshotScope(if (bridge.remoteBridgeOnline) bridge.baseUrl else "", enabled)
+        if (scope != null && home.loading) store.loadHomeSnapshot(scope)?.let(home::seed)
+        home.load(sourceId, sources, forceRefresh, { bundle ->
+            if (scope != null) store.saveHomeSnapshot(scope, bundle)
+        }) { requested ->
+            val ids = enabled.filter { it.hasRecommendations && it.sourceId in requested }.map { it.sourceId }
+            flow {
+                (requested - ids.toSet()).forEach { emit(RecommendationShelf(it, RecommendBundleModel())) }
+                emitAll(bridge.recommendations(ids))
+            }
         }
     }
 
@@ -273,35 +284,41 @@ class AppFeedState(store: AndroidLocalStore) {
         hotKeywords: List<String>,
         force: Boolean = false,
     ) {
-        if (searchWallLoadingMore || searchWallExtraAlbums.size >= 180) return
+        if (sourceId == "library" || sourceId in wallRequests || searchWallExtraAlbums.size >= 180) return
         val now = System.currentTimeMillis()
         if (!force && now - lastSearchWallFetchMs < 1_200L) return
-        searchWallLoadingMore = true
+        wallRequests.add(sourceId)
         lastSearchWallFetchMs = now
         try {
             val seeds = (hotKeywords + SEARCH_WALL_DISCOVERY_SEEDS).distinctBy { it.lowercase() }
             if (seeds.isEmpty()) return
             val picked = seeds[searchWallSeedCursor++ % seeds.size]
             val revision = accountRevision
-            val res = runCatching { bridge.aggregateSearchBundleStreaming(picked, sourceId) {} }.getOrNull() ?: return
-            if (revision != accountRevision) return
-            val directAlbums = dev.codaomni.android.ui.components.AlbumWallFilter.filterRealAlbums(res.albums)
-            val incoming = if (directAlbums.size >= 6) {
-                directAlbums
-            } else {
-                val fromSongs = res.songs.mapNotNull {
-                    dev.codaomni.android.ui.components.AlbumWallFilter.extractRealAlbumFromSong(it)
+            bridge.aggregateSearchBundleStreaming(picked, sourceId) { res ->
+                withContext(Dispatchers.Main) {
+                    if (revision == accountRevision) appendWallAlbums(res)
                 }
-                dev.codaomni.android.ui.components.AlbumWallFilter.filterRealAlbums(directAlbums + fromSongs)
             }
-            if (incoming.isEmpty()) return
-            val merged = dev.codaomni.android.ui.components.AlbumWallFilter
-                .filterRealAlbums(searchWallExtraAlbums + incoming)
-                .take(180)
-            searchWallExtraAlbums = merged
         } finally {
-            searchWallLoadingMore = false
+            wallRequests.remove(sourceId)
         }
+    }
+
+    private fun appendWallAlbums(res: SearchBundleResult) {
+        val directAlbums = AlbumWallFilter.filterRealAlbums(res.albums)
+        val incoming = if (directAlbums.size >= 6) {
+            directAlbums
+        } else {
+            val fromSongs = res.songs.mapNotNull {
+                AlbumWallFilter.extractRealAlbumFromSong(it)
+            }
+            AlbumWallFilter.filterRealAlbums(directAlbums + fromSongs)
+        }
+        if (incoming.isEmpty()) return
+        val merged = AlbumWallFilter
+            .filterRealAlbums(searchWallExtraAlbums + incoming)
+            .take(180)
+        searchWallExtraAlbums = merged
     }
 
     companion object {

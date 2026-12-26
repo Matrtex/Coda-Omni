@@ -54,8 +54,12 @@ object AlbumWallFilter {
     fun normalizeCoverKey(coverUrl: String?): String {
         val trimmed = coverUrl?.trim().orEmpty()
         if (trimmed.isEmpty()) return ""
-        val cut = trimmed.indexOfAny(charArrayOf('?', '#'))
-        return (if (cut > 0) trimmed.substring(0, cut) else trimmed).lowercase()
+        val wrapped = trimmed.substringAfter("/api/proxy/image?", "").split('&').firstOrNull { it.startsWith("url=") }
+        val raw = if (wrapped == null) trimmed else runCatching {
+            java.net.URLDecoder.decode(wrapped.substringAfter('='), "UTF-8")
+        }.getOrDefault(trimmed)
+        return raw.lowercase().removePrefix("https:").removePrefix("http:").removePrefix("//")
+            .substringBefore('?').substringBefore('#')
     }
 
     /** 校验专辑条目是否为真实音乐专辑（剔除个人歌单、UGC 合集、电台/播客及缺专辑 ID 的在线假专辑）。 */
@@ -92,6 +96,7 @@ object AlbumWallFilter {
         val out = ArrayList<AlbumItemModel>()
         val seenAlbums = HashSet<String>()
         val seenCovers = HashSet<String>()
+        val seenEditions = HashSet<Pair<String, String>>()
         for (al in candidates) {
             if (!isRealMusicAlbum(al)) continue
             val albumKey = if (al.id.isNotBlank()) {
@@ -100,8 +105,11 @@ object AlbumWallFilter {
                 "${al.name.trim().lowercase()}|${al.artistName.trim().lowercase()}"
             }
             val coverKey = normalizeCoverKey(al.coverUrl)
-            if (!seenAlbums.add(albumKey)) continue
-            if (coverKey.isNotEmpty() && !seenCovers.add(coverKey)) continue
+            val edition = al.name.trim().lowercase() to al.artistName.trim().lowercase()
+            if (albumKey in seenAlbums || coverKey in seenCovers || edition in seenEditions) continue
+            seenAlbums.add(albumKey)
+            seenCovers.add(coverKey)
+            seenEditions.add(edition)
             out.add(al)
         }
         return out

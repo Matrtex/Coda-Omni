@@ -1,65 +1,81 @@
-// 以查询和来源为单位管理搜索生命周期，迟到的结果和结束事件不能覆盖新请求。
+// 搜索页的请求生命周期、资料库结果和本地联想。
 package dev.codaomni.android
 
-import androidx.compose.runtime.*
-import dev.codaomni.shared.*
-import kotlinx.coroutines.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.codaomni.shared.PlaylistItemModel
+import dev.codaomni.shared.SearchBundleResult
+import dev.codaomni.shared.SongModel
+import kotlinx.coroutines.Job
 
-internal class SearchSession(private val scope: CoroutineScope, private val bridge: BridgeApiClient) {
-    var keyword by mutableStateOf("")
+internal class SearchSession {
+    var generation by mutableStateOf(0L)
         private set
-    var source by mutableStateOf("aggregate")
+    var result by mutableStateOf(SearchBundleResult())
         private set
-    var loading by mutableStateOf(false)
+    var playlists by mutableStateOf(emptyList<PlaylistItemModel>())
         private set
     var streaming by mutableStateOf(false)
         private set
-    var results by mutableStateOf(SearchBundleResult())
+    var submitted by mutableStateOf(false)
         private set
-    private var job: Job? = null
-    private var revision = 0
+    var job: Job? = null
+    val searching get() = streaming && result == SearchBundleResult()
 
-    fun change(text: String = keyword, target: String = source) {
-        revision++
+    fun reset() {
+        generation++
         job?.cancel()
-        keyword = text
-        source = target
-        loading = false
+        job = null
         streaming = false
-        results = SearchBundleResult()
+        submitted = false
+        result = SearchBundleResult()
+        playlists = emptyList()
     }
 
-    fun search(target: String, local: List<SongModel>) {
-        change(target = target)
-        val query = keyword.trim()
-        if (query.isEmpty()) return
-        val ticket = revision
-        val matches = if (source == "aggregate") local.filter {
-            it.title.contains(query, true) || it.artistText.contains(query, true)
-        } else emptyList()
-        results = SearchBundleResult(songs = matches)
-        loading = matches.isEmpty()
-        streaming = true
-        fun apply(batch: SearchBundleResult) {
-            if (ticket != revision) return
-            results = SearchBundleResult(
-                (results.songs + batch.songs).filter { target == "aggregate" || it.sourceId == target }.distinctBy { it.songKey },
-                (results.artists + batch.artists).filter { target == "aggregate" || it.sourceId == target }.distinctBy { it.artistKey },
-                (results.albums + batch.albums).filter { target == "aggregate" || it.sourceId == target }.distinctBy { it.albumKey },
-            )
-            if (results != SearchBundleResult()) loading = false
+    fun begin(query: String, source: String, library: List<PlaylistItemModel>): Long {
+        reset()
+        submitted = query.isNotBlank()
+        streaming = submitted && source != "library"
+        if (submitted && source == "library") {
+            playlists = library.filter { it.name.contains(query, true) }.distinctBy { it.playlistKey }
+                .sortedByDescending { it.name.equals(query, true) }
         }
-        job = scope.launch {
-            try {
-                apply(bridge.aggregateSearchBundleStreaming(query, target) { batch ->
-                    withContext(Dispatchers.Main) { apply(batch) }
-                })
-            } finally {
-                if (ticket == revision) {
-                    loading = false
-                    streaming = false
-                }
-            }
-        }
+        return generation
     }
+
+    fun publish(ticket: Long, snapshot: SearchBundleResult) {
+        if (generation == ticket) result = snapshot
+    }
+
+    fun finish(ticket: Long) {
+        if (generation == ticket) streaming = false
+    }
+}
+
+internal const val SUGGEST_DELAY_MS = 60L
+
+internal fun localSuggestions(
+    query: String,
+    history: List<String>,
+    hot: List<String>,
+    tracks: List<SongModel>,
+    playlists: List<PlaylistItemModel>,
+    cached: List<String>,
+): List<String> {
+    val q = query.trim()
+    if (q.isEmpty()) return emptyList()
+    val candidates = sequence {
+        yieldAll(history)
+        yieldAll(hot)
+        tracks.forEach {
+            yield(it.title)
+            yield(it.artistText)
+            yield(it.albumName)
+        }
+        playlists.forEach { yield(it.name) }
+        yieldAll(cached)
+    }
+    return candidates.map { it.trim() }.filter { it.contains(q, true) && !it.equals(q, true) }
+        .distinctBy { it.lowercase() }.take(8).toList()
 }

@@ -34,18 +34,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
@@ -73,18 +74,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
-import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.android.ui.components.rememberCachedArtwork
 import dev.codaomni.shared.LoopMode
 import dev.codaomni.shared.LyricCursorModel
 import dev.codaomni.shared.LyricLineModel
 import dev.codaomni.shared.SongModel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /** 横屏正在播放舞台：默认展示 3D 播放列表封面流（播控条默认收起、轻点浮现、闲置 4.2 秒自动收起），切歌词时展示左右分栏歌词。 */
 @Composable
@@ -130,7 +129,7 @@ internal fun LandscapeNowPlayingStage(
     onSeek: (Long) -> Unit,
 ) {
     val tracks = remember(queue, song) { if (queue.isNotEmpty()) queue else listOf(song) }
-    val activeIdx = currentQueueIndex.coerceIn(0, tracks.lastIndex)
+    val activeIdx = selectedCoverIndex(tracks, currentQueueIndex, song.songKey)
 
     // 默认播放进度条与播控栏完全收起；轻点舞台浮现，无操作 4.2 秒自动收起
     var controlsVisible by remember { mutableStateOf(false) }
@@ -172,7 +171,7 @@ internal fun LandscapeNowPlayingStage(
             LandscapePlaylistCoverFlow(
                 tracks = tracks,
                 activeIdx = activeIdx,
-                activeArtwork = artwork,
+                activeArtwork = artwork.takeIf { tracks[activeIdx].songKey == song.songKey },
                 controlsVisible = controlsVisible,
                 onToggleControls = { controlsVisible = !controlsVisible; if (controlsVisible) interactionNonce += 1 },
                 onSelectTrack = { targetIdx ->
@@ -269,7 +268,7 @@ internal fun LandscapeNowPlayingStage(
 
 /** 横屏 3D 播放列表封面流核心舞台：专辑自屏幕最左右边缘出发无缝环绕铺满全宽，90° 垂直玻璃镜面反射底板对齐 Windows 终版光学。 */
 @Composable
-private fun LandscapePlaylistCoverFlow(
+internal fun LandscapePlaylistCoverFlow(
     tracks: List<SongModel>,
     activeIdx: Int,
     activeArtwork: ImageBitmap?,
@@ -277,30 +276,26 @@ private fun LandscapePlaylistCoverFlow(
     onToggleControls: () -> Unit,
     onSelectTrack: (Int) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
+    val select by rememberUpdatedState(onSelectTrack)
+    val toggle by rememberUpdatedState(onToggleControls)
     val density = LocalDensity.current
     val wrapEnabled = tracks.size >= 3
     val visualIndex = remember { Animatable(activeIdx.toFloat()) }
-    var isDraggingFlow by remember { mutableStateOf(false) }
+    var drag by remember(tracks.size) { mutableStateOf<Float?>(null) }
+    var release by remember(tracks.size) { mutableStateOf<Float?>(null) }
+    val active by rememberUpdatedState(activeIdx)
+    var gesture by remember { mutableIntStateOf(0) }
 
     fun normalizeTrackIdx(slot: Int): Int =
         if (wrapEnabled) Math.floorMod(slot, tracks.size) else slot.coerceIn(0, tracks.lastIndex)
 
     // 外部切歌时沿环形最短路径平滑过渡，杜绝首尾回弹跳帧
-    LaunchedEffect(activeIdx, tracks.size) {
-        if (!isDraggingFlow && tracks.isNotEmpty()) {
-            val cur = visualIndex.value
-            val target = if (wrapEnabled) {
-                val n = tracks.size
-                val curMod = Math.floorMod(cur.roundToInt(), n)
-                var delta = activeIdx - curMod
-                if (delta > n / 2) delta -= n
-                if (delta < -n / 2) delta += n
-                (cur.roundToInt() + delta).toFloat()
-            } else {
-                activeIdx.toFloat()
-            }
-            visualIndex.animateTo(target, spring(dampingRatio = 0.80f, stiffness = 240f))
+    LaunchedEffect(activeIdx, tracks.size, drag != null, gesture) {
+        if (drag == null) {
+            release?.let { visualIndex.snapTo(it) }
+            release = null
+            val target = nearestCoverSlot(visualIndex.value.roundToInt(), activeIdx, tracks.size)
+            visualIndex.animateTo(target.toFloat(), spring(dampingRatio = 0.80f, stiffness = 240f))
         }
     }
 
@@ -314,38 +309,30 @@ private fun LandscapePlaylistCoverFlow(
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(tracks.size, activeIdx) {
-                detectTapGestures(onTap = { onToggleControls() })
+                detectTapGestures(onTap = { toggle() })
             }
             .pointerInput(tracks.size, wrapEnabled) {
                 var lastDragDelta = 0f
                 detectHorizontalDragGestures(
-                    onDragStart = { isDraggingFlow = true; lastDragDelta = 0f },
+                    onDragStart = { drag = visualIndex.value; lastDragDelta = 0f },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
                         lastDragDelta = dragAmount
                         val stepPx = (size.width * 0.22f).coerceAtLeast(140f)
-                        val rawNext = visualIndex.value - dragAmount / stepPx
+                        val rawNext = (drag ?: visualIndex.value) - dragAmount / stepPx
                         val next = if (wrapEnabled) rawNext else rawNext.coerceIn(-0.35f, tracks.lastIndex + 0.35f)
-                        scope.launch { visualIndex.snapTo(next) }
+                        drag = next
                     },
                     onDragEnd = {
-                        isDraggingFlow = false
                         val momentum = (-lastDragDelta * 0.012f).coerceIn(-0.65f, 0.65f)
-                        val rawSlot = (visualIndex.value + momentum).roundToInt()
-                        val targetSlot = if (wrapEnabled) rawSlot else rawSlot.coerceIn(0, tracks.lastIndex)
-                        scope.launch {
-                            visualIndex.animateTo(targetSlot.toFloat(), spring(dampingRatio = 0.78f, stiffness = 280f))
-                        }
-                        onSelectTrack(normalizeTrackIdx(targetSlot))
+                        val slot = ((drag ?: visualIndex.value) + momentum).roundToInt()
+                        val target = normalizeTrackIdx(slot)
+                        gesture++
+                        release = drag
+                        if (target != active) select(target)
+                        drag = null
                     },
-                    onDragCancel = {
-                        isDraggingFlow = false
-                        val rawSlot = visualIndex.value.roundToInt()
-                        val targetSlot = if (wrapEnabled) rawSlot else rawSlot.coerceIn(0, tracks.lastIndex)
-                        scope.launch {
-                            visualIndex.animateTo(targetSlot.toFloat(), spring(dampingRatio = 0.80f, stiffness = 280f))
-                        }
-                    },
+                    onDragCancel = { drag = null },
                 )
             },
     ) {
@@ -379,7 +366,7 @@ private fun LandscapePlaylistCoverFlow(
                 ),
         )
 
-        val centerFloat = visualIndex.value
+        val centerFloat = drag ?: release ?: visualIndex.value
         val centerSlot = centerFloat.roundToInt()
         val visibleSlots = if (wrapEnabled) {
             (centerSlot - sideCount)..(centerSlot + sideCount)
@@ -409,30 +396,29 @@ private fun LandscapePlaylistCoverFlow(
                 val isCenter = absRel < 0.32f
                 val shadeAlpha = (smoothBlend * 0.24f + (absRel - 1f).coerceAtLeast(0f) * 0.038f).coerceIn(0f, 0.46f)
 
-                CoverFlowAlbumCard(
-                    track = track,
-                    overrideArtwork = if (trackIdx == activeIdx) activeArtwork else null,
-                    coverSize = coverSize,
-                    reflectionHeight = reflectionHeight,
-                    floorPivotY = floorPivotY,
-                    rotationYDeg = rotY,
-                    scale = cardScale,
-                    translationX = tx,
-                    alpha = edgeFade,
-                    shadeAlpha = shadeAlpha,
-                    isCenter = isCenter,
-                    zOrder = 20f - absRel,
-                    onTap = {
-                        if (trackIdx == activeIdx && absRel < 0.45f) {
-                            onToggleControls()
-                        } else {
-                            scope.launch {
-                                visualIndex.animateTo(slot.toFloat(), spring(dampingRatio = 0.78f, stiffness = 260f))
+                key(slot, track.songKey) {
+                    CoverFlowAlbumCard(
+                        track = track,
+                        overrideArtwork = if (trackIdx == activeIdx) activeArtwork else null,
+                        coverSize = coverSize,
+                        reflectionHeight = reflectionHeight,
+                        floorPivotY = floorPivotY,
+                        rotationYDeg = rotY,
+                        scale = cardScale,
+                        translationX = tx,
+                        alpha = edgeFade,
+                        shadeAlpha = shadeAlpha,
+                        isCenter = isCenter,
+                        zOrder = 20f - absRel,
+                        onTap = {
+                            if (trackIdx == activeIdx && absRel < 0.45f) {
+                                onToggleControls()
+                            } else {
+                                select(trackIdx)
                             }
-                            onSelectTrack(trackIdx)
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
 
@@ -490,7 +476,7 @@ private fun CoverFlowAlbumCard(
 ) {
     val cachedArtwork = if (overrideArtwork == null) rememberCachedArtwork(track.coverUrl, track.songKey) else null
     val bmp = overrideArtwork ?: cachedArtwork
-    val coverShape = IosSquircleShape(18.dp)
+    val coverShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
 
     Column(
         modifier = Modifier
@@ -538,7 +524,6 @@ private fun CoverFlowAlbumCard(
             modifier = Modifier
                 .width(coverSize)
                 .height(reflectionHeight)
-                .clip(coverShape)
                 .clipToBounds()
                 .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                 .drawWithContent {
@@ -556,7 +541,7 @@ private fun CoverFlowAlbumCard(
                 },
         ) {
             if (bmp != null) {
-                Canvas(modifier = Modifier.fillMaxSize().blur(2.5.dp)) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
                     val coverPx = size.width
                     val side = minOf(bmp.width, bmp.height).coerceAtLeast(1)
                     val srcX = (bmp.width - side) / 2

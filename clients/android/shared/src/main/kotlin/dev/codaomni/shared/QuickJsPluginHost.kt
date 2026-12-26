@@ -155,6 +155,8 @@ internal class QuickJsPluginHost(
     }
 
     private fun isMediaRead(capability: String, method: String): Boolean = when (capability) {
+        "search@1" -> true
+        "recommendations@1", "recommend@1", "explore@1" -> method in setOf("getRecommendations", "getHome", "getRecommend", "getHotKeywords")
         "lyrics@1" -> method == "getLyrics"
         "playback.audio@1" -> method == "getTrackQualities" || method == "getAudioSource" || method == "resolve"
         "coda.comments@1", "comments@1" -> method == "getComments" || method == "getSongComments"

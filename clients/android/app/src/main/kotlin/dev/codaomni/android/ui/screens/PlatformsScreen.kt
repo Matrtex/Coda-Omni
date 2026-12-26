@@ -201,7 +201,7 @@ fun PlatformsScreen(
                             onMore = if (visible.size < listing.total) ({ count += 50 }) else null,
                             headerContent = {
                                 LikeControls(library, spec, visible.size, { onPlayTracks(listing.all, 0, null) }) { id ->
-                                    scope.launch { library.sync(library.beginSync(), platforms, id, bridge::fetchAccountLibrary) }
+                                    scope.launch { library.sync(library.beginSync(), platforms, id, load = bridge::fetchAccountLibrary) }
                                 }
                                 LikedLibraryHeader(library, spec)
                             },
@@ -337,7 +337,7 @@ fun PlatformsScreen(
                         onSyncLikedAccount = { pf ->
                             if (!library.syncing) scope.launch {
                                 val ticket = library.beginSync()
-                                library.sync(ticket, platforms, pf.sourceId, bridge::fetchAccountLibrary)
+                                library.sync(ticket, platforms, pf.sourceId, load = bridge::fetchAccountLibrary)
                                 if (library.isCurrent(ticket)) {
                                     onStatusMessage(library.messages[pf.sourceId] ?: "资料库同步失败")
                                 }

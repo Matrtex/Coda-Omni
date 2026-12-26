@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,12 +74,12 @@ fun HomeScreen(
 
     BackHandler(enabled = openedSection != null) { openedSection = null }
 
-    val allMerged = localTracks + bundle.tracks
+    val allMerged = if (selectedSourceId == "aggregate") localTracks + bundle.tracks else bundle.tracks
     val recommendedPlaylists = remember(bundle.playlists, selectedSourceId) {
         val base = if (selectedSourceId == "aggregate") {
             bundle.playlists
         } else {
-            bundle.playlists.filter { it.sourceId.equals(selectedSourceId, ignoreCase = true) }.ifEmpty { bundle.playlists }
+            bundle.playlists.filter { it.sourceId.equals(selectedSourceId, ignoreCase = true) }
         }
         base.sortedByDescending { it.isPersonalized }
     }
@@ -85,12 +87,7 @@ fun HomeScreen(
         authPlatforms.any { it.loggedIn && (selectedSourceId == "aggregate" || it.sourceId.equals(selectedSourceId, true)) }
     val recommendPlaylistTitle = if (hasPersonalized) "为你专属推荐歌单" else "推荐歌单"
 
-    val visibleTracks = if (selectedSourceId == "aggregate") {
-        allMerged
-    } else {
-        val filtered = allMerged.filter { it.sourceId.equals(selectedSourceId, ignoreCase = true) }
-        if (filtered.isNotEmpty()) filtered else bundle.tracks
-    }
+    val visibleTracks = allMerged
     val hasAnyContent = visibleTracks.isNotEmpty() || userPlaylists.isNotEmpty() || recommendedPlaylists.isNotEmpty() || bundle.albums.isNotEmpty()
 
     val railSpecs = remember(authPlatforms) {
@@ -128,6 +125,18 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
+        }
+        if (selectedSourceId == "aggregate") {
+            item(key = "home-local") {
+                TextButton(onClick = onImportLocalAudio) {
+                    Text("导入本机音乐", color = spec.foregroundInk)
+                }
+            }
+        }
+        if (feedState.home.failed) {
+            item(key = "home-retry") {
+                TextButton(onClick = onRetry) { Text("部分推荐加载失败，点此重试", color = spec.foregroundInk) }
             }
         }
         if (feedState.library.syncing || loadingFeed) {

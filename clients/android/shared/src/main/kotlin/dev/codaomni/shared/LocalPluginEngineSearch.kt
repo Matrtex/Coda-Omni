@@ -2,10 +2,13 @@
 
 package dev.codaomni.shared
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -44,6 +47,7 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
 
     if (targets.isEmpty()) return@coroutineScope SearchBundleResult()
 
+    val order = targets.mapIndexed { i, pair -> pair.first.sourceId.lowercase() to i }.toMap()
     val mergeLock = Mutex()
     var snapshot = SearchBundleResult()
     val jobs = targets.map { (rec, host) ->
@@ -73,7 +77,7 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
                 val albums = buildList {
                     if (alArr != null) for (i in 0 until alArr.length()) parseAlbumSummaryJson(alArr.optJSONObject(i), rec.sourceId)?.let { add(it) }
                 }
-                SearchBundleResult(songs, artists, albums).also { b ->
+                SearchBundleResult(songs, artists, albums).onlySource(rec.sourceId).also { b ->
                     if (b.songs.isNotEmpty() || b.artists.isNotEmpty() || b.albums.isNotEmpty()) {
                         cache[cacheKey] = CachedSourceSearch(now + SEARCH_CACHE_TTL_MS, b)
                     }
@@ -83,7 +87,8 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
             if (host.invalidated) return@async
             if (bundle.songs.isEmpty() && bundle.artists.isEmpty() && bundle.albums.isEmpty()) return@async
             mergeLock.withLock {
-                snapshot = snapshot.append(bundle)
+                currentCoroutineContext().ensureActive()
+                snapshot = (snapshot + bundle).ranked(kw, sourceId, order)
                 onPartial(snapshot)
             }
         }
@@ -92,22 +97,69 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
     snapshot
 }
 
+private fun JSONObject.searchBatch(id: String): SearchBundleResult {
+    fun items(name: String): List<JSONObject> {
+        val data = optJSONArray(name) ?: return emptyList()
+        return (0 until data.length()).mapNotNull { data.optJSONObject(it) }
+    }
+    return SearchBundleResult(
+        items("songs").map { parsePluginSong(it, id) },
+        items("artists").mapNotNull { parseArtistSummaryJson(it, id, optString("sourceName")) },
+        items("albums").mapNotNull { parseAlbumSummaryJson(it, id) },
+    ).onlySource(id)
+}
+
 suspend fun BridgeApiClient.aggregateSearchBundleStreaming(
     keyword: String,
     sourceId: String = "aggregate",
     onPartial: suspend (SearchBundleResult) -> Unit,
 ): SearchBundleResult = withContext(Dispatchers.IO) {
-    if (remoteBridgeOnline) {
-        streamSearch(keyword, sourceId, onPartial)?.let { return@withContext it }
-        val (songs, artists, albums) = coroutineScope {
-            val s = async { aggregateSearchSongs(keyword, sourceId) }
-            val ar = async { aggregateSearchArtists(keyword, sourceId) }
-            val al = async { aggregateSearchAlbums(keyword, sourceId) }
-            Triple(s.await(), ar.await(), al.await())
+    if (keyword.isBlank() || sourceId == "library") return@withContext SearchBundleResult()
+    if (!remoteBridgeOnline) return@withContext pluginEngine.searchBundleStreaming(keyword, sourceId, onPartial)
+    val body = JSONObject().put("keyword", keyword.trim()).put("songLimit", 20).put("artistLimit", 14).put("albumLimit", 16)
+    val aggregate = sourceId.isBlank() || sourceId.equals("aggregate", true)
+    if (!aggregate) body.put("sourceIds", JSONArray().put(sourceId))
+    val order = mutableMapOf<String, Int>()
+    var snapshot = SearchBundleResult()
+    val lock = Mutex()
+    suspend fun publish(batch: SearchBundleResult) = lock.withLock {
+        currentCoroutineContext().ensureActive()
+        val next = (snapshot + batch).ranked(keyword, sourceId, order)
+        if (next != snapshot) {
+            snapshot = next
+            onPartial(next)
         }
-        return@withContext SearchBundleResult(songs, artists, albums).also { onPartial(it) }
     }
-    pluginEngine.searchBundleStreaming(keyword, sourceId, onPartial)
+    val streamed = try {
+        readStream("/api/aggregate/search/stream", body) { line ->
+            val id = line.optCleanString("sourceId")
+            if (id.isNotBlank() && (aggregate || id.equals(sourceId, true))) {
+                order[id.lowercase()] = line.optInt("order", order[id.lowercase()] ?: order.size)
+                publish(line.searchBatch(id))
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: java.io.IOException) {
+        // 断流保留已经显示的来源，避免重发全部请求。
+        true
+    } catch (_: IllegalStateException) {
+        true
+    }
+    if (!streamed) {
+        val ids = if (aggregate) {
+            fetchAuthSummary().filter { it.enabled }.onEach { order[it.sourceId.lowercase()] = it.order }
+                .map { it.sourceId }.ifEmpty { listOf(sourceId) }
+        } else listOf(sourceId)
+        coroutineScope {
+            ids.forEach { id ->
+                async { publish(SearchBundleResult(songs = aggregateSearchSongs(keyword, id))) }
+                async { publish(SearchBundleResult(artists = aggregateSearchArtists(keyword, id))) }
+                async { publish(SearchBundleResult(albums = aggregateSearchAlbums(keyword, id))) }
+            }
+        }
+    }
+    snapshot
 }
 
 suspend fun LocalPluginEngine.searchArtists(

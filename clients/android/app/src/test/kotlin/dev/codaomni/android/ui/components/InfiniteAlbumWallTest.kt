@@ -137,4 +137,44 @@ class InfiniteAlbumWallTest {
         assertEquals(0.848f, fx, 0.0001f)
         assertEquals(0.530f, fy, 0.0001f)
     }
+
+    private fun records(count: Int) = List(count) {
+        AlbumItemModel("$it", "demo", "专辑$it", "歌手$it", "https://img.test/$it.jpg")
+    }
+
+    @Test
+    fun equivalentProxyCoversAndCrossPlatformEditionsShareOneTile() {
+        val original = records(1).first()
+        val mirror = original.copy(id = "x", sourceId = "other", name = " 专辑0 ", coverUrl = "https://other.test/x")
+        val proxy = original.copy(id = "y", name = "另一张",
+            coverUrl = "/api/proxy/image?url=http%3A%2F%2Fimg.test%2F0.jpg%3Fw%3D500&size=300")
+        assertEquals(listOf(original), AlbumWallFilter.filterRealAlbums(listOf(original, mirror, proxy)))
+    }
+
+    @Test
+    fun fullViewportKeepsOverlappingSlotsAcrossMotionAndLateSources() {
+        val wall = WallAssignments()
+        fun cells(left: Int) = (-3..3).flatMap { r -> (left until left + 9).map { c -> WallCell(r, c) } }
+        val pool = records(64)
+        val first = wall.assign(cells(-4), pool, 5, null)
+        assertEquals(63, first.values.distinct().size)
+        val next = wall.assign(cells(-3), records(96).reversed(), 5, null)
+        assertEquals(63, next.values.distinct().size)
+        next.keys.intersect(first.keys).forEach { assertEquals(first[it], next[it]) }
+    }
+
+    @Test(timeout = 2000)
+    fun smallPoolMayRepeatButFillingItPreservesThePressedCard() {
+        val slots = (0..18).map { WallCell(-1, it) }
+        val wall = WallAssignments()
+        val before = wall.assign(slots, records(1), 0, null)
+        assertEquals(1, before.values.distinct().size)
+        val after = wall.assign(slots, records(20), 0, slots.last())
+        assertEquals(before[slots.last()], after[slots.last()])
+        assertEquals(19, after.values.distinct().size)
+        val mirror = records(20).map { it.copy(sourceId = "mirror") }
+        val pinned = wall.assign(slots, mirror, 0, slots.last())
+        assertEquals(before[slots.last()], pinned[slots.last()])
+        assertEquals(19, pinned.values.distinctBy { it.coverUrl }.size)
+    }
 }

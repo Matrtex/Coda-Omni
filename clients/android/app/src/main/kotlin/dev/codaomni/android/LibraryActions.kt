@@ -47,7 +47,7 @@ internal class LibraryActions(
                     store.notify(CloudWrite.CHANGED.message)
                 } else if (status == CloudWrite.SAVED) {
                     val next = library.beginSync()
-                    library.sync(next, platforms(), account.sourceId, nav.bridge::fetchAccountLibrary)
+                    library.sync(next, platforms(), account.sourceId, load = nav.bridge::fetchAccountLibrary)
                     store.notify(when {
                         !library.isCurrent(next) -> CloudWrite.CHANGED.message
                         account.sourceId in library.failures || (song.songKey in library.cloudKeys) != liked ->

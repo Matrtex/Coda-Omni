@@ -13,6 +13,7 @@ import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.LikeSort
 import dev.codaomni.shared.LikeList
 import dev.codaomni.shared.sortedLikes
+import dev.codaomni.shared.PlaylistItemModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
@@ -93,6 +94,7 @@ internal class AccountLibraryState(
         ticket: Long,
         platforms: List<PlatformAccountModel>,
         onlySourceId: String? = null,
+        summary: (suspend (String) -> List<PlaylistItemModel>?)? = null,
         load: suspend (String) -> AccountLibrary?,
     ) {
         if (!isCurrent(ticket)) return
@@ -110,6 +112,20 @@ internal class AccountLibraryState(
                 active.keys.filter { onlySourceId == null || it == onlySourceId }.map { source ->
                     async {
                         if (!isCurrent(ticket)) return@async
+                        if (summary != null) {
+                            val lists = try {
+                                summary(source)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (!isCurrent(ticket)) return@async
+                            if (lists != null) {
+                                val previous = snapshots[source] ?: return@async
+                                snapshots = snapshots + (source to previous.copy(playlists = lists))
+                            }
+                        }
                         val data = try {
                             load(source)
                         } catch (e: CancellationException) {

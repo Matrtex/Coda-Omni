@@ -3,6 +3,8 @@
 package dev.codaomni.android.storage
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import dev.codaomni.shared.AlbumItemModel
 import dev.codaomni.shared.DirectStorage
 import dev.codaomni.shared.ListeningRecordModel
@@ -65,6 +67,38 @@ class AndroidLocalStore(context: Context) : DirectStorage {
         }.getOrDefault(emptyList())
     }
 
+    fun loadImportedTracks(): List<SongModel> = readLikes("imported_tracks")
+
+    fun importAudio(uris: List<Uri>, tracks: MutableList<SongModel>): Int {
+        val saved = loadImportedTracks().toMutableList()
+        val before = tracks.size
+        uris.forEachIndexed { index, uri ->
+            if (tracks.any { it.localUri == uri.toString() }) return@forEachIndexed
+            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "本地音轨 ${index + 1}"
+            val song = SongModel(
+                id = "android-${System.currentTimeMillis()}-$index",
+                title = name.substringBeforeLast('.'),
+                artistText = "本机音频",
+                localUri = uri.toString(),
+            )
+            tracks.add(0, song)
+            try {
+                appContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                saved.add(0, song)
+            } catch (_: SecurityException) {
+                // 部分文档提供方只授权当前会话。
+            }
+        }
+        saveImportedTracks(saved)
+        return tracks.size - before
+    }
+
+    private fun saveImportedTracks(songs: List<SongModel>) {
+        val data = JSONArray()
+        songs.forEach { data.put(serializeSong(it)) }
+        putString("imported_tracks", data.toString())
+    }
+
     fun saveLocalLikes(songs: List<SongModel>) {
         val arr = JSONArray()
         songs.forEach { arr.put(serializeSong(it)) }
@@ -104,9 +138,9 @@ class AndroidLocalStore(context: Context) : DirectStorage {
         prefs.edit().putString("history_records_v1", arr.toString()).apply()
     }
 
-    /** 持久化主页推荐首屏快照，冷启动 0ms 瞬开秒显，再由后台无感静默刷新。 */
-    fun saveHomeSnapshot(bundle: RecommendBundleModel) {
-        if (bundle.tracks.isEmpty() && bundle.playlists.isEmpty() && bundle.albums.isEmpty()) return
+    /** 仅在确认来源和账号一致后复用首屏。 */
+    fun saveHomeSnapshot(scope: String, bundle: RecommendBundleModel) {
+        if (bundle == RecommendBundleModel()) return remove("home_bundle_snapshot_v1")
         val tArr = JSONArray().apply { bundle.tracks.take(24).forEach { put(serializeSong(it)) } }
         val pArr = JSONArray().apply {
             bundle.playlists.filterNot { it.isPersonalized }.take(16).forEach { p ->
@@ -139,15 +173,16 @@ class AndroidLocalStore(context: Context) : DirectStorage {
                 )
             }
         }
-        val root = JSONObject().put("tracks", tArr).put("playlists", pArr).put("albums", aArr)
+        val root = JSONObject().put("scope", scope).put("tracks", tArr).put("playlists", pArr).put("albums", aArr)
         prefs.edit().putString("home_bundle_snapshot_v1", root.toString()).apply()
     }
 
-    fun loadHomeSnapshot(): RecommendBundleModel? {
+    fun loadHomeSnapshot(scope: String): RecommendBundleModel? {
         val raw = prefs.getString("home_bundle_snapshot_v1", null)?.trim().orEmpty()
         if (raw.isEmpty()) return null
         return runCatching {
             val root = JSONObject(raw)
+            if (root.optString("scope") != scope) return null
             val tracks = buildList {
                 val arr = root.optJSONArray("tracks")
                 if (arr != null) for (i in 0 until arr.length()) parseSong(arr.optJSONObject(i))?.let { add(it) }
