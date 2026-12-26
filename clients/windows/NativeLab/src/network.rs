@@ -532,10 +532,12 @@ impl Model {
             dirty = true;
         }
         if let Some(quality) = self.media.take_quality() {
-            let label = crate::stage::localized_quality_label(&quality, "").to_owned();
-            self.online.current_quality_id.clone_from(&quality);
+            self.online.current_quality_id = quality;
+            let label = crate::stage::quality_badge_text(self, true);
             self.shell.bump_ui_rev();
-            self.shell.notice(format!("已切换至{label}"));
+            if let Some(label) = label {
+                self.shell.notice(format!("已切换至{label}"));
+            }
             // 舞台切换只影响当前曲目，平台偏好由插件中心维护。
             dirty = true;
         }

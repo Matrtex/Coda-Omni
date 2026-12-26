@@ -1,6 +1,7 @@
 // 验证托盘静默标志、曲目悬停提示与菜单命令。
 use super::*;
 use crate::media::Track;
+use crate::online::{Plugin, QualityOption, Song};
 use std::path::PathBuf;
 
 fn sample_model() -> Model {
@@ -15,6 +16,78 @@ fn sample_model() -> Model {
     m.media.queue.push(0);
     m.media.current = 0;
     m
+}
+
+fn subtitle(m: &Model) -> String {
+    layout::MenuState::from_model(m, false).subtitle
+}
+
+#[test]
+fn tray_subtitle_localizes_playback_quality_without_a_catalog() {
+    let mut m = sample_model();
+    m.online.current_quality_id = "jyeffect".into();
+    assert_eq!(subtitle(&m), "远岸 · 本地播放");
+
+    m.shell.streams.insert(0, Song::default());
+    for (key, name) in [
+        ("jyeffect", "高清臻音"),
+        ("standard", "标准"),
+        ("higher", "较高"),
+        ("exhigh", "极高"),
+        ("HQ", "极高"),
+        ("lossless", "无损"),
+        ("hires", "Hi-Res"),
+        ("sky", "全景声"),
+        ("jymaster", "母带"),
+        ("vendor_private", "未知音质"),
+        ("", "自动音质"),
+    ] {
+        m.online.current_quality_id = key.into();
+        assert_eq!(subtitle(&m), format!("远岸 · {name}"), "{key}");
+    }
+}
+
+#[test]
+fn tray_subtitle_prefers_track_then_source_labels_over_raw_keys() {
+    let mut m = sample_model();
+    let mut song = Song::default();
+    song.source = "cloud".into();
+    m.shell.streams.insert(0, song);
+    m.shell
+        .prefs
+        .platform_qualities
+        .insert("cloud".into(), "standard".into());
+    assert_eq!(subtitle(&m), "远岸 · 标准");
+
+    let mut plugin = Plugin::default();
+    plugin.id = "cloud".into();
+    plugin.levels.push(QualityOption {
+        id: "jymaster".into(),
+        label: "超清母带".into(),
+        ..Default::default()
+    });
+    m.online.plugins.push(plugin);
+    m.online.current_quality_id = "JYMASTER".into();
+    m.online.quality_options.push(QualityOption {
+        id: "jymaster".into(),
+        label: "jymaster".into(),
+        ..Default::default()
+    });
+    assert_eq!(subtitle(&m), "远岸 · 超清母带");
+    m.online.quality_options[0].label = "臻品母带".into();
+    assert_eq!(subtitle(&m), "远岸 · 臻品母带");
+
+    m.online.current_quality_id = "jyeffect".into();
+    m.online.quality_options[0].id = "jyeffect".into();
+    m.online.quality_options[0].label = "jyeffect".into();
+    assert_eq!(subtitle(&m), "远岸 · 高清臻音");
+    m.online.quality_options[0].label = "鲸云音效".into();
+    assert_eq!(subtitle(&m), "远岸 · 鲸云音效");
+
+    m.online.current_quality_id = "custom".into();
+    m.online.quality_options[0].id = "custom".into();
+    m.online.quality_options[0].label = " JyEffect ".into();
+    assert_eq!(subtitle(&m), "远岸 · 高清臻音");
 }
 
 #[test]

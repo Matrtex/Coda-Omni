@@ -271,7 +271,9 @@ impl MenuState {
         let track = super::active_track(m);
         let (title, subtitle, track_id, can_fav, liked) = match track {
             Some((idx, title, artist)) => {
-                let quality = quality_label(m, idx);
+                let remote = m.shell.streams.contains_key(&idx);
+                let quality = crate::stage::quality_badge_text(m, remote)
+                    .unwrap_or_else(|| "自动音质".to_owned());
                 let subtitle = if artist.is_empty() {
                     quality
                 } else {
@@ -325,29 +327,6 @@ impl MenuState {
             && self.lyrics_locked == other.lyrics_locked
             && self.light == other.light
     }
-}
-
-pub fn quality_label(m: &Model, idx: usize) -> String {
-    if !m.shell.streams.contains_key(&idx) {
-        return "本地播放".to_owned();
-    }
-    let current_id = if !m.online.current_quality_id.is_empty() {
-        m.online.current_quality_id.as_str()
-    } else {
-        m.preferred_quality()
-    };
-    if !current_id.is_empty() {
-        if let Some(opt) = m
-            .online
-            .quality_options
-            .iter()
-            .find(|o| o.id == current_id && !o.label.is_empty())
-        {
-            return opt.label.clone();
-        }
-        return current_id.to_owned();
-    }
-    "自动音质".to_owned()
 }
 
 pub fn drag_volume(x: f32, track: BoxF) -> f32 {

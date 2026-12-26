@@ -19,14 +19,18 @@ pub(crate) fn play_mode_glyph(mode: PlayMode) -> &'static str {
     }
 }
 
+// 桥接层会用 ID 补空标签，此时仍需查找音源名称或使用协议默认名。
+fn explicit_quality_label<'a>(id: &str, label: &'a str) -> Option<&'a str> {
+    let label = label.trim();
+    let placeholder = label.is_ascii() && label.eq_ignore_ascii_case(id.trim());
+    (!label.is_empty() && !placeholder).then_some(label)
+}
+
 /// 将常见协议/插件原始音质键统一映射为规范中文展示名，杜绝 `jyeffect` 等内部键名直接露出。
-pub(crate) fn localized_quality_label<'a>(id: &'a str, label: &'a str) -> &'a str {
-    let trimmed_id = id.trim();
-    let trimmed_label = label.trim();
-    if !trimmed_label.is_empty() && !trimmed_label.eq_ignore_ascii_case(trimmed_id) {
-        return trimmed_label;
-    }
-    match trimmed_id.to_ascii_lowercase().as_str() {
+pub(crate) fn localized_quality_label<'a>(id: &str, label: &'a str) -> &'a str {
+    let name = explicit_quality_label(id, label);
+    // 有些插件使用自定义 ID，却把协议键填进展示名。
+    match name.unwrap_or(id.trim()).to_ascii_lowercase().as_str() {
         "standard" | "128k" | "low" => "标准",
         "higher" | "192k" | "medium" => "较高",
         "exhigh" | "high" | "320k" | "hq" => "极高",
@@ -35,42 +39,38 @@ pub(crate) fn localized_quality_label<'a>(id: &'a str, label: &'a str) -> &'a st
         "jyeffect" | "effect" | "surround" => "高清臻音",
         "sky" | "atmos" | "dolby" | "spatial" | "immersive" => "全景声",
         "jymaster" | "master" => "母带",
-        _ if !trimmed_label.is_empty() => trimmed_label,
-        _ => trimmed_id,
+        _ => name.unwrap_or("未知音质"),
     }
 }
 
-pub(super) fn quality_badge_text(m: &Model, remote: bool) -> Option<String> {
+pub(crate) fn quality_badge_text(m: &Model, remote: bool) -> Option<String> {
     if !remote {
         return Some("本地播放".into());
     }
-    let current_id = if !m.online.current_quality_id.is_empty() {
-        m.online.current_quality_id.as_str()
-    } else {
-        m.preferred_quality()
+    let current_id = match m.online.current_quality_id.trim() {
+        "" => m.preferred_quality().trim(),
+        id => id,
     };
-    if !current_id.is_empty() {
-        if let Some(opt) = m
-            .online
-            .quality_options
-            .iter()
-            .find(|o| o.id.eq_ignore_ascii_case(current_id))
-        {
-            return Some(localized_quality_label(&opt.id, &opt.label).to_owned());
-        }
-        let id = m.display_index();
-        if let Some(level) = m
-            .shell
-            .streams
-            .get(&id)
-            .and_then(|s| m.online.plugins.iter().find(|p| p.id == s.source))
-            .and_then(|p| p.levels.iter().find(|l| l.id.eq_ignore_ascii_case(current_id)))
-        {
-            return Some(localized_quality_label(&level.id, &level.label).to_owned());
-        }
-        return Some(localized_quality_label(current_id, "").to_owned());
+    if current_id.is_empty() {
+        return None;
     }
-    None
+    let label = m
+        .online
+        .quality_options
+        .iter()
+        .find(|o| o.id.eq_ignore_ascii_case(current_id))
+        .and_then(|o| explicit_quality_label(current_id, &o.label))
+        .or_else(|| {
+            let song = m.shell.streams.get(&m.display_index())?;
+            let source = m.online.plugins.iter().find(|p| p.id == song.source)?;
+            source
+                .levels
+                .iter()
+                .find(|l| l.id.eq_ignore_ascii_case(current_id))
+                .map(|level| level.label.as_str())
+        })
+        .unwrap_or_default();
+    Some(localized_quality_label(current_id, label).to_owned())
 }
 
 pub(super) fn has_quality_menu(m: &Model, remote: bool) -> bool {

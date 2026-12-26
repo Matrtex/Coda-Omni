@@ -118,7 +118,10 @@ impl Scene {
         let quality = is_active && p.levels.len() > 1 && p.levels.iter().any(|q| q.selectable);
         let level = selected(p, m.shell.prefs.platform_qualities.get(&p.id)).map_or_else(
             || "最高可用".to_string(),
-            |idx| p.levels[idx].label.clone(),
+            |idx| {
+                let level = &p.levels[idx];
+                crate::stage::localized_quality_label(&level.id, &level.label).to_owned()
+            },
         );
         let (name, version, mut logo, detail) =
             (p.name.clone(), p.version_badge(), p.icon.clone(), status(p));
