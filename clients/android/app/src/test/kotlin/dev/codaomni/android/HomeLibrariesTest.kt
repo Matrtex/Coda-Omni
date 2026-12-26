@@ -134,4 +134,15 @@ class HomeLibrariesTest {
             state.sync(state.beginSync(), listOf(account("a"))) { throw CancellationException() }
         }
     }
+
+    @Test
+    fun playlistSummaryIsPublishedBeforeLikesAndSurvivesMissingFullLibrary() = runBlocking {
+        state.sync(state.beginSync(), listOf(account("a")), summary = { data(it).playlists }) {
+            assertEquals(data("a").playlists, state.playlists)
+            assertTrue(state.likes.isEmpty())
+            null
+        }
+        assertEquals(data("a").playlists, state.playlists)
+        assertTrue(state.failed)
+    }
 }

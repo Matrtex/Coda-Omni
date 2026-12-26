@@ -71,19 +71,20 @@ import dev.codaomni.android.ui.screens.DiscoverScreen
 import dev.codaomni.android.ui.screens.HomeScreen
 import dev.codaomni.android.ui.screens.PlatformsScreen
 import dev.codaomni.android.ui.screens.SearchScreen
-import dev.codaomni.shared.AlbumItemModel
-import dev.codaomni.shared.ArtistItemModel
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginSummaryModel
+import dev.codaomni.shared.SearchBundleResult
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.aggregateSearchBundleStreaming
-import dev.codaomni.shared.fetchAuthSummary
-import dev.codaomni.shared.fetchBootstrap
 import dev.codaomni.shared.fetchAccountLibrary
-import kotlinx.coroutines.coroutineScope
+import dev.codaomni.shared.fetchAuthSummaryOrNull
+import dev.codaomni.shared.fetchBootstrap
+import dev.codaomni.shared.fetchPlaylistSummary
+import dev.codaomni.shared.isDeviceAudio
+import dev.codaomni.shared.ranked
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -145,20 +146,19 @@ private fun CodaOmniAndroidApp(
     var syncStatus by remember { mutableStateOf("") }
     var searchKeyword by remember { mutableStateOf("") }
     var searchSourceId by remember { mutableStateOf("aggregate") }
-    var isSearching by remember { mutableStateOf(false) }
-    var isStreamingSearch by remember { mutableStateOf(false) }
-    var searchJob by remember { mutableStateOf<Job?>(null) }
+    val search = remember { SearchSession() }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var authPlatforms by remember { mutableStateOf<List<PlatformAccountModel>>(emptyList()) }
     var headerAvatarBmp by remember { mutableStateOf<ImageBitmap?>(null) }
 
-    val localTracks = remember { mutableStateListOf<SongModel>() }
-    val searchResults = remember { mutableStateListOf<SongModel>() }
-    val searchArtistResults = remember { mutableStateListOf<ArtistItemModel>() }
-    val searchAlbumResults = remember { mutableStateListOf<AlbumItemModel>() }
+    val localTracks = remember {
+        mutableStateListOf<SongModel>().apply {
+            addAll(localStore.loadImportedTracks().filter { it.isDeviceAudio() })
+        }
+    }
     val plugins = remember { mutableStateListOf<PluginSummaryModel>() }
     val feedState = remember {
-        AppFeedState(localStore).apply { seedHomeFromDiskSnapshot(localStore.loadHomeSnapshot()) }
+        AppFeedState(localStore)
     }
     val library = feedState.library
     val homeListState = rememberLazyListState()
@@ -202,24 +202,43 @@ private fun CodaOmniAndroidApp(
         val ticket = library.beginSync(changedSource, resetAccounts)
         if (changedSource != null || resetAccounts) {
             feedState.clearAccountCaches()
-            localStore.remove("home_bundle_snapshot_v1")
+            search.reset()
+            authPlatforms = emptyList()
         }
         try {
             val online = bridge.checkHealth()
-            val nextPlugins = if (online) bridge.listPlugins() else emptyList()
-            val nextPlatforms = bridge.fetchAuthSummary()
             if (refreshId != refreshNonce) return
-            if (authPlatforms.isNotEmpty() && authPlatforms != nextPlatforms) feedState.clearAccountCaches()
+            if (!online && bridge.hasConfiguredBridge && authPlatforms.any { it.authorizationBridgeUrl != null }) {
+                bridgeOnline = false
+                feedState.home.unavailable()
+                return
+            }
+            val nextPlatforms = bridge.fetchAuthSummaryOrNull()
+            if (refreshId != refreshNonce) return
+            if (nextPlatforms == null) {
+                feedState.home.unavailable()
+                return
+            }
+            if (authPlatforms.isNotEmpty() &&
+                !sameHomeAccounts(authPlatforms, nextPlatforms)
+            ) {
+                feedState.clearAccountCaches()
+                search.reset()
+            }
             bridgeOnline = online
-            plugins.clear()
-            plugins.addAll(nextPlugins)
             authPlatforms = nextPlatforms
             coroutineScope {
-                launch { library.sync(ticket, nextPlatforms, load = bridge::fetchAccountLibrary) }
-                feedState.loadHomeAtomically(
-                    bridge, nextPlatforms, forceRefresh = forceRefresh,
-                    onSnapshotReady = { localStore.saveHomeSnapshot(it) },
-                )
+                launch {
+                    val nextPlugins = if (online) bridge.listPlugins() else emptyList()
+                    if (refreshId == refreshNonce) {
+                        plugins.clear()
+                        plugins.addAll(nextPlugins)
+                    }
+                }
+                launch {
+                    library.sync(ticket, nextPlatforms, summary = bridge::fetchPlaylistSummary, load = bridge::fetchAccountLibrary)
+                }
+                feedState.loadHome(bridge, nextPlatforms, forceRefresh = forceRefresh)
             }
         } finally {
             library.finish(ticket)
@@ -230,7 +249,7 @@ private fun CodaOmniAndroidApp(
             if (refreshId != refreshNonce) return@launch
             feedState.hubCatalog = cat
             feedState.hubCatalogInitialized = true
-            val synced = bridge.fetchAuthSummary()
+            val synced = bridge.fetchAuthSummaryOrNull() ?: return@launch
             if (refreshId == refreshNonce && synced.map { it.sourceId to it.order } != authPlatforms.map { it.sourceId to it.order }) {
                 authPlatforms = synced
             }
@@ -264,22 +283,8 @@ private fun CodaOmniAndroidApp(
     }
 
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        uris.forEachIndexed { idx, uri ->
-            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "本地音轨 ${idx + 1}"
-            localTracks.add(
-                0,
-                SongModel(
-                    id = "android-${System.currentTimeMillis()}-$idx",
-                    sourceId = "local",
-                    title = name.substringBeforeLast('.'),
-                    artistText = "本机音频",
-                    localUri = uri.toString(),
-                ),
-            )
-        }
-        if (uris.isNotEmpty()) {
-            playback.showToast("已导入 ${uris.size} 首本机音频")
-        }
+        val count = localStore.importAudio(uris, localTracks)
+        if (count > 0) playback.showToast("已导入 $count 首本机音频")
     }
 
     val navTabs = remember {
@@ -359,53 +364,48 @@ private fun CodaOmniAndroidApp(
                     authPlatforms = authPlatforms,
                     localTracks = localTracks,
                     keyword = searchKeyword,
-                    onKeywordChange = { searchKeyword = it },
+                    onKeywordChange = {
+                        if (it != searchKeyword) search.reset()
+                        searchKeyword = it
+                    },
                     selectedSourceId = searchSourceId,
-                    onSelectSourceId = { searchSourceId = it },
-                    results = searchResults,
-                    artistResults = searchArtistResults,
-                    albumResults = searchAlbumResults,
-                    searching = isSearching,
-                    streamingMore = isStreamingSearch,
+                    onSelectSourceId = {
+                        if (it != searchSourceId) search.reset()
+                        searchSourceId = it
+                    },
+                    session = search,
                     activeSongKey = playback.currentSong?.songKey,
                     activePlaylistKey = playback.activePlaylistKey,
                     isPlaying = playback.isPlaying,
                     isLight = isLight,
                     onSearch = { targetSource ->
-                        searchJob?.cancel()
                         val kw = searchKeyword.trim()
                         feedState.scrollRegistry.clearPrefix("search:shelf:")
                         feedState.scrollRegistry.clearPrefix("search:main")
-                        searchResults.clear(); searchArtistResults.clear(); searchAlbumResults.clear()
-                        if (kw.isEmpty()) {
-                            isSearching = false; isStreamingSearch = false
-                            return@SearchScreen
-                        }
-                        val localMatched = localTracks.filter { it.title.contains(kw, true) || it.artistText.contains(kw, true) }
-                        if (localMatched.isNotEmpty()) searchResults.addAll(localMatched)
-                        isSearching = localMatched.isEmpty(); isStreamingSearch = true
-                        fun applySnap(songs: List<SongModel>, artists: List<ArtistItemModel>, albums: List<AlbumItemModel>) {
-                            searchResults.clear(); searchResults.addAll(localMatched); searchResults.addAll(songs)
-                            searchArtistResults.clear(); searchArtistResults.addAll(artists)
-                            searchAlbumResults.clear(); searchAlbumResults.addAll(albums)
-                            if (searchResults.isNotEmpty() || searchArtistResults.isNotEmpty() || searchAlbumResults.isNotEmpty()) isSearching = false
-                        }
-                        searchJob = scope.launch {
+                        val ticket = search.begin(kw, targetSource, library.playlists)
+                        if (kw.isEmpty()) return@SearchScreen
+                        feedState.recordSearch(kw)
+                        val order = authPlatforms.filter { it.enabled }.associate { it.sourceId.lowercase() to it.order }
+                        val primary = feedState.primarySearchSource
+                        val local = SearchBundleResult().ranked(
+                            kw, targetSource, order, primary, localTracks.toList() + library.likes,
+                        )
+                        search.publish(ticket, local)
+                        if (search.streaming) search.job = scope.launch {
                             try {
-                                val res = bridge.aggregateSearchBundleStreaming(kw, targetSource) { p ->
-                                    withContext(Dispatchers.Main) { applySnap(p.songs, p.artists, p.albums) }
+                                bridge.aggregateSearchBundleStreaming(kw, targetSource) { batch ->
+                                    val snapshot = batch.ranked(kw, targetSource, order, primary, local.songs)
+                                    withContext(Dispatchers.Main) {
+                                        search.publish(ticket, snapshot)
+                                        if (search.generation == ticket) feedState.cacheSearch(snapshot)
+                                    }
                                 }
-                                applySnap(res.songs, res.artists, res.albums)
                             } finally {
-                                isSearching = false; isStreamingSearch = false
+                                search.finish(ticket)
                             }
                         }
                     },
-                    onClearSearch = {
-                        searchJob?.cancel(); searchKeyword = ""
-                        searchResults.clear(); searchArtistResults.clear(); searchAlbumResults.clear()
-                        isSearching = false; isStreamingSearch = false
-                    },
+                    onClearSearch = { search.reset(); searchKeyword = "" },
                     onPlayList = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
                     onTogglePlayPause = { playback.togglePlayPause() },
                     onEnqueueNext = { song -> playback.enqueueNext(song) },
@@ -486,7 +486,7 @@ private fun CodaOmniAndroidApp(
                     isPlaying = playback.isPlaying,
                     isLight = isLight,
                     onSelectSource = { sid ->
-                        scope.launch { feedState.loadHomeAtomically(bridge, authPlatforms, sid) }
+                        scope.launch { feedState.loadHome(bridge, authPlatforms, sid) }
                     },
                     onRetry = { scope.launch { refreshEngineData(forceRefresh = true) } },
                     onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },

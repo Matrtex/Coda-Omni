@@ -46,7 +46,7 @@ const val ALBUM_WALL_ROW_STAGGER_RATIO = 0.38196601125
 private const val EXPLORE_REGION_SPAN = 4
 
 private data class VisibleAlbumWallTile(
-    val key: String,
+    val key: WallCell,
     val worldX: Float,
     val worldY: Float,
     val sizePx: Float,
@@ -55,6 +55,7 @@ private data class VisibleAlbumWallTile(
 )
 
 private class WallMotionState {
+    var pressed: WallCell? = null
     var velX: Float = 0f
     var velY: Float = 0f
     var driftDirX: Float = 0.848f
@@ -93,7 +94,7 @@ fun resolveAlbumWallIndex(row: Int, col: Int, seed: Int, itemCount: Int): Int {
     return positiveMod(raw, itemCount)
 }
 
-/** 严格区分轻点与拖拽：拖动过、累计移动超阈值、起止位移超阈值或用于急停高速滑行的触控均不打开专辑。 */
+/** 严格区分轻点与拖拽：拖动过、最远移动超阈值、起止位移超阈值或用于急停高速滑行的触控均不打开专辑。 */
 fun shouldTreatWallGestureAsClick(
     wasDragging: Boolean,
     stoppedFastGlide: Boolean,
@@ -181,6 +182,8 @@ fun InfiniteAlbumWall(
     onAlbumClick: (AlbumItemModel) -> Unit,
     onExploreMore: () -> Unit,
     modifier: Modifier = Modifier,
+    position: AlbumWallPosition = remember(layoutSeed) { AlbumWallPosition() },
+    paused: Boolean = false,
 ) {
     if (albums.isEmpty()) return
 
@@ -196,21 +199,20 @@ fun InfiniteAlbumWall(
         val viewportHeightPx = with(density) { maxHeight.toPx() }
         val tilePx = with(density) { tileDp.toPx() }
         val overscanPx = with(density) { 210.dp.toPx() }
-        val syncThresholdPx = with(density) { 64.dp.toPx() }
+        val rowCount = kotlin.math.ceil(viewportHeightPx / tilePx).toInt() + 1
         val dragThresholdPx = with(density) { 8.dp.toPx() }
         val driftSpeedPx = with(density) { 15.dp.toPx() }
         val fastGlideBrakePx = with(density) { 110.dp.toPx() }
         val initialCamX = with(density) { 28.dp.toPx() }
         val initialCamY = with(density) { (-112).dp.toPx() }
 
-        val camX = remember(layoutSeed) { mutableFloatStateOf(initialCamX) }
-        val camY = remember(layoutSeed) { mutableFloatStateOf(initialCamY) }
-        val motion = remember(layoutSeed) { WallMotionState() }
-        val assignedAlbums = remember(layoutSeed) { HashMap<String, AlbumItemModel>() }
+        val camX = remember(layoutSeed) { mutableFloatStateOf(position.x ?: initialCamX) }
+        val camY = remember(layoutSeed) { mutableFloatStateOf(position.y ?: initialCamY) }
+        val motion = remember(layoutSeed, viewportWidthPx, viewportHeightPx) { WallMotionState() }
+        val assignedAlbums = position.assignments
         val visitedRegions = remember(layoutSeed) { HashSet<Long>() }
         var visitedRegionCounter by remember(layoutSeed) { mutableIntStateOf(0) }
-        var lastSyncX by remember(layoutSeed) { mutableFloatStateOf(Float.NaN) }
-        var lastSyncY by remember(layoutSeed) { mutableFloatStateOf(Float.NaN) }
+        val edges = remember(layoutSeed, rowCount) { IntArray(2 * rowCount + 2) { Int.MIN_VALUE } }
         var visibleTiles by remember(layoutSeed) { mutableStateOf<List<VisibleAlbumWallTile>>(emptyList()) }
 
         fun syncVisibleTiles(force: Boolean) {
@@ -218,15 +220,30 @@ fun InfiniteAlbumWall(
             if (pool.isEmpty() || viewportWidthPx <= 1f || viewportHeightPx <= 1f) return
             val cxNow = camX.floatValue
             val cyNow = camY.floatValue
-            if (!force && !lastSyncX.isNaN() &&
-                abs(cxNow - lastSyncX) < syncThresholdPx &&
-                abs(cyNow - lastSyncY) < syncThresholdPx
-            ) {
-                return
+            position.x = cxNow
+            position.y = cyNow
+            val first = floor(cyNow / tilePx).toInt()
+            val last = kotlin.math.ceil((cyNow + viewportHeightPx) / tilePx).toInt() - 1
+            var changed = force || edges[0] != first || edges[1] != last
+            edges[0] = first
+            edges[1] = last
+            for (row in first..last) {
+                val left = cxNow - computeAlbumWallRowOffsetPx(row, layoutSeed, tilePx)
+                val start = floor(left / tilePx).toInt()
+                val end = kotlin.math.ceil((left + viewportWidthPx) / tilePx).toInt() - 1
+                val index = 2 + 2 * (row - first)
+                if (edges[index] != start || edges[index + 1] != end) changed = true
+                edges[index] = start
+                edges[index + 1] = end
             }
-            lastSyncX = cxNow
-            lastSyncY = cyNow
-
+            if (!changed) return
+            val cells = buildList {
+                for (row in first..last) {
+                    val index = 2 + 2 * (row - first)
+                    for (col in edges[index]..edges[index + 1]) add(WallCell(row, col))
+                }
+            }
+            val visible = assignedAlbums.assign(cells, pool, layoutSeed, motion.pressed)
             val minRow = floor((cyNow - overscanPx) / tilePx).toInt()
             val maxRow = floor((cyNow + viewportHeightPx + overscanPx) / tilePx).toInt()
             val next = ArrayList<VisibleAlbumWallTile>(48)
@@ -243,12 +260,8 @@ fun InfiniteAlbumWall(
                     val regionKey = (floorDiv(col, EXPLORE_REGION_SPAN).toLong() shl 32) xor (ry.toLong() and 0xFFFFFFFFL)
                     if (visitedRegions.add(regionKey)) newlyVisited++
                     val wx = col * tilePx + rowOffset
-                    val tileKey = "$row:$col"
-                    val album = assignedAlbums.getOrPut(tileKey) {
-                        if (assignedAlbums.size > 600) assignedAlbums.clear()
-                        val idx = resolveAlbumWallIndex(row, col, layoutSeed, pool.size)
-                        pool[idx]
-                    }
+                    val tileKey = WallCell(row, col)
+                    val album = visible[tileKey] ?: pool[resolveAlbumWallIndex(row, col, layoutSeed, pool.size)]
                     next.add(
                         VisibleAlbumWallTile(
                             key = tileKey,
@@ -272,23 +285,22 @@ fun InfiniteAlbumWall(
             }
         }
 
-        fun findAlbumAtViewport(vx: Float, vy: Float): AlbumItemModel? {
+        fun findAlbumAtViewport(vx: Float, vy: Float): VisibleAlbumWallTile? {
             val wx = vx + camX.floatValue
             val wy = vy + camY.floatValue
             return visibleTiles.firstOrNull { t ->
                 wx >= t.worldX && wx <= t.worldX + t.sizePx &&
                     wy >= t.worldY && wy <= t.worldY + t.sizePx
-            }?.album
-        }
-
-        LaunchedEffect(layoutSeed, albums.size, viewportWidthPx, viewportHeightPx) {
-            if (assignedAlbums.isEmpty() || visibleTiles.isEmpty()) {
-                syncVisibleTiles(force = true)
             }
         }
 
+        LaunchedEffect(layoutSeed, albums, viewportWidthPx, viewportHeightPx) {
+            syncVisibleTiles(force = true)
+        }
+
         // 单一 VSync 帧循环：驱动 120fps 指数阻尼惯性滑行与顺手势自动缓慢巡航，离页自动取消零后台开销
-        LaunchedEffect(layoutSeed, viewportWidthPx, viewportHeightPx) {
+        LaunchedEffect(layoutSeed, viewportWidthPx, viewportHeightPx, paused) {
+            if (paused) return@LaunchedEffect
             var lastNanos = 0L
             var lastBackdropNanos = 0L
             while (true) {
@@ -353,11 +365,12 @@ fun InfiniteAlbumWall(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(layoutSeed, dragThresholdPx, fastGlideBrakePx) {
+                .pointerInput(layoutSeed, viewportWidthPx, viewportHeightPx, tilePx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val downPos = down.position
                         val pressedAlbum = findAlbumAtViewport(downPos.x, downPos.y)
+                        motion.pressed = pressedAlbum?.key
                         val prevSpeed = hypot(motion.velX.toDouble(), motion.velY.toDouble()).toFloat()
                         val stoppedFastGlide = motion.inertiaActive && prevSpeed > fastGlideBrakePx
 
@@ -384,18 +397,12 @@ fun InfiniteAlbumWall(
                             val delta = change.positionChange()
                             if (delta.x != 0f || delta.y != 0f) {
                                 lastPos = change.position
-                                totalDist += hypot(delta.x.toDouble(), delta.y.toDouble()).toFloat()
+                                totalDist = max(totalDist, (lastPos - downPos).getDistance())
                                 tracker.addPosition(change.uptimeMillis, lastPos)
 
-                                if (!wasDragging) {
-                                    val straight = hypot(
-                                        (lastPos.x - downPos.x).toDouble(),
-                                        (lastPos.y - downPos.y).toDouble(),
-                                    ).toFloat()
-                                    if (totalDist >= dragThresholdPx || straight >= dragThresholdPx) {
-                                        wasDragging = true
-                                        motion.isDragging = true
-                                    }
+                                if (!wasDragging && totalDist >= dragThresholdPx) {
+                                    wasDragging = true
+                                    motion.isDragging = true
                                 }
                                 if (wasDragging) {
                                     change.consume()
@@ -409,6 +416,7 @@ fun InfiniteAlbumWall(
                         val rawVel = tracker.calculateVelocity()
                         val releaseVx = (-rawVel.x).coerceIn(-4200f, 4200f)
                         val releaseVy = (-rawVel.y).coerceIn(-4200f, 4200f)
+                        motion.pressed = null
                         motion.isPointerDown = false
                         motion.isDragging = false
                         motion.lastInteractEndNanos = System.nanoTime()
@@ -425,8 +433,8 @@ fun InfiniteAlbumWall(
                             )
                         ) {
                             val releaseAlbum = findAlbumAtViewport(lastPos.x, lastPos.y)
-                            if (releaseAlbum != null && pressedAlbum != null && releaseAlbum.albumKey == pressedAlbum.albumKey) {
-                                latestOnAlbumClick(releaseAlbum)
+                            if (releaseAlbum != null && pressedAlbum != null && releaseAlbum.key == pressedAlbum.key) {
+                                latestOnAlbumClick(pressedAlbum.album)
                             }
                         } else if (wasDragging) {
                             val speed = hypot(releaseVx.toDouble(), releaseVy.toDouble()).toFloat()

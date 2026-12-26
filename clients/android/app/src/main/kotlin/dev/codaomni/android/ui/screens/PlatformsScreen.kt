@@ -370,7 +370,7 @@ fun PlatformsScreen(
                         onSyncLikedAccount = { pf ->
                             if (!library.syncing) scope.launch {
                                 val ticket = library.beginSync()
-                                library.sync(ticket, platforms, pf.sourceId, bridge::fetchAccountLibrary)
+                                library.sync(ticket, platforms, pf.sourceId, load = bridge::fetchAccountLibrary)
                                 if (library.isCurrent(ticket)) {
                                     onStatusMessage(if (library.failed) "喜欢列表同步失败" else "已同步「${pf.name}」喜欢列表")
                                 }

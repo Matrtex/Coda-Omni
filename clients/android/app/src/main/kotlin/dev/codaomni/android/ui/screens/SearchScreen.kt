@@ -4,13 +4,11 @@ package dev.codaomni.android.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,15 +16,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -34,23 +29,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.AppFeedState
+import dev.codaomni.android.SearchSession
 import dev.codaomni.android.ui.components.AlbumWallFilter
-import dev.codaomni.android.ui.components.CodaIcon
-import dev.codaomni.android.ui.components.CodaIconKind
-import dev.codaomni.android.ui.components.CodaSfGlyph
-import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.HomeSectionHeader
 import dev.codaomni.android.ui.components.HorizontalAlbumRow
 import dev.codaomni.android.ui.components.HorizontalArtistShelf
-import dev.codaomni.android.ui.components.HotKeywordStrip
 import dev.codaomni.android.ui.components.InfiniteAlbumWall
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
@@ -64,12 +51,12 @@ import dev.codaomni.android.ui.components.rememberPersistentLazyListState
 import dev.codaomni.shared.AlbumDetailModel
 import dev.codaomni.shared.AlbumItemModel
 import dev.codaomni.shared.ArtistDetailModel
-import dev.codaomni.shared.ArtistItemModel
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
+import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.SongModel
-import kotlinx.coroutines.launch
 import kotlin.random.Random
+import kotlinx.coroutines.launch
 
 internal fun LiquidGlassSpec.overAlbumWall(): LiquidGlassSpec {
     val surface = pageCanvas.copy(alpha = 0.74f)
@@ -82,99 +69,7 @@ internal fun LiquidGlassSpec.overAlbumWall(): LiquidGlassSpec {
 }
 
 @Composable
-internal fun AlbumSearchBar(
-    keyword: String,
-    hasResults: Boolean,
-    showRefresh: Boolean,
-    spec: LiquidGlassSpec,
-    onKeywordChange: (String) -> Unit,
-    onClearSearch: () -> Unit,
-    onSearch: () -> Unit,
-    onRefresh: () -> Unit,
-) {
-    val inputShape = IosSquircleShape(18.dp)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .clip(inputShape)
-                .background(spec.inputBg)
-                .border(0.75.dp, spec.inputBorder, inputShape),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BasicTextField(
-                value = keyword,
-                onValueChange = onKeywordChange,
-                singleLine = true,
-                textStyle = TextStyle(color = spec.foregroundInk, fontSize = 14.sp),
-                cursorBrush = SolidColor(spec.foregroundInk),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                modifier = Modifier.weight(1f).height(48.dp),
-                decorationBox = { innerTextField ->
-                    Row(
-                        modifier = Modifier.padding(start = 14.dp, end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CodaIcon(kind = CodaIconKind.Search, tint = spec.mutedInk, size = 18.dp)
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            if (keyword.isEmpty()) {
-                                Text(
-                                    text = "搜索歌曲、歌手或专辑…",
-                                    color = spec.mutedInk,
-                                    fontSize = 14.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            innerTextField()
-                        }
-                    }
-                },
-            )
-            if (keyword.isNotEmpty() || hasResults) {
-                IconButton(onClick = onClearSearch) {
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.Close,
-                        tint = spec.mutedInk,
-                        size = 13.dp,
-                        contentDescription = "清空并返回唱片墙",
-                    )
-                }
-            } else if (showRefresh) {
-                IconButton(onClick = onRefresh) {
-                    CodaSfIcon(
-                        glyph = CodaSfGlyph.Refresh,
-                        contentDescription = "唱片墙换一批",
-                        tint = spec.secondaryInk,
-                        size = 17.dp,
-                    )
-                }
-            }
-        }
-        if (keyword.isNotBlank()) {
-            Box(
-                modifier = Modifier
-                    .height(48.dp)
-                    .clip(inputShape)
-                    .background(spec.primaryCtaBg)
-                    .clickable(onClick = onSearch)
-                    .padding(horizontal = 18.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(text = "搜索", color = spec.primaryCtaFg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
-}
-
-@Composable
-fun SearchScreen(
+internal fun SearchScreen(
     bridge: BridgeApiClient,
     feedState: AppFeedState,
     authPlatforms: List<PlatformAccountModel> = emptyList(),
@@ -183,11 +78,7 @@ fun SearchScreen(
     onKeywordChange: (String) -> Unit,
     selectedSourceId: String,
     onSelectSourceId: (String) -> Unit,
-    results: List<SongModel>,
-    artistResults: List<ArtistItemModel>,
-    albumResults: List<AlbumItemModel>,
-    searching: Boolean,
-    streamingMore: Boolean = false,
+    session: SearchSession,
     activeSongKey: String?,
     activePlaylistKey: String?,
     isPlaying: Boolean,
@@ -202,7 +93,21 @@ fun SearchScreen(
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val scope = rememberCoroutineScope()
-    val listState = rememberPersistentLazyListState("search:main")
+    val results = session.result.songs
+    val artistResults = session.result.artists
+    val albumResults = session.result.albums
+    val searching = session.searching
+    val streamingMore = session.streaming
+    val listState = key(session.generation) { rememberPersistentLazyListState("search:main:${session.generation}") }
+    val focus = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
+    var composing by remember { mutableStateOf(false) }
+    fun submit(source: String) {
+        if (composing) return
+        focus.clearFocus()
+        onSearch(source)
+    }
+    BackHandler(enabled = focused) { focus.clearFocus() }
     SyncLiquidGlassScroll(listState)
     val topInset = rememberPageTopInset()
     val bottomInset = rememberPageBottomInset()
@@ -216,7 +121,8 @@ fun SearchScreen(
     var artistDetail by remember { mutableStateOf<ArtistDetailModel?>(null) }
     var detailLoading by remember { mutableStateOf(false) }
 
-    val hasResults = results.isNotEmpty() || artistResults.isNotEmpty() || albumResults.isNotEmpty()
+    var openedPlaylist by remember(feedState.accountRevision) { mutableStateOf<PlaylistItemModel?>(null) }
+    val hasResults = session.playlists.isNotEmpty() || results.isNotEmpty() || artistResults.isNotEmpty() || albumResults.isNotEmpty()
     val showWallBrowse = !searching && !hasResults && keyword.isBlank()
 
     // 真实音乐专辑池：优先使用正规专辑目录，严剔个人歌单/UGC/电台及重复封面；仅在真实专辑不足时补充带真实专辑信息的曲目
@@ -226,6 +132,7 @@ fun SearchScreen(
         feedState.searchWallExtraAlbums,
         feedState.homeBundle.tracks,
         localTracks.size,
+        feedState.library.likes,
         selectedSourceId,
         feedState.searchWallSeed,
     ) {
@@ -233,45 +140,47 @@ fun SearchScreen(
         val scopedCatalog = if (selectedSourceId == "aggregate") {
             rawCatalog
         } else {
-            rawCatalog.filter { it.sourceId.equals(selectedSourceId, ignoreCase = true) }.ifEmpty { rawCatalog }
+            rawCatalog.filter { it.sourceId.equals(selectedSourceId, ignoreCase = true) }
         }
         val direct = AlbumWallFilter.filterRealAlbums(scopedCatalog)
-        val merged = if (direct.size >= 16) {
-            direct
-        } else {
-            val fromSongs = (feedState.homeBundle.tracks + localTracks).mapNotNull {
+        val merged = run {
+            val songs = if (selectedSourceId == "library") localTracks + feedState.library.likes
+            else feedState.homeBundle.tracks + localTracks
+            val fromSongs = songs.mapNotNull {
                 AlbumWallFilter.extractRealAlbumFromSong(it)
             }
-            val scopedSongs = if (selectedSourceId == "aggregate") {
+            val scopedSongs = if (selectedSourceId == "aggregate" || selectedSourceId == "library") {
                 fromSongs
             } else {
-                fromSongs.filter { it.sourceId.equals(selectedSourceId, ignoreCase = true) }.ifEmpty { fromSongs }
+                fromSongs.filter { it.sourceId.equals(selectedSourceId, ignoreCase = true) }
             }
             AlbumWallFilter.filterRealAlbums(direct + scopedSongs)
         }
         if (merged.size <= 1) merged else merged.shuffled(Random(feedState.searchWallSeed * 7919 + 42))
     }
 
-    BackHandler(enabled = openedArtistReq != null || openedAlbum != null) {
+    BackHandler(enabled = openedPlaylist != null || openedArtistReq != null || openedAlbum != null) {
         when {
             openedArtistReq != null -> openedArtistReq = null
             openedAlbum != null -> openedAlbum = null
+            openedPlaylist != null -> openedPlaylist = null
         }
     }
 
-    LaunchedEffect(selectedSourceId, authPlatforms.size) {
-        if (hotKeywords.isEmpty()) {
+    LaunchedEffect(focused, selectedSourceId, authPlatforms.size) {
+        if (focused && selectedSourceId != "library") {
             hotKeywords = feedState.fetchSearchHotKeywordsCached(bridge, selectedSourceId)
         }
     }
 
-    LaunchedEffect(showWallBrowse, selectedSourceId, authPlatforms.size, wallAlbums.size) {
-        if (showWallBrowse && wallAlbums.size < 24 && authPlatforms.any { it.enabled }) {
+    LaunchedEffect(showWallBrowse, selectedSourceId, authPlatforms.size) {
+        if (selectedSourceId != "library" && showWallBrowse && wallAlbums.size < 24 && authPlatforms.any { it.enabled }) {
             feedState.loadMoreSearchWallAlbums(bridge, selectedSourceId, hotKeywords, force = true)
         }
     }
 
     fun openAlbumDetail(album: AlbumItemModel) {
+        focus.clearFocus()
         openedArtistReq = null
         openedAlbum = album
         val cached = feedState.getCachedAlbumDetail(album.sourceId, album.id, album.name)
@@ -292,6 +201,7 @@ fun SearchScreen(
 
     fun openArtistDetail(sourceId: String, artistId: String, artistName: String) {
         if (artistName.isBlank()) return
+        focus.clearFocus()
         openedAlbum = null
         openedArtistReq = Triple(sourceId, artistId, artistName)
         val cached = feedState.getCachedArtistDetail(sourceId, artistId, artistName)
@@ -318,18 +228,22 @@ fun SearchScreen(
     // 底层全幅通顶通边无限唱片墙 + 悬浮顶栏搜索胶囊 + 结果与详情叠加层
     Box(modifier = Modifier.fillMaxSize()) {
         if (wallVisible) {
-            InfiniteAlbumWall(
-                albums = wallAlbums,
-                layoutSeed = feedState.searchWallSeed,
-                isLight = isLight,
-                onAlbumClick = { openAlbumDetail(it) },
-                onExploreMore = {
-                    scope.launch {
-                        feedState.loadMoreSearchWallAlbums(bridge, selectedSourceId, hotKeywords)
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+            key(selectedSourceId) {
+                InfiniteAlbumWall(
+                    position = feedState.wallPosition(selectedSourceId),
+                    paused = openedAlbum != null || openedArtistReq != null,
+                    albums = wallAlbums,
+                    layoutSeed = feedState.searchWallSeed,
+                    isLight = isLight,
+                    onAlbumClick = { openAlbumDetail(it) },
+                    onExploreMore = {
+                        scope.launch {
+                            feedState.loadMoreSearchWallAlbums(bridge, selectedSourceId, hotKeywords)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         } else if (!showWallBrowse) {
             Box(modifier = Modifier.fillMaxSize().background(spec.pageCanvas))
         }
@@ -347,27 +261,29 @@ fun SearchScreen(
                     showRefresh = wallVisible && openedAlbum == null && openedArtistReq == null,
                     spec = controls,
                     onKeywordChange = onKeywordChange,
-                    onClearSearch = onClearSearch,
-                    onSearch = { onSearch(selectedSourceId) },
+                    onClearSearch = {
+                        composing = false
+                        focus.clearFocus()
+                        onClearSearch()
+                    },
+                    onFocus = { focused = it },
+                    onComposing = { composing = it },
+                    onSearch = { submit(selectedSourceId) },
                     onRefresh = {
-                        feedState.searchWallSeed += 1
+                        feedState.shuffleWall()
                         scope.launch {
                             feedState.loadMoreSearchWallAlbums(bridge, selectedSourceId, hotKeywords, force = true)
                         }
                     },
                 )
 
-                if (keyword.isBlank() && hotKeywords.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    HotKeywordStrip(
-                        keywords = hotKeywords,
-                        spec = controls,
-                        onSelectKeyword = { kw ->
+                if (focused) {
+                    SearchSuggestions(keyword, hotKeywords, localTracks, feedState, controls) { kw ->
+                        if (!composing) {
                             onKeywordChange(kw)
-                            onSearch(selectedSourceId)
-                        },
-                        persistKey = "search:keywords",
-                    )
+                            submit(selectedSourceId)
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -378,9 +294,15 @@ fun SearchScreen(
                     spec = controls,
                     onSelectSource = { sid ->
                         onSelectSourceId(sid)
-                        if (keyword.isNotBlank()) onSearch(sid)
+                        if (keyword.isNotBlank()) submit(sid)
                     },
                     persistKey = "search:platforms",
+                    primarySource = feedState.primarySearchSource,
+                    onSetPrimary = { id ->
+                        feedState.setSearchPriority(id)
+                        onShowToast(if (feedState.primarySearchSource.isEmpty()) "已取消搜索主源" else "已设为搜索主源")
+                        if (session.submitted && selectedSourceId == "aggregate") submit(selectedSourceId)
+                    },
                 )
             }
 
@@ -398,8 +320,11 @@ fun SearchScreen(
                                     .clip(IosSquircleShape(99.dp)),
                             )
                         }
+                        if (!streamingMore && hasResults) Spacer(Modifier.height(10.dp))
                         if (searching) {
                             TrackListSkeleton(count = 6, isLight = isLight, modifier = Modifier.padding(top = 6.dp))
+                        } else if (!session.submitted) {
+                            Spacer(Modifier.height(8.dp))
                         } else if (!hasResults) {
                             Text(
                                 text = "暂无匹配结果，请尝试更换关键词",
@@ -408,7 +333,7 @@ fun SearchScreen(
                                 modifier = Modifier.padding(top = 18.dp, start = 4.dp),
                             )
                         } else {
-                            val isAggregate = selectedSourceId == "aggregate"
+                            val isAggregate = selectedSourceId == "aggregate" || selectedSourceId == "library"
                             val platformMap = remember(authPlatforms) { authPlatforms.associateBy { it.sourceId } }
                             LazyColumn(
                                 state = listState,
@@ -416,6 +341,16 @@ fun SearchScreen(
                                 contentPadding = PaddingValues(bottom = bottomInset),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
+                                if (session.playlists.isNotEmpty()) {
+                                    item(key = "search-playlists") { HomeSectionHeader("歌单", session.playlists.size.toString(), spec) {} }
+                                    itemsIndexed(session.playlists, key = { _, it -> "playlist-${it.playlistKey}" }) { _, playlist ->
+                                        Text(
+                                            "${playlist.name} · ${playlist.resolvedSourceName}",
+                                            color = spec.foregroundInk,
+                                            modifier = Modifier.fillMaxWidth().clickable { openedPlaylist = playlist }.padding(12.dp),
+                                        )
+                                    }
+                                }
                                 if (artistResults.isNotEmpty()) {
                                     item(key = "search-artists") {
                                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -477,7 +412,7 @@ fun SearchScreen(
                                     item(key = "search-songs-hdr") {
                                         HomeSectionHeader("单曲", results.size.toString(), spec) {}
                                     }
-                                    itemsIndexed(results, key = { idx, song -> "sr-${song.songKey}-$idx" }) { idx, song ->
+                                    itemsIndexed(results, key = { _, song -> "sr-${song.songKey}" }) { idx, song ->
                                         TrackItemRow(
                                             song = song,
                                             isActive = activeSongKey == song.songKey,
@@ -513,6 +448,24 @@ fun SearchScreen(
                         fontSize = 13.sp,
                     )
                 }
+            }
+        }
+
+        openedPlaylist?.let { playlist ->
+            var tracks by remember(playlist.playlistKey) { mutableStateOf<List<SongModel>?>(null) }
+            LaunchedEffect(playlist.playlistKey) {
+                tracks = feedState.fetchPlaylistDetailCached(bridge, playlist.sourceId, playlist.id, playlist.name)
+            }
+            Box(Modifier.fillMaxSize().background(spec.pageCanvas).padding(horizontal = 18.dp)) {
+                val songs = tracks.orEmpty()
+                HomePlaylistDetail(
+                    playlist, songs, tracks == null, activeSongKey, isPlaying, isLight,
+                    backLabel = "返回搜索", onBack = { openedPlaylist = null },
+                    onPlayAll = { if (songs.isNotEmpty()) onPlayList(songs, 0, playlist.playlistKey) },
+                    onAddAllToQueue = { songs.forEach(onAddToQueue) },
+                    onPlayTrackIndex = { onPlayList(songs, it, playlist.playlistKey) },
+                    onEnqueueNext = onEnqueueNext,
+                )
             }
         }
 

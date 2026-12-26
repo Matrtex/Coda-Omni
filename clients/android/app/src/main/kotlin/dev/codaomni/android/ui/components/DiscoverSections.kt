@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -136,6 +137,7 @@ fun HotKeywordStrip(
 
 /** 动态已启用平台筛选胶囊行（综合 + 各已下载平台官方 Logo）。 */
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun PlatformFilterChipRow(
     authPlatforms: List<PlatformAccountModel>,
     selectedSourceId: String,
@@ -143,9 +145,11 @@ fun PlatformFilterChipRow(
     onSelectSource: (String) -> Unit,
     modifier: Modifier = Modifier,
     persistKey: String? = null,
+    primarySource: String = "",
+    onSetPrimary: ((String) -> Unit)? = null,
 ) {
     val enabledPlatforms = remember(authPlatforms) { authPlatforms.filter { it.enabled } }
-    if (enabledPlatforms.isEmpty()) return
+    if (enabledPlatforms.isEmpty() && onSetPrimary == null) return
     val rowState = rememberPersistentLazyListState(persistKey)
     LazyRow(
         state = rowState,
@@ -155,18 +159,20 @@ fun PlatformFilterChipRow(
         contentPadding = PaddingValues(end = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item(key = "filter-aggregate") {
-            val active = selectedSourceId == "aggregate"
+        val scopes = if (onSetPrimary == null) listOf("aggregate" to "综合")
+        else listOf("aggregate" to "全部声源", "library" to "你的资料库")
+        items(scopes, key = { "filter-${it.first}" }) { (id, title) ->
+            val active = selectedSourceId == id
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .clip(IosSquircleShape(99.dp))
                     .background(if (active) spec.primaryCtaBg else spec.surfaceCardBg)
-                    .clickable { onSelectSource("aggregate") }
+                    .clickable { onSelectSource(id) }
                     .padding(horizontal = 14.dp, vertical = 7.dp),
             ) {
                 Text(
-                    text = "综合",
+                    text = title,
                     color = if (active) spec.primaryCtaFg else spec.foregroundInk,
                     fontSize = 12.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
@@ -184,7 +190,11 @@ fun PlatformFilterChipRow(
                 modifier = Modifier
                     .clip(IosSquircleShape(99.dp))
                     .background(if (active) spec.primaryCtaBg else spec.surfaceCardBg)
-                    .clickable { onSelectSource(pf.sourceId) }
+                    .combinedClickable(
+                        onClick = { onSelectSource(pf.sourceId) },
+                        onLongClickLabel = "设为或取消搜索主源",
+                        onLongClick = onSetPrimary?.let { change -> { change(pf.sourceId) } },
+                    )
                     .padding(horizontal = 12.dp, vertical = 7.dp),
             ) {
                 PlatformLogoIcon(
@@ -197,7 +207,7 @@ fun PlatformFilterChipRow(
                     glyph = pf.glyph,
                 )
                 Text(
-                    text = label,
+                    text = if (primarySource == pf.sourceId) "$label · 主源" else label,
                     color = if (active) spec.primaryCtaFg else spec.foregroundInk,
                     fontSize = 12.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
@@ -232,7 +242,7 @@ fun HorizontalArtistShelf(
         contentPadding = PaddingValues(end = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        itemsIndexed(artists, key = { idx, ar -> "${ar.artistKey}-$idx" }) { _, artist ->
+        itemsIndexed(artists.distinctBy { it.artistKey }, key = { _, ar -> ar.artistKey }) { _, artist ->
             val avatarBmp = rememberCachedArtwork(artist.avatarUrl, "artist-card-${artist.artistKey}")
             val pf = platformLookup[artist.sourceId]
             val badgeLabel = pf?.shortName?.ifBlank { pf.name } ?: artist.sourceName.ifBlank { artist.sourceId }

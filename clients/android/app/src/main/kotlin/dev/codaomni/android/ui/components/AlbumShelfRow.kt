@@ -56,7 +56,7 @@ fun HorizontalAlbumRow(
         contentPadding = PaddingValues(end = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        itemsIndexed(albums, key = { idx, al -> "${al.albumKey}-$idx" }) { _, album ->
+        itemsIndexed(albums.distinctBy { it.albumKey }, key = { _, al -> al.albumKey }) { _, album ->
             val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey)
             val pf = platformLookup[album.sourceId]
             val badgeLabel = pf?.shortName?.ifBlank { pf.name } ?: album.sourceId

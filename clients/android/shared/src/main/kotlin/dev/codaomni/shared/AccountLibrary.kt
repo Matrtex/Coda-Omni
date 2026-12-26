@@ -73,3 +73,22 @@ suspend fun BridgeApiClient.fetchAccountLibrary(sourceId: String): AccountLibrar
         null
     }
 }
+
+// 首页优先请求歌单元数据，不把喜欢列表作为展示歌单的前置条件。
+suspend fun BridgeApiClient.fetchPlaylistSummary(sourceId: String): List<PlaylistItemModel>? = withContext(Dispatchers.IO) {
+    try {
+        if (remoteBridgeOnline) {
+            val encoded = URLEncoder.encode(sourceId, "UTF-8")
+            val data = request("GET", "/api/sources/$encoded/library?summary=1", expectedBaseUrl = baseUrl)
+            parseAccountLibrary(data, sourceId) { parsePlaylistObject(it, sourceId) }?.playlists
+        } else {
+            val (rec, host) = pluginEngine.findHostForSource(sourceId) ?: return@withContext null
+            val rows = host.invoke(sourceId, "library@1", "getUserPlaylists", JSONArray())
+            parseAccountLibrary(JSONObject().put("playlists", rows), sourceId) { parsePluginPlaylist(it, rec) }?.playlists
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+}

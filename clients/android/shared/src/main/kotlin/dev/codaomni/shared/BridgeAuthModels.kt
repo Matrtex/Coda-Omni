@@ -46,6 +46,8 @@ data class PlatformAccountModel(
     val avatarUrl: String? = null,
     val membershipLabel: String = "",
     val qrChannels: List<QrChannelModel> = emptyList(),
+    val accountId: String = "",
+    val hasRecommendations: Boolean = true,
 )
 
 data class AuthActionResult(
@@ -95,13 +97,15 @@ data class BootstrapCatalogModel(
     val disclaimerAccepted: Boolean = false,
 )
 
-suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = withContext(Dispatchers.IO) {
+suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = fetchAuthSummaryOrNull().orEmpty()
+
+suspend fun BridgeApiClient.fetchAuthSummaryOrNull(): List<PlatformAccountModel>? = withContext(Dispatchers.IO) {
     if (remoteBridgeOnline) {
         val remote = runCatching {
             val endpoint = baseUrl
             val root = request("GET", "/api/auth/summary", expectedBaseUrl = endpoint)
-            val arr = root.optJSONArray("platforms") ?: return@runCatching emptyList()
-            buildList {
+            val arr = root.getJSONArray("platforms")
+            buildList<PlatformAccountModel> {
                 for (i in 0 until arr.length()) {
                     val row = arr.getJSONObject(i)
                     val src = row.optJSONObject("source") ?: continue
@@ -136,6 +140,10 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                             iconUrl = fullIcon,
                             order = src.optInt("order", 100),
                             enabled = auth.optBoolean("enabled", true),
+                            hasRecommendations = src.optString("mode", "enabled").equals("enabled", true) &&
+                                (src.optJSONArray("capabilities")?.let { caps ->
+                                    (0 until caps.length()).any { caps.optString(it) in setOf("recommendations@1", "recommend@1") }
+                                } ?: true),
                             supported = auth.optBoolean("supported", false),
                             loggedIn = auth.optBoolean("loggedIn", false),
                             supportsQr = auth.optBoolean("qr", false),
@@ -153,6 +161,8 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                             loginButtonLabel = auth.optCleanStringOrNull("loginButtonLabel"),
                             hasLibrary = auth.optBoolean("hasLibrary", false),
                             nickname = prof?.optCleanString("nickname").orEmpty(),
+                            accountId = prof?.optCleanString("id", prof.optCleanString("userId")).orEmpty()
+                                .ifEmpty { auth.optCleanString("updatedAt").let { if (it.isEmpty()) "" else "session-$it" } },
                             avatarUrl = DirectHttp.normalizeHttpsUrl(rawAvatar),
                             membershipLabel = mem?.optCleanString("label").orEmpty(),
                             qrChannels = channels,
@@ -160,7 +170,7 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                     )
                 }
             }
-        }.getOrDefault(emptyList())
+        }.getOrNull()
         return@withContext remote
     }
     pluginEngine.listPlatformAccounts()
