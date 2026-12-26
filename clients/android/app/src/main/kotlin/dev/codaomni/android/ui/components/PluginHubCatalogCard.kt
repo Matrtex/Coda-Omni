@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +40,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import dev.codaomni.android.storage.AndroidLocalStore
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -423,6 +427,9 @@ private fun UnifiedPlatformItemCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (acc != null && acc.enabled && !acc.qualityCatalog?.menuQualities.isNullOrEmpty()) {
+                    PlatformQualityMenu(acc)
+                }
                 if (acc != null && acc.supported && !acc.loggedIn) {
                     Button(
                         onClick = { onLogin(acc) },
@@ -518,5 +525,39 @@ fun QuickToolTile(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun PlatformQualityMenu(account: PlatformAccountModel) {
+    val context = LocalContext.current
+    val store = remember(context) { AndroidLocalStore(context) }
+    val source = account.sourceId
+    val tiers = account.qualityCatalog?.menuQualities.orEmpty()
+    var expanded by remember(source) { mutableStateOf(false) }
+    var preferred by remember(source) { mutableStateOf(store.loadPreferredQuality(source)) }
+    fun choose(id: String) {
+        store.savePreferredQuality(source, id)
+        preferred = id
+        expanded = false
+    }
+    Box {
+        TextButton(onClick = {
+            preferred = store.loadPreferredQuality(source)
+            expanded = true
+        }) {
+            val label = tiers.firstOrNull { it.id == preferred }?.label ?: "自动"
+            Text("播放音质 · $label")
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("自动 · 最高可用") }, onClick = { choose("") })
+            tiers.forEach { tier ->
+                DropdownMenuItem(
+                    text = { Text(listOf(tier.label, tier.tag).filter(String::isNotBlank).joinToString(" · ")) },
+                    enabled = tier.available && tier.selectable,
+                    onClick = { choose(tier.id) },
+                )
+            }
+        }
     }
 }

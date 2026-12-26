@@ -35,10 +35,10 @@ class AndroidLocalStore(context: Context) : DirectStorage {
         prefs.edit().putBoolean("pref_dark_theme", isDark).apply()
     }
 
-    fun loadPreferredQuality(): String = prefs.getString("pref_quality", "lossless") ?: "lossless"
+    fun loadPreferredQuality(sourceId: String): String = prefs.getString("pref_quality_$sourceId", "").orEmpty()
 
-    fun savePreferredQuality(quality: String) {
-        prefs.edit().putString("pref_quality", quality).apply()
+    fun savePreferredQuality(sourceId: String, quality: String) {
+        prefs.edit().putString("pref_quality_$sourceId", quality).apply()
     }
 
     fun loadBridgeUrl(): String = prefs.getString("pref_bridge_url", "") ?: ""
@@ -216,6 +216,7 @@ class AndroidLocalStore(context: Context) : DirectStorage {
         .put("localUri", s.localUri ?: "")
         .put("artistId", s.artistId)
         .put("albumId", s.albumId)
+        .put("pluginFields", s.pluginFieldsJson)
         .apply {
             val extra = s.extraJson?.trim()
             if (!extra.isNullOrEmpty() && extra.startsWith('{')) {
@@ -240,6 +241,7 @@ class AndroidLocalStore(context: Context) : DirectStorage {
             artistId = o.optString("artistId", ""),
             albumId = o.optString("albumId", ""),
             extraJson = o.optJSONObject("data")?.toString(),
+            pluginFieldsJson = o.optString("pluginFields").ifBlank { null },
         )
     }
 }

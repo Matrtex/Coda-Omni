@@ -68,4 +68,88 @@ class TrackQualitiesTest {
         assertTrue(parseTrackQualitiesJson(single, "sample", profile = profile).menuQualities.isEmpty())
         assertTrue(parseTrackQualitiesJson(null, "sample").menuQualities.isEmpty())
     }
+
+    @Test
+    fun aliasesAreLocalizedWithoutChangingTheProtocolId() {
+        val groups = mapOf(
+            "标准" to "standard 128k low", "较高" to "higher 192k medium", "极高" to "exhigh high 320k hq",
+            "无损" to "lossless sq flac", "Hi-Res" to "hires hr hi-res hi_res flac24bit",
+            "高清臻音" to "jyeffect effect surround", "全景声" to "sky atmos dolby spatial immersive",
+            "母带" to "jymaster master",
+        )
+        for ((expected, aliases) in groups) {
+            for (alias in aliases.split(" ")) {
+                for (id in listOf(alias, alias.uppercase())) {
+                    val tier = parseTrackQualityOption(JSONObject().put("id", id).put("label", alias))!!
+                    assertEquals(id, tier.id)
+                    assertEquals(expected, tier.label)
+                    assertEquals(expected, MusicFormatters.qualityName("custom", id))
+                    assertEquals("$expected · 320 kbps", MusicFormatters.formatQualityLabel(id, 320000.0))
+                }
+            }
+        }
+        assertEquals("未知音质", MusicFormatters.qualityName("brand_new", "BRAND_NEW"))
+        assertEquals("Studio Live", MusicFormatters.qualityName("studio", "Studio Live"))
+        val merged = parseTrackQualitiesJson(JSONObject("""{
+            "qualities":[{"id":"high","label":"HIGH"},{"id":"custom","label":"录音室"}],
+            "profile":{"qualities":[{"id":"high","label":"清晰","bitrateKbps":320},{"id":"custom","label":"HQ"}]}
+        }"""), "one")
+        assertEquals(listOf("清晰", "录音室"), merged.qualities.map { it.label })
+        assertEquals("320k", merged.qualities.first().tag)
+    }
+
+    @Test
+    fun tiersRespectAccountAvailabilityAndUnratedEffects() {
+        val info = parseTrackQualitiesJson(JSONObject("""{"qualities":[
+            {"id":"low","bitrateKbps":128},{"id":"hq","bitrateKbps":320},
+            {"id":"vip","bitrateKbps":960,"requiresVip":true},
+            {"id":"off","available":false},{"id":"blocked","selectable":false},{"id":"spatial"}
+        ]}"""), "one")
+        assertEquals(listOf("hq", "low", "spatial"), info.playbackTiers("", false))
+        assertEquals(listOf("hq", "low", "spatial"), info.playbackTiers("vip", false))
+        assertEquals(listOf("spatial", "vip", "hq", "low"), info.playbackTiers("spatial", true))
+        assertEquals(listOf("low", "spatial"), info.playbackTiers("low", true))
+        assertTrue(info.copy(supportsQualitySwitch = false).menuQualities.isEmpty())
+        assertEquals(listOf("low"), info.copy(supportsQualitySwitch = false).playbackTiers("", false))
+    }
+
+    @Test
+    fun structuredErrorsAndTrialsNeverPretendToBeFullAudio() {
+        for (code in listOf("source_not_installed", "vip_required", "copyright_restricted", "region_locked",
+            "drm_protected", "login_required", "quality_unsupported", "network_error", "unavailable")) {
+            val failure = parseAudioResponse(JSONObject().put("reason", code), "one", "模拟", "", true, status = 404)
+            assertEquals(code, failure.unavailableReason)
+            assertFalse(failure.unavailableMessage!!.contains("登录"))
+        }
+        val root = JSONObject("""{"status":"trial_only","audio":{"url":"mock:test","quality":"HQ"}}""")
+        assertEquals("试听", parseAudioResponse(root, "one", "模拟", "", true).qualityLabel)
+        root.put("trialDurationMs", 15_000)
+        assertEquals("试听 · 15s", parseAudioResponse(root, "one", "模拟", "", true).qualityLabel)
+        root.put("sourceId", "other")
+        assertTrue(parseAudioResponse(root, "one", "模拟", "", true).unavailable)
+    }
+
+    @Test
+    fun catalogAndFullAudioExpireIndependentlyAndNeverCrossSessions() {
+        var now = 0L
+        val cache = PlaybackCache { now }
+        val song = SongModel("1", "one", "曲目")
+        val audio = ResolvedAudioModel("mock:full", "无损")
+        cache.saveStream(0, song, "", true, audio)
+        cache.saveStream(0, song, "hq", false, audio.copy(isTrial = true))
+        cache.saveCatalog(0, song, TrackQualitiesModel("one"))
+        assertNull(cache.stream(song, "hq", false))
+        assertNull(cache.catalog(song.copy(sourceId = "two")))
+        now = 29_999
+        assertNotNull(cache.catalog(song))
+        now++
+        assertNull(cache.catalog(song))
+        assertEquals(audio, cache.stream(song, "", true))
+        now = 180_000
+        assertNull(cache.stream(song, "", true))
+        cache.saveStream(0, song, "", true, audio)
+        cache.invalidate()
+        assertNull(cache.stream(song, "", true))
+        assertTrue(runCatching { cache.saveStream(0, song, "", true, audio) }.isFailure)
+    }
 }

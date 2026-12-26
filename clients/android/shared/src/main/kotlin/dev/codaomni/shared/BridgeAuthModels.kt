@@ -46,6 +46,7 @@ data class PlatformAccountModel(
     val avatarUrl: String? = null,
     val membershipLabel: String = "",
     val qrChannels: List<QrChannelModel> = emptyList(),
+    val qualityCatalog: TrackQualitiesModel? = null,
 )
 
 data class AuthActionResult(
@@ -156,11 +157,13 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                             avatarUrl = DirectHttp.normalizeHttpsUrl(rawAvatar),
                             membershipLabel = mem?.optCleanString("label").orEmpty(),
                             qrChannels = channels,
+                            qualityCatalog = parseTrackQualitiesJson(src, srcId),
                         ),
                     )
                 }
             }
         }.getOrDefault(emptyList())
+        updateRemoteAccounts(remote)
         return@withContext remote
     }
     pluginEngine.listPlatformAccounts()

@@ -4,10 +4,60 @@ package dev.codaomni.shared
 
 import kotlin.random.Random
 
-class QueueController {
+class QueueController(private val waitForPlayback: Boolean = false) {
+    private val history = mutableListOf<String>()
+    private var historyIndex = -1
+    private val pending = mutableListOf<String>()
+    private var confirmed = false
     private var tracks: List<SongModel> = emptyList()
     private var cursor: Int = -1
     var loopMode: LoopMode = LoopMode.REPEAT_ALL
+        set(value) {
+            if (value == field) return
+            field = value
+            history.clear()
+            historyIndex = -1
+            if (confirmed) confirmPlayback()
+        }
+
+    val canAutoSkip: Boolean
+        get() = tracks.size > 1 && loopMode != LoopMode.REPEAT_ONE &&
+            (loopMode != LoopMode.SEQUENCE || cursor < tracks.lastIndex)
+
+    /** 以歌曲键而非列表下标记录，拖动不会改变历史指向。 */
+    fun confirmPlayback() {
+        val key = currentSong?.songKey ?: return
+        confirmed = true
+        if (loopMode != LoopMode.SHUFFLE || history.getOrNull(historyIndex) == key) return
+        history.subList(historyIndex + 1, history.size).clear()
+        history.add(key)
+        if (history.size > 200) history.removeAt(0)
+        historyIndex = history.lastIndex
+    }
+
+    private fun select(index: Int): SongModel? {
+        cursor = index
+        confirmed = false
+        pending.remove(currentSong?.songKey)
+        if (!waitForPlayback) confirmPlayback()
+        return currentSong
+    }
+
+    fun selectIndex(index: Int): SongModel? = if (index in tracks.indices) select(index) else null
+
+    private fun stepHistory(direction: Int): SongModel? {
+        var next = historyIndex
+        if (direction > 0 || history.getOrNull(next) == currentSong?.songKey) next += direction
+        while (next in history.indices) {
+            val index = tracks.indexOfFirst { it.songKey == history[next] }
+            if (index >= 0 && index != cursor) {
+                historyIndex = next
+                return select(index)
+            }
+            next += direction
+        }
+        return null
+    }
 
     val currentSong: SongModel?
         get() = tracks.getOrNull(cursor)
@@ -19,15 +69,16 @@ class QueueController {
         get() = tracks
 
     fun setQueue(songs: List<SongModel>, startIndex: Int = 0) {
+        clear()
         tracks = songs.toList()
-        cursor = if (tracks.isEmpty()) -1 else startIndex.coerceIn(0, tracks.lastIndex)
+        if (tracks.isNotEmpty()) select(startIndex.coerceIn(0, tracks.lastIndex))
     }
 
     /** 将指定曲目插入当前播放项之后作为下一首；若队列为空则直接置为首曲。 */
     fun enqueueNext(song: SongModel): Int {
         if (tracks.isEmpty()) {
             tracks = listOf(song)
-            cursor = 0
+            select(0)
             return 0
         }
         val list = tracks.toMutableList()
@@ -43,6 +94,8 @@ class QueueController {
         }
         val insertIdx = (cursor + 1).coerceIn(0, list.size)
         list.add(insertIdx, song)
+        pending.remove(song.songKey)
+        pending.add(0, song.songKey)
         tracks = list
         return insertIdx
     }
@@ -51,7 +104,7 @@ class QueueController {
     fun addToQueue(song: SongModel): Int {
         if (tracks.isEmpty()) {
             tracks = listOf(song)
-            cursor = 0
+            select(0)
             return 0
         }
         val existingIdx = tracks.indexOfFirst { it.songKey == song.songKey }
@@ -66,10 +119,17 @@ class QueueController {
     fun removeAt(index: Int): SongModel? {
         if (index !in tracks.indices) return currentSong
         val list = tracks.toMutableList()
-        list.removeAt(index)
+        val key = list.removeAt(index).songKey
+        pending.remove(key)
+        for (i in history.indices.reversed()) {
+            if (history[i] == key) {
+                history.removeAt(i)
+                if (i <= historyIndex) historyIndex--
+            }
+        }
+        val wasCurrent = index == cursor
         if (list.isEmpty()) {
-            tracks = emptyList()
-            cursor = -1
+            clear()
             return null
         }
         if (index < cursor) {
@@ -78,6 +138,7 @@ class QueueController {
             cursor = cursor.coerceAtMost(list.lastIndex)
         }
         tracks = list
+        if (wasCurrent) select(cursor)
         return currentSong
     }
 
@@ -100,6 +161,10 @@ class QueueController {
     }
 
     fun clear() {
+        pending.clear()
+        history.clear()
+        historyIndex = -1
+        confirmed = false
         tracks = emptyList()
         cursor = -1
     }
@@ -108,25 +173,23 @@ class QueueController {
         if (tracks.isEmpty()) return null
         if (loopMode == LoopMode.REPEAT_ONE && !manual) return currentSong
         if (loopMode == LoopMode.SHUFFLE && tracks.size > 1) {
-            var next = Random.nextInt(tracks.size)
-            if (next == cursor) next = (cursor + 1) % tracks.size
-            cursor = next
-            return currentSong
+            val inserted = pending.firstOrNull()
+            if (inserted != null) {
+                val index = tracks.indexOfFirst { it.songKey == inserted }
+                if (index >= 0) return select(index)
+            }
+            stepHistory(1)?.let { return it }
+            val next = Random.nextInt(tracks.size - 1)
+            return select(if (next >= cursor) next + 1 else next)
         }
-        if (cursor + 1 < tracks.size) {
-            cursor++
-            return currentSong
-        }
-        if (loopMode == LoopMode.REPEAT_ALL || loopMode == LoopMode.REPEAT_ONE) {
-            cursor = 0
-            return currentSong
-        }
+        if (cursor < tracks.lastIndex) return select(cursor + 1)
+        if (loopMode == LoopMode.REPEAT_ALL || loopMode == LoopMode.REPEAT_ONE) return select(0)
         return null
     }
 
     fun movePrevious(): SongModel? {
         if (tracks.isEmpty()) return null
-        cursor = if (cursor > 0) cursor - 1 else tracks.lastIndex
-        return currentSong
+        if (loopMode == LoopMode.SHUFFLE) return stepHistory(-1)
+        return select(if (cursor > 0) cursor - 1 else tracks.lastIndex)
     }
 }

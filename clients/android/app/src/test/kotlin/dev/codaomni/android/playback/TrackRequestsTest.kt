@@ -38,7 +38,6 @@ class TrackRequestsTest {
             },
             onResolved = { events += "resolved-$id" },
             artwork = {},
-            qualities = { events += "qualities-$id" },
             lyrics = { events += "lyrics-$id" },
             loadComments = {
                 events += "comments-$id"
@@ -66,7 +65,7 @@ class TrackRequestsTest {
         assertEquals(2, f.events.size)
         f.stabilize.complete(Unit)
         f.expect("lyrics-one")
-        f.expect("qualities-one")
+        assertTrue(f.events.none { it.startsWith("qualities-") })
         assertTrue(f.events.none { it.startsWith("comments-") })
     }
 

@@ -11,21 +11,22 @@ internal fun JSONObject.resolvedQualityId(requested: String): String =
     optCleanString("quality").ifBlank { optCleanString("qualityId", requested) }
 
 internal fun JSONObject.isTrialAudio(): Boolean =
-    optBoolean("isTrial", false) || optBoolean("trial", false) || optString("status") == "trial_only"
+    optBoolean("isTrial", false) || optBoolean("trial", false) || optBoolean("isPreview", false) ||
+        optString("status") == "trial_only" || optString("reason") == "trial_only"
 
-internal fun parseTrackQualityOption(obj: JSONObject?): QualityTierOption? {
+internal fun parseTrackQualityOption(obj: JSONObject?, source: QualityTierOption? = null): QualityTierOption? {
     if (obj == null) return null
     val id = obj.optCleanString("id").ifBlank { obj.optCleanString("quality") }
     if (id.isEmpty()) return null
-    val label = obj.optCleanString("label")
-        .ifBlank { obj.optCleanString("title") }
-        .ifBlank { MusicFormatters.formatQualityLabel(id) }
+    val label = MusicFormatters.qualityName(
+        id, obj.optCleanString("label"), obj.optCleanString("title"), source?.label,
+    )
+    val bitrate = obj.optInt("bitrateKbps", source?.bitrateKbps ?: 0)
     val tag = obj.optCleanString("badge")
         .ifBlank { obj.optCleanString("tag") }
         .ifBlank { obj.optCleanString("detail") }
         .ifBlank {
-            val br = obj.optInt("bitrateKbps", 0)
-            if (br > 0) "${br}k" else ""
+            if (bitrate > 0) "${bitrate}k" else source?.tag.orEmpty()
         }
     return QualityTierOption(
         id = id,
@@ -34,10 +35,12 @@ internal fun parseTrackQualityOption(obj: JSONObject?): QualityTierOption? {
         available = obj.optBoolean("available", true),
         selectable = obj.optBoolean("selectable", true),
         reason = obj.optCleanStringOrNull("reason"),
+        bitrateKbps = bitrate,
+        requiresVip = obj.optBoolean("requiresVip", source?.requiresVip ?: false),
     )
 }
 
-private fun JSONArray?.parseTiers(): List<QualityTierOption> {
+private fun JSONArray?.parseTiers(source: Map<String, QualityTierOption> = emptyMap()): List<QualityTierOption> {
     if (this == null) return emptyList()
     return buildList {
         for (i in 0 until length()) {
@@ -46,7 +49,8 @@ private fun JSONArray?.parseTiers(): List<QualityTierOption> {
                 is String -> JSONObject().put("id", value)
                 else -> continue
             }
-            parseTrackQualityOption(row)?.let { add(it) }
+            val id = row.optCleanString("id").ifEmpty { row.optCleanString("quality") }
+            parseTrackQualityOption(row, source[id] ?: source.values.firstOrNull { it.id.equals(id, true) })?.let { add(it) }
         }
     }.distinctBy { it.id }
 }
@@ -57,9 +61,11 @@ internal fun parseTrackQualitiesJson(
     fallbackSourceName: String = "",
     profile: JSONObject? = root?.optJSONObject("profile"),
 ): TrackQualitiesModel {
-    val rows = root?.optJSONArray("qualities").parseTiers()
-        .ifEmpty { root?.optJSONArray("items").parseTiers() }
-        .ifEmpty { profile?.optJSONArray("qualities").parseTiers() }
+    val source = profile?.optJSONArray("qualities").parseTiers().associateBy { it.id }
+    val rows = root?.optJSONArray("qualities").parseTiers(source)
+        .ifEmpty { root?.optJSONArray("items").parseTiers(source) }
+        .ifEmpty { root?.optJSONArray("availableQualities").parseTiers(source) }
+        .ifEmpty { source.values.toList() }
     val declared = root?.optCleanStringOrNull("defaultQuality") ?: profile?.optCleanStringOrNull("defaultQuality")
     val enabled = profile?.optBoolean("supportsQualitySwitch", true) ?: true
     return TrackQualitiesModel(
@@ -72,7 +78,7 @@ internal fun parseTrackQualitiesJson(
     )
 }
 
-private fun readPluginProfileJson(rec: InstalledLocalPlugin): JSONObject? {
+internal fun readPluginProfileJson(rec: InstalledLocalPlugin): JSONObject? {
     val file = File(rec.dirPath, "plugin.json")
     if (!file.isFile) return null
     val manifest = runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrNull() ?: return null
@@ -102,4 +108,23 @@ suspend fun LocalPluginEngine.getTrackQualities(song: SongModel): TrackQualities
         else -> null
     }
     return parseTrackQualitiesJson(response, rec.sourceId, rec.name, profile)
+}
+
+/** 码率档位从高到低，特效档保留声明位置；选中特效时仍保留全部普通档。 */
+internal fun TrackQualitiesModel.playbackTiers(preferred: String, vip: Boolean): List<String> {
+    if (qualities.isEmpty()) {
+        val first = preferred.ifBlank { "lossless" }
+        return buildList {
+            add(first)
+            if (MusicFormatters.qualityName(first) in listOf("Hi-Res", "母带", "高清臻音", "全景声")) add("lossless")
+            if (first != "standard") add("standard")
+        }
+    }
+    val rows = qualities.filter { it.available && (!it.requiresVip || vip) && (!supportsQualitySwitch || it.selectable) }
+    if (!supportsQualitySwitch) return rows.take(1).map { it.id }
+    val rated = rows.filter { it.bitrateKbps > 0 }.sortedByDescending { it.bitrateKbps }.iterator()
+    val ordered = rows.map { if (it.bitrateKbps > 0) rated.next() else it }
+    val selected = ordered.firstOrNull { it.id == preferred } ?: return ordered.map { it.id }
+    return if (selected.bitrateKbps == 0) (listOf(selected) + (ordered - selected)).map { it.id }
+    else ordered.dropWhile { it != selected }.map { it.id }
 }

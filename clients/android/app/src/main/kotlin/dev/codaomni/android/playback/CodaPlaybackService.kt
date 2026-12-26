@@ -115,23 +115,24 @@ class CodaPlaybackService : MediaLibraryService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        // 支持动态注入每首音轨的 HTTP 请求头（如 B 站 DASH 音频流 Referer + User-Agent），同时兼容本地 content:// 与 file:// 音频
-        val baseHttpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(10_000)
-            .setReadTimeoutMs(15_000)
-            .setUserAgent(DEFAULT_AUDIO_UA)
-        val dynamicHttpFactory = DataSource.Factory {
-            val ds = baseHttpFactory.createDataSource()
-            OemPlaybackBridge.currentAudioHeaders.forEach { (k, v) ->
-                if (k.isNotBlank() && v.isNotBlank()) ds.setRequestProperty(k, v)
+        fun sourceFactory(headers: Map<String, String>? = null): DefaultMediaSourceFactory {
+            val base = DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(10_000)
+                .setReadTimeoutMs(15_000)
+                .setUserAgent(DEFAULT_AUDIO_UA)
+            val http = DataSource.Factory {
+                base.createDataSource().apply {
+                    (headers ?: OemPlaybackBridge.currentAudioHeaders).forEach { (key, value) ->
+                        if (key.isNotBlank() && value.isNotBlank()) setRequestProperty(key, value)
+                    }
+                }
             }
-            ds
+            return DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
         }
-        val mediaSourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, dynamicHttpFactory))
 
-        val exoPlayer = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(mediaSourceFactory)
+        fun createPlayer() = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(sourceFactory())
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -139,129 +140,156 @@ class CodaPlaybackService : MediaLibraryService() {
 
         val sessionListeners = CopyOnWriteArrayList<Player.Listener>()
 
-        exoPlayer.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                emitStateBroadcast(exoPlayer, metaChanged = false)
-                mediaSession?.let { s ->
-                    runCatching { onUpdateNotification(s, isPlaying || exoPlayer.playWhenReady) }
-                }
-            }
-
-            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
-                val title = mediaMetadata.title?.toString().orEmpty()
-                val changed = title.isNotBlank() && title != lastTitle
-                if (changed) lastTitle = title
-                emitStateBroadcast(exoPlayer, metaChanged = changed)
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED && OemPlaybackBridge.hasQueue) {
-                    OemPlaybackBridge.isTransitioningTrack = true
-                }
-                if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
+        fun bindPlayer(exoPlayer: ExoPlayer): Player {
+            exoPlayer.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
                     emitStateBroadcast(exoPlayer, metaChanged = false)
-                }
-                if (playbackState == Player.STATE_READY && exoPlayer.playWhenReady) {
-                    OemPlaybackBridge.isTransitioningTrack = false
-                    mediaSession?.let { s -> runCatching { onUpdateNotification(s, true) } }
-                }
-            }
-        })
-
-        // 通过 ForwardingPlayer 守护规范元数据（防 ID3 覆盖）、显式暴露切歌能力并零中断热更新封面至系统锁屏与灵动岛
-        val compatPlayer = object : ForwardingPlayer(exoPlayer) {
-            override fun addListener(listener: Player.Listener) {
-                sessionListeners.addIfAbsent(listener)
-                super.addListener(listener)
-            }
-
-            override fun removeListener(listener: Player.Listener) {
-                sessionListeners.remove(listener)
-                super.removeListener(listener)
-            }
-
-            override fun getMediaMetadata(): MediaMetadata {
-                val base = super.getMediaMetadata()
-                val curId = currentMediaItem?.mediaId.orEmpty()
-                val snap = OemPlaybackBridge.currentTrackMeta?.takeIf { curId.isNotEmpty() && it.mediaId == curId }
-                val art = liveArtworkBytes?.takeIf { curId.isNotEmpty() && curId == liveArtworkMediaId }
-                if (snap == null && art == null) return base
-                val builder = base.buildUpon()
-                if (snap != null) {
-                    if (snap.title.isNotBlank()) {
-                        builder.setTitle(snap.title).setDisplayTitle(snap.title)
-                    }
-                    if (snap.artist.isNotBlank()) {
-                        builder.setArtist(snap.artist).setSubtitle(snap.artist)
-                    }
-                    if (snap.album.isNotBlank()) {
-                        builder.setAlbumTitle(snap.album)
-                    }
-                    if (snap.durationMs > 0L && (base.durationMs == null || base.durationMs == 0L)) {
-                        builder.setDurationMs(snap.durationMs)
-                    }
-                    if (!snap.coverUrl.isNullOrBlank() && base.artworkUri == null) {
-                        builder.setArtworkUri(android.net.Uri.parse(snap.coverUrl))
+                    mediaSession?.let { s ->
+                        runCatching { onUpdateNotification(s, isPlaying || exoPlayer.playWhenReady) }
                     }
                 }
-                if (art != null) {
-                    builder.setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                }
-                return builder.build()
-            }
 
-            override fun getAvailableCommands(): Player.Commands {
-                return super.getAvailableCommands().buildUpon()
-                    .addAll(
+                override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                    val title = mediaMetadata.title?.toString().orEmpty()
+                    val changed = title.isNotBlank() && title != lastTitle
+                    if (changed) lastTitle = title
+                    emitStateBroadcast(exoPlayer, metaChanged = changed)
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED && OemPlaybackBridge.hasQueue) {
+                        OemPlaybackBridge.isTransitioningTrack = true
+                    }
+                    if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
+                        emitStateBroadcast(exoPlayer, metaChanged = false)
+                    }
+                    if (playbackState == Player.STATE_READY && exoPlayer.playWhenReady) {
+                        OemPlaybackBridge.isTransitioningTrack = false
+                        mediaSession?.let { s -> runCatching { onUpdateNotification(s, true) } }
+                    }
+                }
+            })
+
+            // 通过 ForwardingPlayer 守护规范元数据（防 ID3 覆盖）、显式暴露切歌能力并零中断热更新封面至系统锁屏与灵动岛
+            return object : ForwardingPlayer(exoPlayer) {
+                override fun addListener(listener: Player.Listener) {
+                    sessionListeners.addIfAbsent(listener)
+                    super.addListener(listener)
+                }
+
+                override fun removeListener(listener: Player.Listener) {
+                    sessionListeners.remove(listener)
+                    super.removeListener(listener)
+                }
+
+                override fun getMediaMetadata(): MediaMetadata {
+                    val base = super.getMediaMetadata()
+                    val curId = currentMediaItem?.mediaId.orEmpty()
+                    val snap = OemPlaybackBridge.currentTrackMeta?.takeIf { curId.isNotEmpty() && it.mediaId == curId }
+                    val art = liveArtworkBytes?.takeIf { curId.isNotEmpty() && curId == liveArtworkMediaId }
+                    if (snap == null && art == null) return base
+                    val builder = base.buildUpon()
+                    if (snap != null) {
+                        if (snap.title.isNotBlank()) {
+                            builder.setTitle(snap.title).setDisplayTitle(snap.title)
+                        }
+                        if (snap.artist.isNotBlank()) {
+                            builder.setArtist(snap.artist).setSubtitle(snap.artist)
+                        }
+                        if (snap.album.isNotBlank()) {
+                            builder.setAlbumTitle(snap.album)
+                        }
+                        if (snap.durationMs > 0L && (base.durationMs == null || base.durationMs == 0L)) {
+                            builder.setDurationMs(snap.durationMs)
+                        }
+                        if (!snap.coverUrl.isNullOrBlank() && base.artworkUri == null) {
+                            builder.setArtworkUri(android.net.Uri.parse(snap.coverUrl))
+                        }
+                    }
+                    if (art != null) {
+                        builder.setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    }
+                    return builder.build()
+                }
+
+                override fun getAvailableCommands(): Player.Commands {
+                    return super.getAvailableCommands().buildUpon()
+                        .addAll(
+                            Player.COMMAND_PLAY_PAUSE,
+                            Player.COMMAND_STOP,
+                            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                            Player.COMMAND_SEEK_TO_NEXT,
+                            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                            Player.COMMAND_SEEK_TO_PREVIOUS,
+                            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                            Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                            Player.COMMAND_GET_METADATA,
+                        )
+                        .build()
+                }
+
+                override fun isCommandAvailable(command: Int): Boolean {
+                    return when (command) {
                         Player.COMMAND_PLAY_PAUSE,
-                        Player.COMMAND_STOP,
                         Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
                         Player.COMMAND_SEEK_TO_NEXT,
                         Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                         Player.COMMAND_SEEK_TO_PREVIOUS,
                         Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-                        Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
-                        Player.COMMAND_GET_METADATA,
-                    )
-                    .build()
-            }
+                        -> currentMediaItem != null || OemPlaybackBridge.hasQueue || super.isCommandAvailable(command)
+                        else -> super.isCommandAvailable(command)
+                    }
+                }
 
-            override fun isCommandAvailable(command: Int): Boolean {
-                return when (command) {
-                    Player.COMMAND_PLAY_PAUSE,
-                    Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
-                    Player.COMMAND_SEEK_TO_NEXT,
-                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-                    Player.COMMAND_SEEK_TO_PREVIOUS,
-                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-                    -> currentMediaItem != null || OemPlaybackBridge.hasQueue || super.isCommandAvailable(command)
-                    else -> super.isCommandAvailable(command)
+                override fun hasNextMediaItem(): Boolean = OemPlaybackBridge.hasQueue || super.hasNextMediaItem()
+
+                override fun hasPreviousMediaItem(): Boolean = OemPlaybackBridge.hasQueue || super.hasPreviousMediaItem()
+
+                override fun seekToNext() {
+                    val handler = OemPlaybackBridge.onSkipNext
+                    if (handler != null) mainHandler.post(handler) else super.seekToNext()
+                }
+
+                override fun seekToNextMediaItem() {
+                    val handler = OemPlaybackBridge.onSkipNext
+                    if (handler != null) mainHandler.post(handler) else super.seekToNextMediaItem()
+                }
+
+                override fun seekToPrevious() {
+                    val handler = OemPlaybackBridge.onSkipPrevious
+                    if (handler != null) mainHandler.post(handler) else super.seekToPrevious()
+                }
+
+                override fun seekToPreviousMediaItem() {
+                    val handler = OemPlaybackBridge.onSkipPrevious
+                    if (handler != null) mainHandler.post(handler) else super.seekToPreviousMediaItem()
                 }
             }
+        }
 
-            override fun hasNextMediaItem(): Boolean = OemPlaybackBridge.hasQueue || super.hasNextMediaItem()
-
-            override fun hasPreviousMediaItem(): Boolean = OemPlaybackBridge.hasQueue || super.hasPreviousMediaItem()
-
-            override fun seekToNext() {
-                val handler = OemPlaybackBridge.onSkipNext
-                if (handler != null) mainHandler.post(handler) else super.seekToNext()
-            }
-
-            override fun seekToNextMediaItem() {
-                val handler = OemPlaybackBridge.onSkipNext
-                if (handler != null) mainHandler.post(handler) else super.seekToNextMediaItem()
-            }
-
-            override fun seekToPrevious() {
-                val handler = OemPlaybackBridge.onSkipPrevious
-                if (handler != null) mainHandler.post(handler) else super.seekToPrevious()
-            }
-
-            override fun seekToPreviousMediaItem() {
-                val handler = OemPlaybackBridge.onSkipPrevious
-                if (handler != null) mainHandler.post(handler) else super.seekToPreviousMediaItem()
-            }
+        var exoPlayer = createPlayer()
+        var compatPlayer = bindPlayer(exoPlayer)
+        OemPlaybackBridge.switchStream = switch@{ item, headers, current ->
+            val session = mediaSession ?: return@switch false
+            val original = exoPlayer
+            val candidate = createPlayer()
+            // 候选流使用独立请求头，原播放器仍由通知、锁屏和前台共同控制。
+            prepareReplacement(
+                original, candidate,
+                current = { current() && session === mediaSession && exoPlayer === original &&
+                    original.currentMediaItem?.mediaId == item.mediaId },
+                prepareSource = { position ->
+                    candidate.setMediaSource(sourceFactory(headers).createMediaSource(item), position)
+                },
+                activate = { resume ->
+                    val next = bindPlayer(candidate)
+                    session.setPlayer(next)
+                    exoPlayer = candidate
+                    compatPlayer = next
+                    original.release()
+                    candidate.playWhenReady = resume
+                },
+            )
         }
 
         // 封面异步下载完成后，零中断原位更新当前 MediaItem 元数据并推送高清封面至系统 MediaSession / 锁屏 / 通知栏
@@ -382,6 +410,7 @@ class CodaPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        OemPlaybackBridge.switchStream = null
         OemPlaybackBridge.onUpdateArtwork = null
         mediaSession?.run {
             player.release()

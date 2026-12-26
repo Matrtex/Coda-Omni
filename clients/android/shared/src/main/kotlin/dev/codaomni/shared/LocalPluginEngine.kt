@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
 class LocalPluginEngine(
     internal val storage: DirectStorage = MemoryDirectStorage(),
 ) {
+    internal val playbackCache = PlaybackCache()
     private val hostMutex = Mutex()
     private val hosts = linkedMapOf<String, QuickJsPluginHost>()
     private val authInspectCache = ConcurrentHashMap<String, JSONObject>()
@@ -116,7 +117,7 @@ class LocalPluginEngine(
             hosts.remove(targetId)?.close()
         }
         existing?.let { authInspectCache.remove(it.sourceId) }
-        return PluginZipInstaller.uninstall(storage, targetId)
+        return PluginZipInstaller.uninstall(storage, targetId).also { playbackCache.invalidate() }
     }
 
     suspend fun setPluginMode(pluginId: String, mode: String): Boolean {
@@ -126,6 +127,7 @@ class LocalPluginEngine(
         val updated = list[idx].copy(mode = mode)
         list[idx] = updated
         PluginZipInstaller.saveInstalledPlugins(storage, list)
+        playbackCache.invalidate()
         if (!updated.enabled) {
             hostMutex.withLock { hosts.remove(updated.id)?.close() }
         }
@@ -136,6 +138,7 @@ class LocalPluginEngine(
         setPluginMode(sourceId, if (enabled) "enabled" else "disabled")
 
     internal suspend fun reloadHost(rec: InstalledLocalPlugin) {
+        playbackCache.invalidate()
         hostMutex.withLock {
             hosts.remove(rec.id)?.close()
         }
@@ -193,7 +196,7 @@ class LocalPluginEngine(
         if (!ok) restoredSessions.remove(key)
     }
 
-    private fun loadAuthSession(sourceId: String): JSONObject? {
+    internal fun loadAuthSession(sourceId: String): JSONObject? {
         val raw = storage.getString("coda_plugin_auth_$sourceId")?.trim().orEmpty()
         if (raw.isEmpty()) return null
         return runCatching { JSONObject(raw) }.getOrNull()
@@ -206,6 +209,7 @@ class LocalPluginEngine(
         if (profile != null) obj.put("profile", profile)
         if (membership != null) obj.put("membership", membership)
         storage.putString("coda_plugin_auth_$sourceId", obj.toString())
+        playbackCache.invalidate()
         restoredSessions.removeIf { it.contains(":$sourceId:") }
     }
 
@@ -267,6 +271,7 @@ class LocalPluginEngine(
                     avatarUrl = DirectHttp.normalizeHttpsUrl(rawAvatar),
                     membershipLabel = mem?.optCleanString("label").orEmpty(),
                     qrChannels = channels,
+                    qualityCatalog = parseTrackQualitiesJson(null, rec.sourceId, rec.name, readPluginProfileJson(rec)),
                 )
             }
         }.awaitAll()
@@ -295,6 +300,7 @@ class LocalPluginEngine(
         }.getOrNull() ?: return null
         val status = res.optString("status", "waiting")
         if (status == "confirmed" || status == "success") {
+            playbackCache.invalidate()
             val cred = extractCookieCredential(res)
             if (cred.isNotBlank()) {
                 runCatching {
@@ -403,6 +409,7 @@ class LocalPluginEngine(
         val cred = extractCookieCredential(res).ifBlank { fallbackCredential }
         if (cred.isBlank()) return AuthActionResult(false, message = res?.optString("message").orEmpty().ifBlank { "未返回有效登录凭据" })
         currentCoroutineContext().ensureActive()
+        playbackCache.invalidate()
         val restored = runCatching {
             host.invoke(sourceId, "auth@1", "restoreSession", JSONArray().put(JSONObject().put("cookie", cred)))
         }
@@ -434,6 +441,7 @@ class LocalPluginEngine(
     }
 
     suspend fun logout(sourceId: String) {
+        playbackCache.invalidate()
         val pair = findHostForSource(sourceId)
         if (pair != null) {
             val (rec, host) = pair
@@ -441,5 +449,6 @@ class LocalPluginEngine(
             restoredSessions.removeIf { it.startsWith("${rec.id}:${rec.sourceId}:") }
         }
         storage.remove("coda_plugin_auth_$sourceId")
+        playbackCache.invalidate()
     }
 }

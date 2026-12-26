@@ -116,25 +116,30 @@ internal object DirectHttp {
         Base64.getDecoder().decode(padded)
     }.getOrNull()
 
-    fun headAudioMeta(
+    fun probeAudioMeta(
         url: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Int = 1_800,
         onOpen: ((HttpURLConnection) -> Unit)? = null,
     ): Triple<Int, String, Long>? = runCatching {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "HEAD"
+            requestMethod = "GET"
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", CHROME_UA)
             headers.forEach { (k, v) -> if (v.isNotEmpty()) setRequestProperty(k, v) }
+            setRequestProperty("Range", "bytes=0-1")
+            setRequestProperty("Accept-Encoding", "identity")
         }
         try {
             onOpen?.invoke(conn)
             val code = conn.responseCode
-            val ct = conn.contentType.orEmpty()
-            val len = conn.contentLengthLong.coerceAtLeast(0L)
+            val ct = conn.contentType.orEmpty().substringBefore(';').trim().lowercase()
+            // 206 的 Content-Length 只代表分片；服务器忽略 Range 返回 200 时才是整曲大小。
+            val len = if (code == 206) {
+                conn.getHeaderField("Content-Range")?.substringAfter('/', "")?.trim()?.toLongOrNull() ?: 0L
+            } else conn.contentLengthLong.coerceAtLeast(0L)
             Triple(code, ct, len)
         } finally {
             conn.disconnect()

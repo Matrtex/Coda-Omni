@@ -112,27 +112,19 @@ internal fun isSuspiciouslyShortAudioBytes(contentLength: Long, targetDurationMs
     return false
 }
 
-/** 轻量 HEAD 校验远端音频流，剔除版权语音提示短音频并准确标记未申报的试听片段。 */
+/** 只读响应头，兼容仅允许 GET 的签名地址。播放列表大小不代表音频时长。 */
 internal suspend fun validateResolvedAudioStream(audio: ResolvedAudioModel, targetDurationMs: Long): ResolvedAudioModel? {
-    if (audio.isTrial) return audio
     val lower = audio.url.lowercase()
     if (!lower.startsWith("http://") && !lower.startsWith("https://")) return audio
-    if (lower.contains("://127.0.0.1") || lower.contains("://localhost") ||
-        lower.contains(".example.") || lower.contains(".invalid") ||
-        lower.contains(".m3u8") || lower.contains(".mpd")
-    ) {
-        return audio
-    }
+    if (lower.contains(".invalid") || lower.contains(".m3u8") || lower.contains(".mpd")) return audio
     val (code, ct, len) = DirectHttp.awaitPluginRequest(currentCoroutineContext()[Job]) { onOpen ->
-        DirectHttp.headAudioMeta(audio.url, audio.headers, onOpen = onOpen)
+        DirectHttp.probeAudioMeta(audio.url, audio.headers, onOpen = onOpen)
     } ?: return audio
-    if (code == 403 || code == 404 || code == 410) return null
-    if (code >= 400) return audio
-    val ctLow = ct.lowercase()
-    if (ctLow.contains("mpegurl") || ctLow.contains("dash+xml")) return audio
-    if (ctLow.contains("text/html") || ctLow.contains("application/json") || ctLow.startsWith("text/")) return null
-    if (len > 0L && isSuspiciouslyShortAudioBytes(len, targetDurationMs)) {
-        return if (len < 280_000L) null else audio.copy(isTrial = true, qualityLabel = "试听片段 · 30s")
-    }
-    return audio
+    if (code == 416) return audio
+    if (code !in 200..299) return null
+    if (ct.contains("mpegurl") || ct.contains("dash+xml")) return audio
+    if (ct.startsWith("text/") || ct.startsWith("image/") || ct.contains("json") || ct.contains("xml")) return null
+    val stream = if (ct.startsWith("audio/")) audio.copy(mimeType = ct) else audio
+    if (stream.isTrial || !isSuspiciouslyShortAudioBytes(len, targetDurationMs)) return stream
+    return if (len < 280_000L) null else stream.copy(isTrial = true, qualityLabel = "试听")
 }

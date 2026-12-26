@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.ArtworkCache
@@ -42,7 +43,10 @@ class PlaybackCoordinator(
     private val scope: CoroutineScope,
     private val localStore: AndroidLocalStore? = null,
 ) {
-    private val queue = QueueController()
+    private val queue = QueueController(waitForPlayback = true)
+    private val autoSkip = AutoSkip(scope, { queue.canAutoSkip }, ::showToast, { playNext(manual = false) })
+    var catalogVersion by mutableLongStateOf(bridge.playbackGeneration.value)
+        private set
     private var sleepJob: Job? = null
     private val requests = TrackRequests(scope)
     private var qualityJob: Job? = null
@@ -73,8 +77,6 @@ class PlaybackCoordinator(
         internal set
     var durationMs by mutableLongStateOf(0L)
         internal set
-    var preferredQuality by mutableStateOf(localStore?.loadPreferredQuality()?.trim().orEmpty().ifEmpty { "lossless" })
-        private set
     var currentQualityId by mutableStateOf("")
         private set
     private var resolvedQualityLabel by mutableStateOf("")
@@ -145,14 +147,16 @@ class PlaybackCoordinator(
             return
         }
         flushListeningRecord()
-        queue.setQueue(songs, startIndex)
+        if (songs == queue.allTracks && startIndex in songs.indices) queue.selectIndex(startIndex)
+        else queue.setQueue(songs, startIndex)
         syncQueueSnapshot()
         activePlaylistKey = playlistKey
         val song = queue.currentSong ?: return
         startTrackInternal(song)
     }
 
-    private fun startTrackInternal(song: SongModel) {
+    private fun startTrackInternal(song: SongModel, manual: Boolean = true) {
+        cancelSkip(manual)
         currentSong = song
         currentQueueIndex = queue.currentIndex
         positionMs = 0L
@@ -192,11 +196,12 @@ class PlaybackCoordinator(
                 try {
                     submitTrack(song)
                 } catch (e: CancellationException) {
-                    throw e
+                    currentCoroutineContext().ensureActive()
+                    resolvedQualityLabel = "播放请求已取消"
+                    false
                 } catch (_: Exception) {
                     currentCoroutineContext().ensureActive()
-                    resolvedQualityLabel = "暂不可播"
-                    showToast("加载歌曲失败，请稍后重试")
+                    failPlayback("加载歌曲失败，请稍后重试")
                     false
                 }
             },
@@ -205,46 +210,45 @@ class PlaybackCoordinator(
                 OemPlaybackBridge.isTransitioningTrack = false
             },
             artwork = { loadArtwork(song) },
-            qualities = { loadQualities(song) },
             lyrics = { loadLyrics(song) },
             loadComments = { loadComments(song) },
         )
     }
 
     private suspend fun submitTrack(song: SongModel): Boolean {
-        val uri = if (!song.localUri.isNullOrBlank()) {
-            OemPlaybackBridge.currentAudioHeaders = emptyMap()
-            resolvedQualityLabel = "本地原声"
-            currentAudioUrl = song.localUri
-            Uri.parse(song.localUri)
-        } else {
-            val resolved = bridge.resolveAudioFull(
+        val version = bridge.playbackGeneration.value
+        val local = song.localUri?.takeIf { it.isNotBlank() }
+        val resolved = if (local == null) {
+            val result = bridge.resolveAudioFull(
                 song = song,
-                quality = preferredQuality,
+                quality = localStore?.loadPreferredQuality(song.sourceId).orEmpty(),
                 allowQualityDowngrade = true,
                 allowCrossSourceFallback = false,
             )
             currentCoroutineContext().ensureActive()
-            if (resolved == null || resolved.unavailable || resolved.url.isBlank()) {
-                resolvedQualityLabel = "暂不可播"
-                showToast(resolved?.unavailableMessage ?: "当前原平台暂不可播放该曲目")
+            if (version != bridge.playbackGeneration.value) return false
+            if (result == null || result.unavailable || result.url.isBlank()) {
+                failPlayback(result?.unavailableMessage ?: "当前原平台暂不可播放该曲目")
                 return false
             }
-            OemPlaybackBridge.currentAudioHeaders = resolved.headers
-            resolvedQualityLabel = resolved.qualityLabel
-            currentAudioUrl = resolved.url
-            currentQualityId = resolved.qualityId.ifBlank { preferredQuality }
-            qualitySourceName = resolved.sourceName
-            if (resolved.isTrial) showToast("当前曲目仅支持原平台试听片段")
-            Uri.parse(resolved.url)
-        }
+            result
+        } else null
         val ctrl = ensureMediaController()
         currentCoroutineContext().ensureActive()
+        if (local == null && version != bridge.playbackGeneration.value) return false
         if (ctrl == null) {
-            showToast("播放器连接失败，请稍后重试")
+            failPlayback("播放器连接失败，请稍后重试")
             return false
         }
-        val item = buildMediaItem(song, uri, artworkBytes)
+        val url = local ?: requireNotNull(resolved).url
+        val item = buildMediaItem(song, Uri.parse(url), artworkBytes, resolved?.mimeType)
+        OemPlaybackBridge.currentAudioHeaders = resolved?.headers.orEmpty()
+        resolvedQualityLabel = resolved?.qualityLabel ?: "本地原声"
+        currentQualityId = resolved?.qualityId.orEmpty()
+        qualityInfo = resolved?.catalog
+        qualitySourceName = resolved?.sourceName.orEmpty()
+        currentAudioUrl = url
+        if (resolved?.isTrial == true) showToast("当前曲目仅支持原平台试听片段")
         OemPlaybackBridge.lastPlayedItem = item
         ctrl.setMediaItem(item)
         ctrl.prepare()
@@ -268,9 +272,13 @@ class PlaybackCoordinator(
         OemPlaybackBridge.pushArtwork(song.songKey, bytes)
     }
 
-    private suspend fun loadQualities(song: SongModel) {
+    internal suspend fun loadQualities() {
+        val song = currentSong ?: return
+        if (!song.localUri.isNullOrBlank() || currentAudioUrl == null) return
+        val version = bridge.playbackGeneration.value
         val info = runCatching { bridge.fetchTrackQualities(song) }.getOrNull() ?: return
         currentCoroutineContext().ensureActive()
+        if (version != bridge.playbackGeneration.value || currentSong?.songKey != song.songKey) return
         qualityInfo = info
         if (info.sourceName.isNotBlank()) qualitySourceName = info.sourceName
     }
@@ -291,48 +299,40 @@ class PlaybackCoordinator(
             showToast(matched.reason ?: "当前曲目暂不支持该音质档位")
             return
         }
-        val target = matched.id
-        val tierName = matched.label
+        val version = bridge.playbackGeneration.value
+        if (catalogVersion != version) return
         qualityJob?.cancel()
         qualityJob = scope.launch {
             delay(160L)
-            if (currentSong?.songKey != song.songKey) return@launch
-            val resolved = bridge.resolveAudioFull(
-                song = song,
-                quality = target,
-                allowQualityDowngrade = false,
-                allowCrossSourceFallback = false,
-            )
-            if (!isActive || currentSong?.songKey != song.songKey) return@launch
-            if (resolved == null || resolved.unavailable || resolved.url.isBlank()) {
-                showToast(resolved?.unavailableMessage ?: "当前曲目暂不支持 $tierName，保持原音质")
+            fun current() = isActive && currentSong?.songKey == song.songKey && version == bridge.playbackGeneration.value
+            if (!current()) return@launch
+            val audio = bridge.resolveAudioFull(song, matched.id, allowQualityDowngrade = false)
+            if (!current()) return@launch
+            if (audio == null || audio.unavailable || audio.url.isBlank()) {
+                showToast(audio?.unavailableMessage ?: "暂不支持 ${matched.label}，保持原音质")
                 return@launch
             }
-            val issue = resolved.qualitySwitchIssue(matched)
-            if (issue != null) {
-                showToast(issue)
-                return@launch
+            audio.qualitySwitchIssue(matched)?.let { showToast(it); return@launch }
+            val same = currentAudioUrl == audio.url && OemPlaybackBridge.currentAudioHeaders == audio.headers &&
+                mediaController?.playbackState == Player.STATE_READY
+            if (!same) {
+                val item = buildMediaItem(song, Uri.parse(audio.url), artworkBytes, audio.mimeType)
+                val switched = runCatching { OemPlaybackBridge.switchStream?.invoke(item, audio.headers, ::current) }.getOrNull()
+                if (!current()) return@launch
+                if (switched != true) {
+                    bridge.discardAudio(song)
+                    showToast("切换失败，保持原音质")
+                    return@launch
+                }
+                OemPlaybackBridge.lastPlayedItem = item
+                OemPlaybackBridge.currentAudioHeaders = audio.headers
+                currentAudioUrl = audio.url
             }
-            val resumePos = positionMs.coerceAtLeast(0L)
-            val shouldResume = isPlaying
-            preferredQuality = target
-            localStore?.savePreferredQuality(target)
-            resolvedQualityLabel = resolved.qualityLabel
-            currentQualityId = target
-            if (currentAudioUrl != null && resolved.url == currentAudioUrl) {
-                showToast("当前已是 $qualityLabel 流")
-                return@launch
-            }
-            currentAudioUrl = resolved.url
-            OemPlaybackBridge.currentAudioHeaders = resolved.headers
-            val item = buildMediaItem(song, Uri.parse(resolved.url), artworkBytes)
-            OemPlaybackBridge.lastPlayedItem = item
-            mediaController?.apply {
-                setMediaItem(item, resumePos)
-                prepare()
-                if (shouldResume) play()
-            }
-            showToast("已切换至 $qualityLabel")
+            currentQualityId = matched.id
+            resolvedQualityLabel = audio.qualityLabel
+            localStore?.savePreferredQuality(song.sourceId, matched.id)
+            cancelSkip()
+            showToast(if (same) "当前已是 $qualityLabel 流" else "已切换至 $qualityLabel")
         }
     }
 
@@ -440,7 +440,7 @@ class PlaybackCoordinator(
             return
         }
         if (isResolvingTrack || currentAudioUrl == null) return
-        mediaController?.let { if (it.isPlaying) it.pause() else it.play() }
+        mediaController?.let { if (it.playWhenReady) it.pause() else it.play() }
     }
 
     fun seekTo(ms: Long) {
@@ -452,11 +452,12 @@ class PlaybackCoordinator(
             if (manual) showToast("当前播放列表为空，请先选择曲目")
             return
         }
+        if (manual) cancelSkip()
         val next = queue.moveNext(manual = manual)
         if (next != null) {
             flushListeningRecord()
             syncQueueSnapshot()
-            startTrackInternal(next)
+            startTrackInternal(next, manual)
         } else if (!manual) {
             isPlaying = false
         } else {
@@ -469,7 +470,8 @@ class PlaybackCoordinator(
             showToast("当前播放列表为空，请先选择曲目")
             return
         }
-        val prev = queue.movePrevious() ?: return
+        cancelSkip()
+        val prev = queue.movePrevious() ?: queue.currentSong ?: return
         flushListeningRecord()
         syncQueueSnapshot()
         startTrackInternal(prev)
@@ -477,7 +479,8 @@ class PlaybackCoordinator(
 
     fun selectQueueIndex(index: Int) {
         if (index !in queue.allTracks.indices) return
-        playSongList(queue.allTracks, index, playlistKey = activePlaylistKey)
+        flushListeningRecord()
+        queue.selectIndex(index)?.let { startTrackInternal(it) }
     }
 
     fun adjustLyricOffset(deltaMs: Long) {
@@ -489,6 +492,7 @@ class PlaybackCoordinator(
         val nextMode = all[(all.indexOf(loopMode) + 1) % all.size]
         loopMode = nextMode
         queue.loopMode = nextMode
+        if (!queue.canAutoSkip) cancelSkip(reset = false)
         showToast("已切换为${loopModeLabel()}")
     }
 
@@ -518,6 +522,7 @@ class PlaybackCoordinator(
             syncOemBrowsableQueue(tracks)
         }
         currentQueueIndex = queue.currentIndex
+        if (!queue.canAutoSkip && autoSkip.message != null) cancelSkip(reset = false)
     }
 
     private suspend fun ensureMediaController(): MediaController? {
@@ -526,7 +531,37 @@ class PlaybackCoordinator(
         return controllerProvider?.invoke()?.also { mediaController = it }
     }
 
+    private fun cancelSkip(reset: Boolean = true) {
+        if (autoSkip.message != null && toastMessage == autoSkip.message) toastMessage = null
+        autoSkip.cancel(reset)
+    }
+
+    internal fun onContextChanged(version: Long) {
+        if (catalogVersion == version) return
+        catalogVersion = version
+        qualityJob?.cancel()
+        qualityInfo = null
+        cancelSkip()
+    }
+
+    internal fun onOutputReady() {
+        cancelSkip()
+        queue.confirmPlayback()
+    }
+
+    internal fun failPlayback(reason: String) {
+        val song = currentSong ?: return
+        bridge.discardAudio(song)
+        if (currentAudioUrl == null) resolvedQualityLabel = "暂不可播"
+        autoSkip.fail(reason)
+    }
+
+    internal fun ownsOutput(controller: MediaController): Boolean =
+        !isResolvingTrack && currentAudioUrl != null && controller === mediaController &&
+            controller.currentMediaItem?.mediaId == currentSong?.songKey
+
     private fun stopAndResetState() {
+        cancelSkip()
         requests.cancel()
         qualityJob?.cancel()
         artworkBytes = null
