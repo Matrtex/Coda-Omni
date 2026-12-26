@@ -3,14 +3,15 @@ pub(crate) mod auto_skip;
 mod commands;
 mod edit;
 mod navigation;
+mod prefs;
 mod tween;
 use crate::{
     model::{Action, Model, Page},
     online::Song,
     paint::{inside, Rect},
 };
-use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf};
+pub use prefs::Prefs;
 pub use tween::{Marquee, Tween};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -137,41 +138,11 @@ pub enum Cmd {
     Preferences(u8),
     AnimationFps(crate::gpu::AnimationFps),
     CloudPlaylistReadOnly,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(default)]
-pub struct Prefs {
-    pub offset: i32,
-    pub dark: bool,
-    pub tray: bool,
-    pub exit: bool,
-    pub pinned: bool,
-    pub desktop: bool,
-    pub hotkeys: bool,
-    pub seconds: f64,
-    pub platform_qualities: HashMap<String, String>,
-    pub source: String,
-    pub primary_source: String,
-    pub source_order: Vec<String>,
-    pub compact: bool,
-    pub show_lyrics: bool,
-    pub favorites_sort: crate::media::FavoriteSort,
-    pub eco_glass: bool,
-    pub animation_fps: crate::gpu::AnimationFps,
-    pub play_mode: Option<crate::media::PlayMode>,
-    pub search_history: Vec<String>,
-}
-impl Default for Prefs {
-    fn default() -> Self {
-        Self {
-            dark: true, show_lyrics: true, eco_glass: false, tray: false, exit: false,
-            pinned: false, desktop: false, hotkeys: false, compact: false, seconds: 0.,
-            offset: 0, platform_qualities: Default::default(), source: String::new(),
-            primary_source: String::new(), source_order: Vec::new(),
-            favorites_sort: Default::default(), animation_fps: Default::default(),
-            play_mode: None, search_history: Vec::new(),
-        }
-    }
+    ExportLogs,
+    OpenLogsDir,
+    AudioCacheToggle,
+    AudioCacheCap(u32),
+    AudioCacheClear,
 }
 #[derive(Default)]
 pub struct Shell {
@@ -250,6 +221,8 @@ pub struct Shell {
     pub last_status: String,
     pub ui_rev: u64,
     pub prefs_rev: u64,
+    pub audio_cache: Option<crate::media::AudioCache>,
+    pub pending_cache: Option<(usize, String, String, String, bool, String)>,
 }
 impl Shell {
     pub fn bump_ui_rev(&mut self) { self.ui_rev = self.ui_rev.wrapping_add(1); }
@@ -310,6 +283,11 @@ impl Model {
             self.online.start(bridge);
         }
         if self.media.owns_profile() {
+            self.shell.audio_cache = Some(crate::media::AudioCache::start(
+                paths.local.join("audio-cache"),
+                self.shell.prefs.audio_cache_enabled,
+                self.shell.prefs.audio_cache_max_mb,
+            ));
             self.shell.folder = Some(paths.local);
         }
     }

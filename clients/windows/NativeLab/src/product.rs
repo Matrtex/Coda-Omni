@@ -54,6 +54,7 @@ fn sanitize_prefs(mut prefs: Prefs) -> Prefs {
     if !prefs.seconds.is_finite() || prefs.seconds < 0.0 {
         prefs.seconds = 0.0;
     }
+    prefs.audio_cache_max_mb = crate::media::audio_cache::normalize_cap_mb(prefs.audio_cache_max_mb);
     prefs
 }
 
@@ -94,6 +95,8 @@ fn parse_preferences_tolerant(bytes: &[u8]) -> Prefs {
     take(&map, "show_lyrics", &mut prefs.show_lyrics);
     take(&map, "favorites_sort", &mut prefs.favorites_sort);
     take(&map, "eco_glass", &mut prefs.eco_glass);
+    take(&map, "audio_cache_enabled", &mut prefs.audio_cache_enabled);
+    take(&map, "audio_cache_max_mb", &mut prefs.audio_cache_max_mb);
     sanitize_prefs(prefs)
 }
 

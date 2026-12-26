@@ -95,8 +95,138 @@ impl Media {
         lyrics: &str,
     ) -> Option<usize> {
         let i = self.bind_stream(key, track, url, lyrics)?;
+        self.cached_playback = None;
         self.toggle();
         Some(i)
+    }
+
+    /// 重播命中本地磁盘 LRU 缓存时直接从本地缓存文件起播，失败自动自愈并回退在线流。
+    pub fn play_cached_stream(
+        &mut self,
+        key: &str,
+        track: Track,
+        cache_path: &std::path::Path,
+        cache_key: String,
+        lyrics: &str,
+    ) -> Option<usize> {
+        let path_str = cache_path.to_str()?;
+        if key.is_empty() || key.len() > 4096 || !cache_path.is_absolute() {
+            return None;
+        }
+        let i = self.prepare_stream(key, track);
+        let old = self.streams.remove(&i);
+        let (old_lyrics, old_cover) = old.map_or_else(
+            || (Arc::from(""), String::new()),
+            |s| (s.lyrics, s.cover),
+        );
+        let lyrics = if !lyrics.is_empty() && lyrics.len() <= MAX_LRC {
+            Arc::from(lyrics)
+        } else {
+            old_lyrics
+        };
+        self.streams.insert(
+            i,
+            Stream {
+                url: path_str.into(),
+                lyrics,
+                cover: old_cover,
+                suspended: false,
+            },
+        );
+        self.trim_lyrics(i);
+        let resume = (self.current == i && self.queue.contains(&i)).then_some(self.position);
+        self.player = None;
+        self.playing = false;
+        self.select(i);
+        if let Some(seconds) = resume {
+            self.seek(seconds);
+        }
+        self.cached_playback = Some((i, cache_key));
+        self.toggle();
+        Some(i)
+    }
+
+    pub fn is_playback_started(&self) -> bool {
+        self.playing && self.started && self.player.is_some()
+    }
+
+    pub fn take_cached_fallback(&mut self) -> Option<(usize, String)> {
+        self.cached_fallback.take()
+    }
+
+    pub(super) fn trigger_cached_fallback_if_active(&mut self) -> bool {
+        let Some((idx, cache_key)) = self.cached_playback.take() else {
+            return false;
+        };
+        if idx != self.current {
+            return false;
+        }
+        if let Some(stream) = self.streams.get_mut(&idx) {
+            stream.url.clear();
+        }
+        self.playing = false;
+        self.started = false;
+        self.player = None;
+        self.cached_fallback = Some((idx, cache_key));
+        self.status = "缓存已失效，正在回退在线播放…".into();
+        self.changed();
+        true
+    }
+
+    /// 结合上次音频快照时刻平滑插值并补偿固定输出缓冲延迟，仅在真实音频引擎运行期生效。
+    pub fn smooth_position(&self) -> f64 {
+        if !self.playing || !self.started {
+            return self.position;
+        }
+        let latency = match self.player.as_ref() {
+            Some(super::output::Output::Native(..)) => 0.045,
+            Some(super::output::Output::Windows(..)) => 0.025,
+            None => return self.position,
+        };
+        let elapsed = self
+            .position_synced_at
+            .map_or(0.0, |t| t.elapsed().as_secs_f64())
+            .min(0.08);
+        let raw = (self.position + elapsed - latency).max(0.0);
+        if self.duration > 0.0 {
+            raw.min(self.duration)
+        } else {
+            raw
+        }
+    }
+
+    pub fn set_sleep(&mut self, minutes: u32) {
+        self.remaining = minutes.min(24 * 60);
+        self.sleep = (self.remaining > 0)
+            .then(|| std::time::Instant::now() + std::time::Duration::from_secs(self.remaining as u64 * 60));
+    }
+
+    pub fn sleep_left(&self) -> u32 {
+        self.remaining
+    }
+
+    pub(super) fn poll_sleep(&mut self) -> bool {
+        let Some(deadline) = self.sleep else {
+            return false;
+        };
+        let left = deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .as_millis()
+            .div_ceil(60_000) as u32;
+        if left == self.remaining {
+            return false;
+        }
+        self.remaining = left;
+        if left == 0 {
+            self.sleep = None;
+            self.cancel_quality();
+            self.pending_stream = None;
+            if self.playing {
+                self.toggle();
+            }
+            self.status = "睡眠定时结束，已自动暂停播放".into();
+        }
+        true
     }
 
     pub(super) fn bind_stream(

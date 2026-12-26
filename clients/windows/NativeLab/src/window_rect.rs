@@ -15,6 +15,7 @@ pub const CORNER_RADIUS: f32 = 24.0;
 pub const RESIZE_GRIP: f32 = 7.0;
 pub const RESIZE_OUTER_SLACK: f32 = 4.0;
 const CAPTION_HEIGHT: f32 = 36.0;
+const LOGO_CAPTION_HEIGHT: f32 = 48.0;
 const SIDEBAR_WIDTH: f32 = 240.0;
 const CAPTION_CONTROLS_RESERVE: f32 = 198.0;
 
@@ -253,12 +254,17 @@ pub fn hit_test_local(pt_dip: (f32, f32), layout: FrameLayout, stage_or_panel: b
         }
     }
 
-    if !stage_or_panel
-        && (0.0..CAPTION_HEIGHT).contains(&ly)
-        && lx > SIDEBAR_WIDTH
-        && lx < fw - CAPTION_CONTROLS_RESERVE
-    {
-        return HTCAPTION;
+    if !stage_or_panel {
+        if (0.0..CAPTION_HEIGHT).contains(&ly)
+            && lx > SIDEBAR_WIDTH
+            && lx < fw - CAPTION_CONTROLS_RESERVE
+        {
+            return HTCAPTION;
+        }
+        // 侧栏左上角静态品牌 Logo 区自然作为顶部窗口拖动区，更新徽标等交互热点由 control_hit 自动抠除。
+        if (0.0..LOGO_CAPTION_HEIGHT).contains(&ly) && (8.0..=SIDEBAR_WIDTH).contains(&lx) {
+            return HTCAPTION;
+        }
     }
 
     HTCLIENT
@@ -297,7 +303,7 @@ pub fn remember_controls(m: &crate::model::Model) {
             if count >= interactive.len() {
                 break;
             }
-            if r.top >= CAPTION_HEIGHT || r.bottom <= 0.0 || r.right <= r.left {
+            if r.top >= LOGO_CAPTION_HEIGHT || r.bottom <= 0.0 || r.right <= r.left {
                 continue;
             }
             if matches!(

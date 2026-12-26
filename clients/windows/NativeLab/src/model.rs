@@ -201,6 +201,17 @@ impl Model {
             self.media.position as f32
         }
     }
+    /// 供主舞台与桌面歌词共用的平滑时间轴（含音频快照插值与固定输出延迟补偿）。
+    pub fn smooth_time(&self) -> f64 {
+        if let Some(value) = self.preview {
+            return value;
+        }
+        if self.demo() {
+            self.clock as f64
+        } else {
+            self.media.smooth_position()
+        }
+    }
     pub fn duration(&self) -> f32 {
         if self.demo() {
             self.lines.len() as f32 * 4.
@@ -216,13 +227,7 @@ impl Model {
         }
     }
     pub fn active(&self) -> usize {
-        let time = self.preview.unwrap_or_else(|| {
-            if self.demo() {
-                self.clock as f64
-            } else {
-                self.media.position
-            }
-        });
+        let time = self.smooth_time();
         self.lines()
             .partition_point(|(s, _)| *s <= time + self.shell.prefs.offset as f64 * 0.5)
             .saturating_sub(1)

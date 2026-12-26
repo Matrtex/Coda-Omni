@@ -43,7 +43,7 @@
 
 ---
 
-## 2. 音源、资料库与跨平台「我喜欢的音乐」（6 端点）
+## 2. 音源、资料库与跨平台「我喜欢的音乐」（7 端点）
 
 | Method | Path | 参数（Path / Query / Body） | 响应与状态码 |
 | --- | --- | --- | --- |
@@ -53,6 +53,7 @@
 | `GET` | `/api/sources/{id}/library` | Path: `id`；Query: `summary?: bool=false` | `200` `summary=true` 返 `{ sourceId, playlists, playlistGroups }`；否则返完整资料库（含 `likedSongs`/`albums`/`artists`/`recentSongs`）；`404` 源未启用；`409` 切号；`502` 拉取失败 |
 | `GET` | `/api/sources/{id}/liked-songs` | Path: `id`；Query: `offset?=0`, `limit?=50(1..=200)`, `refresh?: bool`, `sort?` | `200` 分页曲目（带 `sort` 时全量内存排序并含 `sort`/`sorted: true`；原生首页空列表不写 180s 缓存）；`404`/`409`/`502` |
 | `GET` | `/api/favorites/liked-songs` | Query: `offset?=0`, `limit?=50(1..=200)`, `refresh?: bool`, `sort?="addedDesc"`, `sources?` | `200` `{ items, total, offset, limit, nextOffset, hasMore, sort, sorted: true, sources[], failedSources[] }`；`409` 任一源在途切号/登出；`502` 全部失败 |
+| `POST` | `/api/library/like` | Body: `{ sourceId?, song: Value, liked: bool }` | `200` 成功返 `{ ok: true, liked, supported: true }` 并立即清除对应音源 `liked:` 与 `fav_sorted:` 缓存；未登录或插件未实现 `library@1.setLiked` 返 `{ ok: false, supported: false, message, reason? }`；插件显式拒绝返 `{ ok: false, supported: true, liked, message }`；`400` 缺 `sourceId`；`409` 切号 |
 
 ### 2.1 喜欢列表排序与单调分页细则
 
@@ -84,6 +85,7 @@
 - `artist_albums` 默认 `limit=30`，其余默认 `limit=50`，统一钳位至 `1..=200`；缓存 `300s`（`playlist` 带登录 `epoch`）。
 - 自动从顶层及嵌套 `meta` / `artist` / `playlist` / `album` / `info` 抽取封面（兼容 `avatarUrl` / `coverUrl` / `coverImgUrl` / `artworkUrl` / `artwork.url` / `picUrl` / `imgUrl` / `img` / `avatar` / `pic` / `logo` / `face` / `sizable_avatar` / `sizable_cover`）与简介（`briefDesc` / `description` / `bio` / `intro` / `desc` / `summary` / `profile`）。
 - 协议相对 `//` 补全为 `https://`，`{size}` 展开为 `400`，`{w}`/`{h}` 展开为 `600`；含 `coverReferer` / `avatarReferer` 时包裹为 `/api/proxy/image?url=...&referer=...`。严格单源路由，不静默跨平台替代。
+- **可选曲目热度 `popularity` 透传**：在 `/api/detail/page`（`artist_songs` / `album` / `playlist`）、`/api/detail`、`/api/aggregate/search`、`/api/aggregate/search/stream` 及 `/api/sources/{id}/library` / `/api/sources/{id}/liked-songs` 中，若插件返回了 `0..=100` 范围内的数值型 `popularity`，网关原样归一为整数 `u8` 透传；插件未返回时严格省略，绝不伪造。
 
 ---
 

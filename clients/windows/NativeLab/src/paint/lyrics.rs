@@ -30,9 +30,9 @@ pub(crate) struct WrappedMetrics {
 }
 
 #[derive(Clone)]
-struct CachedWrapped {
-    layout: IDWriteTextLayout,
-    metrics: WrappedMetrics,
+pub(super) struct CachedWrapped {
+    pub(super) layout: IDWriteTextLayout,
+    pub(super) metrics: WrappedMetrics,
 }
 
 struct CachedFlow {
@@ -131,7 +131,7 @@ impl LyricsPaint {
         }
     }
 
-    fn cached_layout(
+    pub(super) fn cached_layout(
         &self,
         factory: &IDWriteFactory,
         text: &str,

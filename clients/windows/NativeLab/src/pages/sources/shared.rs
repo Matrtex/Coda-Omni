@@ -370,6 +370,14 @@ impl Scene {
         )
     }
 
+    /// 裸文字链接热点：仅注册点击并驱动平滑文字提亮，不绘制悬停背景底框（用于歌手详情分区标题与计数）。
+    pub(super) fn bare_link_hover(&self, m: &mut Model, r: Rect, cmd: Cmd) -> f32 {
+        let action = Action::Do(cmd);
+        let (_, hover, _) = m.effect(Kind::Button, action, r);
+        m.register(r, action);
+        hover
+    }
+
     /// 绘制与 WPF TextLinkButtonStyle 一致的悬停高亮文字链接按钮。
     pub(super) fn text_link_hit(
         &self,

@@ -5,6 +5,7 @@ mod text;
 pub(crate) use contour::{squircle_inset, squircle_path, Contours};
 pub(crate) mod lyrics;
 pub(crate) mod lyrics_flow;
+pub(crate) mod lyrics_verbatim;
 use crate::{art, depth::Depth};
 use std::{
     cell::{Cell, OnceCell, RefCell},

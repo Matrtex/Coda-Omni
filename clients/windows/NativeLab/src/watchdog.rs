@@ -334,6 +334,7 @@ impl WatchdogGuard {
                     let snap = capture_snapshot();
                     let now = now_ms();
                     if let Some(line) = state.evaluate(now, snap, pid, &format_utc_now()) {
+                        crate::diag_log::log_warn("watchdog", &line);
                         if let Some(p) = path.as_deref() {
                             append_bounded_log(p, &line);
                         }

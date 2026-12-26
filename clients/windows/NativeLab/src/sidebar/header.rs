@@ -25,10 +25,6 @@ impl Scene {
             c,
             0.97,
         )?;
-        m.register(
-            rect(14., 10., if updates != 0 { 138. } else { 210. }, 38.),
-            Action::Home,
-        );
         if updates != 0 {
             let badge = if m.online.update_count() > 0 {
                 m.online.update_badge()

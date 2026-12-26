@@ -92,6 +92,7 @@ fn tag_search_items(page: &Value, source_id: &str, source_name: &str) -> Vec<Val
                 obj.entry("sourceName")
                     .or_insert_with(|| Value::String(source_name.to_string()));
             }
+            super::library_like::normalize_track_popularity(&mut item);
             rewrite_item_cover_proxy(&mut item);
             item
         })

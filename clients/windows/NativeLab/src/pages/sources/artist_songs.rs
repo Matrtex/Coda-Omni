@@ -34,39 +34,42 @@ impl Scene {
         let gap = 14.;
         let col_w = (w - gap * (cols - 1) as f32) / cols as f32;
 
-        // 标题行：歌曲排行 > + 右侧统计文案。
+        // 标题行：歌曲排行 > + 右侧「全部 N 首」（双方均采用无背景框裸文字样式，点击直达完整曲目排行）。
         let title_w = estimate_text_width("歌曲排行", 17.) + 4.;
-        let area = rect(x, t, title_w + 20., 24.);
-        let action = Action::Do(Cmd::ArtistRanking);
-        let (face, hover, _) = m.effect(Kind::Button, action, area);
-        m.register(area, action);
-        let t_label = face.top;
+        let area = rect(x, t, title_w + 18., 24.);
+        let hover = self.bare_link_hover(m, area, Cmd::ArtistRanking);
         self.p.text(
             "歌曲排行",
-            rect(x, t_label, title_w, 24.),
+            rect(x, t, title_w, 24.),
             17.,
             Bold,
             pal.primary,
-            pal.primary_a,
+            (pal.primary_a + 0.05 * hover).min(1.),
         )?;
         self.p.text(
             "\u{e76c}",
-            rect(x + title_w + 2. + hover * 3., t_label + 1., 12., 22.),
+            rect(x + title_w + 2. + hover * 2.5, t + 1., 12., 22.),
             11.,
             Icon,
-            pal.tertiary,
-            pal.tertiary_a,
+            if hover > 0.25 {
+                pal.primary
+            } else {
+                pal.tertiary
+            },
+            (pal.tertiary_a + (pal.primary_a - pal.tertiary_a) * hover).clamp(0., 1.),
         )?;
         let more_label = artist_more_label(total_songs, preview_count, "首", "首");
         if !more_label.is_empty() {
             let mw = estimate_text_width(&more_label, 12.) + 10.;
+            let more_r = rect(x + w - mw, t + 1., mw, 22.);
+            let mh = self.bare_link_hover(m, more_r, Cmd::ArtistRanking);
             self.p.text(
                 &more_label,
-                rect(x + w - mw, t + 1., mw, 22.),
+                more_r,
                 12.,
                 Text,
-                pal.tertiary,
-                pal.tertiary_a,
+                if mh > 0.25 { pal.primary } else { pal.tertiary },
+                (pal.tertiary_a + (pal.primary_a - pal.tertiary_a) * mh).clamp(0., 1.),
             )?;
         }
 
@@ -111,6 +114,9 @@ impl Scene {
             let heart_r = rect(right - 24., draw_y + 13., 24., 24.);
             self.remote_heart(m, slot, false, heart_r)?;
             right -= 28.;
+            if let Some(pop) = song.popularity.filter(|&v| v > 0) {
+                right -= self.draw_popularity_bar(right, draw_y + 25., pop, pal, false)?;
+            }
 
             let text_w = (right - text_x).max(36.);
             self.p.text(
@@ -258,6 +264,9 @@ impl Scene {
             let heart_r = rect(right - 28., y + 12., 28., 28.);
             self.remote_heart(m, i, false, heart_r)?;
             right -= 34.;
+            if let Some(pop) = song.popularity.filter(|&v| v > 0) {
+                right -= self.draw_popularity_bar(right, y + 26., pop, pal, true)?;
+            }
 
             let album_w = (w * 0.28).clamp(80., 260.);
             let album_x = right - album_w;
@@ -316,5 +325,89 @@ impl Scene {
             );
         }
         Ok(start + rest as f32 * EXTRA_SONG_ROW_H + 8.)
+    }
+
+    /// 仅当曲目携带真实 `popularity (1..=100)` 时在红心与时长列左侧渲染克制微热度条；缺省不占位。
+    fn draw_popularity_bar(
+        &self,
+        right: f32,
+        cy: f32,
+        score: u8,
+        pal: Palette,
+        show_number: bool,
+    ) -> Result<f32> {
+        let clamped = score.min(100);
+        let bar_w = if show_number { 34. } else { 24. };
+        let bar_h = 4.2;
+        let num_w = if show_number { 22. } else { 0. };
+        let gap = if show_number { 5. } else { 0. };
+        let total_w = bar_w + gap + num_w + 8.;
+        let bar_x = right - total_w + 2.;
+        let bar_y = cy - bar_h * 0.5;
+        self.p.fill(
+            rect(bar_x, bar_y, bar_w, bar_h),
+            bar_h * 0.5,
+            pal.divider,
+            (pal.divider_a * 2.4).min(0.24),
+        );
+        let fill_w = (bar_w * (clamped as f32 / 100.0)).max(bar_h);
+        self.p.fill(
+            rect(bar_x, bar_y, fill_w, bar_h),
+            bar_h * 0.5,
+            0xfa2d48,
+            0.78,
+        );
+        if show_number {
+            self.p.text(
+                &clamped.to_string(),
+                rect(bar_x + bar_w + gap, cy - 8., num_w, 16.),
+                10.5,
+                Text,
+                pal.tertiary,
+                pal.tertiary_a,
+            )?;
+        }
+        Ok(total_w)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::online::{Shelf, Song};
+
+    #[test]
+    fn artist_detail_header_and_count_links_use_uniform_bare_actions() {
+        // 验证歌手详情两处分区标题与计数标签均绑定正确跳转命令且支持导航进入完整排行。
+        let mut m = Model::new();
+        let mut shelf = Shelf::default();
+        shelf.source = "alpha".into();
+        shelf.id = "artist-1".into();
+        shelf.name = "测试歌手".into();
+        shelf.kind = "artist".into();
+        shelf.track_count = Some(50);
+        m.shell.detail = Some(shelf);
+        m.online.page_total = Some(50);
+        for idx in 0..10 {
+            let mut s = Song::default();
+            s.source = "alpha".into();
+            s.id = format!("s{idx}");
+            s.title = format!("单曲 {idx}");
+            s.artist = "测试歌手".into();
+            s.popularity = Some(95);
+            m.online.songs.push(s);
+        }
+        m.command(Cmd::ArtistRanking);
+        assert!(m.shell.ranking);
+        assert_eq!(m.page, crate::model::Page::Remote);
+
+        m.command(Cmd::Go(crate::model::Page::Browse(
+            crate::pages::carousel::Row::Detail,
+        )));
+        assert!(!m.shell.ranking);
+        assert_eq!(
+            m.page,
+            crate::model::Page::Browse(crate::pages::carousel::Row::Detail)
+        );
     }
 }

@@ -130,7 +130,7 @@ fn hit_test_matches_wpf_inset_slack_corners_and_maximize() {
             HTBOTTOM
         );
 
-        // 顶栏拖拽区避开侧栏、右上角控制簇与播放舞台。
+        // 顶栏拖拽区覆盖侧栏静态 Logo 区与主区顶栏，避开右上角控制簇与播放舞台。
         assert_eq!(
             hit_test_local((i + 400.0, i + 20.0), normal, false),
             HTCAPTION
@@ -141,7 +141,11 @@ fn hit_test_matches_wpf_inset_slack_corners_and_maximize() {
         );
         assert_eq!(
             hit_test_local((i + 120.0, i + 20.0), normal, false),
-            HTCLIENT
+            HTCAPTION
+        );
+        assert_eq!(
+            hit_test_local((i + 120.0, i + 40.0), normal, false),
+            HTCAPTION
         );
         assert_eq!(
             hit_test_local((i + fw - 80.0, i + 20.0), normal, false),
@@ -313,5 +317,32 @@ fn search_wall_top_row_album_tiles_never_hijack_caption_drag_strip() {
     assert_eq!(
         control_hit(layout, (max_cx + ins, max_cy + ins), false, state),
         HTMAXBUTTON
+    );
+}
+
+#[test]
+fn sidebar_logo_acts_as_caption_drag_while_update_badge_stays_clickable() {
+    let mut m = crate::model::Model::new();
+    let layout = FrameLayout::new(1300, 840, 96, true, false);
+    let ins = layout.inset_dip;
+    let badge = crate::paint::rect(152., 18., 74., 25.);
+    m.hotspots.push((
+        badge,
+        crate::model::Action::Do(crate::shell::Cmd::Go(crate::model::Page::Sources)),
+    ));
+    remember_controls(&m);
+    let state = CAPTION.get();
+    // 左侧静态 Logo 与应用名称区均返回 HTCAPTION，方便拖窗；更新徽标保持 HTCLIENT 可点击。
+    assert_eq!(
+        control_hit(layout, (35. + ins, 30. + ins), false, state),
+        HTCAPTION
+    );
+    assert_eq!(
+        control_hit(layout, (95. + ins, 28. + ins), false, state),
+        HTCAPTION
+    );
+    assert_eq!(
+        control_hit(layout, (180. + ins, 28. + ins), false, state),
+        HTCLIENT
     );
 }

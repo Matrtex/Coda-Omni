@@ -431,6 +431,10 @@ impl Model {
             Mute => self.media.toggle_mute(),
             Favorite(i) => {
                 self.media.toggle_favorite(i);
+                let liked = self.media.favorites.contains(&i);
+                if let Some(song) = self.shell.streams.get(&i).cloned() {
+                    self.online.set_track_liked(i, song, liked);
+                }
                 if matches!(panel, Some(Panel::Track(_))) {
                     self.hide_panel();
                 }
@@ -584,6 +588,7 @@ impl Model {
                 self.shell.droplet.close();
                 self.network_command(Quality(i));
             }
+            other if self.handle_settings_extra_cmd(other) => {}
             _ => self.network_command(c),
         }
     }

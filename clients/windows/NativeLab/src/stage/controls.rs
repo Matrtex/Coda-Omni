@@ -228,24 +228,17 @@ pub(super) fn render_left_column(
     let x = layout.x;
     let right = layout.right;
     let span = layout.span;
-    let (title, artist) = m.info(id);
-    let sub_text = m
-        .media
-        .tracks
-        .get(id)
-        .filter(|t| !t.album.is_empty() && !t.artist.is_empty())
-        .map(|t| format!("{} · {}", t.artist, t.album))
-        .unwrap_or_else(|| artist.to_owned());
-    let has_artist = m
-        .media
-        .tracks
-        .get(id)
-        .is_some_and(|t| !t.artist.trim().is_empty());
+    let (title, fallback_artist) = m.info(id);
+    let title = title.to_owned();
+    let (has_track, artist_t, album_t) = match m.media.tracks.get(id) {
+        Some(t) => (true, t.artist.trim().to_owned(), t.album.trim().to_owned()),
+        None => (false, fallback_artist.trim().to_owned(), String::new()),
+    };
     let text_w = (span - 76.).max(1.);
     let subtitle = rect(x, top + 29., text_w, 22.);
     stage_text(
         p,
-        title,
+        &title,
         rect(x, top, text_w, 28.),
         20.,
         Bold,
@@ -253,32 +246,68 @@ pub(super) fn render_left_column(
         theme.primary,
         light,
     )?;
-    if has_artist {
-        let artist_action = Action::Do(Cmd::Go(Page::Artist(id)));
-        let (_, sub_hover, sub_press) = m.effect(Kind::Button, artist_action, subtitle);
-        let sub_alpha = (theme.secondary + 0.22 * sub_hover - 0.14 * sub_press).clamp(0., 1.);
-        stage_text(
-            p,
-            &sub_text,
-            subtitle,
-            13.5,
-            Text,
-            if sub_hover > 0.25 { ink } else { theme.sub },
-            sub_alpha,
-            light,
-        )?;
-        m.register(subtitle, artist_action);
+    let cap = if !artist_t.is_empty()
+        && !album_t.is_empty()
+        && p.measure_width(&artist_t, 13.5, Text)
+            + p.measure_width(" · ", 13.5, Text)
+            + p.measure_width(&album_t, 13.5, Text)
+            > text_w
+    {
+        Some(0.58)
     } else {
-        stage_text(
-            p,
-            &sub_text,
-            subtitle,
-            13.5,
-            Text,
-            theme.sub,
-            theme.secondary,
-            light,
-        )?;
+        None
+    };
+    let seg = crate::pages::badges::subtitle_link_rects(p, subtitle, 13.5, &artist_t, &album_t, cap);
+    let (can_artist, can_album) = {
+        let stream_opt = m.shell.streams.get(&id);
+        (
+            has_track && !artist_t.is_empty() && stream_opt.is_none_or(|s| s.artist_shelf().is_some()),
+            has_track && !album_t.is_empty() && stream_opt.is_none_or(|s| s.album_shelf().is_some()),
+        )
+    };
+
+    if let Some(draw) = seg.artist_draw {
+        if let Some(hit) = seg.artist.filter(|_| can_artist) {
+            let artist_action = Action::Do(Cmd::Go(Page::Artist(id)));
+            let (_, h, pr) = m.effect(Kind::Button, artist_action, hit);
+            let a = (theme.secondary + 0.24 * h - 0.14 * pr).clamp(0., 1.);
+            stage_text(
+                p,
+                &artist_t,
+                draw,
+                13.5,
+                Text,
+                if h > 0.25 { ink } else { theme.sub },
+                a,
+                light,
+            )?;
+            m.register(hit, artist_action);
+        } else {
+            stage_text(p, &artist_t, draw, 13.5, Text, theme.sub, theme.secondary, light)?;
+        }
+    }
+    if let Some(sep_r) = seg.sep {
+        stage_text(p, " · ", sep_r, 13.5, Text, theme.sub, theme.secondary, light)?;
+    }
+    if let Some(draw) = seg.album_draw {
+        if let Some(hit) = seg.album.filter(|_| can_album) {
+            let album_action = Action::Do(Cmd::Go(Page::Album(id)));
+            let (_, h, pr) = m.effect(Kind::Button, album_action, hit);
+            let a = (theme.secondary + 0.24 * h - 0.14 * pr).clamp(0., 1.);
+            stage_text(
+                p,
+                &album_t,
+                draw,
+                13.5,
+                Text,
+                if h > 0.25 { ink } else { theme.sub },
+                a,
+                light,
+            )?;
+            m.register(hit, album_action);
+        } else {
+            stage_text(p, &album_t, draw, 13.5, Text, theme.sub, theme.secondary, light)?;
+        }
     }
     if current {
         let liked = m.media.favorites.contains(&id);
@@ -323,4 +352,109 @@ pub(super) fn render_left_column(
         if sleep_on { active_bg } else { 0. },
         light,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::Track;
+    use windows::{
+        core::Interface,
+        Win32::{
+            Foundation::HMODULE,
+            Graphics::{
+                Direct2D::{Common::*, *},
+                Direct3D::*,
+                Direct3D11::*,
+                Dxgi::{Common::DXGI_FORMAT_B8G8R8A8_UNORM, IDXGIDevice},
+            },
+        },
+    };
+
+    #[test]
+    fn stage_subtitle_splits_artist_and_album_into_exact_independent_hotspots() -> Result<()> {
+        unsafe {
+            let mut device = None;
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )?;
+            let dxgi: IDXGIDevice = device.unwrap().cast()?;
+            let dc = D2D1CreateDevice(&dxgi, None)?
+                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let target = dc.CreateBitmap(
+                D2D_SIZE_U { width: 1300, height: 840 },
+                None,
+                0,
+                &D2D1_BITMAP_PROPERTIES1 {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                    ..Default::default()
+                },
+            )?;
+            dc.SetTarget(&target);
+            let paint = Paint::new(&dc)?;
+            let mut m = Model::new();
+            m.media.tracks.push(Track {
+                path: "song.flac".into(),
+                title: "对嘴".into(),
+                artist: "周笔畅".into(),
+                album: "Unlock".into(),
+                duration: 210.0,
+            });
+            m.media.queue = vec![0];
+            m.media.current = 0;
+            let layout = StageLayout::compute(1300., 840.);
+            let theme = Theme::new(0.2);
+
+            dc.BeginDraw();
+            dc.Clear(None);
+            render_left_column(&paint, &mut m, &layout, theme, 0, true)?;
+            dc.EndDraw(None, None)?;
+
+            let artist_r = m
+                .hotspots
+                .iter()
+                .find(|(_, a)| *a == Action::Do(Cmd::Go(Page::Artist(0))))
+                .expect("歌手段必须注册独立热点")
+                .0;
+            let album_r = m
+                .hotspots
+                .iter()
+                .find(|(_, a)| *a == Action::Do(Cmd::Go(Page::Album(0))))
+                .expect("专辑段必须注册独立热点")
+                .0;
+
+            assert!(artist_r.right < album_r.left, "歌手与专辑之间应留出不可点击的 ' · ' 分隔符");
+            let sep_mid_x = (artist_r.right + album_r.left) * 0.5;
+            let mid_y = (artist_r.top + artist_r.bottom) * 0.5;
+            assert_eq!(m.hit(sep_mid_x, mid_y), None, "分隔符 ' · ' 不可点击");
+
+            let trailing_x = album_r.right + 12.0;
+            assert!(trailing_x < layout.x + layout.span - 76.0);
+            assert_eq!(m.hit(trailing_x, mid_y), None, "专辑右侧空白区域不可点击");
+
+            assert_eq!(
+                m.hit(artist_r.left + 4.0, mid_y),
+                Some(Action::Do(Cmd::Go(Page::Artist(0))))
+            );
+            assert_eq!(
+                m.hit(album_r.left + 4.0, mid_y),
+                Some(Action::Do(Cmd::Go(Page::Album(0))))
+            );
+            Ok(())
+        }
+    }
 }

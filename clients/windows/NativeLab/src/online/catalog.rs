@@ -60,6 +60,7 @@ impl Online {
                     o.clear_discovery();
                 }
                 o.replace_plugins(base);
+                o.sync_diag_plugins();
                 o.sync_catalog_state();
                 o.load_home();
             })?;

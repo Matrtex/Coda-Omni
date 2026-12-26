@@ -2,7 +2,6 @@
 use super::{layout::StageLayout, theme::Theme};
 use crate::{
     model::{Action, Model, ROW},
-    motion,
     paint::{
         lyrics_flow::{row_text_width_scaled, SECONDARY_INSET},
         Font::*,
@@ -85,9 +84,12 @@ impl Model {
         matches!(self.lyrics_state(), LyricsState::Loading(_))
     }
 
-    /// 舞台打开且当前在线曲目尚无歌词亦未结算时主动发起一次在线歌词拉取。
+    /// 舞台或桌面歌词打开且当前在线曲目尚无歌词亦未结算时主动发起一次在线歌词拉取。
     pub(crate) fn ensure_stage_lyrics(&mut self) {
-        if !self.stage.open || !self.online.ready || !self.lines().is_empty() {
+        if (!self.stage.open && !self.shell.prefs.desktop)
+            || !self.online.ready
+            || !self.lines().is_empty()
+        {
             return;
         }
         let idx = self.display_index();
@@ -119,6 +121,7 @@ pub(super) fn empty_state(m: &Model, current: bool) -> LyricsEmptyState {
 }
 
 /// 与 KaraokeLyricHelper.ComputeEffectiveLineProgress 一致的行尾回退逻辑，避免 0 值行尾阻断高亮。
+#[cfg(test)]
 pub(super) fn effective_line_end(
     start: f32,
     explicit_end: Option<f64>,
@@ -134,12 +137,13 @@ pub(super) fn effective_line_end(
     duration.max(start + 4.2)
 }
 
-/// 计算演唱行逐字游标：前奏、起句前 200ms 零游标与句末间奏保持完整实心聚焦色，防止骤暗闪烁。
+/// 计算演唱行逐字游标：仅对具备真实逐字时间轴的歌词按音节推进，纯行级 LRC 整行实心点亮（禁止虚假匀速扫光）。
+#[cfg(test)]
 pub(super) fn karaoke_cursor(
     chars: usize,
     clock: f32,
     start: f32,
-    end: f32,
+    _end: f32,
     word_progress: Option<f32>,
 ) -> f32 {
     if chars == 0 {
@@ -149,13 +153,11 @@ pub(super) fn karaoke_cursor(
     if clock < start {
         return count;
     }
-    let raw = word_progress
-        .map(|v| v.clamp(0., 1.) * count)
-        .unwrap_or_else(|| motion::sung_cursor(chars, clock - start, end - start));
-    if raw <= 0.005 && clock - start <= 0.2 {
+    let Some(wp) = word_progress else {
         return count;
-    }
-    if clock >= end && word_progress.is_none() {
+    };
+    let raw = wp.clamp(0., 1.) * count;
+    if raw <= 0.005 && clock - start <= 0.2 {
         return count;
     }
     raw.clamp(0., count)
@@ -237,8 +239,9 @@ fn render_lyrics_inner(
     let lx = layout.lx;
     let end_x = layout.end_x;
     let column_w = (end_x - lx).max(1.);
-    let offset = m.shell.prefs.offset as f32 * 0.5;
-    let clock = m.time() + offset;
+    let offset = m.shell.prefs.offset as f64 * 0.5;
+    let clock_f64 = m.smooth_time() + offset;
+    let clock = clock_f64 as f32;
 
     let origin = layout.origin;
     let viewport = layout.viewport;
@@ -351,20 +354,22 @@ fn render_lyrics_inner(
             232. / 255.
         };
         if locked_active {
-            let end = effective_line_end(
-                *start as f32,
-                m.media.lyric_end.get(i).copied(),
-                m.lines().get(i + 1).map(|s| s.0),
-                m.duration(),
-            );
-            let cursor = karaoke_cursor(
-                line.graphemes(true).count(),
-                clock,
-                *start as f32,
-                end,
-                m.media.word_progress(i, clock as f64),
-            );
-            p.lyrics_scaled(line, boxes.primary, cursor, lyric_scale)?;
+            let full_chars = line.graphemes(true).count() as f32;
+            if let Some(span) = (!m.demo())
+                .then(|| m.media.verbatim_span(i, clock_f64))
+                .flatten()
+            {
+                if clock < *start as f32
+                    || (span.utf16_start == 0 && span.utf16_len == 0 && clock - *start as f32 <= 0.2)
+                {
+                    p.lyrics_scaled(line, boxes.primary, full_chars, lyric_scale)?;
+                } else {
+                    p.lyrics_verbatim_scaled(line, boxes.primary, span, lyric_scale)?;
+                }
+            } else {
+                // 纯行级 LRC（无逐字时间戳）整行清晰高亮，绝不做虚假匀速卡拉 OK 扫光。
+                p.lyrics_scaled(line, boxes.primary, full_chars, lyric_scale)?;
+            }
             if let (Some(sub_line), Some(sub_rect)) = (extra, boxes.sub) {
                 p.lyric_sub_sharp_scaled(
                     sub_line,

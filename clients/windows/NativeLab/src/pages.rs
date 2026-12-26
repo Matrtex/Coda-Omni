@@ -19,6 +19,7 @@ mod search;
 pub(crate) use search::HitRevision;
 mod search_sections;
 mod settings;
+mod settings_extra;
 mod sources;
 pub(crate) mod spinner;
 const X: f32 = 276.;

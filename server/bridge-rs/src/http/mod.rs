@@ -8,6 +8,7 @@ pub mod discovery;
 mod favorites_sort;
 mod image_cache;
 pub mod image_resize;
+mod library_like;
 mod liked_time;
 mod media;
 mod media_comments;
@@ -247,6 +248,7 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/sources/{id}/library", get(sources::get_source_library))
         .route("/api/sources/{id}/liked-songs", get(sources::get_source_liked_songs_page))
         .route("/api/favorites/liked-songs", get(favorites_sort::get_favorites_liked_songs_page))
+        .route("/api/library/like", post(library_like::set_track_liked))
         .route("/api/auth/summary", get(auth::get_auth_summary))
         .route("/api/sources/{id}/auth/state", get(auth::get_source_auth_state))
         .route("/api/sources/{id}/auth/qr/create", post(auth::create_qr_login))
@@ -342,6 +344,7 @@ async fn health(State(st): State<Arc<BridgeState>>) -> Response {
         "platformProfiles": true,
         "imageResize": true,
         "trackComments": true,
+        "cloudFavoriteWrite": true,
         "builtinPlatformCount": 0,
         "pluginCount": st.plugin_manager.list_plugins().len(),
         "residentPluginCount": st.plugin_manager.resident_plugin_count(),

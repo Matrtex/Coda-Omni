@@ -72,9 +72,19 @@ pub(crate) async fn resolve_lyrics(
                 .invoke_capability(source_id, "lyrics@1", "getLyrics", &[body.song.clone()])
                 .await
             {
-                let has_content = payload.get("instrumental").and_then(|v| v.as_bool()).unwrap_or(false)
-                    || payload.get("lrc").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false)
-                    || payload.get("main").and_then(|m| m.get("text")).and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
+                let non_empty_field = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(|v| v.as_str().or_else(|| v.get("text").and_then(Value::as_str)))
+                        .is_some_and(|s| !s.trim().is_empty())
+                };
+                let has_content = payload
+                    .get("instrumental")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                    || ["main", "yrc", "qrc", "krc", "ttml", "lrcx", "verbatim", "lrc"]
+                        .into_iter()
+                        .any(non_empty_field);
                 if has_content {
                     if let Some(obj) = payload.as_object_mut() {
                         obj.entry("provider").or_insert_with(|| Value::String(rt.name));

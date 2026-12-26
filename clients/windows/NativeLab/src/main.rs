@@ -7,6 +7,7 @@ mod async_save;
 mod covers;
 mod depth;
 mod desktop;
+mod diag_log;
 mod flow;
 mod frost;
 mod glass;
@@ -427,6 +428,7 @@ fn interactive(
         if applied_fps != Some(wanted_fps) {
             s.gpu.set_sync_interval(pacer.set_pacing(display_hz, wanted_fps));
             applied_fps = Some(wanted_fps);
+            diag_log::update_env(size.2, display_hz, s.gpu.adapter());
         }
         if fg && m.high_refresh_animated() {
             pacer.promote_high_refresh();
@@ -499,6 +501,9 @@ fn run(args: Vec<OsString>, probe: bool) -> Result<()> {
         let class = window_loop::window_class(probe);
         // 只串行化查找和创建窗口，探针使用单独的窗口类，不会被误唤醒。
         let startup = (!probe).then(instance::Startup::enter).transpose()?;
+        if !probe {
+            diag_log::init();
+        }
         if !probe && args.is_empty() && window_loop::focus_existing(class) {
             return Ok(());
         }

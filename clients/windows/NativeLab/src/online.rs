@@ -12,6 +12,7 @@ mod discovery;
 mod engine;
 mod likes;
 mod local_auth;
+mod ops;
 mod pages;
 mod plugin_web_auth_window;
 mod priority;
@@ -163,6 +164,7 @@ pub struct Song {
     pub duration: f64,
     pub liked_at: Option<u64>,
     pub liked_rank: Option<usize>,
+    pub popularity: Option<u8>,
     artist_id: String,
     album_id: String,
     data: Value,
@@ -364,6 +366,8 @@ pub struct Playback {
     pub url: String,
     pub song: Song,
     pub lrc: String,
+    pub quality: String,
+    pub is_preview: bool,
 }
 
 #[derive(Default)]
@@ -437,6 +441,8 @@ pub struct Online {
     lyrics: Option<String>,
     resolved: bool,
     keyword: String,
+    like_feedback: std::collections::VecDeque<ops::LikeFeedback>,
+    diag_notice: Option<String>,
 }
 
 fn string(v: &Value) -> String {

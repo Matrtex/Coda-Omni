@@ -1,8 +1,7 @@
 // 桌面歌词几何热区、多屏工作区钳制与时间轴进度同步辅助。
 
-use crate::model::Model;
+use crate::model::{LyricsState, Model};
 use std::time::{Duration, Instant};
-use unicode_segmentation::UnicodeSegmentation;
 use windows::Win32::{
     Foundation::{POINT, RECT, SIZE},
     Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST},
@@ -253,31 +252,40 @@ pub(super) fn resolve_anchor(saved: Option<(i32, i32)>, work: RECT, dpi: u32) ->
     }
 }
 
-pub(super) fn current(m: &Model) -> (&str, &str, f32) {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct DesktopLine<'a> {
+    pub(super) text: &'a str,
+    pub(super) translation: &'a str,
+    pub(super) progress: f32,
+    pub(super) span: Option<crate::media::VerbatimSpan>,
+}
+
+pub(super) fn current_line(m: &Model) -> DesktopLine<'_> {
     let i = m.active();
     let Some((begin, text)) = m.lines().get(i) else {
-        return ("暂无同步歌词", "", 0.);
+        let placeholder = match m.lyrics_state() {
+            LyricsState::Loading(_) => "正在加载歌词…",
+            LyricsState::Ready | LyricsState::Empty(_) => "暂无同步歌词",
+        };
+        return DesktopLine {
+            text: placeholder,
+            translation: "",
+            progress: 0.,
+            span: None,
+        };
     };
-    // 选行、逐字填色和逐行估算全部与主播放页使用相同时间轴。
-    let seconds = m.time() as f64 + m.shell.prefs.offset as f64 * 0.5;
-    let p = m.media.word_progress(i, seconds).unwrap_or_else(|| {
-        let end = m
-            .media
-            .lyric_end
-            .get(i)
-            .copied()
-            .filter(|&e| e.is_finite() && e > *begin)
-            .unwrap_or_else(|| {
-                m.lines()
-                    .get(i + 1)
-                    .map(|s| s.0)
-                    .filter(|&e| e.is_finite() && e > *begin)
-                    .unwrap_or_else(|| (*begin + 4.2).max(m.duration() as f64))
-            });
-        let count = text.graphemes(true).count().max(1);
-        crate::motion::sung_cursor(count, (seconds - *begin) as f32, (end - *begin) as f32)
-            / count as f32
-    });
+    // 选行与逐字时间轴与主舞台完全共享 smooth_time()，纯行级 LRC 整行点亮不做虚假匀速扫光。
+    let seconds = m.smooth_time() + m.shell.prefs.offset as f64 * 0.5;
+    let span = (!m.demo())
+        .then(|| m.media.verbatim_span(i, seconds))
+        .flatten();
+    let progress = if span.is_some() {
+        m.media.word_progress(i, seconds).unwrap_or(1.)
+    } else if seconds >= *begin {
+        1.
+    } else {
+        0.
+    };
     let translated = if m.shell.prefs.show_lyrics {
         m.media
             .translations
@@ -295,7 +303,18 @@ pub(super) fn current(m: &Model) -> (&str, &str, f32) {
     } else {
         ""
     };
-    (text, translated, p)
+    DesktopLine {
+        text,
+        translation: translated,
+        progress,
+        span,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn current(m: &Model) -> (&str, &str, f32) {
+    let line = current_line(m);
+    (line.text, line.translation, line.progress)
 }
 
 pub(super) fn follow(p: f32, target: f32, dt: f32) -> f32 {

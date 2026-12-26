@@ -44,6 +44,17 @@ pub(super) struct Word {
     end: f64,
     from: f32,
     to: f32,
+    utf16_start: u32,
+    utf16_len: u32,
+}
+
+/// 逐字歌词在指定时刻的精确 UTF-16 音节跨度，供 DirectWrite 字形宽度映射做像素级扫光。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VerbatimSpan {
+    pub utf16_start: u32,
+    pub utf16_len: u32,
+    pub frac: f32,
+    pub completed: bool,
 }
 
 #[derive(Default)]
@@ -82,16 +93,22 @@ impl Line {
         }
         let total = self.text.graphemes(true).count().max(1) as f32;
         let mut at = 0.;
+        let mut utf16 = 0u32;
         self.parts
             .iter()
             .map(|(begin, end, text)| {
                 let from = at;
                 at = (at + text.graphemes(true).count() as f32 / total).min(1.);
+                let utf16_start = utf16;
+                let utf16_len = text.encode_utf16().count() as u32;
+                utf16 = utf16.saturating_add(utf16_len);
                 Word {
                     begin: *begin,
                     end: end.max(begin + 0.001),
                     from,
                     to: at,
+                    utf16_start,
+                    utf16_len,
                 }
             })
             .collect()
@@ -158,6 +175,44 @@ impl Timeline {
 }
 
 impl Media {
+    pub fn has_word_timing(&self, i: usize) -> bool {
+        self.words.get(i).is_some_and(|w| !w.is_empty())
+    }
+
+    /// 返回当前时刻对应的精确音节 UTF-16 区间与音节内进度；纯行级 LRC 返回 `None`。
+    pub fn verbatim_span(&self, i: usize, seconds: f64) -> Option<VerbatimSpan> {
+        let words = self.words.get(i)?;
+        if words.is_empty() || !seconds.is_finite() {
+            return None;
+        }
+        for w in words {
+            if seconds <= w.begin {
+                return Some(VerbatimSpan {
+                    utf16_start: w.utf16_start,
+                    utf16_len: 0,
+                    frac: 0.,
+                    completed: false,
+                });
+            }
+            if seconds < w.end {
+                let frac = ((seconds - w.begin) / (w.end - w.begin)).clamp(0., 1.) as f32;
+                return Some(VerbatimSpan {
+                    utf16_start: w.utf16_start,
+                    utf16_len: w.utf16_len,
+                    frac,
+                    completed: false,
+                });
+            }
+        }
+        let last = words.last()?;
+        Some(VerbatimSpan {
+            utf16_start: last.utf16_start.saturating_add(last.utf16_len),
+            utf16_len: 0,
+            frac: 1.,
+            completed: true,
+        })
+    }
+
     pub fn word_progress(&self, i: usize, seconds: f64) -> Option<f32> {
         let words = self.words.get(i)?;
         if words.is_empty() || !seconds.is_finite() {

@@ -274,6 +274,20 @@ impl Canvas {
         Ok(true)
     }
 
+    /// 用 DirectWrite 精确字形边界将逐字音节跨度映射为水平像素比例（0..=1），消除中英宽窄差异漂移。
+    pub fn pixel_progress_for_span(&self, span: crate::media::VerbatimSpan) -> f32 {
+        if span.completed {
+            return 1.0;
+        }
+        if self.primary.width <= 1.0 {
+            return 0.0;
+        }
+        match crate::paint::lyrics_verbatim::verbatim_sweep_band(&self.primary.glyphs, span) {
+            Some((_, _, sweep_x)) => (sweep_x / self.primary.width).clamp(0.0, 1.0),
+            None => 0.0,
+        }
+    }
+
     fn gradient(
         &self,
         from: Vector2,

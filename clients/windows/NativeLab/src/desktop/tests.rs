@@ -14,7 +14,8 @@ fn follows_stage_offset_translation_toggle_and_romanization() {
     m.shell.prefs.show_lyrics = true;
     let (text, translation, p) = current(&m);
     assert_eq!((text, translation), ("乙", "第二句"));
-    assert!((p - 0.5).abs() < 0.001);
+    // 普通行级 LRC（无逐字时间戳）整行点亮，不做虚假匀速扫光。
+    assert_eq!(p, 1.0);
     m.media.translations[1] = "   ".into();
     assert_eq!(current(&m).1, "yi");
     m.media.romanizations[1] = "  \t ".into();
@@ -27,14 +28,54 @@ fn follows_stage_offset_translation_toggle_and_romanization() {
 }
 
 #[test]
-fn invalid_lyric_end_falls_back_to_next_line_or_vocal_span() {
+fn plain_line_lrc_highlights_whole_line_without_fake_sweep() {
     let mut m = Model::new();
     m.media.lyrics = vec![(2., "一二三四".into()), (6., "五六七八".into())];
     m.media.lyric_end = vec![0., 6.];
     m.media.position = 2.68;
-    let (text, _, p) = current(&m);
-    assert_eq!(text, "一二三四");
-    assert!((p - 0.5).abs() < 0.01, "异常结束时间不应被钳制为 0.3s: {p}");
+    let line = current_line(&m);
+    assert_eq!(line.text, "一二三四");
+    assert_eq!(line.span, None);
+    assert_eq!(line.progress, 1.0);
+}
+
+#[test]
+fn desktop_lyrics_matches_stage_lyrics_state_on_loading_and_empty() {
+    use crate::{media::Track, model::LyricsState, online::Song};
+
+    let mut m = Model::new();
+    m.online.ready = true;
+    let mut song = Song::default();
+    song.source = "alpha".into();
+    song.id = "track-45".into();
+    song.title = "测试曲目".into();
+    let id = m.media.prepare_stream(
+        "5:alpha:track-45",
+        Track {
+            path: std::path::PathBuf::new(),
+            title: "测试曲目".into(),
+            artist: "测试歌手".into(),
+            album: "测试专辑".into(),
+            duration: 200.0,
+        },
+    );
+    m.media.queue = vec![id];
+    m.media.current = id;
+    m.shell.streams.insert(id, song.clone());
+
+    // 1. 歌词仍在加载/未结算时，Stage 与桌面歌词同步显示“正在加载歌词…”。
+    assert!(matches!(m.lyrics_state(), LyricsState::Loading(_)));
+    assert_eq!(current(&m).0, "正在加载歌词…");
+
+    // 2. 显式结算无词后，Stage 与桌面歌词同步切换为“暂无同步歌词”。
+    m.online.mark_lyrics_settled_for_test(&song);
+    assert!(matches!(m.lyrics_state(), LyricsState::Empty(_)));
+    assert_eq!(current(&m).0, "暂无同步歌词");
+
+    // 3. 歌词到达后立即进入 Ready 并显示正文。
+    m.media.lyrics = vec![(0.0, "第一句歌词".into())];
+    assert_eq!(m.lyrics_state(), LyricsState::Ready);
+    assert_eq!(current(&m).0, "第一句歌词");
 }
 
 #[test]

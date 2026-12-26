@@ -315,9 +315,8 @@ impl Song {
         if self.liked_at.is_none() {
             self.liked_at = old.liked_at;
         }
-        if self.liked_rank.is_none() {
-            self.liked_rank = old.liked_rank;
-        }
+        if self.liked_rank.is_none() { self.liked_rank = old.liked_rank; }
+        if self.popularity.is_none() { self.popularity = old.popularity; }
         if self.data.is_null() {
             self.data.clone_from(&old.data);
         }
@@ -404,6 +403,7 @@ pub(super) fn songs(items: &Value, source: &str) -> Vec<Song> {
                 duration: item["durationMs"].as_f64().unwrap_or_default().max(0.) / 1000.,
                 liked_at: crate::media::parse_liked_at(item),
                 liked_rank: None,
+                popularity: super::ops::parse_popularity(&item["popularity"]),
                 data: item["data"].clone(),
             })
         })

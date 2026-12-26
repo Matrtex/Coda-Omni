@@ -156,6 +156,7 @@ pub(crate) async fn get_source_library(
                     obj.entry("sourceName")
                         .or_insert_with(|| Value::String(src_name.clone()));
                 }
+                super::library_like::normalize_track_popularity(&mut item);
                 media::rewrite_item_cover_proxy(&mut item);
                 item
             })
@@ -291,6 +292,7 @@ pub(crate) fn tag_song_list(val: Value, source_id: &str, source_name: &str) -> V
                     .or_insert_with(|| Value::String(source_name.to_string()));
             }
             normalize_liked_at(&mut item);
+            super::library_like::normalize_track_popularity(&mut item);
             media::rewrite_item_cover_proxy(&mut item);
             item
         })

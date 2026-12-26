@@ -21,7 +21,7 @@ pub(super) fn timestamp(value: &str) -> Option<f64> {
 }
 
 fn number(s: &str) -> Option<f64> {
-    Some(s.parse::<u32>().ok()? as f64 / 1000.)
+    Some(s.trim().parse::<u64>().ok()? as f64 / 1000.)
 }
 
 fn split_tag(tag: &str) -> Option<(f64, f64, bool)> {
@@ -29,7 +29,7 @@ fn split_tag(tag: &str) -> Option<(f64, f64, bool)> {
     let start = number(tokens.next()?)?;
     let dur = number(tokens.next()?)?.max(0.001);
     let before = if let Some(third) = tokens.next() {
-        number(third)?;
+        third.trim().parse::<i64>().ok()?;
         true
     } else {
         false
@@ -37,24 +37,13 @@ fn split_tag(tag: &str) -> Option<(f64, f64, bool)> {
     tokens.next().is_none().then_some((start, dur, before))
 }
 
-pub(super) fn parse(raw: &str) -> Option<Line> {
-    let (header, body) = raw.trim().strip_prefix('[')?.split_once(']')?;
-    let (begin, end) = if let Some((t, dur)) = header.split_once(',') {
-        let start = number(t)?;
-        (start, start + number(dur)?.max(0.001))
-    } else {
-        let start = timestamp(header)?;
-        (start, start)
-    };
-    let (left, right) = if body.contains('<') {
-        ('<', '>')
-    } else {
-        ('(', ')')
-    };
+type TimedTag = (usize, usize, f64, f64, bool);
+
+fn collect_tags(body: &str, begin: f64, left: char, right: char) -> Option<Vec<TimedTag>> {
     let mut tags = Vec::new();
     for (at, _) in body.match_indices(left) {
         let rest = &body[at + 1..];
-        let Some(len) = rest.bytes().take(36).position(|b| b == right as u8) else {
+        let Some(len) = rest.bytes().take(40).position(|b| b == right as u8) else {
             continue;
         };
         if let Some((t, dur, before)) = split_tag(&rest[..len]) {
@@ -64,6 +53,36 @@ pub(super) fn parse(raw: &str) -> Option<Line> {
                 return None;
             }
         }
+    }
+    Some(tags)
+}
+
+pub(super) fn parse(raw: &str) -> Option<Line> {
+    let (header, body) = raw.trim().strip_prefix('[')?.split_once(']')?;
+    let (begin, end, has_range_header) = if let Some((t, dur)) = header.split_once(',') {
+        let start = number(t)?;
+        (start, start + number(dur)?.max(0.001), true)
+    } else {
+        let start = timestamp(header)?;
+        (start, start, false)
+    };
+    // 优先探测 `<...>`（KRC/LRCX），未命中有效时间标记时回退 `(...)`（YRC/QRC），防止歌词正文含 `<` 误丢整行。
+    let mut tags = collect_tags(body, begin, '<', '>')?;
+    if tags.is_empty() {
+        tags = collect_tags(body, begin, '(', ')')?;
+    }
+    if tags.is_empty() {
+        let plain = body.trim();
+        if has_range_header && !plain.is_empty() {
+            let decoded = unescape(plain).map_or_else(|_| plain.to_owned(), |s| s.into_owned());
+            return Some(Line {
+                begin,
+                end,
+                text: decoded,
+                ..Default::default()
+            });
+        }
+        return None;
     }
     let &(first, _, start, _, before) = tags.first()?;
     let mut line = Line {

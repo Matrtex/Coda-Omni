@@ -5,12 +5,12 @@ mod render;
 
 use crate::model::{Action, Model};
 use layout::{
-    anchor_from_rect, button, clamp, clamp_anchor_to_work, current, hover_button,
+    anchor_from_rect, button, clamp, clamp_anchor_to_work, current_line, hover_button,
     hover_from_cursor, locked_timer_interval_ms, monitor_work_and_dpi, next_progress, pt_in_rect,
     quantize_hover, quantize_progress, resolve_anchor, timer_interval_ms, LockedDwell, UNLOCK_CMD,
 };
 #[cfg(test)]
-use layout::{button_at, follow, unlock_button_at, CENTERS, LOCKED_DWELL_MS};
+use layout::{button_at, current, follow, unlock_button_at, CENTERS, LOCKED_DWELL_MS};
 use render::{Canvas, Frame};
 use std::{
     cell::Cell,
@@ -469,11 +469,14 @@ impl Overlay {
         if reset {
             self.canvas = Some(Canvas::new(dpi, limit)?);
         }
-        let (line, translation, target) = current(m);
-        let (changed, canvas_size) = {
+        let line = current_line(m);
+        let (changed, canvas_size, target) = {
             let canvas = self.canvas.as_mut().ok_or_else(Error::empty)?;
-            let changed = canvas.measure(line, translation)?;
-            (changed, canvas.size)
+            let changed = canvas.measure(line.text, line.translation)?;
+            let target = line
+                .span
+                .map_or(line.progress, |s| canvas.pixel_progress_for_span(s));
+            (changed, canvas.size, target)
         };
         let progress = next_progress(
             self.frame.progress,

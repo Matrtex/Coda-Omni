@@ -416,12 +416,14 @@ impl Online {
             .is_some_and(|b| !b.alive())
         {
             let exe = self.runtime.0.as_ref().map(|e| e.exe.clone());
+            crate::diag_log::log_warn("bridge", "coda-bridge process exited unexpectedly");
             self.disconnect();
             if let Some(program) = exe.filter(|_| {
                 self.last_restart
                     .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
             }) {
                 // 仅对已成功启动过的子进程自动重连一次，连续崩溃等待用户主动刷新。
+                crate::diag_log::log_info("bridge", "auto-restarting coda-bridge");
                 self.last_restart = Some(Instant::now());
                 self.launch(program, self.root.clone());
             }
@@ -456,6 +458,7 @@ impl Online {
                             }
                         }
                         Err(e) => {
+                            crate::diag_log::log_error("bridge", &format!("launch failed: {e}"));
                             self.runtime.0 = None;
                             self.status = e.into();
                         }

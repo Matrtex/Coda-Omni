@@ -2,22 +2,22 @@
 use super::*;
 use crate::proxy::{pill_width, right_pills};
 
-const CARD_RADIUS: f32 = 18.;
-const PAD_X: f32 = 20.;
+pub(super) const CARD_RADIUS: f32 = 18.;
+pub(super) const PAD_X: f32 = 20.;
 const PAD_Y: f32 = 16.;
-const ROW_H: f32 = 37.;
+pub(super) const ROW_H: f32 = 37.;
 const ROW_STEP: f32 = 66.;
-const SECTION_HEAD_H: f32 = 36.;
-const SECTION_GAP: f32 = 22.;
+pub(super) const SECTION_HEAD_H: f32 = 36.;
+pub(super) const SECTION_GAP: f32 = 22.;
 const ABOUT_PAD_X: f32 = 24.;
 const ABOUT_PAD_Y: f32 = 22.;
 const ABOUT_CARD_H: f32 = 251.;
 
-fn visible_in_viewport(top: f32, bottom: f32, view_h: f32) -> bool {
+pub(super) fn visible_in_viewport(top: f32, bottom: f32, view_h: f32) -> bool {
     bottom > 0. && top < view_h
 }
 
-fn stacked_card_height(rows: usize) -> f32 {
+pub(super) fn stacked_card_height(rows: usize) -> f32 {
     if rows == 0 {
         return PAD_Y * 2.;
     }
@@ -25,7 +25,7 @@ fn stacked_card_height(rows: usize) -> f32 {
     PAD_Y * 2. + 38. + (rows - 1) as f32 * ROW_STEP
 }
 
-fn stacked_row_y(card_top: f32, index: usize) -> f32 {
+pub(super) fn stacked_row_y(card_top: f32, index: usize) -> f32 {
     if index == 0 {
         card_top + PAD_Y
     } else {
@@ -33,7 +33,7 @@ fn stacked_row_y(card_top: f32, index: usize) -> f32 {
     }
 }
 
-fn stacked_divider_y(card_top: f32, after_row: usize) -> f32 {
+pub(super) fn stacked_divider_y(card_top: f32, after_row: usize) -> f32 {
     card_top + PAD_Y + 52. + after_row as f32 * ROW_STEP
 }
 
@@ -109,7 +109,7 @@ impl Scene {
         }
     }
 
-    fn draw_section_title(&self, m: &Model, top: f32, title: &str) -> Result<()> {
+    pub(super) fn draw_section_title(&self, m: &Model, top: f32, title: &str) -> Result<()> {
         if visible_in_viewport(top, top + 24., self.h) {
             let w = (self.w - X - 36.).max(320.);
             self.p
@@ -118,7 +118,7 @@ impl Scene {
         Ok(())
     }
 
-    fn draw_card_divider(&self, m: &Model, ix: f32, iw: f32, y: f32) {
+    pub(super) fn draw_card_divider(&self, m: &Model, ix: f32, iw: f32, y: f32) {
         if visible_in_viewport(y, y + 1., self.h) {
             self.p.fill(
                 rect(ix, y, iw, 0.7),
@@ -145,7 +145,7 @@ impl Scene {
             .text(desc, rect(x, y + 20., w, 17.), 12., Text, c, 0.62)
     }
 
-    fn settings_pills_row<const N: usize>(
+    pub(super) fn settings_pills_row<const N: usize>(
         &mut self,
         m: &mut Model,
         bounds: (f32, f32, f32, f32),
@@ -549,7 +549,9 @@ impl Scene {
 
     pub(super) fn settings(&mut self, m: &mut Model, mut t: f32) -> Result<f32> {
         t = self.settings_general(m, t)?;
+        t = self.settings_audio_cache(m, t)?;
         t = self.proxy_settings(m, t)?;
+        t = self.settings_diagnostics(m, t)?;
         t = self.settings_about(m, t)?;
         t = self.settings_preferences(m, t)?;
         self.settings_tools(m, t)

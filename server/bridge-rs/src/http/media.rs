@@ -110,6 +110,7 @@ pub(super) fn tag_and_rewrite_item(item: &mut Value, source_id: &str, source_nam
         obj.entry("sourceName")
             .or_insert_with(|| Value::String(source_name.to_string()));
     }
+    super::library_like::normalize_track_popularity(item);
     rewrite_item_cover_proxy(item);
 }
 

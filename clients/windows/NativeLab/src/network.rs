@@ -1,5 +1,6 @@
 // 从插件运行时接收增量结果，保持播放、封面和异步歌词与当前曲目绑定。
 mod card;
+mod playback_cache;
 mod sync;
 use crate::paint::Rect;
 use crate::view::Scene;
@@ -96,6 +97,8 @@ impl Model {
     }
     pub fn cancel_resolution(&mut self) {
         self.shell.resolve = None;
+        self.shell.pending_cache = None;
+        if let Some(cache) = &self.shell.audio_cache { cache.cancel_download(); }
         self.media.cancel_quality();
         self.online.cancel_playback();
     }
@@ -394,23 +397,18 @@ impl Model {
             }
         }
         if let Some(i) = self.media.take_pending_stream() {
-            if let Some(song) = self.shell.streams.get(&i) {
-                self.shell.resolve = Some((i, None));
-                let preferred = self
-                    .shell
-                    .prefs
-                    .platform_qualities
-                    .get(&song.source)
-                    .map_or("", String::as_str);
-                self.online.play(song.clone(), preferred);
-                if self.stage.open {
-                    self.prefetch_stage_comment_count();
+            if let Some(song) = self.shell.streams.get(&i).cloned() {
+                let preferred = self.shell.prefs.platform_qualities.get(&song.source).map_or("", String::as_str).to_owned();
+                if !self.try_play_cached_online(i, &song, &preferred) {
+                    self.shell.resolve = Some((i, None));
+                    self.online.play(song, &preferred);
+                    if self.stage.open { self.prefetch_stage_comment_count(); }
                 }
             }
         }
         self.online
             .refill_card_queue(&self.media.queue, self.media.current);
-        let mut dirty = self.online.poll();
+        let mut dirty = self.online.poll() | self.poll_cache_and_ops();
         dirty |= self.ingest_likes_pages();
         if let Some(songs) = self.online.snapshot.take() {
             for s in songs.into_iter().rev() {
@@ -520,6 +518,7 @@ impl Model {
                             if existing.cover.is_empty() { existing.cover.clone_from(&song.cover); }
                         }
                     }
+                    self.shell.pending_cache = Some((i, song.source.clone(), song.id.clone(), p.quality, p.is_preview, p.url));
                     self.shell.current = Some((i, song));
                     if self.stage.open {
                         self.request_qualities();
@@ -551,8 +550,8 @@ impl Model {
                 dirty = true;
             }
         }
-        if self.stage.open && self.online.ready {
-            self.prefetch_stage_comment_count();
+        if (self.stage.open || self.shell.prefs.desktop) && self.online.ready {
+            if self.stage.open { self.prefetch_stage_comment_count(); }
             self.ensure_stage_lyrics();
         }
         let busy = self.online.loading_foreground(

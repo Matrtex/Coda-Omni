@@ -1,5 +1,6 @@
 // 汇合本机曲库、播放队列和授权音频流，在主线程按帧消费后台导入及歌词结果。
 
+pub mod audio_cache;
 mod favorites;
 #[cfg(test)]
 mod favorites_tests;
@@ -24,7 +25,9 @@ use library::{Event, Request, Scan};
 use lyrics::{LyricsTask, Source, Word};
 use output::Output;
 use profile::{Profile, Session};
+pub use audio_cache::AudioCache;
 pub use favorites::{parse_liked_at, FavoriteMeta, FavoriteSort};
+pub use lyrics::VerbatimSpan;
 pub(crate) use favorites::FavoritesCacheKey;
 pub use queue::{ListeningRecord, PlayMode, Playlist};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -79,11 +82,14 @@ pub struct Media {
     switched_quality: Option<String>,
     terminal_failure: Option<(usize, String)>,
     playback_ready: bool,
-    started: bool,
+    pub(super) started: bool,
+    pub(super) position_synced_at: Option<Instant>,
+    pub(super) cached_playback: Option<(usize, String)>,
+    pub(super) cached_fallback: Option<(usize, String)>,
     gain: Option<f32>,
     before_mute: Option<f32>,
-    sleep: Option<Instant>,
-    remaining: u32,
+    pub(super) sleep: Option<Instant>,
+    pub(super) remaining: u32,
     manual_queue: bool,
     shuffle_seed: u64,
     shuffle: shuffle::ShuffleHistory,
@@ -150,8 +156,13 @@ impl Media {
         }
         if snapshot.state == READY {
             let position = snapshot.position_ms as f64 / 1000.0;
-            dirty |= self.position != position;
-            self.position = position;
+            if self.position != position {
+                self.position = position;
+                self.position_synced_at = Some(Instant::now());
+                dirty = true;
+            } else if self.position_synced_at.is_none() {
+                self.position_synced_at = Some(Instant::now());
+            }
             if !self.started && self.playing {
                 self.started = true;
                 self.playback_ready = true;
@@ -170,6 +181,7 @@ impl Media {
             if let Some(mut next) =
                 previous.and_then(|p| p.fallback(&self.tracks[self.current].path))
             {
+                crate::diag_log::log_warn("audio", "native decoder failed; falling back to SystemPlayer");
                 next.set_volume(self.volume());
                 next.set_paused(!self.playing);
                 next.seek((self.position * 1000.).round() as u64);
@@ -177,6 +189,9 @@ impl Media {
                 self.status = "正在使用系统解码".into();
                 return true;
             }
+        }
+        if snapshot.state == FAILED && self.trigger_cached_fallback_if_active() {
+            return true;
         }
         self.finish_record(snapshot.state == ENDED);
         let advance = snapshot.state == ENDED && self.playing;
@@ -199,6 +214,7 @@ impl Media {
         };
         self.status = msg.into();
         if snapshot.state == FAILED {
+            crate::diag_log::log_error("audio", &format!("terminal playback failure: {msg}"));
             self.terminal_failure = Some((self.current, msg.into()));
         }
         self.changed();
@@ -451,6 +467,8 @@ impl Media {
         self.player = None;
         self.playing = false;
         self.started = false;
+        self.position_synced_at = None;
+        self.cached_playback = None;
         self.position = 0.;
         self.duration = 0.;
         self.lyrics_generation = self.lyrics_generation.wrapping_add(1);
@@ -499,6 +517,7 @@ impl Media {
         if let Some(player) = self.player.as_mut() {
             self.playing = !self.playing;
             player.set_paused(!self.playing);
+            self.position_synced_at = self.playing.then(Instant::now);
             if self.playing && self.started {
                 self.observed = Some(Instant::now());
             } else {
@@ -517,6 +536,9 @@ impl Media {
                 track.path.to_str().and_then(Output::open)
             };
             let Some(mut player) = opened else {
+                if self.trigger_cached_fallback_if_active() {
+                    return;
+                }
                 self.status = "音频未能启动，请稍后重试".into();
                 return;
             };
@@ -555,28 +577,8 @@ impl Media {
         }
         if let Some(player) = self.player.as_mut() {
             player.seek((self.position * 1000.0).round() as u64);
+            self.position_synced_at = Some(Instant::now());
         }
         self.changed();
-    }
-
-    pub fn set_sleep(&mut self, minutes: u32) {
-        self.remaining = minutes.min(24 * 60);
-        self.sleep = (self.remaining > 0)
-            .then(|| Instant::now() + Duration::from_secs(self.remaining as u64 * 60));
-    }
-    pub fn sleep_left(&self) -> u32 { self.remaining }
-    fn poll_sleep(&mut self) -> bool {
-        let Some(deadline) = self.sleep else { return false; };
-        let left = deadline.saturating_duration_since(Instant::now()).as_millis().div_ceil(60_000) as u32;
-        if left == self.remaining { return false; }
-        self.remaining = left;
-        if left == 0 {
-            self.sleep = None;
-            self.cancel_quality();
-            self.pending_stream = None;
-            if self.playing { self.toggle(); }
-            self.status = "睡眠定时结束，已自动暂停播放".into();
-        }
-        true
     }
 }

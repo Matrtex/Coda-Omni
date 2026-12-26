@@ -253,6 +253,10 @@ impl Online {
             ) {
                 Ok(v) => v,
                 Err(e) => {
+                    crate::diag_log::log_warn(
+                        "playback",
+                        &format!("resolve failed source={} err={e}", song.source),
+                    );
                     let _ = task.deliver(move |o| {
                         if o.quality_state.song_key == active_key {
                             if switching {
@@ -291,7 +295,10 @@ impl Online {
             let has_qualities = root["availableQualities"].is_array();
             let parsed_options = parse_options(&root, "availableQualities");
             let actual_quality = string(&root["audio"]["quality"]);
-            let trial = root["status"] == "trial_only" || root["audio"]["isTrial"] == true;
+            let trial = root["status"] == "trial_only"
+                || root["audio"]["isTrial"] == true
+                || root["audio"]["isPreview"] == true
+                || root["isPreview"] == true;
             let resolved_cover = [
                 &root["song"]["cover"],
                 &root["song"]["coverUrl"],
@@ -316,7 +323,7 @@ impl Online {
                     song.cover = resolved_cover;
                 }
                 if !switching && !actual_quality.is_empty() {
-                    o.current_quality_id = actual_quality;
+                    o.current_quality_id.clone_from(&actual_quality);
                 }
                 if !switching || (has_qualities && !parsed_options.is_empty()) {
                     o.apply_fallback_qualities(parsed_options, ctx_for_audio);
@@ -332,6 +339,8 @@ impl Online {
                     song,
                     url,
                     lrc: o.lyrics.take().unwrap_or_default(),
+                    quality: actual_quality,
+                    is_preview: trial,
                 });
                 if !switching {
                     o.fetch_lyrics(key_for_audio, lyrics_request);
@@ -356,27 +365,7 @@ impl Online {
                     }),
                 )
                 .ok()
-                .and_then(|root| {
-                    let lyrics = &root["lyrics"];
-                    let mut lrc = string(&lyrics["main"]["text"]);
-                    if lrc.is_empty() {
-                        lrc = string(&lyrics["lrc"]);
-                    }
-                    if lrc.is_empty() || lrc.len() > 2 << 20 {
-                        return None;
-                    }
-                    let translation = string(&lyrics["translation"]);
-                    let romanization = string(&lyrics["romanization"]);
-                    if !translation.is_empty() || !romanization.is_empty() {
-                        lrc = json!({
-                            "main": lrc,
-                            "translation": translation,
-                            "romanization": romanization
-                        })
-                        .to_string();
-                    }
-                    Some(lrc)
-                });
+                .and_then(|root| super::ops::extract_lyrics_payload(&root));
             task.deliver(move |o| {
                 if o.quality_state.song_key != active_key {
                     return;

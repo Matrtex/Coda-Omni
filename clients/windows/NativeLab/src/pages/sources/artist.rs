@@ -281,44 +281,44 @@ impl Scene {
         let side = (w - gap * (cols - 1) as f32) / cols as f32;
         let cell_h = side + 60.;
 
-        // 分区标题：「专辑 >」与右侧「全部 N 张专辑」，点击进入完整 Browse(Row::Detail)。
+        // 分区标题：「专辑 >」与右侧「全部 N 张专辑」，采用统一裸文字样式（无悬停底框），点击直达完整专辑浏览页。
         let browse_cmd = Cmd::Go(Page::Browse(Row::Detail));
-        let title_w = estimate_text_width("专辑", 19.) + 6.;
-        let header_r = rect(X - 4., t, title_w + 24., 28.);
-        let header_hover = self.text_link_hit(m, header_r, Some(browse_cmd), m.light);
+        let title_w = estimate_text_width("专辑", 19.) + 4.;
+        let header_r = rect(X, t, title_w + 18., 28.);
+        let header_hover = self.bare_link_hover(m, header_r, browse_cmd);
         self.p.text(
             "专辑",
             rect(X, t, title_w, 28.),
             19.,
             Bold,
             pal.primary,
-            pal.primary_a,
+            (pal.primary_a + 0.05 * header_hover).min(1.),
         )?;
         self.p.text(
             "\u{e76c}",
-            rect(X + title_w + 2. + 2. * header_hover, t + 1., 14., 26.),
+            rect(X + title_w + 2. + 2.5 * header_hover, t + 1., 14., 26.),
             11.5,
             Icon,
-            pal.tertiary,
-            (pal.tertiary_a + 0.25 * header_hover).min(1.),
+            if header_hover > 0.25 {
+                pal.primary
+            } else {
+                pal.tertiary
+            },
+            (pal.tertiary_a + (pal.primary_a - pal.tertiary_a) * header_hover).clamp(0., 1.),
         )?;
 
         let more_label = artist_more_label(album_indices.len(), shown, "张", "张专辑");
         if !more_label.is_empty() {
-            let mw = estimate_text_width(&more_label, 12.) + 16.;
+            let mw = estimate_text_width(&more_label, 12.) + 10.;
             let more_r = rect(X + w - mw, t + 2., mw, 24.);
-            let mh = self.text_link_hit(m, more_r, Some(browse_cmd), m.light);
+            let mh = self.bare_link_hover(m, more_r, browse_cmd);
             self.p.text(
                 &more_label,
                 more_r,
                 12.,
-                Center,
-                if mh > 0. { pal.primary } else { pal.tertiary },
-                if mh > 0. {
-                    pal.primary_a
-                } else {
-                    pal.tertiary_a
-                },
+                Text,
+                if mh > 0.25 { pal.primary } else { pal.tertiary },
+                (pal.tertiary_a + (pal.primary_a - pal.tertiary_a) * mh).clamp(0., 1.),
             )?;
         }
 
