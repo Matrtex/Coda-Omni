@@ -1,6 +1,6 @@
 {
   "name": "coda-omni-quickapp",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "private": true,
   "description": "Coda-Omni 安卓快应用纯原生轻应用（零 WebView 套壳）",
   "scripts": {

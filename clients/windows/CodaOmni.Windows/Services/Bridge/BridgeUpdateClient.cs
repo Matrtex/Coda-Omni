@@ -37,7 +37,7 @@ public sealed class BridgeUpdateClient
         _transport = transport;
     }
 
-    public async Task<UpdateCheckResult> CheckUpdateAsync(string platform = "windows", string currentVersion = "0.1.16", bool delta = true)
+    public async Task<UpdateCheckResult> CheckUpdateAsync(string platform = "windows", string currentVersion = "0.1.17", bool delta = true)
     {
         var query = $"/api/update/check?platform={Uri.EscapeDataString(platform)}&currentVersion={Uri.EscapeDataString(currentVersion)}&delta={(delta ? "true" : "false")}";
         var doc = await _transport.GetJsonAsync(query);
@@ -86,7 +86,7 @@ public sealed class BridgeUpdateClient
             var r = doc.RootElement;
             return new UpdateDownloadStatusResult(
                 ReadStr(r, "state", "idle"),
-                ReadStr(r, "version", "0.1.16"),
+                ReadStr(r, "version", "0.1.17"),
                 ReadStr(r, "assetName", ""),
                 r.TryGetProperty("downloadedBytes", out var db) && db.TryGetInt64(out var ldb) ? ldb : 0,
                 r.TryGetProperty("totalBytes", out var tb) && tb.TryGetInt64(out var ltb) ? ltb : 0,

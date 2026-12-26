@@ -388,7 +388,7 @@ pub const CODA_SHIM_JS: &str = r#"
         openExternal: function () { return Promise.resolve(); },
         toast: function (t) { rpc.syncCall('log', { level: 'info', args: ['[Toast] ' + String(t)] }); }
       },
-      device: { platform: meta.platform, osVersion: 'Coda-Omni-Rust/0.1.16', appVersion: '0.2.0', language: 'zh-Hans', deviceId: meta.deviceId },
+      device: { platform: meta.platform, osVersion: 'Coda-Omni-Rust/0.1.17', appVersion: '0.2.0', language: 'zh-Hans', deviceId: meta.deviceId },
       i18n: {
         language: function () { return 'zh-Hans'; },
         text: function (key, values) {

@@ -28,8 +28,8 @@ fn settings_copy_avoids_legacy_hot_terms_and_covers_all_modes() {
     assert!(animation_fps_desc(AnimationFps::Native).contains("240 Hz"));
 
     let samples = [
-        update_status_text("", "0.1.16"),
-        update_status_text("已是最新版本", "0.1.16"),
+        update_status_text("", "0.1.17"),
+        update_status_text("已是最新版本", "0.1.17"),
         update_notes_text("").to_owned(),
         runtime_channel_text(false).to_owned(),
         runtime_channel_text(true).to_owned(),
