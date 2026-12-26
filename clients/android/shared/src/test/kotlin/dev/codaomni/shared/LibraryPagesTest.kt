@@ -104,6 +104,8 @@ class LibraryPagesTest {
         fun page(offset: Int, count: Int) = JSONObject().put("total", 61).put("items", JSONArray().apply {
             repeat(count) { i -> put(JSONObject().put("id", if (i == 1) offset else offset + i).put("content", "x")) }
         })
+        fun parseCommentPage(data: JSONObject, offset: Int) =
+            parseCommentPage(data, CommentQuery("hot", offset, false), "mock")
         val first = parseCommentPage(page(0, 25), 0)
         assertEquals(24, first.items.size)
         val second = parseCommentPage(page(25, 25), first.next!!)

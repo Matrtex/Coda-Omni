@@ -77,22 +77,21 @@ suspend fun LocalPluginEngine.searchSongs(keyword: String, sourceId: String = "a
     interleaveBuckets(buckets)
 }
 
-suspend fun LocalPluginEngine.resolveLyrics(song: SongModel): Triple<String?, String?, String?> {
+suspend fun LocalPluginEngine.resolveLyrics(song: SongModel): Triple<String?, String?, String?> =
+    loadLyricPayload(song).let { Triple(it.main, it.translation, it.romanization) }
+
+internal suspend fun LocalPluginEngine.loadLyricPayload(song: SongModel): LyricPayload {
     val pair = findHostForSource(song.sourceId)
+    var failed = false
     if (pair != null) {
         val (rec, host) = pair
         if (host.hasCapability(rec.sourceId, "lyrics@1")) {
             val res = runCatching {
-                host.invoke(rec.sourceId, "lyrics@1", "getLyrics", JSONArray().put(songToPluginJson(song))) as? JSONObject
-            }.getOrNull()
+                host.invoke(rec.sourceId, "lyrics@1", "getLyrics", JSONArray().put(songToPluginJson(song)))
+            }.onFailure { failed = true }.getOrNull()
             currentCoroutineContext().ensureActive()
-            if (res != null) {
-                val main = res.optJSONObject("main")?.optString("text")?.ifBlank { null }
-                    ?: res.optString("lrc").ifBlank { null }
-                val trans = res.optString("translation").ifBlank { null }
-                val roman = res.optString("romanization").ifBlank { null }
-                if (!main.isNullOrBlank()) return Triple(main, trans, roman)
-            }
+            val payload = LyricPayload.extract(res)
+            if (payload.instrumental || !payload.main.isNullOrBlank()) return payload
         }
     }
     // 通用开源 LRCLIB 社区兜底歌词
@@ -109,10 +108,13 @@ suspend fun LocalPluginEngine.resolveLyrics(song: SongModel): Triple<String?, St
             onOpen = onOpen,
         )
     }
-    val json = resp?.jsonOrNull()
-    val synced = json?.optString("syncedLyrics")?.ifBlank { null } ?: json?.optString("plainLyrics")?.ifBlank { null }
-    return Triple(synced, null, null)
+    if (resp?.code == 404 && !failed) return LyricPayload()
+    check(resp != null && resp.code in 200..299) { "歌词请求失败" }
+    return LyricPayload.extract(checkNotNull(resp.jsonOrNull()))
 }
+
+suspend fun LocalPluginEngine.fetchCommentsWithTotal(song: SongModel, sort: String = "hot"): Pair<List<CommentItemModel>, Long> =
+    commentPage(song, CommentQuery(sort, 0, false), true, null).let { it.items to (it.total ?: it.items.size.toLong()) }
 
 suspend fun LocalPluginEngine.fetchSourceLibrary(sourceId: String): Pair<List<PlaylistItemModel>, List<SongModel>> {
     val loaded = fetchAccountLibrary(sourceId)

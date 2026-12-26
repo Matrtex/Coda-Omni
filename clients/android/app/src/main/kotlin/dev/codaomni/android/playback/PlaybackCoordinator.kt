@@ -16,10 +16,10 @@ import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.FluidColors
 import dev.codaomni.shared.BridgeApiClient
-import dev.codaomni.shared.CommentItemModel
 import dev.codaomni.shared.LoopMode
 import dev.codaomni.shared.LyricLineModel
-import dev.codaomni.shared.LyricParser
+import dev.codaomni.shared.LyricPayload
+import dev.codaomni.shared.LyricStatus
 import dev.codaomni.shared.QualityTierOption
 import dev.codaomni.shared.QueueController
 import dev.codaomni.shared.SongModel
@@ -40,6 +40,7 @@ class PlaybackCoordinator(
     private val bridge: BridgeApiClient,
     private val scope: CoroutineScope,
     private val localStore: AndroidLocalStore? = null,
+    private val localLyrics: (String) -> LyricPayload = { LyricPayload() },
 ) {
     private val queue = QueueController(waitForPlayback = true)
     private val autoSkip = AutoSkip(scope, { queue.canAutoSkip }, ::showToast, { playNext(manual = false) })
@@ -86,18 +87,9 @@ class PlaybackCoordinator(
         private set
     var lyrics by mutableStateOf<List<LyricLineModel>>(emptyList())
         private set
-    var comments by mutableStateOf<List<CommentItemModel>>(emptyList())
+    var lyricStatus by mutableStateOf(LyricStatus.EMPTY)
         private set
-    var commentTotalCount by mutableLongStateOf(0L)
-        private set
-    var commentSort by mutableStateOf("hot")
-        private set
-    var commentOffset by mutableStateOf<Int?>(0)
-        private set
-    var commentError by mutableStateOf<String?>(null)
-        private set
-    var commentsLoading by mutableStateOf(false)
-        private set
+    internal val commentFeed = TrackComments(scope, requests, { bridge.commentSession }, bridge::fetchCommentPage)
     var lyricOffsetMs by mutableLongStateOf(0L)
         private set
     var loopMode by mutableStateOf(LoopMode.REPEAT_ALL)
@@ -158,12 +150,8 @@ class PlaybackCoordinator(
         positionMs = 0L
         durationMs = song.durationMs
         lyrics = emptyList()
-        commentOffset = 0
-        commentError = null
-        comments = emptyList()
-        commentTotalCount = 0L
-        commentSort = "hot"
-        commentsLoading = false
+        lyricStatus = LyricStatus.LOADING
+        commentFeed.reset(song)
         timing.sessionStartedMs = 0L
         OemPlaybackBridge.isTransitioningTrack = true
         mediaController?.stop()
@@ -192,13 +180,17 @@ class PlaybackCoordinator(
             local = !song.localUri.isNullOrBlank(),
             submit = {
                 try {
-                    submitTrack(song)
+                    submitTrack(song).also {
+                        currentCoroutineContext().ensureActive()
+                        if (!it) trackUnavailable()
+                    }
                 } catch (e: CancellationException) {
                     currentCoroutineContext().ensureActive()
                     resolvedQualityLabel = "播放请求已取消"
                     false
                 } catch (_: Exception) {
                     currentCoroutineContext().ensureActive()
+                    trackUnavailable()
                     failPlayback("加载歌曲失败，请稍后重试")
                     false
                 }
@@ -209,7 +201,8 @@ class PlaybackCoordinator(
             },
             artwork = { loadArtwork(song) },
             lyrics = { loadLyrics(song) },
-            loadComments = { loadComments(song) },
+            loadComments = commentFeed::load,
+            onReady = commentFeed::submitted,
         )
     }
 
@@ -281,11 +274,25 @@ class PlaybackCoordinator(
         if (info.sourceName.isNotBlank()) qualitySourceName = info.sourceName
     }
 
+    private fun trackUnavailable() {
+        lyricStatus = LyricStatus.ERROR
+        commentFeed.unavailable()
+    }
+
     private suspend fun loadLyrics(song: SongModel) {
-        val (lrc, trans, roman) = runCatching { bridge.resolveLyrics(song) }.getOrNull() ?: return
-        if (lrc.isNullOrBlank()) return
-        lyrics = withContext(Dispatchers.Default) {
-            runCatching { LyricParser.parseLrc(lrc, trans, roman) }.getOrDefault(emptyList())
+        try {
+            val uri = song.localUri
+            val payload = if (uri.isNullOrBlank()) bridge.loadLyricPayload(song)
+                else withContext(Dispatchers.IO) { localLyrics(uri) }
+            val parsed = withContext(Dispatchers.Default) { payload.parse() }
+            currentCoroutineContext().ensureActive()
+            lyrics = parsed
+            lyricStatus = payload.status(parsed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            lyricStatus = LyricStatus.ERROR
         }
     }
 
@@ -332,73 +339,6 @@ class PlaybackCoordinator(
             cancelSkip()
             showToast(if (same) "当前已是 $qualityLabel 流" else "已切换至 $qualityLabel")
         }
-    }
-
-    fun showComments(visible: Boolean) {
-        requests.showComments(visible)
-        if (!visible) commentsLoading = false
-    }
-
-    fun switchCommentSort(sort: String) {
-        val normalized = if (sort.equals("latest", true)) "latest" else "hot"
-        if (commentSort == normalized && (commentsLoading || comments.isNotEmpty())) return
-        commentSort = normalized
-        commentError = null
-        commentOffset = 0
-        commentTotalCount = 0
-        comments = comments.filter { it.id.startsWith("local-") }
-        commentsLoading = false
-        requests.changeCommentSort()
-    }
-
-    fun moreComments() {
-        if (commentOffset != null && !commentsLoading) requests.moreComments()
-    }
-
-    private suspend fun loadComments(song: SongModel): Boolean {
-        val offset = commentOffset ?: return true
-        val sort = commentSort
-        commentsLoading = true
-        commentError = null
-        try {
-            val page = bridge.fetchCommentPage(song, sort, offset)
-            currentCoroutineContext().ensureActive()
-            if (sort != commentSort || currentSong?.songKey != song.songKey) return false
-            val merged = (comments + page.items).distinctBy { it.id }
-            check(page.next == null || merged.size > comments.size)
-            comments = merged
-            commentOffset = page.next
-            commentTotalCount = page.total.coerceAtLeast(0)
-            return true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: UnsupportedOperationException) {
-            commentError = "当前来源不支持评论"
-            commentOffset = null
-            return true
-        } catch (_: Exception) {
-            currentCoroutineContext().ensureActive()
-            commentError = "评论加载失败，点击重试"
-            return false
-        } finally {
-            if (currentCoroutineContext().isActive) commentsLoading = false
-        }
-    }
-
-    /** 在本地评论流中追加一条听歌随笔记录。 */
-    fun submitLocalCommentNote(content: String) {
-        val clean = content.trim()
-        if (clean.isEmpty()) return
-        val note = CommentItemModel(
-            id = "local-${System.currentTimeMillis()}",
-            nickname = "我的听歌随笔",
-            content = clean,
-            likedCount = 0,
-            avatarUrl = null,
-            timeLabel = "刚刚",
-        )
-        comments = listOf(note) + comments
-        showToast("已记录听歌随笔")
     }
 
     fun enqueueNext(song: SongModel) {
@@ -464,7 +404,8 @@ class PlaybackCoordinator(
     }
 
     fun seekTo(ms: Long) {
-        mediaController?.seekTo(ms.coerceAtLeast(0L))
+        positionMs = ms.coerceIn(0L, durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
+        mediaController?.seekTo(positionMs)
     }
 
     fun playNext(manual: Boolean = true) {
@@ -586,10 +527,7 @@ class PlaybackCoordinator(
         positionMs = 0L
         durationMs = 0L
         lyrics = emptyList()
-        commentOffset = 0
-        commentError = null
-        comments = emptyList()
-        commentTotalCount = 0L
-        commentsLoading = false
+        lyricStatus = LyricStatus.EMPTY
+        commentFeed.reset(null)
     }
 }

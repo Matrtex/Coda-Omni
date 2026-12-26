@@ -69,21 +69,17 @@ class AndroidLocalStore(context: Context) : DirectStorage {
 
     fun loadImportedTracks(): List<SongModel> = readLikes("imported_tracks")
 
-    fun importAudio(uris: List<Uri>, tracks: MutableList<SongModel>): Int {
+    fun importAudio(rows: List<SongModel>, tracks: MutableList<SongModel>, folder: Boolean): Int {
         val saved = loadImportedTracks().toMutableList()
         val before = tracks.size
-        uris.forEachIndexed { index, uri ->
-            if (tracks.any { it.localUri == uri.toString() }) return@forEachIndexed
-            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "本地音轨 ${index + 1}"
-            val song = SongModel(
-                id = "android-${System.currentTimeMillis()}-$index",
-                title = name.substringBeforeLast('.'),
-                artistText = "本机音频",
-                localUri = uri.toString(),
-            )
+        val known = tracks.mapTo(hashSetOf()) { it.localUri }
+        rows.forEach { song ->
+            val uri = song.localUri ?: return@forEach
+            if (!known.add(uri)) return@forEach
             tracks.add(0, song)
             try {
-                appContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // 文件夹的持久授权已由目录选择器获取，单个文档另行申请。
+                if (!folder) appContext.contentResolver.takePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 saved.add(0, song)
             } catch (_: SecurityException) {
                 // 部分文档提供方只授权当前会话。

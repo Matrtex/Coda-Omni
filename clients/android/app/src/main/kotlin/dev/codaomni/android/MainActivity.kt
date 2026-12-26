@@ -285,10 +285,7 @@ private fun CodaOmniAndroidApp(
         onConsumeExternalAudio()
     }
 
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val count = localStore.importAudio(uris, localTracks)
-        if (count > 0) playback.showToast("已导入 $count 首本机音频")
-    }
+    val importLocalAudio = rememberAudioImport(playback) { rows, folder -> localStore.importAudio(rows, localTracks, folder) }
 
     val navTabs = remember {
         listOf(
@@ -459,7 +456,7 @@ private fun CodaOmniAndroidApp(
                     onAuthChanged = { source ->
                         scope.launch { refreshEngineData(true, changedSource = source, resetAccounts = source == null) }
                     },
-                    onImportLocalAudio = { audioPicker.launch(arrayOf("audio/*")) },
+                    onImportLocalAudio = importLocalAudio,
                     onRefreshAll = { scope.launch { refreshEngineData(forceRefresh = true) } },
                     onPushSync = {
                         scope.launch {
@@ -502,7 +499,7 @@ private fun CodaOmniAndroidApp(
 
 
                     onOpenPlatforms = { activeTab = "plugins"; profileSubpage = ProfileSubpage.PLATFORM_MANAGER },
-                    onImportLocalAudio = { audioPicker.launch(arrayOf("audio/*")) },
+                    onImportLocalAudio = importLocalAudio,
                 )
             }
                     }

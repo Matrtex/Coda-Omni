@@ -2,7 +2,6 @@
 
 package dev.codaomni.android.ui.nowplaying
 
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -16,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.codaomni.android.playback.CommentState
 import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
@@ -81,10 +83,9 @@ internal fun FullScreenCommentsOverlay(
     songArtist: String,
     artwork: ImageBitmap?,
     fluidColors: FluidColors,
-    comments: List<CommentItemModel>,
-    commentTotalCount: Long,
-    commentSort: String,
-    loading: Boolean,
+    songKey: String,
+    comments: CommentState,
+    onMore: () -> Unit,
     onSwitchSort: (String) -> Unit,
     onSubmitNote: (String) -> Unit,
     onClose: () -> Unit,
@@ -192,9 +193,8 @@ internal fun FullScreenCommentsOverlay(
                     songArtist = songArtist,
                     artwork = artwork,
                     comments = comments,
-                    commentTotalCount = commentTotalCount,
-                    commentSort = commentSort,
-                    loading = loading,
+                    songKey = songKey,
+                    onMore = onMore,
                     onSwitchSort = onSwitchSort,
                     onSubmitNote = onSubmitNote,
                     onClose = onClose,
@@ -209,16 +209,15 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
     songTitle: String,
     songArtist: String = "",
     artwork: ImageBitmap? = null,
-    comments: List<CommentItemModel>,
-    commentTotalCount: Long,
-    commentSort: String,
-    loading: Boolean,
+    songKey: String,
+    comments: CommentState,
+    onMore: () -> Unit,
     onSwitchSort: (String) -> Unit,
     onSubmitNote: (String) -> Unit,
     onClose: () -> Unit,
 ) {
-    var draftNote by remember { mutableStateOf("") }
-    val totalBadge = MusicFormatters.formatCommentCountCompact(commentTotalCount)
+    var draftNote by remember(songKey) { mutableStateOf("") }
+    val totalBadge = comments.total?.let(MusicFormatters::formatCommentCountCompact).orEmpty()
 
     // 全屏评论双行响应式头部：第一行歌曲封面 + 标题/评论数单行徽章 + 收起按钮，第二行统计 + 同心圆角排序胶囊，彻底杜绝窄屏或大字号折行
     Column(
@@ -327,7 +326,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = if (totalBadge.isNotEmpty()) "共 $totalBadge 条听友评论" else "听友热评与随笔",
+                text = "听友评论",
                 color = Color.White.copy(alpha = 0.54f),
                 fontSize = 12.sp,
                 maxLines = 1,
@@ -346,7 +345,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 listOf("hot" to "热门", "latest" to "最新").forEach { (id, label) ->
-                    val selected = commentSort == id
+                    val selected = comments.sort == id
                     Box(
                         modifier = Modifier
                             .clip(IosSquircleShape(13.dp))
@@ -370,51 +369,41 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
 
     HorizontalDivider(color = Color.White.copy(alpha = 0.12f), thickness = 0.7.dp)
 
-    val playback = dev.codaomni.android.LocalActions.current?.nav?.playback
-    if (loading && comments.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentAlignment = Alignment.Center,
-        ) {
-            CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(24.dp),
-            )
-        }
-    } else {
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            if (comments.isEmpty() && playback?.commentError == null) {
+    key(songKey, comments.sort) {
+        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (comments.notes.isNotEmpty()) {
+                item { Text("本机随笔", color = Color.White, modifier = Modifier.padding(top = 12.dp)) }
+                itemsIndexed(comments.notes) { _, note -> CommentRowItem(note) }
+            }
+            if (comments.supported && comments.source != null) {
                 item {
                     Text(
-                        text = "当前曲目暂无公开听友评论。",
-                        color = Color.White.copy(alpha = 0.60f),
-                        modifier = Modifier.padding(top = 36.dp),
+                        listOfNotNull("来源 · ${comments.source}", comments.total?.let { "共 $it 条" }).joinToString("  "),
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 13.sp, modifier = Modifier.padding(vertical = 10.dp),
                     )
                 }
-            } else {
-                itemsIndexed(comments, key = { idx, c -> "${c.id}-$idx" }) { _, c ->
-                    CommentRowItem(comment = c)
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f), thickness = 0.7.dp)
+            }
+            itemsIndexed(comments.items) { _, comment ->
+                CommentRowItem(comment)
+                HorizontalDivider(color = Color.White.copy(alpha = 0.10f), thickness = 0.7.dp)
+            }
+            item {
+                Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    when {
+                        comments.loading -> CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
+                        comments.failed || comments.more -> Text(
+                            if (comments.failed) "加载失败，点击重试" else "加载更多",
+                            modifier = Modifier.clickable(onClick = onMore).padding(12.dp), color = Color.White,
+                        )
+                        !comments.supported -> Text("当前来源不支持评论", color = Color.White)
+                        comments.items.isEmpty() -> Text("当前曲目暂无公开听友评论", color = Color.White)
+                    }
                 }
             }
-            if (playback != null && (playback.commentOffset != null || playback.commentError != null)) {
+            if (comments.more && !comments.failed && !comments.loading) {
                 item(key = "comment-tail") {
-                    val message = playback.commentError
-                    if (message != null) {
-                        androidx.compose.material3.TextButton(onClick = playback::moreComments) { Text(message, color = Color.White) }
-                    } else {
-                        LaunchedEffect(playback.commentOffset, commentSort, loading) {
-                            if (!loading && playback.commentOffset != 0) playback.moreComments()
-                        }
-                        CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                    }
+                    LaunchedEffect(comments.offset, comments.sort) { onMore() }
                 }
             }
         }

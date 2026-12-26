@@ -17,6 +17,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.shared.BridgeApiClient
+import dev.codaomni.shared.LyricParser
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 
@@ -27,7 +28,9 @@ fun rememberPlaybackCoordinator(
     localStore: AndroidLocalStore? = null,
 ): PlaybackCoordinator {
     val scope = rememberCoroutineScope()
-    val coordinator = remember(bridge) { PlaybackCoordinator(bridge, scope, localStore) }
+    val coordinator = remember(bridge) {
+        PlaybackCoordinator(bridge, scope, localStore, context.applicationContext.contentResolver::localLyrics)
+    }
 
     LaunchedEffect(coordinator) {
         bridge.playbackGeneration.collect(coordinator::onContextChanged)
@@ -115,7 +118,11 @@ fun rememberPlaybackCoordinator(
                 if (ctrl.duration > 0L) coordinator.durationMs = ctrl.duration
                 ctrl.isPlaying
             } ?: false
-            delay(if (playing) 50L else 220L)
+            val index = LyricParser.findActiveIndex(
+                coordinator.lyrics, coordinator.positionMs, coordinator.lyricOffsetMs,
+            )
+            val timed = coordinator.lyrics.getOrNull(index)?.words?.isNotEmpty() == true
+            delay(if (!playing) 220L else if (timed) 50L else 150L)
         }
     }
 

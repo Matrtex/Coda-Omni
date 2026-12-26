@@ -1,16 +1,9 @@
-// Android 横屏正在播放 3D 播放列表封面流（Cover Flow）舞台：统一水平反光镜面底板、丝滑横向切歌与默认收起/轻点浮现自动隐藏播控栏。
+// 横屏播放舞台共用核心播控，支持封面流切歌和分栏歌词。
 
 package dev.codaomni.android.ui.nowplaying
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,7 +16,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -75,17 +67,18 @@ import androidx.compose.ui.zIndex
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.iosLiquidGlass
+import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.rememberCachedArtwork
-import dev.codaomni.shared.LoopMode
 import dev.codaomni.shared.LyricCursorModel
 import dev.codaomni.shared.LyricLineModel
+import dev.codaomni.shared.LyricStatus
 import dev.codaomni.shared.SongModel
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-/** 横屏正在播放舞台：默认展示 3D 播放列表封面流（播控条默认收起、轻点浮现、闲置 4.2 秒自动收起），切歌词时展示左右分栏歌词。 */
+/** 横屏正在播放舞台：封面流与分栏歌词共用底部播放台。 */
 @Composable
 internal fun LandscapeNowPlayingStage(
     song: SongModel,
@@ -95,173 +88,53 @@ internal fun LandscapeNowPlayingStage(
     isPlaying: Boolean,
     isLiked: Boolean,
     isLyricsMode: Boolean,
-    loopMode: LoopMode,
-    shownFraction: Float,
-    displayedPos: Long,
-    remainMs: Long,
-    qualityLabel: String,
-    qualityMenuOpen: Boolean,
-    audioOutputLabel: String,
-    audioOutputMenuOpen: Boolean,
-    commentBadge: String,
-    commentsActive: Boolean,
-    queueActive: Boolean,
+    lyricStatus: LyricStatus,
+    positionMs: Long,
+    deck: @Composable () -> Unit,
     lyrics: List<LyricLineModel>,
     cursor: LyricCursorModel,
     lyricOffsetMs: Long,
-    isDraggingScrub: Boolean,
-    overlayActive: Boolean,
     onDismiss: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
-    onScrubStartOrMove: (Float) -> Unit,
-    onScrubEnd: (Float) -> Unit,
-    onTogglePlay: () -> Unit,
     onToggleLike: () -> Unit,
-    onCycleLoopMode: () -> Unit,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-    onToggleQualityMenu: (() -> Unit)?,
-    onToggleAudioOutput: () -> Unit,
     onToggleLyrics: () -> Unit,
-    onToggleComments: () -> Unit,
-    onToggleQueue: () -> Unit,
     onAdjustLyricOffset: (Long) -> Unit,
     onSeek: (Long) -> Unit,
 ) {
     val tracks = remember(queue, song) { if (queue.isNotEmpty()) queue else listOf(song) }
     val activeIdx = selectedCoverIndex(tracks, currentQueueIndex, song.songKey)
 
-    // 默认播放进度条与播控栏完全收起；轻点舞台浮现，无操作 4.2 秒自动收起
-    var controlsVisible by remember { mutableStateOf(false) }
-    var interactionNonce by remember { mutableIntStateOf(0) }
-
-    fun touchControls() {
-        controlsVisible = true
-        interactionNonce += 1
-    }
-
-    LaunchedEffect(controlsVisible, interactionNonce, isDraggingScrub, qualityMenuOpen, audioOutputMenuOpen, overlayActive) {
-        if (controlsVisible && !isDraggingScrub && !qualityMenuOpen && !audioOutputMenuOpen && !overlayActive) {
-            delay(4_200L)
-            controlsVisible = false
-        }
-    }
-
-    // 通顶通边全屏舞台：封面流与镜面地台铺满左右边界，仅浮现态顶部条/底部播控与分栏歌词避让状态栏与挖孔
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (isLyricsMode) {
-            Box(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().displayCutoutPadding()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (isLyricsMode) {
                 LandscapeSplitLyricsStage(
-                    song = song,
-                    artwork = artwork,
-                    isPlaying = isPlaying,
-                    isLiked = isLiked,
-                    lyrics = lyrics,
-                    cursor = cursor,
-                    lyricOffsetMs = lyricOffsetMs,
-                    controlsVisible = controlsVisible,
-                    onToggleControls = { controlsVisible = !controlsVisible; if (controlsVisible) interactionNonce += 1 },
-                    onToggleLike = { touchControls(); onToggleLike() },
-                    onBackToCoverFlow = onToggleLyrics,
-                    onAdjustLyricOffset = onAdjustLyricOffset,
-                    onSeek = onSeek,
+                    song, artwork, isPlaying, isLiked, lyrics, cursor, lyricOffsetMs, lyricStatus, positionMs,
+                    onToggleLike, onToggleLyrics, onAdjustLyricOffset, onSeek,
                 )
-            }
-        } else {
-            LandscapePlaylistCoverFlow(
-                tracks = tracks,
-                activeIdx = activeIdx,
-                activeArtwork = artwork.takeIf { tracks[activeIdx].songKey == song.songKey },
-                controlsVisible = controlsVisible,
-                onToggleControls = { controlsVisible = !controlsVisible; if (controlsVisible) interactionNonce += 1 },
-                onSelectTrack = { targetIdx ->
-                    if (targetIdx in tracks.indices && targetIdx != activeIdx) onSelectQueueIndex(targetIdx)
-                },
-            )
-        }
-
-        // 顶部浮现控制条（收起播放大屏按钮 + 队列位置与交互提示，与底部进度条同步显隐）
-        AnimatedVisibility(
-            visible = controlsVisible,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .displayCutoutPadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
-            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { -it / 2 },
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            } else {
+                LandscapePlaylistCoverFlow(
+                    tracks, activeIdx, artwork, onToggleLyrics,
+                    onSelectTrack = { index -> if (index in tracks.indices && index != activeIdx) onSelectQueueIndex(index) },
+                )
                 Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .iosLiquidGlass(cornerRadius = 99.dp, tintAlpha = 0.28f, elevation = 8.dp, isLight = false)
-                        .clickable(onClick = onDismiss),
+                    Modifier.align(Alignment.TopEnd).padding(10.dp).size(44.dp).clickable(onClick = onToggleLike),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CodaSfIcon(glyph = CodaSfGlyph.ChevronDown, contentDescription = "收起播放大屏", tint = Color.White, size = 16.dp)
-                }
-                Box(
-                    modifier = Modifier
-                        .iosLiquidGlass(cornerRadius = 99.dp, tintAlpha = 0.24f, elevation = 6.dp, isLight = false)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = if (isLyricsMode) "横屏歌词 · 轻点封面返回封面流" else "播放列表流 · ${activeIdx + 1} / ${tracks.size}",
-                        color = Color.White.copy(alpha = 0.86f),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
+                    CodaSfIcon(
+                        if (isLiked) CodaSfGlyph.HeartFill else CodaSfGlyph.HeartOutline,
+                        contentDescription = "喜欢", tint = if (isLiked) Color(0xFFFA2D48) else Color.White, size = 22.dp,
                     )
                 }
             }
+            Box(
+                Modifier.align(Alignment.TopStart).padding(8.dp).size(44.dp).clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                CodaSfIcon(CodaSfGlyph.ChevronDown, contentDescription = "收起播放大屏", tint = Color.White, size = 18.dp)
+            }
         }
-
-        // 底部默认收起、轻点自下方平滑浮现的悬浮液态玻璃进度与播控栏
-        AnimatedVisibility(
-            visible = controlsVisible,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .displayCutoutPadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            enter = slideInVertically(spring(dampingRatio = 0.80f, stiffness = 360f)) { it } + fadeIn(tween(180)),
-            exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(170)),
-        ) {
-            LandscapeFloatingControlDock(
-                shownFraction = shownFraction,
-                displayedPos = displayedPos,
-                remainMs = remainMs,
-                qualityLabel = qualityLabel,
-                qualityMenuOpen = qualityMenuOpen,
-                audioOutputLabel = audioOutputLabel,
-                audioOutputMenuOpen = audioOutputMenuOpen,
-                isPlaying = isPlaying,
-                isLiked = isLiked,
-                loopMode = loopMode,
-                isLyricsMode = isLyricsMode,
-                commentBadge = commentBadge,
-                commentsActive = commentsActive,
-                queueActive = queueActive,
-                onScrubStartOrMove = { f -> touchControls(); onScrubStartOrMove(f) },
-                onScrubEnd = { f -> touchControls(); onScrubEnd(f) },
-                onToggleQualityMenu = onToggleQualityMenu?.let { toggle -> { touchControls(); toggle() } },
-                onToggleAudioOutput = { touchControls(); onToggleAudioOutput() },
-                onCycleLoopMode = { touchControls(); onCycleLoopMode() },
-                onPrev = { touchControls(); onPrev() },
-                onTogglePlay = { touchControls(); onTogglePlay() },
-                onNext = { touchControls(); onNext() },
-                onToggleLike = { touchControls(); onToggleLike() },
-                onToggleLyrics = { touchControls(); onToggleLyrics() },
-                onToggleComments = { touchControls(); onToggleComments() },
-                onToggleQueue = { touchControls(); onToggleQueue() },
-            )
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+            deck()
         }
     }
 }
@@ -272,12 +145,11 @@ internal fun LandscapePlaylistCoverFlow(
     tracks: List<SongModel>,
     activeIdx: Int,
     activeArtwork: ImageBitmap?,
-    controlsVisible: Boolean,
-    onToggleControls: () -> Unit,
+    onToggleLyrics: () -> Unit,
     onSelectTrack: (Int) -> Unit,
 ) {
     val select by rememberUpdatedState(onSelectTrack)
-    val toggle by rememberUpdatedState(onToggleControls)
+    val toggle by rememberUpdatedState(onToggleLyrics)
     val density = LocalDensity.current
     val wrapEnabled = tracks.size >= 3
     val visualIndex = remember { Animatable(activeIdx.toFloat()) }
@@ -298,12 +170,6 @@ internal fun LandscapePlaylistCoverFlow(
             visualIndex.animateTo(target.toFloat(), spring(dampingRatio = 0.80f, stiffness = 240f))
         }
     }
-
-    val captionAlpha by animateFloatAsState(
-        targetValue = if (controlsVisible) 0f else 1f,
-        animationSpec = tween(200),
-        label = "landscapeCaptionAlpha",
-    )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -336,7 +202,7 @@ internal fun LandscapePlaylistCoverFlow(
                 )
             },
     ) {
-        val coverSize = minOf(maxHeight * 0.57f, maxWidth * 0.255f).coerceIn(148.dp, 238.dp)
+        val coverSize = minOf(maxHeight * 0.57f, maxWidth * 0.255f).coerceIn(64.dp, 238.dp)
         val reflectionHeight = coverSize * 0.36f
         val coverSizePx = with(density) { coverSize.toPx() }
         val maxWidthPx = with(density) { maxWidth.toPx() }
@@ -412,7 +278,7 @@ internal fun LandscapePlaylistCoverFlow(
                         zOrder = 20f - absRel,
                         onTap = {
                             if (trackIdx == activeIdx && absRel < 0.45f) {
-                                onToggleControls()
+                                onToggleLyrics()
                             } else {
                                 select(trackIdx)
                             }
@@ -422,16 +288,14 @@ internal fun LandscapePlaylistCoverFlow(
             }
         }
 
-        // 居中当前曲目标题、歌手与曲目序号（播控栏收起时清晰浮于淡出镜面区，播控栏浮现时柔和退让防叠字）
+        // 居中当前曲目标题、歌手与曲目序号
         val focusedIdx = normalizeTrackIdx(centerSlot)
         val centeredTrack = tracks[focusedIdx]
-        if (captionAlpha > 0.02f) {
+        key(focusedIdx) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 36.dp, vertical = 14.dp)
-                    .graphicsLayer { alpha = captionAlpha },
+                    .padding(horizontal = 36.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {

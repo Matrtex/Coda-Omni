@@ -29,6 +29,7 @@ class TrackRequestsTest {
             id: String,
             local: Boolean = false,
             comments: suspend () -> Boolean = { true },
+            lyrics: suspend () -> Unit = {},
             submit: suspend () -> Boolean = { true },
         ) = requests.start(
             local = local,
@@ -38,7 +39,7 @@ class TrackRequestsTest {
             },
             onResolved = { events += "resolved-$id" },
             artwork = {},
-            lyrics = { events += "lyrics-$id" },
+            lyrics = { events += "lyrics-$id"; lyrics() },
             loadComments = {
                 events += "comments-$id"
                 comments()
@@ -132,5 +133,26 @@ class TrackRequestsTest {
         f.stabilize.complete(Unit)
         yield()
         assertTrue(f.events.none { it.startsWith("qualities-") || it == "lyrics-clear" || it == "lyrics-offline" })
+    }
+
+    @Test
+    fun slowLyricsAreCancelledEvenWhenReturningToTheSameTrack() = runBlocking {
+        val f = Fixture(this)
+        f.stabilize.complete(Unit)
+        var cancelled = false
+        f.start("one", lyrics = {
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        })
+        f.expect("lyrics-one")
+        f.start("two")
+        f.expect("lyrics-two")
+        assertTrue(cancelled)
+        f.start("one", lyrics = { f.events += "current-lyrics" })
+        f.expect("current-lyrics")
+        assertEquals(2, f.events.count { it == "lyrics-one" })
     }
 }

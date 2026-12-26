@@ -214,6 +214,7 @@ data class LyricLineModel(
     val translation: String? = null,
     val romanization: String? = null,
     val isSecondaryAgent: Boolean = false,
+    val synced: Boolean = true,
 )
 
 data class LyricCursorModel(
