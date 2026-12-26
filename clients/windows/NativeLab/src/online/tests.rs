@@ -432,15 +432,22 @@ fn simulated_login_methods_and_interrupted_bridge() {
         assert_eq!(o.plugins[0].avatar, "https://images.example.test/avatar");
         assert!(o.take_invalidated_source().is_none());
         if o.last_restart.is_none() {
+            // 聚合排序接口在桥接侧按插件 47 条不规则页长拉齐全量 1051 首，再按统一页长 50 稳定切片返回。
             o.load_first_likes();
             drain(&mut o);
-            assert_eq!(o.take_likes().unwrap().len(), 47);
+            let first = o.take_likes().unwrap();
+            assert!(o.likes.server_sorted);
+            assert_eq!(first.len(), 50);
+            assert_eq!(first[0].id, "test-0");
+            assert_eq!(first[49].id, "test-49");
+            assert_eq!(o.likes_count(first.len()), 1051);
             assert!(o.take_likes().is_none());
             o.more_likes();
             drain(&mut o);
             let next = o.take_likes().unwrap();
-            assert_eq!(next[0].id, "test-47");
-            assert_eq!(next.len(), 47);
+            assert_eq!(next[0].id, "test-50");
+            assert_eq!(next.len(), 50);
+            assert_eq!(next[49].id, "test-99");
             o.sync_likes();
             drain(&mut o);
             let mut ids = Vec::new();
