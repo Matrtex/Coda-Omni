@@ -1,8 +1,8 @@
 // 全局网络与代理管理模块：支持跟随系统代理（Windows/macOS/环境变量）、自定义 HTTP/SOCKS5 代理、智能分流与零重启实时生效及测速。
 
 use super::network_sys::{
-    build_http_client, detect_system_proxy_fresh, is_loopback_url, local_loopback_override,
-    redact_proxy_url,
+    build_http_client, detect_system_proxy_fresh, extract_proxy_host, is_loopback_url,
+    local_loopback_override, redact_proxy_url,
 };
 pub use super::network_sys::{
     detect_system_proxy, is_loopback_url as is_loopback_url_for_catalog, is_overseas_host,
@@ -232,6 +232,8 @@ impl NetworkProxyManager {
             .no_proxy();
         if !follow_redirects || insecure_local_tls {
             builder = builder.redirect(reqwest::redirect::Policy::none());
+        } else {
+            builder = builder.redirect(crate::runtime::cookie_jar::safe_external_redirect_policy());
         }
         if insecure_local_tls {
             // 仅对本机回环自签名 TLS 生效，强制关闭重定向防止跳转至外部主机跳过证书校验。
@@ -239,22 +241,29 @@ impl NetworkProxyManager {
             if let Some((host, addr)) = local_loopback_override(raw_url) {
                 builder = builder.resolve(&host, addr);
             }
-        } else if !is_loopback_url(raw_url) {
-            let cfg = self.current_config();
-            let should_proxy = cfg.mode != "direct"
-                && (cfg.scope == "global" || overseas || is_overseas_host(raw_url));
-            if should_proxy {
-                if let Some(proxy_url) = resolve_effective_proxy_url(&cfg) {
-                    let mut proxy = reqwest::Proxy::all(&proxy_url)
-                        .map_err(|e| format!("代理地址无效 ({}): {e}", redact_proxy_url(&proxy_url)))?;
-                    if let Some(no_proxy) =
-                        reqwest::NoProxy::from_string("localhost,127.0.0.1,::1,0.0.0.0")
-                    {
-                        proxy = proxy.no_proxy(Some(no_proxy));
+        } else {
+            let mut proxy_host = None;
+            if !is_loopback_url(raw_url) {
+                let cfg = self.current_config();
+                let should_proxy = cfg.mode != "direct"
+                    && (cfg.scope == "global" || overseas || is_overseas_host(raw_url));
+                if should_proxy {
+                    if let Some(proxy_url) = resolve_effective_proxy_url(&cfg) {
+                        proxy_host = extract_proxy_host(Some(&proxy_url));
+                        let mut proxy = reqwest::Proxy::all(&proxy_url)
+                            .map_err(|e| format!("代理地址无效 ({}): {e}", redact_proxy_url(&proxy_url)))?;
+                        if let Some(no_proxy) =
+                            reqwest::NoProxy::from_string("localhost,127.0.0.1,::1,0.0.0.0")
+                        {
+                            proxy = proxy.no_proxy(Some(no_proxy));
+                        }
+                        builder = builder.proxy(proxy);
                     }
-                    builder = builder.proxy(proxy);
                 }
             }
+            builder = builder.dns_resolver(Arc::new(
+                crate::runtime::cookie_jar::SafeExternalDnsResolver::new(proxy_host),
+            ));
         }
         builder
             .build()
@@ -273,18 +282,8 @@ impl NetworkProxyManager {
     }
 
     pub fn update_config(&self, incoming: NetworkProxyConfig) -> Result<NetworkProxyConfig, String> {
-        let mut cfg = incoming.normalized();
         let prev = self.current_config();
-        // 客户端回传空串或掩码时保留既有密码，仅显式传新密码、清空用户名或 clearPassword=true 时才覆盖。
-        if cfg.clear_password || cfg.username.is_empty() {
-            cfg.password.clear();
-        } else if (cfg.password.is_empty() || cfg.password == "********")
-            && cfg.username == prev.username
-            && !prev.password.is_empty()
-        {
-            cfg.password = prev.password;
-        }
-        cfg.clear_password = false;
+        let cfg = merge_saved_password(incoming, &prev);
         cfg.validate()?;
         if cfg.mode == "system" {
             let _ = detect_system_proxy_fresh();
@@ -315,6 +314,21 @@ impl NetworkProxyManager {
             }
         }
     }
+}
+
+/// 合并客户端提交的代理表单与已保存密码：空串或掩码保留原密码，供 PUT 与测速接口共用。
+fn merge_saved_password(incoming: NetworkProxyConfig, prev: &NetworkProxyConfig) -> NetworkProxyConfig {
+    let mut cfg = incoming.normalized();
+    if cfg.clear_password || cfg.username.is_empty() {
+        cfg.password.clear();
+    } else if (cfg.password.is_empty() || cfg.password == "********")
+        && cfg.username == prev.username
+        && !prev.password.is_empty()
+    {
+        cfg.password = prev.password.clone();
+    }
+    cfg.clear_password = false;
+    cfg
 }
 
 /// 解析当前生效的代理地址。
@@ -466,13 +480,17 @@ pub(crate) async fn test_proxy_connectivity(
     State(st): State<Arc<BridgeState>>,
     body: Option<Json<NetworkProxyConfig>>,
 ) -> Response {
+    let prev = st.network.current_config();
     let cfg = body
-        .map(|b| b.0.normalized())
-        .unwrap_or_else(|| st.network.current_config());
+        .map(|b| merge_saved_password(b.0, &prev))
+        .unwrap_or(prev);
     if let Err(msg) = cfg.validate() {
         return err_resp(StatusCode::BAD_REQUEST, msg);
     }
-    let effective = resolve_effective_proxy_url(&cfg);
+    let cfg_for_resolve = cfg.clone();
+    let effective = tokio::task::spawn_blocking(move || resolve_effective_proxy_url(&cfg_for_resolve))
+        .await
+        .unwrap_or(None);
     let proxied = match build_http_client(effective.as_deref()) {
         Ok(c) => c,
         Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
@@ -530,5 +548,50 @@ mod tests {
         assert_eq!(res.status().as_u16(), 302);
         let _ = server.await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn specialized_client_blocks_ssrf_redirects_when_following_redirects() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 512];
+            let _ = socket.read(&mut buf).await;
+            let resp = "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = socket.write_all(resp.as_bytes()).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!("coda-net-ssrf-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = NetworkProxyManager::new(&dir).unwrap();
+        let url = format!("http://127.0.0.1:{}/jump", addr.port());
+        let client = mgr.build_specialized_client(false, &url, true, false).unwrap();
+        let err = client.get(&url).send().await.unwrap_err();
+        assert!(err.to_string().contains("SSRF") || err.is_redirect(), "意外错误: {err}");
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn merge_saved_password_preserves_password_on_masked_or_empty_input() {
+        let prev = NetworkProxyConfig {
+            mode: "custom".into(),
+            protocol: "http".into(),
+            host: "127.0.0.1".into(),
+            port: 7890,
+            username: "alice".into(),
+            password: "Secret#123".into(),
+            clear_password: false,
+            scope: "overseas".into(),
+        };
+        let masked = NetworkProxyConfig { password: "********".into(), ..prev.clone() };
+        assert_eq!(merge_saved_password(masked, &prev).password, "Secret#123");
+
+        let omitted = NetworkProxyConfig { password: String::new(), ..prev.clone() };
+        assert_eq!(merge_saved_password(omitted, &prev).password, "Secret#123");
+
+        let cleared = NetworkProxyConfig { password: String::new(), clear_password: true, ..prev.clone() };
+        assert_eq!(merge_saved_password(cleared, &prev).password, "");
     }
 }

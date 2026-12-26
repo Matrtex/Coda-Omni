@@ -7,9 +7,14 @@ use axum::Router;
 use coda_bridge::http::desktop_auth::{is_allowed_standalone_origin, StandaloneToken};
 use coda_bridge::http::proxy::{stream_proxy_sized_method, ProxyTicketStore};
 use coda_bridge::http::{create_router, BridgeState};
-use coda_bridge::runtime::cookie_jar::{is_safe_external_url, safe_external_redirect_policy};
+use coda_bridge::runtime::cookie_jar::{
+    filter_safe_resolved_addrs, is_safe_external_url, safe_external_redirect_policy,
+    SafeExternalDnsResolver,
+};
+use reqwest::dns::Resolve;
+use std::net::SocketAddr;
+use std::str::FromStr;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::io::{Cursor, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -114,6 +119,28 @@ async fn p0_1_ssrf_ipv6_cgnat_domain_and_redirect_protection() {
 
     b_srv.abort();
     let _ = std::fs::remove_dir_all(&dir);
+
+    // DNS 后置 IP 校验：拦截私网/回环/CGNAT/混合公私网解析结果，放行纯公网结果与显式代理主机
+    assert!(filter_safe_resolved_addrs(vec![]).is_err());
+    assert!(filter_safe_resolved_addrs(vec!["127.0.0.1:0".parse::<SocketAddr>().unwrap()]).is_err());
+    assert!(filter_safe_resolved_addrs(vec!["169.254.169.254:0".parse().unwrap()]).is_err());
+    assert!(filter_safe_resolved_addrs(vec![
+        "93.184.216.34:0".parse().unwrap(),
+        "10.0.0.1:0".parse().unwrap()
+    ]).is_err());
+    assert!(filter_safe_resolved_addrs(vec![
+        "93.184.216.34:0".parse().unwrap(),
+        "1.1.1.1:0".parse().unwrap()
+    ]).is_ok());
+
+    let strict_dns = SafeExternalDnsResolver::new(None);
+    let localhost_name = reqwest::dns::Name::from_str("localhost").unwrap();
+    let dns_err = strict_dns.resolve(localhost_name).await.err().expect("localhost 必须被后置 DNS SSRF 拦截");
+    assert!(dns_err.to_string().contains("SSRF"), "意外 DNS 错误: {dns_err}");
+
+    let proxy_dns = SafeExternalDnsResolver::new(Some("localhost".to_string()));
+    let localhost_name2 = reqwest::dns::Name::from_str("localhost").unwrap();
+    assert!(proxy_dns.resolve(localhost_name2).await.is_ok(), "显式代理主机 localhost 应被放行");
 }
 
 #[tokio::test]
@@ -167,6 +194,24 @@ async fn p0_2_standalone_token_cors_and_install_dir_hardening() {
 
     srv.abort();
     let _ = std::fs::remove_dir_all(&dir);
+
+    // M-5: 无令牌独立回环模式下必须校验 Host 为 localhost/127.0.0.1/[::1]（含可选端口），阻断 DNS Rebinding
+    let dir2 = std::env::temp_dir().join(format!("coda-m5-{}", uuid::Uuid::new_v4()));
+    let st2 = BridgeState::new(dir2.clone()).unwrap();
+    let l2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr2 = l2.local_addr().unwrap();
+    let s2 = tokio::spawn(async move { axum::serve(l2, create_router(st2)).await.unwrap() });
+    let base2 = format!("http://{addr2}");
+    for bad_host in ["evil.rebind.example:4318", "127.0.0.2:4318", "localhost:0"] {
+        let resp = http.get(format!("{base2}/api/health")).header(header::HOST, bad_host).send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "非法 Host 应返回 403: {bad_host}");
+    }
+    for ok_host in ["localhost", "localhost:4318", "127.0.0.1:4318", "[::1]:4318"] {
+        let resp = http.get(format!("{base2}/api/health")).header(header::HOST, ok_host).send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "合法回环 Host 应返回 200: {ok_host}");
+    }
+    s2.abort();
+    let _ = std::fs::remove_dir_all(&dir2);
 }
 
 #[tokio::test]
@@ -409,19 +454,21 @@ async fn p0_6_qplug_cookie_rejection_and_proxy_password_redaction() {
         "networkDomains": []
     }).to_string();
     let qplug_script = r#"
+let authed = false;
 module.exports = {
   handlers: {
     login(req) {
       if (req.operation === 'methods') return [{ id: 'cred', type: 'credential', label: 'Cookie' }];
       if (req.operation === 'submit') {
         if (req.credential === 'GOOD_CRED') {
+          authed = true;
           return { status: 'success', account: { id: 'q1', displayName: 'Q听友' } };
         }
         return { status: 'failed', message: '无效凭据' };
       }
       return { status: 'failed' };
     },
-    account() { return { loggedIn: true, id: 'q1', displayName: 'Q听友' }; }
+    account() { return authed ? { loggedIn: true, id: 'q1', displayName: 'Q听友' } : { loggedIn: false }; }
   }
 };
 "#;
@@ -437,6 +484,28 @@ module.exports = {
         .json(&json!({ "cookie": "garbage-invalid-cookie" }))
         .send().await.unwrap();
     assert_eq!(bad.status(), StatusCode::UNAUTHORIZED);
+
+    // P0-6 闭环：提交不含 cookie / qplugCredential 的任意 credentials 对象（或伪造 qplugSession）绝不可绕过校验
+    for bypass_payload in [
+        json!({ "credentials": { "foo": "bar" } }),
+        json!({ "credentials": { "qplugSession": "active" } }),
+        json!({ "credentials": { "qplugCredential": "garbage-cred" } }),
+    ] {
+        let resp = http
+            .post(format!("{base}/api/sources/mock-qplug/auth/cookie"))
+            .json(&bypass_payload)
+            .send().await.unwrap();
+        assert!(
+            matches!(resp.status(), StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED),
+            "非法 .qplug 凭据载荷不应通过: {bypass_payload} -> {}",
+            resp.status()
+        );
+    }
+    let state_before: Value = http
+        .get(format!("{base}/api/sources/mock-qplug/auth/state"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(state_before["loggedIn"], false, "被拒凭据绝不可落盘为已登录");
+    assert!(state_before["updatedAt"].is_null(), "被拒凭据绝不可写入 auth_store");
 
     // 合法凭据登录成功
     let good = http
@@ -477,7 +546,18 @@ module.exports = {
     assert_eq!(keep_res["config"]["hasPassword"], true);
     assert_eq!(keep_res["config"]["port"], 7891);
 
-    let _unused: HashMap<String, String> = HashMap::new();
+    // M-3: POST /api/network/proxy/test 提交掩码或空密码时应复用已存密码且脱敏回显
+    let test_res: Value = http
+        .post(format!("{base}/api/network/proxy/test"))
+        .json(&json!({
+            "mode": "custom", "protocol": "http", "host": "127.0.0.1", "port": 1,
+            "username": "alice", "password": "********", "scope": "overseas"
+        }))
+        .send().await.unwrap().json().await.unwrap();
+    let test_text = test_res.to_string();
+    assert!(!test_text.contains("SuperSecretPassword999"), "测速响应泄露明文代理密码: {test_text}");
+    assert!(test_res["effectiveProxy"].as_str().unwrap_or("").contains("alice:***@"));
+
     srv.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }

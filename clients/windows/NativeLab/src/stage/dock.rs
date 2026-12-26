@@ -9,7 +9,6 @@ use super::{
 };
 use crate::{
     interactions::{scaled, Kind},
-    media::PlayMode,
     model::{Action, Model},
     paint::{Font::*, *},
     shell::Cmd,
@@ -90,11 +89,9 @@ pub(super) fn quality_trigger_width(
     (label, dot_col, can_pick, (text_w + extra).max(72.))
 }
 
-/// 判断聚合工具箱内是否存在非默认激活态（默认列表循环 RepeatAll 不点亮蓝点）。
+/// 判断聚合工具箱内是否存在需提醒的持久附加状态（仅桌面歌词开启或非零歌词偏移时点亮，播放模式不常亮蓝点）。
 pub(super) fn tools_has_active_indicator(m: &Model) -> bool {
-    m.shell.prefs.desktop
-        || m.shell.prefs.offset != 0
-        || matches!(m.media.mode, PlayMode::Shuffle | PlayMode::RepeatOne)
+    m.shell.prefs.desktop || m.shell.prefs.offset != 0
 }
 
 pub(super) fn render_bottom_progress(

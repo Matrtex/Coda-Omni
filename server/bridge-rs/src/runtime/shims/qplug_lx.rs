@@ -314,10 +314,15 @@ pub const QPLUG_SHIM_JS: &str = r#"
         },
         restoreSession: async function (creds) {
           var raw = (creds && (creds.qplugCredential || creds.cookie)) || '';
-          if (raw && h.login) {
-            await caps['auth@1'].credentialLogin(raw);
+          if (raw) {
+            if (h.login) await caps['auth@1'].credentialLogin(raw);
+            return true;
           }
-          return true;
+          if (creds && creds.qplugSession === 'active' && h.account) {
+            var acc = await Promise.resolve(h.account({}));
+            if (acc && acc.loggedIn) return true;
+          }
+          throw new Error('缺少有效凭据');
         },
         getProfile: async function () {
           if (!h.account) return null;

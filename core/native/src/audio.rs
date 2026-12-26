@@ -222,6 +222,7 @@ impl Player {
             .name("coda-audio".into())
             .spawn(move || {
                 let _guard = guard;
+                crate::rt::promote_decode_thread();
                 let result = std::panic::catch_unwind(|| play(&source, &state));
                 if !matches!(result, Ok(Ok(()))) {
                     state.finish_failed();

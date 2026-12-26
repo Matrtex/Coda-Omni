@@ -3,6 +3,7 @@
 pub(crate) use super::media_match::{is_suspiciously_short_audio_bytes, score_cross_match_candidate};
 use super::media_quality::{
     build_platform_quality_tiers, classify_unavailable_error, qualities_from_profile,
+    sanitize_unplayable_message,
 };
 use super::BridgeState;
 use crate::domain::models::{extract_artist_text, PluginEnableMode};
@@ -222,7 +223,7 @@ async fn resolve_from_single_plugin(
                         .get("message")
                         .and_then(Value::as_str)
                         .filter(|s| !s.trim().is_empty())
-                        .map(str::to_string)
+                        .map(|s| sanitize_unplayable_message(s, &rt.name))
                         .unwrap_or(default_msg);
                     if best_available && matches!(code, "vip_required" | "quality_unsupported") {
                         denied = Some((code, msg));

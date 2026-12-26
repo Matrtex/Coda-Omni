@@ -509,10 +509,17 @@ pub(crate) async fn cookie_login(
         }
     }
 
-    let raw_cookie = creds.get("cookie").cloned().unwrap_or_default();
+    let has_cred_login = inspect.get("hasCredentialLogin").and_then(Value::as_bool).unwrap_or(false);
+    let raw_cookie = creds
+        .get("cookie")
+        .or_else(|| creds.get("qplugCredential"))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
     let method_val = body.method_id.map(Value::String).unwrap_or(Value::Null);
+    if !has_validate && has_cred_login && raw_cookie.is_empty() {
+        return err_resp(StatusCode::BAD_REQUEST, "请填写有效的 Cookie 或凭据内容");
+    }
     if !raw_cookie.is_empty() {
-        let has_cred_login = inspect.get("hasCredentialLogin").and_then(Value::as_bool).unwrap_or(false);
         match st.plugin_manager.invoke_capability(&id, "auth@1", "credentialLogin", &[Value::String(raw_cookie), method_val]).await {
             Ok(v) if v == false || v["ok"] == false => return err_resp(StatusCode::UNAUTHORIZED, "凭据校验未通过或已失效"),
             Ok(v) => {

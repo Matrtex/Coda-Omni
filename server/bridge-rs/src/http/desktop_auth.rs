@@ -121,6 +121,10 @@ pub(super) async fn standalone_guard(
     req: Request<Body>,
     next: Next,
 ) -> Response {
+    if state.standalone_token.is_none() && !is_allowed_loopback_host(req.headers()) {
+        return deny(StatusCode::FORBIDDEN, "仅允许本机回环 Host 访问");
+    }
+
     let origin = req
         .headers()
         .get(header::ORIGIN)
@@ -244,6 +248,37 @@ pub(crate) fn extract_audio_ticket_query(query: Option<&str>) -> Option<&str> {
     }
 }
 
+fn is_valid_optional_port(port: &str) -> bool {
+    !port.is_empty()
+        && !port.starts_with('0')
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok()
+}
+
+/// 校验独立无令牌本机回环模式下的 Host 请求头（仅放行 localhost / 127.0.0.1 / [::1] 及可选合法端口），阻断浏览器 DNS Rebinding。
+pub(crate) fn is_allowed_loopback_host(headers: &HeaderMap) -> bool {
+    let mut values = headers.get_all(header::HOST).iter();
+    let Some(first) = values.next() else {
+        return true;
+    };
+    if values.next().is_some() {
+        return false;
+    }
+    let Ok(raw) = first.to_str() else {
+        return false;
+    };
+    let host = raw.trim().to_ascii_lowercase();
+    if matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]") {
+        return true;
+    }
+    for prefix in ["127.0.0.1:", "localhost:", "[::1]:"] {
+        if let Some(port) = host.strip_prefix(prefix) {
+            return is_valid_optional_port(port);
+        }
+    }
+    false
+}
+
 fn is_allowed_host(headers: &HeaderMap) -> bool {
     let mut values = headers.get_all(header::HOST).iter();
     let Some(first) = values.next() else {
@@ -258,15 +293,8 @@ fn is_allowed_host(headers: &HeaderMap) -> bool {
     if host == "127.0.0.1" {
         return true;
     }
-    match host.strip_prefix("127.0.0.1:") {
-        Some(port) => {
-            !port.is_empty()
-                && !port.starts_with('0')
-                && port.bytes().all(|b| b.is_ascii_digit())
-                && port.parse::<u16>().is_ok()
-        }
-        None => false,
-    }
+    host.strip_prefix("127.0.0.1:")
+        .is_some_and(is_valid_optional_port)
 }
 
 fn deny(status: StatusCode, msg: &'static str) -> Response {

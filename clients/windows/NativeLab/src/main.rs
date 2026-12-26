@@ -441,17 +441,22 @@ fn interactive(
         watchdog::set_phase(watchdog::Phase::PollCovers);
         let result = s.p.poll_covers(&mut m).and_then(|changed| {
             if dirty || changed {
-                let presented = s.frame_interactive(&mut m, visible)?;
-                if presented {
+                let outcome = s.frame_interactive(&mut m, visible)?;
+                if outcome.presented() {
                     window_rect::remember_controls(&m);
                 }
-                Ok(presented)
+                Ok(outcome)
             } else {
-                Ok(false)
+                Ok(gpu::FrameOutcome::SkippedStatic)
             }
         });
         match result {
-            Ok(false) => {
+            Ok(gpu::FrameOutcome::BusyRetry) => {
+                // 非阻塞 Present 遭遇 DXGI_ERROR_WAS_STILL_DRAWING：短等 2ms 并在下轮强制重绘，避免非动画单帧静默丢失。
+                gpu::wait_pacing(Duration::from_millis(2));
+                redraw = true;
+            }
+            Ok(gpu::FrameOutcome::SkippedStatic) => {
                 if m.animated() {
                     let hi = fg && m.high_refresh_animated();
                     if let Some(rem) = pacer.record_frame_tiered(frame_start, Instant::now(), false, gpu::WaitOutcome::Skipped, hi) {
@@ -460,7 +465,7 @@ fn interactive(
                     }
                 }
             }
-            Ok(true) => {
+            Ok(gpu::FrameOutcome::Presented) => {
                 let (wait, now) = (s.gpu.last_wait(), Instant::now());
                 failed = false;
                 observe(&m);

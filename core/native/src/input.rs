@@ -1,5 +1,6 @@
 // 音频输入只接受本地文件或本机 Bridge 的限时票据，后台预读与短重试消除分段拉取卡顿。
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -13,6 +14,7 @@ use ureq::Agent;
 
 const FIRST_CHUNK_SIZE: u64 = 64 * 1024;
 const PREFETCH_CHUNK_SIZE: u64 = 1024 * 1024;
+const PREFETCH_LOOKAHEAD: usize = 2;
 const PREFETCH_MIN_BYTES: usize = 16 * 1024;
 const MAX_FULL_200_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_FETCH_RETRIES: usize = 2;
@@ -219,9 +221,9 @@ fn fetch_chunk_with_retry(
 }
 
 struct PrefetchState {
-    desired: Option<(u64, u64)>,
+    desired: VecDeque<(u64, u64)>,
     in_flight: Option<u64>,
-    ready: Option<(u64, io::Result<Vec<u8>>)>,
+    ready: VecDeque<(u64, io::Result<Vec<u8>>)>,
     shutdown: bool,
 }
 
@@ -233,9 +235,9 @@ impl Prefetcher {
     fn spawn(url: String, total_len: u64, stopped: Arc<AtomicBool>) -> Self {
         let shared = Arc::new((
             Mutex::new(PrefetchState {
-                desired: None,
+                desired: VecDeque::with_capacity(PREFETCH_LOOKAHEAD),
                 in_flight: None,
-                ready: None,
+                ready: VecDeque::with_capacity(PREFETCH_LOOKAHEAD),
                 shutdown: false,
             }),
             Condvar::new(),
@@ -244,19 +246,23 @@ impl Prefetcher {
         let _ = thread::Builder::new()
             .name("coda-prefetch".into())
             .spawn(move || {
+                crate::rt::promote_prefetch_thread();
                 let agent = build_agent();
                 let (lock, cvar) = &*worker_shared;
                 loop {
                     let job = {
                         let Ok(mut st) = lock.lock() else { return };
-                        while st.desired.is_none() && !st.shutdown && !stopped.load(Ordering::Acquire) {
+                        while st.desired.is_empty()
+                            && !st.shutdown
+                            && !stopped.load(Ordering::Acquire)
+                        {
                             let Ok(guard) = cvar.wait(st) else { return };
                             st = guard;
                         }
                         if st.shutdown || stopped.load(Ordering::Acquire) {
                             return;
                         }
-                        let req = st.desired.take().unwrap();
+                        let req = st.desired.pop_front().unwrap();
                         st.in_flight = Some(req.0);
                         req
                     };
@@ -272,7 +278,13 @@ impl Prefetcher {
                     let Ok(mut st) = lock.lock() else { return };
                     st.in_flight = None;
                     if !st.shutdown && !stopped.load(Ordering::Acquire) {
-                        st.ready = Some((job.0, res));
+                        if let Some(pos) = st.ready.iter().position(|(s, _)| *s == job.0) {
+                            st.ready.remove(pos);
+                        }
+                        while st.ready.len() >= PREFETCH_LOOKAHEAD {
+                            st.ready.pop_front();
+                        }
+                        st.ready.push_back((job.0, res));
                     }
                     cvar.notify_all();
                 }
@@ -280,17 +292,30 @@ impl Prefetcher {
         Self { shared }
     }
 
-    fn request(&self, start: u64, size: u64) {
+    /// 维持最多 2 块向前预读窗口，及时淘汰已播放过的旧预读块并避免重复拉取。
+    fn request_ahead(&self, first_start: u64, chunk_size: u64, total_len: u64) {
         let (lock, cvar) = &*self.shared;
         let Ok(mut st) = lock.lock() else { return };
-        if st.ready.as_ref().is_some_and(|(s, _)| *s == start)
-            || st.in_flight == Some(start)
-            || st.desired.is_some_and(|(s, _)| s == start)
-        {
-            return;
+        let window_end = first_start.saturating_add(chunk_size.saturating_mul(PREFETCH_LOOKAHEAD as u64));
+        st.ready.retain(|(s, _)| *s >= first_start && *s < window_end);
+        st.desired.retain(|(s, _)| *s >= first_start && *s < window_end);
+        let mut added = false;
+        for step in 0..PREFETCH_LOOKAHEAD {
+            let start = first_start.saturating_add(chunk_size.saturating_mul(step as u64));
+            if start >= total_len {
+                break;
+            }
+            let already = st.ready.iter().any(|(s, _)| *s == start)
+                || st.in_flight == Some(start)
+                || st.desired.iter().any(|(s, _)| *s == start);
+            if !already {
+                st.desired.push_back((start, chunk_size));
+                added = true;
+            }
         }
-        st.desired = Some((start, size));
-        cvar.notify_one();
+        if added {
+            cvar.notify_one();
+        }
     }
 
     fn take_or_wait(&self, start: u64, stopped: &AtomicBool) -> Option<io::Result<Vec<u8>>> {
@@ -300,10 +325,12 @@ impl Prefetcher {
             if stopped.load(Ordering::Acquire) {
                 return Some(Err(io::Error::new(io::ErrorKind::Interrupted, "stopped")));
             }
-            if st.ready.as_ref().is_some_and(|(s, _)| *s == start) {
-                return st.ready.take().map(|(_, res)| res);
+            if let Some(pos) = st.ready.iter().position(|(s, _)| *s == start) {
+                return st.ready.remove(pos).map(|(_, res)| res);
             }
-            if st.in_flight != Some(start) && st.desired.map(|(s, _)| s) != Some(start) {
+            let pending = st.in_flight == Some(start)
+                || st.desired.iter().any(|(s, _)| *s == start);
+            if !pending {
                 return None;
             }
             let Ok((guard, _)) = cvar.wait_timeout(st, Duration::from_millis(50)) else {
@@ -317,7 +344,7 @@ impl Prefetcher {
         let (lock, cvar) = &*self.shared;
         if let Ok(mut st) = lock.lock() {
             st.shutdown = true;
-            st.desired = None;
+            st.desired.clear();
             cvar.notify_all();
         }
     }
@@ -330,6 +357,7 @@ struct TicketReader {
     len: u64,
     chunk_start: u64,
     chunk: Vec<u8>,
+    prefetch_chunk_size: u64,
     prefetcher: Option<Prefetcher>,
     failed: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
@@ -337,6 +365,16 @@ struct TicketReader {
 
 impl TicketReader {
     fn open(url: &str, failed: Arc<AtomicBool>, stopped: Arc<AtomicBool>) -> io::Result<Self> {
+        Self::open_with_sizes(url, FIRST_CHUNK_SIZE, PREFETCH_CHUNK_SIZE, failed, stopped)
+    }
+
+    fn open_with_sizes(
+        url: &str,
+        first_chunk_size: u64,
+        prefetch_chunk_size: u64,
+        failed: Arc<AtomicBool>,
+        stopped: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
         if stopped.load(Ordering::Acquire) {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
         }
@@ -344,10 +382,10 @@ impl TicketReader {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let agent = build_agent();
-        let (chunk, len) = fetch_chunk_with_retry(&agent, url, 0, FIRST_CHUNK_SIZE, 0, &stopped)?;
+        let (chunk, len) = fetch_chunk_with_retry(&agent, url, 0, first_chunk_size, 0, &stopped)?;
         let prefetcher = if (chunk.len() as u64) < len && chunk.len() >= PREFETCH_MIN_BYTES {
             let pf = Prefetcher::spawn(url.to_owned(), len, stopped.clone());
-            pf.request(chunk.len() as u64, PREFETCH_CHUNK_SIZE);
+            pf.request_ahead(chunk.len() as u64, prefetch_chunk_size, len);
             Some(pf)
         } else {
             None
@@ -359,6 +397,7 @@ impl TicketReader {
             len,
             chunk_start: 0,
             chunk,
+            prefetch_chunk_size,
             prefetcher,
             failed,
             stopped,
@@ -373,7 +412,7 @@ impl TicketReader {
         let pf = self
             .prefetcher
             .get_or_insert_with(|| Prefetcher::spawn(self.url.clone(), self.len, self.stopped.clone()));
-        pf.request(next_start, PREFETCH_CHUNK_SIZE);
+        pf.request_ahead(next_start, self.prefetch_chunk_size, self.len);
     }
 
     fn ensure_chunk(&mut self) -> io::Result<()> {
@@ -393,7 +432,7 @@ impl TicketReader {
             &self.agent,
             &self.url,
             self.offset,
-            PREFETCH_CHUNK_SIZE,
+            self.prefetch_chunk_size,
             self.len,
             &self.stopped,
         )?;
@@ -419,6 +458,10 @@ impl TicketReader {
         let count = buf.len().min(avail);
         buf[..count].copy_from_slice(&self.chunk[pos..pos + count]);
         self.offset += count as u64;
+        // 消费过半时提前补齐 2 块向前预读窗口，确保音频解码线程永不因网络切换块而同步阻塞。
+        if self.offset.saturating_sub(self.chunk_start).saturating_mul(2) >= self.chunk.len() as u64 {
+            self.schedule_next_prefetch();
+        }
         Ok(count)
     }
 }
@@ -455,113 +498,5 @@ impl Seek for TicketReader {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
-
-    const TICKET: &str = "0123456789abcdef0123456789abcdef";
-
-    #[test]
-    fn rejects_external_urls_and_malformed_tickets() {
-        let url = format!("http://127.0.0.1:4318/api/proxy/audio?ticket={TICKET}");
-        assert!(valid_ticket(&url));
-        for bad in ["127.0.0.2", "127.0.0.1@other", "localhost", "example.org"] {
-            assert!(!valid_ticket(&url.replace("127.0.0.1", bad)));
-        }
-        assert!(!valid_ticket(&format!("{url}&url=other")));
-        assert!(!valid_ticket(&url.replace(":4318", ":0")));
-        assert!(!valid_ticket(&url.replace("ticket=", "url=")));
-    }
-
-    #[test]
-    fn reads_and_seeks_using_validated_partial_content() {
-        let server = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!(
-            "http://{}/api/proxy/audio?ticket={TICKET}",
-            server.local_addr().unwrap()
-        );
-        let peer = std::thread::spawn(move || {
-            for start in [0usize, 6] {
-                let (mut stream, _) = server.accept().unwrap();
-                let lines: Vec<_> = BufReader::new(&stream)
-                    .lines()
-                    .map_while(Result::ok)
-                    .take_while(|line| !line.is_empty())
-                    .collect();
-                assert!(lines.iter().any(|line| line
-                    .to_lowercase()
-                    .starts_with(&format!("range: bytes={start}-"))));
-                let end = start + 3;
-                let data = &"0123456789"[start..=end];
-                write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/10\r\nContent-Length: 4\r\nConnection: close\r\n\r\n{data}").unwrap();
-            }
-        });
-        let mut reader = TicketReader::open(&url, Arc::default(), Arc::default()).unwrap();
-        let mut buf = [0u8; 4];
-        reader.read_exact(&mut buf).unwrap();
-        assert_eq!(&buf, b"0123");
-        assert!(reader.seek(SeekFrom::Current(-5)).is_err());
-        reader.seek(SeekFrom::End(-4)).unwrap();
-        reader.read_exact(&mut buf).unwrap();
-        assert_eq!(&buf, b"6789");
-        assert_eq!(reader.read(&mut buf).unwrap(), 0);
-        peer.join().unwrap();
-    }
-
-    #[test]
-    fn prefetches_next_chunk_and_retries_transient_errors() {
-        let server = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!(
-            "http://{}/api/proxy/audio?ticket={TICKET}",
-            server.local_addr().unwrap()
-        );
-        let payload: Vec<u8> = (0..(96 * 1024)).map(|i| (i % 251) as u8).collect();
-        let expected = payload.clone();
-        let peer = std::thread::spawn(move || {
-            let mut second_failed_once = false;
-            loop {
-                let (mut stream, _) = server.accept().unwrap();
-                let lines: Vec<_> = BufReader::new(&stream)
-                    .lines()
-                    .map_while(Result::ok)
-                    .take_while(|line| !line.is_empty())
-                    .collect();
-                let range_line = lines
-                    .iter()
-                    .find(|l| l.to_ascii_lowercase().starts_with("range: bytes="))
-                    .cloned()
-                    .unwrap();
-                let span = range_line.split('=').nth(1).unwrap().trim();
-                let (s0, s1) = span.split_once('-').unwrap();
-                let start: usize = s0.parse().unwrap();
-                let req_end: usize = s1.parse().unwrap();
-                if start >= 64 * 1024 && !second_failed_once {
-                    second_failed_once = true;
-                    let _ = write!(stream, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                    continue;
-                }
-                let end = req_end.min(payload.len() - 1);
-                let slice = &payload[start..=end];
-                write!(
-                    stream,
-                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    payload.len(),
-                    slice.len()
-                )
-                .unwrap();
-                stream.write_all(slice).unwrap();
-                if end + 1 >= payload.len() {
-                    break;
-                }
-            }
-        });
-        let failed = Arc::new(AtomicBool::new(false));
-        let mut reader = TicketReader::open(&url, failed.clone(), Arc::default()).unwrap();
-        let mut got = Vec::new();
-        reader.read_to_end(&mut got).unwrap();
-        assert_eq!(got, expected);
-        assert!(!failed.load(Ordering::Acquire));
-        peer.join().unwrap();
-    }
-}
+#[path = "input_tests.rs"]
+mod tests;

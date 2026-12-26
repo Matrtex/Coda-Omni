@@ -147,6 +147,20 @@ pub(super) fn preferred_tiers(profile: Option<&Value>, preferred: &str, vip: boo
         .take(if switch { usize::MAX } else { 1 }).collect())
 }
 
+/// 过滤不可播提示中的“请登录账号”类催促文案，保持播放失败提示简洁克制。
+pub(crate) fn sanitize_unplayable_message(msg: &str, source_name: &str) -> String {
+    let trimmed = msg.trim();
+    let prefix = source_name.trim();
+    if trimmed.is_empty() || trimmed.contains("登录") {
+        return if prefix.is_empty() {
+            "该曲目暂无法播放".to_string()
+        } else {
+            format!("{prefix} 该曲目暂无法播放")
+        };
+    }
+    trimmed.to_string()
+}
+
 /// 将插件异常文本归一为结构化不可播原因码与友好提示。
 pub(crate) fn classify_unavailable_error(raw: &str, source_name: &str) -> (&'static str, String) {
     let low = raw.to_ascii_lowercase();
@@ -201,7 +215,7 @@ pub(crate) fn classify_unavailable_error(raw: &str, source_name: &str) -> (&'sta
         || low.contains("请登录")
         || low.contains("需要登录")
     {
-        return ("login_required", format!("{prefix} 需要登录账号后才可播放该曲目"));
+        return ("login_required", format!("{prefix} 该曲目暂无法播放"));
     }
     if low.contains("quality_unsupported")
         || low.contains("unsupported quality")
@@ -225,7 +239,7 @@ pub(crate) fn classify_unavailable_error(raw: &str, source_name: &str) -> (&'sta
         .trim_start_matches("SourceError:")
         .trim();
     if !cleaned.is_empty() && cleaned.chars().count() <= 80 && !low.contains("referenceerror") && !low.contains("typeerror") {
-        return ("unavailable", cleaned.to_string());
+        return ("unavailable", sanitize_unplayable_message(cleaned, source_name));
     }
     ("unavailable", format!("{prefix} 暂无法提供该曲目的可播放音频流"))
 }
@@ -351,7 +365,10 @@ fn classify_unavailable_error_normalizes_all_platform_reasons() {
     assert_eq!(classify_unavailable_error("需要绿钻会员才可播放", "QQ 音乐").0, "vip_required");
     assert_eq!(classify_unavailable_error("因版权方要求已下架", "网易云音乐").0, "copyright_restricted");
     assert_eq!(classify_unavailable_error("geo_blocked in current territory", "Apple Music").0, "region_locked");
-    assert_eq!(classify_unavailable_error("请登录后重试", "酷狗音乐").0, "login_required");
+    let (login_code, login_msg) = classify_unavailable_error("请登录后重试", "酷狗音乐");
+    assert_eq!(login_code, "login_required");
+    assert!(!login_msg.contains("登录"), "不可播提示不应包含登录催促: {login_msg}");
+    assert!(!sanitize_unplayable_message("该曲目暂无法播放，请登录账号", "酷狗音乐").contains("登录"));
     assert_eq!(classify_unavailable_error("不支持该音质", "咪咕音乐").0, "quality_unsupported");
     assert_eq!(classify_unavailable_error("request timed out", "汽水音乐").0, "network_error");
     assert_eq!(classify_unavailable_error("404 resource gone", "Bilibili").0, "unavailable");

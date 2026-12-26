@@ -7,6 +7,7 @@ mod imp {
     use std::thread::{self, ThreadId};
 
     const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+    const THREAD_PRIORITY_ABOVE_NORMAL: i32 = 1;
     const THREAD_PRIORITY_HIGHEST: i32 = 2;
 
     const AVRT_DLL: &[u16] = &[
@@ -79,6 +80,20 @@ mod imp {
         let _ = avrt_api();
     }
 
+    /// 提升后台解码控制线程优先级，防止 UI/D3D11/WIC 突发渲染抢占音频解码导致短暂卡顿。
+    pub(crate) fn promote_decode_thread() {
+        unsafe {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        }
+    }
+
+    /// 提升后台音频预读线程优先级，避免网络分段拉取被密集 UI 任务饿死。
+    pub(crate) fn promote_prefetch_thread() {
+        unsafe {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+        }
+    }
+
     pub(crate) struct RtPriorityGuard {
         attempted: bool,
         handle: isize,
@@ -141,6 +156,8 @@ mod imp {
 #[cfg(not(target_os = "windows"))]
 mod imp {
     pub(crate) fn prefetch_rt_api() {}
+    pub(crate) fn promote_decode_thread() {}
+    pub(crate) fn promote_prefetch_thread() {}
 
     pub(crate) struct RtPriorityGuard;
 
@@ -153,4 +170,6 @@ mod imp {
     }
 }
 
-pub(crate) use imp::{prefetch_rt_api, RtPriorityGuard};
+pub(crate) use imp::{
+    prefetch_rt_api, promote_decode_thread, promote_prefetch_thread, RtPriorityGuard,
+};

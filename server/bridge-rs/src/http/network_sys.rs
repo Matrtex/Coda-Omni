@@ -91,13 +91,28 @@ pub fn redact_proxy_url(raw: &str) -> String {
     trimmed.to_string()
 }
 
-/// 构建带连接超时、单次读取空闲超时与逐跳 SSRF 重定向防护的客户端（不设总请求时长上限，避免长音频流中途断流）。
+/// 提取代理 URL 的主机名，供防 SSRF DNS 解析器在连接用户显式代理时放行该代理主机。
+pub fn extract_proxy_host(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    reqwest::Url::parse(trimmed)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+}
+
+/// 构建带连接超时、单次读取空闲超时、DNS 后置 IP 校验与逐跳 SSRF 重定向防护的客户端（不设总请求时长上限，避免长音频流中途断流）。
 pub fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
+    let proxy_host = extract_proxy_host(proxy_url);
     let mut builder = reqwest::Client::builder()
         .user_agent("Coda-Omni/0.1 (Noncommercial)")
         .connect_timeout(HTTP_CONNECT_TIMEOUT)
         .read_timeout(HTTP_READ_TIMEOUT)
         .redirect(crate::runtime::cookie_jar::safe_external_redirect_policy())
+        .dns_resolver(std::sync::Arc::new(
+            crate::runtime::cookie_jar::SafeExternalDnsResolver::new(proxy_host),
+        ))
         .no_proxy();
     if let Some(raw) = proxy_url.filter(|s| !s.trim().is_empty()) {
         let mut proxy = reqwest::Proxy::all(raw)

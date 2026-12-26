@@ -43,7 +43,12 @@ impl AutoSkipState {
 impl Model {
     /// 当在线地址解析失败或底层音频输出最终失败时，安排 4 秒后自动切换下一首。
     pub fn schedule_auto_skip(&mut self, reason: String) {
-        let base = reason.trim().trim_end_matches(['。', '.', '，', ',']);
+        let raw_base = reason.trim().trim_end_matches(['。', '.', '，', ',']);
+        let base = if raw_base.contains("登录") {
+            "该曲目暂无法播放"
+        } else {
+            raw_base
+        };
         let ineligible = self.demo()
             || self.media.queue.len() <= 1
             || self.media.mode == PlayMode::RepeatOne
@@ -212,5 +217,18 @@ mod tests {
         assert!(m.update_online());
         assert!(m.shell.resolve.is_none(), "解析失败必须立即清除 shell.resolve");
         assert!(m.shell.auto_skip.pending.is_some());
+    }
+
+    #[test]
+    fn unplayable_toast_never_prompts_user_to_login() {
+        let mut m = model_with_streams(3);
+        m.schedule_auto_skip("酷狗音乐 需要登录账号后才可播放该曲目".into());
+        assert_eq!(m.shell.toast, "该曲目暂无法播放，4 秒后自动切换下一首");
+        assert!(!m.shell.toast.contains("登录"));
+
+        let mut single = model_with_streams(1);
+        single.schedule_auto_skip("请先登录该音乐平台后播放".into());
+        assert_eq!(single.shell.toast, "该曲目暂无法播放");
+        assert!(!single.shell.toast.contains("登录"));
     }
 }

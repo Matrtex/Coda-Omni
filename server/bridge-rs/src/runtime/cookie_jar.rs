@@ -1,8 +1,10 @@
 // 插件隔离 Cookie 罐、hosts/networkDomains 白名单与 SSRF 外链安全校验器。
 
 use crate::domain::models::now_ms;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde::{Deserialize, Serialize};
-use std::net::IpAddr;
+use std::io;
+use std::net::{IpAddr, SocketAddr};
 use url::{Host, Url};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,6 +104,53 @@ pub fn safe_external_redirect_policy() -> reqwest::redirect::Policy {
         }
         attempt.follow()
     })
+}
+
+/// 校验 DNS 解析后的所有目标地址，拦截任一私网/回环/链路本地/CGNAT/未指定 IP（阻断 nip.io 与 DNS Rebinding）。
+pub fn filter_safe_resolved_addrs(addrs: Vec<SocketAddr>) -> io::Result<Vec<SocketAddr>> {
+    if addrs.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::AddrNotAvailable, "DNS 未返回任何可用地址"));
+    }
+    if addrs.iter().any(|addr| !is_safe_ip(addr.ip())) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "DNS 解析目标地址不允许（SSRF 防护）",
+        ));
+    }
+    Ok(addrs)
+}
+
+/// 防 SSRF 与 DNS Rebinding 的异步 DNS 解析器：解析后校验所有返回 IP，同时放行用户显式配置的代理主机。
+#[derive(Debug, Default, Clone)]
+pub struct SafeExternalDnsResolver {
+    allowed_proxy_host: Option<String>,
+}
+
+impl SafeExternalDnsResolver {
+    pub fn new(allowed_proxy_host: Option<String>) -> Self {
+        let normalized = allowed_proxy_host
+            .map(|h| h.trim().trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase())
+            .filter(|h| !h.is_empty());
+        Self { allowed_proxy_host: normalized }
+    }
+}
+
+impl Resolve for SafeExternalDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        let allowed_proxy_host = self.allowed_proxy_host.clone();
+        Box::pin(async move {
+            let norm = host.trim_end_matches('.').to_ascii_lowercase();
+            let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            let addrs = if allowed_proxy_host.as_deref() == Some(norm.as_str()) {
+                resolved
+            } else {
+                filter_safe_resolved_addrs(resolved)?
+            };
+            let iter: Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
 }
 
 /// 校验目标 URL 是否符合 plugin.json 的 hosts / networkDomains 白名单。

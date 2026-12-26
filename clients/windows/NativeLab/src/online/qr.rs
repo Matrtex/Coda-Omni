@@ -79,8 +79,13 @@ fn detect_qr_image_ext(bytes: &[u8]) -> Option<&'static str> {
 fn decode_qr_image(encoded: &str) -> Result<(Vec<u8>, &'static str)> {
     let err = "无法读取登录二维码";
     let trimmed = encoded.trim();
-    let payload = if trimmed.len() >= 11
-        && trimmed[..11].eq_ignore_ascii_case("data:image/")
+    if trimmed.is_empty() || trimmed.len() > 2 * 1024 * 1024 || !trimmed.is_ascii() {
+        return Err(err);
+    }
+    let payload = if trimmed
+        .as_bytes()
+        .get(..11)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"data:image/"))
     {
         trimmed
             .find("base64,")
@@ -89,7 +94,7 @@ fn decode_qr_image(encoded: &str) -> Result<(Vec<u8>, &'static str)> {
     } else {
         trimmed
     };
-    if payload.is_empty() || payload.len() > 2 * 1024 * 1024 || !payload.is_ascii() {
+    if payload.is_empty() {
         return Err(err);
     }
     let mut clean = String::with_capacity(payload.len());
@@ -241,12 +246,15 @@ mod tests {
         assert_eq!(&webp_bytes[..4], b"RIFF");
         assert_eq!(&webp_bytes[8..12], b"WEBP");
 
-        // 4. 空串、非法 Base64 或非图片内容必须拒绝
+        // 4. 空串、非法 Base64、非图片内容与多字节 UTF-8（>=11 字节）必须返回 Err 且绝不 Panic
         for bad in [
             "",
             "not-base64!!!",
             "PGh0bWw+PC9odG1sPg==",
             "data:image/png;utf8,abc",
+            "二维码生成失败，请稍后重试",
+            "data:图片/png;base64,iVBORw0KGgo=",
+            "🔥🎵非法多字节二维码文本",
         ] {
             assert_eq!(decode_qr_image(bad).unwrap_err(), "无法读取登录二维码");
         }

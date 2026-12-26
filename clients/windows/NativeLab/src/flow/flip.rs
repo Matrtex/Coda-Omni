@@ -14,18 +14,21 @@ pub(super) const ROW_PITCH: f32 = 46.;
 const CARD_SIDE: f32 = 360.;
 const LIST_TOP: f32 = 54.;
 const LIST_HEIGHT: f32 = 292.;
-const PILL_X: f32 = 10.;
-const PILL_W: f32 = 332.;
+const PILL_X: f32 = 12.;
+const PILL_W: f32 = 336.;
 const PILL_INSET_Y: f32 = 2.;
 const PILL_H: f32 = 42.;
-const TEXT_X: f32 = 20.;
-const TEXT_W: f32 = 234.;
-const WAVE_X: f32 = 262.;
+const CONTENT_PAD_X: f32 = 10.;
+const TEXT_X: f32 = PILL_X + CONTENT_PAD_X;
+const TEXT_W: f32 = 248.;
+const WAVE_X: f32 = 278.;
 const WAVE_W: f32 = 16.;
 const WAVE_H: f32 = 18.;
-const DUR_X: f32 = 284.;
-const DUR_W: f32 = 48.;
-const SCROLLBAR_X: f32 = 349.;
+const DUR_W: f32 = 40.;
+const DUR_X: f32 = PILL_X + PILL_W - CONTENT_PAD_X - DUR_W;
+const BACK_W: f32 = 66.;
+const BACK_X: f32 = PILL_X + PILL_W - BACK_W;
+const SCROLLBAR_X: f32 = 353.;
 const SCROLLBAR_W: f32 = 3.;
 
 #[derive(Clone, Copy, Debug)]
@@ -85,13 +88,13 @@ impl Scene {
 
         self.p.text(
             &title,
-            scale(TEXT_X, 14., 230., 22.),
+            scale(TEXT_X, 14., BACK_X - TEXT_X - 8., 22.),
             14.5 * ky,
             Bold,
             c,
             a * alpha,
         )?;
-        let back = scale(258., 12., 84., 28.);
+        let back = scale(BACK_X, 12., BACK_W, 28.);
         let (back_face, back_hover, back_press) =
             m.effect(Kind::Button, Action::Do(Cmd::Dismiss), back);
         if back_hover > 0.001 || back_press > 0.001 {
@@ -102,15 +105,25 @@ impl Scene {
                 alpha * (0.06 * back_hover + 0.05 * back_press),
             );
         }
+        let back_size = 11.5 * ky * (1. + 0.025 * back_hover - 0.05 * back_press);
+        let back_right = back_face.right - CONTENT_PAD_X * kx;
+        let back_tw = self
+            .p
+            .measure_width("返回封面", back_size, Text)
+            .min((back_right - back_face.left).max(1.));
         self.p.text(
             "返回封面",
-            back_face,
-            11.5 * ky * (1. + 0.025 * back_hover - 0.05 * back_press),
-            Center,
+            Rect {
+                left: back_right - back_tw,
+                right: back_right,
+                ..back_face
+            },
+            back_size,
+            Text,
             if back_hover > 0.4 { c } else { secondary },
             alpha * (0.80 + 0.20 * back_hover),
         )?;
-        self.p.fill(scale(16., 46., 328., 0.7), 0., c, 0.12 * alpha);
+        self.p.fill(scale(PILL_X, 46., PILL_W, 0.7), 0., c, 0.12 * alpha);
         let clip = scale(PILL_X, LIST_TOP, PILL_W, LIST_HEIGHT);
         let local = !card_tracks.is_empty();
         let rec = !card_recommend.is_empty();
@@ -238,11 +251,21 @@ impl Scene {
                     rgba(0xfa2d48, alpha),
                 )?;
             }
+            let dur_str = time(duration);
+            let dur_size = 11. * ky;
+            let dur_box = scale_rect(geom.duration);
+            let dur_tw = self
+                .p
+                .measure_width(&dur_str, dur_size, Text)
+                .min((dur_box.right - dur_box.left).max(1.));
             self.p.text(
-                &time(duration),
-                scale_rect(geom.duration),
-                11. * ky,
-                Center,
+                &dur_str,
+                Rect {
+                    left: dur_box.right - dur_tw,
+                    ..dur_box
+                },
+                dur_size,
+                Text,
                 secondary,
                 b * alpha,
             )?;
@@ -286,15 +309,21 @@ mod tests {
     #[test]
     fn flipped_row_pill_insets_clear_edges_scrollbar_and_center_content() {
         let g = flip_row_geometry(LIST_TOP);
-        // 左侧留白 10 DIP、右侧距滚动条留白 7 DIP、滚动条距卡右缘 8 DIP，不贴边不撞滚动条。
-        assert!((g.pill.left - 10.).abs() < 0.01);
-        assert!(SCROLLBAR_X - g.pill.right >= 6.0);
+        // 高亮底板左右外边距严格视觉对称（均为 12 DIP），右侧滚动条紧贴卡右缘且不压入底板。
+        let left_outer = g.pill.left;
+        let right_outer = CARD_SIDE - g.pill.right;
+        assert!((left_outer - 12.).abs() < 0.01);
+        assert!((left_outer - right_outer).abs() < 0.01);
+        assert!(SCROLLBAR_X - g.pill.right >= 4.5);
         const {
-            assert!(CARD_SIDE - (SCROLLBAR_X + SCROLLBAR_W) >= 7.0);
+            assert!(CARD_SIDE - (SCROLLBAR_X + SCROLLBAR_W) >= 3.5);
         }
-        // 胶囊内左右留白均 >= 10 DIP，内容与音浪/时长分列互不重叠。
-        assert!(g.title.left - g.pill.left >= 9.5);
-        assert!(g.pill.right - g.duration.right >= 9.5);
+        // 高亮底板内左右留白严格对称（均为 10 DIP），歌名左缘对齐顶部标题、时长右缘对齐「返回封面」右缘。
+        let left_inner = g.title.left - g.pill.left;
+        let right_inner = g.pill.right - g.duration.right;
+        assert!((left_inner - CONTENT_PAD_X).abs() < 0.01);
+        assert!((left_inner - right_inner).abs() < 0.01);
+        assert!((g.duration.right - (BACK_X + BACK_W - CONTENT_PAD_X)).abs() < 0.01);
         assert!(g.title.right < g.wave.left);
         assert!(g.wave.right < g.duration.left);
         // 上下内边距均衡，文字块、音浪图标与时长围绕胶囊垂中对齐。

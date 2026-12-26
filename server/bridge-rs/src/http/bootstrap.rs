@@ -287,8 +287,8 @@ pub(crate) async fn get_bootstrap(
     Query(q): Query<BootstrapQuery>,
 ) -> Response {
     let force_refresh = matches!(
-        q.refresh.as_deref().map(|s| s.to_ascii_lowercase()).as_deref(),
-        Some("1") | Some("true") | Some("yes")
+        q.refresh.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("1") | Some("true") | Some("yes") | Some("on")
     );
     let cfg = read_bootstrap_config(&st.data_dir);
     let sources = st.plugin_manager.list_sources();

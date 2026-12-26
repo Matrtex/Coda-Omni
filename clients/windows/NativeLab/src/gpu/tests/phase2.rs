@@ -132,24 +132,24 @@ fn static_scene_cache_skips_unchanged_ticks_and_updates_progress_dirty_rect() ->
     assert!(m.playing());
 
     // 首帧建立静态离屏缓存与玻璃模糊缓存。
-    assert!(scene.frame_interactive(&mut m, false)?);
+    assert_eq!(scene.frame_interactive(&mut m, false)?, FrameOutcome::Presented);
     let stats_after_first = scene.gpu.blur_cache_stats();
     assert!(stats_after_first.1 >= 1);
 
     // 进度条未移动足够像素时直接跳过提交，零 GPU 工作。
-    assert!(!scene.frame_interactive(&mut m, false)?);
+    assert_eq!(scene.frame_interactive(&mut m, false)?, FrameOutcome::SkippedStatic);
     assert_eq!(scene.gpu.blur_cache_stats(), stats_after_first);
 
     // 推进播放进度：走脏矩形增量刷新路径，零新增模糊通道与完整重绘。
     m.tick(2.0);
-    assert!(scene.frame_interactive(&mut m, false)?);
+    assert_eq!(scene.frame_interactive(&mut m, false)?, FrameOutcome::Presented);
     assert_eq!(scene.gpu.blur_cache_stats(), stats_after_first);
 
     // 1. 空白区逐像素移动鼠标不触发脏标记、不击穿静态缓存与玻璃模糊缓存。
     m.cursor = (300.0, 200.0);
     assert!(!m.pointer(301.0, 200.0));
     assert!(!m.pointer(305.0, 204.0));
-    assert!(!scene.frame_interactive(&mut m, false)?);
+    assert_eq!(scene.frame_interactive(&mut m, false)?, FrameOutcome::SkippedStatic);
     assert_eq!(scene.gpu.blur_cache_stats(), stats_after_first);
 
     // 2. 光标停留在播放条空白底面上并收敛后，仍命中静态离屏缓存且条内微移零重绘。
@@ -163,16 +163,16 @@ fn static_scene_cache_skips_unchanged_ticks_and_updates_progress_dirty_rect() ->
     assert!(!m.shell.moving());
     assert!(m.shell.lift.v >= 0.999);
     // 防抖窗口内首帧记录待稳定键，第二帧稳定后建立静态缓存。
-    assert!(scene.frame_interactive(&mut m, false)?);
-    assert!(scene.frame_interactive(&mut m, false)?);
+    assert_eq!(scene.frame_interactive(&mut m, false)?, FrameOutcome::Presented);
+    assert_eq!(scene.frame_interactive(&mut m, false)?, FrameOutcome::Presented);
     let stats_bar_settled = scene.gpu.blur_cache_stats();
     assert!(!m.pointer(settle_x + 1.0, settle_y));
-    assert!(!scene.frame_interactive(&mut m, false)?);
+    assert_eq!(scene.frame_interactive(&mut m, false)?, FrameOutcome::SkippedStatic);
     assert_eq!(scene.gpu.blur_cache_stats(), stats_bar_settled);
 
     // 播放条悬停稳态下推进进度仍走脏矩形增量刷新，零新增模糊。
     m.tick(2.0);
-    assert!(scene.frame_interactive(&mut m, false)?);
+    assert_eq!(scene.frame_interactive(&mut m, false)?, FrameOutcome::Presented);
     assert_eq!(scene.gpu.blur_cache_stats(), stats_bar_settled);
     Ok(())
 }
@@ -402,4 +402,17 @@ fn hstrip_and_stage_layer_caches_build_lazily_hit_and_invalidate() -> Result<()>
     scene.frame(&mut m, None)?;
     assert_eq!(scene.stage_cache.stats().1, 3, "缩放后应重建匹配新分辨率的舞台静态底图");
     Ok(())
+}
+
+#[test]
+fn non_blocking_present_classifies_was_still_drawing_as_busy_retry() {
+    use windows::Win32::Foundation::S_OK;
+    assert_eq!(classify_present_hr(true, S_OK).unwrap(), FrameOutcome::Presented);
+    assert_eq!(
+        classify_present_hr(true, DXGI_ERROR_WAS_STILL_DRAWING).unwrap(),
+        FrameOutcome::BusyRetry
+    );
+    assert!(!FrameOutcome::BusyRetry.presented());
+    assert!(classify_present_hr(false, DXGI_ERROR_WAS_STILL_DRAWING).is_err());
+    assert!(classify_present_hr(true, DXGI_ERROR_DEVICE_REMOVED).is_err());
 }

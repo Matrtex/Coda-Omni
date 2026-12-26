@@ -497,17 +497,17 @@ fn stage_cover_has_no_click_to_pause_and_quality_label_never_flashes_auto() {
 fn tools_indicator_ignores_default_repeat_all_and_quality_capsule_is_28dip_centered() {
     use crate::media::PlayMode;
     let mut m = Model::new();
-    // 默认列表循环 RepeatAll 与顺序播放 Sequence 不应点亮「⋯」蓝点。
+    // 所有常规播放模式（列表循环、顺序、随机、单曲循环）均不应点亮「⋯」蓝点。
     assert_eq!(m.media.mode, PlayMode::RepeatAll);
     assert!(!dock::tools_has_active_indicator(&m));
     m.media.mode = PlayMode::Sequence;
     assert!(!dock::tools_has_active_indicator(&m));
-
-    // 仅随机、单曲循环、桌面歌词或非零歌词偏移才点亮蓝点。
     m.media.mode = PlayMode::Shuffle;
-    assert!(dock::tools_has_active_indicator(&m));
+    assert!(!dock::tools_has_active_indicator(&m));
     m.media.mode = PlayMode::RepeatOne;
-    assert!(dock::tools_has_active_indicator(&m));
+    assert!(!dock::tools_has_active_indicator(&m));
+
+    // 仅桌面歌词开启或非零歌词偏移时才点亮蓝点。
     m.media.mode = PlayMode::RepeatAll;
     m.shell.prefs.desktop = true;
     assert!(dock::tools_has_active_indicator(&m));

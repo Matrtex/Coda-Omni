@@ -5,7 +5,7 @@ mod retain;
 pub(crate) use cache::static_cache_eligible;
 
 use crate::{
-    gpu::{Gpu, GpuStage},
+    gpu::{FrameOutcome, Gpu, GpuStage},
     model::{Action, Model},
     paint::{Font::*, *},
     slider::{self, Style},
@@ -146,8 +146,8 @@ impl Scene {
         Ok(())
     }
 
-    /// 供主窗口消息循环使用：静态缓存命中且进度条像素无变化时直接跳过提交，返回是否实际呈帧。
-    pub fn frame_interactive(&mut self, m: &mut Model, wait_for_frame: bool) -> Result<bool> {
+    /// 供主窗口消息循环使用：区分实际呈帧、静态缓存跳过与 GPU 忙重试。
+    pub fn frame_interactive(&mut self, m: &mut Model, wait_for_frame: bool) -> Result<FrameOutcome> {
         self.render_frame(m, None, true, false, wait_for_frame)
     }
 
@@ -166,7 +166,7 @@ impl Scene {
         allow_skip: bool,
         sync_resize: bool,
         wait_for_frame: bool,
-    ) -> Result<bool> {
+    ) -> Result<FrameOutcome> {
         self.gpu.reset_wait_outcome();
         self.gpu.set_eco_glass(m.shell.prefs.eco_glass);
         let eligible = !sync_resize
@@ -192,7 +192,7 @@ impl Scene {
                             .last_wave_at
                             .is_none_or(|t| t.elapsed() >= cache::WAVE_FRAME_INTERVAL);
                     if allow_skip && capture.is_none() && !progress_changed && !wave_due {
-                        return Ok(false);
+                        return Ok(FrameOutcome::SkippedStatic);
                     }
                     if wait_for_frame {
                         crate::watchdog::set_phase(crate::watchdog::Phase::WaitFrame);
@@ -218,7 +218,7 @@ impl Scene {
         slider_rect: Rect,
         progress_q: u32,
         capture: Option<&Path>,
-    ) -> Result<bool> {
+    ) -> Result<FrameOutcome> {
         let mut dirty = Vec::with_capacity(1 + self.cache.wave_spots.len());
         dirty.push(slider_rect);
         for &(r, _) in &self.cache.wave_spots {
@@ -254,7 +254,7 @@ impl Scene {
         capture: Option<&Path>,
         eligible: bool,
         sync_resize: bool,
-    ) -> Result<bool> {
+    ) -> Result<FrameOutcome> {
         m.shell.micro.begin();
         for b in &mut m.shell.scrolling.bars {
             b.edge = None;

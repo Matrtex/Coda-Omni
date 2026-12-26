@@ -36,6 +36,28 @@ const FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 const SAMPLE: DXGI_SAMPLE_DESC = DXGI_SAMPLE_DESC { Count: 1, Quality: 0 };
 const SWAP_FLAGS: u32 = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32;
 
+/// 交互帧提交结果：区分实际呈帧、静态缓存跳过与 GPU 忙（WAS_STILL_DRAWING）需立即重绘。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameOutcome {
+    Presented,
+    SkippedStatic,
+    BusyRetry,
+}
+
+impl FrameOutcome {
+    pub fn presented(self) -> bool {
+        matches!(self, Self::Presented)
+    }
+}
+
+pub(crate) fn classify_present_hr(non_blocking: bool, hr: windows::core::HRESULT) -> Result<FrameOutcome> {
+    if non_blocking && hr == DXGI_ERROR_WAS_STILL_DRAWING {
+        return Ok(FrameOutcome::BusyRetry);
+    }
+    hr.ok()?;
+    Ok(FrameOutcome::Presented)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameStats {
     pub d3d_draws: u32,
@@ -447,19 +469,19 @@ impl Gpu {
         wave: Option<(f32, f32, f32)>,
         capture: Option<&Path>,
         keep_frame: bool,
-    ) -> Result<bool> {
-        let (presented, bmp) =
+    ) -> Result<FrameOutcome> {
+        let (outcome, bmp) =
             self.finish_inner(wave, capture.is_some(), keep_frame, self.sync_interval)?;
         if let (Some(path), Some(bytes)) = (capture, bmp) {
             std::fs::write(path, bytes)?;
         }
-        Ok(presented)
+        Ok(outcome)
     }
 
     /// 同步缩放首帧立即呈现并在 Present 之后原子提交 DirectComposition，避免白屏或瞬时消失。
-    pub fn finish_sync(&mut self, keep_frame: bool) -> Result<bool> {
-        let (presented, _) = self.finish_inner(None, false, keep_frame, 0)?;
-        Ok(presented)
+    pub fn finish_sync(&mut self, keep_frame: bool) -> Result<FrameOutcome> {
+        let (outcome, _) = self.finish_inner(None, false, keep_frame, 0)?;
+        Ok(outcome)
     }
 
     #[cfg(test)]
@@ -484,7 +506,7 @@ impl Gpu {
         readback: bool,
         keep_frame: bool,
         sync_interval: u32,
-    ) -> Result<(bool, Option<Vec<u8>>)> {
+    ) -> Result<(FrameOutcome, Option<Vec<u8>>)> {
         unsafe { self.dc.EndDraw(None, None)? };
         self.in_d2d.set(false);
         if let Some((x, y, k)) = wave.filter(|_| self.ready) {
@@ -529,12 +551,11 @@ impl Gpu {
         };
         crate::watchdog::set_phase(crate::watchdog::Phase::FramePresent);
         let present_hr = unsafe { self.swap.Present(interval, flags) };
-        if non_blocking && present_hr == DXGI_ERROR_WAS_STILL_DRAWING {
+        if matches!(classify_present_hr(non_blocking, present_hr)?, FrameOutcome::BusyRetry) {
             self.profile_end(GpuStage::Present);
             self.end_backdrop_frame();
-            return Ok((false, None));
+            return Ok((FrameOutcome::BusyRetry, None));
         }
-        present_hr.ok()?;
         let cpu_present_us = present_start.elapsed().as_secs_f64() * 1_000_000.0;
         self.profile_end(GpuStage::Present);
         if let Some(p) = &self.profiler {
@@ -549,7 +570,7 @@ impl Gpu {
         }
         self.ready = remember;
         self.end_backdrop_frame();
-        Ok((true, bytes))
+        Ok((FrameOutcome::Presented, bytes))
     }
 }
 

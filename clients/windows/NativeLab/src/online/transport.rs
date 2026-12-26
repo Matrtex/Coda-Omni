@@ -384,7 +384,11 @@ fn extract_playback_error_message(body: &[u8]) -> Option<String> {
         return None;
     }
     let clean: String = msg.chars().filter(|c| !c.is_control()).take(160).collect();
-    (!clean.is_empty()).then_some(clean)
+    // 播放不可用提示过滤“请登录账号”类催促文案，回退为简洁统一的不可播提示。
+    if clean.is_empty() || clean.contains("登录") {
+        return None;
+    }
+    Some(clean)
 }
 
 pub(super) fn map_http_error(status: u16, path: &str, body: &[u8]) -> &'static str {
@@ -400,7 +404,7 @@ pub(super) fn map_http_error(status: u16, path: &str, body: &[u8]) -> &'static s
                     "copyright_restricted" => "该曲目因版权限制暂无法播放",
                     "region_locked" => "该曲目在当前地区暂不可播放",
                     "drm_protected" => "该曲目受数字版权保护，暂无法播放",
-                    "login_required" => "请先登录该音乐平台后播放",
+                    "login_required" => "该曲目暂无法播放",
                     "quality_unsupported" => "当前曲目暂不支持所选音质",
                     "source_not_installed" => "该音源未安装或已停用",
                     _ => "该曲目暂无法播放",
@@ -411,6 +415,7 @@ pub(super) fn map_http_error(status: u16, path: &str, body: &[u8]) -> &'static s
     }
     match status {
         401 | 403 if path == "/api/health" => "本机插件服务验证未通过，请重启应用",
+        401 | 403 if path.starts_with("/api/playback/") => "该曲目暂无法播放",
         401 | 403 => "平台未授权，请先登录或检查权限",
         413 => "上传内容过大",
         429 => "请求频繁，请稍后重试",

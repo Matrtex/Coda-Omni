@@ -19,11 +19,11 @@
 | 模式 | 触发方式 | 鉴权要求 | CORS / Origin 策略 |
 | --- | --- | --- | --- |
 | **桌面严格模式** | 启动前设置 `CODA_DESKTOP_SESSION`（64 位小写十六进制；进程读取后立即从环境变量清除），且仅允许绑定 `127.0.0.1` | 全端点须携带 `X-Coda-Session`；唯一例外为持有有效 32 位十六进制票据的 `GET/HEAD /api/proxy/audio?ticket=<32hex>` | 拒绝任何 `Origin` 请求头与非 `127.0.0.1` 的 `Host` 头；绝不输出任何 `Access-Control-Allow-*` 头 |
-| **独立/远程服务模式** | 未设置 `CODA_DESKTOP_SESSION`；若绑定非回环地址（非 `127.0.0.1` / `localhost` / `::1`），**必须**配置 `CODA_BRIDGE_TOKEN`（长度 >= 16）否则拒绝启动 | 配置 `CODA_BRIDGE_TOKEN` 后，除 `OPTIONS` 预检与有效 `GET/HEAD /api/proxy/audio?ticket=<32hex>` 外，须携带 `Authorization: Bearer <token>` 或 `X-Coda-Session: <token>` | 严禁通配 `*`；仅放行回环来源（`http(s)://localhost[:port]`、`127.0.0.1`、`[::1]`）、原生应用协议（`codaomni://`、`capacitor://`、`app://`）及 `CODA_CORS_ORIGINS` 显式白名单，并精确回显 `Origin` + `Vary: Origin`；未授权第三方网页 `Origin` 直接返回 `403 Forbidden` |
+| **独立/远程服务模式** | 未设置 `CODA_DESKTOP_SESSION`；若绑定非回环地址（非 `127.0.0.1` / `localhost` / `::1`），**必须**配置 `CODA_BRIDGE_TOKEN`（长度 >= 16）否则拒绝启动 | 配置 `CODA_BRIDGE_TOKEN` 后，除 `OPTIONS` 预检与有效 `GET/HEAD /api/proxy/audio?ticket=<32hex>` 外，须携带 `Authorization: Bearer <token>` 或 `X-Coda-Session: <token>`；未配置令牌的本机回环模式额外校验 `Host` 须为 `localhost` / `127.0.0.1` / `[::1]`（含可选端口）以防 DNS Rebinding | 严禁通配 `*`；仅放行回环来源（`http(s)://localhost[:port]`、`127.0.0.1`、`[::1]`）、原生应用协议（`codaomni://`、`capacitor://`、`app://`）及 `CODA_CORS_ORIGINS` 显式白名单，并精确回显 `Origin` + `Vary: Origin`；未授权第三方网页 `Origin` 直接返回 `403 Forbidden` |
 
 ### 0.2 全局安全与通用约定
 
-1. **SSRF 统一防护**：`GET /api/proxy/image`、`GET /api/proxy/audio`、`POST /api/playback/resolve`（音频流探测）、`POST /api/plugins/install-url` 与 `GET /api/plugin-repos/fetch` 统一校验安全外部地址，严格拦截非 `http/https`、IPv4 环回/私网/链路本地/CGNAT（`100.64.0.0/10`）/`0.0.0.0/8`/多播/保留段、IPv6 环回/未指定/链路本地（`fe80::/10`）/ULA（`fc00::/7`）/IPv4 映射地址（`[::ffff:127.0.0.1]`）以及 `localhost` / `*.localhost` / `*.local` / `*.internal`，同时不误杀以 `fc`/`fd` 开头的合法公网域名；底层 HTTP 客户端启用逐跳重定向校验策略，阻断 3xx 跳转至内网/元数据地址。
+1. **SSRF 统一防护**：`GET /api/proxy/image`、`GET /api/proxy/audio`、`POST /api/playback/resolve`（音频流探测）、`POST /api/plugins/install-url` 与 `GET /api/plugin-repos/fetch` 统一校验安全外部地址，严格拦截非 `http/https`、IPv4 环回/私网/链路本地/CGNAT（`100.64.0.0/10`）/`0.0.0.0/8`/多播/保留段、IPv6 环回/未指定/链路本地（`fe80::/10`）/ULA（`fc00::/7`）/IPv4 映射地址（`[::ffff:127.0.0.1]`）以及 `localhost` / `*.localhost` / `*.local` / `*.internal`，同时不误杀以 `fc`/`fd` 开头的合法公网域名；底层 HTTP 客户端同时启用 DNS 解析后置 IP 校验（阻断公网域名指向内网/回环与 DNS Rebinding，放行显式代理主机）与逐跳重定向校验策略，阻断 3xx 跳转至内网/元数据地址。
 2. **本地目录安装开关**：`POST /api/plugins/install-dir` 默认返回 `403 Forbidden`，仅在显式设置 `CODA_ALLOW_DEV_INSTALL_DIR=1` 时开放。
 3. **布尔查询参数归一化**：`refresh`、`summary`、`delta`、`countOnly`、`allowCrossSourceFallback` 统一接受 `1`/`0`、`true`/`false`、`yes`/`no`、`on`/`off`（大小写不敏感）。
 4. **会话代次隔离（`409 Conflict`）**：所有携带账号态的媒体/喜爱/详情/播放接口在请求前快照 `Scope`；若请求在途发生登录/切号/登出/插件变更，拒绝写入缓存并返回 `409 Conflict`（`{"error": "..."}`）。
@@ -35,7 +35,7 @@
 
 | Method | Path | 参数（Query / Body） | 响应与状态码 |
 | --- | --- | --- | --- |
-| `GET` | `/api/health` | 无 | `200` 完整 26 字段健康与能力探测 JSON：`ok`、`name`、`engine`（`"rust-quickjs"`）、`version`、特性标志（`pluginOnlyMode`、`pluginHubV1`、`alwaysProxyAudio`、`catalogDetail`、`recommendShelves`、`recommendStream`、`commentTotals`、`hotSearch`、`networkProxy`、`nativeAuthV2`、`playlistGrouping`、`strictSourcePlayback`、`pagedLibrary`、`sortedFavorites`、`strictSourceDetail`、`platformProfiles`、`imageResize`、`trackComments`）、运行计数（`builtinPlatformCount: 0`、`pluginCount`、`residentPluginCount`、`sourceCount`、`lxSourceCount`） |
+| `GET` | `/api/health` | 无 | `200` 完整 27 字段健康与能力探测 JSON：`ok`、`name`、`engine`（`"rust-quickjs"`）、`version`、特性标志（`pluginOnlyMode`、`pluginHubV1`、`alwaysProxyAudio`、`catalogDetail`、`recommendShelves`、`recommendStream`、`commentTotals`、`hotSearch`、`networkProxy`、`nativeAuthV2`、`playlistGrouping`、`strictSourcePlayback`、`pagedLibrary`、`sortedFavorites`、`strictSourceDetail`、`platformProfiles`、`imageResize`、`trackComments`）、运行计数（`builtinPlatformCount: 0`、`pluginCount`、`residentPluginCount`、`sourceCount`、`lxSourceCount`） |
 | `GET` | `/api/bootstrap` | Query: `refresh?: bool` | `200` `{ configured, stale, discoveryMode, discoveryTopic, repoUrl, catalogName, disclaimerAccepted, connectedCount, availablePlatforms[], error? }`（离线时尽量回退缓存并标记 `stale: true`） |
 | `POST` | `/api/bootstrap/config` | Body: `{ repoUrl?: string, reset?: bool }` | `200` 更新后的目录结构；`400` URL/深链非法；`502` 拉取目录失败；`500` 写盘失败 |
 | `POST` | `/api/bootstrap/disclaimer` | Body: `{ accepted?: bool=true }` | `200` `{ ok, disclaimerAccepted }`；`500` 写盘失败 |
@@ -136,7 +136,7 @@
 | Method | Path | 参数（Path / Body） | 响应与状态码 |
 | --- | --- | --- | --- |
 | `GET` | `/api/auth/summary` | 无 | `200` `{ platforms: [{ source, auth }] }`（并发 4 路汇总全部已安装平台） |
-| `GET` | `/api/sources/{id}/auth/state` | Path: `id` | `200` 平台鉴权能力与当前会话对象（含 `qrChannels`、`profile`、`membership`、`updatedAt`）；`404` 未安装 |
+| `GET` | `/api/sources/{id}/auth/state` | Path: `id` | `200` 平台鉴权能力与当前会话对象（含 `qrChannels`、`profile`、`membership`、`updatedAt`；若请求在途发生切号/登出竞态，返回 2 字段退化对象 `{ enabled, loggedIn: false }`）；`404` 未安装 |
 | `POST` | `/api/sources/{id}/auth/qr/create` | Path: `id`；Body?: `{ channel?: string }` | `200` `{ key, url, imageBase64, imageDataUrl, qrSvg, prompt }`（`imageDataUrl` 自动按图片魔数输出 `image/jpeg` / `image/webp` / `image/gif` / `image/png`）；`400` 失败 |
 | `POST` | `/api/sources/{id}/auth/qr/poll` | Path: `id`；Body: `{ key }` | `200` `{ status, nickname, message, profile?, membership? }`；`400` 失败 |
 | `POST` | `/api/sources/{id}/auth/qr/cancel` | Path: `id`；Body: `{ key }` | `200` `{ ok: true }` |
@@ -179,10 +179,10 @@
 | --- | --- | --- | --- |
 | `GET` | `/api/network/proxy` | 无（后台 `spawn_blocking` 探测系统代理，不阻塞异步线程） | `200` `{ config, detectedSystemProxy, effectiveProxy, active }`；`config` 严格脱敏（`password: ""`、`hasPassword: bool`、`maskedPassword: "********" \| ""`），绝不返回明文密码 |
 | `PUT` | `/api/network/proxy` | Body: `{ mode, protocol, host, port, username?, password?, clearPassword?, scope }`（同用户名下回传空串或 `"********"` 时自动保留已存密码） | `200` `{ ok, config(脱敏), detectedSystemProxy, effectiveProxy, active, message }`；`400` 配置非法（错误信息中的代理凭据同样脱敏） |
-| `POST` | `/api/network/proxy/test` | Body?: `NetworkProxyConfig` | `200` `{ ok, effectiveProxy(脱敏), checks[3] }`；`400` 配置非法 |
+| `POST` | `/api/network/proxy/test` | Body?: `NetworkProxyConfig`（同用户名下回传空串或 `"********"` 时复用已存密码；后台 `spawn_blocking` 探测系统代理） | `200` `{ ok, effectiveProxy(脱敏), checks[3] }`；`400` 配置非法 |
 | `GET` | `/api/sync` | 无 | `200` `{ snapshot: Value \| null }` |
 | `PUT` | `/api/sync` | Body: `{ snapshot: { version: 1, ... } }` | `200` `{ ok: true, updatedAt }`；`400` 格式无效；`500` 写盘失败 |
 | `GET` | `/api/update/check` | Query: `platform?="windows"`, `currentVersion?`, `delta?: bool=false` | `200` `{ ok, status, currentVersion, latestVersion, hasUpdate, assetName, assetUrl, assetSize, assetSha256?, hotUpdateSupported, message, ... }`；`502` 元数据解析失败 |
 | `POST` | `/api/update/download` | Body: `{ url, assetName, version? }` | `200` `{ ok, state: "downloading", assetName, targetPath }`；`403` 未在已校验发行清单；`409` 下载中；`500` 建目录失败 |
 | `GET` | `/api/update/status` | 无 | `200` `UpdateDownloadStatus`（`state`、`version`、`assetName`、`downloadedBytes`、`totalBytes`、`percent`、`filePath`、`sha256`、`message`） |
-| `POST` | `/api/update/hot-refresh` | 无 | `200` `{ ok, version, refreshedAt, activePlatforms, message }` |
+| `POST` | `/api/update/hot-refresh` | 无 | `200` `{ ok, version, refreshedAt, activePlatforms, message }`（当前为轻量状态回显占位接口，返回运行版本与活跃平台计数，不执行插件热重载） |
