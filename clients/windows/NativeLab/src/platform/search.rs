@@ -71,6 +71,8 @@ impl Host {
         if blurred {
             m.mosaic.cancel_hot();
             m.mosaic.suggest.dismiss();
+        } else if focus_changed || m.mosaic.suggest.dismissed {
+            m.mosaic.suggest.on_focus();
         }
         let is_composing = composing(field.hwnd);
         let text_len = GetWindowTextLengthW(field.hwnd);
@@ -158,6 +160,7 @@ impl Host {
             if let Some(f) = self.field.as_ref() {
                 let _ = SetFocus(Some(f.hwnd));
             }
+            m.mosaic.suggest.on_focus();
             return true;
         }
         self.field = None;

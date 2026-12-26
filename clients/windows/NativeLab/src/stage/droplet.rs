@@ -1,6 +1,6 @@
 // 播放大屏按需凝结液态玻璃水珠：有界 320ms 黏性形变状态机与统一深浅液态玻璃合成。
 use super::{
-    dock::{draw_ellipsis, quality_trigger_width, tools_has_active_indicator},
+    dock::{draw_ellipsis, quality_trigger_width},
     droplet_content::{render_quality_droplet, render_tools_droplet, render_volume_droplet},
     layout::StageLayout,
     theme::Theme,
@@ -286,7 +286,6 @@ pub(super) fn render_droplet(
                 fg,
                 fg_a * orb_a,
                 light,
-                tools_has_active_indicator(m),
                 false,
             );
         }

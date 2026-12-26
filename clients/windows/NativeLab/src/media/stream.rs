@@ -209,6 +209,7 @@ impl Media {
         }
         let keep = |i: &usize| !retired.contains(i);
         self.queue.retain(keep);
+        self.shuffle.retain(keep);
         self.cloud_likes.retain(keep);
         self.favorites.retain(keep);
         self.favorite_meta.retain(|i, _| keep(i));

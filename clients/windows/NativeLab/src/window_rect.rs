@@ -302,7 +302,9 @@ pub fn remember_controls(m: &crate::model::Model) {
             }
             if matches!(
                 a,
-                Action::Pan | Action::Do(Cmd::Block | Cmd::Maximize | Cmd::LyricArea)
+                Action::Pan
+                    | Action::WallAlbum(_)
+                    | Action::Do(Cmd::Block | Cmd::Maximize | Cmd::LyricArea)
             ) {
                 continue;
             }

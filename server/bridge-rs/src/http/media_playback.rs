@@ -2,8 +2,8 @@
 
 pub(crate) use super::media_match::{is_suspiciously_short_audio_bytes, score_cross_match_candidate};
 use super::media_quality::{
-    build_platform_quality_tiers, classify_unavailable_error, qualities_from_profile,
-    sanitize_unplayable_message,
+    build_platform_quality_tiers, classify_unavailable_for_auth, qualities_from_profile,
+    sanitize_unplayable_message, sanitize_unplayable_message_for_auth,
 };
 use super::BridgeState;
 use crate::domain::models::{extract_artist_text, PluginEnableMode};
@@ -157,13 +157,14 @@ async fn resolve_from_single_plugin(
     if !rt.capabilities.iter().any(|c| c == "playback.audio@1") {
         return Err(("unavailable", format!("{} 未提供音频播放能力", rt.name)));
     }
+    let logged_in = st.auth_store.get(source_id).is_some();
     let mut tiers = if best_available {
         let vip = st.auth_store.get(source_id).and_then(|s| s.membership)
             .is_some_and(|membership| membership["isVip"] == true);
         let candidates = super::media_quality::preferred_tiers(rt.profile.as_ref(), requested, vip);
         if !vip && candidates.as_ref().is_some_and(Vec::is_empty)
             && super::media_quality::preferred_tiers(rt.profile.as_ref(), requested, true).is_some_and(|v| !v.is_empty()) {
-            return Err(("vip_required", format!("{} 当前可选音质需要平台会员", rt.name)));
+            return Err(("vip_required", "该曲目需平台 VIP 权限".to_string()));
         }
         candidates.unwrap_or_else(|| build_platform_quality_tiers(None, requested, true))
     } else {
@@ -218,13 +219,17 @@ async fn resolve_from_single_plugin(
                         .and_then(Value::as_str)
                         .or_else(|| audio.get("message").and_then(Value::as_str))
                         .unwrap_or("unavailable");
-                    let (code, default_msg) = classify_unavailable_error(raw, &rt.name);
-                    let msg = audio
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.trim().is_empty())
-                        .map(|s| sanitize_unplayable_message(s, &rt.name))
-                        .unwrap_or(default_msg);
+                    let (code, default_msg) = classify_unavailable_for_auth(raw, &rt.name, logged_in);
+                    let msg = if matches!(code, "vip_required" | "copyright_restricted" | "region_locked" | "login_required" | "network_error" | "drm_protected") {
+                        default_msg
+                    } else {
+                        audio
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| sanitize_unplayable_message_for_auth(s, &rt.name, logged_in))
+                            .unwrap_or(default_msg)
+                    };
                     if best_available && matches!(code, "vip_required" | "quality_unsupported") {
                         denied = Some((code, msg));
                         continue;
@@ -273,7 +278,7 @@ async fn resolve_from_single_plugin(
             Ok(Err(e)) => {
                 consecutive_timeouts = 0;
                 if best_available {
-                    let (code, msg) = classify_unavailable_error(&e, &rt.name);
+                    let (code, msg) = classify_unavailable_for_auth(&e, &rt.name, logged_in);
                     if matches!(
                         code,
                         "drm_protected" | "copyright_restricted" | "region_locked" | "login_required"
@@ -298,7 +303,7 @@ async fn resolve_from_single_plugin(
     if let Some(error) = denied {
         return Err(error);
     }
-    Err(classify_unavailable_error(last_err.as_deref().unwrap_or(""), &rt.name))
+    Err(classify_unavailable_for_auth(last_err.as_deref().unwrap_or(""), &rt.name, logged_in))
 }
 
 fn decorate_matched_audio(audio: &mut Value, cand_id: &str, cand_name: &str, hit: &Value) {
@@ -463,6 +468,7 @@ fn unavailable_resp(
     source_name: &str,
     reason: &str,
     message: String,
+    logged_in: bool,
     qualities: &[Value],
 ) -> Response {
     (
@@ -470,6 +476,7 @@ fn unavailable_resp(
         Json(json!({
             "status": "unavailable",
             "reason": reason,
+            "loggedIn": logged_in,
             "error": message,
             "message": message,
             "sourceId": source_id,
@@ -537,7 +544,7 @@ pub(crate) async fn resolve_playback(
                     return session.respond(lx_audio, session.primary.clone(), None);
                 }
             }
-            return unavailable_resp(source_id, &source_name, reason, message, &available_qualities);
+            return unavailable_resp(source_id, &source_name, reason, message, st.auth_store.get(source_id).is_some(), &available_qualities);
         }
         Err(err) => Some(err),
     };
@@ -583,5 +590,5 @@ pub(crate) async fn resolve_playback(
     let (reason, message) = primary_err.unwrap_or_else(|| {
         ("unavailable", sanitize_unplayable_message("", &source_name))
     });
-    unavailable_resp(source_id, &source_name, reason, message, &available_qualities)
+    unavailable_resp(source_id, &source_name, reason, message, st.auth_store.get(source_id).is_some(), &available_qualities)
 }

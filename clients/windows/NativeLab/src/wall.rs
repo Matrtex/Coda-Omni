@@ -29,6 +29,45 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
+/// 专辑墙顶部专属窗口拖动条高度（与 window_rect::CAPTION_HEIGHT 保持一致，杜绝唱片磁贴透出）。
+pub(crate) const TOP_DRAG_H: f32 = 36.0;
+
+/// 判断搜索专辑墙上的指针是否位于任何前景控件/浮层之上（命中则禁止向底层唱片墙透传悬停态）。
+pub(crate) fn wall_hover_occluded(m: &Model, scene_w: f32, scene_h: f32, pt: (f32, f32)) -> bool {
+    let (x, y) = pt;
+    if x < 240. || y < TOP_DRAG_H {
+        return true;
+    }
+    if m.stage.open || m.shell.panel.is_some() || m.wave.is_some() {
+        return true;
+    }
+    if m.shell.area.is_some_and(|r| inside(r, x, y)) {
+        return true;
+    }
+    let pill = hub::search_pill_rect(scene_w);
+    if inside(pill, x, y) {
+        return true;
+    }
+    let scope = hub::scope_rect(scene_w, pill);
+    if inside(scope, x, y) {
+        return true;
+    }
+    if m.mosaic.hot_strip_contains(x, y) || m.mosaic.suggest.contains(x, y) {
+        return true;
+    }
+    if m.mosaic.count > 0 && inside(hub::shuffle_rect(scene_w, scene_h), x, y) {
+        return true;
+    }
+    let bar = m
+        .shell
+        .bar
+        .unwrap_or_else(|| crate::widgets::bar_rect(scene_w, scene_h));
+    if inside(bar, x, y) {
+        return true;
+    }
+    false
+}
+
 impl Paint {
     pub(crate) fn fade_top(&self, area: Rect, light: bool, wall: bool) -> Result<()> {
         let color = if light { 0xfafafb } else { 0x0b0b0d };
@@ -176,21 +215,25 @@ impl Mosaic {
 impl Scene {
     pub fn wall(&mut self, m: &mut Model) -> Result<()> {
         m.prepare_wall();
-        let area = rect(240., 0., self.w - 240., self.h);
+        let pal = SearchHubPalette::for_theme(m.light);
+        let full_area = rect(240., 0., self.w - 240., self.h);
+        let grid_area = rect(240., TOP_DRAG_H, self.w - 240., (self.h - TOP_DRAG_H).max(0.));
         if m.mosaic.count > 0 {
-            m.register(area, Action::Pan);
-            self.p.clip(area);
-            self.tiles(m, area)?;
+            m.register(grid_area, Action::Pan);
+            self.p.clip(grid_area);
+            self.tiles(m, grid_area)?;
             self.p.unclip();
         } else {
             let loading = m.media.importing || (!m.mosaic.library_only && m.online.loading_wall());
             if loading {
-                self.p.loading_full(m, area, "正在加载专辑墙…", "")?;
+                self.p.loading_full(m, grid_area, "正在加载专辑墙…", "")?;
+            } else if m.mosaic.library_only {
+                self.draw_library_wall_empty(m, grid_area)?;
             } else {
                 let mid = self.h * 0.50 - 56.;
                 self.p.text(
                     "输入歌曲、歌手或专辑名开始检索",
-                    rect(area.left, mid, self.w - 240., 32.),
+                    rect(full_area.left, mid, self.w - 240., 32.),
                     17.,
                     Center,
                     ink(m),
@@ -198,7 +241,7 @@ impl Scene {
                 )?;
                 self.p.text(
                     "支持跨平台聚合搜索与本地资料库即时检索",
-                    rect(area.left, mid + 36., self.w - 240., 24.),
+                    rect(full_area.left, mid + 36., self.w - 240., 24.),
                     12.5,
                     Center,
                     ink(m),
@@ -206,18 +249,67 @@ impl Scene {
                 )?;
             }
         }
+        // 顶部专属不透明窗口拖动条（0..36 DIP）：彻底隔离唱片磁贴，右上角窗口三键将绘制于其上。
+        self.p
+            .fill(rect(240., 0., self.w - 240., TOP_DRAG_H), 0., pal.fade_rgb, 1.);
+        self.p.fill(
+            rect(240., TOP_DRAG_H - 0.8, self.w - 240., 0.8),
+            0.,
+            ink(m),
+            if m.light { 0.04 } else { 0.06 },
+        );
         m.request_albums();
         self.search_controls(m, false)
+    }
+
+    fn draw_library_wall_empty(&mut self, m: &mut Model, area: Rect) -> Result<()> {
+        let c = ink(m);
+        let w = area.right - area.left;
+        let cx = area.left + w * 0.5;
+        let mid = (area.top + area.bottom) * 0.48 - 44.;
+        self.p.text(
+            "你的资料库还没有曲目或歌单",
+            rect(area.left + 24., mid, (w - 48.).max(160.), 30.),
+            17.5,
+            CenterBold,
+            c,
+            0.92,
+        )?;
+        self.p.text(
+            "导入本地音乐或登录音乐平台后，收藏、最近播放与云歌单会显示在这里",
+            rect(area.left + 24., mid + 34., (w - 48.).max(160.), 22.),
+            12.5,
+            Center,
+            c,
+            0.56,
+        )?;
+        let by = mid + 72.;
+        crate::widgets::primary(
+            &self.p,
+            m,
+            rect(cx - 122., by, 116., 34.),
+            "导入本地音乐",
+            crate::shell::Cmd::Files,
+        )?;
+        self.material_button(
+            m,
+            rect(cx + 6., by, 116., 34.),
+            "去登录同步",
+            crate::shell::Cmd::Go(crate::model::Page::Sources),
+            crate::glass::Variant::Standalone,
+        )?;
+        Ok(())
     }
 
     fn tiles(&self, m: &mut Model, area: Rect) -> Result<()> {
         let (dx, dy) = (m.wall.0 - 36., m.wall.1 + 108.);
         let pal = SearchHubPalette::for_theme(m.light);
+        let occluded = wall_hover_occluded(m, self.w, self.h, m.cursor);
         let w = &mut m.mosaic;
-        let first_row = (-dy / TILE).floor() as i32;
+        let first_row = ((area.top - dy) / TILE).floor() as i32;
         let last_row = ((self.h - dy) / TILE).floor() as i32;
         let vis_cols = ((area.right - area.left) / TILE).ceil().max(1.) as usize + 2;
-        let vis_rows = (self.h / TILE).ceil().max(1.) as usize + 1;
+        let vis_rows = ((area.bottom - area.top) / TILE).ceil().max(1.) as usize + 1;
         let vis_cells = vis_cols.saturating_mul(vis_rows);
         if w.count < vis_cells && w.pool.len() > w.count {
             w.count = w.pool.len().min(vis_cells.max(w.count));
@@ -232,8 +324,7 @@ impl Scene {
                     && x <= self.w + TILE * 2.
             });
         }
-        let allow_hover =
-            w.glide.hovering && m.wave.is_none() && !m.stage.open && m.shell.panel.is_none();
+        let allow_hover = w.glide.hovering && !occluded;
         let mut hover = None;
         let mut caption_draw: Option<(Rect, usize, bool)> = None;
         for row in first_row..=last_row {
@@ -248,8 +339,8 @@ impl Scene {
                 let hit = Rect {
                     left: r.left.max(area.left),
                     right: r.right.min(area.right),
-                    top: r.top.max(0.),
-                    bottom: r.bottom.min(self.h),
+                    top: r.top.max(area.top),
+                    bottom: r.bottom.min(area.bottom),
                 };
                 if hit.left >= hit.right || hit.top >= hit.bottom {
                     continue;

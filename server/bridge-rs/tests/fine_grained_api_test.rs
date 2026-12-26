@@ -198,7 +198,7 @@ module.exports.activate = function (coda) {
         .unwrap();
     assert_eq!(
         detail["meta"]["coverUrl"],
-        "https://is1-ssl.mzstatic.com/image/thumb/a/600x600bb.jpg"
+        "https://is1-ssl.mzstatic.com/image/thumb/a/1000x1000bb.jpg"
     );
     assert_eq!(detail["meta"]["description"], "专辑简介");
     assert_eq!(detail["meta"]["bio"], "专辑简介");

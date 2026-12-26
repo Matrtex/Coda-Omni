@@ -1,7 +1,7 @@
 // 在预乘透明位图上用 DirectWrite 和 Direct2D 绘制原版双色桌面歌词与玻璃工具条。
 
 use crate::{
-    glass, glyphs,
+    glyphs,
     paint::{rgba, transform},
 };
 use windows::{
@@ -155,9 +155,22 @@ fn label(factory: &IDWriteFactory, text: &str, size: f32, width: f32) -> Result<
     }
 }
 
+/// 锁定态驻留浮现的解锁开锁图标路径（24×24 坐标系，与原生矢量风格一致）。
+const UNLOCK_ICON_PATH: &str = concat!(
+    "M 8,10 V 7.5 C 8,5.0 10.0,3.2 12.4,3.2 C 14.5,3.2 16.2,4.6 16.6,6.6 ",
+    "L 14.7,7.0 C 14.4,5.9 13.5,5.1 12.4,5.1 C 11.0,5.1 9.9,6.1 9.9,7.5 V 10 ",
+    "H 17.5 C 18.6,10 19.5,10.9 19.5,12 V 19 C 19.5,20.1 18.6,21 17.5,21 ",
+    "H 6.5 C 5.4,21 4.5,20.1 4.5,19 V 12 C 4.5,10.9 5.4,10 6.5,10 H 8 Z ",
+    "M 12,13.6 C 11.1,13.6 10.4,14.3 10.4,15.2 C 10.4,15.8 10.7,16.3 11.2,16.6 ",
+    "V 18.2 H 12.8 V 16.6 C 13.3,16.3 13.6,15.8 13.6,15.2 C 13.6,14.3 12.9,13.6 12,13.6 Z"
+);
+
 pub(super) struct Frame {
     pub progress: f32,
     pub hover: f32,
+    pub unlock_alpha: f32,
+    pub unlock_hover: bool,
+    pub unlock_press: bool,
     pub playing: bool,
     pub light: bool,
     pub pressed: u8,
@@ -197,7 +210,7 @@ impl Canvas {
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let scale = dpi as f32 / 96.;
             let buffer = Bitmap::new((limit * scale).ceil() as i32, (124. * scale).ceil() as i32)?;
-            let icons = [
+            let mut icons: Vec<(ID2D1PathGeometry, f32)> = [
                 ("prev", 13.),
                 ("play", 14.5),
                 ("next", 13.),
@@ -215,6 +228,7 @@ impl Canvas {
                 Ok((glyphs::path(&d2d, d)?, size))
             })
             .collect::<Result<_>>()?;
+            icons.push((glyphs::path(&d2d, UNLOCK_ICON_PATH)?, 13.5));
             Ok(Self {
                 contours: crate::paint::Contours::new(d2d),
                 primary: label(&factory, "", 30., limit)?,
@@ -299,55 +313,42 @@ impl Canvas {
         let h = f.hover;
         let t = &self.target;
         let pill = |x, y, w, h, r| self.contours.get(crate::paint::rect(x, y, w, h), r);
-        let outer = pill(4., 2., self.width - 8., self.height - 4., 16.)?;
         unsafe {
-            // 极低透明度仅保留歌词区域鼠标命中，锁定时由窗口样式真正穿透。
+            // 锁定态悬停驻留：仅在顶部居中呈现一枚轻量圆形解锁图标，不铺设整窗底板。
+            if f.unlock_alpha > 0.001 {
+                let ua = f.unlock_alpha.clamp(0., 1.);
+                let cx = self.width * 0.5;
+                let cy = 22.;
+                let btn = pill(cx - 14., cy - 14., 28., 28., 14.)?;
+                let bg = if f.unlock_press {
+                    0xd810141e
+                } else if f.unlock_hover {
+                    0xc8141824
+                } else {
+                    0xa612151e
+                };
+                t.FillGeometry(&btn, &self.solid(bg, ua)?, None);
+                t.DrawGeometry(&btn, &self.solid(0x34ffffff, ua)?, 0.85, None);
+                let (icon, size) = &self.icons[6];
+                let pen = self.solid(0xffffffff, 0.96 * ua)?;
+                let mut prior = windows_numerics::Matrix3x2::default();
+                t.GetTransform(&mut prior);
+                t.SetTransform(&(transform(*size / 24., cx - *size * 0.5, cy - *size * 0.5) * prior));
+                t.FillGeometry(icon, &pen, None);
+                t.SetTransform(&prior);
+                return Ok(());
+            }
+            let outer = pill(4., 2., self.width - 8., self.height - 4., 16.)?;
+            // 极低透明度仅保留未锁定时歌词区域鼠标命中，锁定时由窗口样式真正穿透。
             t.FillGeometry(&outer, &self.solid(0x01000000, 1.)?, None);
             if h < 0.001 {
                 return Ok(());
             }
-            let (bg, border) = if f.light {
-                (0x28f5f8ff, 0x42161b28)
-            } else {
-                (0x360e1320, 0x36ffffff)
-            };
-            t.FillGeometry(&outer, &self.solid(bg, h)?, None);
-            t.DrawGeometry(&outer, &self.solid(border, h)?, 0.85, None);
-            let x = self.width * 0.5 - 80.5;
-            let shape = pill(x, 7., 161., 30., 14.)?;
-            let style = glass::standalone(f.light);
-            let lens = glass::Lens::new([161., 30.], 14., f.light, glass::Variant::Standalone, 0.);
-            let [blur, depth, opacity, plate] = lens.shadow;
-            let shade = self.solid(0xff000000, 1. - (1. - opacity * plate * h).powf(1. / 12.))?;
-            for i in 0..12 {
-                let z = (i as f32 + 0.5) / 12.;
-                let delta = blur * 0.19 * (z / (1. - z)).ln() - 1.2;
-                let shadow = pill(
-                    x - delta,
-                    7. + depth - delta,
-                    161. + delta * 2.,
-                    30. + delta * 2.,
-                    14. + delta,
-                )?;
-                t.FillGeometry(&shadow, &shade, None);
-            }
-            let start = point(x, 7.);
-            let end = point(x + 161., 37.);
-            t.FillGeometry(
-                &shape,
-                &self.gradient(start, point(x, 37.), &style.face, h)?,
-                None,
-            );
-            t.FillGeometry(&shape, &self.gradient(start, end, &style.sheen, h)?, None);
-            t.DrawGeometry(
-                &shape,
-                &self.gradient(start, end, &style.rim, h)?,
-                0.85,
-                None,
-            );
-            let (ink, a) = glass::ink(f.light, false);
-            let pen = self.solid(ink | 0xff000000, a * h)?;
-            let hover_fill = if f.light { 0x18000000 } else { 0x24ffffff };
+            // 网易云风格一体化柔雾深色悬停底板：移除嵌套双层外框，内嵌集成顶栏按钮与柔和圆底反馈。
+            let backdrop = if f.light { 0x8e151822 } else { 0x9810131c };
+            t.FillGeometry(&outer, &self.solid(backdrop, h)?, None);
+            t.DrawGeometry(&outer, &self.solid(0x1cffffff, h)?, 0.75, None);
+            let pen = self.solid(0xffffffff, 0.92 * h)?;
             for (i, &dx) in super::layout::CENTERS.iter().enumerate() {
                 let idx = if i == 1 && f.playing { 5 } else { i };
                 let (icon, size) = &self.icons[idx];
@@ -357,13 +358,13 @@ impl Canvas {
                 if f.pressed == btn {
                     t.FillGeometry(
                         &pill(mid - radius, 22. - radius, radius * 2., radius * 2., radius)?,
-                        &self.solid(style.press, h)?,
+                        &self.solid(0x3affffff, h)?,
                         None,
                     );
                 } else if f.hovered == btn {
                     t.FillGeometry(
                         &pill(mid - radius, 22. - radius, radius * 2., radius * 2., radius)?,
-                        &self.solid(hover_fill, h)?,
+                        &self.solid(0x22ffffff, h)?,
                         None,
                     );
                 }
@@ -374,10 +375,11 @@ impl Canvas {
                 t.FillGeometry(icon, &pen, None);
                 t.SetTransform(&prior);
             }
+            let sep_x = self.width * 0.5 + 14.0;
             t.DrawLine(
-                point(x + 94., 15.5),
-                point(x + 94., 28.5),
-                &self.solid(ink | 0xff000000, 0.15 * h)?,
+                point(sep_x, 15.5),
+                point(sep_x, 28.5),
+                &self.solid(0xffffffff, 0.16 * h)?,
                 1.,
                 None,
             );

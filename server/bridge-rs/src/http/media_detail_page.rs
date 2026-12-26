@@ -555,7 +555,7 @@ mod tests {
         assert_eq!(m1["name"], "Midnights");
         assert_eq!(
             m1["coverUrl"],
-            "https://is1-ssl.mzstatic.com/image/thumb/a/600x600bb.jpg"
+            "https://is1-ssl.mzstatic.com/image/thumb/a/1000x1000bb.jpg"
         );
         assert_eq!(m1["description"], "Studio album");
         assert_eq!(m1["bio"], "Studio album");

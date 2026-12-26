@@ -73,10 +73,11 @@ impl Paint {
     }
     // 专辑墙和详情页共用同一张纹理。只要仍然驻留且清晰度满足就续用，避免每帧再查网络缓存。
     pub fn queue_remote(&self, online: &mut crate::online::Online, url: &str) -> usize {
-        self.queue_remote_inner(online, url, crate::online::CoverSize::Full, false)
+        self.queue_remote_inner(online, url, crate::online::CoverSize::Full, false, false)
     }
-    pub fn queue_remote_priority(&self, online: &mut crate::online::Online, url: &str) -> usize {
-        self.queue_remote_inner(online, url, crate::online::CoverSize::Full, true)
+    /// 歌手/专题宽幅 Hero 专用队列：强制高清原图、保留原始横竖比（最高 1024px）且与列表缩略图键隔离。
+    pub fn queue_remote_hero(&self, online: &mut crate::online::Online, url: &str) -> usize {
+        self.queue_remote_inner(online, url, crate::online::CoverSize::Full, true, true)
     }
     pub fn queue_remote_sized(
         &self,
@@ -84,7 +85,7 @@ impl Paint {
         url: &str,
         size: crate::online::CoverSize,
     ) -> usize {
-        self.queue_remote_inner(online, url, size, false)
+        self.queue_remote_inner(online, url, size, false, false)
     }
     pub fn queue_remote_sized_priority(
         &self,
@@ -92,7 +93,7 @@ impl Paint {
         url: &str,
         size: crate::online::CoverSize,
     ) -> usize {
-        self.queue_remote_inner(online, url, size, true)
+        self.queue_remote_inner(online, url, size, true, false)
     }
     fn queue_remote_inner(
         &self,
@@ -100,8 +101,12 @@ impl Paint {
         url: &str,
         size: crate::online::CoverSize,
         priority: bool,
+        hero: bool,
     ) -> usize {
         let mut hash = DefaultHasher::new();
+        if hero {
+            "hero\0".hash(&mut hash);
+        }
         url.hash(&mut hash);
         let id = hash.finish() as usize | (1usize << (usize::BITS - 1));
         if !url.is_empty() && !self.albums.pin_if_loaded_for(id, size.is_full()) {
@@ -111,7 +116,7 @@ impl Paint {
                 online.cover_sized(url, size)
             };
             if let Some(path) = path {
-                self.queue_path_inner(id, &path, priority, size.is_full());
+                self.queue_path_mode(id, &path, priority, size.is_full(), hero);
             } else if let Some(pending) = self.albums.pending_remote_log.borrow_mut().as_mut() {
                 pending.push(url.to_string());
             }
@@ -119,20 +124,21 @@ impl Paint {
         id
     }
     pub fn queue_path(&self, id: usize, path: &std::path::Path) {
-        self.queue_path_inner(id, path, false, true);
+        self.queue_path_mode(id, path, false, true, false);
     }
     pub fn queue_path_priority(&self, id: usize, path: &std::path::Path) {
-        self.queue_path_inner(id, path, true, true);
+        self.queue_path_mode(id, path, true, true, false);
     }
     pub fn queue_path_sized(&self, id: usize, path: &std::path::Path, hi_res: bool) {
-        self.queue_path_inner(id, path, false, hi_res);
+        self.queue_path_mode(id, path, false, hi_res, false);
     }
-    fn queue_path_inner(
+    fn queue_path_mode(
         &self,
         id: usize,
         path: &std::path::Path,
         priority: bool,
         hi_res: bool,
+        hero: bool,
     ) {
         if let Some(log) = self.albums.pin_log.borrow_mut().as_mut() {
             log.push(id);
@@ -150,7 +156,7 @@ impl Paint {
                 self.albums
                     .source
                     .borrow_mut()
-                    .request_upgrade(id, path, priority);
+                    .request_upgrade_mode(id, path, priority, hero);
             }
             return;
         }
@@ -162,7 +168,9 @@ impl Paint {
             .borrow_mut()
             .insert(id, (path_hash, hi_res));
         let mut src = self.albums.source.borrow_mut();
-        if priority {
+        if hero {
+            src.request_hero(id, path);
+        } else if priority {
             src.request_priority(id, path);
         } else {
             src.request(id, path);
@@ -196,7 +204,13 @@ impl Paint {
             if !wanted.contains(&id) {
                 continue;
             }
-            let reduction = if id == m.index() || (id >> 62) == 1 {
+            let (path_hash, hi_res) = self
+                .albums
+                .pending_meta
+                .get_mut()
+                .remove(&id)
+                .unwrap_or((0, true));
+            let reduction = if hi_res || id == m.index() || (id >> 62) == 1 {
                 1
             } else {
                 let n = wanted.len().max(1);
@@ -206,12 +220,6 @@ impl Paint {
             let cover = upload(&self.dc, preview.as_ref().unwrap_or(&pixels))?;
             let size = unsafe { cover.GetPixelSize() };
             let bytes = size.width as usize * size.height as usize * 4;
-            let (path_hash, hi_res) = self
-                .albums
-                .pending_meta
-                .get_mut()
-                .remove(&id)
-                .unwrap_or((0, true));
             self.albums.loaded.insert(
                 id,
                 Entry {
@@ -494,7 +502,7 @@ pub(crate) fn upload(dc: &ID2D1DeviceContext, p: &Pixels) -> Result<ID2D1Bitmap1
         width: p.width,
         height: p.height,
     };
-    assert!(p.width > 0 && p.height > 0 && p.width <= 512 && p.height <= 512);
+    assert!(p.width > 0 && p.height > 0 && p.width <= 1024 && p.height <= 1024);
     assert_eq!(p.bgra.len(), (p.width * p.height * 4) as usize);
     unsafe { dc.CreateBitmap(size, Some(p.bgra.as_ptr().cast()), p.width * 4, &props) }
 }

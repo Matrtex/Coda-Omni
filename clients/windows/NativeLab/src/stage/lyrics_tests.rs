@@ -369,49 +369,78 @@ fn warp_wrapped_lyrics_measure_cache_and_render_cjk_english_without_clip() -> Re
 
 #[test]
 fn stage_lyrics_loading_transitions_cleanly_to_loaded_or_unavailable() {
-    use crate::online::Song;
+    use crate::{model::LyricsState, online::Song};
     let mut m = Model::new();
-    m.media.tracks.push(Track {
-        path: std::path::PathBuf::new(),
-        title: "形容".into(),
-        artist: "沈以诚".into(),
-        album: "大新闻".into(),
-        duration: 269.0,
-    });
-    m.media.queue = vec![0];
-    m.media.current = 0;
+    m.online.ready = true;
     let mut song = Song::default();
     song.source = "kugou".into();
     song.id = "song-1".into();
     song.title = "形容".into();
-    m.shell.streams.insert(0, song);
+    let id0 = m.media.prepare_stream(
+        "5:kugou:song-1",
+        Track {
+            path: std::path::PathBuf::new(),
+            title: "形容".into(),
+            artist: "沈以诚".into(),
+            album: "大新闻".into(),
+            duration: 269.0,
+        },
+    );
+    let mut song2 = Song::default();
+    song2.source = "kugou".into();
+    song2.id = "song-2".into();
+    song2.title = "纯音乐".into();
+    let id1 = m.media.prepare_stream(
+        "5:kugou:song-2",
+        Track {
+            path: std::path::PathBuf::new(),
+            title: "纯音乐".into(),
+            artist: "无词".into(),
+            album: "专辑".into(),
+            duration: 180.0,
+        },
+    );
+    m.media.queue = vec![id0, id1];
+    m.media.current = id0;
+    m.shell.streams.insert(id0, song.clone());
+    m.shell.streams.insert(id1, song2.clone());
+    let key0 = m.track_lyrics_key(id0);
+    let key1 = m.track_lyrics_key(id1);
 
-    // 1. 起播解析或异步歌词请求进行中时，必须进入 Loading 态（渲染“正在加载歌词…”）。
-    m.shell.resolve = Some((0, None));
-    assert!(m.lyrics_loading());
+    // 1. 切到在线曲目瞬间（甚至在 resolve/lyrics 请求发起之前）即进入 Loading(key)，绝不闪现“暂无同步歌词”。
+    assert_eq!(m.lyrics_state(), LyricsState::Loading(key0.clone()));
     assert_eq!(lyrics::empty_state(&m, true), lyrics::LyricsEmptyState::Loading);
 
+    // 2. 起播解析与异步歌词请求进行中均稳定保持 Loading(key)。
+    m.shell.resolve = Some((id0, None));
+    assert_eq!(m.lyrics_state(), LyricsState::Loading(key0.clone()));
     m.shell.resolve = None;
     m.online.set_lyrics_loading_for_test(true);
-    assert!(m.lyrics_loading());
-    assert_eq!(lyrics::empty_state(&m, true), lyrics::LyricsEmptyState::Loading);
+    assert_eq!(m.lyrics_state(), LyricsState::Loading(key0.clone()));
 
-    // 2. 歌词到达后立即退出 Loading 态，交由正常同步歌词渲染。
+    // 3. 歌词到达后立即进入 Ready 态。
     m.media.lyrics = vec![(0.0, "像海风吹过".into())];
+    assert_eq!(m.lyrics_state(), LyricsState::Ready);
     assert!(!m.lyrics_loading());
 
-    // 3. 切到下一首无词曲目且异步歌词结算为空/失败后，才显示“暂无同步歌词”。
+    // 4. 切到下一首无词曲目：在线接口尚未结算前始终保持 Loading(key1)，绝不提前闪出“暂无同步歌词”。
+    m.media.current = id1;
     m.media.lyrics.clear();
     m.online.set_lyrics_loading_for_test(false);
-    assert!(!m.lyrics_loading());
+    assert_eq!(m.lyrics_state(), LyricsState::Loading(key1.clone()));
+    assert_eq!(lyrics::empty_state(&m, true), lyrics::LyricsEmptyState::Loading);
+
+    // 5. 仅当该曲目的在线 /api/lyrics/resolve 显式结算为空/失败后，才转入 Empty(key1) 显示“暂无同步歌词”。
+    m.online.mark_lyrics_settled_for_test(&song2);
+    assert_eq!(m.lyrics_state(), LyricsState::Empty(key1.clone()));
     assert_eq!(
         lyrics::empty_state(&m, true),
         lyrics::LyricsEmptyState::Unavailable
     );
 
-    // 音质切换（quality=Some）不会让无词曲目误闪“正在加载歌词…”。
-    m.shell.resolve = Some((0, Some("lossless".into())));
-    assert!(!m.lyrics_loading());
+    // 6. 音质切换（quality=Some）不会让已结算无词曲目误闪“正在加载歌词…”。
+    m.shell.resolve = Some((id1, Some("lossless".into())));
+    assert_eq!(m.lyrics_state(), LyricsState::Empty(key1));
     assert_eq!(
         lyrics::empty_state(&m, true),
         lyrics::LyricsEmptyState::Unavailable

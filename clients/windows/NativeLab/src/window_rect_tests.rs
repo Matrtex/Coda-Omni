@@ -275,3 +275,43 @@ fn caption_drag_strip_carves_out_back_button_and_stage_collapse_chevron() {
         }
     }
 }
+
+#[test]
+fn search_wall_top_row_album_tiles_never_hijack_caption_drag_strip() {
+    let mut m = crate::model::Model::new();
+    m.page = crate::model::Page::Wall;
+    let layout = FrameLayout::new(1300, 840, 96, true, false);
+    let ins = layout.inset_dip;
+    let slots = crate::sidebar::caption_slots(layout.content_w_dip, false, 1.0);
+    // 即使旧路径向顶部 0..36 DIP 注册了 WallAlbum 热点，remember_controls 也必须忽略它并保留窗口拖拽。
+    for i in 0..7 {
+        let x = 240. + i as f32 * 164.;
+        m.hotspots.push((
+            crate::paint::rect(x, 0., 164., 149.4),
+            crate::model::Action::WallAlbum(i),
+        ));
+    }
+    m.hotspots.push((
+        slots.max,
+        crate::model::Action::Do(crate::shell::Cmd::Maximize),
+    ));
+    m.hotspots.push((
+        slots.close,
+        crate::model::Action::Do(crate::shell::Cmd::Close),
+    ));
+    remember_controls(&m);
+    let state = CAPTION.get();
+    for lx in [260., 480., 760., 1020.] {
+        assert_eq!(
+            control_hit(layout, (lx + ins, 20. + ins), false, state),
+            HTCAPTION,
+            "搜索专辑墙顶部拖动区 x={lx} 不得被 WallAlbum 劫持"
+        );
+    }
+    let max_cx = (slots.max.left + slots.max.right) * 0.5;
+    let max_cy = (slots.max.top + slots.max.bottom) * 0.5;
+    assert_eq!(
+        control_hit(layout, (max_cx + ins, max_cy + ins), false, state),
+        HTMAXBUTTON
+    );
+}

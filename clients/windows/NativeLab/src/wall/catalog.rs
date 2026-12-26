@@ -216,8 +216,21 @@ fn album_identity_key(title: &str, artist: &str) -> (String, String) {
 fn fingerprint(m: &Model) -> u64 {
     let mut h = DefaultHasher::new();
     let local = m.mosaic.library_only;
-    (m.media.revision, m.count(), m.media.favorites.len(), local).hash(&mut h);
-    if !local {
+    (
+        m.media.revision,
+        m.count(),
+        m.media.favorites.len(),
+        m.media.history.len(),
+        m.media.playlists.len(),
+        m.shell.streams.len(),
+        local,
+    )
+        .hash(&mut h);
+    if local {
+        for s in m.online.shelves.iter().filter(|s| s.account && s.kind == "playlist").take(64) {
+            (&s.id, &s.source, &s.cover, &s.name).hash(&mut h);
+        }
+    } else {
         m.online.selected.hash(&mut h);
         for list in [&m.online.shelves, &m.online.discovery] {
             list.len().hash(&mut h);
@@ -229,7 +242,6 @@ fn fingerprint(m: &Model) -> u64 {
         for s in m.online.recommend.iter().take(32) {
             (&s.album, &s.cover, &s.source).hash(&mut h);
         }
-        m.shell.streams.len().hash(&mut h);
     }
     h.finish()
 }
@@ -288,6 +300,86 @@ impl Model {
                     local: None,
                     online: Some(s),
                 });
+            }
+        }
+        if self.mosaic.library_only {
+            // 「你的资料库」聚合本地曲库、云端红心收藏、最近播放与云端自建/收藏歌单，杜绝本地文件为 0 时出现大片空白。
+            for id in self
+                .media
+                .favorites
+                .iter()
+                .copied()
+                .chain(self.media.history.iter().copied())
+            {
+                if pool.len() >= 240 {
+                    break;
+                }
+                let Some(song) = self.shell.streams.get(&id) else {
+                    continue;
+                };
+                if let Some(shelf) = song.album_shelf().filter(valid_album) {
+                    let key = (shelf.source.to_lowercase(), shelf.id.to_lowercase());
+                    let canonical = canonical_cover_key(&shelf.cover);
+                    let identity = album_identity_key(&shelf.name, &shelf.artist);
+                    if seen.insert(key)
+                        && (canonical.is_empty() || covers.insert(canonical))
+                        && (identity.0.is_empty() || identities.insert(identity))
+                    {
+                        pool.push(Album {
+                            title: shelf.name.clone(),
+                            artist: shelf.artist.clone(),
+                            local: Some(id),
+                            online: Some(shelf),
+                        });
+                    }
+                } else if !song.cover.trim().is_empty() {
+                    let display = if !song.album.trim().is_empty() {
+                        &song.album
+                    } else {
+                        &song.title
+                    };
+                    let canonical = canonical_cover_key(&song.cover);
+                    let identity = album_identity_key(display, &song.artist);
+                    if (canonical.is_empty() || covers.insert(canonical))
+                        && (identity.0.is_empty() || identities.insert(identity))
+                    {
+                        let mut synthetic = Shelf::default();
+                        synthetic.cover.clone_from(&song.cover);
+                        synthetic.name = display.to_owned();
+                        synthetic.artist.clone_from(&song.artist);
+                        synthetic.source.clone_from(&song.source);
+                        pool.push(Album {
+                            title: display.to_owned(),
+                            artist: song.artist.clone(),
+                            local: Some(id),
+                            online: Some(synthetic),
+                        });
+                    }
+                }
+            }
+            for s in self
+                .online
+                .shelves
+                .iter()
+                .filter(|s| s.account && s.kind == "playlist" && !s.cover.trim().is_empty())
+            {
+                if pool.len() >= 240 {
+                    break;
+                }
+                let key = (s.source.to_lowercase(), s.id.to_lowercase());
+                let canonical = canonical_cover_key(&s.cover);
+                if seen.insert(key) && (canonical.is_empty() || covers.insert(canonical)) {
+                    pool.push(Album {
+                        title: s.name.clone(),
+                        artist: if s.artist.is_empty() {
+                            "我的歌单".into()
+                        } else {
+                            s.artist.clone()
+                        },
+                        local: None,
+                        online: Some(s.clone()),
+                    });
+                }
             }
         }
         if self.mosaic.library_only || pool.len() < 48 {
@@ -416,7 +508,11 @@ impl Model {
             return;
         };
         if let Some(s) = &item.online {
-            self.open_remote_detail(Some(s.clone()));
+            if !s.id.trim().is_empty() && !s.kind.trim().is_empty() {
+                self.open_remote_detail(Some(s.clone()));
+            } else if let Some(id) = item.local {
+                self.click(Action::Select(id));
+            }
         } else if let Some(id) = item.local {
             if self.demo() {
                 self.click(Action::Select(id));

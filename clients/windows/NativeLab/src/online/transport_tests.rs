@@ -37,31 +37,48 @@ fn cancel_token_flips_immediately_and_offloads_cleanup_without_blocking() {
 #[test]
 fn http_404_unavailable_preserves_real_reason_while_missing_route_keeps_fallback() {
     let body =
-        r#"{"status":"unavailable","reason":"vip_required","message":"网易云音乐 该曲目需要会员"}"#
+        r#"{"status":"unavailable","reason":"vip_required","loggedIn":true,"message":"网易云音乐 该曲目需要会员"}"#
             .as_bytes();
     assert_eq!(
         map_http_error(404, "/api/playback/resolve", body),
-        "该曲目需要平台会员才能播放"
+        "该曲目需平台 VIP 权限"
     );
     assert_eq!(
         extract_playback_error_message(body).as_deref(),
-        Some("网易云音乐 该曲目需要会员")
+        Some("该曲目需平台 VIP 权限")
     );
     let generic_unavail = r#"{"status":"unavailable","message":"版权受限，暂无法播放"}"#.as_bytes();
     assert_eq!(
         map_http_error(404, "/api/playback/resolve", generic_unavail),
         "该曲目暂无法播放"
     );
-    // 曲目不可播放时绝不弹出账号/登录/授权类催促文案。
-    let login_unavail =
-        r#"{"status":"unavailable","reason":"login_required","message":"请登录账号后播放"}"#
+    // 平台未登录且明确 login_required 时提示登录；已登录时绝不催促登录。
+    let login_unauth =
+        r#"{"status":"unavailable","reason":"login_required","loggedIn":false,"message":"请登录账号后播放"}"#
             .as_bytes();
-    assert!(extract_playback_error_message(login_unavail).is_none());
-    let qq_auth_unavail = r#"{"status":"unavailable","reason":"unavailable","message":"QQ 音乐未为当前账号返回可播放的音频，请检查授权与曲目权限"}"#.as_bytes();
+    assert_eq!(
+        extract_playback_error_message(login_unauth).as_deref(),
+        Some("该曲目需登录对应平台播放")
+    );
+    assert_eq!(
+        map_http_error(404, "/api/playback/resolve", login_unauth),
+        "该曲目需登录对应平台播放"
+    );
+    let login_already =
+        r#"{"status":"unavailable","reason":"login_required","loggedIn":true,"message":"请登录账号后播放"}"#
+            .as_bytes();
+    assert_eq!(
+        extract_playback_error_message(login_already).as_deref(),
+        Some("该曲目暂无法播放")
+    );
+    let qq_auth_unavail = r#"{"status":"unavailable","reason":"unavailable","loggedIn":true,"message":"QQ 音乐未为当前账号返回可播放的音频，请检查授权与曲目权限"}"#.as_bytes();
     assert!(extract_playback_error_message(qq_auth_unavail).is_none());
-    let mapped_login = map_http_error(404, "/api/playback/resolve", login_unavail);
-    assert!(!mapped_login.contains("登录") && !mapped_login.contains("授权") && !mapped_login.contains("当前账号"));
-    assert_eq!(mapped_login, "该曲目暂无法播放");
+    let timeout_unavail = r#"{"status":"unavailable","reason":"network_error","loggedIn":true}"#.as_bytes();
+    assert_eq!(
+        extract_playback_error_message(timeout_unavail).as_deref(),
+        Some("音频加载超时或网络异常")
+    );
+    assert_eq!(map_http_error(504, "/api/playback/resolve", b""), "音频加载超时或网络异常");
     assert_eq!(map_http_error(401, "/api/playback/resolve", b""), "该曲目暂无法播放");
     assert_eq!(map_http_error(409, "/api/playback/resolve", b""), "该曲目暂无法播放");
     // 传统缺失路由（如旧 Bridge 不支持 liked-songs / recommend/stream）必须保持原回退文案。
@@ -95,10 +112,13 @@ fn loopback_client_reads_chunked_ndjson_404_body_and_cancels_stalled_request_fas
             );
             let _ = s.write_all(resp.as_bytes());
         }
-        // 2. 404 unavailable JSON 响应。
+        // 2. 404 unavailable JSON 响应（读完请求头与正文再关闭写端，避免 TCP RST 竞态）。
         if let Ok((mut s, _)) = listener.accept() {
             let mut req = [0u8; 1024];
-            let _ = s.read(&mut req);
+            let n = s.read(&mut req).unwrap_or(0);
+            if !req[..n].windows(6).any(|w| w == b"\"song\"") {
+                let _ = s.read(&mut req);
+            }
             let body = r#"{"status":"unavailable","reason":"copyright_restricted","message":"该曲目因版权方要求暂不可播放"}"#;
             let resp = format!(
                 "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
@@ -106,6 +126,7 @@ fn loopback_client_reads_chunked_ndjson_404_body_and_cancels_stalled_request_fas
                 body
             );
             let _ = s.write_all(resp.as_bytes());
+            let _ = s.shutdown(std::net::Shutdown::Write);
         }
         // 3. 挂起不回包，验证异步取消在 200ms 内立刻唤醒阻塞读取。
         if let Ok((mut s, _)) = listener.accept() {
@@ -133,7 +154,7 @@ fn loopback_client_reads_chunked_ndjson_404_body_and_cancels_stalled_request_fas
     let err = client
         .post_with_error_body("/api/playback/resolve", &json!({"song":{}}))
         .unwrap_err();
-    assert_eq!(err, "该曲目因版权方要求暂不可播放");
+    assert_eq!(err, "该曲目暂无版权或已下架");
 
     let token = Arc::new(CancelToken::new());
     let cancellable = client.with_cancel(token.clone());

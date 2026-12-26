@@ -507,13 +507,13 @@ fn tools_indicator_ignores_default_repeat_all_and_quality_capsule_is_28dip_cente
     m.media.mode = PlayMode::RepeatOne;
     assert!(!dock::tools_has_active_indicator(&m));
 
-    // 仅桌面歌词开启或非零歌词偏移时才点亮蓝点。
+    // 无论桌面歌词开启或设置非零歌词偏移，舞台右下角「⋯」均彻底不显示蓝点。
     m.media.mode = PlayMode::RepeatAll;
     m.shell.prefs.desktop = true;
-    assert!(dock::tools_has_active_indicator(&m));
+    assert!(!dock::tools_has_active_indicator(&m));
     m.shell.prefs.desktop = false;
     m.shell.prefs.offset = 2;
-    assert!(dock::tools_has_active_indicator(&m));
+    assert!(!dock::tools_has_active_indicator(&m));
 
     // 底部左侧音质触发区高 28 DIP、严格居中于 controls_y，且静息态完全零底色（仅悬停/按压出现轻量底色）。
     let layout = StageLayout::compute(1300., 840.);

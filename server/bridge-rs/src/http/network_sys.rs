@@ -292,4 +292,46 @@ mod tests {
         assert!(local_loopback_override("https://example.test:4301/check").is_none());
         assert!(local_loopback_override("https://127.0.0.1:4301/check").is_none());
     }
+
+    #[tokio::test]
+    async fn proxied_client_connects_through_loopback_proxy_with_safe_dns_resolver() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let proxy_server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let n = socket.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(
+                req.contains("audio-ssl.itunes.apple.com"),
+                "代理服务端应收到海外目标请求: {req}"
+            );
+            let resp = "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/x-m4p\r\nContent-Range: bytes 0-3/4\r\nContent-Length: 4\r\nConnection: close\r\n\r\nftyp";
+            let _ = socket.write_all(resp.as_bytes()).await;
+        });
+
+        let proxy_url = format!("http://127.0.0.1:{}", addr.port());
+        let client = build_http_client(Some(&proxy_url)).unwrap();
+        let resp = client
+            .get("http://audio-ssl.itunes.apple.com/preview.m4a")
+            .header("Range", "bytes=0-3")
+            .send()
+            .await
+            .expect("带 SafeExternalDnsResolver 的代理客户端应正常连通本机 127.0.0.1 代理");
+        assert_eq!(resp.status().as_u16(), 206);
+        assert_eq!(resp.bytes().await.unwrap().as_ref(), b"ftyp");
+        let _ = proxy_server.await;
+    }
+
+    #[tokio::test]
+    async fn safe_dns_resolver_still_blocks_direct_loopback_without_proxy() {
+        let client = build_http_client(None).unwrap();
+        let err = client
+            .get("http://localhost:1/blocked")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.is_connect() || err.to_string().contains("SSRF"), "直连回环域名必须被拦截: {err}");
+    }
 }

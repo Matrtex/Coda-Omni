@@ -18,14 +18,13 @@ use crate::{
 };
 use windows::core::Result;
 
-/// 绘制零背景三点「⋯」矢量图标与可选细微状态指示点。
+/// 绘制零背景三点「⋯」矢量图标（彻底移除右上角蓝点指示，保持底部播控区纯净）。
 pub(super) fn draw_ellipsis(
     p: &Paint,
     r: Rect,
     col: u32,
     alpha: f32,
     light: bool,
-    dot_active: bool,
     halo: bool,
 ) {
     let cx = (r.left + r.right) * 0.5;
@@ -59,9 +58,6 @@ pub(super) fn draw_ellipsis(
             col,
             alpha,
         );
-    }
-    if dot_active {
-        p.fill(rect(r.right - 9.5, r.top + 6.5, 4.5, 4.5), 2.25, 0x5e9eff, 0.9);
     }
 }
 
@@ -97,9 +93,9 @@ pub(super) fn quality_trigger_fill_alpha(light: bool, hover: f32, press: f32, di
     ((if light { 0.06 } else { 0.09 }) * hover + 0.06 * press) * dim
 }
 
-/// 判断聚合工具箱内是否存在需提醒的持久附加状态（仅桌面歌词开启或非零歌词偏移时点亮，播放模式不常亮蓝点）。
-pub(super) fn tools_has_active_indicator(m: &Model) -> bool {
-    m.shell.prefs.desktop || m.shell.prefs.offset != 0
+/// 舞台右下角「⋯」按钮永久保持纯净零蓝点，任何附加状态均不点亮指示点。
+pub(super) fn tools_has_active_indicator(_m: &Model) -> bool {
+    false
 }
 
 pub(super) fn render_bottom_progress(
@@ -282,7 +278,6 @@ pub(super) fn render_bottom_controls_static(
             if hover > 0.25 { ink } else { theme.sub },
             ((theme.secondary + 0.18 * hover).min(1.)) * dim,
             light,
-            tools_has_active_indicator(m),
             true,
         );
     }

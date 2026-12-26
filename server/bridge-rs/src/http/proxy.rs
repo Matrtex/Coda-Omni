@@ -373,7 +373,7 @@ async fn stream_proxy_inner(
     if !scope.current() {
         return json_err(StatusCode::NOT_FOUND, "session_expired", "代理会话已结束");
     }
-    // 音频流仅约束建连与响应头超时（15s），不设整条流总时长上限，依赖底层 read_timeout 防死连接。
+    // 音频流仅约束建连与响应头超时（20s，兼容海外 CDN 代理首包延迟），不设整条流总时长上限，依赖底层 read_timeout 防死连接。
     let mut req = if is_head {
         client.head(&target_url)
     } else {
@@ -386,7 +386,7 @@ async fn stream_proxy_inner(
     let send_result = if is_image {
         req.send().await.map_err(|e| format!("上游流代理失败: {e}"))
     } else {
-        match tokio::time::timeout(Duration::from_secs(15), req.send()).await {
+        match tokio::time::timeout(Duration::from_secs(20), req.send()).await {
             Ok(Ok(r)) => Ok(r),
             Ok(Err(e)) => Err(format!("上游流代理失败: {e}")),
             Err(_) => Err("上游音频响应头超时".to_string()),
@@ -448,13 +448,10 @@ async fn stream_proxy_inner(
         if let Some(val) = upstream.headers().get(name) {
             if let Ok(hn) = HeaderName::from_bytes(name.as_bytes()) {
                 if name == "content-type" && !is_image {
-                    let raw_ct = val.to_str().unwrap_or("audio/mpeg");
-                    let clean_ct = raw_ct.split(';').next().unwrap_or("audio/mpeg").trim();
-                    let normalized = if clean_ct.eq_ignore_ascii_case("audio/x-m4p") {
-                        "audio/mp4"
-                    } else {
-                        clean_ct
-                    };
+                    let normalized = normalize_audio_content_type(
+                        val.to_str().unwrap_or("audio/mpeg"),
+                        &target_url,
+                    );
                     if let Ok(hv) = HeaderValue::from_str(normalized) {
                         out_headers.insert(hn, hv);
                         continue;
@@ -486,4 +483,35 @@ async fn stream_proxy_inner(
     *response.status_mut() = status;
     *response.headers_mut() = out_headers;
     response
+}
+
+fn normalize_audio_content_type<'a>(raw_ct: &'a str, target_url: &str) -> &'a str {
+    let clean_ct = raw_ct.split(';').next().unwrap_or("audio/mpeg").trim();
+    if clean_ct.eq_ignore_ascii_case("audio/x-m4p")
+        || clean_ct.eq_ignore_ascii_case("audio/x-m4a")
+        || clean_ct.eq_ignore_ascii_case("audio/m4a")
+    {
+        return "audio/mp4";
+    }
+    if clean_ct.eq_ignore_ascii_case("application/octet-stream") {
+        let path_low = target_url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+        if path_low.ends_with(".m4a") || path_low.ends_with(".mp4") || path_low.ends_with(".m4p") {
+            return "audio/mp4";
+        }
+    }
+    clean_ct
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_apple_m4p_and_m4a_audio_content_types() {
+        let apple_url = "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview/a.plus.aac.p.m4a";
+        assert_eq!(normalize_audio_content_type("audio/x-m4p", apple_url), "audio/mp4");
+        assert_eq!(normalize_audio_content_type("audio/x-m4a; charset=binary", apple_url), "audio/mp4");
+        assert_eq!(normalize_audio_content_type("application/octet-stream", apple_url), "audio/mp4");
+        assert_eq!(normalize_audio_content_type("audio/flac", "https://cdn.example/a.flac"), "audio/flac");
+    }
 }

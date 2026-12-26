@@ -354,6 +354,36 @@ impl Scene {
         self.album_grid_section(m, t, w, heading, section_id, &items, expanded)
     }
 
+    pub(super) fn search_cloud_library_playlists(
+        &self,
+        m: &mut Model,
+        t: f32,
+        w: f32,
+        indices: &[usize],
+        expanded: bool,
+    ) -> Result<f32> {
+        let items: Vec<AlbumCard> = indices
+            .iter()
+            .filter_map(|&orig_idx| {
+                let item = m.online.shelves.get(orig_idx)?;
+                let subtitle = if let Some(n) = item.track_count.filter(|&n| n > 0) {
+                    format!("{} · {n} 首", resolve_badge(&item.source, &m.online.plugins).label)
+                } else {
+                    resolve_badge(&item.source, &m.online.plugins).label
+                };
+                Some(AlbumCard {
+                    name: item.name.clone(),
+                    subtitle,
+                    cover: item.cover.clone(),
+                    source: item.source.clone(),
+                    action: Action::Do(Cmd::Shelf(orig_idx, false)),
+                    artist_action: None,
+                })
+            })
+            .collect();
+        self.album_grid_section(m, t, w, "云端歌单", SECTION_PLAYLISTS, &items, expanded)
+    }
+
     pub(super) fn search_local_playlists(
         &self,
         m: &mut Model,
@@ -476,4 +506,84 @@ impl Scene {
         )?;
         Ok(t + 190.)
     }
+}
+
+/// 严格按非空关键词过滤本地、红心收藏与最近播放曲目，空查询不倾倒全量曲库。
+pub(crate) fn matching_library_tracks(m: &Model, query: &str) -> Vec<usize> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() || (!m.mosaic.library_only && !m.online.selected.is_empty()) {
+        return Vec::new();
+    }
+    let mut allowed: std::collections::HashSet<usize> = m.media.favorites.iter().copied().collect();
+    if m.mosaic.library_only {
+        allowed.extend(m.media.history.iter().copied());
+        for pl in &m.media.playlists {
+            allowed.extend(pl.tracks.iter().copied());
+        }
+    }
+    let mut seen = std::collections::HashSet::with_capacity(allowed.len() + 16);
+    let mut matched = Vec::new();
+    for id in m
+        .media
+        .favorites
+        .iter()
+        .copied()
+        .chain(m.media.history.iter().copied())
+        .chain(0..m.media.tracks.len())
+    {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(t) = m.media.tracks.get(id) else {
+            continue;
+        };
+        if t.path.as_os_str().is_empty()
+            && !(m.mosaic.library_only
+                && allowed.contains(&id)
+                && m.shell.streams.contains_key(&id))
+        {
+            continue;
+        }
+        if [&t.title, &t.artist, &t.album]
+            .iter()
+            .any(|field| field.to_lowercase().contains(&q))
+        {
+            matched.push(id);
+        }
+    }
+    matched
+}
+
+/// 按非空关键词匹配本地自建歌单。
+pub(crate) fn matching_library_playlists(m: &Model, query: &str) -> Vec<usize> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    m.media
+        .playlists
+        .iter()
+        .enumerate()
+        .filter(|(_, pl)| pl.name.to_lowercase().contains(&q))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// 按非空关键词匹配已登录云端账户歌单（仅在「你的资料库」检索中合并呈现）。
+pub(crate) fn matching_cloud_library_playlists(m: &Model, query: &str) -> Vec<usize> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    m.online
+        .shelves
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            s.account
+                && s.kind == "playlist"
+                && (s.name.to_lowercase().contains(&q) || s.artist.to_lowercase().contains(&q))
+        })
+        .map(|(i, _)| i)
+        .collect()
 }

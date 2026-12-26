@@ -178,3 +178,121 @@ fn prefetcher_buffers_two_chunks_ahead_before_crossing_boundary() {
     assert_eq!(got, expected);
     peer.join().unwrap();
 }
+
+#[test]
+fn pinned_head_chunk_avoids_refetch_after_tail_seek_and_maps_m4a_mime_hint() {
+    assert_eq!(mime_hint_for_content_type("audio/mp4"), Some(("audio/mp4", "m4a")));
+    assert_eq!(mime_hint_for_content_type("audio/x-m4p; charset=binary"), Some(("audio/mp4", "m4a")));
+    assert_eq!(mime_hint_for_content_type("audio/x-m4a"), Some(("audio/mp4", "m4a")));
+    assert_eq!(mime_hint_for_content_type("audio/flac"), Some(("audio/flac", "flac")));
+
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/api/proxy/audio?ticket={TICKET}",
+        server.local_addr().unwrap()
+    );
+    let payload: Vec<u8> = (0..1024).map(|i| (i % 251) as u8).collect();
+    let payload_bg = payload.clone();
+    let zero_fetches = Arc::new(AtomicUsize::new(0));
+    let zero_bg = zero_fetches.clone();
+    let peer = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = server.accept().unwrap();
+            let lines: Vec<_> = BufReader::new(&stream)
+                .lines()
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty())
+                .collect();
+            let range_line = lines
+                .iter()
+                .find(|l| l.to_ascii_lowercase().starts_with("range: bytes="))
+                .cloned()
+                .unwrap();
+            let (s0, s1) = range_line.split('=').nth(1).unwrap().trim().split_once('-').unwrap();
+            let start: usize = s0.parse().unwrap();
+            if start == 0 {
+                zero_bg.fetch_add(1, Ordering::AcqRel);
+            }
+            let end = s1.parse::<usize>().unwrap().min(payload_bg.len() - 1);
+            let slice = &payload_bg[start..=end];
+            write!(
+                stream,
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mp4\r\nContent-Range: bytes {start}-{end}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                payload_bg.len(),
+                slice.len()
+            )
+            .unwrap();
+            stream.write_all(slice).unwrap();
+        }
+    });
+
+    let mut reader =
+        TicketReader::open_with_sizes(&url, 128, 256, Arc::default(), Arc::default()).unwrap();
+    assert_eq!(reader.content_type.as_deref(), Some("audio/mp4"));
+    // 跳到文件尾部再回跳至开头 0，不得再次向网络请求 bytes=0-。
+    reader.seek(SeekFrom::Start(900)).unwrap();
+    let mut tail = [0u8; 32];
+    reader.read_exact(&mut tail).unwrap();
+    assert_eq!(&tail, &payload[900..932]);
+    reader.seek(SeekFrom::Start(0)).unwrap();
+    let mut head = [0u8; 64];
+    reader.read_exact(&mut head).unwrap();
+    assert_eq!(&head, &payload[..64]);
+    assert_eq!(zero_fetches.load(Ordering::Acquire), 1);
+    peer.join().unwrap();
+}
+
+#[test]
+fn decodes_optional_m4a_preview_over_ranged_ticket_without_extension_hint() {
+    let Ok(path) = std::env::var("CODA_TEST_M4A") else {
+        return;
+    };
+    let payload = std::fs::read(path).unwrap();
+    let total_len = payload.len();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/api/proxy/audio?ticket={TICKET}",
+        server.local_addr().unwrap()
+    );
+    let done = Arc::new(AtomicBool::new(false));
+    let done_bg = done.clone();
+    let peer = std::thread::spawn(move || {
+        server.set_nonblocking(true).unwrap();
+        while !done_bg.load(Ordering::Acquire) {
+            let Ok((mut stream, _)) = server.accept() else {
+                thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            let _ = stream.set_nonblocking(false);
+            let lines: Vec<_> = BufReader::new(&stream)
+                .lines()
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty())
+                .collect();
+            let Some(range_line) = lines
+                .iter()
+                .find(|l| l.to_ascii_lowercase().starts_with("range: bytes="))
+            else {
+                continue;
+            };
+            let (s0, s1) = range_line.split('=').nth(1).unwrap().trim().split_once('-').unwrap();
+            let start: usize = s0.parse().unwrap();
+            let end = s1.parse::<usize>().unwrap().min(total_len - 1);
+            let slice = &payload[start..=end];
+            let _ = write!(
+                stream,
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mp4\r\nContent-Range: bytes {start}-{end}/{total_len}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                slice.len()
+            );
+            let _ = stream.write_all(slice);
+        }
+    });
+    let mut dec = decoder(&url, Arc::default(), Arc::default()).expect("M4A 预览票据应可直接解码");
+    let dur = rodio::Source::total_duration(&dec).expect("M4A 应解析出有效时长");
+    assert!(dur.as_secs() >= 25 && dur.as_secs() <= 35, "意外预览时长: {dur:?}");
+    let samples: Vec<f32> = dec.by_ref().skip(44_100).take(4096).collect();
+    assert_eq!(samples.len(), 4096);
+    assert!(samples.iter().any(|s| s.abs() > 0.0001));
+    done.store(true, Ordering::Release);
+    peer.join().unwrap();
+}

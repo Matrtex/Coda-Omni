@@ -506,12 +506,13 @@ impl Scene {
             hover_tint,
             light,
         )?;
-        let desktop_r = rect(196., y + 2., 30., 30.);
-        if m.shell.prefs.desktop {
+        let settings_r = rect(196., y + 2., 30., 30.);
+        let settings_active = !m.stage.open && m.page == Page::Settings;
+        if settings_active {
             self.p
-                .fill(desktop_r, 15., c, if light { 0.08 } else { 0.14 });
+                .fill(settings_r, 15., c, if light { 0.08 } else { 0.14 });
         }
-        let desktop_tone = if m.shell.prefs.desktop {
+        let settings_tone = if settings_active {
             active_icon
         } else {
             neutral
@@ -519,10 +520,10 @@ impl Scene {
         circle_button(
             &self.p,
             m,
-            Action::Do(Cmd::Desktop),
-            desktop_r,
-            "\u{e7f4}",
-            desktop_tone,
+            Action::Do(Cmd::Go(Page::Settings)),
+            settings_r,
+            "\u{e713}",
+            settings_tone,
             1.,
             16.,
             hover_tint,

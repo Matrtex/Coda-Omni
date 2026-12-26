@@ -13,7 +13,7 @@ use rodio::Decoder;
 use ureq::Agent;
 
 const FIRST_CHUNK_SIZE: u64 = 64 * 1024;
-const PREFETCH_CHUNK_SIZE: u64 = 1024 * 1024;
+const PREFETCH_CHUNK_SIZE: u64 = 2 * 1024 * 1024;
 const PREFETCH_LOOKAHEAD: usize = 2;
 const PREFETCH_MIN_BYTES: usize = 16 * 1024;
 const MAX_FULL_200_BYTES: u64 = 64 * 1024 * 1024;
@@ -46,6 +46,7 @@ pub(crate) fn decoder(
         return Err(());
     }
     let path = Path::new(source);
+    let mut content_type: Option<String> = None;
     let (input, length): (Reader, u64) = if local_file(path) {
         let file = File::open(path).map_err(|_| ())?;
         let info = file.metadata().map_err(|_| ())?;
@@ -56,13 +57,34 @@ pub(crate) fn decoder(
     } else {
         let remote = TicketReader::open(source, failed, stopped).map_err(|_| ())?;
         let len = remote.len;
+        content_type = remote.content_type.clone();
         (Box::new(remote), len)
     };
     let mut decoder = Decoder::builder().with_data(input).with_byte_len(length);
     if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
         decoder = decoder.with_hint(ext);
+    } else if let Some((mime, ext)) = content_type
+        .as_deref()
+        .and_then(mime_hint_for_content_type)
+    {
+        decoder = decoder.with_mime_type(mime).with_hint(ext);
     }
     decoder.build().map_err(|_| ())
+}
+
+fn mime_hint_for_content_type(raw: &str) -> Option<(&'static str, &'static str)> {
+    let clean = raw.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    match clean.as_str() {
+        "audio/mp4" | "audio/x-m4a" | "audio/m4a" | "audio/x-m4p" | "video/mp4" => {
+            Some(("audio/mp4", "m4a"))
+        }
+        "audio/mpeg" | "audio/mp3" => Some(("audio/mpeg", "mp3")),
+        "audio/flac" | "audio/x-flac" => Some(("audio/flac", "flac")),
+        "audio/ogg" | "application/ogg" => Some(("audio/ogg", "ogg")),
+        "audio/wav" | "audio/x-wav" | "audio/wave" => Some(("audio/wav", "wav")),
+        "audio/aac" | "audio/aacp" => Some(("audio/aac", "aac")),
+        _ => None,
+    }
 }
 
 pub(crate) fn valid_ticket(url: &str) -> bool {
@@ -82,9 +104,9 @@ fn build_agent() -> Agent {
     let config = Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
-        .timeout_connect(Some(Duration::from_secs(3)))
-        .timeout_recv_response(Some(Duration::from_secs(8)))
-        .timeout_per_read(Some(Duration::from_secs(8)))
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_recv_response(Some(Duration::from_secs(20)))
+        .timeout_per_read(Some(Duration::from_secs(20)))
         .build();
     Agent::new_with_config(config)
 }
@@ -130,7 +152,7 @@ fn fetch_chunk_once(
     size: u64,
     known_len: u64,
     stopped: &AtomicBool,
-) -> io::Result<(Vec<u8>, u64)> {
+) -> io::Result<(Vec<u8>, u64, Option<String>)> {
     if stopped.load(Ordering::Acquire) {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
     }
@@ -146,6 +168,11 @@ fn fetch_chunk_once(
         .map_err(io::Error::other)?;
     let invalid = io::ErrorKind::InvalidData;
     let status = response.status();
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     if status == 200 && start == 0 && known_len == 0 {
         // 兼容忽略 Range 的上游：在体积受控时一次性读入内存，避免触发 SystemPlayer 重启卡顿。
         let len = response
@@ -157,7 +184,7 @@ fn fetch_chunk_once(
             .ok_or(invalid)?;
         let mut reader = response.into_body().into_reader();
         let data = read_exact_interruptible(&mut reader, len as usize, stopped)?;
-        return Ok((data, len));
+        return Ok((data, len, content_type));
     }
     if status != 206 {
         return Err(invalid.into());
@@ -188,7 +215,7 @@ fn fetch_chunk_once(
     let expected = (r_end - r_start + 1) as usize;
     let mut reader = response.into_body().into_reader();
     let data = read_exact_interruptible(&mut reader, expected, stopped)?;
-    Ok((data, len))
+    Ok((data, len, content_type))
 }
 
 fn fetch_chunk_with_retry(
@@ -198,7 +225,7 @@ fn fetch_chunk_with_retry(
     size: u64,
     known_len: u64,
     stopped: &AtomicBool,
-) -> io::Result<(Vec<u8>, u64)> {
+) -> io::Result<(Vec<u8>, u64, Option<String>)> {
     let mut last_err = None;
     for attempt in 0..=MAX_FETCH_RETRIES {
         match fetch_chunk_once(agent, url, start, size, known_len, stopped) {
@@ -274,7 +301,7 @@ impl Prefetcher {
                         total_len,
                         &stopped,
                     )
-                    .map(|(data, _)| data);
+                    .map(|(data, _, _)| data);
                     let Ok(mut st) = lock.lock() else { return };
                     st.in_flight = None;
                     if !st.shutdown && !stopped.load(Ordering::Acquire) {
@@ -353,8 +380,10 @@ impl Prefetcher {
 struct TicketReader {
     agent: Agent,
     url: String,
+    content_type: Option<String>,
     offset: u64,
     len: u64,
+    head_chunk: Vec<u8>,
     chunk_start: u64,
     chunk: Vec<u8>,
     prefetch_chunk_size: u64,
@@ -382,7 +411,14 @@ impl TicketReader {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let agent = build_agent();
-        let (chunk, len) = fetch_chunk_with_retry(&agent, url, 0, first_chunk_size, 0, &stopped)?;
+        let (chunk, len, content_type) =
+            fetch_chunk_with_retry(&agent, url, 0, first_chunk_size, 0, &stopped)?;
+        // 仅在流大于首块时常驻 64KB 头部缓存，避免 MP4/M4A 扫描完尾部元数据后 seek(0) 再次触发网络回源。
+        let head_chunk = if (chunk.len() as u64) < len && chunk.len() <= first_chunk_size as usize {
+            chunk.clone()
+        } else {
+            Vec::new()
+        };
         let prefetcher = if (chunk.len() as u64) < len && chunk.len() >= PREFETCH_MIN_BYTES {
             let pf = Prefetcher::spawn(url.to_owned(), len, stopped.clone());
             pf.request_ahead(chunk.len() as u64, prefetch_chunk_size, len);
@@ -393,8 +429,10 @@ impl TicketReader {
         Ok(Self {
             agent,
             url: url.to_owned(),
+            content_type,
             offset: 0,
             len,
+            head_chunk,
             chunk_start: 0,
             chunk,
             prefetch_chunk_size,
@@ -420,6 +458,9 @@ impl TicketReader {
         if self.offset >= self.chunk_start && self.offset < chunk_end {
             return Ok(());
         }
+        if self.offset < self.head_chunk.len() as u64 {
+            return Ok(());
+        }
         if let Some(pf) = self.prefetcher.as_ref() {
             if let Some(res) = pf.take_or_wait(self.offset, &self.stopped) {
                 self.chunk = res?;
@@ -428,7 +469,7 @@ impl TicketReader {
                 return Ok(());
             }
         }
-        let (data, _) = fetch_chunk_with_retry(
+        let (data, _, _) = fetch_chunk_with_retry(
             &self.agent,
             &self.url,
             self.offset,
@@ -448,6 +489,13 @@ impl TicketReader {
         }
         if buf.is_empty() || self.offset >= self.len {
             return Ok(0);
+        }
+        if self.offset < self.head_chunk.len() as u64 {
+            let pos = self.offset as usize;
+            let count = buf.len().min(self.head_chunk.len() - pos);
+            buf[..count].copy_from_slice(&self.head_chunk[pos..pos + count]);
+            self.offset += count as u64;
+            return Ok(count);
         }
         self.ensure_chunk()?;
         let pos = (self.offset - self.chunk_start) as usize;

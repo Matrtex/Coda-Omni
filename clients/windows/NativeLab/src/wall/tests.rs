@@ -211,3 +211,75 @@ impl Mosaic {
             .collect()
     }
 }
+
+#[test]
+fn wall_hover_occluded_blocks_top_drag_bar_search_controls_dropdown_refresh_and_mini_bar() {
+    let mut m = Model::new();
+    m.page = Page::Wall;
+    m.mosaic.count = 16;
+    m.online.hot_words = vec!["周杰伦".into(), "林俊杰".into()];
+    let (w, h) = (1300., 840.);
+    let pill = search_pill_rect(w);
+    let scope = scope_rect(w, pill);
+    let refresh = hub::shuffle_rect(w, h);
+    let bar = crate::widgets::bar_rect(w, h);
+
+    // 1. 顶部窗口拖动条（0..TOP_DRAG_H）内任意坐标均应遮挡底层专辑卡片悬停。
+    assert!(wall_hover_occluded(&m, w, h, (500., 18.)));
+    assert!(wall_hover_occluded(&m, w, h, (900., TOP_DRAG_H - 1.)));
+    // 2. 侧栏、搜索框、声源切换胶囊、「换一批」、底部迷你播放栏均不得透传悬停。
+    assert!(wall_hover_occluded(&m, w, h, (120., 300.)));
+    assert!(wall_hover_occluded(&m, w, h, (pill.left + 40., pill.top + 16.)));
+    assert!(wall_hover_occluded(&m, w, h, (scope.left + 20., scope.top + 16.)));
+    assert!(wall_hover_occluded(&m, w, h, (refresh.left + 12., refresh.top + 12.)));
+    assert!(wall_hover_occluded(&m, w, h, (bar.left + 100., bar.top + 20.)));
+    // 3. 热词条与联想下拉展开时均应阻挡底层卡片悬停。
+    let hot_rect = rect(pill.left, pill.bottom + 8., 280., 28.);
+    m.mosaic.hot_strip = Some(hot_rect);
+    assert!(wall_hover_occluded(&m, w, h, (hot_rect.left + 20., hot_rect.top + 10.)));
+    m.mosaic.hot_strip = None;
+    m.mosaic.suggest.on_focus();
+    m.shell.prefs.search_history.push("晴天".into());
+    suggest::refresh_suggestions(&mut m, true);
+    assert!(m.mosaic.suggest.visible());
+    let drop_r = rect(pill.left, pill.bottom + 6., pill.right - pill.left, 120.);
+    m.mosaic.suggest.set_panel_rect_for_test(Some(drop_r));
+    assert!(wall_hover_occluded(&m, w, h, (drop_r.left + 20., drop_r.top + 14.)));
+    m.mosaic.suggest.dismiss();
+    // 4. 纯空白专辑墙区域允许正常悬停。
+    assert!(!wall_hover_occluded(&m, w, h, (420., 400.)));
+}
+
+#[test]
+fn library_only_wall_populates_from_cloud_favorites_and_cloud_playlists() {
+    use crate::{media::Track, online::{Shelf, Song}};
+    let mut m = Model::new();
+    m.click(Action::Wall);
+    let fav = Track {
+        path: Default::default(),
+        title: "夜曲".into(),
+        artist: "周杰伦".into(),
+        album: "十一月的萧邦".into(),
+        duration: 226.,
+    };
+    let mut song = Song::restored("netease".into(), "fav1".into(), &fav);
+    song.cover = "https://cdn.example.test/fav-cover.jpg".into();
+    m.shell.streams.insert(0, song);
+    m.media.tracks.push(fav);
+    m.media.favorites.push(0);
+    let mut pl = Shelf::default();
+    pl.source = "netease".into();
+    pl.kind = "playlist".into();
+    pl.id = "cloud-pl-1".into();
+    pl.name = "云端私藏".into();
+    pl.artist = "我".into();
+    pl.cover = "https://cdn.example.test/cloud-pl.jpg".into();
+    pl.account = true;
+    m.online.shelves.push(pl);
+    m.click(Action::LibraryScope(true));
+    m.prepare_wall();
+    assert!(m.mosaic.library_only);
+    assert_eq!(m.mosaic.pool.len(), 2);
+    assert!(m.mosaic.pool.iter().any(|r| r.title == "十一月的萧邦"));
+    assert!(m.mosaic.pool.iter().any(|r| r.title == "云端私藏"));
+}

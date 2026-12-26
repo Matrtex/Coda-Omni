@@ -151,6 +151,11 @@ fn mode_button_style(light: bool, active: bool) -> (u32, f32, f32) {
     }
 }
 
+/// 返回底部悬浮迷你播放条的屏幕坐标区域，供专辑墙悬停遮挡检测复用。
+pub(crate) fn bar_rect(w: f32, h: f32) -> Rect {
+    bar_layout(w, h, 0., 0.).bar
+}
+
 fn bar_layout(w: f32, h: f32, bar_y: f32, lift: f32) -> BarLayout {
     let workspace = w - 240.;
     let base_w = (workspace * 0.618)
@@ -455,7 +460,7 @@ impl Scene {
             slider::draw(p, m, slider_rect, Style::Slim, light)?;
         }
 
-        // 右侧三图标：音量胶囊展开时平滑淡出，收起后错峰恢复。
+        // 右侧三图标：[播放队列] [「词」桌面歌词] [音量]，音量胶囊展开时平滑淡出。
         let volume_open = m.shell.panel == Some(Panel::Volume);
         let tools_alpha = if volume_open {
             (1. - m.shell.fade.v).clamp(0., 1.)
@@ -463,32 +468,32 @@ impl Scene {
             1.
         };
         if tools_alpha > 0.01 {
-            let right_tools = [
-                ("\u{e8fd}", Action::Do(Cmd::Pop(Panel::Queue)), 14.5),
-                ("\u{e8f0}", Action::Stage, 14.5),
-                (
-                    volume_glyph(m.media.volume()),
-                    Action::Do(Cmd::Pop(Panel::Volume)),
-                    15.5,
-                ),
-            ];
-            for (slot, (glyph, action, size)) in layout.right.into_iter().zip(right_tools) {
-                if volume_open {
-                    p.text(glyph, slot, size, Icon, col, a * tools_alpha)?;
+            let desktop_on = m.shell.prefs.desktop;
+            let [queue_slot, lyrics_slot, vol_slot] = layout.right;
+            let queue_act = Action::Do(Cmd::Pop(Panel::Queue));
+            let lyrics_act = Action::Do(Cmd::Desktop);
+            let vol_act = Action::Do(Cmd::Pop(Panel::Volume));
+            let lyrics_col = if desktop_on { 0xfa2d48 } else { col };
+            if volume_open {
+                p.text("\u{e8fd}", queue_slot, 14.5, Icon, col, a * tools_alpha)?;
+                p.text("词", lyrics_slot, 13., CenterBold, lyrics_col, a * tools_alpha)?;
+                p.text(volume_glyph(m.media.volume()), vol_slot, 15.5, Icon, col, a * tools_alpha)?;
+            } else {
+                circle_button(p, m, queue_act, queue_slot, "\u{e8fd}", col, a * tools_alpha, 14.5, hover_tint, light)?;
+                // 迷你播放条右侧桌面歌词「词」按钮：激活态提供清晰红调高亮与柔和底纹。
+                m.register(lyrics_slot, lyrics_act);
+                let (face, hover, _) = m.effect(Kind::Circle, lyrics_act, lyrics_slot);
+                let scale = (face.right - face.left) / (lyrics_slot.right - lyrics_slot.left).max(1.);
+                let bg_a = if desktop_on {
+                    (if light { 0.12 } else { 0.20 }) + 0.06 * hover
                 } else {
-                    circle_button(
-                        p,
-                        m,
-                        action,
-                        slot,
-                        glyph,
-                        col,
-                        a * tools_alpha,
-                        size,
-                        hover_tint,
-                        light,
-                    )?;
+                    (if light { 0.055 } else { 0.085 }) * hover
+                };
+                if bg_a > 0.001 {
+                    p.fill(face, (face.bottom - face.top) * 0.5, if desktop_on { 0xfa2d48 } else { hover_tint }, bg_a * tools_alpha);
                 }
+                p.text("词", face, 13. * scale, CenterBold, lyrics_col, (if desktop_on { 1. } else { a }) * tools_alpha)?;
+                circle_button(p, m, vol_act, vol_slot, volume_glyph(m.media.volume()), col, a * tools_alpha, 15.5, hover_tint, light)?;
             }
         }
         if f.bar_opacity < 1. {
@@ -562,5 +567,7 @@ mod tests {
         assert_eq!(volume_glyph(0.67), "\u{e995}");
         assert_eq!(volume_glyph(1.0), "\u{e995}");
         assert_eq!(volume_icon_key(0.5), "volumeMid");
+        let b = bar_rect(1300., 840.);
+        assert_eq!(b.right - b.left, 655.);
     }
 }

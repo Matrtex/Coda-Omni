@@ -43,30 +43,65 @@ impl AutoSkipState {
     }
 }
 
-/// 过滤不可播提示中的账号、登录或授权类催促文案，保持提示简洁。
-fn sanitize_unplayable_reason(reason: &str) -> &str {
+/// 结合曲目所属平台实际登录态对不可播原因精确归类：已登录绝不催促登录，未登录需鉴权时明确提示。
+pub(crate) fn format_unplayable_reason(reason: &str, platform_logged_in: Option<bool>) -> String {
     let raw = reason.trim().trim_end_matches(['。', '.', '，', ',']);
     let low = raw.to_ascii_lowercase();
-    if raw.is_empty()
-        || raw.contains("登录")
+    if raw.is_empty() {
+        return "该曲目暂无法播放".to_owned();
+    }
+    if raw.contains("会员") || low.contains("vip") {
+        return "该曲目需平台 VIP 权限".to_owned();
+    }
+    if raw.contains("版权")
+        || raw.contains("下架")
+        || raw.contains("地区")
+        || low.contains("copyright")
+        || low.contains("geo")
+        || low.contains("region")
+        || low.contains("removed")
+    {
+        return "该曲目暂无版权或已下架".to_owned();
+    }
+    if raw.contains("超时")
+        || raw.contains("网络")
+        || raw.contains("连接")
+        || low.contains("timeout")
+        || low.contains("network")
+    {
+        return "音频加载超时或网络异常".to_owned();
+    }
+    let mentions_auth = raw.contains("登录")
         || raw.contains("授权")
         || raw.contains("当前账号")
         || raw.contains("账号")
         || raw.contains("曲目权限")
         || low.contains("unauthorized")
-        || low.contains("login")
-    {
-        "该曲目暂无法播放"
-    } else {
-        raw
+        || low.contains("login");
+    if mentions_auth {
+        return if platform_logged_in == Some(false) {
+            "该曲目需登录对应平台播放".to_owned()
+        } else {
+            "该曲目暂无法播放".to_owned()
+        };
     }
+    raw.to_owned()
 }
 
 impl Model {
+    fn current_platform_logged_in(&self) -> Option<bool> {
+        let song = self.shell.streams.get(&self.index())?;
+        self.online
+            .plugins
+            .iter()
+            .find(|p| p.id.eq_ignore_ascii_case(&song.source))
+            .map(|p| p.logged_in)
+    }
+
     /// 当在线地址解析失败或底层音频输出最终失败时，安排 4 秒后自动切换下一首。
     pub fn schedule_auto_skip(&mut self, reason: String) {
         self.shell.auto_skip.failed_track = Some(self.index());
-        let base = sanitize_unplayable_reason(&reason);
+        let base = format_unplayable_reason(&reason, self.current_platform_logged_in());
         let ineligible = self.demo()
             || self.media.queue.len() <= 1
             || self.media.mode == PlayMode::RepeatOne
@@ -74,7 +109,7 @@ impl Model {
         if ineligible {
             self.shell.auto_skip.pending = None;
             if !base.is_empty() {
-                self.shell.notice(base.to_owned());
+                self.shell.notice(base);
             }
             return;
         }
@@ -238,8 +273,15 @@ mod tests {
     }
 
     #[test]
-    fn unplayable_toast_never_prompts_user_to_login() {
+    fn unplayable_toast_distinguishes_login_vip_copyright_timeout_by_auth_state() {
+        use crate::online::Plugin;
         let mut m = model_with_streams(3);
+        // 1. 平台已登录：绝不催促登录，精确区分 VIP / 版权 / 超时 / 通用不可播。
+        let mut logged = Plugin::default();
+        logged.id = "netease".into();
+        logged.enabled = true;
+        logged.logged_in = true;
+        m.online.plugins.push(logged);
         for raw in [
             "酷狗音乐 需要登录账号后才可播放该曲目",
             "QQ 音乐未为当前账号返回可播放的音频，请检查授权与曲目权限",
@@ -247,16 +289,27 @@ mod tests {
             m.schedule_auto_skip(raw.into());
             assert_eq!(m.shell.toast, "该曲目暂无法播放，4 秒后自动切换下一首");
             assert!(!m.shell.toast.contains("登录"));
-            assert!(!m.shell.toast.contains("授权"));
-            assert!(!m.shell.toast.contains("当前账号"));
         }
+        m.schedule_auto_skip("该曲目需要平台会员才能播放".into());
+        assert_eq!(m.shell.toast, "该曲目需平台 VIP 权限，4 秒后自动切换下一首");
+        m.schedule_auto_skip("该曲目因版权限制已下架".into());
+        assert_eq!(m.shell.toast, "该曲目暂无版权或已下架，4 秒后自动切换下一首");
+        m.schedule_auto_skip("连接插件服务失败或已超时".into());
+        assert_eq!(m.shell.toast, "音频加载超时或网络异常，4 秒后自动切换下一首");
 
+        // 2. 平台确实未登录且上游要求登录：明确提示需登录对应平台播放。
+        m.online.plugins[0].logged_in = false;
+        m.schedule_auto_skip("该曲目需登录对应平台播放".into());
+        assert_eq!(m.shell.toast, "该曲目需登录对应平台播放，4 秒后自动切换下一首");
+
+        // 3. 单曲队列不追加自动切换尾缀。
         let mut single = model_with_streams(1);
+        let mut p = Plugin::default();
+        p.id = "netease".into();
+        p.logged_in = true;
+        single.online.plugins.push(p);
         single.schedule_auto_skip("QQ 音乐未为当前账号返回可播放的音频，请检查授权与曲目权限".into());
         assert_eq!(single.shell.toast, "该曲目暂无法播放");
-        assert!(!single.shell.toast.contains("登录"));
-        assert!(!single.shell.toast.contains("授权"));
-        assert!(!single.shell.toast.contains("当前账号"));
     }
 
     #[test]

@@ -67,6 +67,7 @@ thread_local! {
 mod event_tests;
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _wndproc = watchdog::WndProcGuard::enter();
     watchdog::set_last_msg(msg);
     watchdog::set_phase(watchdog::Phase::WndProc);
     match msg {
@@ -219,7 +220,7 @@ fn interactive(
         }
     }
     let _wake = window_loop::WakeGuard::new(hwnd);
-    let _watchdog = visible.then(watchdog::WatchdogGuard::start);
+    let _watchdog = visible.then(|| watchdog::WatchdogGuard::start(hwnd));
     let mut timer = window_loop::TimerDriver::new();
     let mut msg = MSG::default();
     let mut last = Instant::now();
@@ -263,6 +264,7 @@ fn interactive(
             release_idle_capture(hwnd, &m);
             watchdog::set_phase(watchdog::Phase::PeekDispatch);
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                watchdog::heartbeat();
                 watchdog::set_last_msg(msg.message);
                 if msg.message == WM_QUIT {
                     if visible {

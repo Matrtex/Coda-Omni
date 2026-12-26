@@ -27,7 +27,7 @@ pub struct SuggestItem {
 #[derive(Default)]
 pub struct SuggestState {
     draft: String,
-    built_for: String,
+    built_for: Option<(String, bool, usize, usize)>,
     pending_since: Option<Instant>,
     pub items: Vec<SuggestItem>,
     pub selected: Option<usize>,
@@ -37,6 +37,13 @@ pub struct SuggestState {
 }
 
 impl SuggestState {
+    /// 搜索框获得焦点时立即解除收起态并触发首帧无防抖联想填充（覆盖空输入时的历史/热搜/资料库联想）。
+    pub fn on_focus(&mut self) {
+        self.dismissed = false;
+        self.built_for = None;
+        self.pending_since = None;
+    }
+
     pub fn set_draft(&mut self, text: &str) -> bool {
         if self.draft == text {
             return false;
@@ -45,12 +52,10 @@ impl SuggestState {
         self.draft.push_str(text);
         self.dismissed = false;
         self.selected = None;
+        self.built_for = None;
         if text.trim().is_empty() {
-            self.built_for.clear();
-            self.items.clear();
+            // 空输入聚焦无需防抖，立刻展示搜索历史 + 热门搜索 / 资料库快捷联想。
             self.pending_since = None;
-            self.panel_rect = None;
-            self.row_rects.clear();
         } else {
             self.pending_since = Some(Instant::now());
         }
@@ -67,7 +72,7 @@ impl SuggestState {
 
     pub fn clear(&mut self) {
         self.draft.clear();
-        self.built_for.clear();
+        self.built_for = None;
         self.pending_since = None;
         self.items.clear();
         self.selected = None;
@@ -77,7 +82,12 @@ impl SuggestState {
     }
 
     pub fn visible(&self) -> bool {
-        !self.dismissed && !self.draft.trim().is_empty() && !self.items.is_empty()
+        !self.dismissed && !self.items.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_panel_rect_for_test(&mut self, r: Option<Rect>) {
+        self.panel_rect = r;
     }
 
     pub fn debounce_pending(&self) -> Option<Duration> {
@@ -161,11 +171,11 @@ fn match_rank(candidate: &str, needle_low: &str) -> Option<u8> {
     None
 }
 
-/// 基于本机搜索历史、热搜词、搜索缓存与资料库即时生成建议列表（零额外网络延迟）。
+/// 基于本机搜索历史、热搜词、搜索缓存与资料库即时生成建议列表（支持空输入聚焦快捷联想，零额外网络延迟）。
 pub(crate) fn collect_suggestions(m: &Model, raw_query: &str) -> Vec<SuggestItem> {
     let needle = raw_query.trim();
     if needle.is_empty() {
-        return Vec::new();
+        return collect_empty_focus_suggestions(m);
     }
     let low = needle.to_lowercase();
     let mut ranked: Vec<(u8, u8, SuggestItem)> = Vec::new();
@@ -223,8 +233,17 @@ pub(crate) fn collect_suggestions(m: &Model, raw_query: &str) -> Vec<SuggestItem
     for pl in &m.media.playlists {
         push(4, &pl.name, format!("{} 首", pl.tracks.len()), "歌单", "\u{e8fd}");
     }
+    for shelf in m
+        .online
+        .shelves
+        .iter()
+        .filter(|s| s.account && s.kind == "playlist")
+        .take(80)
+    {
+        push(4, &shelf.name, shelf.artist.clone(), "歌单", "\u{e8fd}");
+    }
     if !m.mosaic.library_only {
-        for shelf in m.online.shelves.iter().take(120) {
+        for shelf in m.online.shelves.iter().filter(|s| !s.account).take(120) {
             let (tag, glyph) = match shelf.kind.as_str() {
                 "artist" => ("歌手", "\u{e77b}"),
                 "album" => ("专辑", "\u{e8a9}"),
@@ -245,23 +264,98 @@ pub(crate) fn collect_suggestions(m: &Model, raw_query: &str) -> Vec<SuggestItem
         .collect()
 }
 
+/// 空输入聚焦时的即时下拉建议：优先展示最近搜索历史，再补齐热门搜索（全部声源）或资料库快捷联想（你的资料库）。
+fn collect_empty_focus_suggestions(m: &Model) -> Vec<SuggestItem> {
+    let mut out = Vec::with_capacity(MAX_SUGGESTIONS);
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut push = |text: &str, subtitle: String, tag: &'static str, glyph: &'static str| {
+        if out.len() >= MAX_SUGGESTIONS {
+            return;
+        }
+        let trimmed = text.trim();
+        if trimmed.is_empty() || !seen.insert(trimmed.to_lowercase()) {
+            return;
+        }
+        out.push(SuggestItem {
+            text: trimmed.to_string(),
+            subtitle,
+            tag,
+            glyph,
+        });
+    };
+
+    // 1. 最近搜索历史（两种范围均优先展示，最多 4 条，为下方热搜/资料库留足席位）
+    for word in m.shell.prefs.search_history.iter().take(4) {
+        push(word, String::new(), "历史", "\u{e81c}");
+    }
+    if !m.mosaic.library_only {
+        // 2A. 全部声源：热门搜索词 + 推荐快捷词
+        for word in &m.online.hot_words {
+            push(word, String::new(), "热搜", "\u{e721}");
+        }
+        for song in m.online.recommend.iter().take(8) {
+            push(&song.title, song.artist.clone(), "推荐", "\u{e8d6}");
+        }
+    } else {
+        // 2B. 你的资料库：最近播放、红心喜欢、云端与本地歌单及本地曲库快捷联想
+        for &id in m.media.history.iter().take(4) {
+            if let Some(t) = m.media.tracks.get(id) {
+                push(&t.title, t.artist.clone(), "最近", "\u{e81c}");
+            }
+        }
+        for &id in m.media.favorites.iter().take(6) {
+            if let Some(t) = m.media.tracks.get(id) {
+                push(&t.title, t.artist.clone(), "喜欢", "\u{eb52}");
+            }
+        }
+        for shelf in m
+            .online
+            .shelves
+            .iter()
+            .filter(|s| s.account && s.kind == "playlist")
+            .take(6)
+        {
+            push(&shelf.name, shelf.artist.clone(), "歌单", "\u{e8fd}");
+        }
+        for pl in m.media.playlists.iter().take(6) {
+            push(&pl.name, format!("{} 首", pl.tracks.len()), "歌单", "\u{e8fd}");
+        }
+        for t in m.media.tracks.iter().take(8) {
+            if !t.path.as_os_str().is_empty() {
+                push(&t.title, t.artist.clone(), "曲库", "\u{e8d6}");
+            }
+        }
+    }
+    // 兜底：全部声源若热搜尚未到达，补全更多搜索历史与收藏快捷项，避免聚焦空框（push 内部已守卫 MAX_SUGGESTIONS）。
+    for word in m.shell.prefs.search_history.iter().skip(4) {
+        push(word, String::new(), "历史", "\u{e81c}");
+    }
+    for &id in m.media.favorites.iter().take(6) {
+        if let Some(t) = m.media.tracks.get(id) {
+            push(&t.title, t.artist.clone(), "喜欢", "\u{eb52}");
+        }
+    }
+    out
+}
+
 pub(crate) fn refresh_suggestions(m: &mut Model, force: bool) {
     if m.mosaic.suggest.dismissed {
         return;
     }
     let draft = m.mosaic.suggest.draft.clone();
-    if draft.trim().is_empty() {
-        m.mosaic.suggest.items.clear();
-        m.mosaic.suggest.built_for.clear();
-        m.mosaic.suggest.pending_since = None;
-        return;
-    }
+    let sig = (
+        draft.clone(),
+        m.mosaic.library_only,
+        m.online.hot_words.len(),
+        m.shell.prefs.search_history.len() + m.media.favorites.len() + m.online.shelves.len(),
+    );
     let ready = force
+        || draft.trim().is_empty()
         || m.mosaic
             .suggest
             .pending_since
             .is_some_and(|t| t.elapsed() >= SUGGEST_DEBOUNCE);
-    if !ready && m.mosaic.suggest.built_for == draft {
+    if m.mosaic.suggest.built_for.as_ref() == Some(&sig) {
         return;
     }
     if !ready && m.mosaic.suggest.pending_since.is_some() {
@@ -269,7 +363,7 @@ pub(crate) fn refresh_suggestions(m: &mut Model, force: bool) {
     }
     let items = collect_suggestions(m, &draft);
     let s = &mut m.mosaic.suggest;
-    s.built_for = draft;
+    s.built_for = Some(sig);
     s.pending_since = None;
     s.items = items;
     if let Some(sel) = s.selected {
@@ -431,5 +525,29 @@ mod tests {
         let loaded: Prefs = serde_json::from_str(&saved).unwrap();
         assert_eq!(loaded.play_mode, Some(PlayMode::Shuffle));
         assert_eq!(loaded.search_history, vec!["丁世光"]);
+    }
+
+    #[test]
+    fn focus_with_empty_input_shows_history_hot_and_library_shortcuts() {
+        let mut m = Model::new();
+        record_history(&mut m.shell.prefs.search_history, "晴天");
+        m.online.hot_words = vec!["稻香".into(), "晴天".into()];
+        m.mosaic.suggest.on_focus();
+        refresh_suggestions(&mut m, false);
+        assert!(m.mosaic.suggest.visible(), "聚焦空搜索框应立即弹出历史+热搜联想");
+        assert_eq!(m.mosaic.suggest.items[0].text, "晴天");
+        assert_eq!(m.mosaic.suggest.items[0].tag, "历史");
+        assert!(m.mosaic.suggest.items.iter().any(|i| i.text == "稻香" && i.tag == "热搜"));
+
+        // 切换至「你的资料库」后聚焦空搜索框，应展示搜索历史与资料库快捷联想。
+        m.mosaic.library_only = true;
+        m.media.playlists.push(Playlist {
+            name: "通勤歌单".into(),
+            tracks: vec![],
+        });
+        m.mosaic.suggest.on_focus();
+        refresh_suggestions(&mut m, false);
+        assert!(m.mosaic.suggest.visible());
+        assert!(m.mosaic.suggest.items.iter().any(|i| i.text == "通勤歌单" && i.tag == "歌单"));
     }
 }

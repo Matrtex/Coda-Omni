@@ -561,6 +561,15 @@ fn route_sized(url: &str, size: CoverSize) -> Option<String> {
             if !url.contains("&size=") {
                 return Some(format!("{url}&size={s}"));
             }
+            return Some(url.to_string());
+        }
+        // 高清原图/Hero 请求移除旧缩略图 &size= 参数，让桥接层返回原始高清图。
+        if let Some((base, rest)) = url.split_once("&size=") {
+            let tail = rest
+                .find('&')
+                .map(|idx| &rest[idx..])
+                .unwrap_or_default();
+            return Some(format!("{base}{tail}"));
         }
         Some(url.to_string())
     } else if url.starts_with("https://") || url.starts_with("http://") {

@@ -15,15 +15,103 @@ use unicode_segmentation::UnicodeSegmentation;
 use windows::core::Result;
 use windows_numerics::Matrix3x2;
 
+/// 舞台歌词三态状态机：切歌瞬间立即落入 Loading(track_key)，仅当本地与在线解析均显式结算无词后才转入 Empty(track_key)。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LyricsState {
+    Loading(String),
+    Ready,
+    Empty(String),
+}
+
+impl Model {
+    pub fn track_lyrics_key(&self, idx: usize) -> String {
+        if let Some(song) = self.shell.streams.get(&idx) {
+            format!("{}:{}:{}", song.source.len(), song.source, song.id)
+        } else if let Some(t) = self.media.tracks.get(idx) {
+            format!("local:{idx}:{}", t.path.to_string_lossy())
+        } else {
+            String::new()
+        }
+    }
+
+    /// 严密三态歌词状态机：覆盖切歌瞬时窗口、地址解析中、歌词拉取中、待投递与本地后台解析全链路，杜绝闪现“暂无同步歌词”。
+    pub fn lyrics_state(&self) -> LyricsState {
+        let idx = self.display_index();
+        if idx == usize::MAX || self.demo() {
+            return if self.lines().is_empty() {
+                LyricsState::Empty(String::new())
+            } else {
+                LyricsState::Ready
+            };
+        }
+        if !self.lines().is_empty() {
+            return LyricsState::Ready;
+        }
+        let key = self.track_lyrics_key(idx);
+        if !self.media.lyrics_settled() {
+            return LyricsState::Loading(key);
+        }
+        if let Some(song) = self.shell.streams.get(&idx) {
+            let resolving_track = self
+                .shell
+                .resolve
+                .as_ref()
+                .is_some_and(|(id, quality)| *id == idx && quality.is_none());
+            let stream_pending = self.media.has_pending_stream();
+            let lyrics_in_flight =
+                self.online.loading_lyrics() || self.online.has_unapplied_lyrics();
+            if resolving_track || stream_pending || lyrics_in_flight {
+                return LyricsState::Loading(key);
+            }
+            let failed_here = self.shell.auto_skip.failed_track == Some(idx);
+            let switching_quality = self
+                .shell
+                .resolve
+                .as_ref()
+                .is_some_and(|(id, quality)| *id == idx && quality.is_some());
+            if !failed_here
+                && !switching_quality
+                && !self.online.lyrics_settled_for(song)
+                && (self.playing() || self.online.ready)
+            {
+                return LyricsState::Loading(key);
+            }
+        }
+        LyricsState::Empty(key)
+    }
+
+    /// 当前曲目处于本地或在线歌词拉取/解析未结算期时返回 true，避免舞台首帧闪现“暂无同步歌词”。
+    pub fn lyrics_loading(&self) -> bool {
+        matches!(self.lyrics_state(), LyricsState::Loading(_))
+    }
+
+    /// 舞台打开且当前在线曲目尚无歌词亦未结算时主动发起一次在线歌词拉取。
+    pub(crate) fn ensure_stage_lyrics(&mut self) {
+        if !self.stage.open || !self.online.ready || !self.lines().is_empty() {
+            return;
+        }
+        let idx = self.display_index();
+        if self.shell.auto_skip.failed_track == Some(idx)
+            || self.media.has_pending_stream()
+            || self.shell.resolve.is_some()
+        {
+            return;
+        }
+        if let Some(song) = self.shell.streams.get(&idx).cloned() {
+            self.online.ensure_lyrics(&song);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LyricsEmptyState {
     Loading,
     Unavailable,
 }
 
-/// 决定舞台右栏无歌词行时的展示态：正在异步拉取时显示“正在加载歌词…”，仅已结算无词时才显示“暂无同步歌词”。
+/// 决定舞台右栏无歌词行时的展示态：严格依据三态歌词状态机，仅已结算无词时才显示“暂无同步歌词”。
 pub(super) fn empty_state(m: &Model, current: bool) -> LyricsEmptyState {
-    if current && m.lyrics_loading() {
+    if current && matches!(m.lyrics_state(), LyricsState::Loading(_)) {
         LyricsEmptyState::Loading
     } else {
         LyricsEmptyState::Unavailable

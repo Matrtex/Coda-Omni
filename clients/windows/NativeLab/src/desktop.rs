@@ -5,11 +5,12 @@ mod render;
 
 use crate::model::{Action, Model};
 use layout::{
-    anchor_from_rect, button_at, clamp, clamp_anchor_to_work, current, monitor_work_and_dpi,
-    next_progress, resolve_anchor,
+    anchor_from_rect, button, clamp, clamp_anchor_to_work, current, hover_button,
+    hover_from_cursor, locked_timer_interval_ms, monitor_work_and_dpi, next_progress, pt_in_rect,
+    quantize_hover, quantize_progress, resolve_anchor, timer_interval_ms, LockedDwell, UNLOCK_CMD,
 };
 #[cfg(test)]
-use layout::{follow, CENTERS};
+use layout::{button_at, follow, unlock_button_at, CENTERS, LOCKED_DWELL_MS};
 use render::{Canvas, Frame};
 use std::{
     cell::Cell,
@@ -36,37 +37,15 @@ struct Gesture {
     command: u8,
     tracking: bool,
     display_changed: bool,
+    locked_mode: bool,
 }
 
 thread_local! {
     static INPUT:Cell<Gesture>=Cell::new(Gesture::default());
 }
 
-fn button(at: POINT, r: RECT) -> u8 {
-    let (_, dpi) = monitor_work_and_dpi(anchor_from_rect(r));
-    let scale = 96. / dpi.max(96) as f32;
-    let x = (at.x - r.left) as f32 * scale - (r.right - r.left) as f32 * scale * 0.5;
-    let y = (at.y - r.top) as f32 * scale;
-    button_at(x, y)
-}
-
-fn hover_button(at: POINT, r: RECT) -> u8 {
-    let b = button(at, r);
-    if b <= 5 {
-        b
-    } else {
-        0
-    }
-}
-
-fn hover_from_cursor(cursor: Result<POINT>, down: u8, over_window: impl FnOnce(POINT) -> bool) -> bool {
-    match cursor {
-        Ok(pt) => down != 0 || over_window(pt),
-        Err(_) => false,
-    }
-}
-
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _wndproc = crate::watchdog::WndProcGuard::enter();
     let mut state = INPUT.get();
     match msg {
         WM_SETCURSOR if (lp.0 as u16 as u32) == HTCLIENT => {
@@ -89,19 +68,21 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return LRESULT(0);
             }
             if msg == WM_LBUTTONDOWN {
-                state.down = button(pt, bounds);
-                state.hover_btn = if state.down <= 5 { state.down } else { 0 };
+                state.down = button(pt, bounds, state.locked_mode);
+                state.hover_btn = hover_button(pt, bounds, state.locked_mode);
                 state.offset = POINT {
                     x: pt.x - bounds.left,
                     y: pt.y - bounds.top,
                 };
-                SetCapture(hwnd);
+                if state.down != 0 {
+                    SetCapture(hwnd);
+                }
             } else if msg == WM_LBUTTONUP {
-                if state.down == 6 || state.down == button(pt, bounds) {
+                if state.down != 0 && (state.down == 6 || state.down == button(pt, bounds, state.locked_mode)) {
                     state.command = state.down;
                 }
                 state.down = 0;
-                state.hover_btn = hover_button(pt, bounds);
+                state.hover_btn = hover_button(pt, bounds, state.locked_mode);
                 let _ = ReleaseCapture();
             } else {
                 if !state.tracking {
@@ -115,7 +96,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         state.tracking = true;
                     }
                 }
-                if state.down == 6 && GetCapture() == hwnd {
+                if state.down == 6 && !state.locked_mode && GetCapture() == hwnd {
                     state.hover_btn = 0;
                     let _ = SetWindowPos(
                         hwnd,
@@ -127,7 +108,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
                     );
                 } else {
-                    state.hover_btn = hover_button(pt, bounds);
+                    state.hover_btn = hover_button(pt, bounds, state.locked_mode);
                 }
             }
         }
@@ -209,7 +190,7 @@ impl Desktop {
             3 => m.click(Action::Step(1)),
             4 => {
                 self.set_locked(true);
-                m.shell.notice("桌面歌词已锁定穿透，可在右下角托盘菜单解锁");
+                m.shell.notice("桌面歌词已锁定穿透，悬停片刻可点击锁形图标解锁");
             }
             5 => {
                 m.shell.prefs.desktop = false;
@@ -217,6 +198,10 @@ impl Desktop {
                 self.locked = false;
                 m.save();
                 return Ok(true);
+            }
+            UNLOCK_CMD => {
+                self.set_locked(false);
+                m.shell.notice("桌面歌词已解锁");
             }
             _ => {}
         }
@@ -234,29 +219,6 @@ impl Desktop {
     }
 }
 
-fn quantize_progress(progress: f32, pixel_width: f32) -> u32 {
-    (progress.clamp(0., 1.) * pixel_width.clamp(64., 1024.)).round() as u32
-}
-
-fn quantize_hover(opacity: f32) -> u8 {
-    (opacity.clamp(0., 1.) * 128.).round() as u8
-}
-
-fn timer_interval_ms(hover_moving: bool, active_lyrics: bool, progress: f32, target: f32) -> u32 {
-    if hover_moving {
-        16
-    } else if active_lyrics {
-        // 仅当前句逐字推进中按 ~30fps 刷新；句首/句末静止间歇降到 120ms 等待下一句，避免空帧重绘。
-        if (progress - target).abs() > 0.0005 || (progress > 0.001 && progress < 0.999) {
-            33
-        } else {
-            120
-        }
-    } else {
-        0
-    }
-}
-
 struct Overlay {
     hwnd: HWND,
     canvas: Option<Canvas>,
@@ -266,9 +228,12 @@ struct Overlay {
     opacity: f32,
     from: f32,
     hover_since: Instant,
+    dwell: LockedDwell,
+    click_through: bool,
     frame: Frame,
     last_progress_q: u32,
     last_hover_q: u8,
+    last_unlock_q: u8,
     clock: Instant,
     timer_ms: u32,
     redraw: bool,
@@ -339,9 +304,14 @@ impl Overlay {
             opacity: 0.,
             from: 0.,
             hover_since: Instant::now(),
+            dwell: LockedDwell::default(),
+            click_through: false,
             frame: Frame {
                 progress: 0.,
                 hover: 0.,
+                unlock_alpha: 0.,
+                unlock_hover: false,
+                unlock_press: false,
                 playing: false,
                 light: false,
                 pressed: 0,
@@ -349,36 +319,44 @@ impl Overlay {
             },
             last_progress_q: u32::MAX,
             last_hover_q: u8::MAX,
+            last_unlock_q: u8::MAX,
             clock: Instant::now(),
             timer_ms: 0,
             redraw: true,
         })
     }
 
-    fn lock(&mut self, locked: bool) {
+    fn set_click_through(&mut self, transparent: bool) {
+        if self.click_through == transparent {
+            return;
+        }
+        self.click_through = transparent;
         unsafe {
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
             let bit = WS_EX_TRANSPARENT.0 as isize;
-            let next = if locked { ex | bit } else { ex & !bit };
+            let next = if transparent { ex | bit } else { ex & !bit };
             if next != ex {
                 SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, next);
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
             }
-            let _ = SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            );
-            if locked && GetCapture() == self.hwnd {
+            if transparent && GetCapture() == self.hwnd {
                 let _ = ReleaseCapture();
             }
         }
-        if locked {
-            INPUT.set(Gesture::default());
-        }
+    }
+
+    fn lock(&mut self, locked: bool) {
+        self.set_click_through(locked);
+        INPUT.set(Gesture {
+            locked_mode: locked,
+            ..Default::default()
+        });
+        self.dwell.reset();
         self.hover = false;
         self.opacity = 0.;
         self.from = 0.;
@@ -419,31 +397,36 @@ impl Overlay {
         self.timer_ms = interval_ms;
     }
 
-    fn pointer(&mut self, locked: bool, down: u8) -> bool {
-        let to = if locked {
+    fn pointer(&mut self, locked: bool, down: u8, bounds: RECT) -> (bool, bool) {
+        let mut at = POINT::default();
+        let cursor = unsafe { GetCursorPos(&mut at).map(|()| at) };
+        if locked {
             self.hover = false;
             self.opacity = 0.;
             self.from = 0.;
-            0.
-        } else {
-            // 锁屏、UAC 安全桌面或 RDP 断连时 GetCursorPos 会返回拒绝访问，降级为未悬停而非关闭桌面歌词。
-            let mut at = POINT::default();
-            let cursor = unsafe { GetCursorPos(&mut at).map(|()| at) };
-            let hover = hover_from_cursor(cursor, down, |pt| unsafe {
-                WindowFromPoint(pt) == self.hwnd
-            });
-            if self.hover != hover {
-                self.hover = hover;
-                self.from = self.opacity;
-                self.hover_since = Instant::now();
-            }
-            let duration = if hover { 0.16 } else { 0.21 };
-            let p = (self.hover_since.elapsed().as_secs_f32() / duration).min(1.);
-            let to = if hover { 1. } else { 0. };
-            self.opacity = to + (self.from - to) * (1. - p).powi(3);
-            to
-        };
-        self.opacity != to
+            let inside = cursor.as_ref().is_ok_and(|pt| pt_in_rect(*pt, bounds));
+            let anim = self.dwell.step(inside, Instant::now());
+            let over_unlock = self.dwell.alpha > 0.05
+                && cursor.as_ref().is_ok_and(|pt| button(*pt, bounds, true) == UNLOCK_CMD);
+            // 仅当指针落于浮现的小解锁按钮（或按下期间）才临时解除 WS_EX_TRANSPARENT，其余区域始终穿透。
+            self.set_click_through(!(over_unlock || down == UNLOCK_CMD));
+            return (anim, over_unlock);
+        }
+        self.dwell.reset();
+        self.set_click_through(false);
+        let hover = hover_from_cursor(cursor, down, |pt| unsafe {
+            WindowFromPoint(pt) == self.hwnd
+        });
+        if self.hover != hover {
+            self.hover = hover;
+            self.from = self.opacity;
+            self.hover_since = Instant::now();
+        }
+        let duration = if hover { 0.16 } else { 0.21 };
+        let p = (self.hover_since.elapsed().as_secs_f32() / duration).min(1.);
+        let to = if hover { 1. } else { 0. };
+        self.opacity = to + (self.from - to) * (1. - p).powi(3);
+        (self.opacity != to, false)
     }
 
     fn update(
@@ -462,7 +445,7 @@ impl Overlay {
         if moved {
             self.save_anchor(bounds);
         }
-        let hover_moving = self.pointer(locked, down);
+        let (hover_moving, over_unlock) = self.pointer(locked, down, bounds);
         let active_lyrics = m.playing() && !m.lines().is_empty();
         if down == 6 {
             self.set_timer(timer_interval_ms(hover_moving, active_lyrics, 0.5, 0.5));
@@ -499,19 +482,36 @@ impl Overlay {
             changed,
             m.playing(),
         );
-        self.set_timer(timer_interval_ms(hover_moving, active_lyrics, progress, target));
+        let interval = if locked {
+            locked_timer_interval_ms(
+                hover_moving,
+                self.dwell.dwelling_or_visible(),
+                active_lyrics,
+                progress,
+                target,
+            )
+        } else {
+            timer_interval_ms(hover_moving, active_lyrics, progress, target)
+        };
+        self.set_timer(interval);
         let pos = clamp(self.anchor, canvas_size, work, dpi);
         let hovered = if !locked && self.hover { hover_btn } else { 0 };
+        let unlock_alpha = if locked { self.dwell.alpha } else { 0. };
+        let unlock_press = locked && down == UNLOCK_CMD;
         let state_changed = self.frame.light != m.light
             || self.frame.playing != m.playing()
             || self.frame.pressed != down
-            || self.frame.hovered != hovered;
+            || self.frame.hovered != hovered
+            || self.frame.unlock_hover != over_unlock
+            || self.frame.unlock_press != unlock_press;
         let progress_q = quantize_progress(progress, canvas_size.cx as f32);
         let hover_q = quantize_hover(self.opacity);
+        let unlock_q = quantize_hover(unlock_alpha);
         let unchanged = !reset && !moved && !changed && !self.redraw && !state_changed;
         if unchanged
             && self.last_progress_q == progress_q
             && self.last_hover_q == hover_q
+            && self.last_unlock_q == unlock_q
             && pos.x == bounds.left
             && pos.y == bounds.top
         {
@@ -525,9 +525,13 @@ impl Overlay {
         self.redraw = false;
         self.last_progress_q = progress_q;
         self.last_hover_q = hover_q;
+        self.last_unlock_q = unlock_q;
         self.frame = Frame {
             progress,
             hover: self.opacity,
+            unlock_alpha,
+            unlock_hover: over_unlock,
+            unlock_press,
             playing: m.playing(),
             light: m.light,
             pressed: down,

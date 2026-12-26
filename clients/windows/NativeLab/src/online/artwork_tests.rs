@@ -283,3 +283,22 @@ fn sidebar_cover_redraw_handles_deferred_downloading_cooldown_and_invalid_urls()
     online.inject_cover_failed_for_test(url, CoverSize::Thumb160, Duration::from_secs(5));
     assert!(online.cover_needs_redraw_for_sidebar(url));
 }
+
+#[test]
+fn full_cover_route_strips_existing_small_size_query_param() {
+    let routed = route_sized(
+        "/api/proxy/image?url=https%3A%2F%2Fcdn.example%2Fa.jpg&size=160",
+        CoverSize::Full,
+    )
+    .unwrap();
+    assert_eq!(routed, "/api/proxy/image?url=https%3A%2F%2Fcdn.example%2Fa.jpg");
+    let routed_with_tail = route_sized(
+        "/api/proxy/image?url=https%3A%2F%2Fcdn.example%2Fa.jpg&size=300&v=2",
+        CoverSize::Full,
+    )
+    .unwrap();
+    assert_eq!(
+        routed_with_tail,
+        "/api/proxy/image?url=https%3A%2F%2Fcdn.example%2Fa.jpg&v=2"
+    );
+}

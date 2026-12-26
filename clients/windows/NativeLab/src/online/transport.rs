@@ -374,6 +374,13 @@ impl Client {
 fn extract_playback_error_message(body: &[u8]) -> Option<String> {
     let val: Value = serde_json::from_slice(body).ok()?;
     let is_unavailable = val.get("status").and_then(Value::as_str) == Some("unavailable");
+    let reason = val.get("reason").and_then(Value::as_str).unwrap_or("");
+    let logged_in = val.get("loggedIn").and_then(Value::as_bool);
+    if is_unavailable {
+        if let Some(mapped) = map_unavailable_reason(reason, logged_in) {
+            return Some(mapped.to_owned());
+        }
+    }
     let msg = val
         .get("message")
         .and_then(Value::as_str)
@@ -385,19 +392,41 @@ fn extract_playback_error_message(body: &[u8]) -> Option<String> {
     }
     let clean: String = msg.chars().filter(|c| !c.is_control()).take(160).collect();
     let low = clean.to_ascii_lowercase();
-    // 播放不可用提示过滤账号、登录与授权类催促文案，回退为简洁统一的不可播提示。
-    if clean.is_empty()
-        || clean.contains("登录")
+    if clean.is_empty() {
+        return None;
+    }
+    let mentions_auth = clean.contains("登录")
         || clean.contains("授权")
         || clean.contains("当前账号")
         || clean.contains("账号")
         || clean.contains("曲目权限")
         || low.contains("unauthorized")
-        || low.contains("login")
-    {
-        return None;
+        || low.contains("login");
+    if mentions_auth {
+        return (logged_in == Some(false)).then(|| "该曲目需登录对应平台播放".to_owned());
     }
     Some(clean)
+}
+
+fn map_unavailable_reason(reason: &str, logged_in: Option<bool>) -> Option<&'static str> {
+    match reason {
+        "vip_required" => Some("该曲目需平台 VIP 权限"),
+        "copyright_restricted" | "region_locked" | "geo_blocked" | "removed" => {
+            Some("该曲目暂无版权或已下架")
+        }
+        "network_error" | "timeout" => Some("音频加载超时或网络异常"),
+        "drm_protected" => Some("该曲目受数字版权保护，暂无法播放"),
+        "login_required" => {
+            if logged_in == Some(false) {
+                Some("该曲目需登录对应平台播放")
+            } else {
+                Some("该曲目暂无法播放")
+            }
+        }
+        "quality_unsupported" => Some("当前曲目暂不支持所选音质"),
+        "source_not_installed" => Some("该音源未安装或已停用"),
+        _ => None,
+    }
 }
 
 pub(super) fn map_http_error(status: u16, path: &str, body: &[u8]) -> &'static str {
@@ -408,16 +437,9 @@ pub(super) fn map_http_error(status: u16, path: &str, body: &[u8]) -> &'static s
                     && (val.get("message").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
                         || val.get("error").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()))
             {
-                return match val.get("reason").and_then(Value::as_str).unwrap_or("") {
-                    "vip_required" => "该曲目需要平台会员才能播放",
-                    "copyright_restricted" => "该曲目因版权限制暂无法播放",
-                    "region_locked" => "该曲目在当前地区暂不可播放",
-                    "drm_protected" => "该曲目受数字版权保护，暂无法播放",
-                    "login_required" => "该曲目暂无法播放",
-                    "quality_unsupported" => "当前曲目暂不支持所选音质",
-                    "source_not_installed" => "该音源未安装或已停用",
-                    _ => "该曲目暂无法播放",
-                };
+                let reason = val.get("reason").and_then(Value::as_str).unwrap_or("");
+                let logged_in = val.get("loggedIn").and_then(Value::as_bool);
+                return map_unavailable_reason(reason, logged_in).unwrap_or("该曲目暂无法播放");
             }
         }
         return "当前音乐源不支持此操作";
@@ -428,6 +450,7 @@ pub(super) fn map_http_error(status: u16, path: &str, body: &[u8]) -> &'static s
         401 | 403 => "平台未授权，请先登录或检查权限",
         413 => "上传内容过大",
         429 => "请求频繁，请稍后重试",
+        504 if path.starts_with("/api/playback/") => "音频加载超时或网络异常",
         504 => "音乐源响应超时，请稍后重试",
         _ if path.starts_with("/api/playback/") => "该曲目暂无法播放",
         _ => "操作未完成，请检查插件、网络或账号状态",

@@ -297,7 +297,9 @@ impl crate::view::Scene {
     pub(crate) fn search_controls(&mut self, m: &mut Model, showing_results: bool) -> Result<()> {
         let area = self.w - 240.;
         let pal = SearchHubPalette::for_theme(m.light);
-        self.p.fade_top(rect(240., 0., area, 142.), m.light, true)?;
+        let fade_top_y = if showing_results { 0. } else { super::TOP_DRAG_H };
+        self.p
+            .fade_top(rect(240., fade_top_y, area, 142. - fade_top_y), m.light, true)?;
         if showing_results {
             // 阻止结果态顶部雾幕背后的滚动行穿透响应点击。
             m.register(rect(240., 0., area, 92.), Action::Do(Cmd::Block));
@@ -417,16 +419,16 @@ impl crate::view::Scene {
             m.register(hit, action);
         }
 
+        self.draw_search_suggestions(m, box_rect)?;
         self.draw_hot_words(
             m,
             box_rect,
             scope,
             pal,
-            focused && !m.mosaic.search_blurred,
+            focused && !m.mosaic.search_blurred && !m.mosaic.suggest.visible(),
             input_empty,
             showing_results,
         )?;
-        self.draw_search_suggestions(m, box_rect)?;
 
         if !showing_results && m.mosaic.count > 0 {
             let shuffle = shuffle_rect(self.w, self.h);

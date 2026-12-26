@@ -34,6 +34,8 @@ pub(super) struct QualityState {
     playback_fallback: Vec<QualityOption>,
     error: Option<String>,
     playback_error: Option<(String, String)>,
+    lyrics_settled_key: Option<String>,
+    lyrics_requested_key: Option<String>,
 }
 
 impl QualityState {
@@ -44,6 +46,8 @@ impl QualityState {
         self.playback_fallback.clear();
         self.error = None;
         self.playback_error = None;
+        self.lyrics_settled_key = None;
+        self.lyrics_requested_key = None;
     }
 
     pub(super) fn invalidate_cache(&mut self) {
@@ -171,17 +175,37 @@ pub(super) fn ticket(root: &Value, port: u16, source: &str, quality: &str) -> Re
 }
 
 impl Online {
-    pub fn take_quality_error(&mut self) -> Option<String> {
-        self.quality_state.take_error()
+    pub fn take_quality_error(&mut self) -> Option<String> { self.quality_state.take_error() }
+    pub fn take_playback_error(&mut self) -> Option<(String, String)> { self.quality_state.take_playback_error() }
+    pub fn has_unapplied_lyrics(&self) -> bool { self.lyrics.is_some() }
+
+    /// 当指定曲目的在线 /api/lyrics/resolve 明确返回（有词或无词/失败）且已消费完毕时返回 true。
+    pub fn lyrics_settled_for(&self, song: &Song) -> bool {
+        let key = song_key(song);
+        self.quality_state.lyrics_settled_key.as_deref() == Some(key.as_str())
+            && self.lyrics.is_none()
+            && !self.loading_lyrics()
     }
 
-    pub fn take_playback_error(&mut self) -> Option<(String, String)> {
-        self.quality_state.take_playback_error()
+    /// 舞台打开但曲目尚未起播解析时，按曲目键单次触发在线歌词拉取，避免长期停留在加载态。
+    pub fn ensure_lyrics(&mut self, song: &Song) {
+        if !self.ready || self.loading_lyrics() || self.lyrics_settled_for(song) { return; }
+        let key = song_key(song);
+        if self.quality_state.lyrics_requested_key.as_deref() == Some(key.as_str()) { return; }
+        if !self.plugins.iter().any(|p| p.id == song.source && p.enabled && !p.lx) {
+            self.quality_state.lyrics_settled_key = Some(key);
+            return;
+        }
+        self.quality_state.song_key.clone_from(&key);
+        self.fetch_lyrics(key, song.request());
     }
 
-    pub fn play(&mut self, song: Song, quality: &str) {
-        self.resolve_song(song, quality, false);
+    #[cfg(test)]
+    pub fn mark_lyrics_settled_for_test(&mut self, song: &Song) {
+        self.quality_state.lyrics_settled_key = Some(song_key(song));
     }
+
+    pub fn play(&mut self, song: Song, quality: &str) { self.resolve_song(song, quality, false); }
 
     /// 切歌时优先交付播放地址，音频确认后再顺序拉取歌词，避免串行插件阻塞起播。
     pub fn resolve_song(&mut self, song: Song, quality: &str, switching: bool) {
@@ -202,6 +226,7 @@ impl Online {
             if switching {
                 self.quality_state.error = Some(self.status.clone());
             } else if self.ready {
+                self.quality_state.lyrics_settled_key = Some(active_key.clone());
                 self.quality_state.playback_error = Some((active_key, self.status.clone()));
             }
             return;
@@ -233,6 +258,7 @@ impl Online {
                             if switching {
                                 o.quality_state.error = Some(e);
                             } else {
+                                o.quality_state.lyrics_settled_key = Some(active_key.clone());
                                 o.quality_state.playback_error = Some((active_key, e));
                             }
                         }
@@ -254,6 +280,7 @@ impl Online {
                             if switching {
                                 o.quality_state.error = Some(msg);
                             } else {
+                                o.quality_state.lyrics_settled_key = Some(active_key.clone());
                                 o.quality_state.playback_error = Some((active_key, msg));
                             }
                         }
@@ -313,42 +340,54 @@ impl Online {
         });
     }
 
-    /// 歌词解析使用独立 Group::Lyrics 通道，避免慢速歌词上游阻塞起播与切歌。
+    /// 歌词解析使用独立 Group::Lyrics 通道，避免慢速歌词上游阻塞起播与切歌；无论有词、空词或失败都显式结算当前曲目键。
     fn fetch_lyrics(&mut self, active_key: String, lyrics_request: Value) {
         self.cancel(Group::Lyrics);
+        self.quality_state.lyrics_requested_key = Some(active_key.clone());
+        self.quality_state.lyrics_settled_key = None;
         self.submit(Group::Lyrics, move |task| {
-            let Ok(root) = task.http.post(
-                "/api/lyrics/resolve",
-                &json!({
-                    "song": lyrics_request,
-                    "allowCommunityFallback": true
-                }),
-            ) else {
-                return Ok(());
-            };
-            let lyrics = &root["lyrics"];
-            let mut lrc = string(&lyrics["main"]["text"]);
-            if lrc.is_empty() {
-                lrc = string(&lyrics["lrc"]);
-            }
-            if lrc.is_empty() || lrc.len() > 2 << 20 {
-                return Ok(());
-            }
-            let translation = string(&lyrics["translation"]);
-            let romanization = string(&lyrics["romanization"]);
-            if !translation.is_empty() || !romanization.is_empty() {
-                lrc =
-                    json!({"main": lrc, "translation": translation, "romanization": romanization})
+            let found = task
+                .http
+                .post(
+                    "/api/lyrics/resolve",
+                    &json!({
+                        "song": lyrics_request,
+                        "allowCommunityFallback": true
+                    }),
+                )
+                .ok()
+                .and_then(|root| {
+                    let lyrics = &root["lyrics"];
+                    let mut lrc = string(&lyrics["main"]["text"]);
+                    if lrc.is_empty() {
+                        lrc = string(&lyrics["lrc"]);
+                    }
+                    if lrc.is_empty() || lrc.len() > 2 << 20 {
+                        return None;
+                    }
+                    let translation = string(&lyrics["translation"]);
+                    let romanization = string(&lyrics["romanization"]);
+                    if !translation.is_empty() || !romanization.is_empty() {
+                        lrc = json!({
+                            "main": lrc,
+                            "translation": translation,
+                            "romanization": romanization
+                        })
                         .to_string();
-            }
+                    }
+                    Some(lrc)
+                });
             task.deliver(move |o| {
                 if o.quality_state.song_key != active_key {
                     return;
                 }
-                if let Some(p) = &mut o.playback {
-                    p.lrc = lrc;
-                } else {
-                    o.lyrics = Some(lrc);
+                o.quality_state.lyrics_settled_key = Some(active_key);
+                if let Some(lrc) = found {
+                    if let Some(p) = &mut o.playback {
+                        p.lrc = lrc;
+                    } else {
+                        o.lyrics = Some(lrc);
+                    }
                 }
             })
         });

@@ -162,6 +162,9 @@ fn layered_window_draws_both_themes_and_does_not_post_quit() -> Result<()> {
                 let f = Frame {
                     progress,
                     hover: 1.,
+                    unlock_alpha: 0.,
+                    unlock_hover: false,
+                    unlock_press: false,
                     playing: true,
                     light,
                     pressed: 2,
@@ -185,4 +188,38 @@ fn layered_window_draws_both_themes_and_does_not_post_quit() -> Result<()> {
     let mut msg = MSG::default();
     assert!(!unsafe { PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
     Ok(())
+}
+
+#[test]
+fn locked_dwell_shows_unlock_icon_after_400ms_and_hides_immediately_on_leave() {
+    let mut dwell = LockedDwell::default();
+    let t0 = Instant::now();
+    // 指针在窗外时彻底静止，零显隐。
+    assert!(!dwell.step(false, t0));
+    assert_eq!(dwell.alpha, 0.);
+    assert!(!dwell.dwelling_or_visible());
+
+    // 指针移入后前 250ms 仍保持隐藏，等待 400ms 驻留阈值。
+    assert!(dwell.step(true, t0));
+    assert!(dwell.step(true, t0 + Duration::from_millis(250)));
+    assert!(!dwell.shown && dwell.alpha == 0.);
+
+    // 达到 400ms 后触发解锁图标平滑淡入并在 200ms 后完全清晰。
+    assert!(dwell.step(true, t0 + Duration::from_millis(LOCKED_DWELL_MS)));
+    assert!(dwell.shown);
+    assert!(!dwell.step(true, t0 + Duration::from_millis(LOCKED_DWELL_MS + 200)));
+    assert_eq!(dwell.alpha, 1.0);
+
+    // 指针移出后平滑隐藏并彻底归零，恢复静止态。
+    assert!(dwell.step(false, t0 + Duration::from_millis(LOCKED_DWELL_MS + 250)));
+    assert!(!dwell.shown);
+    assert!(!dwell.step(false, t0 + Duration::from_millis(LOCKED_DWELL_MS + 450)));
+    assert_eq!(dwell.alpha, 0.0);
+    assert!(!dwell.dwelling_or_visible());
+
+    // 解锁按钮热区仅覆盖顶部居中圆形图标，其余区域保持穿透。
+    assert!(unlock_button_at(0., 22.));
+    assert!(unlock_button_at(14., 22.));
+    assert!(!unlock_button_at(24., 22.));
+    assert!(!unlock_button_at(0., 60.));
 }

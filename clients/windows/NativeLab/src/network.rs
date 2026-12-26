@@ -553,6 +553,7 @@ impl Model {
         }
         if self.stage.open && self.online.ready {
             self.prefetch_stage_comment_count();
+            self.ensure_stage_lyrics();
         }
         let busy = self.online.loading_foreground(
             self.page,

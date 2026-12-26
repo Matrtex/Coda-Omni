@@ -208,6 +208,7 @@ impl Media {
         };
         self.queue.remove(pos);
         self.play_next_queue.retain(|&v| v != i);
+        self.shuffle.remove(i);
         self.edit_queue();
         if self.queue.is_empty() {
             self.clear_queue();
@@ -219,6 +220,7 @@ impl Media {
     pub fn clear_queue(&mut self) {
         self.queue.clear();
         self.play_next_queue.clear();
+        self.shuffle.clear();
         self.interacted = true;
         self.reset_track();
         self.edit_queue();
@@ -236,6 +238,7 @@ impl Media {
         let empty = self.queue.is_empty();
         self.queue = queue;
         self.play_next_queue.clear();
+        self.shuffle.clear();
         self.edit_queue();
         let selected = if seen.contains(&start) { start } else { first };
         if empty {
@@ -302,6 +305,9 @@ impl Media {
     pub fn step(&mut self, delta: i32) {
         if let Some(i) = self.destination(delta, false) {
             self.select(i);
+        } else if delta < 0 && self.mode == PlayMode::Shuffle && !self.queue.is_empty() {
+            // 随机播放历史已达起点时，上一首优雅重播当前曲目，绝不随机跳转。
+            self.seek(0.);
         }
     }
 
@@ -333,6 +339,10 @@ impl Media {
         if delta > 0 {
             while let Some(manual_next) = self.play_next_queue.pop_front() {
                 if manual_next != self.current && self.queue.contains(&manual_next) {
+                    if self.mode == PlayMode::Shuffle {
+                        self.shuffle.ensure_current(self.current);
+                        self.shuffle.push_branch(manual_next);
+                    }
                     return Some(manual_next);
                 }
             }
@@ -342,10 +352,21 @@ impl Media {
             .iter()
             .position(|&v| v == self.current)
             .unwrap_or(0);
-        if delta > 0 && self.mode == PlayMode::Shuffle && n > 1 {
-            // 打乱时从其余 n-1 首中直接抽取，避免连续选中相同曲目。
-            let other = self.random_index(n - 1);
-            return Some(self.queue[other + usize::from(other >= at)]);
+        if self.mode == PlayMode::Shuffle {
+            if delta < 0 {
+                return self.shuffle.step_prev(&self.queue, self.current);
+            }
+            if let Some(hist_next) = self.shuffle.step_next_from_history(&self.queue, self.current) {
+                return Some(hist_next);
+            }
+            if n > 1 {
+                // 打乱时从其余 n-1 首中直接抽取，避免连续选中相同曲目并记录进真实历史栈。
+                let other = self.random_index(n - 1);
+                let picked = self.queue[other + usize::from(other >= at)];
+                self.shuffle.push_branch(picked);
+                return Some(picked);
+            }
+            return Some(self.current);
         }
         let next = at as i64 + delta as i64;
         if self.mode == PlayMode::Sequence && next >= n as i64 {

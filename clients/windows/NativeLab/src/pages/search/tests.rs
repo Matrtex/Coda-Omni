@@ -269,3 +269,54 @@ fn subtitle_and_song_row_artist_album_hotspots_tighten_to_text_width() {
     assert!(tight.right - tight.left < 18.);
     assert!(tight_text_rect(&paint, "   ", col, 12., Font::Text).is_none());
 }
+
+#[test]
+fn library_only_search_matches_cloud_favorites_history_and_cloud_playlists() {
+    use super::matching_cloud_library_playlists;
+    let mut m = Model::new();
+    m.mosaic.library_only = true;
+    let fav = Track {
+        path: PathBuf::new(),
+        title: "晴天".into(),
+        artist: "歌手甲".into(),
+        album: "叶惠美".into(),
+        duration: 240.,
+    };
+    let hist = Track {
+        path: PathBuf::new(),
+        title: "晴空物语".into(),
+        artist: "歌手乙".into(),
+        album: "回忆".into(),
+        duration: 210.,
+    };
+    m.shell
+        .streams
+        .insert(0, crate::online::Song::restored("netease".into(), "1".into(), &fav));
+    m.shell
+        .streams
+        .insert(1, crate::online::Song::restored("qq".into(), "2".into(), &hist));
+    m.media.tracks.push(fav);
+    m.media.tracks.push(hist);
+    m.media.favorites.push(0);
+    m.media.history.push(1);
+    let mut s1 = crate::online::Shelf::default();
+    s1.source = "netease".into();
+    s1.kind = "playlist".into();
+    s1.id = "pl-1".into();
+    s1.name = "晴天收藏歌单".into();
+    s1.artist = "本人".into();
+    s1.account = true;
+    s1.track_count = Some(12);
+    m.online.shelves.push(s1);
+    let mut s2 = crate::online::Shelf::default();
+    s2.source = "netease".into();
+    s2.kind = "playlist".into();
+    s2.id = "pl-2".into();
+    s2.name = "发现页推荐晴天".into();
+    s2.artist = "编辑".into();
+    s2.account = false;
+    s2.track_count = Some(20);
+    m.online.shelves.push(s2);
+    assert_eq!(matching_library_tracks(&m, "晴"), vec![0, 1]);
+    assert_eq!(matching_cloud_library_playlists(&m, "晴天"), vec![0]);
+}

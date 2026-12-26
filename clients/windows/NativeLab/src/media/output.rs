@@ -285,7 +285,8 @@ fn run_system_worker(shared: &Arc<SystemShared>, path: &Path, ticket: Option<&st
 
     while !shared.stopped.load(Ordering::Acquire) {
         let mut state = shared.state.load(Ordering::Acquire);
-        if state == OPENING && started.elapsed() > Duration::from_secs(15) {
+        // 海外试听流（如 Apple Music）经代理首包耗时可达 8-14 秒，放宽打开超时至 22 秒。
+        if state == OPENING && started.elapsed() > Duration::from_secs(22) {
             mark_terminal(&shared.state, FAILED);
             break;
         }

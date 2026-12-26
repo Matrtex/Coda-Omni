@@ -17,7 +17,9 @@ use crate::{
 #[cfg(test)]
 pub(super) use matrix::visible_song_count;
 pub(in crate::pages) use matrix::SongRowItem;
-use std::collections::HashSet;
+pub(crate) use super::search_sections::{
+    matching_cloud_library_playlists, matching_library_playlists, matching_library_tracks,
+};
 use windows::core::Result;
 
 pub(in crate::pages) const SECTION_ALL: u8 = 0;
@@ -57,56 +59,6 @@ pub(crate) fn search_banner_state(
         (false, false) => SearchBanner::EmptyResults,
         (false, true) => SearchBanner::None,
     }
-}
-
-/// 严格按非空关键词过滤本地与红心曲目，空查询不倾倒全量曲库。
-pub(crate) fn matching_library_tracks(m: &Model, query: &str) -> Vec<usize> {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() || (!m.mosaic.library_only && !m.online.selected.is_empty()) {
-        return Vec::new();
-    }
-    let mut seen = HashSet::with_capacity(m.media.favorites.len());
-    let mut matched = Vec::new();
-    seen.extend(m.media.favorites.iter().copied());
-    for id in m
-        .media
-        .favorites
-        .iter()
-        .copied()
-        .chain((0..m.media.tracks.len()).filter(|id| !seen.contains(id)))
-    {
-        let Some(t) = m.media.tracks.get(id) else {
-            continue;
-        };
-        // 聚合页只追加本地音频。资料库可再命中已收藏的在线歌曲，不展示播放缓存。
-        if t.path.as_os_str().is_empty()
-            && !(m.mosaic.library_only && seen.contains(&id) && m.shell.streams.contains_key(&id))
-        {
-            continue;
-        }
-        if [&t.title, &t.artist, &t.album]
-            .iter()
-            .any(|field| field.to_lowercase().contains(&q))
-        {
-            matched.push(id);
-        }
-    }
-    matched
-}
-
-/// 按非空关键词匹配本地自建歌单。
-pub(crate) fn matching_library_playlists(m: &Model, query: &str) -> Vec<usize> {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return Vec::new();
-    }
-    m.media
-        .playlists
-        .iter()
-        .enumerate()
-        .filter(|(_, pl)| pl.name.to_lowercase().contains(&q))
-        .map(|(i, _)| i)
-        .collect()
 }
 
 /// 构造搜索结果摘要行文案，与正式端 SearchHubStatusSummary 对齐。
@@ -193,10 +145,13 @@ impl Scene {
         m.online.ensure_query(&query, m.mosaic.library_only);
         m.update_search_hits(&query);
         let local_count = m.shell.selection.len();
-        let local_playlists = if m.mosaic.library_only {
-            matching_library_playlists(m, &query)
+        let (local_playlists, cloud_playlists) = if m.mosaic.library_only {
+            (
+                matching_library_playlists(m, &query),
+                matching_cloud_library_playlists(m, &query),
+            )
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
 
         let mut artists = Vec::new();
@@ -227,7 +182,7 @@ impl Scene {
             artists.len(),
             albums.len(),
             local_count,
-            local_playlists.len(),
+            local_playlists.len() + cloud_playlists.len(),
         );
         self.p.text(
             &summary,
@@ -332,7 +287,8 @@ impl Scene {
                 )?;
             }
         } else {
-            let has_any = local_count > 0 || !local_playlists.is_empty();
+            let has_any =
+                local_count > 0 || !local_playlists.is_empty() || !cloud_playlists.is_empty();
             if !has_any {
                 t = self.search_empty_state(m, t, w)?;
             } else {
@@ -346,6 +302,15 @@ impl Scene {
                         false,
                         songs_expanded,
                         section == SECTION_SONGS,
+                    )?;
+                }
+                if show(SECTION_PLAYLISTS) && !cloud_playlists.is_empty() {
+                    t = self.search_cloud_library_playlists(
+                        m,
+                        t,
+                        w,
+                        &cloud_playlists,
+                        section == SECTION_PLAYLISTS,
                     )?;
                 }
                 if show(SECTION_PLAYLISTS) && !local_playlists.is_empty() {

@@ -208,14 +208,42 @@ fn multi_thread_wic_pool_decodes_concurrent_batch_and_shuts_down_cleanly() {
 #[test]
 fn priority_requests_jump_ahead_of_normal_visible_queue() {
     let mut covers = Covers::default();
-    covers.visible.push_back((10, PathBuf::from("C:/a.flac")));
-    covers.visible.push_back((20, PathBuf::from("C:/b.flac")));
+    covers.visible.push_back((10, PathBuf::from("C:/a.flac"), false));
+    covers.visible.push_back((20, PathBuf::from("C:/b.flac"), false));
     covers.unavailable = false;
     if let Some(pos) = covers.visible.iter().position(|item| item.0 == 20) {
         let item = covers.visible.remove(pos).unwrap();
         covers.visible.push_front(item);
     }
     assert_eq!(covers.visible.front().map(|x| x.0), Some(20));
+}
+
+#[test]
+fn hero_decode_preserves_wide_aspect_ratio_up_to_1024px() {
+    let root = std::env::temp_dir().join(format!("coda-cover-hero-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir(&root).unwrap();
+    let wide = root.join("artist-wide.jpg");
+    fs::write(&wide, gray_jpeg(1600, 900)).unwrap();
+
+    let mut covers = Covers::default();
+    covers.begin();
+    covers.request_hero(9001, &wide);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut decoded = None;
+    while Instant::now() < deadline {
+        if let Some(pair) = covers.poll() {
+            decoded = Some(pair);
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let (id, Decoded { pixels, .. }) = decoded.expect("应成功解码宽幅歌手 Hero 图像");
+    assert_eq!(id, 9001);
+    assert_eq!(pixels.width, 1024);
+    assert_eq!(pixels.height, 576);
+    assert_eq!(covers.shutdown_and_join(), DECODE_WORKERS);
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]

@@ -13,6 +13,7 @@ mod profile;
 mod profile_worker;
 mod quality;
 mod queue;
+mod shuffle;
 mod stream;
 
 #[cfg(test)]
@@ -85,6 +86,7 @@ pub struct Media {
     remaining: u32,
     manual_queue: bool,
     shuffle_seed: u64,
+    shuffle: shuffle::ShuffleHistory,
     profile: Option<Profile>,
     pending: Option<Box<Session>>,
     restoring: bool,
@@ -105,6 +107,7 @@ pub struct Media {
     lyrics_worker: Option<LyricsTask>,
     lyrics_task: Option<u64>,
     lyrics_generation: u64,
+    lyrics_settled_gen: u64,
     pub lyrics_revision: u64,
     words: Vec<Vec<Word>>,
 }
@@ -113,33 +116,15 @@ impl Media {
     pub fn has_unsaved(&self) -> bool { self.unsaved }
     pub fn take_terminal_failure(&mut self) -> Option<(usize, String)> { self.terminal_failure.take() }
     pub fn take_playback_ready(&mut self) -> bool { std::mem::take(&mut self.playback_ready) }
+    pub fn lyrics_settled(&self) -> bool { self.lyrics_task.is_none() && self.lyrics_settled_gen == self.lyrics_generation }
     pub fn import(&mut self, paths: Vec<PathBuf>) {
-        if paths.is_empty() {
-            return;
-        }
-        if self.importing {
-            self.queued.extend(paths);
-            return;
-        }
-        if self.scan.is_none() {
-            self.scan = Scan::start(self.profile.as_ref().map(|p| p.dir.clone()));
-        }
-        self.importing = self
-            .scan
-            .as_ref()
-            .is_some_and(|s| s.requests.try_send(Request::Import(paths)).is_ok());
-        if !self.importing {
-            self.scan = None;
-        }
-        if self.importing && self.player.is_some() {
-            return;
-        }
-        self.status = if self.importing {
-            SCANNING
-        } else {
-            "无法启动曲库扫描"
-        }
-        .into();
+        if paths.is_empty() { return; }
+        if self.importing { self.queued.extend(paths); return; }
+        if self.scan.is_none() { self.scan = Scan::start(self.profile.as_ref().map(|p| p.dir.clone())); }
+        self.importing = self.scan.as_ref().is_some_and(|s| s.requests.try_send(Request::Import(paths)).is_ok());
+        if !self.importing { self.scan = None; }
+        if self.importing && self.player.is_some() { return; }
+        self.status = if self.importing { SCANNING } else { "无法启动曲库扫描" }.into();
     }
 
     pub fn poll(&mut self) -> bool {
@@ -353,6 +338,7 @@ impl Media {
             Ok(lines) => {
                 self.lyrics_task = None;
                 if generation == self.lyrics_generation {
+                    self.lyrics_settled_gen = generation;
                     self.lyrics_revision = self.lyrics_revision.wrapping_add(1);
                     self.lyrics = lines.rows;
                     self.lyric_end = lines.ends;
@@ -367,6 +353,7 @@ impl Media {
             Err(TryRecvError::Disconnected) => {
                 self.lyrics_worker = None;
                 self.lyrics_task = None;
+                self.lyrics_settled_gen = self.lyrics_generation;
             }
             Err(TryRecvError::Empty) => {}
         }
@@ -403,6 +390,7 @@ impl Media {
             self.lyrics_task = Some(self.lyrics_generation);
         } else {
             self.lyrics_worker = None;
+            self.lyrics_settled_gen = self.lyrics_generation;
             self.clear_lyrics();
         }
     }
@@ -436,6 +424,7 @@ impl Media {
         let resume = self.playing;
         self.reset_track();
         self.current = i;
+        self.shuffle.record_visit(i);
         self.duration = duration;
         self.request_lyrics();
         if resume {

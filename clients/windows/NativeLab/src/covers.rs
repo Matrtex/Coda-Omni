@@ -65,7 +65,7 @@ impl Drop for ComGuard {
 }
 
 struct Worker {
-    requests: Option<SyncSender<(usize, PathBuf)>>,
+    requests: Option<SyncSender<(usize, PathBuf, bool)>>,
     results: Option<Receiver<JobResult>>,
     handles: Vec<JoinHandle<()>>,
 }
@@ -82,7 +82,7 @@ impl Drop for Worker {
 pub struct Covers {
     worker: Option<Worker>,
     pending: HashSet<usize>,
-    visible: VecDeque<(usize, PathBuf)>,
+    visible: VecDeque<(usize, PathBuf, bool)>,
     ready: VecDeque<(usize, Decoded)>,
     not_found: VecDeque<(usize, PathBuf)>,
     missing: HashSet<usize>,
@@ -97,22 +97,31 @@ impl Covers {
     }
 
     pub fn request(&mut self, id: usize, path: &Path) {
-        self.enqueue(id, path, false);
+        self.enqueue(id, path, false, false);
     }
 
     pub fn request_priority(&mut self, id: usize, path: &Path) {
-        self.enqueue(id, path, true);
+        self.enqueue(id, path, true, false);
+    }
+
+    /// 请求高清宽幅 Hero 解码（保留原图比例、长边最高 1024px，不裁成方图）。
+    pub fn request_hero(&mut self, id: usize, path: &Path) {
+        self.enqueue(id, path, true, true);
     }
 
     /// 供缩略图向高清原图无缝升级时重新派发解码任务（清理旧失败记录，不打断已在途任务）。
     pub fn request_upgrade(&mut self, id: usize, path: &Path, priority: bool) {
+        self.request_upgrade_mode(id, path, priority, false);
+    }
+
+    pub fn request_upgrade_mode(&mut self, id: usize, path: &Path, priority: bool, hero: bool) {
         self.missing.remove(&id);
         self.ready.retain(|item| item.0 != id);
         self.visible.retain(|item| item.0 != id);
-        self.enqueue(id, path, priority);
+        self.enqueue(id, path, priority, hero);
     }
 
-    fn enqueue(&mut self, id: usize, path: &Path, priority: bool) {
+    fn enqueue(&mut self, id: usize, path: &Path, priority: bool, hero: bool) {
         if self.unavailable
             || self.pending.contains(&id)
             || self.missing.contains(&id)
@@ -122,7 +131,8 @@ impl Covers {
         }
         if let Some(pos) = self.visible.iter().position(|item| item.0 == id) {
             if priority && pos > 0 {
-                if let Some(item) = self.visible.remove(pos) {
+                if let Some(mut item) = self.visible.remove(pos) {
+                    item.2 |= hero;
                     self.visible.push_front(item);
                 }
             }
@@ -132,9 +142,9 @@ impl Covers {
             self.worker = Worker::start();
         }
         if priority {
-            self.visible.push_front((id, path.to_owned()));
+            self.visible.push_front((id, path.to_owned(), hero));
         } else {
-            self.visible.push_back((id, path.to_owned()));
+            self.visible.push_back((id, path.to_owned(), hero));
         }
         self.pump();
     }
@@ -144,8 +154,8 @@ impl Covers {
             self.unavailable = true;
             return;
         };
-        while let Some((id, path)) = self.visible.pop_front() {
-            match requests.try_send((id, path)) {
+        while let Some((id, path, hero)) = self.visible.pop_front() {
+            match requests.try_send((id, path, hero)) {
                 Ok(()) => {
                     self.pending.insert(id);
                 }
@@ -251,7 +261,7 @@ impl Worker {
                     .preserve_format_specific_items(false),
             );
         });
-        let (requests, jobs) = sync_channel::<(usize, PathBuf)>(CHANNEL_CAPACITY);
+        let (requests, jobs) = sync_channel::<(usize, PathBuf, bool)>(CHANNEL_CAPACITY);
         let (tx, results) = sync_channel::<JobResult>(CHANNEL_CAPACITY);
         let shared_jobs = Arc::new(Mutex::new(jobs));
         let mut handles = Vec::with_capacity(DECODE_WORKERS);
@@ -275,11 +285,11 @@ impl Worker {
                             let guard = jobs_rx.lock().unwrap_or_else(|e| e.into_inner());
                             guard.recv()
                         };
-                        let Ok((id, path)) = job else {
+                        let Ok((id, path, hero)) = job else {
                             break;
                         };
                         // 哈希键对应一次性墙面与列表缩略图，只有实际曲目才保留舞台采样。
-                        let outcome = load(&factory, &path).map(|pixels| Decoded {
+                        let outcome = load(&factory, &path, hero).map(|pixels| Decoded {
                             sample: if id >> 62 == 0 {
                                 crate::album::Sample::from_pixels(&factory, &pixels).map(Arc::new)
                             } else {
@@ -328,7 +338,7 @@ impl Seek for TagReader {
     }
 }
 
-fn load(factory: &IWICImagingFactory, path: &Path) -> Result<Pixels, LoadError> {
+fn load(factory: &IWICImagingFactory, path: &Path, hero: bool) -> Result<Pixels, LoadError> {
     if !path.is_absolute()
         || !matches!(path.components().next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
     {
@@ -354,7 +364,7 @@ fn load(factory: &IWICImagingFactory, path: &Path) -> Result<Pixels, LoadError> 
             file.take(MAX_IMAGE as u64)
                 .read_to_end(&mut bytes)
                 .map_err(|_| LoadError::Invalid)?;
-            return decode(factory, &bytes).ok_or(LoadError::Invalid);
+            return decode_mode(factory, &bytes, hero).ok_or(LoadError::Invalid);
         }
     }
     let file = match File::open(path) {
@@ -383,7 +393,7 @@ fn load(factory: &IWICImagingFactory, path: &Path) -> Result<Pixels, LoadError> 
         .filter(|pic| pic.data().len() <= MAX_IMAGE && decoder_id(pic.data()).is_some())
         .min_by_key(|pic| pic.pic_type() != PictureType::CoverFront)
         .ok_or(LoadError::Invalid)?;
-    decode(factory, picture.data()).ok_or(LoadError::Invalid)
+    decode_mode(factory, picture.data(), hero).ok_or(LoadError::Invalid)
 }
 
 fn decoder_id(bytes: &[u8]) -> Option<windows::core::GUID> {
@@ -399,12 +409,16 @@ fn decoder_id(bytes: &[u8]) -> Option<windows::core::GUID> {
 }
 
 pub(crate) fn decode(factory: &IWICImagingFactory, bytes: &[u8]) -> Option<Pixels> {
+    decode_mode(factory, bytes, false)
+}
+
+fn decode_mode(factory: &IWICImagingFactory, bytes: &[u8], hero: bool) -> Option<Pixels> {
     if bytes.len() > MAX_IMAGE {
         return None;
     }
-    decode_frame(factory, bytes).or_else(|| {
+    decode_frame(factory, bytes, hero).or_else(|| {
         let clean = strip_app1(bytes)?;
-        decode_frame(factory, &clean)
+        decode_frame(factory, &clean, hero)
     })
 }
 
@@ -449,7 +463,7 @@ fn strip_app1(bytes: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn decode_frame(factory: &IWICImagingFactory, bytes: &[u8]) -> Option<Pixels> {
+fn decode_frame(factory: &IWICImagingFactory, bytes: &[u8], hero: bool) -> Option<Pixels> {
     let id = decoder_id(bytes)?;
     unsafe {
         // 使用明确的系统解码器，流只读且不逃逸，像素复制完成后才释放标签内存。
@@ -466,41 +480,64 @@ fn decode_frame(factory: &IWICImagingFactory, bytes: &[u8]) -> Option<Pixels> {
         if side == 0 || w.max(h) > 8192 || w as u64 * h as u64 > MAX_PIXELS {
             return None;
         }
-        let clipper = factory.CreateBitmapClipper().ok()?;
-        clipper
-            .Initialize(
-                &frame,
-                &WICRect {
-                    X: ((w - side) / 2) as i32,
-                    Y: ((h - side) / 2) as i32,
-                    Width: side as i32,
-                    Height: side as i32,
-                },
-            )
-            .ok()?;
         let converter = factory.CreateFormatConverter().ok()?;
-        converter
-            .Initialize(
-                &clipper,
-                &GUID_WICPixelFormat32bppPBGRA,
-                WICBitmapDitherTypeNone,
-                None,
-                0.0,
-                WICBitmapPaletteTypeCustom,
-            )
-            .ok()?;
-        let width = side.min(512);
+        let (out_w, out_h) = if hero {
+            // 歌手 Hero 保留原始横竖比例，长边最高 1024px，杜绝小图或方图拉伸糊图。
+            converter
+                .Initialize(
+                    &frame,
+                    &GUID_WICPixelFormat32bppPBGRA,
+                    WICBitmapDitherTypeNone,
+                    None,
+                    0.0,
+                    WICBitmapPaletteTypeCustom,
+                )
+                .ok()?;
+            let max_edge = w.max(h);
+            if max_edge <= 1024 {
+                (w, h)
+            } else if w >= h {
+                (1024, ((h as u64 * 1024 + w as u64 / 2) / w as u64).max(1) as u32)
+            } else {
+                (((w as u64 * 1024 + h as u64 / 2) / h as u64).max(1) as u32, 1024)
+            }
+        } else {
+            let clipper = factory.CreateBitmapClipper().ok()?;
+            clipper
+                .Initialize(
+                    &frame,
+                    &WICRect {
+                        X: ((w - side) / 2) as i32,
+                        Y: ((h - side) / 2) as i32,
+                        Width: side as i32,
+                        Height: side as i32,
+                    },
+                )
+                .ok()?;
+            converter
+                .Initialize(
+                    &clipper,
+                    &GUID_WICPixelFormat32bppPBGRA,
+                    WICBitmapDitherTypeNone,
+                    None,
+                    0.0,
+                    WICBitmapPaletteTypeCustom,
+                )
+                .ok()?;
+            let s = side.min(512);
+            (s, s)
+        };
         let scaler = factory.CreateBitmapScaler().ok()?;
         scaler
-            .Initialize(&converter, width, width, WICBitmapInterpolationModeFant)
+            .Initialize(&converter, out_w, out_h, WICBitmapInterpolationModeFant)
             .ok()?;
-        let mut bgra = vec![0u8; (width * width * 4) as usize];
+        let mut bgra = vec![0u8; (out_w * out_h * 4) as usize];
         scaler
-            .CopyPixels(std::ptr::null(), width * 4, &mut bgra)
+            .CopyPixels(std::ptr::null(), out_w * 4, &mut bgra)
             .ok()?;
         Some(Pixels {
-            width,
-            height: width,
+            width: out_w,
+            height: out_h,
             bgra,
         })
     }

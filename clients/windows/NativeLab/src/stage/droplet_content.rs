@@ -350,7 +350,7 @@ pub(super) fn render_tools_droplet(
         Some(play_mode_glyph(mode)),
         mode.label(),
         Cmd::Mode,
-        mode != PlayMode::Sequence,
+        play_mode_chip_active(mode),
         light,
         interactive,
     )?;
@@ -465,4 +465,26 @@ fn draw_tool_chip(
         m.register(r, action);
     }
     Ok(())
+}
+
+/// 舞台工具水珠内四种播放模式统一使用中性按钮底色（与右侧 −0.5s / +0.5s 视觉完全一致）。
+pub(super) fn play_mode_chip_active(_mode: PlayMode) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stage_tools_play_mode_chip_uses_uniform_neutral_surface_across_all_modes() {
+        for mode in [
+            PlayMode::Sequence,
+            PlayMode::RepeatAll,
+            PlayMode::Shuffle,
+            PlayMode::RepeatOne,
+        ] {
+            assert!(!play_mode_chip_active(mode));
+        }
+    }
 }
