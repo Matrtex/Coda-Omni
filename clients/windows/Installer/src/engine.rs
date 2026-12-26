@@ -11,7 +11,6 @@ use anyhow::{ensure, Context, Result};
 use std::{
     collections::{BTreeMap, HashMap},
     env, fs,
-    io::Seek,
     path::{Path, PathBuf},
     process::Command,
     thread,
@@ -28,22 +27,18 @@ pub struct Request {
     pub links: Links,
 }
 
-fn owned(batch: &mut Batch, entry: &Entry) -> Result<Files> {
+pub(crate) fn owned(batch: &mut Batch, entry: &Entry) -> Result<Files> {
     let dir = &entry.path;
     let (manifest, stub) = entry
         .digests
         .as_ref()
         .context("旧版没有可信文件清单，请先使用 Full 版升级后再卸载。")?;
-    let mut file = batch.dirs.required(&dir.join(MANIFEST))?;
-    ensure!(
-        hash(&file)? == *manifest,
-        "原安装清单已改变，无法安全确认文件归属。"
-    );
-    file.rewind()?;
-    let old = Manifest::parse(file)?;
+    let file = batch.dirs.required(&dir.join(MANIFEST))?;
+    let (old, actual) = Manifest::installed(file, manifest, stub)?;
     ensure!(old.version == entry.version, "原安装版本与卸载项不一致。");
     let mut files = old.files;
-    files.insert(MANIFEST.into(), manifest.clone());
+    // 交换前仍需用磁盘原文摘要复核，不能用还原后的登记摘要替代。
+    files.insert(MANIFEST.into(), actual);
     files.insert(UNINSTALL.into(), stub.clone());
     Ok(files)
 }

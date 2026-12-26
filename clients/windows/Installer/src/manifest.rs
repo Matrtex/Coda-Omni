@@ -1,6 +1,6 @@
 // 严格解析版本和每个文件的 SHA-256，拒绝路径别名、重复键与清单自引用。
-use crate::paths::{relative, APP, MANIFEST};
-use anyhow::{ensure, Result};
+use crate::paths::{relative, APP, MANIFEST, UNINSTALL};
+use anyhow::{ensure, Context, Result};
 use serde::de::{Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
@@ -33,15 +33,48 @@ pub fn version(s: &str) -> Result<[u16; 3]> {
     Ok(numbers)
 }
 
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+fn read_text(source: impl Read) -> Result<String> {
+    let mut text = String::new();
+    source.take(MAX_MANIFEST + 1).read_to_string(&mut text)?;
+    ensure!(text.len() as u64 <= MAX_MANIFEST, "文件清单过大");
+    Ok(text)
+}
+
 impl Manifest {
-    pub fn parse(mut source: impl Read) -> Result<Self> {
-        let mut bytes = Vec::new();
-        source
-            .by_ref()
-            .take(MAX_MANIFEST + 1)
-            .read_to_end(&mut bytes)?;
-        ensure!(bytes.len() as u64 <= MAX_MANIFEST, "文件清单过大");
-        let manifest: Self = serde_json::from_slice(&bytes)?;
+    pub fn parse(source: impl Read) -> Result<Self> {
+        Self::decode(&read_text(source)?)
+    }
+
+    pub fn installed(source: impl Read, expected: &str, stub: &str) -> Result<(Self, String)> {
+        const CHANGED: &str = "原安装清单已改变，无法安全确认文件归属。";
+        let mut text = read_text(source)?;
+        let actual = hash(text.as_bytes())?;
+        if actual != expected {
+            // 对已安装目录重新生成清单时，可能把单独登记的卸载器也列入 files。
+            // 只剔除构建脚本格式的这一项，剩余原文必须逐字节匹配登记摘要。
+            ensure!(valid_digest(stub), CHANGED);
+            let extra = format!(r#", "{UNINSTALL}": "{stub}""#);
+            let start = text.find(&extra).context(CHANGED)?;
+            let end = start + extra.len();
+            ensure!(
+                text[..start].ends_with('"') && text[end..].starts_with([',', '}']),
+                CHANGED
+            );
+            text.replace_range(start..end, "");
+            ensure!(hash(text.as_bytes())? == expected, CHANGED);
+        }
+        Ok((Self::decode(&text)?, actual))
+    }
+
+    fn decode(text: &str) -> Result<Self> {
+        let manifest: Self = serde_json::from_str(text)?;
         version(&manifest.version)?;
         ensure!(manifest.files.contains_key(APP), "清单中缺少 {APP}");
         Ok(manifest)
@@ -68,11 +101,7 @@ fn unique_files<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Stri
                 {
                     return Err(A::Error::custom("文件清单包含重复、保留或过多的路径"));
                 }
-                if hash.len() != 64
-                    || !hash
-                        .bytes()
-                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-                {
+                if !valid_digest(&hash) {
                     return Err(A::Error::custom("SHA-256 格式无效"));
                 }
                 files.insert(name, hash);

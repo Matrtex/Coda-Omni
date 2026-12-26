@@ -1,8 +1,11 @@
 // 用隔离的临时目录和合成载荷验证解包、增量合并与失败回滚。
 use crate::{
+    engine::{owned, swap},
     manifest::{hash, Manifest},
     paths::*,
-    payload, transaction,
+    payload,
+    registration::Entry,
+    transaction,
 };
 use anyhow::{bail, Result};
 use lzma_rust2::{XzOptions, XzWriter};
@@ -39,6 +42,83 @@ fn manifest(other: &str) -> Result<String> {
         "files": { (APP): hash(&b"app"[..])?, (other): hash(&b"data"[..])? }
     })
     .to_string())
+}
+
+// 与 build_windows.py 的 sort_keys=True 输出一致，卸载器位于大小写不同的文件名之间。
+fn release_manifest(version: &str, app: &[u8], extra: &str) -> Result<String> {
+    let exe = hash(app)?;
+    let bridge = hash(&b"bridge"[..])?;
+    Ok(format!(
+        r#"{{"files": {{"{APP}": "{exe}"{extra}, "coda-bridge.exe": "{bridge}"}}, "version": "{version}"}}"#
+    ))
+}
+
+#[test]
+fn reinstall_and_delta_recover_only_the_registered_manifest() -> Result<()> {
+    for (version, delta) in [("0.1.17", false), ("0.1.18", true)] {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().join("已安装");
+        fs::create_dir(&dir)?;
+        let original = release_manifest("0.1.17", b"old", "")?;
+        let stub = hash(&b"old stub"[..])?;
+        let extra = format!(r#", "Uninstall.exe": "{stub}""#);
+        let rebuilt = release_manifest("0.1.17", b"old", &extra)?;
+        let entry = Entry {
+            path: dir.clone(),
+            version: "0.1.17".into(),
+            digests: Some((hash(original.as_bytes())?, stub)),
+        };
+        fs::write(dir.join(MANIFEST), &rebuilt)?;
+        fs::write(dir.join(UNINSTALL), b"old stub")?;
+        fs::write(dir.join(APP), b"old")?;
+        fs::write(dir.join("coda-bridge.exe"), b"bridge")?;
+        fs::write(dir.join("playlist.json"), b"keep")?;
+        let next = release_manifest(version, b"new", "")?;
+        let mut entries = vec![(MANIFEST, next.as_bytes()), (APP, &b"new"[..])];
+        if !delta {
+            entries.push(("coda-bridge.exe", b"bridge"));
+        }
+        let exe = package(temp.path(), &entries)?;
+        transaction::run(|batch| {
+            let mut payload = payload::Payload::open(&exe)?;
+            let stage = payload.extract(batch, &dir, Some(&dir), &|_, _| {})?;
+            let old = owned(batch, &entry)?;
+            assert_eq!(old[MANIFEST], hash(rebuilt.as_bytes())?);
+            let mut files = stage.manifest.files;
+            files.insert(MANIFEST.into(), stage.digest);
+            files.insert(UNINSTALL.into(), payload.stub(batch, &stage.path)?);
+            swap(batch, &dir, &old, Some((&stage.path, &files)), false)
+        })?;
+        assert_eq!(fs::read(dir.join(APP))?, b"new");
+        assert_eq!(fs::read(dir.join(UNINSTALL))?, b"MZ test");
+        assert_eq!(fs::read(dir.join("coda-bridge.exe"))?, b"bridge");
+        assert_eq!(fs::read_to_string(dir.join(MANIFEST))?, next);
+        assert_eq!(fs::read(dir.join("playlist.json"))?, b"keep");
+    }
+    Ok(())
+}
+
+#[test]
+fn uninstaller_entry_cannot_authorize_other_changes() -> Result<()> {
+    let stub = hash(&b"stub"[..])?;
+    let extra = format!(r#", "Uninstall.exe": "{stub}""#);
+    let original = release_manifest("0.1.17", b"app", "")?;
+    let expected = hash(original.as_bytes())?;
+    let rebuilt = release_manifest("0.1.17", b"app", &extra)?;
+    Manifest::installed(original.as_bytes(), &expected, &stub)?;
+    assert!(Manifest::parse(rebuilt.as_bytes()).is_err());
+    for altered in [
+        rebuilt.replace(&stub, &"0".repeat(64)),
+        rebuilt.replace(UNINSTALL, "uninstall.exe"),
+        rebuilt.replace(&extra, &extra.repeat(2)),
+        rebuilt.replace(&extra, &format!(r#"{extra}, "playlist.json": "{stub}""#)),
+        original.replace("0.1.17", &format!("0.1{extra}.17")),
+        release_manifest("0.1.18", b"app", &extra)?,
+        release_manifest("0.1.17", b"changed", &extra)?,
+    ] {
+        assert!(Manifest::installed(altered.as_bytes(), &expected, &stub).is_err());
+    }
+    Ok(())
 }
 
 #[test]
@@ -247,7 +327,6 @@ fn deferred_cleanup() -> Result<()> {
 
 #[test]
 fn upgrade_and_remove_preserve_user_files() -> Result<()> {
-    use crate::engine::swap;
     use std::collections::BTreeMap;
     let temp = tempfile::tempdir()?;
     let dir = temp.path();
@@ -293,7 +372,6 @@ fn reserved_arguments_fail_before_any_installation() {
 
 #[test]
 fn legacy_collision_is_saved_and_new_collisions_are_rejected() -> Result<()> {
-    use crate::engine::swap;
     use std::collections::BTreeMap;
     let root = tempfile::tempdir()?;
     let dir = root.path();
@@ -323,7 +401,6 @@ fn legacy_collision_is_saved_and_new_collisions_are_rejected() -> Result<()> {
 
 #[test]
 fn rollback_restores_files_when_a_late_step_fails() -> Result<()> {
-    use crate::engine::swap;
     use std::collections::BTreeMap;
     let root = tempfile::tempdir()?;
     let dir = root.path();

@@ -105,6 +105,9 @@ def verify(exe: Path, target: Path, expected: dict[str, str], base: Path | None 
 def package(
     folder: Path, stub: Path, out: Path, version: str, previous: Path | None = None, *, native_lab: bool = False,
 ) -> list[Path]:
+    # 卸载器由安装时单独生成，禁止把已安装目录当作打包源并改写其清单。
+    if any(path.name.lower() == 'uninstall.exe' for path in folder.iterdir()):
+        raise ValueError('打包源包含保留路径 Uninstall.exe，请使用干净的构建目录')
     out.mkdir(exist_ok=True, parents=True)
     product, exe = ('CodaNativeLab', 'CodaNativeLab.exe') if native_lab else ('Coda-Omni', 'CodaOmni.exe')
     prefix = f'{product}-{version}-Windows-x64'
