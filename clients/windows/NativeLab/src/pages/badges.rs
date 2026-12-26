@@ -35,6 +35,95 @@ pub(crate) fn estimate_text_width(text: &str, font_size: f32) -> f32 {
         .sum()
 }
 
+/// 副标题「歌手 · 专辑」精确分段矩形（由 DirectWrite 实测宽度生成）。
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SubtitleSegments {
+    pub(crate) artist: Option<Rect>,
+    pub(crate) artist_draw: Option<Rect>,
+    pub(crate) sep: Option<Rect>,
+    pub(crate) album: Option<Rect>,
+    pub(crate) album_draw: Option<Rect>,
+}
+
+/// 使用 DirectWrite 实测宽度收紧单段文字热点，超出可用列宽时裁至列宽上限。
+pub(crate) fn tight_text_rect(
+    p: &crate::paint::Paint,
+    text: &str,
+    r: Rect,
+    size: f32,
+    font: crate::paint::Font,
+) -> Option<Rect> {
+    let trimmed = text.trim();
+    let avail = (r.right - r.left).max(0.);
+    if trimmed.is_empty() || avail <= 0. {
+        return None;
+    }
+    let w = p.measure_width(trimmed, size, font).ceil().min(avail);
+    (w > 0.).then(|| rect(r.left, r.top, w, r.bottom - r.top))
+}
+
+/// 按 DirectWrite 实测宽度拆分「歌手 · 专辑」三段，确保歌手/专辑热点严格收紧到各自文字本身。
+pub(crate) fn subtitle_link_rects(
+    p: &crate::paint::Paint,
+    r: Rect,
+    size: f32,
+    artist: &str,
+    album: &str,
+    artist_cap_ratio: Option<f32>,
+) -> SubtitleSegments {
+    let avail = (r.right - r.left).max(0.);
+    if avail <= 0. {
+        return SubtitleSegments::default();
+    }
+    let artist = artist.trim();
+    let album = album.trim();
+    let h = r.bottom - r.top;
+    if artist.is_empty() && album.is_empty() {
+        return SubtitleSegments::default();
+    }
+    if album.is_empty() {
+        let hit_w = p.measure_width(artist, size, Text).ceil().min(avail);
+        let draw_w = (hit_w + 1.5).min(avail);
+        return SubtitleSegments {
+            artist: (hit_w > 0.).then(|| rect(r.left, r.top, hit_w, h)),
+            artist_draw: (hit_w > 0.).then(|| rect(r.left, r.top, draw_w, h)),
+            ..Default::default()
+        };
+    }
+    if artist.is_empty() {
+        let hit_w = p.measure_width(album, size, Text).ceil().min(avail);
+        let draw_w = (hit_w + 1.5).min(avail);
+        return SubtitleSegments {
+            album: (hit_w > 0.).then(|| rect(r.left, r.top, hit_w, h)),
+            album_draw: (hit_w > 0.).then(|| rect(r.left, r.top, draw_w, h)),
+            ..Default::default()
+        };
+    }
+    let artist_max = artist_cap_ratio.map_or(avail, |ratio| (avail * ratio).min(avail));
+    let artist_w = p.measure_width(artist, size, Text).ceil().min(artist_max);
+    let artist_draw_w = (artist_w + 1.5).min(artist_max);
+    let sep_x = r.left + artist_w;
+    let sep_w = p.measure_width(" · ", size, Text).ceil();
+    let album_x = sep_x + sep_w;
+    if album_x >= r.right - 1. {
+        return SubtitleSegments {
+            artist: (artist_w > 0.).then(|| rect(r.left, r.top, artist_w, h)),
+            artist_draw: (artist_w > 0.).then(|| rect(r.left, r.top, artist_draw_w, h)),
+            ..Default::default()
+        };
+    }
+    let album_avail = (r.right - album_x).max(0.);
+    let album_w = p.measure_width(album, size, Text).ceil().min(album_avail);
+    let album_draw_w = (album_w + 1.5).min(album_avail);
+    SubtitleSegments {
+        artist: (artist_w > 0.).then(|| rect(r.left, r.top, artist_w, h)),
+        artist_draw: (artist_w > 0.).then(|| rect(r.left, r.top, artist_draw_w, h)),
+        sep: Some(rect(sep_x, r.top, (sep_w + 1.5).min(r.right - sep_x), h)),
+        album: (album_w > 0.).then(|| rect(album_x, r.top, album_w, h)),
+        album_draw: (album_w > 0.).then(|| rect(album_x, r.top, album_draw_w, h)),
+    }
+}
+
 /// 提取歌手名首字作为缺失头像时的占位字形，避免出现深色黑洞。
 pub(crate) fn artist_initial(name: &str) -> String {
     let trimmed = name.trim();

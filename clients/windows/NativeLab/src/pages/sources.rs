@@ -68,22 +68,10 @@ impl Scene {
                 c,
                 0.94,
             )?;
-            self.p.text(
-                &song.artist,
-                rect(X + 61., y + 32., w * 0.49, 20.),
-                11.5,
-                Text,
-                c,
-                0.62,
-            )?;
-            self.p.text(
-                &song.album,
-                rect(X + w * 0.58, y, (w * 0.42 - 106.).max(42.), row),
-                12.,
-                Text,
-                c,
-                0.61,
-            )?;
+            let artist_col = rect(X + 61., y + 32., w * 0.49, 20.);
+            let album_col = rect(X + w * 0.58, y, (w * 0.42 - 106.).max(42.), row);
+            self.p.text(&song.artist, artist_col, 11.5, Text, c, 0.62)?;
+            self.p.text(&song.album, album_col, 12., Text, c, 0.61)?;
             self.p.text(
                 &time(song.duration as f32),
                 rect(X + w - 58., y, 56., row),
@@ -95,16 +83,20 @@ impl Scene {
             m.register(r, Action::Do(Cmd::Remote(i, recommend)));
             self.remote_heart(m, i, recommend, rect(X + w - 92., y + 16., 30., 30.))?;
             if song.artist_shelf().is_some() {
-                m.register(
-                    rect(X + 61., y + 32., w * 0.49, 20.),
-                    Action::Do(Cmd::SongDetail(i, recommend, true)),
-                );
+                if let Some(hit) = badges::tight_text_rect(&self.p, &song.artist, artist_col, 11.5, Text) {
+                    m.register(hit, Action::Do(Cmd::SongDetail(i, recommend, true)));
+                }
             }
             if song.album_shelf().is_some() {
-                m.register(
-                    rect(X + w * 0.58, y, (w * 0.42 - 106.).max(42.), row),
-                    Action::Do(Cmd::SongDetail(i, recommend, false)),
+                let album_band = rect(
+                    album_col.left,
+                    y + (row - 22.) * 0.5,
+                    album_col.right - album_col.left,
+                    22.,
                 );
+                if let Some(hit) = badges::tight_text_rect(&self.p, &song.album, album_band, 12., Text) {
+                    m.register(hit, Action::Do(Cmd::SongDetail(i, recommend, false)));
+                }
             }
         }
         Ok(start + row * count as f32 + 14.)

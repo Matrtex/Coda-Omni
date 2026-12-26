@@ -193,35 +193,44 @@ impl Scene {
             if current { 0xfa2d48 } else { c },
             0.98,
         )?;
-        let sub = if artist.is_empty() {
-            album.clone()
-        } else if album.is_empty() {
-            artist.clone()
-        } else {
-            format!("{artist} · {album}")
-        };
-        p.text(&sub, rect(x, mid + 1., width, 18.), 11.5, Text, c, 0.77)?;
+        let sub_r = rect(x, mid + 1., width, 18.);
         if let Cmd::Remote(i, rec) = cmd {
             let s = if rec {
                 &m.online.recommend[i]
             } else {
                 &m.online.songs[i]
             };
-            let split = badges::estimate_text_width(&artist, 11.5).min(width);
-            let has_album = s.album_shelf().is_some() && !album.is_empty();
-            if s.artist_shelf().is_some() && split > 0. {
-                m.register(
-                    rect(x, mid + 1., split, 18.),
-                    Action::Do(Cmd::SongDetail(i, rec, true)),
-                );
+            let link_artist = s.artist_shelf().is_some();
+            let link_album = s.album_shelf().is_some();
+            let artist_t = artist.trim();
+            let album_t = album.trim();
+            let seg = badges::subtitle_link_rects(p, sub_r, 11.5, artist_t, album_t, None);
+            if let (Some(hit), Some(draw)) = (seg.artist, seg.artist_draw) {
+                let hot = link_artist && inside(hit, m.cursor.0, m.cursor.1);
+                p.text(artist_t, draw, 11.5, Text, c, if hot { 0.96 } else { 0.77 })?;
+                if link_artist {
+                    m.register(hit, Action::Do(Cmd::SongDetail(i, rec, true)));
+                }
             }
-            if has_album && split + 9. < width {
-                let album_w = badges::estimate_text_width(&album, 11.5).min(width - split - 9.);
-                m.register(
-                    rect(x + split + 9., mid + 1., album_w, 18.),
-                    Action::Do(Cmd::SongDetail(i, rec, false)),
-                );
+            if let Some(sep_r) = seg.sep {
+                p.text(" · ", sep_r, 11.5, Text, c, 0.77)?;
             }
+            if let (Some(hit), Some(draw)) = (seg.album, seg.album_draw) {
+                let hot = link_album && inside(hit, m.cursor.0, m.cursor.1);
+                p.text(album_t, draw, 11.5, Text, c, if hot { 0.96 } else { 0.77 })?;
+                if link_album {
+                    m.register(hit, Action::Do(Cmd::SongDetail(i, rec, false)));
+                }
+            }
+        } else {
+            let sub = if artist.is_empty() {
+                album.clone()
+            } else if album.is_empty() {
+                artist.clone()
+            } else {
+                format!("{artist} · {album}")
+            };
+            p.text(&sub, sub_r, 11.5, Text, c, 0.77)?;
         }
         p.fill(
             rect(x, r.bottom - 0.7, r.right - x, 0.7),

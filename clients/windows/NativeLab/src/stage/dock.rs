@@ -65,7 +65,7 @@ pub(super) fn draw_ellipsis(
     }
 }
 
-/// 估算左侧音源/音质微胶囊宽度，供静息 28 DIP 磨砂微胶囊与按需凝结水珠共用同一锚点。
+/// 估算左侧音源/音质裸文字触发区宽度，供静息零背景触发器与按需凝结水珠共用同一锚点。
 pub(super) fn quality_trigger_width(
     m: &Model,
     id: usize,
@@ -87,6 +87,14 @@ pub(super) fn quality_trigger_width(
         .sum();
     let extra = 22. + if can_pick { 15. } else { 0. };
     (label, dot_col, can_pick, (text_w + extra).max(72.))
+}
+
+/// 计算左下角音质触发器底色透明度：静息态严格为 0（零底色、零边框），仅悬停/按压时呈轻量圆角反馈。
+pub(super) fn quality_trigger_fill_alpha(light: bool, hover: f32, press: f32, dim: f32) -> f32 {
+    if hover <= 0.001 && press <= 0.001 {
+        return 0.;
+    }
+    ((if light { 0.06 } else { 0.09 }) * hover + 0.06 * press) * dim
 }
 
 /// 判断聚合工具箱内是否存在需提醒的持久附加状态（仅桌面歌词开启或非零歌词偏移时点亮，播放模式不常亮蓝点）。
@@ -160,7 +168,7 @@ pub(super) fn render_bottom_controls_static(
         light,
     )?;
 
-    // 2. 左侧：28 DIP 轻量磨砂微胶囊（零 GPU 模糊成本，单色对齐右侧音量与「⋯」，点击凝结音质水珠）。
+    // 2. 左侧：零背景裸文字音源/音质触发器（静息态无底色无边框，悬停/按压呈轻量圆角反馈，点击凝结音质水珠）。
     let remote = m.shell.streams.contains_key(&id);
     let (label, _dot_col, can_pick, trigger_w) = quality_trigger_width(m, id, current, remote);
     let q_rect = layout.quality_trigger(trigger_w);
@@ -172,15 +180,11 @@ pub(super) fn render_bottom_controls_static(
         } else {
             (q_rect, 0., 0.)
         };
-        let rad = (face.bottom - face.top) * 0.5;
-        let fill_a = (if light { 0.055 } else { 0.075 })
-            + (if light { 0.055 } else { 0.075 }) * hover
-            + 0.04 * press;
-        let edge_a = (if light { 0.10 } else { 0.14 })
-            + (if light { 0.08 } else { 0.10 }) * hover
-            + 0.06 * press;
-        p.fill(face, rad, hover_tint, fill_a * dim);
-        p.edge(face, rad, hover_tint, edge_a * dim);
+        let fill_a = quality_trigger_fill_alpha(light, hover, press, dim);
+        if fill_a > 0.001 {
+            let rad = (face.bottom - face.top) * 0.5;
+            p.fill(face, rad, hover_tint, fill_a);
+        }
         let text_left = face.left + 11.;
         let chevron_space = if can_pick { 18. } else { 11. };
         stage_text(

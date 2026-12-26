@@ -264,12 +264,17 @@ impl Model {
         self.hotspots.push((r, a));
     }
     pub fn click(&mut self, a: Action) {
+        let old = self.index();
+        let auto_play_on_step = self.shell.auto_skip.pending.is_some()
+            || self.shell.auto_skip.failed_track == Some(old);
         if matches!(a, Action::Step(_) | Action::Toggle | Action::Select(_)) {
             self.shell.auto_skip.cancel();
             self.online.cancel_pending_card();
             self.shell.flow.cancel_play();
         }
-        let old = self.index();
+        if matches!(a, Action::Step(_)) && auto_play_on_step && self.shell.toast.contains("自动切换") {
+            self.shell.ttl = 0.;
+        }
         if !matches!(a, Action::Toggle) && self.press.is_some() {
             self.up(0., 0., true);
         }
@@ -324,14 +329,18 @@ impl Model {
             }
             Action::Step(delta) => {
                 let pending = self.media.has_pending_stream()
-                    || matches!(self.shell.resolve, Some((i,None)) if i == old);
+                    || matches!(self.shell.resolve, Some((i, None)) if i == old);
                 self.cancel_resolution();
                 if self.demo() {
                     self.demo = (self.demo as i32 + delta).rem_euclid(ALBUMS.len() as i32) as usize;
                     self.clock = 0.;
+                    if auto_play_on_step {
+                        self.running = true;
+                    }
                 } else {
                     self.media.step(delta);
-                    if pending && !self.media.queue.is_empty() {
+                    let switched = self.index() != old;
+                    if (pending || (auto_play_on_step && switched)) && !self.media.queue.is_empty() {
                         self.media.play(self.index());
                     }
                 }

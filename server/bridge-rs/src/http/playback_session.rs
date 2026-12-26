@@ -17,7 +17,7 @@ pub(super) struct PlaybackSession<'a> {
 }
 
 fn expired() -> Response {
-    err_resp(StatusCode::CONFLICT, "平台授权已变化，请重新解析")
+    err_resp(StatusCode::CONFLICT, "平台状态已变化，请重新解析")
 }
 
 impl<'a> PlaybackSession<'a> {

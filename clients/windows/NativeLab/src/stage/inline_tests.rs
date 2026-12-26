@@ -515,10 +515,14 @@ fn tools_indicator_ignores_default_repeat_all_and_quality_capsule_is_28dip_cente
     m.shell.prefs.offset = 2;
     assert!(dock::tools_has_active_indicator(&m));
 
-    // 底部左侧音质微胶囊高 28 DIP 且严格居中于 controls_y。
+    // 底部左侧音质触发区高 28 DIP、严格居中于 controls_y，且静息态完全零底色（仅悬停/按压出现轻量底色）。
     let layout = StageLayout::compute(1300., 840.);
     let q = layout.quality_trigger(140.);
     assert_eq!(q.bottom - q.top, 28.);
     assert!(((q.top + q.bottom) * 0.5 - layout.controls_y).abs() < 1e-3);
     assert_eq!(q.left, layout.body_left);
+    assert_eq!(dock::quality_trigger_fill_alpha(false, 0., 0., 1.), 0.);
+    assert_eq!(dock::quality_trigger_fill_alpha(true, 0., 0., 1.), 0.);
+    assert!(dock::quality_trigger_fill_alpha(false, 1., 0., 1.) > 0.05);
+    assert!(dock::quality_trigger_fill_alpha(true, 0., 1., 1.) > 0.04);
 }

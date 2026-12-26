@@ -244,3 +244,11 @@ fn quality_rows_localize_raw_api_keys_even_without_plugin_labels() {
     assert_eq!(labels, ["标准", "极高", "高清臻音", "母带"]);
     assert!(rows[2].selected);
 }
+
+#[test]
+fn light_mode_toast_uses_high_opacity_frosted_scrim_with_subtle_border() {
+    let (_, fill_a, _, edge_a) = crate::panel::toast_scrim(true, 1.0).expect("浅色模式应有不透字遮罩");
+    assert!(fill_a >= 0.90, "浅色 Toast 背景透明度应 >= 0.90，实际 {fill_a}");
+    assert!(edge_a > 0.05 && edge_a <= 0.16);
+    assert!(crate::panel::toast_scrim(false, 1.0).is_none());
+}

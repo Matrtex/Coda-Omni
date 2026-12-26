@@ -1,6 +1,9 @@
 // 在线专辑详情页：严格对齐 WPF AlbumDetailPageView 的返回钮、176px 高清封面、可点击歌手、操作按钮与编号曲目列表。
 use super::{
-    super::{badges::estimate_text_width, X},
+    super::{
+        badges::{estimate_text_width, tight_text_rect},
+        X,
+    },
     shared::{
         album_meta_line, find_album_artist_song_index, is_current_remote, platform_label,
         wrapped_text_height, Palette,
@@ -308,13 +311,15 @@ impl Scene {
                 pal.primary,
                 pal.primary_a,
             )?;
-            let artist_w = estimate_text_width(&song.artist, 11.5).min(text_w);
-            let artist_r = rect(text_x, y + 27., artist_w.max(24.), 17.);
+            let artist_col = rect(text_x, y + 27., text_w, 17.);
+            let artist_hit = song
+                .artist_shelf()
+                .and_then(|_| tight_text_rect(&self.p, &song.artist, artist_col, 11.5, Text));
             let artist_hovered =
-                song.artist_shelf().is_some() && inside(artist_r, m.cursor.0, m.cursor.1);
+                artist_hit.is_some_and(|hit| inside(hit, m.cursor.0, m.cursor.1));
             self.p.text(
                 &song.artist,
-                rect(text_x, y + 27., text_w, 17.),
+                artist_col,
                 11.5,
                 Text,
                 if artist_hovered {
@@ -328,8 +333,8 @@ impl Scene {
                     pal.secondary_a
                 },
             )?;
-            if song.artist_shelf().is_some() {
-                m.register(artist_r, Action::Do(Cmd::SongDetail(i, false, true)));
+            if let Some(hit) = artist_hit {
+                m.register(hit, Action::Do(Cmd::SongDetail(i, false, true)));
             }
 
             // 行底部分隔线（与 WPF Grid.Column="1" Grid.ColumnSpan="3" 对齐）。

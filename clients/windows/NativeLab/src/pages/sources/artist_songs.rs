@@ -1,6 +1,9 @@
 // 歌手详情页歌曲展示：右栏响应式 2–4 列紧凑热歌矩阵与下方全量虚拟滚动热门单曲延续列表。
 use super::{
-    super::{badges::estimate_text_width, X},
+    super::{
+        badges::{estimate_text_width, subtitle_link_rects, tight_text_rect},
+        X,
+    },
     shared::{artist_more_label, is_current_remote, wpf_responsive_columns, Palette},
 };
 use crate::{
@@ -118,34 +121,40 @@ impl Scene {
                 pal.primary,
                 pal.primary_a,
             )?;
-            let sub_text = if song.album.trim().is_empty() {
-                song.artist.clone()
-            } else if song.artist.trim().is_empty() {
-                song.album.clone()
-            } else {
-                format!("{} · {}", song.artist, song.album)
-            };
             let sub_r = rect(text_x, draw_y + 27., text_w, 16.);
+            let artist_t = song.artist.trim();
+            let album_t = song.album.trim();
             let link_album = song.album_shelf().is_some();
-            let sub_hover = link_album && inside(sub_r, m.cursor.0, m.cursor.1);
-            self.p.text(
-                &sub_text,
-                sub_r,
-                10.8,
-                Text,
-                if sub_hover {
-                    pal.primary
-                } else {
-                    pal.secondary
-                },
-                if sub_hover {
-                    pal.primary_a
-                } else {
-                    pal.secondary_a
-                },
-            )?;
-            if link_album {
-                m.register(sub_r, Action::Do(Cmd::SongDetail(slot, false, false)));
+            let seg = subtitle_link_rects(&self.p, sub_r, 10.8, artist_t, album_t, Some(0.56));
+            if let Some(draw) = seg.artist_draw {
+                self.p
+                    .text(artist_t, draw, 10.8, Text, pal.secondary, pal.secondary_a)?;
+            }
+            if let Some(sep_r) = seg.sep {
+                self.p
+                    .text(" · ", sep_r, 10.8, Text, pal.secondary, pal.secondary_a)?;
+            }
+            if let (Some(hit), Some(draw)) = (seg.album, seg.album_draw) {
+                let sub_hover = link_album && inside(hit, m.cursor.0, m.cursor.1);
+                self.p.text(
+                    album_t,
+                    draw,
+                    10.8,
+                    Text,
+                    if sub_hover {
+                        pal.primary
+                    } else {
+                        pal.secondary
+                    },
+                    if sub_hover {
+                        pal.primary_a
+                    } else {
+                        pal.secondary_a
+                    },
+                )?;
+                if link_album {
+                    m.register(hit, Action::Do(Cmd::SongDetail(slot, false, false)));
+                }
             }
 
             self.p.fill(
@@ -271,12 +280,16 @@ impl Scene {
                 pal.secondary_a,
             )?;
 
-            if !song.album.is_empty() {
-                let al_r = rect(album_x, y, album_w, 52.);
-                let al_hover = song.album_shelf().is_some() && inside(al_r, m.cursor.0, m.cursor.1);
+            if !song.album.trim().is_empty() {
+                let al_col = rect(album_x, y, album_w, 52.);
+                let al_band = rect(album_x, y + 15., album_w, 22.);
+                let al_hit = song
+                    .album_shelf()
+                    .and_then(|_| tight_text_rect(&self.p, &song.album, al_band, 12., Text));
+                let al_hover = al_hit.is_some_and(|hit| inside(hit, m.cursor.0, m.cursor.1));
                 self.p.text(
                     &song.album,
-                    al_r,
+                    al_col,
                     12.,
                     Text,
                     if al_hover { pal.primary } else { pal.secondary },
@@ -286,8 +299,8 @@ impl Scene {
                         pal.secondary_a
                     },
                 )?;
-                if song.album_shelf().is_some() {
-                    m.register(al_r, Action::Do(Cmd::SongDetail(i, false, false)));
+                if let Some(hit) = al_hit {
+                    m.register(hit, Action::Do(Cmd::SongDetail(i, false, false)));
                 }
             }
             self.p.fill(

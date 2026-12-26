@@ -43,6 +43,11 @@ fn centered_popover_rect(w: f32, h: f32, pw: f32, ph: f32, slide: f32) -> Rect {
     scaled(base, 0.95 + 0.05 * t, 8. * (1. - t))
 }
 
+/// 浅色主题下为 Toast 叠加高不透明度磨砂遮罩与细描边，防止底层搜索/曲库文字透字。
+pub(crate) fn toast_scrim(light: bool, alpha: f32) -> Option<(u32, f32, u32, f32)> {
+    light.then_some((0xfafbfd, 0.92 * alpha, 0x0f172a, 0.10 * alpha))
+}
+
 fn overlay_panel(m: &Model) -> Option<Panel> {
     m.shell
         .panel
@@ -173,6 +178,10 @@ impl Scene {
                 51.,
             );
             self.gpu.surface(r, 20., m.light, a, Variant::Panel, 0.)?;
+            if let Some((fill_col, fill_a, edge_col, edge_a)) = toast_scrim(m.light, a) {
+                self.p.fill(r, 20., fill_col, fill_a);
+                self.p.edge(r, 20., edge_col, edge_a);
+            }
             self.p.text(&m.shell.toast, r, 13.5, Center, ink(m), a)?;
         }
         if (m.shell.busy || m.media.importing) && !m.stage.open {

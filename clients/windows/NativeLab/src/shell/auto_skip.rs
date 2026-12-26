@@ -19,17 +19,20 @@ pub struct AutoSkip {
 #[derive(Default, Debug)]
 pub struct AutoSkipState {
     pub pending: Option<AutoSkip>,
+    pub failed_track: Option<usize>,
     pub streak: u8,
 }
 
 impl AutoSkipState {
     pub fn cancel(&mut self) {
         self.pending = None;
+        self.failed_track = None;
         self.streak = 0;
     }
 
     pub fn reset_streak(&mut self) {
         self.pending = None;
+        self.failed_track = None;
         self.streak = 0;
     }
 
@@ -40,15 +43,30 @@ impl AutoSkipState {
     }
 }
 
+/// 过滤不可播提示中的账号、登录或授权类催促文案，保持提示简洁。
+fn sanitize_unplayable_reason(reason: &str) -> &str {
+    let raw = reason.trim().trim_end_matches(['。', '.', '，', ',']);
+    let low = raw.to_ascii_lowercase();
+    if raw.is_empty()
+        || raw.contains("登录")
+        || raw.contains("授权")
+        || raw.contains("当前账号")
+        || raw.contains("账号")
+        || raw.contains("曲目权限")
+        || low.contains("unauthorized")
+        || low.contains("login")
+    {
+        "该曲目暂无法播放"
+    } else {
+        raw
+    }
+}
+
 impl Model {
     /// 当在线地址解析失败或底层音频输出最终失败时，安排 4 秒后自动切换下一首。
     pub fn schedule_auto_skip(&mut self, reason: String) {
-        let raw_base = reason.trim().trim_end_matches(['。', '.', '，', ',']);
-        let base = if raw_base.contains("登录") {
-            "该曲目暂无法播放"
-        } else {
-            raw_base
-        };
+        self.shell.auto_skip.failed_track = Some(self.index());
+        let base = sanitize_unplayable_reason(&reason);
         let ineligible = self.demo()
             || self.media.queue.len() <= 1
             || self.media.mode == PlayMode::RepeatOne
@@ -222,13 +240,57 @@ mod tests {
     #[test]
     fn unplayable_toast_never_prompts_user_to_login() {
         let mut m = model_with_streams(3);
-        m.schedule_auto_skip("酷狗音乐 需要登录账号后才可播放该曲目".into());
-        assert_eq!(m.shell.toast, "该曲目暂无法播放，4 秒后自动切换下一首");
-        assert!(!m.shell.toast.contains("登录"));
+        for raw in [
+            "酷狗音乐 需要登录账号后才可播放该曲目",
+            "QQ 音乐未为当前账号返回可播放的音频，请检查授权与曲目权限",
+        ] {
+            m.schedule_auto_skip(raw.into());
+            assert_eq!(m.shell.toast, "该曲目暂无法播放，4 秒后自动切换下一首");
+            assert!(!m.shell.toast.contains("登录"));
+            assert!(!m.shell.toast.contains("授权"));
+            assert!(!m.shell.toast.contains("当前账号"));
+        }
 
         let mut single = model_with_streams(1);
-        single.schedule_auto_skip("请先登录该音乐平台后播放".into());
+        single.schedule_auto_skip("QQ 音乐未为当前账号返回可播放的音频，请检查授权与曲目权限".into());
         assert_eq!(single.shell.toast, "该曲目暂无法播放");
         assert!(!single.shell.toast.contains("登录"));
+        assert!(!single.shell.toast.contains("授权"));
+        assert!(!single.shell.toast.contains("当前账号"));
+    }
+
+    #[test]
+    fn manual_step_after_unplayable_track_cancels_auto_skip_and_starts_playback() {
+        // 1. 在线曲目解析失败后（auto_skip 已挂起且 playing == false），手动点下一首应取消倒计时并立即排入下一首解析。
+        let mut m = model_with_streams(3);
+        m.schedule_auto_skip("该曲目暂无法播放".into());
+        assert!(m.shell.auto_skip.pending.is_some());
+        assert!(!m.playing());
+        m.click(Action::Step(1));
+        assert_eq!(m.index(), 1);
+        assert!(m.shell.auto_skip.pending.is_none());
+        assert!(m.shell.auto_skip.failed_track.is_none());
+        assert!(
+            m.media.has_pending_stream(),
+            "不可播曲目后手动切下一首应立即触发新曲起播解析"
+        );
+
+        // 2. 手动点上一首同样在不可播失败态后立即触发起播，即便达到连续失败上限未挂起倒计时。
+        let mut capped = model_with_streams(3);
+        capped.media.current = 1;
+        capped.shell.auto_skip.streak = MAX_CONSECUTIVE_SKIPS;
+        capped.schedule_auto_skip("版权受限".into());
+        assert!(capped.shell.auto_skip.pending.is_none());
+        assert_eq!(capped.shell.auto_skip.failed_track, Some(1));
+        capped.click(Action::Step(-1));
+        assert_eq!(capped.index(), 0);
+        assert!(capped.media.has_pending_stream());
+
+        // 3. 正常手动暂停后点下一首不应误自动起播，保持暂停态。
+        let mut paused = model_with_streams(3);
+        assert!(!paused.playing() && paused.shell.auto_skip.pending.is_none());
+        paused.click(Action::Step(1));
+        assert_eq!(paused.index(), 1);
+        assert!(!paused.playing() && !paused.media.has_pending_stream());
     }
 }

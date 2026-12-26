@@ -384,8 +384,17 @@ fn extract_playback_error_message(body: &[u8]) -> Option<String> {
         return None;
     }
     let clean: String = msg.chars().filter(|c| !c.is_control()).take(160).collect();
-    // 播放不可用提示过滤“请登录账号”类催促文案，回退为简洁统一的不可播提示。
-    if clean.is_empty() || clean.contains("登录") {
+    let low = clean.to_ascii_lowercase();
+    // 播放不可用提示过滤账号、登录与授权类催促文案，回退为简洁统一的不可播提示。
+    if clean.is_empty()
+        || clean.contains("登录")
+        || clean.contains("授权")
+        || clean.contains("当前账号")
+        || clean.contains("账号")
+        || clean.contains("曲目权限")
+        || low.contains("unauthorized")
+        || low.contains("login")
+    {
         return None;
     }
     Some(clean)
@@ -420,6 +429,7 @@ pub(super) fn map_http_error(status: u16, path: &str, body: &[u8]) -> &'static s
         413 => "上传内容过大",
         429 => "请求频繁，请稍后重试",
         504 => "音乐源响应超时，请稍后重试",
+        _ if path.starts_with("/api/playback/") => "该曲目暂无法播放",
         _ => "操作未完成，请检查插件、网络或账号状态",
     }
 }

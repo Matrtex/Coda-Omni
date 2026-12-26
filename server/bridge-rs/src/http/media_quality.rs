@@ -147,15 +147,27 @@ pub(super) fn preferred_tiers(profile: Option<&Value>, preferred: &str, vip: boo
         .take(if switch { usize::MAX } else { 1 }).collect())
 }
 
-/// 过滤不可播提示中的“请登录账号”类催促文案，保持播放失败提示简洁克制。
+/// 判断不可播提示是否包含账号、登录或授权类催促文案。
+pub(crate) fn is_account_or_auth_nag(msg: &str) -> bool {
+    let low = msg.to_ascii_lowercase();
+    msg.contains("登录")
+        || msg.contains("授权")
+        || msg.contains("当前账号")
+        || msg.contains("账号")
+        || msg.contains("曲目权限")
+        || low.contains("unauthorized")
+        || low.contains("login")
+}
+
+/// 过滤不可播提示中的账号、登录或授权类催促文案，保持播放失败提示简洁克制。
 pub(crate) fn sanitize_unplayable_message(msg: &str, source_name: &str) -> String {
     let trimmed = msg.trim();
     let prefix = source_name.trim();
-    if trimmed.is_empty() || trimmed.contains("登录") {
+    if trimmed.is_empty() || is_account_or_auth_nag(trimmed) {
         return if prefix.is_empty() {
             "该曲目暂无法播放".to_string()
         } else {
-            format!("{prefix} 该曲目暂无法播放")
+            format!("{prefix}暂无法播放该曲目")
         };
     }
     trimmed.to_string()
@@ -214,8 +226,12 @@ pub(crate) fn classify_unavailable_error(raw: &str, source_name: &str) -> (&'sta
         || low.contains("未登录")
         || low.contains("请登录")
         || low.contains("需要登录")
+        || low.contains("当前账号")
+        || low.contains("授权")
+        || low.contains("账号")
+        || low.contains("曲目权限")
     {
-        return ("login_required", format!("{prefix} 该曲目暂无法播放"));
+        return ("login_required", sanitize_unplayable_message("", source_name));
     }
     if low.contains("quality_unsupported")
         || low.contains("unsupported quality")
@@ -241,7 +257,7 @@ pub(crate) fn classify_unavailable_error(raw: &str, source_name: &str) -> (&'sta
     if !cleaned.is_empty() && cleaned.chars().count() <= 80 && !low.contains("referenceerror") && !low.contains("typeerror") {
         return ("unavailable", sanitize_unplayable_message(cleaned, source_name));
     }
-    ("unavailable", format!("{prefix} 暂无法提供该曲目的可播放音频流"))
+    ("unavailable", sanitize_unplayable_message("", source_name))
 }
 
 /// 解析指定曲目的可用音质列表（优先插件动态 getTrackQualities，否则回退到平台 profile.qualities）。
@@ -368,6 +384,13 @@ fn classify_unavailable_error_normalizes_all_platform_reasons() {
     let (login_code, login_msg) = classify_unavailable_error("请登录后重试", "酷狗音乐");
     assert_eq!(login_code, "login_required");
     assert!(!login_msg.contains("登录"), "不可播提示不应包含登录催促: {login_msg}");
+    assert!(!login_msg.contains("授权") && !login_msg.contains("当前账号"));
+    let qq_raw = "QQ 音乐未为当前账号返回可播放的音频，请检查授权与曲目权限";
+    let qq_clean = sanitize_unplayable_message(qq_raw, "QQ 音乐");
+    assert_eq!(qq_clean, "QQ 音乐暂无法播放该曲目");
+    assert!(!qq_clean.contains("登录") && !qq_clean.contains("授权") && !qq_clean.contains("当前账号"));
+    let (_, qq_classified) = classify_unavailable_error(qq_raw, "QQ 音乐");
+    assert_eq!(qq_classified, "QQ 音乐暂无法播放该曲目");
     assert!(!sanitize_unplayable_message("该曲目暂无法播放，请登录账号", "酷狗音乐").contains("登录"));
     assert_eq!(classify_unavailable_error("不支持该音质", "咪咕音乐").0, "quality_unsupported");
     assert_eq!(classify_unavailable_error("request timed out", "汽水音乐").0, "network_error");

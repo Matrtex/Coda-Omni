@@ -52,15 +52,18 @@ fn http_404_unavailable_preserves_real_reason_while_missing_route_keeps_fallback
         map_http_error(404, "/api/playback/resolve", generic_unavail),
         "该曲目暂无法播放"
     );
-    // 曲目不可播放时绝不弹出“请登录账号”类文案。
+    // 曲目不可播放时绝不弹出账号/登录/授权类催促文案。
     let login_unavail =
         r#"{"status":"unavailable","reason":"login_required","message":"请登录账号后播放"}"#
             .as_bytes();
     assert!(extract_playback_error_message(login_unavail).is_none());
+    let qq_auth_unavail = r#"{"status":"unavailable","reason":"unavailable","message":"QQ 音乐未为当前账号返回可播放的音频，请检查授权与曲目权限"}"#.as_bytes();
+    assert!(extract_playback_error_message(qq_auth_unavail).is_none());
     let mapped_login = map_http_error(404, "/api/playback/resolve", login_unavail);
-    assert!(!mapped_login.contains("登录"));
+    assert!(!mapped_login.contains("登录") && !mapped_login.contains("授权") && !mapped_login.contains("当前账号"));
     assert_eq!(mapped_login, "该曲目暂无法播放");
     assert_eq!(map_http_error(401, "/api/playback/resolve", b""), "该曲目暂无法播放");
+    assert_eq!(map_http_error(409, "/api/playback/resolve", b""), "该曲目暂无法播放");
     // 传统缺失路由（如旧 Bridge 不支持 liked-songs / recommend/stream）必须保持原回退文案。
     assert_eq!(
         map_http_error(404, "/api/sources/netease/liked-songs", b""),

@@ -1,7 +1,7 @@
 // 搜索与新发现共享的单曲矩阵视图：按可视行虚拟化绘制，支持展开收起与流体悬停按压。
 use super::{
     super::{
-        badges::{estimate_text_width, resolve_badge, responsive_columns, should_show_badge},
+        badges::{resolve_badge, responsive_columns, should_show_badge, subtitle_link_rects},
         X,
     },
     SECTION_EXPAND_SONGS, SECTION_SONGS,
@@ -273,41 +273,40 @@ impl Scene {
             } else {
                 &m.online.songs[index]
             };
-            let artist = song.artist.clone();
-            let album = song.album.clone();
+            let artist = song.artist.trim().to_owned();
+            let album = song.album.trim().to_owned();
             let link_artist = song.artist_shelf().is_some();
             let link_album = song.album_shelf().is_some();
-            let aw = if album.is_empty() {
-                text_w
-            } else {
-                (estimate_text_width(&artist, 11.) + 3.).min(text_w * 0.56)
-            };
-            let by = rect(sub_r.left, sub_r.top, aw, 17.);
-            let artist_hot = link_artist && inside(by, m.cursor.0, m.cursor.1);
-            self.p.text(
-                &artist,
-                by,
-                11.,
-                Text,
-                c,
-                if artist_hot { 0.86 } else { 0.60 },
-            )?;
-            if link_artist {
-                m.register(by, Action::Do(Cmd::SongDetail(index, recommend, true)));
-            }
-            if !album.is_empty() {
-                let ar = rect(by.right, sub_r.top, (text_w - aw).max(1.), 17.);
-                let album_hot = link_album && inside(ar, m.cursor.0, m.cursor.1);
+            let seg = subtitle_link_rects(&self.p, sub_r, 11., &artist, &album, Some(0.56));
+            if let (Some(hit), Some(draw)) = (seg.artist, seg.artist_draw) {
+                let artist_hot = link_artist && inside(hit, m.cursor.0, m.cursor.1);
                 self.p.text(
-                    &format!(" · {album}"),
-                    ar,
+                    &artist,
+                    draw,
+                    11.,
+                    Text,
+                    c,
+                    if artist_hot { 0.86 } else { 0.60 },
+                )?;
+                if link_artist {
+                    m.register(hit, Action::Do(Cmd::SongDetail(index, recommend, true)));
+                }
+            }
+            if let Some(sep_r) = seg.sep {
+                self.p.text(" · ", sep_r, 11., Text, c, 0.60)?;
+            }
+            if let (Some(hit), Some(draw)) = (seg.album, seg.album_draw) {
+                let album_hot = link_album && inside(hit, m.cursor.0, m.cursor.1);
+                self.p.text(
+                    &album,
+                    draw,
                     11.,
                     Text,
                     c,
                     if album_hot { 0.86 } else { 0.60 },
                 )?;
                 if link_album {
-                    m.register(ar, Action::Do(Cmd::SongDetail(index, recommend, false)));
+                    m.register(hit, Action::Do(Cmd::SongDetail(index, recommend, false)));
                 }
             }
         } else {

@@ -530,7 +530,7 @@ pub(crate) async fn resolve_playback(
         }
         Err((reason, message)) if !allow_cross => {
             if !session.primary.current() {
-                return super::err_resp(StatusCode::CONFLICT, "平台授权已变化，请重新解析");
+                return super::err_resp(StatusCode::CONFLICT, "平台状态已变化，请重新解析");
             }
             if rt.is_none() {
                 if let Some(lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
@@ -578,10 +578,10 @@ pub(crate) async fn resolve_playback(
     }
 
     if !session.primary.current() {
-        return super::err_resp(StatusCode::CONFLICT, "平台授权已变化，请重新解析");
+        return super::err_resp(StatusCode::CONFLICT, "平台状态已变化，请重新解析");
     }
     let (reason, message) = primary_err.unwrap_or_else(|| {
-        ("unavailable", format!("{source_name} 暂无法解析该曲目的可用音频流"))
+        ("unavailable", sanitize_unplayable_message("", &source_name))
     });
     unavailable_resp(source_id, &source_name, reason, message, &available_qualities)
 }
