@@ -63,12 +63,14 @@ impl Online {
                 o.sync_diag_plugins();
                 o.sync_catalog_state();
                 o.load_home();
+                if !accounts { o.probe_likes_total(); }
             })?;
             if accounts && task.active() {
                 let summary = task.http.get("/api/auth/summary")?;
                 task.deliver(move |o| {
                     o.replace_accounts(&summary);
                     o.load_library();
+                    o.probe_likes_total();
                 })?;
             }
             Ok(())

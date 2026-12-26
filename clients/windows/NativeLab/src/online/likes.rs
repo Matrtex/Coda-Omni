@@ -25,6 +25,9 @@ pub struct Likes {
     failed: usize,
     totals: std::collections::HashMap<String, (usize, usize)>,
     unified_total: Option<(usize, usize)>,
+    cloud_summary_total: Option<usize>,
+    persisted_total: Option<usize>,
+    accounts_settled: bool,
     pub extend_queue: bool,
     pub sort: FavoriteSort,
     pub server_sorted: bool,
@@ -214,6 +217,8 @@ impl Online {
         }
         let seen = offset.saturating_add(rows.len());
         self.likes.unified_total = Some((total.max(seen), seen));
+        self.likes.cloud_summary_total = Some(total.max(seen));
+        self.likes.persisted_total = None;
         self.likes.count = seen;
         self.likes.message = format!("已读取 {} 首", self.likes.count);
         self.likes.pages.push_back(rows);
@@ -248,17 +253,114 @@ impl Online {
         self.likes.pages.push_back(rows);
     }
 
-    pub fn likes_count(&self, loaded: usize) -> usize {
+    pub fn seed_persisted_likes_total(&mut self, total: Option<usize>) {
+        if !self.likes.accounts_settled
+            && self.likes.cloud_summary_total.is_none()
+            && self.likes.unified_total.is_none()
+            && self.likes.totals.is_empty()
+        {
+            self.likes.persisted_total = total;
+        }
+    }
+
+    pub fn live_cloud_likes_total(&self) -> Option<usize> {
+        if let Some((total, seen)) = self.likes.unified_total {
+            return Some(total.max(seen));
+        }
+        if !self.likes.totals.is_empty() {
+            return Some(self.likes.totals.values().map(|(t, s)| (*t).max(*s)).sum());
+        }
+        self.likes.cloud_summary_total
+    }
+
+    pub fn cloud_likes_settled_empty(&self) -> bool {
+        self.likes.accounts_settled && !self.can_sync_likes()
+    }
+
+    pub(super) fn adjust_likes_summary(&mut self, liked: bool) {
+        if let Some(total) = self.likes.cloud_summary_total.as_mut() {
+            *total = if liked { total.saturating_add(1) } else { total.saturating_sub(1) };
+            self.content_rev = self.content_rev.wrapping_add(1);
+        }
+    }
+
+    pub(super) fn accept_likes_summary(&mut self, sources: &[(String, String, String)], total: usize) {
+        if self.all_sessions_match(sources)
+            && self.likes.unified_total.is_none()
+            && self.likes.totals.is_empty()
+        {
+            self.likes.cloud_summary_total = Some(total);
+            self.likes.persisted_total = None;
+            self.content_rev = self.content_rev.wrapping_add(1);
+        }
+    }
+
+    /// 桥接与账号摘要就绪后发起轻量级（limit=1）跨平台喜欢总数探测，确保冷启动侧栏即刻显示准确总数。
+    pub(super) fn probe_likes_total(&mut self) {
+        self.likes.accounts_settled = true;
+        let sources: Vec<_> = self
+            .plugins
+            .iter()
+            .filter(|p| p.enabled && p.logged_in && p.has_library && !p.lx)
+            .map(|p| (p.id.clone(), p.owner.clone(), p.epoch.clone()))
+            .collect();
+        if sources.is_empty() {
+            if self.likes.cloud_summary_total.take().is_some()
+                || self.likes.persisted_total.take().is_some()
+            {
+                self.content_rev = self.content_rev.wrapping_add(1);
+            }
+            return;
+        }
+        if self.likes.unified_total.is_some() || !self.likes.totals.is_empty() || self.likes.pending > 0 || !self.paged {
+            return;
+        }
+        let encoded = sources.iter().map(|(id, _, _)| escape(id)).collect::<Vec<_>>().join(",");
+        self.submit(Group::Library, move |task| {
+            let path = format!("/api/favorites/liked-songs?offset=0&limit=1&sort=addedDesc&sources={encoded}");
+            let total = match task.http.get(&path) {
+                Ok(row) if row["items"].is_array() => row["total"].as_u64().and_then(|n| usize::try_from(n).ok()),
+                Err("当前音乐源不支持此操作") => {
+                    let (mut sum, mut any) = (0usize, false);
+                    for (id, _, _) in &sources {
+                        let url = format!("/api/sources/{}/liked-songs?offset=0&limit=1", escape(id));
+                        if let Ok(row) = task.http.get(&url) {
+                            if let Some(n) = row["total"].as_u64().or_else(|| row["meta"]["trackCount"].as_u64()).and_then(|v| usize::try_from(v).ok()) {
+                                sum = sum.saturating_add(n);
+                                any = true;
+                            }
+                        }
+                    }
+                    any.then_some(sum)
+                }
+                _ => None,
+            };
+            if let Some(total) = total {
+                task.deliver(move |o| o.accept_likes_summary(&sources, total))?;
+            }
+            Ok(())
+        });
+    }
+
+    pub fn likes_count_for(&self, loaded: usize, local_only: usize) -> usize {
         if let Some(previous) = self.likes.previous {
             return previous.max(loaded);
         }
         if let Some((total, seen)) = self.likes.unified_total {
             return loaded.saturating_add(total.saturating_sub(seen));
         }
-        self.likes.totals.values().fold(loaded, |n, (total, seen)| {
-            n.saturating_add(total.saturating_sub(*seen))
-        })
+        if !self.likes.totals.is_empty() {
+            return self.likes.totals.values().fold(loaded, |n, (total, seen)| {
+                n.saturating_add(total.saturating_sub(*seen))
+            });
+        }
+        if let Some(summary) = self.likes.cloud_summary_total.or(self.likes.persisted_total) {
+            return summary.saturating_add(local_only).max(loaded);
+        }
+        loaded
     }
+
+    pub fn likes_count(&self, loaded: usize) -> usize { self.likes_count_for(loaded, 0) }
 
     #[cfg(test)]
     pub(crate) fn fixture_likes(&mut self) {
@@ -390,19 +492,14 @@ impl Online {
             .filter(|p| p.enabled && p.logged_in && p.has_library && !p.lx)
             .map(|p| (p.id.clone(), p.owner.clone(), p.epoch.clone()))
             .collect();
-        let previous = all.then(|| {
-            if let Some((total, seen)) = self.likes.unified_total {
-                total.max(seen)
-            } else {
-                self.likes
-                    .totals
-                    .values()
-                    .map(|(total, seen)| (*total).max(*seen))
-                    .sum()
-            }
-        }).filter(|&n| n > 0);
+        let previous = self
+            .live_cloud_likes_total()
+            .or(self.likes.persisted_total)
+            .filter(|&n| n > 0);
+        let settled = self.likes.accounts_settled;
         self.likes = Likes {
             previous,
+            accounts_settled: settled,
             sort,
             ..Default::default()
         };

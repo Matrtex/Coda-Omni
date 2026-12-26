@@ -65,6 +65,7 @@ pub struct Media {
     play_next_queue: VecDeque<usize>,
     pub favorites: Vec<usize>,
     pub cloud_likes: HashSet<usize>,
+    pub cloud_likes_total: Option<usize>,
     pub(crate) favorite_meta: HashMap<usize, FavoriteMeta>,
     pub favorites_revision: u64,
     pub list_revision: u64,
@@ -120,6 +121,15 @@ pub struct Media {
 
 impl Media {
     pub fn has_unsaved(&self) -> bool { self.unsaved }
+    pub fn local_favorites_count(&self) -> usize {
+        self.favorites.iter().filter(|i| !self.streams.contains_key(i)).count()
+    }
+    pub fn set_cloud_likes_total(&mut self, total: Option<usize>) {
+        if self.cloud_likes_total != total {
+            self.cloud_likes_total = total;
+            self.changed();
+        }
+    }
     pub fn take_terminal_failure(&mut self) -> Option<(usize, String)> { self.terminal_failure.take() }
     pub fn take_playback_ready(&mut self) -> bool { std::mem::take(&mut self.playback_ready) }
     pub fn lyrics_settled(&self) -> bool { self.lyrics_task.is_none() && self.lyrics_settled_gen == self.lyrics_generation }

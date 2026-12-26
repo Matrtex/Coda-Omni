@@ -326,7 +326,9 @@ pub(crate) fn sidebar_cache_key(
     m.media.revision.hash(&mut h);
     m.media.list_revision.hash(&mut h);
     m.media.favorites_revision.hash(&mut h);
-    m.online.likes_count(m.media.favorites.len()).hash(&mut h);
+    m.online
+        .likes_count_for(m.media.favorites.len(), m.media.local_favorites_count())
+        .hash(&mut h);
     p.albums.loaded_revision().hash(&mut h);
     if seam_x > 240.0 {
         scroll_fade_alpha.to_bits().hash(&mut h);

@@ -382,15 +382,21 @@ impl Scene {
                     fg,
                     fg_a,
                 )?;
-                if i == 5 && m.online.likes_count(m.media.favorites.len()) > 0 {
-                    self.p.text(
-                        &m.online.likes_count(m.media.favorites.len()).to_string(),
-                        rect(182. + shift, y, 36., cloud::NAV_ROW_H),
-                        11.,
-                        Center,
-                        c,
-                        0.46,
-                    )?;
+                if i == 5 {
+                    let likes_total = m.online.likes_count_for(
+                        m.media.favorites.len(),
+                        m.media.local_favorites_count(),
+                    );
+                    if likes_total > 0 {
+                        self.p.text(
+                            &likes_total.to_string(),
+                            rect(182. + shift, y, 36., cloud::NAV_ROW_H),
+                            11.,
+                            Center,
+                            c,
+                            0.46,
+                        )?;
+                    }
                 }
                 m.register(hit, a);
             }

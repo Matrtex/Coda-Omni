@@ -347,6 +347,7 @@ impl Online {
         self.comment_total.hash(h);
         self.likes.pending.hash(h);
         self.likes.message.hash(h);
+        self.likes_count(0).hash(h);
         self.proxy.address().hash(h);
         self.proxy.busy.hash(h);
         self.proxy.dirty.hash(h);

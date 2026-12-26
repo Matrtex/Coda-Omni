@@ -22,6 +22,7 @@ pub(crate) struct CacheState {
     pub last_wave_at: Option<Instant>,
     pub pending_static_key: Option<u64>,
     pub last_miss_at: Option<Instant>,
+    pub stage_idle_sig: Option<u64>,
     pub prev_backdrop: Option<super::retain::PrevBackdrop>,
     pub retained_sidebar: Option<super::retain::RetainedSidebar>,
 }
@@ -32,6 +33,7 @@ impl CacheState {
         self.wave_spots.clear();
         self.last_progress_q = None;
         self.last_wave_at = None;
+        self.stage_idle_sig = None;
     }
 
     pub fn clear_debounce(&mut self) {
@@ -211,6 +213,81 @@ pub(crate) fn static_scene_key(
     (m.online.update_count() > 0 && inside(rect(152., 18., 74., 25.), m.cursor.0, m.cursor.1))
         .hash(&mut h);
     m.captured().hash(&mut h);
+    h.finish()
+}
+
+/// 舞台完全展开且处于无连续动画的静置态（如普通行级 LRC 两句之间或暂停态）时，跳过无视觉变化的重复 Present。
+pub(crate) fn stage_idle_eligible(m: &Model, p: &Paint) -> bool {
+    let f = m.stage.frame;
+    m.stage.open
+        && !m.stage.moving()
+        && (f.scale - 1.0).abs() < 0.001
+        && f.y.abs() < 0.5
+        && f.opacity >= 0.999
+        && !m.animated()
+        && m.wave.is_none()
+        && m.crossfade >= 0.999
+        && m.shell.panel.is_none()
+        && m.shell.edit.is_none()
+        && !m.shell.droplet.visible()
+        && m.shell.focus.is_none()
+        && m.shell.ttl <= 0.0
+        && m.shell.micro.hud <= 0.0
+        && !m.online.loading_images()
+        && !p.albums.stage_backdrop_fading()
+        && !p.albums.has_pending_for_view(m)
+}
+
+/// 舞台静置跳帧签名：涵盖底图、歌词高亮句与偏移、悬停热点、秒级时钟及 1px 量化进度条。
+pub(crate) fn stage_idle_key(
+    m: &Model,
+    p: &Paint,
+    w: f32,
+    h_dip: f32,
+    dpi: u32,
+    scale: f32,
+) -> u64 {
+    let mut h = DefaultHasher::new();
+    let id = m.display_index();
+    let layout = crate::stage::layout::StageLayout::compute(w, h_dip);
+    w.to_bits().hash(&mut h);
+    h_dip.to_bits().hash(&mut h);
+    dpi.hash(&mut h);
+    m.shell.maximized.hash(&mut h);
+    m.light.hash(&mut h);
+    m.demo().hash(&mut h);
+    id.hash(&mut h);
+    p.albums.stage_luminance(id).to_bits().hash(&mut h);
+    p.albums.loaded_revision().hash(&mut h);
+    p.albums.stage_backdrop_revision().hash(&mut h);
+    m.playing().hash(&mut h);
+    (m.media.mode as u8).hash(&mut h);
+    m.media.volume().to_bits().hash(&mut h);
+    (m.media.sleep_left() > 0).hash(&mut h);
+    m.media.favorites.contains(&id).hash(&mut h);
+    let (title, artist) = m.info(id);
+    title.hash(&mut h);
+    artist.hash(&mut h);
+    if let Some(t) = m.media.tracks.get(id) {
+        t.album.hash(&mut h);
+    }
+    m.active().hash(&mut h);
+    m.lyrics.offset.to_bits().hash(&mut h);
+    m.lyrics.manual.hash(&mut h);
+    m.media.lyrics_revision.hash(&mut h);
+    m.lyrics_state().hash(&mut h);
+    m.shell.prefs.show_lyrics.hash(&mut h);
+    m.shell.prefs.offset.hash(&mut h);
+    m.online.hash_ui(&mut h);
+    m.online.current_quality_id.hash(&mut h);
+    m.online.qualities.len().hash(&mut h);
+    m.online.supports_quality_switch.hash(&mut h);
+    m.hit_slot(m.cursor.0, m.cursor.1).hash(&mut h);
+    m.shell.micro.hash_hover(m.cursor.0, m.cursor.1, &mut h);
+    m.captured().hash(&mut h);
+    (m.time().max(0.) as u32).hash(&mut h);
+    (m.duration().max(0.) as u32).hash(&mut h);
+    quantize_slider_progress(m, layout.progress_bar, scale).hash(&mut h);
     h.finish()
 }
 

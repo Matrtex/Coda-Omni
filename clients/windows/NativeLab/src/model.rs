@@ -378,6 +378,28 @@ impl Model {
         }
         self.lyrics.reset(self.active() as f32 * ROW);
     }
+    /// 仅当主舞台当前高亮句具备真实逐字时间轴且处于非手动浏览的播放态时返回 true。
+    fn stage_verbatim_active(&self) -> bool {
+        self.playing()
+            && !self.demo()
+            && !self.lyrics.manual
+            && !self.lines().is_empty()
+            && self.media.has_word_timing(self.active())
+    }
+
+    /// 普通行级歌词静置期间计算距离下一句切换的剩余时长，确保换句准时触发平滑滚动。
+    pub fn next_lyric_wake(&self) -> Option<std::time::Duration> {
+        if !self.stage.open || !self.playing() || self.lyrics.manual || self.lines().is_empty() {
+            return None;
+        }
+        let next_idx = self.active().saturating_add(1);
+        let (next_start, _) = self.lines().get(next_idx)?;
+        let now = self.smooth_time() + self.shell.prefs.offset as f64 * 0.5;
+        let rem = *next_start - now;
+        (rem.is_finite() && rem > 0.0 && rem <= 0.15)
+            .then(|| std::time::Duration::from_secs_f64(rem))
+    }
+
     pub fn animated(&self) -> bool {
         self.stage.moving()
             || self.revealing_search()
@@ -387,8 +409,7 @@ impl Model {
                 && !self.stage.open)
             || self.wave.is_some()
             || self.crossfade < 1.
-            || (self.stage.open
-                && (self.lyrics.moving() || (self.playing() && !self.lines().is_empty())))
+            || (self.stage.open && (self.lyrics.moving() || self.stage_verbatim_active()))
             || self.scroll != self.target
             || (self.page == Page::Wall
                 && self.mosaic.populated()
@@ -426,8 +447,7 @@ impl Model {
             || shell_high
             || self.wave.is_some()
             || self.crossfade < 1.
-            || (self.stage.open
-                && (self.lyrics.moving() || (self.playing() && !self.lines().is_empty())))
+            || (self.stage.open && (self.lyrics.moving() || self.stage_verbatim_active()))
             || self.scroll != self.target
             || self.press.is_some()
             || (self.page == Page::Wall

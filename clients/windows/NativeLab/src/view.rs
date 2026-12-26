@@ -203,12 +203,20 @@ impl Scene {
                 }
             }
         }
+        let stage_sig = (!sync_resize && cache::stage_idle_eligible(m, &self.p)).then(|| {
+            cache::stage_idle_key(m, &self.p, self.w, self.h, self.gpu.dpi(), self.gpu.scale())
+        });
+        if allow_skip && capture.is_none() && stage_sig.is_some() && self.cache.stage_idle_sig == stage_sig {
+            return Ok(FrameOutcome::SkippedStatic);
+        }
         if wait_for_frame {
             crate::watchdog::set_phase(crate::watchdog::Phase::WaitFrame);
             self.gpu.wait_frame(50);
         }
         crate::watchdog::set_phase(crate::watchdog::Phase::FrameRender);
-        self.frame_full(m, capture, eligible, sync_resize)
+        let outcome = self.frame_full(m, capture, eligible, sync_resize)?;
+        self.cache.stage_idle_sig = outcome.presented().then_some(stage_sig).flatten();
+        Ok(outcome)
     }
 
     /// 稳态播放增量更新路径：仅从离屏静态缓存拷贝进度条（及可见声波徽标）脏矩形并局部重绘。

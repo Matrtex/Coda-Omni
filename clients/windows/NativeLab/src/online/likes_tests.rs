@@ -180,3 +180,81 @@ fn unified_server_sorted_pages_preserve_global_order_and_totals() {
     while m.update_online() {}
     assert_eq!(m.media.favorites.len(), 2);
 }
+
+#[test]
+fn cold_start_sidebar_favorites_count_uses_persisted_and_probed_cloud_total() {
+    let mut m = crate::model::Model::new();
+    // 1. 模拟冷启动从 session.json 恢复 1 首本地红心与上次持久化的 1200 云端总数。
+    m.media.tracks.push(crate::media::Track {
+        path: "C:\\music\\local.flac".into(),
+        title: "本地曲目".into(),
+        artist: "本地歌手".into(),
+        album: "本地专辑".into(),
+        duration: 210.0,
+    });
+    m.media.favorites.push(0);
+    m.media.cloud_likes_total = Some(1200);
+    m.update_online();
+
+    assert_eq!(
+        m.online
+            .likes_count_for(m.media.favorites.len(), m.media.local_favorites_count()),
+        1201,
+        "冷启动应立刻展示持久化云端总数+本地收藏（1201），而非误显为 1"
+    );
+
+    // 2. 登录两个平台后，轻量 probe 回调以真实云端总数覆盖持久化估计，并同步回 Media 以便落盘。
+    for id in ["netease", "qqmusic"] {
+        m.online.plugins.push(super::super::Plugin {
+            id: id.into(),
+            name: id.into(),
+            enabled: true,
+            logged_in: true,
+            has_library: true,
+            owner: "u1".into(),
+            epoch: "e1".into(),
+            ..Default::default()
+        });
+    }
+    let sessions = vec![
+        ("netease".into(), "u1".into(), "e1".into()),
+        ("qqmusic".into(), "u1".into(), "e1".into()),
+    ];
+    // 过期会话的探测回调必须被忽略。
+    m.online
+        .accept_likes_summary(&[("netease".into(), "stale".into(), "e0".into())], 9999);
+    assert_eq!(
+        m.online
+            .likes_count_for(m.media.favorites.len(), m.media.local_favorites_count()),
+        1201
+    );
+
+    m.online.accept_likes_summary(&sessions, 1205);
+    m.update_online();
+    assert_eq!(m.media.cloud_likes_total, Some(1205));
+    assert_eq!(
+        m.online
+            .likes_count_for(m.media.favorites.len(), m.media.local_favorites_count()),
+        1206
+    );
+
+    // 3. 若用户退出全部支持资料库的平台，probe_likes_total 必须清空陈旧云端总数，仅保留真实本地收藏（0 时隐藏）。
+    for p in &mut m.online.plugins {
+        p.logged_in = false;
+    }
+    m.online.probe_likes_total();
+    m.update_online();
+    assert_eq!(m.media.cloud_likes_total, None);
+    assert_eq!(
+        m.online
+            .likes_count_for(m.media.favorites.len(), m.media.local_favorites_count()),
+        1
+    );
+
+    m.media.favorites.clear();
+    assert_eq!(
+        m.online
+            .likes_count_for(m.media.favorites.len(), m.media.local_favorites_count()),
+        0
+    );
+}

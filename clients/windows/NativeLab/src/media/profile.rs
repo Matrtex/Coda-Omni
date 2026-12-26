@@ -33,6 +33,8 @@ pub(super) struct Session {
     pub(super) streams: Vec<StoredStream>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) restored_like_sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) cloud_likes_total: Option<usize>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -178,6 +180,7 @@ impl Session {
         for (_, ids) in &mut self.playlists {
             ids.retain(keep);
         }
+        self.cloud_likes_total = None;
         true
     }
 
@@ -191,6 +194,7 @@ impl Session {
             && self.playlists.is_empty()
             && self.streams.is_empty()
             && self.restored_like_sources.is_empty()
+            && self.cloud_likes_total.is_none()
             && !self.manual_queue
             && self.volume.unwrap_or(0.85) == 0.85
             && self.mode == PlayMode::RepeatAll
@@ -311,6 +315,7 @@ impl Media {
                 .collect(),
             streams: streams.into_iter().map(|(_, s)| s).collect(),
             restored_like_sources: self.legacy_likes.restored_sources(),
+            cloud_likes_total: self.cloud_likes_total,
         };
         if let Some(profile) = self.profile.as_mut() {
             profile.last = Instant::now();
@@ -421,6 +426,9 @@ impl Media {
                     }
                 }
             }
+        }
+        if self.cloud_likes_total.is_none() {
+            self.cloud_likes_total = saved.cloud_likes_total;
         }
         self.favorites_revision = self.favorites_revision.wrapping_add(1);
         self.list_revision = self.list_revision.wrapping_add(1);

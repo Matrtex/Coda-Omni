@@ -108,8 +108,9 @@ impl PluginManager {
     }
 
     fn push_log(&self, plugin_id: &str, level: &str, msg: String) {
+        let clean = crate::runtime::log_sanitize::sanitize_log_message(&msg);
         if let Ok(mut logs) = self.logs.lock() {
-            logs.insert(0, PluginLogEntry { timestamp: now_ms(), plugin_id: plugin_id.to_string(), level: level.to_string(), message: msg });
+            logs.insert(0, PluginLogEntry { timestamp: now_ms(), plugin_id: plugin_id.to_string(), level: level.to_string(), message: clean });
             if logs.len() > 300 {
                 logs.truncate(300);
             }

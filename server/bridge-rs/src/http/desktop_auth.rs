@@ -255,11 +255,11 @@ fn is_valid_optional_port(port: &str) -> bool {
         && port.parse::<u16>().is_ok()
 }
 
-/// 校验独立无令牌本机回环模式下的 Host 请求头（仅放行 localhost / 127.0.0.1 / [::1] 及可选合法端口），阻断浏览器 DNS Rebinding。
+/// 校验独立无令牌本机回环模式下的 Host 请求头（拒绝缺失/重复/非回环 Host，仅放行 localhost / 127.0.0.1 / [::1] 及可选合法端口），阻断浏览器 DNS Rebinding。
 pub(crate) fn is_allowed_loopback_host(headers: &HeaderMap) -> bool {
     let mut values = headers.get_all(header::HOST).iter();
     let Some(first) = values.next() else {
-        return true;
+        return false;
     };
     if values.next().is_some() {
         return false;
@@ -336,4 +336,30 @@ pub(super) async fn guard(
     }
 
     deny(StatusCode::UNAUTHORIZED, "缺少或无效的本机访问凭据")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loopback_host_rejects_missing_duplicate_and_non_loopback_headers() {
+        assert!(!is_allowed_loopback_host(&HeaderMap::new()));
+
+        let mut dup = HeaderMap::new();
+        dup.append(header::HOST, HeaderValue::from_static("127.0.0.1:4318"));
+        dup.append(header::HOST, HeaderValue::from_static("127.0.0.1:4318"));
+        assert!(!is_allowed_loopback_host(&dup));
+
+        for bad in ["", "evil.example", "127.0.0.2:4318", "localhost:0", "localhost:abc"] {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, HeaderValue::from_str(bad).unwrap());
+            assert!(!is_allowed_loopback_host(&h), "应拒绝 Host={bad}");
+        }
+        for ok in ["localhost", "localhost:4318", "127.0.0.1", "127.0.0.1:4318", "[::1]", "[::1]:4318"] {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, HeaderValue::from_str(ok).unwrap());
+            assert!(is_allowed_loopback_host(&h), "应放行 Host={ok}");
+        }
+    }
 }

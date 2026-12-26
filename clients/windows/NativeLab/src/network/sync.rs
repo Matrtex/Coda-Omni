@@ -2,6 +2,23 @@
 use super::*;
 
 impl Model {
+    pub(super) fn sync_likes_total(&mut self) -> bool {
+        if let Some(live) = self.online.live_cloud_likes_total() {
+            if self.media.cloud_likes_total != Some(live) {
+                self.media.set_cloud_likes_total(Some(live));
+                return true;
+            }
+        } else if self.online.cloud_likes_settled_empty() {
+            if self.media.cloud_likes_total.is_some() {
+                self.media.set_cloud_likes_total(None);
+                return true;
+            }
+        } else if let Some(persisted) = self.media.cloud_likes_total {
+            self.online.seed_persisted_likes_total(Some(persisted));
+        }
+        false
+    }
+
     pub(super) fn ingest_likes_pages(&mut self) -> bool {
         let mut dirty = false;
         let was_extending = self.online.likes.extend_queue;

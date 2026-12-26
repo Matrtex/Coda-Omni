@@ -15,7 +15,7 @@ use windows::core::Result;
 use windows_numerics::Matrix3x2;
 
 /// 舞台歌词三态状态机：切歌瞬间立即落入 Loading(track_key)，仅当本地与在线解析均显式结算无词后才转入 Empty(track_key)。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LyricsState {
     Loading(String),
     Ready,

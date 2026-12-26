@@ -153,7 +153,7 @@ fn drag_does_not_click_and_sidebar_does_not_pan() {
 }
 
 #[test]
-fn steady_playback_sleeps_off_stage_and_animates_stage_lyrics() {
+fn steady_playback_sleeps_off_stage_and_for_settled_plain_lrc_on_stage() {
     let mut m = Model::fixture();
     m.click(Action::Toggle);
     assert!(m.playing());
@@ -161,16 +161,97 @@ fn steady_playback_sleeps_off_stage_and_animates_stage_lyrics() {
     assert!(!m.animated(), "非舞台稳态播放不应强制进入高帧率动画循环");
     assert!(m.tick(0.085), "演示播放推进时钟时应标记脏帧");
 
-    // 打开播放舞台后，过渡阶段与有词播放阶段需要保持高帧率流畅渲染。
+    // 打开播放舞台后，入场过渡阶段保持高帧率流畅渲染。
     m.click(Action::Stage);
     assert!(m.animated());
-    m.tick(0.6);
+    assert!(m.high_refresh_animated());
+    for _ in 0..45 {
+        m.tick(0.016);
+    }
     assert!(m.stage.open && !m.stage.moving());
-    assert!(m.animated(), "舞台打开且存在同步歌词播放时应保持流畅高帧率");
+    // 普通行级 LRC（无逐字时间戳）稳态停留在当前句时，绝不持续触发高刷呈帧。
+    assert!(!m.lyrics.moving());
+    assert!(!m.animated(), "普通行级 LRC 句间静置时不应持续呈帧");
+    assert!(!m.high_refresh_animated(), "普通行级 LRC 句间静置时不应触发高刷");
 
-    // 无歌词曲目在舞台稳态播放时同样可回落低频定时器。
+    // 换句瞬间歌词弹簧进入跟随过渡，立即恢复高刷平滑滚动，落位后再次停帧。
+    m.clock = 24.05;
+    m.tick(0.016);
+    assert!(m.lyrics.moving(), "切换至下一句时应触发歌词滚动动画");
+    assert!(m.animated());
+    assert!(m.high_refresh_animated());
+    for _ in 0..90 {
+        m.tick(0.016);
+    }
+    assert!(!m.lyrics.moving());
+    assert!(!m.animated());
+    assert!(!m.high_refresh_animated());
+
+    // 无歌词曲目在舞台稳态播放时同样保持休眠。
     m.lines.clear();
     assert!(!m.animated());
+}
+
+#[test]
+fn stage_verbatim_lyrics_animate_while_playing_and_sleep_when_paused_or_plain() {
+    let mut m = Model::new();
+    let idx = m.media.prepare_stream(
+        "5:scope:verbatim1",
+        Track {
+            path: std::path::PathBuf::new(),
+            title: "逐字测试".into(),
+            artist: "歌手".into(),
+            album: "专辑".into(),
+            duration: 180.0,
+        },
+    );
+    m.media.queue.push(idx);
+    m.media.current = idx;
+    m.media.duration = 180.0;
+    m.media.position = 1.2;
+    m.media.playing = true;
+    m.click(Action::Stage);
+    for _ in 0..45 {
+        m.tick(0.016);
+    }
+    assert!(m.stage.open && !m.stage.moving());
+
+    // 1. 纯行级 LRC：静置在当前句时 animated 与 high_refresh_animated 均为 false。
+    m.media.apply_lyrics("[00:01.00]第一句普通行级歌词\n[00:08.00]第二句普通行级歌词");
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    while m.media.lyrics.is_empty() && Instant::now() < deadline {
+        m.tick(0.016);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(!m.media.lyrics.is_empty());
+    assert!(!m.media.has_word_timing(0));
+    m.lyrics.reset(m.active() as f32 * ROW);
+    assert!(!m.animated(), "纯行级 LRC 静置时 animated() 必须为 false");
+    assert!(
+        !m.high_refresh_animated(),
+        "纯行级 LRC 静置时 high_refresh_animated() 必须为 false"
+    );
+
+    // 2. 逐字 YRC 歌词：播放中保持高刷扫光，暂停后立即停帧。
+    m.media.apply_lyrics(
+        "[1000,3000](1000,600,0)逐(1600,600,0)字(2200,600,0)扫(2800,600,0)光\n[8000,2000](8000,1000,0)下(9000,1000,0)句",
+    );
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    while !m.media.has_word_timing(0) && Instant::now() < deadline {
+        m.tick(0.016);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(m.media.has_word_timing(0));
+    m.lyrics.reset(m.active() as f32 * ROW);
+    assert!(m.animated(), "逐字歌词播放中必须保持 animated() 为 true");
+    assert!(
+        m.high_refresh_animated(),
+        "逐字歌词播放中必须保持 high_refresh_animated() 为 true"
+    );
+
+    m.media.playing = false;
+    assert!(!m.animated(), "暂停后逐字歌词应立即停止持续呈帧");
+    assert!(!m.high_refresh_animated());
 }
 
 #[test]

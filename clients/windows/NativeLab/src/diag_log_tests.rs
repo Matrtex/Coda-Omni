@@ -1,4 +1,4 @@
-// 诊断日志脱敏规则、轮转上限与离线诊断包组装单元测试。
+// 诊断日志脱敏规则、转义/驼峰 JSON 凭据防护、轮转上限与离线诊断包组装单元测试。
 use super::*;
 
 #[test]
@@ -36,6 +36,91 @@ fn redaction_strips_cookies_tokens_auth_passwords_and_signed_queries() {
 }
 
 #[test]
+fn redaction_covers_camelcase_escaped_double_escaped_json_and_unknown_url_queries() {
+    let raw = concat!(
+        r#"{"accessToken":"SYN_AT_1","refreshToken":"SYN_RT_2","mediaUserToken":"SYN_MUT_3","csrfToken":"SYN_CSRF_4","qplugCredential":"SYN_QPLUG_5","sessionToken":"SYN_SESS_6","uin":1234567890,"title":"保留标题"}"#,
+        "\n",
+        r#"{"msg":"{\"accessToken\":\"SYN_ESC_AT\",\"refreshToken\":\"SYN_ESC_RT\",\"musickey\":\"SYN_ESC_MK\",\"p_skey\":\"SYN_ESC_PSKEY\"}"}"#,
+        "\n",
+        r#"double_escaped="{\\"cookie\\":\\"MUSIC_U=SYN_DBL_MU; qm_keyst=SYN_DBL_QM\\",\\"ptsigx\\":\\"SYN_DBL_PT\\"}"#,
+        "\n",
+        r#"triple="{\\\"accessToken\\\":\\\"SYN_TRI_AT\\\",\\\"secret\\\":\\\"SYN_TRI_SEC\\\"}"#,
+        "\n",
+        "url=https://api.example.test/track?foo=SYN_UNKNOWN_FOO&bar=SYN_UNKNOWN_BAR&sig=SYN_SIG_VAL&quality=lossless#frag_secret\n",
+        "Set-Cookie: MUSIC_U=SYN_SET_COOKIE; Path=/; HttpOnly\n",
+        "inline Bearer SYN_STANDALONE_BEARER and Basic SYN_STANDALONE_BASIC\n",
+        "kv skey=SYN_SKEY&p_skey=SYN_PSKEY&ptsigx=SYN_PTSIGX&musickey=SYN_MKEY&uin=99887766"
+    );
+    let cleaned = redact(raw);
+
+    for leaked in [
+        "SYN_AT_1",
+        "SYN_RT_2",
+        "SYN_MUT_3",
+        "SYN_CSRF_4",
+        "SYN_QPLUG_5",
+        "SYN_SESS_6",
+        "1234567890",
+        "SYN_ESC_AT",
+        "SYN_ESC_RT",
+        "SYN_ESC_MK",
+        "SYN_ESC_PSKEY",
+        "SYN_DBL_MU",
+        "SYN_DBL_QM",
+        "SYN_DBL_PT",
+        "SYN_TRI_AT",
+        "SYN_TRI_SEC",
+        "SYN_UNKNOWN_FOO",
+        "SYN_UNKNOWN_BAR",
+        "SYN_SIG_VAL",
+        "frag_secret",
+        "SYN_SET_COOKIE",
+        "SYN_STANDALONE_BEARER",
+        "SYN_STANDALONE_BASIC",
+        "SYN_SKEY",
+        "SYN_PSKEY",
+        "SYN_PTSIGX",
+        "SYN_MKEY",
+        "99887766",
+    ] {
+        assert!(!cleaned.contains(leaked), "深度脱敏后仍泄露 {leaked}:\n{cleaned}");
+    }
+    assert!(cleaned.contains("保留标题"));
+    assert!(cleaned.contains("quality=lossless"));
+}
+
+#[test]
+fn redact_json_value_scrubs_nested_serialized_bridge_logs() {
+    let mut snapshot = serde_json::json!({
+        "logs": [
+            {
+                "pluginId": "demo",
+                "level": "warn",
+                "message": r#"{"accessToken":"SYN_NESTED_AT","mediaUserToken":"SYN_NESTED_MUT","url":"https://a.test/x?custom=SYN_NESTED_Q"}"#
+            },
+            {
+                "pluginId": "demo",
+                "level": "info",
+                "message": "ok status=200",
+                "sessionToken": "SYN_OBJ_FIELD"
+            }
+        ]
+    });
+    redact_json_value(&mut snapshot);
+    let text = serde_json::to_string_pretty(&snapshot).unwrap();
+    for leaked in [
+        "SYN_NESTED_AT",
+        "SYN_NESTED_MUT",
+        "SYN_NESTED_Q",
+        "SYN_OBJ_FIELD",
+    ] {
+        assert!(!text.contains(leaked), "JSON 结构脱敏仍泄露 {leaked}:\n{text}");
+    }
+    assert!(text.contains("ok status=200"));
+    assert!(text.contains("\"pluginId\": \"demo\""));
+}
+
+#[test]
 fn diagnostics_bundle_contains_sections_and_zero_secrets() {
     let base = std::env::temp_dir().join(format!("coda-diag-test-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
@@ -44,7 +129,7 @@ fn diagnostics_bundle_contains_sections_and_zero_secrets() {
 
     fs::write(
         logs.join("runtime.log"),
-        "2026-12-26T00:00:00Z [WARN] [playback] failed url=https://a.test/x?sign=SECRET1&token=SECRET2\n",
+        "2026-12-26T00:00:00Z [WARN] [playback] failed url=https://a.test/x?sign=SECRET1&token=SECRET2&mystery=SECRET_MYSTERY\n",
     )
     .unwrap();
     fs::write(
@@ -55,7 +140,10 @@ fn diagnostics_bundle_contains_sections_and_zero_secrets() {
     let legacy_wd = base.join("hang-watchdog.log");
     fs::write(&legacy_wd, "2026-12-26T00:02:00Z pid=1 HANG stall_ms=3200\n").unwrap();
 
-    let bridge_snapshot = r#"{"logs":[{"msg":"Authorization: Bearer BRIDGE_SECRET","ok":true}]}"#;
+    let bridge_snapshot = concat!(
+        r#"{"logs":[{"msg":"Authorization: Bearer BRIDGE_SECRET","ok":true},"#,
+        r#"{"msg":"{\"accessToken\":\"BRIDGE_ESC_AT\",\"qplugCredential\":\"BRIDGE_QPLUG\"}"}]}"#
+    );
     let bundle = build_diagnostics_bundle(
         "App: Coda-Omni v0.1.0\nGPU: TestAdapter",
         &logs,
@@ -68,7 +156,15 @@ fn diagnostics_bundle_contains_sections_and_zero_secrets() {
     assert!(bundle.contains("[Hang Watchdog Log]"));
     assert!(bundle.contains("[Bridge Logs Snapshot]"));
     assert!(bundle.contains("HANG stall_ms=3200"));
-    for secret in ["SECRET1", "SECRET2", "SUPERSECRET", "BRIDGE_SECRET"] {
+    for secret in [
+        "SECRET1",
+        "SECRET2",
+        "SECRET_MYSTERY",
+        "SUPERSECRET",
+        "BRIDGE_SECRET",
+        "BRIDGE_ESC_AT",
+        "BRIDGE_QPLUG",
+    ] {
         assert!(!bundle.contains(secret), "诊断包泄露秘密 {secret}");
     }
     let _ = fs::remove_dir_all(&base);

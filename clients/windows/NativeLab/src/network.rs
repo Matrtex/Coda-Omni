@@ -409,7 +409,7 @@ impl Model {
         self.online
             .refill_card_queue(&self.media.queue, self.media.current);
         let mut dirty = self.online.poll() | self.poll_cache_and_ops();
-        dirty |= self.ingest_likes_pages();
+        dirty |= self.ingest_likes_pages() | self.sync_likes_total();
         if let Some(songs) = self.online.snapshot.take() {
             for s in songs.into_iter().rev() {
                 let liked_at = s.liked_at;

@@ -1,6 +1,6 @@
 # Coda-Omni `bridge-rs` 全量跨平台 HTTP API 契约
 
-本规范完整覆盖 `server/bridge-rs/src/http/mod.rs` 注册的 **56 个独立路径、62 个 HTTP 端点**，面向 **Windows（NativeLab）、Android、Apple（iOS / iPadOS / macOS）、Linux、Web 与小程序** 全客户端统一定义请求、响应、缓存、鉴权与安全边界。
+本规范完整覆盖 `server/bridge-rs/src/http/mod.rs` 注册的 **57 个独立路径、63 个 HTTP 端点**，面向 **Windows（NativeLab）、Android、Apple（iOS / iPadOS / macOS）、Linux、Web 与小程序** 全客户端统一定义请求、响应、缓存、鉴权与安全边界。
 
 ## 架构职责边界
 
@@ -19,7 +19,7 @@
 | 模式 | 触发方式 | 鉴权要求 | CORS / Origin 策略 |
 | --- | --- | --- | --- |
 | **桌面严格模式** | 启动前设置 `CODA_DESKTOP_SESSION`（64 位小写十六进制；进程读取后立即从环境变量清除），且仅允许绑定 `127.0.0.1` | 全端点须携带 `X-Coda-Session`；唯一例外为持有有效 32 位十六进制票据的 `GET/HEAD /api/proxy/audio?ticket=<32hex>` | 拒绝任何 `Origin` 请求头与非 `127.0.0.1` 的 `Host` 头；绝不输出任何 `Access-Control-Allow-*` 头 |
-| **独立/远程服务模式** | 未设置 `CODA_DESKTOP_SESSION`；若绑定非回环地址（非 `127.0.0.1` / `localhost` / `::1`），**必须**配置 `CODA_BRIDGE_TOKEN`（长度 >= 16）否则拒绝启动 | 配置 `CODA_BRIDGE_TOKEN` 后，除 `OPTIONS` 预检与有效 `GET/HEAD /api/proxy/audio?ticket=<32hex>` 外，须携带 `Authorization: Bearer <token>` 或 `X-Coda-Session: <token>`；未配置令牌的本机回环模式额外校验 `Host` 须为 `localhost` / `127.0.0.1` / `[::1]`（含可选端口）以防 DNS Rebinding | 严禁通配 `*`；仅放行回环来源（`http(s)://localhost[:port]`、`127.0.0.1`、`[::1]`）、原生应用协议（`codaomni://`、`capacitor://`、`app://`）及 `CODA_CORS_ORIGINS` 显式白名单，并精确回显 `Origin` + `Vary: Origin`；未授权第三方网页 `Origin` 直接返回 `403 Forbidden` |
+| **独立/远程服务模式** | 未设置 `CODA_DESKTOP_SESSION`；若绑定非回环地址（非 `127.0.0.1` / `localhost` / `::1`），**必须**配置 `CODA_BRIDGE_TOKEN`（长度 >= 16）否则拒绝启动 | 配置 `CODA_BRIDGE_TOKEN` 后，除 `OPTIONS` 预检与有效 `GET/HEAD /api/proxy/audio?ticket=<32hex>` 外，须携带 `Authorization: Bearer <token>` 或 `X-Coda-Session: <token>`；未配置令牌的本机回环模式强制校验 `Host` 请求头存在且为 `localhost` / `127.0.0.1` / `[::1]`（含可选端口），缺失或非法 `Host` 一律返回 `403 Forbidden` 以防 DNS Rebinding | 严禁通配 `*`；仅放行回环来源（`http(s)://localhost[:port]`、`127.0.0.1`、`[::1]`）、原生应用协议（`codaomni://`、`capacitor://`、`app://`）及 `CODA_CORS_ORIGINS` 显式白名单，并精确回显 `Origin` + `Vary: Origin`；未授权第三方网页 `Origin` 直接返回 `403 Forbidden` |
 
 ### 0.2 全局安全与通用约定
 
@@ -35,7 +35,7 @@
 
 | Method | Path | 参数（Query / Body） | 响应与状态码 |
 | --- | --- | --- | --- |
-| `GET` | `/api/health` | 无 | `200` 完整 27 字段健康与能力探测 JSON：`ok`、`name`、`engine`（`"rust-quickjs"`）、`version`、特性标志（`pluginOnlyMode`、`pluginHubV1`、`alwaysProxyAudio`、`catalogDetail`、`recommendShelves`、`recommendStream`、`commentTotals`、`hotSearch`、`networkProxy`、`nativeAuthV2`、`playlistGrouping`、`strictSourcePlayback`、`pagedLibrary`、`sortedFavorites`、`strictSourceDetail`、`platformProfiles`、`imageResize`、`trackComments`）、运行计数（`builtinPlatformCount: 0`、`pluginCount`、`residentPluginCount`、`sourceCount`、`lxSourceCount`） |
+| `GET` | `/api/health` | 无 | `200` 完整 28 字段健康与能力探测 JSON：`ok`、`name`、`engine`（`"rust-quickjs"`）、`version`、特性标志（`pluginOnlyMode`、`pluginHubV1`、`alwaysProxyAudio`、`catalogDetail`、`recommendShelves`、`recommendStream`、`commentTotals`、`hotSearch`、`networkProxy`、`nativeAuthV2`、`playlistGrouping`、`strictSourcePlayback`、`pagedLibrary`、`sortedFavorites`、`strictSourceDetail`、`platformProfiles`、`imageResize`、`trackComments`、`cloudFavoriteWrite`）、运行计数（`builtinPlatformCount: 0`、`pluginCount`、`residentPluginCount`、`sourceCount`、`lxSourceCount`） |
 | `GET` | `/api/bootstrap` | Query: `refresh?: bool` | `200` `{ configured, stale, discoveryMode, discoveryTopic, repoUrl, catalogName, disclaimerAccepted, connectedCount, availablePlatforms[], error? }`（离线时尽量回退缓存并标记 `stale: true`） |
 | `POST` | `/api/bootstrap/config` | Body: `{ repoUrl?: string, reset?: bool }` | `200` 更新后的目录结构；`400` URL/深链非法；`502` 拉取目录失败；`500` 写盘失败 |
 | `POST` | `/api/bootstrap/disclaimer` | Body: `{ accepted?: bool=true }` | `200` `{ ok, disclaimerAccepted }`；`500` 写盘失败 |
@@ -171,7 +171,7 @@
 | `POST` | `/api/lx-sources` | Body: `{ code, filename? }` | `200` `{ source }`；`400` 安装失败 |
 | `PATCH` | `/api/lx-sources/{id}` | Path: `id`；Body: `{ enabled: bool }` | `200` `{ source: record \| null }` |
 | `DELETE` | `/api/lx-sources/{id}` | Path: `id` | `200` `{ ok: true }` |
-| `GET` | `/api/logs` | Query: `pluginId?` | `200` `{ logs: PluginLogEntry[] }`（最多 300 条） |
+| `GET` | `/api/logs` | Query: `pluginId?` | `200` `{ logs: PluginLogEntry[] }`（最多 300 条；入队前自动剥离 URL 用户信息/查询串/片段并脱敏 Cookie、Authorization、Token 与转义 JSON 凭据） |
 
 ---
 

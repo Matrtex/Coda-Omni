@@ -1,7 +1,7 @@
 // 离线诊断日志、崩溃捕获与一键脱敏导出：后台有界异步落盘、2MB 轮转，严禁记录任何凭据或阻塞 UI 线程。
 #[path = "diag_log_redact.rs"]
 mod redact_util;
-pub use redact_util::redact;
+pub use redact_util::{redact, redact_json_value};
 
 use std::{
     fs::{self, OpenOptions},

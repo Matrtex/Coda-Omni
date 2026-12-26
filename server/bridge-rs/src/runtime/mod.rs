@@ -6,6 +6,7 @@ pub mod host_net;
 pub mod host_ops;
 mod http_body;
 pub mod js_runtime;
+pub mod log_sanitize;
 pub mod lx_manager;
 pub mod plugin_manager;
 pub mod shims;

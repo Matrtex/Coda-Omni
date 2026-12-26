@@ -50,12 +50,12 @@ impl Online {
                     "liked": liked,
                 }),
             );
-            let feedback = match resp {
+            let (cloud_ok, feedback) = match resp {
                 Ok(val) => {
                     let ok = val["ok"] == true;
                     let supported = val["supported"] != false;
                     if ok || !supported {
-                        None
+                        (ok, None)
                     } else {
                         let msg = string(&val["message"]);
                         let err = string(&val["error"]);
@@ -66,19 +66,28 @@ impl Online {
                         } else {
                             "云端收藏同步失败".into()
                         };
-                        Some(LikeFeedback {
-                            track_id,
-                            attempted_liked: liked,
-                            message: detail,
-                        })
+                        (
+                            false,
+                            Some(LikeFeedback {
+                                track_id,
+                                attempted_liked: liked,
+                                message: detail,
+                            }),
+                        )
                     }
                 }
-                Err(err) => Some(LikeFeedback {
-                    track_id,
-                    attempted_liked: liked,
-                    message: err,
-                }),
+                Err(err) => (
+                    false,
+                    Some(LikeFeedback {
+                        track_id,
+                        attempted_liked: liked,
+                        message: err,
+                    }),
+                ),
             };
+            if cloud_ok {
+                let _ = task.deliver(move |o| o.adjust_likes_summary(liked));
+            }
             if let Some(fb) = feedback {
                 crate::diag_log::log_warn(
                     "library-like",
@@ -103,11 +112,10 @@ impl Online {
             return;
         }
         let submitted = self.submit(Group::Mutation, |task| {
-            let bridge_logs = task
-                .http
-                .get("/api/logs")
-                .ok()
-                .and_then(|v| serde_json::to_string_pretty(&v).ok());
+            let bridge_logs = task.http.get("/api/logs").ok().and_then(|mut v| {
+                crate::diag_log::redact_json_value(&mut v);
+                serde_json::to_string_pretty(&v).ok()
+            });
             let notice = crate::diag_log::export_diagnostics_now(bridge_logs);
             let _ = task.deliver(move |o| {
                 o.diag_notice = Some(notice);
