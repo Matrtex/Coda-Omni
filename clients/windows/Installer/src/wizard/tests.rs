@@ -133,3 +133,18 @@ fn native_dialog_states() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn location_field_round_trips_default_path() -> Result<()> {
+    let wizard = fixture(false, None, false);
+    unsafe {
+        let window = create(&wizard)?;
+        let win = window.0;
+        let mut location = vec![0u16; 32768];
+        let n = GetDlgItemTextW(win, LOCATION, &mut location) as usize;
+        let path = String::from_utf16(&location[..n])?;
+        assert_eq!(path, wizard.request.target.to_string_lossy());
+        assert!(crate::paths::local(std::path::Path::new(&path)).is_ok());
+    }
+    Ok(())
+}

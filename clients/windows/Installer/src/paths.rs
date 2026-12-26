@@ -84,6 +84,17 @@ pub fn local(path: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(clean))
 }
 
+// 系统已知文件夹（快捷方式目标）允许被重定向到 UNC 或盘符根目录，只要求是绝对路径。
+// 安装目录本身仍必须通过 local() 的严格本机非根目录校验。
+pub fn absolute(path: &Path) -> Result<PathBuf> {
+    let raw = path.to_str().context("目录名不是有效的 Unicode")?;
+    ensure!(
+        !raw.is_empty() && path.is_absolute(),
+        "系统目录不是绝对路径：{raw:?}"
+    );
+    Ok(path.to_path_buf())
+}
+
 pub fn same(a: &Path, b: &Path) -> bool {
     a.as_os_str()
         .to_string_lossy()

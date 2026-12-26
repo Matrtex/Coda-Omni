@@ -1,6 +1,6 @@
 // 通过 Windows 已知文件夹和 Shell COM 接口管理本安装目录的快捷方式。
 use crate::{
-    paths::{local, same, APP, UNINSTALL},
+    paths::{absolute, local, same, APP, UNINSTALL},
     transaction::Batch,
 };
 use anyhow::{ensure, Result};
@@ -76,13 +76,29 @@ impl Drop for Apartment {
 }
 
 pub unsafe fn take_path(raw: PWSTR) -> Result<PathBuf> {
-    let name = raw.to_string();
-    CoTaskMemFree(Some(raw.0.cast()));
-    local(Path::new(&name?))
+    unsafe {
+        let name = raw.to_string();
+        CoTaskMemFree(Some(raw.0.cast()));
+        local(Path::new(&name?))
+    }
+}
+
+unsafe fn take_absolute(raw: PWSTR) -> Result<PathBuf> {
+    unsafe {
+        let name = raw.to_string();
+        CoTaskMemFree(Some(raw.0.cast()));
+        absolute(Path::new(&name?))
+    }
 }
 
 fn folder(id: &GUID) -> Result<PathBuf> {
     unsafe { take_path(SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None)?) }
+}
+
+// 快捷方式所在的系统文件夹可被重定向（包括盘符根目录或 UNC 共享），
+// 不套用安装目录的 local() 限制，但仍要求是绝对路径。
+fn shortcut_folder(id: &GUID) -> Result<PathBuf> {
+    unsafe { take_absolute(SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None)?) }
 }
 
 pub fn default_dir() -> Result<PathBuf> {
@@ -158,7 +174,7 @@ pub fn update(batch: &mut Batch, dir: &Path, links: Option<Links>) -> Result<()>
     let menu = links.map(|v| v.menu);
     let desktop = links.map(|v| v.desktop);
     if menu != Some(false) {
-        let programs = folder(&FOLDERID_Programs)?;
+        let programs = shortcut_folder(&FOLDERID_Programs)?;
         let menu_dir = programs.join(crate::PRODUCT);
         let app_link = format!("{}.lnk", crate::PRODUCT);
         let remove_link = format!("卸载 {}.lnk", crate::PRODUCT);
@@ -172,7 +188,7 @@ pub fn update(batch: &mut Batch, dir: &Path, links: Option<Links>) -> Result<()>
         change(
             batch,
             dir,
-            &folder(&FOLDERID_Desktop)?,
+            &shortcut_folder(&FOLDERID_Desktop)?,
             &format!("{}.lnk", crate::PRODUCT),
             APP,
             desktop,

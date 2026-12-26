@@ -166,6 +166,26 @@ fn reject_aliases_and_duplicate_keys() -> Result<()> {
 }
 
 #[test]
+fn shortcut_folders_allow_redirected_locations_but_targets_stay_local() {
+    for path in [
+        r"C:\",
+        r"D:\",
+        r"\\server\share\Desktop",
+        r"\\?\C:\Users\Example\Desktop",
+    ] {
+        assert_eq!(absolute(Path::new(path)).unwrap(), Path::new(path));
+        assert!(local(Path::new(path)).is_err(), "{path}");
+    }
+    assert_eq!(
+        absolute(Path::new(r"C:\Users\Example\Desktop")).unwrap(),
+        Path::new(r"C:\Users\Example\Desktop")
+    );
+    for path in ["", "relative", r"C:relative", r"\root-only"] {
+        assert!(absolute(Path::new(path)).is_err(), "{path:?}");
+    }
+}
+
+#[test]
 fn rollback_does_not_overwrite_unrelated_data() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let app = dir.path().join(APP);
