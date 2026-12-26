@@ -120,7 +120,8 @@ class AudioResolutionTest {
               const tried = [];
               let reads = 0;
               function page(entity, offset) {
-                return { items: [{id: offset, sourceId:'other', title: 'track', data:{source: entity.id}}],
+                return { items: [{id: offset, sourceId:'mock', title: 'track', data:{source: entity.id}},
+                  {id: offset, sourceId:'other', title: 'wrong source'}],
                   hasMore: offset < 2, nextOffset: offset + 1 };
               }
               coda.sources.register({ id: 'mock', capabilities: {
@@ -141,10 +142,17 @@ class AudioResolutionTest {
             JSONObject().put("id", "mock").put("dirPath", dir.absolutePath).put("name", "模拟")
         ).toString())
         try {
-            val artist = bridge.fetchArtistDetail("mock", "a", "artist")!!
-            assertEquals("album", artist.albums.single().id)
-            for (tracks in listOf(artist.hotSongs, bridge.fetchPlaylistDetail("mock", "a"),
-                bridge.fetchAlbumDetail("mock", "a")!!.tracks)) {
+            fun reader(kind: DetailKind) = DetailReader(bridge, DetailTarget("mock", "a", "artist", kind))
+            assertEquals("album", reader(DetailKind.ARTIST_ALBUMS).read(0).albums.single().id)
+            for (kind in listOf(DetailKind.ARTIST_SONGS, DetailKind.PLAYLIST, DetailKind.ALBUM)) {
+                val pages = reader(kind)
+                val tracks = mutableListOf<SongModel>()
+                var offset = 0
+                while (true) {
+                    val page = pages.read(offset)
+                    tracks.addAll(page.songs)
+                    offset = page.next ?: break
+                }
                 assertEquals(listOf("0", "1", "2"), tracks.map { it.id })
                 assertTrue(tracks.all { it.sourceId == "mock" && JSONObject(it.extraJson!!).getString("source") == "a" })
             }

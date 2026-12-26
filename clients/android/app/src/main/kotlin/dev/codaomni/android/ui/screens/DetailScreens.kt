@@ -74,13 +74,16 @@ fun AlbumDetailScreen(
     onPlayTracks: (List<SongModel>, Int) -> Unit,
     onAddAllToQueue: (List<SongModel>) -> Unit,
     onEnqueueNext: (SongModel) -> Unit,
+    total: Int,
+    referer: String?,
+    tail: @Composable () -> Unit,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val coverUrl = detail?.coverUrl ?: fallbackCoverUrl
     val tracks = detail?.tracks.orEmpty()
-    val coverBmp = rememberCachedArtwork(coverUrl, detail?.id ?: title)
+    val coverBmp = rememberCachedArtwork(coverUrl, detail?.id ?: title, referer)
 
-    val listState = rememberPersistentLazyListState("album:${detail?.id ?: title}:main")
+    val listState = rememberPersistentLazyListState("album:${detail?.sourceId}:${detail?.id ?: title}:main")
     SyncLiquidGlassScroll(listState)
     val scrollPadding = rememberPageScrollPadding()
 
@@ -118,7 +121,7 @@ fun AlbumDetailScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(94.dp)
+                            .size(128.dp)
                             .clip(coverShape)
                             .background(spec.inputBg)
                             .then(if (!spec.isLight) Modifier.border(0.75.dp, spec.surfaceBorder, coverShape) else Modifier),
@@ -162,7 +165,8 @@ fun AlbumDetailScreen(
                         val meta = listOfNotNull(
                             detail?.publishDate?.takeIf { it.isNotBlank() },
                             detail?.company?.takeIf { it.isNotBlank() },
-                            tracks.size.takeIf { it > 0 }?.let { "$it 首曲目" },
+                            detail?.sourceId,
+                            total.takeIf { it > 0 }?.let { "$it 首曲目" },
                         ).joinToString(" · ")
                         if (meta.isNotBlank()) {
                             Text(meta, color = spec.secondaryInk, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -220,6 +224,7 @@ fun AlbumDetailScreen(
                 )
             }
         }
+        item { tail() }
     }
 }
 
@@ -235,6 +240,11 @@ fun ArtistDetailScreen(
     onOpenAlbum: (AlbumItemModel) -> Unit,
     onPlayTracks: (List<SongModel>, Int) -> Unit,
     onEnqueueNext: (SongModel) -> Unit,
+    onAllSongs: () -> Unit,
+    onAllAlbums: () -> Unit,
+    referer: String?,
+    songStatus: @Composable () -> Unit,
+    albumStatus: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
     val spec = LiquidGlassSpec.of(isLight)
@@ -250,15 +260,15 @@ fun ArtistDetailScreen(
     val albums = detail?.albums.orEmpty()
     val latestAlbum = albums.firstOrNull()
 
-    val avatarBmp = rememberCachedArtwork(detail?.avatarUrl, "artist-${detail?.id ?: displayName}")
+    val avatarBmp = rememberCachedArtwork(detail?.avatarUrl, "artist-$followKey", referer)
     var infoExpanded by remember(followKey) { mutableStateOf(false) }
     var followed by remember(followKey) { mutableStateOf(isArtistFollowed(context, followKey)) }
-    var showAllSongs by remember(followKey) { mutableStateOf(false) }
+
 
     val listState = rememberPersistentLazyListState("artist:$followKey:main")
     SyncLiquidGlassScroll(listState)
     val bottomInset = rememberPageBottomInset()
-    val visibleSongs = if (showAllSongs || hotSongs.size <= 8) hotSongs else hotSongs.take(8)
+    val visibleSongs = hotSongs.take(8)
 
     LazyColumn(
         state = listState,
@@ -315,7 +325,7 @@ fun ArtistDetailScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 18.dp)
                             .clip(IosSquircleShape(10.dp))
-                            .clickable(enabled = hotSongs.size > 8) { showAllSongs = !showAllSongs }
+                            .clickable(onClick = onAllSongs)
                             .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -327,9 +337,9 @@ fun ArtistDetailScreen(
                             Text("歌曲排行", color = spec.foregroundInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             CodaSfIcon(glyph = CodaSfGlyph.ChevronRight, tint = spec.mutedInk, size = 14.dp)
                         }
-                        if (hotSongs.size > 8) {
+                        if (hotSongs.isNotEmpty()) {
                             Text(
-                                text = if (showAllSongs) "收起" else "全部 ${hotSongs.size} 首",
+                                text = "全部 ${detail?.musicSize?.takeIf { it > 0 } ?: hotSongs.size} 首",
                                 color = spec.secondaryInk,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
@@ -361,15 +371,17 @@ fun ArtistDetailScreen(
                 }
             }
 
+            item { songStatus() }
+            item { albumStatus() }
             if (albums.isNotEmpty()) {
                 item(key = "artist-albums") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 18.dp),
+                            modifier = Modifier.clickable(onClick = onAllAlbums).padding(horizontal = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text("专辑", color = spec.foregroundInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("全部 ${detail?.albumSize?.takeIf { it > 0 } ?: albums.size} 张专辑", color = spec.foregroundInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             CodaSfIcon(glyph = CodaSfGlyph.ChevronRight, tint = spec.mutedInk, size = 14.dp)
                         }
                         val albumRowState = rememberPersistentLazyListState("artist:$followKey:albums")

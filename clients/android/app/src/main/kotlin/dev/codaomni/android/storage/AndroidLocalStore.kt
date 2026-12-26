@@ -210,6 +210,8 @@ class AndroidLocalStore(context: Context) : DirectStorage {
         .put("sourceId", s.sourceId)
         .put("title", s.title)
         .put("artistText", s.artistText)
+        .put("likedAt", s.likedAt)
+        .put("coverReferer", s.coverReferer)
         .put("albumName", s.albumName)
         .put("durationMs", s.durationMs)
         .put("coverUrl", s.coverUrl ?: "")
@@ -234,6 +236,8 @@ class AndroidLocalStore(context: Context) : DirectStorage {
             sourceId = o.optString("sourceId", "local"),
             title = title,
             artistText = o.optString("artistText", "未知歌手"),
+            likedAt = o.optLong("likedAt").takeIf { it > 0 },
+            coverReferer = o.optString("coverReferer").ifBlank { null },
             albumName = o.optString("albumName", ""),
             durationMs = o.optLong("durationMs", 0L),
             coverUrl = o.optString("coverUrl").ifBlank { null },

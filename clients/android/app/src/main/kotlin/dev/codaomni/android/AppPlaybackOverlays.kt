@@ -26,6 +26,7 @@ import dev.codaomni.shared.LyricParser
 internal fun AppPlaybackOverlays(
     playback: PlaybackCoordinator,
     library: AccountLibraryState,
+    actions: LibraryActions,
     queueSheetOpen: Boolean,
     nowPlayingOpen: Boolean,
     isLight: Boolean,
@@ -98,7 +99,7 @@ internal fun AppPlaybackOverlays(
                 onDismiss = onDismissNowPlaying,
                 onTogglePlay = { playback.togglePlayPause() },
                 onToggleLike = {
-                    playback.showToast(if (library.toggle(song)) "已加入本机收藏" else "已从本机喜欢列表移除")
+                    actions.store.actions = song
                 },
                 onCycleLoopMode = { playback.cycleLoopMode() },
                 onCycleSleepTimer = { playback.cycleSleepTimer() },

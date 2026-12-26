@@ -71,20 +71,14 @@ import dev.codaomni.android.ui.screens.DiscoverScreen
 import dev.codaomni.android.ui.screens.HomeScreen
 import dev.codaomni.android.ui.screens.PlatformsScreen
 import dev.codaomni.android.ui.screens.SearchScreen
-import dev.codaomni.shared.AlbumItemModel
-import dev.codaomni.shared.ArtistItemModel
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginSummaryModel
 import dev.codaomni.shared.SongModel
-import dev.codaomni.shared.aggregateSearchBundleStreaming
 import dev.codaomni.shared.fetchAuthSummary
-import dev.codaomni.shared.fetchAccountLibrary
+import dev.codaomni.shared.withLibraryLoader
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val pendingExternalAudio = mutableStateOf<Uri?>(null)
@@ -142,24 +136,28 @@ private fun CodaOmniAndroidApp(
     var bridgeOnline by remember { mutableStateOf(false) }
     var bridgeUrlInput by remember { mutableStateOf(bridge.baseUrl) }
     var syncStatus by remember { mutableStateOf("") }
-    var searchKeyword by remember { mutableStateOf("") }
-    var searchSourceId by remember { mutableStateOf("aggregate") }
-    var isSearching by remember { mutableStateOf(false) }
-    var isStreamingSearch by remember { mutableStateOf(false) }
-    var searchJob by remember { mutableStateOf<Job?>(null) }
+    val search = remember { SearchSession(scope, bridge) }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var authPlatforms by remember { mutableStateOf<List<PlatformAccountModel>>(emptyList()) }
     var headerAvatarBmp by remember { mutableStateOf<ImageBitmap?>(null) }
 
     val localTracks = remember { mutableStateListOf<SongModel>() }
-    val searchResults = remember { mutableStateListOf<SongModel>() }
-    val searchArtistResults = remember { mutableStateListOf<ArtistItemModel>() }
-    val searchAlbumResults = remember { mutableStateListOf<AlbumItemModel>() }
     val plugins = remember { mutableStateListOf<PluginSummaryModel>() }
     val feedState = remember {
         AppFeedState(localStore).apply { seedHomeFromDiskSnapshot(localStore.loadHomeSnapshot()) }
     }
     val library = feedState.library
+    val navigation = feedState.details
+    val actions = remember {
+        navigation.bridge = bridge
+        navigation.playback = playback
+        navigation.scope = scope
+        navigation.dismissPlayer = { nowPlayingOpen = false }
+        val playlists = PlaylistStore(context, scope) { message ->
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        }
+        LibraryActions(navigation, library, playlists) { authPlatforms }
+    }
     val homeListState = rememberLazyListState()
     val discoverListState = rememberLazyListState()
 
@@ -200,10 +198,7 @@ private fun CodaOmniAndroidApp(
         val refreshId = ++refreshNonce
         val ticket = library.beginSync(changedSource, resetAccounts)
         if (changedSource != null || resetAccounts) {
-            searchJob?.cancel()
-            searchResults.clear()
-            searchAlbumResults.clear()
-            searchArtistResults.clear()
+            search.change()
             feedState.clearAccountCaches()
             localStore.remove("home_bundle_snapshot_v1")
         }
@@ -218,7 +213,11 @@ private fun CodaOmniAndroidApp(
             plugins.addAll(nextPlugins)
             authPlatforms = nextPlatforms
             coroutineScope {
-                launch { library.sync(ticket, nextPlatforms, load = bridge::fetchAccountLibrary) }
+                launch {
+                    bridge.withLibraryLoader(nextPlatforms, { id, lists -> library.publishLists(ticket, id, lists) }) {
+                        library.sync(ticket, nextPlatforms, load = it)
+                    }
+                }
                 feedState.loadHomeAtomically(
                     bridge, nextPlatforms, forceRefresh = forceRefresh,
                     onSnapshotReady = { localStore.saveHomeSnapshot(it) },
@@ -259,6 +258,7 @@ private fun CodaOmniAndroidApp(
 
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.forEachIndexed { idx, uri ->
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val name = uri.lastPathSegment?.substringAfterLast('/') ?: "本地音轨 ${idx + 1}"
             localTracks.add(
                 0,
@@ -296,6 +296,7 @@ private fun CodaOmniAndroidApp(
         backdropHost.notifyChanged()
     }
 
+    CompositionLocalProvider(LocalActions provides actions) {
     Box(modifier = Modifier.fillMaxSize().background(spec.pageCanvas)) {
         Box(
             modifier = Modifier
@@ -340,10 +341,10 @@ private fun CodaOmniAndroidApp(
                     isPlaying = playback.isPlaying,
                     isLight = isLight,
                     onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
-                    onTogglePlayPause = { playback.togglePlayPause() },
+
                     onEnqueueNext = { song -> playback.enqueueNext(song) },
-                    onAddToQueue = { song -> playback.addToQueue(song) },
-                    onShowToast = { msg -> playback.showToast(msg) },
+
+
                     onOpenPlatforms = { activeTab = "plugins" },
                 )
 
@@ -352,59 +353,30 @@ private fun CodaOmniAndroidApp(
                     feedState = feedState,
                     authPlatforms = authPlatforms,
                     localTracks = localTracks,
-                    keyword = searchKeyword,
-                    onKeywordChange = { searchKeyword = it },
-                    selectedSourceId = searchSourceId,
-                    onSelectSourceId = { searchSourceId = it },
-                    results = searchResults,
-                    artistResults = searchArtistResults,
-                    albumResults = searchAlbumResults,
-                    searching = isSearching,
-                    streamingMore = isStreamingSearch,
+                    keyword = search.keyword,
+                    onKeywordChange = { search.change(it) },
+                    selectedSourceId = search.source,
+                    onSelectSourceId = { search.change(target = it) },
+                    results = search.results.songs,
+                    artistResults = search.results.artists,
+                    albumResults = search.results.albums,
+                    searching = search.loading,
+                    streamingMore = search.streaming,
                     activeSongKey = playback.currentSong?.songKey,
                     activePlaylistKey = playback.activePlaylistKey,
                     isPlaying = playback.isPlaying,
                     isLight = isLight,
                     onSearch = { targetSource ->
-                        searchJob?.cancel()
-                        val kw = searchKeyword.trim()
                         feedState.scrollRegistry.clearPrefix("search:shelf:")
                         feedState.scrollRegistry.clearPrefix("search:main")
-                        searchResults.clear(); searchArtistResults.clear(); searchAlbumResults.clear()
-                        if (kw.isEmpty()) {
-                            isSearching = false; isStreamingSearch = false
-                            return@SearchScreen
-                        }
-                        val localMatched = localTracks.filter { it.title.contains(kw, true) || it.artistText.contains(kw, true) }
-                        if (localMatched.isNotEmpty()) searchResults.addAll(localMatched)
-                        isSearching = localMatched.isEmpty(); isStreamingSearch = true
-                        fun applySnap(songs: List<SongModel>, artists: List<ArtistItemModel>, albums: List<AlbumItemModel>) {
-                            searchResults.clear(); searchResults.addAll(localMatched); searchResults.addAll(songs)
-                            searchArtistResults.clear(); searchArtistResults.addAll(artists)
-                            searchAlbumResults.clear(); searchAlbumResults.addAll(albums)
-                            if (searchResults.isNotEmpty() || searchArtistResults.isNotEmpty() || searchAlbumResults.isNotEmpty()) isSearching = false
-                        }
-                        searchJob = scope.launch {
-                            try {
-                                val res = bridge.aggregateSearchBundleStreaming(kw, targetSource) { p ->
-                                    withContext(Dispatchers.Main) { applySnap(p.songs, p.artists, p.albums) }
-                                }
-                                applySnap(res.songs, res.artists, res.albums)
-                            } finally {
-                                isSearching = false; isStreamingSearch = false
-                            }
-                        }
+                        search.search(targetSource, localTracks)
                     },
-                    onClearSearch = {
-                        searchJob?.cancel(); searchKeyword = ""
-                        searchResults.clear(); searchArtistResults.clear(); searchAlbumResults.clear()
-                        isSearching = false; isStreamingSearch = false
-                    },
+                    onClearSearch = { search.change("") },
                     onPlayList = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
-                    onTogglePlayPause = { playback.togglePlayPause() },
+
                     onEnqueueNext = { song -> playback.enqueueNext(song) },
-                    onAddToQueue = { song -> playback.addToQueue(song) },
-                    onShowToast = { msg -> playback.showToast(msg) },
+
+
                 )
 
                 "plugins" -> PlatformsScreen(
@@ -441,9 +413,9 @@ private fun CodaOmniAndroidApp(
                     headerAvatarBmp = headerAvatarBmp,
                     isLight = isLight,
                     onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
-                    onTogglePlayPause = { playback.togglePlayPause() },
+
                     onEnqueueNext = { song -> playback.enqueueNext(song) },
-                    onAddToQueue = { song -> playback.addToQueue(song) },
+
                     onStatusMessage = { msg -> syncStatus = msg; playback.showToast(msg) },
                     onAuthChanged = { source ->
                         scope.launch { refreshEngineData(true, changedSource = source, resetAccounts = source == null) }
@@ -473,7 +445,6 @@ private fun CodaOmniAndroidApp(
                 )
 
                 else -> HomeScreen(
-                    bridge = bridge,
                     feedState = feedState,
                     homeListState = homeListState,
                     authPlatforms = authPlatforms,
@@ -487,15 +458,16 @@ private fun CodaOmniAndroidApp(
                     },
                     onRetry = { scope.launch { refreshEngineData(forceRefresh = true) } },
                     onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
-                    onTogglePlayPause = { playback.togglePlayPause() },
+
                     onEnqueueNext = { song -> playback.enqueueNext(song) },
-                    onAddToQueue = { song -> playback.addToQueue(song) },
-                    onShowToast = { msg -> playback.showToast(msg) },
+
+
                     onOpenPlatforms = { activeTab = "plugins"; profileSubpage = ProfileSubpage.PLATFORM_MANAGER },
                     onImportLocalAudio = { audioPicker.launch(arrayOf("audio/*")) },
                 )
             }
                     }
+                    dev.codaomni.android.ui.screens.DetailHost(navigation, isLight)
                 }
             }
 
@@ -556,7 +528,7 @@ private fun CodaOmniAndroidApp(
                     LiquidGlassFloatingDock(
                         items = navTabs,
                         activeTab = activeTab,
-                        onSelectTab = { activeTab = it },
+                        onSelectTab = { navigation.stack.clear(); activeTab = it },
                         isLight = isLight,
                     )
                 }
@@ -565,12 +537,13 @@ private fun CodaOmniAndroidApp(
             AppPlaybackOverlays(
                 playback = playback,
                 library = library,
+                actions = actions,
                 queueSheetOpen = queueSheetOpen,
                 nowPlayingOpen = nowPlayingOpen,
                 isLight = isLight,
                 onDismissQueue = { queueSheetOpen = false },
                 onDismissNowPlaying = { nowPlayingOpen = false },
-                onGoHome = { activeTab = "home" },
+                onGoHome = { navigation.stack.clear(); activeTab = "home" },
             )
 
             CenterLiquidToast(
@@ -582,5 +555,7 @@ private fun CodaOmniAndroidApp(
         }
 
         ThemeWaveTransitionOverlay(controller = themeWaveController)
+        PlaylistEditor(actions)
+    }
     }
 }

@@ -370,7 +370,8 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
 
     HorizontalDivider(color = Color.White.copy(alpha = 0.12f), thickness = 0.7.dp)
 
-    if (loading) {
+    val playback = dev.codaomni.android.LocalActions.current?.nav?.playback
+    if (loading && comments.isEmpty()) {
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -389,7 +390,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            if (comments.isEmpty()) {
+            if (comments.isEmpty() && playback?.commentError == null) {
                 item {
                     Text(
                         text = "当前曲目暂无公开听友评论。",
@@ -401,6 +402,19 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                 itemsIndexed(comments, key = { idx, c -> "${c.id}-$idx" }) { _, c ->
                     CommentRowItem(comment = c)
                     HorizontalDivider(color = Color.White.copy(alpha = 0.10f), thickness = 0.7.dp)
+                }
+            }
+            if (playback != null && (playback.commentOffset != null || playback.commentError != null)) {
+                item(key = "comment-tail") {
+                    val message = playback.commentError
+                    if (message != null) {
+                        androidx.compose.material3.TextButton(onClick = playback::moreComments) { Text(message, color = Color.White) }
+                    } else {
+                        LaunchedEffect(playback.commentOffset, commentSort, loading) {
+                            if (!loading && playback.commentOffset != 0) playback.moreComments()
+                        }
+                        CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    }
                 }
             }
         }

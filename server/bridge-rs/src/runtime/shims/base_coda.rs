@@ -494,7 +494,8 @@ pub const CODA_SHIM_JS: &str = r#"
         hasRestoreSession: typeof auth.restoreSession === 'function',
         hasLogout: typeof auth.logout === 'function',
         hasRevoke: typeof auth.revoke === 'function',
-        hasLibrary: !!(src.capabilities['library@1'])
+        hasLibrary: !!(src.capabilities['library@1']),
+        supportsSetLiked: typeof (src.capabilities['library@1'] || {}).setLiked === 'function'
       }
     });
   };

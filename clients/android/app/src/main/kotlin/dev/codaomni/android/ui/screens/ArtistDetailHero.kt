@@ -427,11 +427,12 @@ internal fun ArtistLatestReleaseCard(
     spec: LiquidGlassSpec,
     onOpenAlbum: (AlbumItemModel) -> Unit,
     modifier: Modifier = Modifier,
+    showLabel: Boolean = true,
 ) {
     val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey)
     val coverShape = IosSquircleShape(14.dp)
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("最新发行", color = spec.foregroundInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        if (showLabel) Text("最新发行", color = spec.foregroundInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Row(
             modifier = Modifier
                 .fillMaxWidth()

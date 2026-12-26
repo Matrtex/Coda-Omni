@@ -459,13 +459,7 @@ fun NowPlayingScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = song.artistText,
-                            color = Color.White.copy(alpha = 0.72f),
-                            fontSize = curArtistSp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        dev.codaomni.android.SongLinks(song, Color.White.copy(alpha = 0.72f), curArtistSp)
                     }
                     IconButton(onClick = onToggleLike) {
                         CodaSfIcon(

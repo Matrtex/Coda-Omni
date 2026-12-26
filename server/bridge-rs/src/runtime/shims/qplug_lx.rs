@@ -419,7 +419,8 @@ pub const QPLUG_SHIM_JS: &str = r#"
         hasRestoreSession: !!(auth.restoreSession),
         hasLogout: true,
         hasRevoke: false,
-        hasLibrary: !!(unifiedCaps['library@1'])
+        hasLibrary: !!(unifiedCaps['library@1']),
+        supportsSetLiked: typeof (unifiedCaps['library@1'] || {}).setLiked === 'function'
       }
     });
   };

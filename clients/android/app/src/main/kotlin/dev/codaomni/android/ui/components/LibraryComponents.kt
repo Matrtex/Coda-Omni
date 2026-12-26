@@ -208,7 +208,7 @@ fun AppleMusicEditorialRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(songs.take(16)) { idx, song ->
-            val thumb = rememberCachedArtwork(song.coverUrl, song.songKey)
+            val thumb = rememberCachedArtwork(song.coverUrl, song.songKey, song.coverReferer)
             val shape = IosSquircleShape(16.dp)
             Column(
                 modifier = Modifier
@@ -268,13 +268,7 @@ fun AppleMusicEditorialRow(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = song.artistText,
-                                color = Color.White.copy(alpha = 0.76f),
-                                fontSize = 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            dev.codaomni.android.SongLinks(song, Color.White.copy(alpha = 0.76f), 11.5.sp)
                         }
                         CardPlayOrbButton(
                             isPlayingActive = activeSongKey == song.songKey && isPlaying,
@@ -311,7 +305,7 @@ fun AppleMusicSquareDiscoveryRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(songs.take(16)) { idx, song ->
-            val thumb = rememberCachedArtwork(song.coverUrl, song.songKey)
+            val thumb = rememberCachedArtwork(song.coverUrl, song.songKey, song.coverReferer)
             val shape = IosSquircleShape(14.dp)
             Column(
                 modifier = Modifier
@@ -361,13 +355,7 @@ fun AppleMusicSquareDiscoveryRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = song.artistText,
-                    color = spec.secondaryInk,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                dev.codaomni.android.SongLinks(song, spec.secondaryInk, 11.5.sp)
             }
         }
     }
@@ -423,7 +411,7 @@ fun TrackItemRow(
     showSourceBadge: Boolean = false,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
-    val thumb = rememberCachedArtwork(song.coverUrl, song.songKey)
+    val thumb = rememberCachedArtwork(song.coverUrl, song.songKey, song.coverReferer)
     val thumbShape = IosSquircleShape(10.dp)
     Column {
         Row(
@@ -481,18 +469,7 @@ fun TrackItemRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = song.artistText,
-                    color = spec.secondaryInk,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = if (onOpenArtist != null && song.sourceId != "local") {
-                        Modifier.clickable(onClick = onOpenArtist)
-                    } else {
-                        Modifier
-                    },
-                )
+                dev.codaomni.android.SongLinks(song, spec.secondaryInk, fallback = onOpenArtist)
             }
             if (showSourceBadge) {
                 val badgeLabel = if (song.sourceId == "local") {
@@ -525,9 +502,16 @@ fun TrackItemRow(
                     }
                 }
             }
+            val actions = dev.codaomni.android.LocalActions.current
+            if (actions != null) {
+                val liked = song.songKey in actions.library.cloudKeys
+                IconButton(onClick = { actions.store.actions = song }, modifier = Modifier.size(36.dp)) {
+                    Text(if (liked) "♥" else "•••", color = if (liked) spec.activeAccent else spec.secondaryInk)
+                }
+            }
             if (song.durationMs > 0L) {
                 Text(
-                    text = MusicFormatters.formatDuration(song.durationMs),
+                    text = listOfNotNull(song.popularity?.let { "热度 $it" }, MusicFormatters.formatDuration(song.durationMs)).joinToString("\n"),
                     color = spec.mutedInk,
                     fontSize = 12.sp,
                 )

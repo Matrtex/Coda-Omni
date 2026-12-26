@@ -57,6 +57,12 @@ internal class TrackRequests(
         if (visible) requestComments() else comments?.cancel()
     }
 
+    fun moreComments() {
+        if (comments?.isActive == true) return
+        commentsLoaded = false
+        requestComments()
+    }
+
     fun changeCommentSort() {
         comments?.cancel()
         commentsLoaded = false

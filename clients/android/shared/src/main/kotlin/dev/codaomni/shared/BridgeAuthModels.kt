@@ -42,6 +42,8 @@ data class PlatformAccountModel(
     val webLoginTokenLabel: String? = null,
     val loginButtonLabel: String? = null,
     val hasLibrary: Boolean,
+    val supportsSetLiked: Boolean = false,
+    val accountId: String = "",
     val nickname: String = "",
     val avatarUrl: String? = null,
     val membershipLabel: String = "",
@@ -172,6 +174,11 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                             webLoginTokenLabel = auth.optCleanStringOrNull("webLoginTokenLabel"),
                             loginButtonLabel = auth.optCleanStringOrNull("loginButtonLabel"),
                             hasLibrary = auth.optBoolean("hasLibrary", false),
+                            accountId = prof?.optCleanString("id").orEmpty(),
+                            supportsSetLiked = auth.optBoolean("supportsSetLiked", auth.optBoolean("hasSetLiked")) ||
+                                src.optJSONArray("capabilities")?.let { caps ->
+                                    (0 until caps.length()).any { i -> caps.optString(i) == "library@1.setLiked" }
+                                } == true,
                             nickname = prof?.optCleanString("nickname").orEmpty(),
                             avatarUrl = DirectHttp.normalizeHttpsUrl(rawAvatar),
                             membershipLabel = mem?.optCleanString("label").orEmpty(),

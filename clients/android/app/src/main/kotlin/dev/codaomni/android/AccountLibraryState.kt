@@ -10,6 +10,9 @@ import androidx.compose.runtime.setValue
 import dev.codaomni.shared.AccountLibrary
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.SongModel
+import dev.codaomni.shared.LikeSort
+import dev.codaomni.shared.LikeList
+import dev.codaomni.shared.sortedLikes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
@@ -29,35 +32,45 @@ internal class AccountLibraryState(
         private set
     private var accounts = emptyMap<String, PlatformAccountModel>()
     private var snapshots by mutableStateOf(emptyMap<String, AccountLibrary>())
-    private var hidden by mutableStateOf(emptySet<String>())
+    var sort by mutableStateOf(LikeSort.NEWEST)
+        private set
+    var saveSort: (LikeSort) -> Unit = {}
+    fun select(order: LikeSort) {
+        sort = order
+        saveSort(order)
+    }
+    var failures by mutableStateOf(emptySet<String>())
+        private set
     private var generation = 0L
     var syncing by mutableStateOf(false)
         private set
     var messages by mutableStateOf(emptyMap<String, String>())
         private set
-    var failed by mutableStateOf(false)
-        private set
+    val failed get() = failures.isNotEmpty()
 
     val playlists by derivedStateOf {
         snapshots.values.flatMap { it.playlists.orEmpty() }.distinctBy { it.playlistKey }
     }
-    val likes by derivedStateOf {
-        val cloud = snapshots.values.flatMap { it.likedSongs.orEmpty() }.filterNot { it.songKey in hidden }
-        (local + cloud).distinctBy { it.songKey }
+    val cloudKeys by derivedStateOf {
+        snapshots.values.flatMap { it.likedSongs.orEmpty() }.mapTo(hashSetOf()) { it.songKey }
     }
+    val listing by derivedStateOf {
+        LikeList(sortedLikes(snapshots.values.flatMap { it.likedSongs.orEmpty() }, local, sort))
+    }
+    val likes get() = listing.all
+    val currentTicket get() = generation
 
     fun beginSync(changedSourceId: String? = null, resetAll: Boolean = false): Long {
         syncing = true
-        failed = false
         if (resetAll) {
             messages = emptyMap()
             snapshots = emptyMap()
-            hidden = emptySet()
+            failures = emptySet()
             accounts = emptyMap()
         } else if (changedSourceId != null) {
             messages = messages - changedSourceId
             snapshots = snapshots - changedSourceId
-            hidden = hidden.filterNot { it.startsWith("$changedSourceId:", ignoreCase = true) }.toSet()
+            failures = failures - changedSourceId
             accounts = accounts - changedSourceId
         }
         return ++generation
@@ -69,7 +82,13 @@ internal class AccountLibraryState(
         if (isCurrent(ticket)) syncing = false
     }
 
-    // 平台返回顺序不影响展示顺序。每个平台单独发布，慢请求不会挡住其他平台或首屏推荐。
+    fun publishLists(ticket: Long, source: String, lists: List<dev.codaomni.shared.PlaylistItemModel>) {
+        if (!isCurrent(ticket)) return
+        val previous = snapshots[source] ?: return
+        snapshots = snapshots + (source to previous.copy(playlists = lists))
+    }
+
+    // 歌单摘要按来源即时发布，喜欢全部就绪后统一发布，避免慢平台的结果改变已展示的首批顺序。
     suspend fun sync(
         ticket: Long,
         platforms: List<PlatformAccountModel>,
@@ -79,13 +98,14 @@ internal class AccountLibraryState(
         if (!isCurrent(ticket)) return
         val active = platforms.filter { it.enabled && it.loggedIn && it.hasLibrary }.associateBy { it.sourceId }
         val unchanged = active.keys.filter { active[it] == accounts[it] }.toSet()
-        hidden = hidden.filter { it.substringBefore(':') in unchanged }.toSet()
         messages = messages.filterKeys { it in unchanged && onlySourceId != null && it != onlySourceId }
+        failures = failures.intersect(unchanged)
         accounts = active
         snapshots = active.keys.associateWith { id ->
             snapshots[id]?.takeIf { id in unchanged } ?: AccountLibrary(null, null)
         }
         try {
+            val complete = mutableMapOf<String, List<SongModel>>()
             coroutineScope {
                 active.keys.filter { onlySourceId == null || it == onlySourceId }.map { source ->
                     async {
@@ -109,14 +129,18 @@ internal class AccountLibraryState(
                             else -> "已同步 ${playlists.size} 个歌单、${liked.size} 首喜欢"
                         }
                         messages = messages + (source to message)
-                        failed = messages.values.any { "失败" in it || "受限" in it }
-                        val previous = snapshots[source] ?: return@async
-                        snapshots = snapshots + (source to AccountLibrary(
-                            if (data?.restricted == true) null else data?.playlists ?: previous.playlists,
-                            if (data?.restricted == true) null else data?.likedSongs ?: previous.likedSongs,
-                        ))
+                        failures = if (playlists == null || liked == null || data.restricted) failures + source else failures - source
+                        if (data?.restricted == true) {
+                            snapshots = snapshots + (source to AccountLibrary(null, null, restricted = true))
+                            return@async
+                        }
+                        playlists?.let { publishLists(ticket, source, it) }
+                        liked?.let { complete[source] = it }
                     }
                 }.awaitAll()
+            }
+            if (isCurrent(ticket)) snapshots = snapshots.mapValues { (id, previous) ->
+                complete[id]?.let { previous.copy(likedSongs = it) } ?: previous
             }
         } finally {
             finish(ticket)
@@ -125,21 +149,15 @@ internal class AccountLibraryState(
 
     fun toggle(song: SongModel): Boolean {
         val key = song.songKey
-        if (likes.any { it.songKey == key }) {
-            hidden = hidden + key
-            replaceLocal(local.filterNot { it.songKey == key })
-            return false
-        }
-        hidden = hidden - key
-        replaceLocal(listOf(song) + local)
-        return true
+        val added = local.none { it.songKey == key }
+        replaceLocal(if (added) listOf(song.copy(likedAt = System.currentTimeMillis())) + local else local.filterNot { it.songKey == key })
+        return added
     }
 
     fun importLocal(songs: List<SongModel>): Int {
         val known = local.mapTo(mutableSetOf()) { it.songKey }
         val added = songs.filter { known.add(it.songKey) }
         if (added.isNotEmpty()) {
-            hidden = hidden - added.map { it.songKey }.toSet()
             replaceLocal(added + local)
         }
         return added.size
@@ -149,7 +167,7 @@ internal class AccountLibraryState(
         val keys = recoverable.mapTo(mutableSetOf()) { it.songKey }
         val restored = recoverable.filter { it.songKey in selected }
         val retained = local.filter { it.songKey !in keys || it.songKey in selected }
-        hidden = hidden - selected
+
         replaceLocal((retained + restored).distinctBy { it.songKey })
     }
 

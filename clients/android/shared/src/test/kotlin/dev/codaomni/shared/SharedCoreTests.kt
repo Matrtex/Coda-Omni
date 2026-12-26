@@ -10,7 +10,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
-import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicReference
@@ -210,6 +209,7 @@ class SharedCoreTests {
         val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         val syncedJson = AtomicReference("{\"snapshot\":null}")
         val lastCommentReq = AtomicReference("")
+        val heart = AtomicReference("")
         val loginReply = AtomicReference("""{"ok":false,"loggedIn":true}""")
         val authUrl = AtomicReference("https://auth.example.invalid/authorize")
         val worker = thread(isDaemon = true) {
@@ -221,10 +221,23 @@ class SharedCoreTests {
                     val respJson = when {
                         path == "/api/health" -> "{\"ok\":true,\"pluginOnlyMode\":true}"
                         path == "/api/auth/summary" ->
-                            """{"platforms":[{"source":{"id":"demo-a","pluginId":"demo-plugin"},"auth":{"supported":true,"webLoginAuthorizeUrl":"${authUrl.get()}"}}]}"""
+                            """{"platforms":[{"source":{"id":"demo-a","pluginId":"demo-plugin"},"auth":{"supported":true,"hasLibrary":true,"supportsSetLiked":true,"loggedIn":true,"webLoginAuthorizeUrl":"${authUrl.get()}"}}]}"""
                         path == "/api/sources/demo-a/auth/cookie" && method == "POST" -> loginReply.get()
                         path == "/api/recommend" -> "{\"tracks\":[{\"id\":\"r1\",\"sourceId\":\"demo-a\",\"title\":\"推荐曲\",\"artists\":[{\"name\":\"测试歌手\"}]}],\"playlists\":[{\"id\":\"pl1\",\"sourceId\":\"demo-a\",\"sourceName\":\"演示平台\",\"name\":\"每日推荐歌单\",\"coverUrl\":\"http://example.com/pl.jpg\",\"trackCount\":30,\"isPersonalized\":true}],\"albums\":[{\"id\":\"al1\",\"sourceId\":\"demo-a\",\"name\":\"示例专辑\",\"artistName\":\"测试歌手\",\"coverUrl\":\"http://example.com/al.jpg\",\"publishDate\":\"2026-01-01\",\"trackCount\":10}]}"
                         path == "/api/sources/demo-a/library" -> "{\"playlists\":[{\"id\":\"u1\",\"sourceId\":\"demo-a\",\"sourceName\":\"演示平台\",\"name\":\"我的红心歌单\",\"trackCount\":42,\"isCloud\":true}]}"
+                        path == "/api/sources/demo-a/liked-songs" ->
+                            """{"items":[{"id":"v","title":"单源"}],"hasMore":false}"""
+                        path == "/api/favorites/liked-songs" ->
+                            """{"items":[{"id":"v","sourceId":"demo-a","title":"聚合"}],"failedSources":["b"],"hasMore":false}"""
+                        path == "/api/library/like" && method == "POST" -> {
+                            heart.set(reqBody)
+                            """{"ok":true,"supported":true,"liked":true}"""
+                        }
+                        path == "/api/aggregate/search/stream" ->
+                            """{"sourceId":"b","songs":[{"id":"1","title":"先到"}]}""" + "\n" +
+                                """{"sourceId":"a","songs":[{"id":"1","title":"后到"}]}"""
+                        path == "/api/detail/page" && reqBody.contains("artist_songs") ->
+                            """{"items":[{"id":"one","title":"首首"}],"nextOffset":37,"hasMore":true,"total":71}"""
                         path == "/api/detail" -> "{\"detail\":{\"tracks\":[{\"id\":\"d1\",\"sourceId\":\"demo-a\",\"title\":\"歌单首曲\",\"artists\":[{\"name\":\"测试歌手\"}]}]}}"
                         path == "/api/comments" -> {
                             lastCommentReq.set(reqBody)
@@ -263,6 +276,21 @@ class SharedCoreTests {
             assertEquals("https://example.com/pl.jpg", bundle.playlists.firstOrNull()?.coverUrl)
             val userPlaylists = client.fetchSourcePlaylists("demo-a")
             assertEquals(42, userPlaylists.firstOrNull()?.trackCount)
+            assertEquals("单源", client.fetchAccountLibrary("demo-a")?.likedSongs?.single()?.title)
+            client.withLibraryLoader(listOf(platform, platform.copy(sourceId = "b"))) { load ->
+                assertEquals("聚合", load("demo-a")?.likedSongs?.single()?.title)
+                assertNull(load("b")?.likedSongs)
+            }
+            assertEquals(CloudWrite.SAVED, client.setCloudLiked(platform, rec.single(), true))
+            val write = org.json.JSONObject(heart.get())
+            assertTrue(write.getBoolean("liked"))
+            assertEquals("demo-a", write.getJSONObject("song").getString("sourceId"))
+            val batches = mutableListOf<Int>()
+            val streamed = client.aggregateSearchBundleStreaming("同名") { batches.add(it.songs.size) }
+            assertEquals(listOf(1, 2), batches)
+            assertEquals(listOf("b:1", "a:1"), streamed.songs.map { it.songKey })
+            val artist = DetailTarget("demo-a", "id-A", "歌手", DetailKind.ARTIST_SONGS)
+            assertEquals(37, DetailReader(client, artist).read(0).next)
             val detailTracks = client.fetchPlaylistDetail("demo-a", "pl1", "每日推荐歌单")
             assertEquals("歌单首曲", detailTracks.firstOrNull()?.title)
             val (latestCmts, totalCmts) = client.fetchCommentsWithTotal(rec[0], "latest")
@@ -366,6 +394,12 @@ class SharedCoreTests {
                         return { tracks: [{ id: 'p1', title: '歌单曲:' + entity.id, artists: ['歌手丁'], durationMs: 180000 }] };
                       }
                     },
+                    'library@1': {
+                      getLikedSongsPage: function (off, lim) {
+                        return { items: [{ id: 's' + off, title: '曲目' }], nextOffset: off + 9, hasMore: off === 0 };
+                      },
+                      setLiked: function (song, liked) { return { ok: true, liked: liked }; }
+                    },
                     'auth@1': {
                       webLoginAuthorizeUrl: 'https://auth.example.invalid/grant',
                       validate: function (creds) {
@@ -439,6 +473,14 @@ class SharedCoreTests {
         assertTrue(engine.listPlatformAccounts().single().loggedIn)
         assertNull(engine.cookieLogin(rec.sourceId, "error", account))
         assertEquals("用户:confirmed", engine.listPlatformAccounts().single().nickname)
+
+        val loggedIn = engine.listPlatformAccounts().single()
+        assertTrue(loggedIn.supportsSetLiked)
+        assertEquals(listOf("s0", "s9"), engine.fetchAccountLibrary(rec.sourceId)?.likedSongs?.map { it.id })
+        val direct = BridgeApiClient(storage = storage)
+        assertEquals(CloudWrite.SAVED, direct.setCloudLiked(loggedIn, found[0], false))
+        val playlist = DetailTarget(rec.sourceId, "pl-99", "喜欢旅行", DetailKind.PLAYLIST)
+        assertEquals("歌单曲:pl-99", DetailReader(direct, playlist).read(0).songs.single().title)
 
         val qr = engine.createQrLogin("real-contract", "wx")
         assertEquals("qr-wx", qr?.key)
@@ -517,50 +559,4 @@ class SharedCoreTests {
         return out.toByteArray()
     }
 
-    private fun writeHttpResponse(conn: java.net.Socket, contentType: String, bodyBytes: ByteArray) {
-        val header = "HTTP/1.1 200 OK\r\nContent-Type: $contentType\r\nContent-Length: ${bodyBytes.size}\r\nConnection: close\r\n\r\n"
-        conn.getOutputStream().apply {
-            write(header.toByteArray(Charsets.UTF_8))
-            write(bodyBytes)
-            flush()
-        }
-    }
-
-    private fun readHttpRequest(input: InputStream): Triple<String, String, String>? {
-        val headerBuf = ByteArrayOutputStream()
-        var state = 0
-        while (true) {
-            val b = input.read()
-            if (b == -1) return null
-            headerBuf.write(b)
-            state = when {
-                state == 0 && b == '\r'.code -> 1
-                state == 1 && b == '\n'.code -> 2
-                state == 2 && b == '\r'.code -> 3
-                state == 3 && b == '\n'.code -> 4
-                b == '\r'.code -> 1
-                else -> 0
-            }
-            if (state == 4) break
-        }
-        val headerLines = headerBuf.toByteArray().toString(Charsets.UTF_8).split("\r\n")
-        val reqParts = headerLines.firstOrNull()?.split(" ") ?: return null
-        val method = reqParts.getOrNull(0) ?: "GET"
-        val path = (reqParts.getOrNull(1) ?: "/").substringBefore('?')
-        val contentLength = headerLines
-            .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
-            ?.substringAfter(':')
-            ?.trim()
-            ?.toIntOrNull()
-            ?: 0
-        if (contentLength <= 0) return Triple(method, path, "")
-        val bodyBytes = ByteArray(contentLength)
-        var offset = 0
-        while (offset < contentLength) {
-            val n = input.read(bodyBytes, offset, contentLength - offset)
-            if (n <= 0) break
-            offset += n
-        }
-        return Triple(method, path, String(bodyBytes, 0, offset, Charsets.UTF_8))
-    }
 }

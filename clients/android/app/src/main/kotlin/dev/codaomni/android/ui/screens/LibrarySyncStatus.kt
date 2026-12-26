@@ -14,6 +14,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import dev.codaomni.shared.LikeSort
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -100,4 +103,42 @@ internal fun LikedLibraryHeader(library: AccountLibraryState, spec: LiquidGlassS
         },
         dismissButton = { TextButton(onClick = { open = false }) { Text("取消") } },
     )
+}
+
+
+@Composable
+internal fun LikeControls(
+    library: AccountLibraryState,
+    spec: LiquidGlassSpec,
+    visible: Int,
+    play: () -> Unit,
+    retry: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val listing = library.listing
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (library.syncing || library.failed) "已显示 $visible 首" else "已加载 $visible / ${listing.total}",
+            Modifier.weight(1f), color = spec.secondaryInk, fontSize = 12.sp,
+        )
+        Column {
+            TextButton(onClick = { expanded = true }) { Text("${library.sort.label} ▾", color = spec.activeAccent) }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                LikeSort.entries.forEach { order ->
+                    DropdownMenuItem(text = { Text(order.label) }, onClick = { library.select(order); expanded = false })
+                }
+            }
+        }
+        TextButton(enabled = listing.total > 0, onClick = play) { Text("播放全部", color = spec.activeAccent) }
+    }
+    if (library.sort in listOf(LikeSort.NEWEST, LikeSort.OLDEST) && listing.all.any { it.likedAt == null }) {
+        Text("缺少添加时间的歌曲排在末尾", color = spec.secondaryInk, fontSize = 12.sp)
+    }
+    if (!library.syncing && library.failed) {
+        Row {
+            library.failures.forEach { id ->
+                TextButton(onClick = { retry(id) }) { Text("重试 $id", color = spec.activeAccent) }
+            }
+        }
+    }
 }

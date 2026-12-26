@@ -153,6 +153,8 @@ module.exports.activate = function (coda) {
     assert_eq!(auth["sms"], Value::Bool(true));
     assert_eq!(auth["cookie"], Value::Bool(true));
     assert_eq!(auth["webLogin"], true);
+    assert_eq!(auth["hasLibrary"], true);
+    assert_eq!(auth["supportsSetLiked"], false);
     assert_eq!(auth["webLoginAuthorizeUrl"], "https://auth.example.com/grant");
     assert!(auth["webLoginUrl"].is_null());
     assert_eq!(auth["qrChannels"].as_array().unwrap().len(), 2);
@@ -409,6 +411,19 @@ module.exports = {
         .unwrap();
     assert_eq!(poll["status"], "confirmed");
     assert_eq!(poll["profile"]["nickname"], "QPlug 听友");
+
+    // QPlug 的 like 声明不能代替实际可调用的统一写入方法。
+    let state: Value = client
+        .get(format!("{base}/api/sources/mock-qplug-auth/auth/state"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(state["loggedIn"], true);
+    assert_eq!(state["hasLibrary"], true);
+    assert_eq!(state["supportsSetLiked"], false);
 
     let lib: Value = client
         .get(format!("{base}/api/sources/mock-qplug-auth/library"))

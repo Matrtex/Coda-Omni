@@ -56,7 +56,8 @@ class HomeLibrariesTest {
         assertEquals(listOf("b"), state.playlists.map { it.sourceId })
         state.sync(ticket, listOf(account("b"))) { data(it) }
         state.sync(state.beginSync("b"), emptyList()) { error("退出后不应再读取") }
-        assertEquals(listOf(song("a"), song("local")), state.likes)
+        assertEquals(listOf("a:one", "local:one"), state.likes.map { it.songKey })
+        assertTrue(state.likes.all { it.likedAt != null })
         assertEquals(state.likes, stored.last())
         assertTrue(state.playlists.isEmpty())
     }
@@ -106,11 +107,15 @@ class HomeLibrariesTest {
             data(it, "updated")
         }
         assertEquals(listOf(song("a", "updated"), song("b")), state.likes)
-        state.toggle(song("b"))
+        assertTrue(stored.isEmpty())
+        assertTrue(state.toggle(song("b")))
+        assertEquals("b:one", stored.single().single().songKey)
+        assertFalse(state.toggle(song("b")))
+        assertTrue("b:one" in state.cloudKeys)
+        assertTrue(stored.last().isEmpty())
         state.toggle(song("local"))
-        assertEquals(listOf(song("local")), stored.single())
         state.sync(state.beginSync(resetAll = true), emptyList()) { error("无需云同步") }
-        assertEquals(listOf(song("local")), state.likes)
+        assertEquals("local:one", state.likes.single().songKey)
     }
 
     @Test
@@ -151,5 +156,36 @@ class HomeLibrariesTest {
         runBlocking {
             state.sync(state.beginSync(), listOf(account("a"))) { throw CancellationException() }
         }
+    }
+
+    @Test
+    fun publishLikesOnlyAfterAllSourcesAndRetryOneFailure() = runBlocking {
+        val accounts = listOf(account("a"), account("b"))
+        val waitForB = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val job = launch {
+            state.sync(state.beginSync(), accounts) { source ->
+                if (source == "a") data(source) else {
+                    started.complete(Unit)
+                    waitForB.await()
+                    null
+                }
+            }
+        }
+        started.await()
+        assertTrue(state.likes.isEmpty())
+        assertEquals("a", state.playlists.single().sourceId)
+        waitForB.complete(Unit)
+        job.join()
+        assertEquals(setOf("b"), state.failures)
+        assertEquals(1, state.listing.total)
+        state.sync(state.beginSync(), accounts, "b") { data(it, "another") }
+        assertFalse(state.failed)
+        assertEquals(2, state.listing.total)
+        var saved = ""
+        state.saveSort = { saved = it.name }
+        state.select(dev.codaomni.shared.LikeSort.TITLE)
+        assertEquals("TITLE", saved)
+        assertEquals("another", state.listing.visible().first().title)
     }
 }

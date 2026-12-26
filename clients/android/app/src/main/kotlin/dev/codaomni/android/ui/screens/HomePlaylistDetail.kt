@@ -10,18 +10,15 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,16 +63,18 @@ fun HomePlaylistDetail(
     onAddAllToQueue: () -> Unit,
     onPlayTrackIndex: (Int) -> Unit,
     onEnqueueNext: (SongModel) -> Unit,
+    referer: String?,
+    tail: @Composable () -> Unit,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     var coverBmp by remember(playlist.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(playlist.coverUrl) {
         if (!playlist.coverUrl.isNullOrBlank()) {
-            coverBmp = ArtworkCache.loadBitmapAndPalette(playlist.coverUrl, playlist.playlistKey).first
+            coverBmp = ArtworkCache.loadBitmapAndPalette(playlist.coverUrl, playlist.playlistKey, referer).first
         }
     }
 
-    val listState = rememberLazyListState()
+    val listState = dev.codaomni.android.ui.components.rememberPersistentLazyListState("playlist:${playlist.playlistKey}")
     SyncLiquidGlassScroll(listState)
     val scrollPadding = rememberPageScrollPadding()
 
@@ -171,7 +170,7 @@ fun HomePlaylistDetail(
                         )
                         val metaText = buildString {
                             if (playlist.sourceName.isNotBlank()) append(playlist.sourceName)
-                            val count = if (tracks.isNotEmpty()) tracks.size else playlist.trackCount
+                            val count = playlist.trackCount
                             if (count > 0) {
                                 if (isNotEmpty()) append(" · ")
                                 append("$count 首曲目")
@@ -239,6 +238,9 @@ fun HomePlaylistDetail(
             }
         }
 
+        if (playlist.copywriter.isNotBlank()) item {
+            Text(playlist.copywriter, color = spec.secondaryInk, fontSize = 12.sp, maxLines = 3)
+        }
         if (loading) {
             item(key = "playlist-loading") {
                 TrackListSkeleton(count = 7, isLight = isLight, modifier = Modifier.padding(top = 6.dp))
@@ -265,5 +267,6 @@ fun HomePlaylistDetail(
                 )
             }
         }
+        item { tail() }
     }
 }

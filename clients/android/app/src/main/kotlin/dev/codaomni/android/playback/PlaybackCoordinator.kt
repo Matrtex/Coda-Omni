@@ -7,7 +7,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
@@ -18,7 +17,6 @@ import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.FluidColors
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.CommentItemModel
-import dev.codaomni.shared.ListeningRecordModel
 import dev.codaomni.shared.LoopMode
 import dev.codaomni.shared.LyricLineModel
 import dev.codaomni.shared.LyricParser
@@ -47,11 +45,10 @@ class PlaybackCoordinator(
     private val autoSkip = AutoSkip(scope, { queue.canAutoSkip }, ::showToast, { playNext(manual = false) })
     var catalogVersion by mutableLongStateOf(bridge.playbackGeneration.value)
         private set
-    private var sleepJob: Job? = null
     private val requests = TrackRequests(scope)
     private var qualityJob: Job? = null
     private var artworkBytes: ByteArray? = null
-    private var sessionStartedMs: Long = 0L
+    private val timing = PlaybackTiming(scope, localStore, ::showToast) { mediaController?.pause() }
     private var currentAudioUrl: String? = null
 
     var mediaController by mutableStateOf<MediaController?>(null)
@@ -95,22 +92,23 @@ class PlaybackCoordinator(
         private set
     var commentSort by mutableStateOf("hot")
         private set
+    var commentOffset by mutableStateOf<Int?>(0)
+        private set
+    var commentError by mutableStateOf<String?>(null)
+        private set
     var commentsLoading by mutableStateOf(false)
         private set
     var lyricOffsetMs by mutableLongStateOf(0L)
         private set
     var loopMode by mutableStateOf(LoopMode.REPEAT_ALL)
         private set
-    var sleepMinutesLeft by mutableIntStateOf(0)
-        private set
+    val sleepMinutesLeft get() = timing.sleepMinutesLeft
     var toastMessage by mutableStateOf<String?>(null)
         private set
     var toastId by mutableIntStateOf(0)
         private set
 
-    val records = mutableStateListOf<ListeningRecordModel>().apply {
-        localStore?.loadHistory()?.let { addAll(it) }
-    }
+    val records get() = timing.records
 
     fun showToast(msg: String) {
         val clean = msg.trim()
@@ -126,19 +124,16 @@ class PlaybackCoordinator(
         LoopMode.SEQUENCE -> "顺序播放"
     }
 
-    fun flushListeningRecord() {
-        val song = currentSong ?: return
-        if (sessionStartedMs <= 0L) return
-        val elapsed = System.currentTimeMillis() - sessionStartedMs
-        sessionStartedMs = 0L
-        if (elapsed >= 3000L) {
-            records.add(
-                0,
-                ListeningRecordModel(song = song, playedAtMs = System.currentTimeMillis(), listenedMs = elapsed),
-            )
-            if (records.size > 120) records.removeRange(120, records.size)
-            localStore?.saveHistory(records)
-        }
+    fun flushListeningRecord() = timing.flushListeningRecord(currentSong)
+
+    var queueRevision = 0L
+        private set
+
+    fun appendPage(songs: List<SongModel>) {
+        if (songs.isEmpty()) return
+        if (queue.allTracks.isEmpty()) return playSongList(songs, 0)
+        queue.appendPage(songs)
+        syncQueueSnapshot()
     }
 
     fun playSongList(songs: List<SongModel>, startIndex: Int, playlistKey: String? = null) {
@@ -147,6 +142,7 @@ class PlaybackCoordinator(
             return
         }
         flushListeningRecord()
+        queueRevision++
         if (songs == queue.allTracks && startIndex in songs.indices) queue.selectIndex(startIndex)
         else queue.setQueue(songs, startIndex)
         syncQueueSnapshot()
@@ -162,11 +158,13 @@ class PlaybackCoordinator(
         positionMs = 0L
         durationMs = song.durationMs
         lyrics = emptyList()
+        commentOffset = 0
+        commentError = null
         comments = emptyList()
         commentTotalCount = 0L
         commentSort = "hot"
         commentsLoading = false
-        sessionStartedMs = 0L
+        timing.sessionStartedMs = 0L
         OemPlaybackBridge.isTransitioningTrack = true
         mediaController?.stop()
         isPlaying = false
@@ -253,7 +251,7 @@ class PlaybackCoordinator(
         ctrl.setMediaItem(item)
         ctrl.prepare()
         ctrl.play()
-        sessionStartedMs = System.currentTimeMillis()
+        timing.sessionStartedMs = System.currentTimeMillis()
         return true
     }
 
@@ -345,21 +343,42 @@ class PlaybackCoordinator(
         val normalized = if (sort.equals("latest", true)) "latest" else "hot"
         if (commentSort == normalized && (commentsLoading || comments.isNotEmpty())) return
         commentSort = normalized
+        commentError = null
+        commentOffset = 0
+        commentTotalCount = 0
+        comments = comments.filter { it.id.startsWith("local-") }
+        commentsLoading = false
         requests.changeCommentSort()
     }
 
+    fun moreComments() {
+        if (commentOffset != null && !commentsLoading) requests.moreComments()
+    }
+
     private suspend fun loadComments(song: SongModel): Boolean {
+        val offset = commentOffset ?: return true
+        val sort = commentSort
         commentsLoading = true
+        commentError = null
         try {
-            val (fetched, total) = bridge.fetchCommentsWithTotal(song, commentSort)
+            val page = bridge.fetchCommentPage(song, sort, offset)
             currentCoroutineContext().ensureActive()
-            val notes = comments.filter { it.id.startsWith("local-") }
-            comments = notes + fetched
-            commentTotalCount = total + notes.size
+            if (sort != commentSort || currentSong?.songKey != song.songKey) return false
+            val merged = (comments + page.items).distinctBy { it.id }
+            check(page.next == null || merged.size > comments.size)
+            comments = merged
+            commentOffset = page.next
+            commentTotalCount = page.total.coerceAtLeast(0)
             return true
         } catch (e: CancellationException) {
             throw e
+        } catch (_: UnsupportedOperationException) {
+            commentError = "当前来源不支持评论"
+            commentOffset = null
+            return true
         } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            commentError = "评论加载失败，点击重试"
             return false
         } finally {
             if (currentCoroutineContext().isActive) commentsLoading = false
@@ -379,7 +398,6 @@ class PlaybackCoordinator(
             timeLabel = "刚刚",
         )
         comments = listOf(note) + comments
-        commentTotalCount += 1L
         showToast("已记录听歌随笔")
     }
 
@@ -411,6 +429,7 @@ class PlaybackCoordinator(
         val nextSong = queue.removeAt(index)
         syncQueueSnapshot()
         if (nextSong == null) {
+            queueRevision++
             stopAndResetState()
             return
         }
@@ -427,6 +446,7 @@ class PlaybackCoordinator(
 
     fun clearQueue() {
         flushListeningRecord()
+        queueRevision++
         queue.clear()
         syncQueueSnapshot()
         activePlaylistKey = null
@@ -496,24 +516,7 @@ class PlaybackCoordinator(
         showToast("已切换为${loopModeLabel()}")
     }
 
-    fun cycleSleepTimer() {
-        val presets = listOf(0, 15, 30, 60)
-        val next = presets[(presets.indexOf(sleepMinutesLeft) + 1) % presets.size]
-        sleepJob?.cancel()
-        sleepMinutesLeft = next
-        if (next > 0) {
-            showToast("已开启 $next 分钟睡眠定时")
-            sleepJob = scope.launch {
-                while (sleepMinutesLeft > 0) {
-                    delay(60_000L)
-                    sleepMinutesLeft -= 1
-                }
-                mediaController?.pause()
-            }
-        } else {
-            showToast("已关闭睡眠定时")
-        }
-    }
+    fun cycleSleepTimer() = timing.cycleSleepTimer()
 
     private fun syncQueueSnapshot() {
         val tracks = queue.allTracks
@@ -583,6 +586,8 @@ class PlaybackCoordinator(
         positionMs = 0L
         durationMs = 0L
         lyrics = emptyList()
+        commentOffset = 0
+        commentError = null
         comments = emptyList()
         commentTotalCount = 0L
         commentsLoading = false

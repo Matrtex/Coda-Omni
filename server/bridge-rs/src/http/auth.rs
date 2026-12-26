@@ -179,6 +179,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
         "loginButtonLabel": inspect.get("loginButtonLabel").cloned().unwrap_or(Value::Null),
         "qrChannels": inspect.get("qrChannels").cloned().unwrap_or_else(|| json!([])),
         "hasLibrary": inspect.get("hasLibrary").and_then(|v| v.as_bool()).unwrap_or(false),
+        "supportsSetLiked": inspect.get("supportsSetLiked").and_then(Value::as_bool).unwrap_or(false),
         "hasLogout": inspect.get("hasLogout").and_then(|v| v.as_bool()).unwrap_or(false),
         "profile": profile,
         "membership": membership,

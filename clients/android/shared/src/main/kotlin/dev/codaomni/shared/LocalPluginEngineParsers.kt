@@ -10,6 +10,9 @@ internal fun songToPluginJson(song: SongModel): JSONObject = JSONObject()
     .put("sourceId", song.sourceId)
     .put("title", song.title)
     .put("artists", song.artistText)
+    .put("artistId", song.artistId)
+    .put("likedAt", song.likedAt)
+    .put("coverReferer", song.coverReferer)
     .put("albumId", song.albumId)
     .put("albumName", song.albumName)
     .put("album", JSONObject().put("id", song.albumId).put("name", song.albumName))
@@ -36,7 +39,11 @@ internal fun songToPluginJson(song: SongModel): JSONObject = JSONObject()
     }
 
 internal fun parsePluginSong(s: JSONObject, fallbackSource: String): SongModel {
-    val artistsRaw = s.opt("artists")
+    val artistsRaw = s.opt("artists") ?: s.opt("artistText")
+    val source = s.optCleanString("sourceId", fallbackSource)
+    val artists = if (artistsRaw is JSONArray) (0 until artistsRaw.length()).mapNotNull { i ->
+        parseArtistSummaryJson(artistsRaw.optJSONObject(i), source)?.copy(sourceId = source)
+    } else emptyList()
     val artistText = when (artistsRaw) {
         is String -> artistsRaw.trim().takeIf { it.isNotEmpty() && !it.equals("null", true) } ?: "未知歌手"
         is JSONArray -> buildList {
@@ -57,7 +64,11 @@ internal fun parsePluginSong(s: JSONObject, fallbackSource: String): SongModel {
     val fields = JSONObject()
     for (key in s.keys()) {
         when (key) {
-            "sourceId", "title", "durationMs", "coverUrl", "data", "coverReferer" -> continue
+            "sourceId", "title", "durationMs", "coverUrl", "data", "coverReferer", "localUri",
+            "artistText", "likedAt", "popularity", "previewUrl", "cid", "albumName" -> continue
+            "artists", "artistId", "albumId" -> if (s.opt(key) is String) continue
+            "album" -> if (albumObj != null && albumObj.length() == 2 &&
+                albumObj.opt("id") is String && albumObj.opt("name") is String) continue
             "id" -> if (s.opt(key) !is Number) continue
         }
         fields.put(key, s.get(key))
@@ -69,8 +80,11 @@ internal fun parsePluginSong(s: JSONObject, fallbackSource: String): SongModel {
         artistText = artistText,
         albumName = albumName,
         durationMs = s.optLong("durationMs", 0L),
-        coverUrl = DirectHttp.normalizeHttpsUrl(s.optCleanStringOrNull("coverUrl")),
-        artistId = s.optCleanString("artistId"),
+        coverUrl = detailCover(s.optCleanStringOrNull("coverUrl")),
+        artists = artists,
+        artistId = s.optCleanString("artistId").ifBlank { artists.firstOrNull()?.id.orEmpty() },
+        likedAt = parseLikedTime(s.opt("likedAt") ?: s.opt("addedAt") ?: dataObj.opt("likedAt")),
+        popularity = (s.opt("popularity") as? Number)?.toDouble()?.takeIf { it in 0.0..100.0 }?.toInt(),
         albumId = s.optCleanString("albumId", albumObj?.optCleanString("id").orEmpty()),
         extraJson = dataObj.takeIf { it.length() > 0 }?.toString(),
         pluginFieldsJson = fields.takeIf { it.length() > 0 }?.toString(),
@@ -117,71 +131,6 @@ internal fun parsePluginAlbum(a: JSONObject?, fallbackSource: String): AlbumItem
         publishDate = a.optCleanString("publishDate"),
         trackCount = a.optInt("trackCount", 0),
         artistId = a.optCleanString("artistId"),
-    )
-}
-
-internal fun parseAlbumDetailJson(
-    detail: JSONObject,
-    sourceId: String,
-    albumId: String,
-    fallbackName: String,
-    fallbackArtist: String,
-): AlbumDetailModel {
-    val cover = DirectHttp.normalizeHttpsUrl(detail.optCleanStringOrNull("coverUrl") ?: detail.optCleanStringOrNull("cover"))
-    val arr = detail.optJSONArray("songs") ?: detail.optJSONArray("tracks")
-    val tracks = buildList {
-        if (arr != null) {
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val s = parsePluginSong(obj, sourceId)
-                add(if (s.coverUrl.isNullOrBlank()) s.copy(coverUrl = cover) else s)
-            }
-        }
-    }
-    return AlbumDetailModel(
-        id = detail.optCleanString("id", albumId),
-        sourceId = sourceId,
-        name = detail.optCleanString("name", fallbackName),
-        artistName = detail.optCleanString("artistName", fallbackArtist.ifBlank { "未知歌手" }),
-        artistId = detail.optCleanString("artistId"),
-        coverUrl = cover,
-        publishDate = detail.optCleanString("publishDate"),
-        company = detail.optCleanString("company"),
-        description = detail.optCleanString("description"),
-        tracks = tracks,
-    )
-}
-
-internal fun parseArtistDetailJson(
-    detail: JSONObject,
-    sourceId: String,
-    artistId: String,
-    fallbackName: String,
-): ArtistDetailModel {
-    val songsArr = detail.optJSONArray("hotSongs") ?: detail.optJSONArray("songs")
-    val hotSongs = buildList {
-        if (songsArr != null) {
-            for (i in 0 until songsArr.length()) {
-                songsArr.optJSONObject(i)?.let { add(parsePluginSong(it, sourceId)) }
-            }
-        }
-    }
-    val albumsArr = detail.optJSONArray("albums")
-    val albums = buildList {
-        if (albumsArr != null) {
-            for (i in 0 until albumsArr.length()) parsePluginAlbum(albumsArr.optJSONObject(i), sourceId)?.let { add(it) }
-        }
-    }
-    return ArtistDetailModel(
-        id = detail.optCleanString("id", artistId),
-        sourceId = sourceId,
-        name = detail.optCleanString("name", fallbackName),
-        avatarUrl = DirectHttp.normalizeHttpsUrl(detail.optCleanStringOrNull("avatarUrl") ?: detail.optCleanStringOrNull("coverUrl")),
-        briefDesc = detail.optCleanString("briefDesc"),
-        musicSize = detail.optInt("musicSize", hotSongs.size),
-        albumSize = detail.optInt("albumSize", albums.size),
-        hotSongs = hotSongs,
-        albums = albums,
     )
 }
 

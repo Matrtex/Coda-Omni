@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.AppFeedState
+import dev.codaomni.android.target
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
@@ -62,7 +63,6 @@ import dev.codaomni.android.ui.components.rememberPageScrollPadding
 import dev.codaomni.android.ui.components.rememberPersistentLazyListState
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
-import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.PluginSummaryModel
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.togglePlatform
@@ -72,7 +72,6 @@ import dev.codaomni.shared.groupUserPlaylistsByPlatform
 import dev.codaomni.shared.logoutAuth
 import dev.codaomni.shared.setBootstrapConfig
 import dev.codaomni.shared.uninstallPlugin
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
@@ -96,9 +95,9 @@ fun PlatformsScreen(
     headerAvatarBmp: ImageBitmap?,
     isLight: Boolean,
     onPlayTracks: (List<SongModel>, Int, String?) -> Unit,
-    onTogglePlayPause: () -> Unit,
+
     onEnqueueNext: (SongModel) -> Unit,
-    onAddToQueue: (SongModel) -> Unit,
+
     onStatusMessage: (String) -> Unit,
     onAuthChanged: (String?) -> Unit,
     onImportLocalAudio: () -> Unit,
@@ -115,15 +114,10 @@ fun PlatformsScreen(
     var lxScriptInput by remember { mutableStateOf("") }
     val platforms = initialPlatforms
     val library = feedState.library
-    val likedTracks = library.likes
+    val listing = library.listing
     var loginTarget by remember { mutableStateOf<PlatformAccountModel?>(null) }
     var showAdvanced by remember { mutableStateOf(false) }
     var selectedGroupKey by remember { mutableStateOf("all") }
-    var openedPlaylist by remember { mutableStateOf<PlaylistItemModel?>(null) }
-    var detailTracks by remember { mutableStateOf<List<SongModel>>(emptyList()) }
-    var detailLoading by remember { mutableStateOf(false) }
-    var pendingPlayJob by remember { mutableStateOf<Job?>(null) }
-
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose { feedState.hubBusy = null }
     }
@@ -132,18 +126,11 @@ fun PlatformsScreen(
     val playlistGroups = remember(userPlaylists) { groupUserPlaylistsByPlatform(userPlaylists) }
     val loggedInPlatforms = remember(platforms) { platforms.filter { it.enabled && it.loggedIn } }
 
-    LaunchedEffect(feedState.accountRevision) {
-        openedPlaylist = null
-        detailTracks = emptyList()
-        pendingPlayJob?.cancel()
-    }
     LaunchedEffect(playlistGroups) {
         if (selectedGroupKey != "all" && playlistGroups.none { it.key == selectedGroupKey }) selectedGroupKey = "all"
     }
 
-    BackHandler(enabled = openedPlaylist != null || activeSubpage != ProfileSubpage.NONE) {
-        if (openedPlaylist != null) openedPlaylist = null else onChangeSubpage(ProfileSubpage.NONE)
-    }
+    BackHandler(enabled = activeSubpage != ProfileSubpage.NONE) { onChangeSubpage(ProfileSubpage.NONE) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = spec.foregroundInk,
@@ -173,32 +160,6 @@ fun PlatformsScreen(
         }
     }
 
-    fun openPlaylistDetail(playlist: PlaylistItemModel) {
-        openedPlaylist = playlist
-        val cached = feedState.getCachedPlaylistDetail(playlist.sourceId, playlist.id)
-        detailTracks = cached.orEmpty()
-        if (cached != null) { detailLoading = false; return }
-        detailLoading = true
-        scope.launch {
-            val loaded = feedState.fetchPlaylistDetailCached(bridge, playlist.sourceId, playlist.id, playlist.name)
-            if (openedPlaylist?.playlistKey == playlist.playlistKey) {
-                detailTracks = loaded
-                detailLoading = false
-            }
-        }
-    }
-
-    fun playPlaylistDirectly(playlist: PlaylistItemModel) {
-        if (activePlaylistKey == playlist.playlistKey) { onTogglePlayPause(); return }
-        pendingPlayJob?.cancel()
-        onStatusMessage("正在加载歌单「${playlist.name}」…")
-        pendingPlayJob = scope.launch {
-            val loaded = feedState.fetchPlaylistDetailCached(bridge, playlist.sourceId, playlist.id, playlist.name)
-            if (loaded.isEmpty()) onStatusMessage("暂未获取到「${playlist.name}」的曲目")
-            else onPlayTracks(loaded, 0, playlist.playlistKey)
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = activeSubpage,
@@ -223,20 +184,30 @@ fun PlatformsScreen(
                 }
 
                 ProfileSubpage.LIKED -> {
-                    ProfileTrackCollectionSubpage(
-                        title = "我喜欢的",
-                        emptyTitle = "还没有收藏的歌曲",
-                        emptyHint = "在播放页点亮红心，或登录音乐平台同步喜爱曲目",
-                        tracks = likedTracks,
-                        activeSongKey = activeSongKey,
-                        isPlaying = isPlaying,
-                        isLight = isLight,
-                        spec = spec,
-                        onBack = { onChangeSubpage(ProfileSubpage.NONE) },
-                        onPlayTrack = { idx -> onPlayTracks(likedTracks, idx, null) },
-                        headerContent = { LikedLibraryHeader(library, spec) },
-                        onEnqueueNext = onEnqueueNext,
-                    )
+                    var count by remember(listing) { mutableStateOf(50) }
+                    val visible = remember(listing, count) { listing.visible(count) }
+                    androidx.compose.runtime.key(library.sort) {
+                        ProfileTrackCollectionSubpage(
+                            title = "我喜欢的",
+                            emptyTitle = "还没有收藏的歌曲",
+                            emptyHint = "在播放页点亮红心，或登录音乐平台同步喜爱曲目",
+                            tracks = visible,
+                            activeSongKey = activeSongKey,
+                            isPlaying = isPlaying,
+                            isLight = isLight,
+                            spec = spec,
+                            onBack = { onChangeSubpage(ProfileSubpage.NONE) },
+                            onPlayTrack = { idx -> onPlayTracks(listing.all, idx, null) },
+                            onMore = if (visible.size < listing.total) ({ count += 50 }) else null,
+                            headerContent = {
+                                LikeControls(library, spec, visible.size, { onPlayTracks(listing.all, 0, null) }) { id ->
+                                    scope.launch { library.sync(library.beginSync(), platforms, id, bridge::fetchAccountLibrary) }
+                                }
+                                LikedLibraryHeader(library, spec)
+                            },
+                            onEnqueueNext = onEnqueueNext,
+                        )
+                    }
                     return@AnimatedContent
                 }
 
@@ -434,7 +405,11 @@ fun PlatformsScreen(
 
                 item(key = "profile-quick-assets") {
                     ProfileQuickAssetStrip(
-                        likedCount = likedTracks.size,
+                        likedCount = when {
+                            library.syncing -> "同步中"
+                            library.failed -> "部分同步"
+                            else -> "${listing.total} 首"
+                        },
                         recentCount = recentTracks.size,
                         localCount = localTracks.size,
                         isLight = isLight,
@@ -443,6 +418,15 @@ fun PlatformsScreen(
                         onOpenRecent = { onChangeSubpage(ProfileSubpage.RECENT) },
                         onOpenLocal = { onChangeSubpage(ProfileSubpage.LOCAL) },
                     )
+                }
+
+                item(key = "local-playlists") {
+                    val store = dev.codaomni.android.LocalActions.current?.store
+                    if (store != null) {
+                        Text("自建歌单 · ${store.lists.size}    新建 / 导入 / 导出",
+                            Modifier.fillMaxWidth().clickable(enabled = store.ready) { store.open = true }.padding(vertical = 14.dp),
+                            color = spec.activeAccent, fontWeight = FontWeight.SemiBold)
+                    }
                 }
 
                 item(key = "profile-playlists-header") {
@@ -547,8 +531,8 @@ fun PlatformsScreen(
                             isPlaying = isPlaying,
                             isLight = isLight,
                             spec = spec,
-                            onOpen = { openPlaylistDetail(pl) },
-                            onPlay = { playPlaylistDirectly(pl) },
+                            onOpen = { feedState.details.playlist(pl) },
+                            onPlay = { feedState.details.play(pl.target()) },
                             showDivider = idx + 1 < visiblePlaylists.size,
                         )
                     }
@@ -556,25 +540,6 @@ fun PlatformsScreen(
             }
         }
 
-        openedPlaylist?.let { activePl ->
-            HomePlaylistDetail(
-                playlist = activePl,
-                tracks = detailTracks,
-                loading = detailLoading,
-                activeSongKey = activeSongKey,
-                isPlaying = isPlaying,
-                isLight = isLight,
-                backLabel = "返回我的",
-                onBack = { openedPlaylist = null },
-                onPlayAll = { onPlayTracks(detailTracks, 0, activePl.playlistKey) },
-                onAddAllToQueue = {
-                    detailTracks.forEach { onAddToQueue(it) }
-                    onStatusMessage("已将 ${detailTracks.size} 首歌曲加入播放列表")
-                },
-                onPlayTrackIndex = { idx -> onPlayTracks(detailTracks, idx, activePl.playlistKey) },
-                onEnqueueNext = onEnqueueNext,
-            )
-        }
     }
 
     loginTarget?.let { target ->

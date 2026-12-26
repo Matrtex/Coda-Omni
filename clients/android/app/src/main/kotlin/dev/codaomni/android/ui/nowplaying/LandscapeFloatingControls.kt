@@ -113,7 +113,7 @@ internal fun LandscapeSplitLyricsStage(
             ) {
                 Column(modifier = Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(song.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(song.artistText, color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    dev.codaomni.android.SongLinks(song, Color.White.copy(alpha = 0.72f), 13.sp)
                 }
                 IconButton(onClick = onToggleLike, modifier = Modifier.size(34.dp)) {
                     CodaSfIcon(

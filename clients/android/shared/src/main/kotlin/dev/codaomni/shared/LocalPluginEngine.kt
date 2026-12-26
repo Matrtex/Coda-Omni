@@ -277,6 +277,8 @@ class LocalPluginEngine(
                     webLoginTokenLabel = inspect.optCleanStringOrNull("webLoginTokenLabel"),
                     loginButtonLabel = inspect.optCleanStringOrNull("loginButtonLabel"),
                     hasLibrary = inspect.optBoolean("hasLibrary", false),
+                    accountId = prof?.optCleanString("id").orEmpty(),
+                    supportsSetLiked = inspect.optBoolean("supportsSetLiked"),
                     nickname = prof?.optCleanString("nickname").orEmpty(),
                     avatarUrl = DirectHttp.normalizeHttpsUrl(rawAvatar),
                     membershipLabel = mem?.optCleanString("label").orEmpty(),

@@ -2,7 +2,6 @@
 
 package dev.codaomni.android.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.AppFeedState
+import dev.codaomni.android.target
 import dev.codaomni.android.ui.components.DiscoverHeaderMetaRow
 import dev.codaomni.android.ui.components.HomeMoreSectionFooter
 import dev.codaomni.android.ui.components.HomeSectionHeader
@@ -47,9 +47,6 @@ import dev.codaomni.android.ui.components.TrackItemRow
 import dev.codaomni.android.ui.components.TrackListSkeleton
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
-import dev.codaomni.shared.AlbumDetailModel
-import dev.codaomni.shared.AlbumItemModel
-import dev.codaomni.shared.ArtistDetailModel
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.SongModel
@@ -66,10 +63,10 @@ fun DiscoverScreen(
     isPlaying: Boolean,
     isLight: Boolean,
     onPlayTracks: (List<SongModel>, Int, String?) -> Unit,
-    onTogglePlayPause: () -> Unit,
+
     onEnqueueNext: (SongModel) -> Unit,
-    onAddToQueue: (SongModel) -> Unit,
-    onShowToast: (String) -> Unit,
+
+
     onOpenPlatforms: () -> Unit,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
@@ -78,77 +75,9 @@ fun DiscoverScreen(
     SyncLiquidGlassScroll(listState)
 
     var expandAllSongs by remember { mutableStateOf(false) }
-    var openedAlbum by remember { mutableStateOf<AlbumItemModel?>(null) }
-    var albumDetail by remember { mutableStateOf<AlbumDetailModel?>(null) }
-    var openedArtistReq by remember { mutableStateOf<Triple<String, String, String>?>(null) }
-    var artistDetail by remember { mutableStateOf<ArtistDetailModel?>(null) }
-    var detailLoading by remember { mutableStateOf(false) }
-
-    BackHandler(enabled = openedArtistReq != null || openedAlbum != null) {
-        when {
-            openedArtistReq != null -> openedArtistReq = null
-            openedAlbum != null -> openedAlbum = null
-        }
-    }
-
     LaunchedEffect(authPlatforms.size, feedState.discoverInitialized) {
         if (!feedState.discoverInitialized && authPlatforms.any { it.enabled }) {
             feedState.loadDiscover(bridge, authPlatforms)
-        }
-    }
-
-    fun openAlbumDetail(album: AlbumItemModel) {
-        openedArtistReq = null
-        openedAlbum = album
-        val cached = feedState.getCachedAlbumDetail(album.sourceId, album.id, album.name)
-        albumDetail = cached
-        if (cached != null) {
-            detailLoading = false
-            return
-        }
-        detailLoading = true
-        scope.launch {
-            val loaded = feedState.fetchAlbumDetailCached(bridge, album.sourceId, album.id, album.name, album.artistName)
-            if (openedAlbum?.albumKey == album.albumKey) {
-                albumDetail = loaded
-                detailLoading = false
-            }
-        }
-    }
-
-    fun openArtistDetail(sourceId: String, artistId: String, artistName: String) {
-        if (artistName.isBlank()) return
-        openedAlbum = null
-        openedArtistReq = Triple(sourceId, artistId, artistName)
-        val cached = feedState.getCachedArtistDetail(sourceId, artistId, artistName)
-        artistDetail = cached
-        if (cached != null) {
-            detailLoading = false
-            return
-        }
-        detailLoading = true
-        scope.launch {
-            val loaded = feedState.fetchArtistDetailCached(bridge, sourceId, artistId, artistName)
-            if (openedArtistReq?.third == artistName) {
-                artistDetail = loaded
-                detailLoading = false
-            }
-        }
-    }
-
-    fun playAlbumDirectly(album: AlbumItemModel) {
-        if (activePlaylistKey == album.albumKey) {
-            onTogglePlayPause()
-            return
-        }
-        onShowToast("正在加载专辑「${album.name}」…")
-        scope.launch {
-            val tracks = feedState.fetchAlbumDetailCached(bridge, album.sourceId, album.id, album.name, album.artistName)?.tracks.orEmpty()
-            if (tracks.isEmpty()) {
-                onShowToast("暂未获取到「${album.name}」的专辑曲目")
-            } else {
-                onPlayTracks(tracks, 0, album.albumKey)
-            }
         }
     }
 
@@ -298,7 +227,7 @@ fun DiscoverScreen(
                         onPlay = { onPlayTracks(songs, idx, null) },
                         onEnqueueNext = { onEnqueueNext(song) },
                         onOpenArtist = {
-                            openArtistDetail(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim())
+                            feedState.details.artist(song.sourceId, song.artistId, song.artistText.substringBefore('/').trim())
                         },
                         showDivider = idx + 1 < displayed.size,
                         sourceBadge = platformMap[song.sourceId],
@@ -322,12 +251,12 @@ fun DiscoverScreen(
                 item(key = "discover-artists") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         HomeSectionHeader("歌手", artists.size.toString(), spec) {
-                            artists.firstOrNull()?.let { openArtistDetail(it.sourceId, it.id, it.name) }
+                            artists.firstOrNull()?.let { feedState.details.artist(it) }
                         }
                         HorizontalArtistShelf(
                             artists = artists,
                             isLight = isLight,
-                            onOpenArtist = { ar -> openArtistDetail(ar.sourceId, ar.id, ar.name) },
+                            onOpenArtist = { ar -> feedState.details.artist(ar) },
                             persistKey = "discover:shelf:artists",
                             platformLookup = platformMap,
                             showSourceBadge = isAggregate,
@@ -341,15 +270,15 @@ fun DiscoverScreen(
                 item(key = "discover-albums") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         HomeSectionHeader("专辑", albums.size.toString(), spec) {
-                            albums.firstOrNull()?.let { openAlbumDetail(it) }
+                            albums.firstOrNull()?.let { feedState.details.album(it) }
                         }
                         HorizontalAlbumRow(
                             albums = albums,
                             activeAlbumKey = activePlaylistKey,
                             isPlaying = isPlaying,
                             isLight = isLight,
-                            onOpenAlbum = { openAlbumDetail(it) },
-                            onPlayAlbum = { playAlbumDirectly(it) },
+                            onOpenAlbum = { feedState.details.album(it) },
+                            onPlayAlbum = { feedState.details.play(it.target()) },
                             persistKey = "discover:shelf:albums",
                             platformLookup = platformMap,
                             showSourceBadge = isAggregate,
@@ -358,42 +287,6 @@ fun DiscoverScreen(
                 }
             }
         }
-        }
-
-        openedAlbum?.let { activeAlbum ->
-            AlbumDetailScreen(
-                title = activeAlbum.name,
-                subtitle = activeAlbum.artistName,
-                fallbackCoverUrl = activeAlbum.coverUrl,
-                detail = albumDetail,
-                loading = detailLoading,
-                activeSongKey = activeSongKey,
-                isPlaying = isPlaying,
-                isLight = isLight,
-                onBack = { openedAlbum = null },
-                onOpenArtist = { src, aid, aname -> openArtistDetail(src, aid, aname) },
-                onPlayTracks = { list, idx -> onPlayTracks(list, idx, activeAlbum.albumKey) },
-                onAddAllToQueue = { list ->
-                    list.forEach { onAddToQueue(it) }
-                    onShowToast("已将 ${list.size} 首专辑曲目加入播放列表")
-                },
-                onEnqueueNext = onEnqueueNext,
-            )
-        }
-
-        openedArtistReq?.let { (_, _, artistName) ->
-            ArtistDetailScreen(
-                artistName = artistName,
-                detail = artistDetail,
-                loading = detailLoading,
-                activeSongKey = activeSongKey,
-                isPlaying = isPlaying,
-                isLight = isLight,
-                onBack = { openedArtistReq = null },
-                onOpenAlbum = { openAlbumDetail(it) },
-                onPlayTracks = { list, idx -> onPlayTracks(list, idx, null) },
-                onEnqueueNext = onEnqueueNext,
-            )
         }
     }
 }

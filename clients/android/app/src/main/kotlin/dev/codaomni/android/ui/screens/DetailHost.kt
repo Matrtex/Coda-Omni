@@ -1,0 +1,115 @@
+// 管理详情返回栈、完整作品列表和各自的尾页加载状态。
+package dev.codaomni.android.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.codaomni.android.DetailNavigation
+import dev.codaomni.android.DetailRows
+import dev.codaomni.android.ui.components.*
+import dev.codaomni.shared.*
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun DetailTail(rows: DetailRows, spec: LiquidGlassSpec) {
+    val offset = rows.next ?: return
+    val scope = rememberCoroutineScope()
+    if (offset == 0 && !rows.error) return
+    Box(Modifier.fillMaxWidth().padding(10.dp), contentAlignment = Alignment.Center) {
+        if (rows.error) {
+            TextButton(onClick = { scope.launch { rows.load(offset) } }) {
+                Text("加载失败，点此重试", color = spec.activeAccent)
+            }
+        } else {
+            LaunchedEffect(rows, offset) { rows.load(offset) }
+            CircularProgressIndicator(Modifier.size(20.dp), color = spec.activeAccent, strokeWidth = 2.dp)
+        }
+    }
+}
+
+@Composable
+internal fun DetailHost(nav: DetailNavigation, isLight: Boolean) {
+    val entry = nav.stack.lastOrNull() ?: return
+    val playback = nav.playback
+    val spec = LiquidGlassSpec.of(isLight)
+    val rows = entry.rows
+    val t = rows.target
+    val m = rows.meta
+    val albums = entry.albums
+    val name = m?.name ?: t.name
+    val active = playback.currentSong?.songKey
+    val playing = playback.isPlaying
+    val loading = rows.next == 0 && !rows.error
+    BackHandler { nav.back() }
+    key(entry) {
+        LaunchedEffect(rows) {
+            if (rows.next == 0 && !rows.error) {
+                rows.load(0)
+                if (albums != null) rows.fillArtist()
+            }
+        }
+        LaunchedEffect(albums) { if (albums?.next == 0 && !albums.error) albums.load(0) }
+        val artistHome = albums != null
+        Box(Modifier.fillMaxSize().background(spec.pageCanvas).padding(horizontal = if (artistHome) 0.dp else 18.dp)) {
+            when {
+                entry.expanded -> {
+                    val state = rememberPersistentLazyListState("all:${t.kind}:${t.key}")
+                    val label = if (t.kind == DetailKind.ARTIST_ALBUMS) "专辑" else "歌曲"
+                    LazyColumn(
+                        state = state, contentPadding = rememberPageScrollPadding(),
+                        modifier = Modifier.fillMaxSize().clickable { },
+                    ) {
+                        item {
+                            TextButton(onClick = nav::back) { Text("‹  $name · 全部$label", color = spec.activeAccent) }
+                        }
+                        itemsIndexed(rows.songs, key = { _, song -> song.songKey }) { i, song ->
+                            TrackItemRow(song, active == song.songKey, playing, isLight,
+                                { nav.play(rows, i) }, { playback.enqueueNext(song) })
+                        }
+                        itemsIndexed(rows.albums, key = { _, album -> album.albumKey }) { _, album ->
+                            ArtistLatestReleaseCard(album, isLight, spec, nav::album, Modifier.padding(vertical = 6.dp), showLabel = false)
+                        }
+                        item { DetailTail(rows, spec) }
+                    }
+                }
+                albums != null -> {
+                    val meta = m ?: albums.meta
+                    ArtistDetailScreen(
+                        name, ArtistDetailModel(t.id, t.source, meta?.name ?: name,
+                            avatarUrl = meta?.cover ?: albums.meta?.cover ?: t.cover,
+                            briefDesc = meta?.description.orEmpty().ifBlank { albums.meta?.description.orEmpty() },
+                            musicSize = rows.total, albumSize = albums.total, hotSongs = rows.songs, albums = albums.albums),
+                        loading && albums.albums.isEmpty(), active, playing, isLight, nav::back, nav::album,
+                        { _, i -> nav.play(rows, i) }, playback::enqueueNext,
+                        { nav.expand(rows) }, { nav.expand(albums) }, meta?.referer,
+                        { if (rows.error || rows.next == 0) DetailTail(rows, spec) },
+                        { if (albums.error || albums.next == 0) DetailTail(albums, spec) },
+                    )
+                }
+                t.kind == DetailKind.ALBUM -> AlbumDetailScreen(
+                    name, t.artist, t.cover,
+                    AlbumDetailModel(t.id, t.source, name, m?.artist ?: t.artist, m?.artistId ?: t.artistId,
+                        m?.cover, m?.publishDate.orEmpty(), m?.company.orEmpty(), m?.description.orEmpty(), rows.songs),
+                    loading, active, playing, isLight, nav::back, nav::artist, { _, i -> nav.play(rows, i) },
+                    { nav.play(rows, append = true) }, playback::enqueueNext, rows.total, m?.referer,
+                ) { DetailTail(rows, spec) }
+                else -> HomePlaylistDetail(
+                    PlaylistItemModel(t.id, t.source, sourceName = t.source, name = name, coverUrl = m?.cover ?: t.cover,
+                        copywriter = m?.description.orEmpty(), trackCount = rows.total),
+                    rows.songs, loading, active, playing, isLight, "返回", nav::back, { nav.play(rows) },
+                    { nav.play(rows, append = true) }, { nav.play(rows, it) }, playback::enqueueNext, m?.referer,
+                ) { DetailTail(rows, spec) }
+            }
+        }
+    }
+}

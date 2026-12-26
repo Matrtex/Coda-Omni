@@ -23,6 +23,9 @@ data class SongModel(
     val extraJson: String? = null,
     val coverReferer: String? = null,
     val pluginFieldsJson: String? = null,
+    val likedAt: Long? = null,
+    val popularity: Int? = null,
+    val artists: List<ArtistItemModel> = emptyList(),
 ) {
     val songKey: String get() = "$sourceId:$id"
 }
