@@ -129,7 +129,7 @@ fun DiscoverScreen(
         detailLoading = true
         scope.launch {
             val loaded = feedState.fetchArtistDetailCached(bridge, sourceId, artistId, artistName)
-            if (openedArtistReq?.third == artistName) {
+            if (openedArtistReq == Triple(sourceId, artistId, artistName)) {
                 artistDetail = loaded
                 detailLoading = false
             }
@@ -358,6 +358,9 @@ fun DiscoverScreen(
                 }
             }
         }
+        if (hasAny && feedState.discoverLoading) item("discover-tail") {
+            dev.codaomni.android.ui.components.LoadingTail(spec)
+        }
         }
 
         openedAlbum?.let { activeAlbum ->
@@ -371,6 +374,7 @@ fun DiscoverScreen(
                 isPlaying = isPlaying,
                 isLight = isLight,
                 onBack = { openedAlbum = null },
+                onRetry = { openAlbumDetail(activeAlbum) },
                 onOpenArtist = { src, aid, aname -> openArtistDetail(src, aid, aname) },
                 onPlayTracks = { list, idx -> onPlayTracks(list, idx, activeAlbum.albumKey) },
                 onAddAllToQueue = { list ->
@@ -381,7 +385,7 @@ fun DiscoverScreen(
             )
         }
 
-        openedArtistReq?.let { (_, _, artistName) ->
+        openedArtistReq?.let { (sourceId, artistId, artistName) ->
             ArtistDetailScreen(
                 artistName = artistName,
                 detail = artistDetail,
@@ -390,6 +394,7 @@ fun DiscoverScreen(
                 isPlaying = isPlaying,
                 isLight = isLight,
                 onBack = { openedArtistReq = null },
+                onRetry = { openArtistDetail(sourceId, artistId, artistName) },
                 onOpenAlbum = { openAlbumDetail(it) },
                 onPlayTracks = { list, idx -> onPlayTracks(list, idx, null) },
                 onEnqueueNext = onEnqueueNext,

@@ -148,7 +148,9 @@ internal fun AppleMusicLyricRow(
             else -> 0.10f
         }
     }
+    val motion = dev.codaomni.android.ui.components.LocalMotion.current
     val targetBlurDp = when {
+        !motion -> 0f
         isFocused || isBrowsingClear -> 0f
         else -> (dist * 1.35f).coerceAtMost(5.0f)
     }
@@ -174,7 +176,8 @@ internal fun AppleMusicLyricRow(
 
     // Apple Music 标志性水波递进弹簧：切句向上滚动时下方行按距聚焦行的阶梯延迟逐行轻盈追随落位
     val waveOffsetY = remember { Animatable(0f) }
-    LaunchedEffect(waveNonce) {
+    LaunchedEffect(waveNonce, motion) {
+        if (!motion) { waveOffsetY.snapTo(0f); return@LaunchedEffect }
         if (waveNonce == 0 || waveTargetIndex < 0 || isBrowsingClear) return@LaunchedEffect
         val rel = idx - waveTargetIndex
         if (rel in 0..6) {
@@ -188,12 +191,12 @@ internal fun AppleMusicLyricRow(
 
     // 仅当前演唱行内部启用 60fps 本地时钟平滑插值，零影响父页面重组频率
     var smoothCharCursor by remember(line.startMs, line.text) { mutableFloatStateOf(0f) }
-    LaunchedEffect(isSingingActive, isPlaying, positionMs, lyricOffsetMs, cursor) {
-        if (!isSingingActive) return@LaunchedEffect
+    val timed = isSingingActive && line.words.isNotEmpty()
+    if (timed) LaunchedEffect(line, motion, isPlaying, positionMs, lyricOffsetMs, cursor) {
         val basePos = positionMs
-        val anchorFrameMs = withFrameMillis { it }
         smoothCharCursor = computeLineCharCursor(line, cursor, basePos, lyricOffsetMs)
-        if (!isPlaying || basePos < 0L) return@LaunchedEffect
+        if (!motion || !isPlaying || basePos < 0L) return@LaunchedEffect
+        val anchorFrameMs = withFrameMillis { it }
         while (true) {
             val nowMs = withFrameMillis { it }
             val elapsed = (nowMs - anchorFrameMs).coerceIn(0L, 90L)
@@ -237,7 +240,7 @@ internal fun AppleMusicLyricRow(
             )
             .padding(vertical = 3.dp),
     ) {
-        if (isSingingActive) {
+        if (timed) {
             val fullText = line.text
             val totalChars = fullText.length
             val annotated = buildAnnotatedString {

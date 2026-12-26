@@ -16,8 +16,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,7 +47,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -98,9 +106,9 @@ data class LiquidGlassSpec(
             borderBottom = Color.Transparent,
             borderWidth = 0.dp,
             shadowColor = Color.Black.copy(alpha = 0.46f),
-            foregroundInk = Color(0xFFF5FFFFFF),
-            secondaryInk = Color(0xA8FFFFFF),
-            mutedInk = Color(0x6EFFFFFF),
+            foregroundInk = Color(0xFFF5F7FA),
+            secondaryInk = Color(0xFFE5E7EB),
+            mutedInk = Color(0xFFCDD0D8),
             activeAccent = Color(0xFFF5F7FA),
             activePillBg = Color(0x1EFFFFFF),
             activePillBorder = Color.Transparent,
@@ -133,8 +141,8 @@ data class LiquidGlassSpec(
             borderWidth = 0.dp,
             shadowColor = Color.Black.copy(alpha = 0.13f),
             foregroundInk = Color(0xE8141518),
-            secondaryInk = Color(0xA41A1B1F),
-            mutedInk = Color(0x6E1A1B1F),
+            secondaryInk = Color(0xFF30323A),
+            mutedInk = Color(0xFF454852),
             activeAccent = Color(0xFF141518),
             activePillBg = Color(0x14141518),
             activePillBorder = Color.Transparent,
@@ -167,7 +175,7 @@ fun Modifier.iosLiquidGlass(
 ): Modifier = composed {
     val spec = LiquidGlassSpec.of(isLight)
     val shape = IosSquircleShape(cornerRadius)
-    val backdrop = LocalLiquidGlassBackdrop.current
+    val backdrop = LocalLiquidGlassBackdrop.current.takeIf { LocalMotion.current }
     var myOriginInRoot by remember { mutableStateOf(Offset.Unspecified) }
     val blurCacheKey = remember { mutableStateOf("") }
 
@@ -235,7 +243,7 @@ fun Modifier.iosLiquidGlass(
                         cornerRadius = CornerRadius(radiusPx, radiusPx),
                     )
                 } else {
-                    val alphaScale = (0.72f + tintAlpha * 0.24f).coerceIn(0.68f, 0.94f)
+                    val alphaScale = 0.96f
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
@@ -316,32 +324,54 @@ fun LiquidGlassOrbButton(
 
 data class LiquidDockItem(val id: String, val label: String, val icon: CodaIconKind)
 
-/** 1:1 iOS 26 分离式极清液态玻璃底部导航栏（左侧主胶囊透镜 + 右侧独立圆形搜索球）。 */
+/** 玻璃底板延伸到屏幕边缘，安全区只作用于三个标签和独立搜索触区。 */
 @Composable
-fun LiquidGlassFloatingDock(
+fun LiquidGlassDock(
     items: List<LiquidDockItem>,
     activeTab: String,
     onSelectTab: (String) -> Unit,
     modifier: Modifier = Modifier,
     isLight: Boolean = false,
+    miniPlayer: @Composable () -> Unit,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
+    val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+    val base = Modifier.fillMaxWidth()
+        .iosLiquidGlass(cornerRadius = 0.dp, tintAlpha = 0.86f, elevation = 0.dp, isLight = isLight)
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // 宽屏并排使用同一底板，避免两层控件挤占横屏滚动视口。
+        if (maxWidth >= 680.dp && maxWidth > maxHeight) {
+            Row(base.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1.2f)) { miniPlayer() }
+                DockActions(items, activeTab, onSelectTab, spec, Modifier.weight(1f))
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Box(Modifier.windowInsetsPadding(sides).padding(horizontal = 12.dp)) { miniPlayer() }
+                DockActions(items, activeTab, onSelectTab, spec, base)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DockActions(
+    items: List<LiquidDockItem>,
+    activeTab: String,
+    onSelectTab: (String) -> Unit,
+    spec: LiquidGlassSpec,
+    modifier: Modifier,
+) {
     Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
-                .height(58.dp)
-                .iosLiquidGlass(
-                    cornerRadius = 99.dp,
-                    tintAlpha = if (isLight) 0.82f else 0.62f,
-                    elevation = if (isLight) 10.dp else 14.dp,
-                    isLight = isLight,
-                )
-                .padding(horizontal = 6.dp, vertical = 5.dp),
+                .heightIn(min = 48.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -354,7 +384,9 @@ fun LiquidGlassFloatingDock(
                         .clip(RoundedCornerShape(99.dp))
                         .background(if (selected) spec.activePillBg else Color.Transparent)
                         .clickable { onSelectTab(tab.id) }
+                        .heightIn(min = 48.dp)
                         .padding(vertical = 5.dp),
+                    verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     CodaIcon(
@@ -376,10 +408,12 @@ fun LiquidGlassFloatingDock(
             }
         }
 
-        LiquidGlassOrbButton(
-            size = 58.dp,
-            isLight = isLight,
-            onClick = { onSelectTab("search") },
+        Box(
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(24.dp))
+                .background(if (activeTab == "search") spec.activePillBg else spec.secondaryCtaBg)
+                .semantics { contentDescription = "搜索" }
+                .clickable { onSelectTab("search") },
+            contentAlignment = Alignment.Center,
         ) {
             CodaIcon(
                 kind = CodaIconKind.Search,

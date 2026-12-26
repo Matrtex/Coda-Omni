@@ -349,11 +349,17 @@ class BridgeApiClient(
                         headers = hdrMap,
                         isTrial = isTrial,
                         qualityId = q,
+                        cacheAllowed = audio.permitsAudioCache() && !isTrial &&
+                            listOf("cacheAllowed", "allowCache", "cacheable").none { root.opt(it) == false },
+                        cacheAccountScope = audio.optCleanString("cacheAccountScope")
+                            .ifBlank { root.optCleanString("cacheAccountScope") },
                         sourceName = srcName,
                     )
                 }.getOrNull()
             }
-            pluginEngine.resolveAudio(song, quality, allowCrossSourceFallback, allowQualityDowngrade)
+            val scope = pluginEngine.audioScope(song.sourceId)
+            val resolved = pluginEngine.resolveAudio(song, quality, allowCrossSourceFallback, allowQualityDowngrade)
+            resolved?.copy(cacheAccountScope = scope.takeIf { it == pluginEngine.audioScope(song.sourceId) }.orEmpty())
         }
 
     suspend fun resolveAudio(song: SongModel, quality: String = "lossless"): Pair<String, String>? =

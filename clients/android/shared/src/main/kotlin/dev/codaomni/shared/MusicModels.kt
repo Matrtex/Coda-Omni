@@ -36,6 +36,8 @@ data class ResolvedAudioModel(
     val unavailableReason: String? = null,
     val unavailableMessage: String? = null,
     val sourceName: String = "",
+    val cacheAllowed: Boolean = false,
+    val cacheAccountScope: String = "",
 ) {
     /** 手动切换只接受所选档位的完整流，旧插件可省略实际档位。 */
     fun qualitySwitchIssue(target: QualityTierOption): String? = when {

@@ -22,16 +22,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,14 +61,7 @@ fun PlatformAccountCard(
     onLogoutClick: () -> Unit,
     onUninstallClick: () -> Unit = {},
 ) {
-    var userAvatarBmp by remember(pf.avatarUrl) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(pf.avatarUrl, pf.loggedIn) {
-        if (pf.loggedIn && !pf.avatarUrl.isNullOrBlank()) {
-            userAvatarBmp = ArtworkCache.loadBitmapAndPalette(pf.avatarUrl, "pf-${pf.sourceId}").first
-        } else {
-            userAvatarBmp = null
-        }
-    }
+    val userAvatarBmp = rememberCachedArtwork(pf.avatarUrl.takeIf { pf.loggedIn }, "pf-${pf.sourceId}", 44)
     val cardShape = IosSquircleShape(14.dp)
     Column(
         modifier = Modifier
@@ -137,7 +127,7 @@ fun PlatformAccountCard(
                 ) {
                     if (userAvatarBmp != null) {
                         Image(
-                            bitmap = userAvatarBmp!!,
+                            bitmap = userAvatarBmp,
                             contentDescription = pf.nickname,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),

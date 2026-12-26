@@ -152,7 +152,7 @@ fun HomeScreen(
         detailLoading = true
         scope.launch {
             val loaded = feedState.fetchArtistDetailCached(bridge, sourceId, artistId, artistName)
-            if (openedArtistReq?.third == artistName) {
+            if (openedArtistReq == Triple(sourceId, artistId, artistName)) {
                 artistDetail = loaded
                 detailLoading = false
             }
@@ -425,6 +425,7 @@ fun HomeScreen(
                 isPlaying = isPlaying,
                 isLight = isLight,
                 onBack = { openedPlaylist = null },
+                onRetry = { openPlaylistDetail(activePl) },
                 onPlayAll = { onPlayTracks(detailTracks, 0, activePl.playlistKey) },
                 onAddAllToQueue = {
                     detailTracks.forEach { onAddToQueue(it) }
@@ -446,6 +447,7 @@ fun HomeScreen(
                 isPlaying = isPlaying,
                 isLight = isLight,
                 onBack = { openedAlbum = null },
+                onRetry = { openAlbumDetail(activeAlbum) },
                 onOpenArtist = { src, aid, aname -> openArtistDetail(src, aid, aname) },
                 onPlayTracks = { list, idx -> onPlayTracks(list, idx, activeAlbum.albumKey) },
                 onAddAllToQueue = { list ->
@@ -456,7 +458,7 @@ fun HomeScreen(
             )
         }
 
-        openedArtistReq?.let { (_, _, artistName) ->
+        openedArtistReq?.let { (sourceId, artistId, artistName) ->
             ArtistDetailScreen(
                 artistName = artistName,
                 detail = artistDetail,
@@ -465,6 +467,7 @@ fun HomeScreen(
                 isPlaying = isPlaying,
                 isLight = isLight,
                 onBack = { openedArtistReq = null },
+                onRetry = { openArtistDetail(sourceId, artistId, artistName) },
                 onOpenAlbum = { openAlbumDetail(it) },
                 onPlayTracks = { list, idx -> onPlayTracks(list, idx, null) },
                 onEnqueueNext = onEnqueueNext,

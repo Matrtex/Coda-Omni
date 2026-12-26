@@ -59,6 +59,7 @@ class CodaPlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        PlayedAudioCache.initialize(this)
         ensurePlaybackNotificationChannel()
         val defaultProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(PLAYBACK_CHANNEL_ID)
@@ -126,7 +127,7 @@ class CodaPlaybackService : MediaLibraryService() {
             OemPlaybackBridge.currentAudioHeaders.forEach { (k, v) ->
                 if (k.isNotBlank() && v.isNotBlank()) ds.setRequestProperty(k, v)
             }
-            ds
+            PlayedAudioSource(ds)
         }
         val mediaSourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, dynamicHttpFactory))
 
@@ -141,6 +142,7 @@ class CodaPlaybackService : MediaLibraryService() {
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) PlayedAudioCache.played(exoPlayer.currentMediaItem?.localConfiguration?.customCacheKey)
                 emitStateBroadcast(exoPlayer, metaChanged = false)
                 mediaSession?.let { s ->
                     runCatching { onUpdateNotification(s, isPlaying || exoPlayer.playWhenReady) }
@@ -388,6 +390,7 @@ class CodaPlaybackService : MediaLibraryService() {
             release()
         }
         mediaSession = null
+        PlayedAudioCache.cancel()
         super.onDestroy()
     }
 

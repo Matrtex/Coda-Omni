@@ -11,6 +11,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
+import dev.codaomni.shared.DiagnosticEvent
+import dev.codaomni.shared.LocalDiagnostics
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -24,6 +27,9 @@ fun rememberPlaybackCoordinator(
     context: Context,
     bridge: BridgeApiClient,
     localStore: AndroidLocalStore? = null,
+    foreground: Boolean = true,
+    eco: Boolean = false,
+    expanded: Boolean = false,
 ): PlaybackCoordinator {
     val scope = rememberCoroutineScope()
     val coordinator = remember(bridge) { PlaybackCoordinator(bridge, scope, localStore) }
@@ -31,7 +37,26 @@ fun rememberPlaybackCoordinator(
     DisposableEffect(coordinator.mediaController) {
         val ctrl = coordinator.mediaController
         val listener = object : Player.Listener {
+            private var started = System.nanoTime()
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                coordinator.isPlaying = isPlaying
+                if (isPlaying) LocalDiagnostics.record(DiagnosticEvent.PLAYING, bridge.remoteBridgeOnline, started)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val event = when (error.errorCode) {
+                    in 2000..2999 -> DiagnosticEvent.NETWORK_ERROR
+                    in 3000..3999 -> DiagnosticEvent.FORMAT_ERROR
+                    in 4000..4999 -> DiagnosticEvent.DECODER_ERROR
+                    else -> DiagnosticEvent.PLAYBACK_ERROR
+                }
+                LocalDiagnostics.record(event, bridge.remoteBridgeOnline, started)
+                coordinator.showToast("播放失败，请重试或切换音质")
+            }
+
             override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_BUFFERING) started = System.nanoTime()
                 if (state == Player.STATE_ENDED && !coordinator.isResolvingTrack) {
                     coordinator.playNext(manual = false)
                 }
@@ -89,7 +114,8 @@ fun rememberPlaybackCoordinator(
         }
     }
 
-    LaunchedEffect(coordinator.mediaController) {
+    LaunchedEffect(coordinator.mediaController, foreground, eco, expanded, coordinator.isResolvingTrack, coordinator.isPlaying) {
+        if (!foreground) return@LaunchedEffect
         while (true) {
             val playing = coordinator.mediaController?.takeUnless { coordinator.isResolvingTrack }?.let { ctrl ->
                 coordinator.isPlaying = ctrl.isPlaying
@@ -97,7 +123,14 @@ fun rememberPlaybackCoordinator(
                 if (ctrl.duration > 0L) coordinator.durationMs = ctrl.duration
                 ctrl.isPlaying
             } ?: false
-            delay(if (playing) 50L else 220L)
+            delay(when {
+                !playing || !expanded -> 1000L
+                eco -> 250L
+                coordinator.lyrics.getOrNull(dev.codaomni.shared.LyricParser.findCursor(
+                    coordinator.lyrics, coordinator.positionMs, coordinator.lyricOffsetMs,
+                ).lineIndex)?.words?.isNotEmpty() == true -> 50L
+                else -> 200L
+            })
         }
     }
 

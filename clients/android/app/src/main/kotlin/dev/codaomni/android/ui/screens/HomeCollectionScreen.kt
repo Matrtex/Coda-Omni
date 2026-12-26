@@ -34,13 +34,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.codaomni.android.ui.components.ArtworkCache
+import dev.codaomni.android.ui.components.rememberCachedArtwork
 import dev.codaomni.android.ui.components.CardPlayOrbButton
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
@@ -249,12 +248,7 @@ private fun CollectionPlaylistGridCard(
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val cardShape = IosSquircleShape(14.dp)
-    var cover by remember(playlist.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(playlist.coverUrl) {
-        if (!playlist.coverUrl.isNullOrBlank()) {
-            cover = ArtworkCache.loadBitmapAndPalette(playlist.coverUrl, playlist.playlistKey).first
-        }
-    }
+    val cover = rememberCachedArtwork(playlist.coverUrl, playlist.playlistKey, 168)
 
     Column(
         modifier = modifier.iosTactileClickable(pressedScale = 0.96f, onClick = onOpen),
@@ -272,7 +266,7 @@ private fun CollectionPlaylistGridCard(
         ) {
             if (cover != null) {
                 Image(
-                    bitmap = cover!!,
+                    bitmap = cover,
                     contentDescription = playlist.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

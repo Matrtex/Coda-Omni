@@ -19,6 +19,9 @@ import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.RecommendBundleModel
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.aggregateSearchBundleStreaming
+import dev.codaomni.shared.DiagnosticEvent
+import dev.codaomni.shared.LocalDiagnostics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
@@ -68,7 +71,8 @@ class AppFeedState(store: AndroidLocalStore) {
     // 搜索页无限二维专辑墙扩展发现池与随机重排种子
     var searchWallExtraAlbums by mutableStateOf<List<AlbumItemModel>>(emptyList())
     var searchWallSeed by mutableStateOf(0)
-    private var searchWallLoadingMore = false
+    var searchWallLoadingMore by mutableStateOf(false)
+        private set
     private var searchWallSeedCursor = 0
     private var lastSearchWallFetchMs = 0L
 
@@ -187,6 +191,7 @@ class AppFeedState(store: AndroidLocalStore) {
             "aggregate"
         }
         val reqId = homeReqSeq.incrementAndGet()
+        val changed = homeSourceId != validSource
         homeSourceId = validSource
 
         val cached = if (!forceRefresh) homeSourceCache[validSource] else null
@@ -199,20 +204,23 @@ class AppFeedState(store: AndroidLocalStore) {
         }
 
         val hasVisibleData = homeBundle.tracks.isNotEmpty() || homeBundle.playlists.isNotEmpty() || homeUserPlaylists.isNotEmpty()
-        if (!hasVisibleData) homeLoading = true else homeRefreshing = true
+        homeLoading = !hasVisibleData
+        homeRefreshing = hasVisibleData
 
         val filterId = if (validSource == "aggregate") null else validSource
         val fetchedBundle = runCatching { bridge.fetchRecommendBundle(filterId) }.getOrDefault(RecommendBundleModel())
         if (homeReqSeq.get() != reqId) return
         if (fetchedBundle.tracks.isNotEmpty() || fetchedBundle.playlists.isNotEmpty() || fetchedBundle.albums.isNotEmpty()) {
             homeSourceCache[validSource] = fetchedBundle
+            homeBundle = fetchedBundle
+        } else if (changed || !hasVisibleData) {
+            homeBundle = fetchedBundle
         }
-        homeBundle = fetchedBundle
         homeInitialized = true
         homeLoading = false
         homeRefreshing = false
         if (validSource == "aggregate") {
-            onSnapshotReady?.invoke(fetchedBundle)
+            onSnapshotReady?.invoke(homeBundle)
         }
     }
 
@@ -241,62 +249,68 @@ class AppFeedState(store: AndroidLocalStore) {
         }
 
         val reqId = discoverReqSeq.incrementAndGet()
-        if (forceShuffle || sourceChanged || !topicOverride.isNullOrBlank()) {
+        if (sourceChanged || (!topicOverride.isNullOrBlank() && topicOverride != discoverTopic)) {
             scrollRegistry.clearPrefix("discover:shelf:")
             discoverSongs = emptyList()
             discoverArtists = emptyList()
             discoverAlbums = emptyList()
         }
         discoverLoading = true
-        val keywords = if (sourceChanged || discoverHotKeywords.isEmpty() || forceShuffle) {
-            val fetched = runCatching { fetchSearchHotKeywordsCached(bridge, validSource) }.getOrDefault(emptyList())
-            if (fetched.isNotEmpty()) {
-                fetched
+        try {
+            val keywords = if (sourceChanged || discoverHotKeywords.isEmpty() || forceShuffle) {
+                val fetched = runCatching { fetchSearchHotKeywordsCached(bridge, validSource) }.getOrDefault(emptyList())
+                if (fetched.isNotEmpty()) {
+                    fetched
+                } else {
+                    homeBundle.tracks
+                        .flatMap { listOf(it.artistText.substringBefore('/').trim(), it.title) }
+                        .filter { it.isNotBlank() && it != "未知歌手" && it.length <= 14 }
+                        .distinct()
+                        .shuffled()
+                        .take(16)
+                }
             } else {
-                homeBundle.tracks
-                    .flatMap { listOf(it.artistText.substringBefore('/').trim(), it.title) }
-                    .filter { it.isNotBlank() && it != "未知歌手" && it.length <= 14 }
-                    .distinct()
-                    .shuffled()
-                    .take(16)
+                discoverHotKeywords
             }
-        } else {
-            discoverHotKeywords
-        }
 
-        if (discoverReqSeq.get() != reqId) return
-        val chosenTopic = topicOverride?.trim()?.takeIf { it.isNotEmpty() } ?: run {
-            val pool = keywords.filter { !it.equals(discoverTopic, ignoreCase = true) }.ifEmpty { keywords }
-            pool.randomOrNull().orEmpty()
-        }
-        discoverHotKeywords = keywords
-        discoverTopic = chosenTopic
+            if (discoverReqSeq.get() != reqId) return
+            val chosenTopic = topicOverride?.trim()?.takeIf { it.isNotEmpty() } ?: run {
+                val pool = keywords.filter { !it.equals(discoverTopic, ignoreCase = true) }.ifEmpty { keywords }
+                pool.randomOrNull().orEmpty()
+            }
+            discoverHotKeywords = keywords
+            discoverTopic = chosenTopic
 
-        if (chosenTopic.isEmpty()) {
-            discoverInitialized = true
-            discoverLoading = false
-            return
-        }
+            if (chosenTopic.isEmpty()) {
+                discoverInitialized = true
+                return
+            }
 
-        val finalBundle = bridge.aggregateSearchBundleStreaming(chosenTopic, validSource) { partial ->
-            if (discoverReqSeq.get() != reqId) return@aggregateSearchBundleStreaming
-            withContext(Dispatchers.Main) {
-                if (discoverReqSeq.get() != reqId) return@withContext
-                discoverSongs = partial.songs
-                discoverArtists = partial.artists
-                discoverAlbums = partial.albums
-                if (partial.songs.isNotEmpty() || partial.artists.isNotEmpty() || partial.albums.isNotEmpty()) {
-                    discoverLoading = false
+            val finalBundle = bridge.aggregateSearchBundleStreaming(chosenTopic, validSource) { partial ->
+                if (discoverReqSeq.get() != reqId) return@aggregateSearchBundleStreaming
+                withContext(Dispatchers.Main) {
+                    if (discoverReqSeq.get() != reqId) return@withContext
+                    if (partial.hasContent) {
+                        discoverSongs = partial.songs
+                        discoverArtists = partial.artists
+                        discoverAlbums = partial.albums
+                    }
                 }
             }
-        }
 
-        if (discoverReqSeq.get() != reqId) return
-        discoverSongs = finalBundle.songs
-        discoverArtists = finalBundle.artists
-        discoverAlbums = finalBundle.albums
-        discoverInitialized = true
-        discoverLoading = false
+            if (discoverReqSeq.get() != reqId) return
+            if (!finalBundle.hasContent) return
+            discoverSongs = finalBundle.songs
+            discoverArtists = finalBundle.artists
+            discoverAlbums = finalBundle.albums
+            discoverInitialized = true
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            LocalDiagnostics.record(DiagnosticEvent.REQUEST_ERROR, bridge.remoteBridgeOnline)
+        } finally {
+            if (discoverReqSeq.get() == reqId) discoverLoading = false
+        }
     }
 
     /** 搜索页无限专辑墙按需向在线插件增量发现真实音乐专辑（严剔个人歌单/UGC/重复封面，封顶 180 张）。 */
@@ -315,6 +329,7 @@ class AppFeedState(store: AndroidLocalStore) {
             val seeds = (hotKeywords + SEARCH_WALL_DISCOVERY_SEEDS).distinctBy { it.lowercase() }
             if (seeds.isEmpty()) return
             val picked = seeds[searchWallSeedCursor++ % seeds.size]
+            LocalDiagnostics.record(DiagnosticEvent.WALL_PAGE, bridge.remoteBridgeOnline, cursor = searchWallSeedCursor)
             val res = runCatching { bridge.aggregateSearchBundleStreaming(picked, sourceId) {} }.getOrNull() ?: return
             val directAlbums = dev.codaomni.android.ui.components.AlbumWallFilter.filterRealAlbums(res.albums)
             val incoming = if (directAlbums.size >= 6) {

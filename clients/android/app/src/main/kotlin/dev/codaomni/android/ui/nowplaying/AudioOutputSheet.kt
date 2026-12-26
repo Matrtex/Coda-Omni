@@ -87,6 +87,7 @@ internal fun AudioOutputPickerDropdown(
     modifier: Modifier = Modifier,
     onInteraction: () -> Unit = {},
 ) {
+    val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
     val context = LocalContext.current
     val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
     var devices by remember { mutableStateOf<List<AudioOutputDeviceItem>>(emptyList()) }
@@ -127,7 +128,7 @@ internal fun AudioOutputPickerDropdown(
                     cornerRadius = 20.dp,
                     tintAlpha = 0.90f,
                     elevation = 22.dp,
-                    isLight = false,
+                    isLight = panel.isLight,
                 )
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -139,7 +140,7 @@ internal fun AudioOutputPickerDropdown(
             ) {
                 Text(
                     text = "音频输出与音量",
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = panel.secondaryInk,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -147,7 +148,7 @@ internal fun AudioOutputPickerDropdown(
                 )
                 Text(
                     text = "${(volumeFraction * 100f).roundToInt()}%",
-                    color = Color.White.copy(alpha = 0.62f),
+                    color = panel.secondaryInk,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -168,9 +169,9 @@ internal fun AudioOutputPickerDropdown(
                     }
                 },
                 colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White.copy(alpha = 0.92f),
-                    inactiveTrackColor = Color.White.copy(alpha = 0.22f),
+                    thumbColor = panel.activeAccent,
+                    activeTrackColor = panel.activeAccent.copy(alpha = 0.92f),
+                    inactiveTrackColor = panel.activeAccent.copy(alpha = 0.22f),
                 ),
                 modifier = Modifier.fillMaxWidth().height(26.dp),
             )
@@ -182,7 +183,7 @@ internal fun AudioOutputPickerDropdown(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(IosSquircleShape(12.dp))
-                            .background(if (dev.isActive) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                            .background(if (dev.isActive) panel.activeAccent.copy(alpha = 0.16f) else Color.Transparent)
                             .clickable {
                                 if (!dev.isActive) {
                                     if (!OemMediaCompat.openSystemAudioOutputSwitcher(context)) {
@@ -197,13 +198,13 @@ internal fun AudioOutputPickerDropdown(
                     ) {
                         CodaSfIcon(
                             glyph = CodaSfGlyph.Headphones,
-                            tint = if (dev.isActive) Color.White else Color.White.copy(alpha = 0.68f),
+                            tint = if (dev.isActive) panel.activeAccent else panel.secondaryInk,
                             size = 15.dp,
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = dev.name,
-                                color = if (dev.isActive) Color.White else Color.White.copy(alpha = 0.86f),
+                                color = if (dev.isActive) panel.activeAccent else panel.activeAccent.copy(alpha = 0.86f),
                                 fontSize = 12.5.sp,
                                 fontWeight = if (dev.isActive) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
@@ -211,7 +212,7 @@ internal fun AudioOutputPickerDropdown(
                             )
                             Text(
                                 text = dev.typeLabel,
-                                color = Color.White.copy(alpha = 0.50f),
+                                color = panel.secondaryInk,
                                 fontSize = 10.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -238,7 +239,7 @@ internal fun AudioOutputPickerDropdown(
                     modifier = Modifier
                         .weight(1f)
                         .clip(IosSquircleShape(99.dp))
-                        .background(Color.White.copy(alpha = 0.16f))
+                        .background(panel.activeAccent.copy(alpha = 0.16f))
                         .clickable {
                             if (!OemMediaCompat.openSystemAudioOutputSwitcher(context)) {
                                 OemMediaCompat.openSoundOrVolumePanel(context)
@@ -250,7 +251,7 @@ internal fun AudioOutputPickerDropdown(
                 ) {
                     Text(
                         text = "系统输出切换",
-                        color = Color.White,
+                        color = panel.activeAccent,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -260,7 +261,7 @@ internal fun AudioOutputPickerDropdown(
                 Box(
                     modifier = Modifier
                         .clip(IosSquircleShape(99.dp))
-                        .background(Color.White.copy(alpha = 0.11f))
+                        .background(panel.activeAccent.copy(alpha = 0.11f))
                         .clickable {
                             OemMediaCompat.openBluetoothSettings(context)
                             onDismiss()
@@ -270,7 +271,7 @@ internal fun AudioOutputPickerDropdown(
                 ) {
                     Text(
                         text = "蓝牙",
-                        color = Color.White.copy(alpha = 0.88f),
+                        color = panel.activeAccent.copy(alpha = 0.88f),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,

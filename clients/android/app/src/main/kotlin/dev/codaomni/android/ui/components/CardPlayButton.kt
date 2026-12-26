@@ -144,6 +144,7 @@ fun AnimatedEqualizerWave(
     modifier: Modifier = Modifier,
     size: Dp = 14.dp,
 ) {
+    if (!LocalMotion.current) return
     val transition = rememberInfiniteTransition(label = "cardEqWave")
     val bar1State = transition.animateFloat(
         initialValue = 0.30f,

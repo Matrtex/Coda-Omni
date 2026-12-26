@@ -3,6 +3,11 @@
 package dev.codaomni.android.ui.nowplaying
 
 import android.content.res.Configuration
+import dev.codaomni.android.ui.components.LocalForeground
+import dev.codaomni.android.ui.components.LocalMotion
+import dev.codaomni.android.ui.components.KeepPlayerAwake
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.animation.Crossfade
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -122,12 +127,7 @@ fun NowPlayingScreen(
         config.screenWidthDp > config.screenHeightDp + 80
     val audioOutputLabel = rememberLiveAudioOutputLabel(song.songKey)
 
-    // 正在播放大屏展示期间默认保持屏幕常亮，关闭大屏或切后台时自动还原系统息屏策略
-    DisposableEffect(hostView) {
-        val previous = hostView.keepScreenOn
-        hostView.keepScreenOn = true
-        onDispose { hostView.keepScreenOn = previous }
-    }
+    KeepPlayerAwake(hostView)
 
     var isLyricsMode by remember { mutableStateOf(false) }
     // 歌词模式底部功能区完全交由用户按钮显式展开/收起，彻底取消倒计时自动收起
@@ -253,7 +253,10 @@ fun NowPlayingScreen(
         )
     }
 
+    val animate = LocalMotion.current && overlaySheet == null
+    CompositionLocalProvider(LocalMotion provides animate) {
     NowPlayingBackdropStage(
+        driftEnabled = isPlaying && !isLyricsMode,
         artwork = artwork,
         fluidColors = fluidColors,
         modifier = Modifier
@@ -369,7 +372,7 @@ fun NowPlayingScreen(
                 val curArtistSp = (15f + (13.5f - 15f) * p).sp
 
                 // 歌词主舞台（随形变进度平滑浮现并占据大头视野）
-                if (p > 0.02f) {
+                if (p > 0.02f && overlaySheet == null && LocalForeground.current) {
                     val lyricsAlpha = ((p - 0.14f) / 0.86f).coerceIn(0f, 1f)
                     val lyricsSlidePx = with(density) { (1f - p) * 44.dp.toPx() }
                     Box(
@@ -422,12 +425,14 @@ fun NowPlayingScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (artwork != null) {
-                        Image(
-                            bitmap = artwork,
-                            contentDescription = song.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        androidx.compose.runtime.key(song.songKey) { Crossfade(artwork, label = "coverResolution") { frame ->
+                            Image(
+                                bitmap = frame,
+                                contentDescription = song.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } }
                     } else {
                         CodaSfIcon(
                             glyph = CodaSfGlyph.MusicNote,
@@ -584,5 +589,6 @@ fun NowPlayingScreen(
             onDismiss = { audioOutputMenuOpen = false },
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (isLandscape) 108.dp else 78.dp),
         )
+    }
     }
 }

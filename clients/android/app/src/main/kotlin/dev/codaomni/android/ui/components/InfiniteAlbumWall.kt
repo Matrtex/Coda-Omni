@@ -288,7 +288,9 @@ fun InfiniteAlbumWall(
         }
 
         // 单一 VSync 帧循环：驱动 120fps 指数阻尼惯性滑行与顺手势自动缓慢巡航，离页自动取消零后台开销
-        LaunchedEffect(layoutSeed, viewportWidthPx, viewportHeightPx) {
+        val animateWall = LocalMotion.current
+        LaunchedEffect(layoutSeed, viewportWidthPx, viewportHeightPx, animateWall) {
+            if (!animateWall) return@LaunchedEffect
             var lastNanos = 0L
             var lastBackdropNanos = 0L
             while (true) {
@@ -478,7 +480,7 @@ private fun AlbumWallTile(
     seamColor: Color,
 ) {
     val album = tile.album
-    val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey)
+    val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey, 156, wall = true)
 
     Box(
         modifier = Modifier

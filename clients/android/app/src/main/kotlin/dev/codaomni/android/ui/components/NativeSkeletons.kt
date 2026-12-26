@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 private fun rememberSkeletonBrushColor(isLight: Boolean): Color {
+    if (!LocalMotion.current) return LiquidGlassSpec.of(isLight).surfaceCardBg
     val transition = rememberInfiniteTransition(label = "skeletonPulse")
     val alpha by transition.animateFloat(
         initialValue = if (isLight) 0.08f else 0.09f,
@@ -148,5 +149,21 @@ fun HomeFeedSkeleton(
                 .background(tint),
         )
         TrackListSkeleton(count = 4, isLight = isLight)
+    }
+}
+
+/** 仅放在末项内，末项离开视口或请求结束时动画随组合销毁。 */
+@Composable
+internal fun LoadingTail(spec: LiquidGlassSpec) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        val transition = if (LocalMotion.current) rememberInfiniteTransition(label = "page") else null
+        val angle = transition?.animateFloat(
+            0f, 360f, infiniteRepeatable(tween(850, easing = androidx.compose.animation.core.LinearEasing)),
+            label = "pageAngle",
+        )
+        androidx.compose.foundation.Canvas(Modifier.size(16.dp)) {
+            drawArc(spec.secondaryInk, angle?.value ?: 0f, 270f, false,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+        }
     }
 }

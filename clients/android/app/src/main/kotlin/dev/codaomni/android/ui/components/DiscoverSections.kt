@@ -233,7 +233,7 @@ fun HorizontalArtistShelf(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         itemsIndexed(artists, key = { idx, ar -> "${ar.artistKey}-$idx" }) { _, artist ->
-            val avatarBmp = rememberCachedArtwork(artist.avatarUrl, "artist-card-${artist.artistKey}")
+            val avatarBmp = rememberCachedArtwork(artist.avatarUrl, "artist-card-${artist.artistKey}", 96)
             val pf = platformLookup[artist.sourceId]
             val badgeLabel = pf?.shortName?.ifBlank { pf.name } ?: artist.sourceName.ifBlank { artist.sourceId }
             Column(

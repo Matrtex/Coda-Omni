@@ -46,7 +46,6 @@ enum class ProfileSubpage {
     RECENT,
     LOCAL,
     PLATFORM_MANAGER,
-    SETTINGS,
 }
 
 /** 二级跳转屏统一顶栏：紧贴状态栏下方，圆形返回球 + 页面标题 + 可选右侧操作胶囊（杜绝与主壳「我的」双标题叠层）。 */

@@ -187,7 +187,7 @@ internal fun LiquidViscousActionDock(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val backdrop = LocalLiquidGlassBackdrop.current
+    val backdrop = LocalLiquidGlassBackdrop.current.takeIf { dev.codaomni.android.ui.components.LocalMotion.current }
     var myOriginInRoot by remember { mutableStateOf(Offset.Unspecified) }
     val anchorInteraction = remember { MutableInteractionSource() }
     val anchorPressed by anchorInteraction.collectIsPressedAsState()

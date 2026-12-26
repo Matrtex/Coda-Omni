@@ -22,7 +22,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import dev.codaomni.android.ui.components.LoadingTail
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -188,6 +188,7 @@ fun SearchScreen(
     albumResults: List<AlbumItemModel>,
     searching: Boolean,
     streamingMore: Boolean = false,
+    failed: Boolean = false,
     activeSongKey: String?,
     activePlaylistKey: String?,
     isPlaying: Boolean,
@@ -303,14 +304,14 @@ fun SearchScreen(
         detailLoading = true
         scope.launch {
             val loaded = feedState.fetchArtistDetailCached(bridge, sourceId, artistId, artistName)
-            if (openedArtistReq?.third == artistName) {
+            if (openedArtistReq == Triple(sourceId, artistId, artistName)) {
                 artistDetail = loaded
                 detailLoading = false
             }
         }
     }
 
-    val wallVisible = showWallBrowse && wallAlbums.isNotEmpty()
+    val wallVisible = showWallBrowse && wallAlbums.isNotEmpty() && openedAlbum == null && openedArtistReq == null
     val controls = remember(spec, wallVisible) {
         if (wallVisible) spec.overAlbumWall() else spec
     }
@@ -387,25 +388,14 @@ fun SearchScreen(
             if (!showWallBrowse) {
                 Box(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        if (streamingMore && hasResults) {
-                            LinearProgressIndicator(
-                                color = spec.foregroundInk.copy(alpha = 0.72f),
-                                trackColor = spec.surfaceCardBg,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp)
-                                    .height(2.dp)
-                                    .clip(IosSquircleShape(99.dp)),
-                            )
-                        }
-                        if (searching) {
+                        if (searching && !hasResults) {
                             TrackListSkeleton(count = 6, isLight = isLight, modifier = Modifier.padding(top = 6.dp))
                         } else if (!hasResults) {
                             Text(
-                                text = "暂无匹配结果，请尝试更换关键词",
+                                text = if (failed) "加载失败，点按重试" else "暂无匹配结果，点按重新搜索",
                                 color = spec.secondaryInk,
                                 fontSize = 13.sp,
-                                modifier = Modifier.padding(top = 18.dp, start = 4.dp),
+                                modifier = Modifier.clickable { onSearch(selectedSourceId) }.padding(top = 18.dp, start = 4.dp),
                             )
                         } else {
                             val isAggregate = selectedSourceId == "aggregate"
@@ -498,6 +488,11 @@ fun SearchScreen(
                                         )
                                     }
                                 }
+                                if (streamingMore) item("search-tail") { LoadingTail(spec) }
+                                if (failed) item("search-retry") {
+                                    Text("部分内容未能加载，点按重试", Modifier.clickable { onSearch(selectedSourceId) },
+                                        color = spec.secondaryInk)
+                                }
                             }
                         }
                     }
@@ -516,6 +511,9 @@ fun SearchScreen(
             }
         }
 
+        if (showWallBrowse && feedState.searchWallLoadingMore) {
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset)) { LoadingTail(spec) }
+        }
         openedAlbum?.let { activeAlbum ->
             Box(
                 modifier = Modifier
@@ -533,6 +531,7 @@ fun SearchScreen(
                     isPlaying = isPlaying,
                     isLight = isLight,
                     onBack = { openedAlbum = null },
+                    onRetry = { openAlbumDetail(activeAlbum) },
                     onOpenArtist = { src, aid, aname -> openArtistDetail(src, aid, aname) },
                     onPlayTracks = { list, idx -> onPlayList(list, idx, activeAlbum.albumKey) },
                     onAddAllToQueue = { list ->
@@ -544,7 +543,7 @@ fun SearchScreen(
             }
         }
 
-        openedArtistReq?.let { (_, _, artistName) ->
+        openedArtistReq?.let { (sourceId, artistId, artistName) ->
             ArtistDetailScreen(
                 artistName = artistName,
                 detail = artistDetail,
@@ -553,6 +552,7 @@ fun SearchScreen(
                 isPlaying = isPlaying,
                 isLight = isLight,
                 onBack = { openedArtistReq = null },
+                onRetry = { openArtistDetail(sourceId, artistId, artistName) },
                 onOpenAlbum = { openAlbumDetail(it) },
                 onPlayTracks = { list, idx -> onPlayList(list, idx, null) },
                 onEnqueueNext = onEnqueueNext,

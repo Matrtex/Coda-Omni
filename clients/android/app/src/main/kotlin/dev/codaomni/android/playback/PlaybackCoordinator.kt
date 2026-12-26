@@ -11,11 +11,14 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.media3.session.MediaController
 import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.FluidColors
 import dev.codaomni.shared.BridgeApiClient
+import dev.codaomni.shared.DiagnosticEvent
+import dev.codaomni.shared.LocalDiagnostics
 import dev.codaomni.shared.CommentItemModel
 import dev.codaomni.shared.ListeningRecordModel
 import dev.codaomni.shared.LoopMode
@@ -153,6 +156,7 @@ class PlaybackCoordinator(
     }
 
     private fun startTrackInternal(song: SongModel) {
+        PlayedAudioCache.cancel()
         currentSong = song
         currentQueueIndex = queue.currentIndex
         positionMs = 0L
@@ -179,7 +183,7 @@ class PlaybackCoordinator(
 
         qualityJob?.cancel()
         artworkBytes = null
-        currentArtwork = null
+        currentArtwork = ArtworkCache.preview(song.coverUrl, song.coverReferer)?.asImageBitmap()
         currentAudioUrl = null
         qualityInfo = null
         currentQualityId = ""
@@ -189,12 +193,14 @@ class PlaybackCoordinator(
         requests.start(
             local = !song.localUri.isNullOrBlank(),
             submit = {
+                val started = System.nanoTime()
                 try {
                     submitTrack(song)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     currentCoroutineContext().ensureActive()
+                    LocalDiagnostics.record(DiagnosticEvent.REQUEST_ERROR, bridge.remoteBridgeOnline, started)
                     resolvedQualityLabel = "暂不可播"
                     showToast("加载歌曲失败，请稍后重试")
                     false
@@ -212,6 +218,10 @@ class PlaybackCoordinator(
     }
 
     private suspend fun submitTrack(song: SongModel): Boolean {
+        val started = System.nanoTime()
+        val remote = bridge.remoteBridgeOnline
+        val epoch = PlayedAudioCache.epoch
+        var cacheKey: String? = null
         val uri = if (!song.localUri.isNullOrBlank()) {
             OemPlaybackBridge.currentAudioHeaders = emptyMap()
             resolvedQualityLabel = "本地原声"
@@ -226,11 +236,14 @@ class PlaybackCoordinator(
             )
             currentCoroutineContext().ensureActive()
             if (resolved == null || resolved.unavailable || resolved.url.isBlank()) {
+                LocalDiagnostics.record(DiagnosticEvent.UNAVAILABLE, remote, started)
                 resolvedQualityLabel = "暂不可播"
                 showToast(resolved?.unavailableMessage ?: "当前原平台暂不可播放该曲目")
                 return false
             }
             OemPlaybackBridge.currentAudioHeaders = resolved.headers
+            LocalDiagnostics.record(if (resolved.isTrial) DiagnosticEvent.TRIAL else DiagnosticEvent.RESOLVE, remote, started)
+            cacheKey = audioKey(if (remote) bridge.baseUrl else "direct", epoch, song, resolved)
             resolvedQualityLabel = resolved.qualityLabel
             currentAudioUrl = resolved.url
             currentQualityId = resolved.qualityId.ifBlank { preferredQuality }
@@ -244,7 +257,9 @@ class PlaybackCoordinator(
             showToast("播放器连接失败，请稍后重试")
             return false
         }
-        val item = buildMediaItem(song, uri, artworkBytes)
+        if (epoch != PlayedAudioCache.epoch || remote != bridge.remoteBridgeOnline) return false
+        val token = PlayedAudioCache.register(cacheKey, uri.toString())
+        val item = buildMediaItem(song, uri, artworkBytes, token)
         OemPlaybackBridge.lastPlayedItem = item
         ctrl.setMediaItem(item)
         ctrl.prepare()
@@ -254,15 +269,23 @@ class PlaybackCoordinator(
     }
 
     private suspend fun loadArtwork(song: SongModel) {
+        val owner = currentCoroutineContext()
+        val preview: ((android.graphics.Bitmap) -> Unit)? = if (currentArtwork != null) null else { thumb ->
+            scope.launch {
+                if (owner.isActive && currentSong == song && currentArtwork == null) currentArtwork = thumb.asImageBitmap()
+            }
+        }
         val (bmp, colors) = runCatching {
-            ArtworkCache.loadBitmapAndPalette(song.coverUrl, song.songKey)
+            ArtworkCache.loadBitmapAndPalette(
+                song.coverUrl, song.songKey, song.coverReferer, 1024, playback = true, onPreview = preview,
+            )
         }.getOrNull() ?: return
         currentCoroutineContext().ensureActive()
-        currentArtwork = bmp
+        currentArtwork = bmp ?: currentArtwork
         fluidColors = colors
         // 压缩只做一次，切换音质复用已有封面，避免主线程反复编码。
         val bytes = withContext(Dispatchers.Default) {
-            OemMediaCompat.bitmapToArtworkBytes(ArtworkCache.getCachedBitmap(song.coverUrl))
+            OemMediaCompat.bitmapToArtworkBytes(ArtworkCache.getCachedBitmap(song.coverUrl, song.coverReferer))
         } ?: return
         artworkBytes = bytes
         OemPlaybackBridge.pushArtwork(song.songKey, bytes)
@@ -295,6 +318,8 @@ class PlaybackCoordinator(
         val tierName = matched.label
         qualityJob?.cancel()
         qualityJob = scope.launch {
+            val epoch = PlayedAudioCache.epoch
+            val remote = bridge.remoteBridgeOnline
             delay(160L)
             if (currentSong?.songKey != song.songKey) return@launch
             val resolved = bridge.resolveAudioFull(
@@ -303,7 +328,7 @@ class PlaybackCoordinator(
                 allowQualityDowngrade = false,
                 allowCrossSourceFallback = false,
             )
-            if (!isActive || currentSong?.songKey != song.songKey) return@launch
+            if (!isActive || epoch != PlayedAudioCache.epoch || remote != bridge.remoteBridgeOnline || currentSong?.songKey != song.songKey) return@launch
             if (resolved == null || resolved.unavailable || resolved.url.isBlank()) {
                 showToast(resolved?.unavailableMessage ?: "当前曲目暂不支持 $tierName，保持原音质")
                 return@launch
@@ -325,7 +350,9 @@ class PlaybackCoordinator(
             }
             currentAudioUrl = resolved.url
             OemPlaybackBridge.currentAudioHeaders = resolved.headers
-            val item = buildMediaItem(song, Uri.parse(resolved.url), artworkBytes)
+            val key = audioKey(if (remote) bridge.baseUrl else "direct", epoch, song, resolved)
+            val token = PlayedAudioCache.register(key, resolved.url)
+            val item = buildMediaItem(song, Uri.parse(resolved.url), artworkBytes, token)
             OemPlaybackBridge.lastPlayedItem = item
             mediaController?.apply {
                 setMediaItem(item, resumePos)
@@ -351,6 +378,7 @@ class PlaybackCoordinator(
     private suspend fun loadComments(song: SongModel): Boolean {
         commentsLoading = true
         try {
+            LocalDiagnostics.record(DiagnosticEvent.COMMENTS_PAGE, bridge.remoteBridgeOnline, cursor = 0)
             val (fetched, total) = bridge.fetchCommentsWithTotal(song, commentSort)
             currentCoroutineContext().ensureActive()
             val notes = comments.filter { it.id.startsWith("local-") }
@@ -527,6 +555,7 @@ class PlaybackCoordinator(
     }
 
     private fun stopAndResetState() {
+        PlayedAudioCache.cancel()
         requests.cancel()
         qualityJob?.cancel()
         artworkBytes = null

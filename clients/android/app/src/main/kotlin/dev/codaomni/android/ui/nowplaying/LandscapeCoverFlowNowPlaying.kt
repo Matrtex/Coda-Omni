@@ -488,7 +488,7 @@ private fun CoverFlowAlbumCard(
     zOrder: Float,
     onTap: () -> Unit,
 ) {
-    val cachedArtwork = if (overrideArtwork == null) rememberCachedArtwork(track.coverUrl, track.songKey) else null
+    val cachedArtwork = if (overrideArtwork == null) rememberCachedArtwork(track.coverUrl, track.songKey, 280, track.coverReferer) else null
     val bmp = overrideArtwork ?: cachedArtwork
     val coverShape = IosSquircleShape(18.dp)
 

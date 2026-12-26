@@ -306,6 +306,7 @@ private suspend fun invokeResolveAudio(
         headers = headers,
         isTrial = isTrial,
         qualityId = q,
+        cacheAllowed = res.permitsAudioCache(),
         sourceName = sourceName,
     )
     val effDur = if (targetDurationMs > 0L) targetDurationMs else song.durationMs

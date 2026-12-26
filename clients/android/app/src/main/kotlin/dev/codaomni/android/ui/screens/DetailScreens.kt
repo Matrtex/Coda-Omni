@@ -70,6 +70,7 @@ fun AlbumDetailScreen(
     isPlaying: Boolean,
     isLight: Boolean,
     onBack: () -> Unit,
+    onRetry: () -> Unit,
     onOpenArtist: (sourceId: String, artistId: String, artistName: String) -> Unit,
     onPlayTracks: (List<SongModel>, Int) -> Unit,
     onAddAllToQueue: (List<SongModel>) -> Unit,
@@ -78,7 +79,7 @@ fun AlbumDetailScreen(
     val spec = LiquidGlassSpec.of(isLight)
     val coverUrl = detail?.coverUrl ?: fallbackCoverUrl
     val tracks = detail?.tracks.orEmpty()
-    val coverBmp = rememberCachedArtwork(coverUrl, detail?.id ?: title)
+    val coverBmp = rememberCachedArtwork(coverUrl, detail?.id ?: title, 320)
 
     val listState = rememberPersistentLazyListState("album:${detail?.id ?: title}:main")
     SyncLiquidGlassScroll(listState)
@@ -200,11 +201,11 @@ fun AlbumDetailScreen(
             }
         }
 
-        if (loading) {
+        if (loading && tracks.isEmpty()) {
             item(key = "album-loading") { TrackListSkeleton(count = 6, isLight = isLight, modifier = Modifier.padding(top = 6.dp)) }
         } else if (tracks.isEmpty()) {
             item(key = "album-empty") {
-                Text("暂未获取到该专辑曲目列表", color = spec.secondaryInk, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp, horizontal = 6.dp))
+                Text("暂未获取到该专辑曲目列表，点按重试", color = spec.secondaryInk, fontSize = 13.sp, modifier = Modifier.clickable(onClick = onRetry).padding(vertical = 24.dp, horizontal = 6.dp))
             }
         } else {
             itemsIndexed(tracks, key = { idx, song -> "alb-${song.songKey}-$idx" }) { idx, song ->
@@ -232,6 +233,7 @@ fun ArtistDetailScreen(
     isPlaying: Boolean,
     isLight: Boolean,
     onBack: () -> Unit,
+    onRetry: () -> Unit,
     onOpenAlbum: (AlbumItemModel) -> Unit,
     onPlayTracks: (List<SongModel>, Int) -> Unit,
     onEnqueueNext: (SongModel) -> Unit,
@@ -250,7 +252,7 @@ fun ArtistDetailScreen(
     val albums = detail?.albums.orEmpty()
     val latestAlbum = albums.firstOrNull()
 
-    val avatarBmp = rememberCachedArtwork(detail?.avatarUrl, "artist-${detail?.id ?: displayName}")
+    val avatarBmp = rememberCachedArtwork(detail?.avatarUrl, "artist-${detail?.id ?: displayName}", 320)
     var infoExpanded by remember(followKey) { mutableStateOf(false) }
     var followed by remember(followKey) { mutableStateOf(isArtistFollowed(context, followKey)) }
     var showAllSongs by remember(followKey) { mutableStateOf(false) }
@@ -293,7 +295,7 @@ fun ArtistDetailScreen(
             }
         }
 
-        if (loading) {
+        if (loading && hotSongs.isEmpty() && albums.isEmpty()) {
             item(key = "artist-loading") { TrackListSkeleton(count = 6, isLight = isLight, modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) }
         } else {
             if (latestAlbum != null) {
@@ -353,10 +355,10 @@ fun ArtistDetailScreen(
             } else {
                 item(key = "artist-empty") {
                     Text(
-                        text = "暂未获取到该歌手的公开热门曲目",
+                        text = "暂未获取到该歌手的公开热门曲目，点按重试",
                         color = spec.secondaryInk,
                         fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 24.dp),
+                        modifier = Modifier.clickable(onClick = onRetry).padding(horizontal = 18.dp, vertical = 24.dp),
                     )
                 }
             }

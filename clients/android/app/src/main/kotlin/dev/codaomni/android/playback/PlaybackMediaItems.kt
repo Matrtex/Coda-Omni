@@ -28,7 +28,7 @@ internal fun syncOemBrowsableQueue(tracks: List<SongModel>) {
     }
 }
 
-internal fun buildMediaItem(song: SongModel, playUri: Uri, coverBytes: ByteArray?): MediaItem {
+internal fun buildMediaItem(song: SongModel, playUri: Uri, coverBytes: ByteArray?, cacheToken: String? = null): MediaItem {
     val metaBuilder = MediaMetadata.Builder()
         .setTitle(song.title)
         .setDisplayTitle(song.title)
@@ -50,6 +50,7 @@ internal fun buildMediaItem(song: SongModel, playUri: Uri, coverBytes: ByteArray
     return MediaItem.Builder()
         .setMediaId(song.songKey)
         .setUri(playUri)
+        .setCustomCacheKey(cacheToken)
         .setMediaMetadata(metaBuilder.build())
         .build()
 }
