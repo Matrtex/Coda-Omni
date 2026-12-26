@@ -54,6 +54,7 @@ suspend fun BridgeApiClient.importLxScript(code: String, filename: String = "cus
                 }
                 json.getJSONObject("source").asLxSource()
             } else lxSources.install(code, filename)
+            pluginEngine.playbackCache.invalidate()
             when {
                 source.error != null -> AuthActionResult(false, message = lxError(source.error))
                 source.platforms.isEmpty() -> AuthActionResult(false, message = lxError("inited"))
@@ -75,7 +76,10 @@ suspend fun BridgeApiClient.listLxSources(): List<LxSource> = withContext(Dispat
 // enabled 为 null 表示移除。
 suspend fun BridgeApiClient.changeLxSource(id: String, enabled: Boolean?) = withContext(Dispatchers.IO) {
     require(id.matches(Regex("[A-Za-z0-9._-]+")))
-    if (!hasConfiguredBridge) lxSources.change(id, enabled) else {
+    if (!hasConfiguredBridge) {
+        lxSources.change(id, enabled)
+        pluginEngine.playbackCache.invalidate()
+    } else {
         check(remoteBridgeOnline)
         val path = "/api/lx-sources/$id"
         if (enabled == null) request("DELETE", path, expectedBaseUrl = baseUrl)

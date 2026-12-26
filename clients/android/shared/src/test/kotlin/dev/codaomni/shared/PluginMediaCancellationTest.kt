@@ -3,6 +3,7 @@
 package dev.codaomni.shared
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -280,5 +281,25 @@ class PluginMediaCancellationTest {
     fun sessionAndCommentWritesFinishAndPreserveTheirCookies() = runBlocking {
         exercise("auth@1", "restoreSession", writing = true)
         exercise("coda.comments@1", "postComment", writing = true)
+    }
+
+    @Test
+    fun oldAccountCannotPublishDelayedAudioOrCatalog() = runBlocking {
+        for (catalog in listOf(false, true)) {
+            Fixture().use { fixture ->
+                val bridge = fixture.bridge
+                assertTrue(bridge.checkHealth())
+                val song = SongModel("old", "mock", "old")
+                val pending = async {
+                    if (catalog) bridge.fetchTrackQualities(song) else bridge.resolveAudioFull(song)
+                }
+                val socket = withTimeout(3_000) { fixture.blocked.await() }
+                assertTrue(bridge.logoutAuth("mock"))
+                fixture.respond(socket, """{"audio":{"url":"mock:stale"},"qualities":["hq","sq"]}""")
+                withTimeout(3_000) { pending.join() }
+                assertTrue(pending.isCancelled)
+                assertEquals(null, bridge.pluginEngine.playbackCache.catalog(song))
+            }
+        }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.core.content.ContextCompat
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -28,16 +29,33 @@ fun rememberPlaybackCoordinator(
     val scope = rememberCoroutineScope()
     val coordinator = remember(bridge) { PlaybackCoordinator(bridge, scope, localStore) }
 
+    LaunchedEffect(coordinator) {
+        bridge.playbackGeneration.collect(coordinator::onContextChanged)
+    }
+
     DisposableEffect(coordinator.mediaController) {
         val ctrl = coordinator.mediaController
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED && !coordinator.isResolvingTrack) {
-                    coordinator.playNext(manual = false)
+                if (ctrl == null || !coordinator.ownsOutput(ctrl)) return
+                when (state) {
+                    Player.STATE_READY -> coordinator.onOutputReady()
+                    Player.STATE_ENDED -> coordinator.playNext(manual = false)
                 }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (ctrl == null || !coordinator.ownsOutput(ctrl)) return
+                coordinator.failPlayback(when (error.errorCode) {
+                    in 2000..2999 -> "音频加载失败，请检查网络或播放权限"
+                    in 3000..4999 -> "音频格式或解码失败"
+                    else -> "音频输出失败"
+                })
             }
         }
         ctrl?.addListener(listener)
+        ctrl?.playerError?.let(listener::onPlayerError)
+        if (ctrl?.playbackState == Player.STATE_READY) listener.onPlaybackStateChanged(Player.STATE_READY)
         onDispose { ctrl?.removeListener(listener) }
     }
 
@@ -91,7 +109,7 @@ fun rememberPlaybackCoordinator(
 
     LaunchedEffect(coordinator.mediaController) {
         while (true) {
-            val playing = coordinator.mediaController?.takeUnless { coordinator.isResolvingTrack }?.let { ctrl ->
+            val playing = coordinator.mediaController?.takeIf { coordinator.ownsOutput(it) }?.let { ctrl ->
                 coordinator.isPlaying = ctrl.isPlaying
                 coordinator.positionMs = ctrl.currentPosition.coerceAtLeast(0L)
                 if (ctrl.duration > 0L) coordinator.durationMs = ctrl.duration

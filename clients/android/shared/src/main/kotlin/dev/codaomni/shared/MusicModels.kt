@@ -22,6 +22,7 @@ data class SongModel(
     val cid: Long = 0L,
     val extraJson: String? = null,
     val coverReferer: String? = null,
+    val pluginFieldsJson: String? = null,
 ) {
     val songKey: String get() = "$sourceId:$id"
 }
@@ -36,6 +37,8 @@ data class ResolvedAudioModel(
     val unavailableReason: String? = null,
     val unavailableMessage: String? = null,
     val sourceName: String = "",
+    val mimeType: String? = null,
+    val catalog: TrackQualitiesModel? = null,
 ) {
     /** 手动切换只接受所选档位的完整流，旧插件可省略实际档位。 */
     fun qualitySwitchIssue(target: QualityTierOption): String? = when {
@@ -232,6 +235,8 @@ data class QualityTierOption(
     val available: Boolean = true,
     val selectable: Boolean = true,
     val reason: String? = null,
+    val bitrateKbps: Int = 0,
+    val requiresVip: Boolean = false,
 )
 
 data class TrackQualitiesModel(
@@ -242,16 +247,14 @@ data class TrackQualitiesModel(
     val qualities: List<QualityTierOption> = emptyList(),
 ) {
     val menuQualities: List<QualityTierOption>
-        get() = if (supportsQualitySwitch && qualities.size > 1) qualities else emptyList()
+        get() = if (supportsQualitySwitch && qualities.size > 1 && qualities.any { it.available && it.selectable }) qualities else emptyList()
 
     fun currentLabel(id: String, fallback: String): String {
-        val tier = qualities.firstOrNull { it.id == id } ?: return fallback
-        val name = MusicFormatters.formatQualityLabel(id)
-        return when {
-            fallback == name -> tier.label
-            fallback.startsWith("$name · ") -> tier.label + fallback.removePrefix(name)
-            else -> fallback
-        }
+        if (fallback.startsWith("试听")) return fallback
+        val tier = qualities.firstOrNull { it.id == id }
+            ?: qualities.firstOrNull { it.id.equals(id, true) } ?: return fallback
+        val suffix = if (fallback.endsWith(" kbps")) fallback.substringAfterLast(" · ", "") else ""
+        return if (suffix.isBlank()) tier.label else "${tier.label} · $suffix"
     }
 }
 
@@ -311,31 +314,33 @@ enum class LoopMode {
 }
 
 object MusicFormatters {
-    private val qualityNames = mapOf(
-        "standard" to "标准",
-        "higher" to "较高",
-        "exhigh" to "极高",
-        "lossless" to "无损",
-        "hires" to "Hi-Res",
-        "jyeffect" to "高清臻音",
-        "sky" to "全景声",
-        "jymaster" to "母带",
-    )
+    private val qualityNames = buildMap {
+        fun names(label: String, vararg ids: String) = ids.forEach { put(it, label) }
+        names("标准", "standard", "128k", "low")
+        names("较高", "higher", "192k", "medium")
+        names("极高", "exhigh", "high", "320k", "hq")
+        names("无损", "lossless", "sq", "flac")
+        names("Hi-Res", "hires", "hr", "hi-res", "hi_res", "flac24bit")
+        names("高清臻音", "jyeffect", "effect", "surround")
+        names("全景声", "sky", "atmos", "dolby", "spatial", "immersive")
+        names("母带", "jymaster", "master")
+    }
 
-    fun normalizeQuality(quality: String?): String {
-        val raw = quality?.trim()?.lowercase(Locale.US).orEmpty()
-        return when (raw) {
-            "" -> "lossless"
-            "128k", "low" -> "standard"
-            "192k", "medium" -> "higher"
-            "high", "320k", "hq" -> "exhigh"
-            "sq", "flac" -> "lossless"
-            "hr", "hi-res", "hi_res", "flac24bit" -> "hires"
-            "effect", "surround" -> "jyeffect"
-            "atmos", "dolby", "spatial", "immersive" -> "sky"
-            "master" -> "jymaster"
-            else -> raw
+    /** 仅转换显示名，插件请求和偏好仍使用原始标识。 */
+    fun qualityName(id: String, vararg labels: String?): String {
+        val key = id.trim()
+        for (raw in labels) {
+            val label = raw?.trim().orEmpty()
+            if (label.isEmpty() || (label.equals(key, true) && label.all { it.code < 128 })) continue
+            return qualityNames[label.lowercase(Locale.US)] ?: label
         }
+        return qualityNames[key.lowercase(Locale.US)] ?: key.takeIf { it.any { c -> c.code >= 128 } } ?: "未知音质"
+    }
+
+    fun normalizeQuality(quality: String?): String = when (val key = quality?.trim()?.lowercase(Locale.US).orEmpty()) {
+        "" -> "lossless"
+        "high" -> "exhigh"
+        else -> key
     }
 
     fun formatDuration(ms: Long): String {
@@ -352,7 +357,7 @@ object MusicFormatters {
     }
 
     fun formatQualityLabel(quality: String, bitrate: Double? = null): String {
-        val baseName = qualityNames[normalizeQuality(quality)] ?: quality
+        val baseName = qualityName(quality)
         if (bitrate != null && bitrate > 0.0) {
             val kbps = if (bitrate > 10000.0) bitrate / 1000.0 else bitrate
             val rounded = round(kbps * 10.0) / 10.0

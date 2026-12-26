@@ -24,7 +24,6 @@ internal class TrackRequests(
         submit: suspend () -> Boolean,
         onResolved: () -> Unit,
         artwork: suspend () -> Unit,
-        qualities: suspend () -> Unit,
         lyrics: suspend () -> Unit,
         loadComments: suspend () -> Boolean,
     ) {
@@ -49,7 +48,6 @@ internal class TrackRequests(
             if (!local) wait(150L)
             readComments = loadComments
             requestComments()
-            if (!local) launch { qualities() }
             launch { lyrics() }
         }
     }

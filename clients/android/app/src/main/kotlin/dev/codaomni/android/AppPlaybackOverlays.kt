@@ -49,6 +49,9 @@ internal fun AppPlaybackOverlays(
         onGoHome = onGoHome,
     )
 
+    LaunchedEffect(nowPlayingOpen, playback.currentSong?.songKey, playback.isResolvingTrack, playback.catalogVersion) {
+        if (nowPlayingOpen && !playback.isResolvingTrack) playback.loadQualities()
+    }
     var nowPlayingSession by remember { mutableIntStateOf(0) }
     LaunchedEffect(nowPlayingOpen) {
         if (nowPlayingOpen) nowPlayingSession += 1

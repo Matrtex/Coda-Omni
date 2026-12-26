@@ -1,4 +1,4 @@
-// Android 端本地纯插件引擎媒体编排扩展：推荐聚合洗牌、热搜、搜歌、严格单源音频解析、歌词/评论/详情与资料库解析。
+// Android 端本地纯插件引擎媒体编排扩展：推荐聚合洗牌、热搜、搜歌、歌词/评论/详情与资料库解析。
 
 package dev.codaomni.shared
 
@@ -137,193 +137,6 @@ suspend fun LocalPluginEngine.searchSongs(keyword: String, sourceId: String = "a
     interleaveBuckets(buckets)
 }
 
-suspend fun LocalPluginEngine.resolveAudio(
-    song: SongModel,
-    quality: String = "lossless",
-    allowCrossSourceFallback: Boolean = false,
-    allowQualityDowngrade: Boolean = true,
-    tiers: List<String>? = null,
-): ResolvedAudioModel? {
-    val normQ = quality.trim().ifEmpty { "lossless" }
-    var primaryResult: ResolvedAudioModel? = null
-    val primaryPair = findHostForSource(song.sourceId)
-    suspend fun scriptAudio(): ResolvedAudioModel? {
-        if (!allowQualityDowngrade || song.sourceId == "local") return null
-        if (primaryPair == null && listInstalledSources().any { it.sourceId == song.sourceId }) return null
-        return withTimeoutOrNull(15_000L) { lxSources.resolve(song, normQ) }
-    }
-    if (primaryPair == null) {
-        if (!allowCrossSourceFallback) {
-            return scriptAudio() ?: ResolvedAudioModel(
-                url = "",
-                qualityLabel = "暂不可播",
-                unavailable = true,
-                unavailableReason = "source_not_installed",
-                unavailableMessage = "尚未安装来源平台插件「${song.sourceId}」",
-                sourceName = song.sourceId,
-            )
-        }
-    } else {
-        val (rec, host) = primaryPair
-        if (host.hasCapability(rec.sourceId, "playback.audio@1")) {
-            primaryResult = withTimeoutOrNull(ENGINE_FALLBACK_TIMEOUT_MS) {
-                invokeResolveAudio(
-                    host = host,
-                    sourceId = rec.sourceId,
-                    sourceName = rec.name,
-                    song = song,
-                    quality = normQ,
-                    allowStandardFallback = allowQualityDowngrade,
-                    preferredTiers = tiers,
-                    targetDurationMs = song.durationMs,
-                )
-            }
-        }
-        if (host.invalidated) return null
-        if (primaryResult == null) primaryResult = scriptAudio()
-        if (host.invalidated) return null
-        if (!allowCrossSourceFallback) {
-            return primaryResult ?: ResolvedAudioModel(
-                url = "",
-                qualityLabel = "暂不可播",
-                unavailable = true,
-                unavailableReason = "unavailable",
-                unavailableMessage = "${rec.name} 暂未返回可播音源（可能需要会员、登录或版权受限）",
-                sourceName = rec.name,
-            )
-        }
-    }
-    if (primaryResult != null && !primaryResult.unavailable && !primaryResult.isTrial) return primaryResult
-
-    // 仅当显式开启 allowCrossSourceFallback 时才允许跨源检索替换
-    val primaryArtist = song.artistText.substringBefore('/').trim()
-    val query = if (primaryArtist.isBlank() || primaryArtist == "未知歌手") song.title else "${song.title} $primaryArtist"
-    val others = enabledHosts().filter { (rec, host) ->
-        !rec.sourceId.equals(song.sourceId, true) &&
-            host.hasCapability(rec.sourceId, "search@1") &&
-            host.hasCapability(rec.sourceId, "playback.audio@1")
-    }
-    val ranked = coroutineScope {
-        others.map { (rec, host) ->
-            async(Dispatchers.IO) {
-                withTimeoutOrNull(3_200L) {
-                    val cands = searchSongs(query, rec.sourceId)
-                    val best = cands.take(8)
-                        .mapNotNull { c -> scoreCrossMatchCandidate(song, rec.sourceId, c)?.let { it to c } }
-                        .maxByOrNull { it.first }
-                        ?: return@withTimeoutOrNull null
-                    Triple(best.first, rec to host, best.second)
-                }
-            }
-        }.awaitAll().filterNotNull().sortedByDescending { it.first }
-    }
-    val officialCandidates = ranked.filter { it.first >= 200 }
-    val ugcCandidates = ranked.filter { it.first < 200 }
-
-    suspend fun resolveFirstFull(batch: List<Triple<Int, Pair<InstalledLocalPlugin, QuickJsPluginHost>, SongModel>>): ResolvedAudioModel? {
-        if (batch.isEmpty()) return null
-        return coroutineScope {
-            batch.map { (score, pair, hit) ->
-                async(Dispatchers.IO) {
-                    withTimeoutOrNull(3_500L) {
-                        val dur = if (song.durationMs > 0L) song.durationMs else hit.durationMs
-                        invokeResolveAudio(
-                            host = pair.second,
-                            sourceId = pair.first.sourceId,
-                            sourceName = pair.first.name,
-                            song = hit,
-                            quality = normQ,
-                            allowStandardFallback = false,
-                            targetDurationMs = dur,
-                        )?.takeIf { !it.unavailable && !it.isTrial }?.let { score to it }
-                    }
-                }
-            }.awaitAll().filterNotNull().maxByOrNull { it.first }?.second
-        }
-    }
-
-    return resolveFirstFull(officialCandidates)
-        ?: resolveFirstFull(ugcCandidates.take(2))
-        ?: primaryResult
-}
-
-private suspend fun invokeResolveAudio(
-    host: QuickJsPluginHost,
-    sourceId: String,
-    sourceName: String,
-    song: SongModel,
-    quality: String,
-    allowStandardFallback: Boolean = true,
-    targetDurationMs: Long = 0L,
-    preferredTiers: List<String>? = null,
-): ResolvedAudioModel? {
-    val songObj = songToPluginJson(song)
-    val tiers = preferredTiers?.takeIf { allowStandardFallback } ?: buildList {
-        add(quality)
-        if (allowStandardFallback && quality != "standard") add("standard")
-    }
-    var res: JSONObject? = null
-    var resolvedTier = quality
-    var lastUnavailable: ResolvedAudioModel? = null
-    for (tier in tiers) {
-        currentCoroutineContext().ensureActive()
-        val cand = runCatching {
-            host.invoke(sourceId, "playback.audio@1", "getAudioSource", JSONArray().put(songObj).put(tier)) as? JSONObject
-        }.getOrNull() ?: runCatching {
-            currentCoroutineContext().ensureActive()
-            host.invoke(
-                sourceId,
-                "playback.audio@1",
-                "resolve",
-                JSONArray().put(songObj).put(JSONObject().put("quality", tier)),
-            ) as? JSONObject
-        }.getOrNull()
-        if (cand != null && cand.optBoolean("unavailable", false)) {
-            lastUnavailable = ResolvedAudioModel(
-                url = "",
-                qualityLabel = "暂不可播",
-                unavailable = true,
-                unavailableReason = cand.optCleanString("reason", "unavailable"),
-                unavailableMessage = cand.optCleanString("message").ifBlank { "$sourceName 暂不可播放该曲目" },
-                sourceName = sourceName,
-            )
-            continue
-        }
-        if (cand != null && cand.optString("url").trim().isNotEmpty()) {
-            resolvedTier = tier
-            res = cand
-            break
-        }
-    }
-    if (res == null) return lastUnavailable
-    val url = res.optString("url").trim()
-    if (url.isEmpty()) return lastUnavailable
-    val isTrial = res.isTrialAudio()
-    val q = res.resolvedQualityId(resolvedTier)
-    val br = if (res.has("bitrate")) res.optDouble("bitrate", 0.0) else null
-    val label = if (isTrial) "试听片段 · 30s" else MusicFormatters.formatQualityLabel(q, br)
-    val headers = linkedMapOf<String, String>()
-    res.optJSONObject("headers")?.let { hObj ->
-        val ks = hObj.keys()
-        while (ks.hasNext()) {
-            val k = ks.next()
-            val v = hObj.optString(k)
-            if (v.isNotEmpty()) headers[k] = v
-        }
-    }
-    val rawModel = ResolvedAudioModel(
-        url = url,
-        qualityLabel = label,
-        headers = headers,
-        isTrial = isTrial,
-        qualityId = q,
-        sourceName = sourceName,
-    )
-    val effDur = if (targetDurationMs > 0L) targetDurationMs else song.durationMs
-    currentCoroutineContext().ensureActive()
-    return validateResolvedAudioStream(rawModel, effDur) ?: lastUnavailable
-}
-
 suspend fun LocalPluginEngine.resolveLyrics(song: SongModel): Triple<String?, String?, String?> {
     val pair = findHostForSource(song.sourceId)
     if (pair != null) {
@@ -448,7 +261,8 @@ suspend fun LocalPluginEngine.fetchPlaylistDetail(
     val entity = JSONObject().put("id", playlistId).put("sourceId", rec.sourceId).put("name", name)
     val res = when {
         host.hasCapability(rec.sourceId, "catalog@1") -> runCatching {
-            host.invoke(rec.sourceId, "catalog@1", "getPlaylistDetail", JSONArray().put(entity)) as? JSONObject
+            pagedDetail(host, entity, "playlist")
+                ?: host.invoke(rec.sourceId, "catalog@1", "getPlaylistDetail", JSONArray().put(entity)) as? JSONObject
         }.getOrNull()
         host.hasCapability(rec.sourceId, "playlist@1") -> runCatching {
             host.invoke(rec.sourceId, "playlist@1", "getPlaylistDetail", JSONArray().put(playlistId)) as? JSONObject
@@ -487,23 +301,13 @@ suspend fun LocalPluginEngine.fetchAlbumDetail(
         val res = withTimeoutOrNull(ENGINE_FEED_TIMEOUT_MS) {
             runCatching {
                 val entity = JSONObject().put("id", albumId).put("sourceId", pair.first.sourceId).put("name", name).put("artist", artist)
-                pair.second.invoke(pair.first.sourceId, "catalog@1", "getAlbumDetail", JSONArray().put(entity)) as? JSONObject
+                pagedDetail(pair.second, entity, "album")
+                    ?: pair.second.invoke(pair.first.sourceId, "catalog@1", "getAlbumDetail", JSONArray().put(entity)) as? JSONObject
             }.getOrNull()
         }
         if (res != null) return parseAlbumDetailJson(res, pair.first.sourceId, albumId, name, artist)
     }
-    val others = enabledHosts().filter { !it.first.sourceId.equals(sourceId, true) && it.second.hasCapability(it.first.sourceId, "catalog@1") }
-    return coroutineScope {
-        others.map { (rec, host) ->
-            async(Dispatchers.IO) {
-                withTimeoutOrNull(ENGINE_FALLBACK_TIMEOUT_MS) {
-                    val entity = JSONObject().put("id", "").put("sourceId", rec.sourceId).put("name", name).put("artist", artist)
-                    val res = runCatching { host.invoke(rec.sourceId, "catalog@1", "getAlbumDetail", JSONArray().put(entity)) as? JSONObject }.getOrNull()
-                    res?.let { parseAlbumDetailJson(it, rec.sourceId, albumId, name, artist) }
-                }
-            }
-        }.awaitAll().firstOrNull { it != null }
-    }
+    return null
 }
 
 suspend fun LocalPluginEngine.fetchArtistDetail(sourceId: String, artistId: String, name: String): ArtistDetailModel? {
@@ -512,23 +316,13 @@ suspend fun LocalPluginEngine.fetchArtistDetail(sourceId: String, artistId: Stri
         val res = withTimeoutOrNull(ENGINE_FEED_TIMEOUT_MS) {
             runCatching {
                 val entity = JSONObject().put("id", artistId).put("sourceId", pair.first.sourceId).put("name", name)
-                pair.second.invoke(pair.first.sourceId, "catalog@1", "getArtistDetail", JSONArray().put(entity)) as? JSONObject
+                pagedDetail(pair.second, entity, "artist")
+                    ?: pair.second.invoke(pair.first.sourceId, "catalog@1", "getArtistDetail", JSONArray().put(entity)) as? JSONObject
             }.getOrNull()
         }
         if (res != null) return parseArtistDetailJson(res, pair.first.sourceId, artistId, name)
     }
-    val others = enabledHosts().filter { !it.first.sourceId.equals(sourceId, true) && it.second.hasCapability(it.first.sourceId, "catalog@1") }
-    return coroutineScope {
-        others.map { (rec, host) ->
-            async(Dispatchers.IO) {
-                withTimeoutOrNull(ENGINE_FALLBACK_TIMEOUT_MS) {
-                    val entity = JSONObject().put("id", "").put("sourceId", rec.sourceId).put("name", name)
-                    val res = runCatching { host.invoke(rec.sourceId, "catalog@1", "getArtistDetail", JSONArray().put(entity)) as? JSONObject }.getOrNull()
-                    res?.let { parseArtistDetailJson(it, rec.sourceId, artistId, name) }
-                }
-            }
-        }.awaitAll().firstOrNull { it != null }
-    }
+    return null
 }
 
 fun LocalPluginEngine.checkGithubReleaseUpdate(currentVersion: String, platform: String = "android"): AppUpdateInfoModel {

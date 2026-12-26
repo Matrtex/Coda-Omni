@@ -22,6 +22,7 @@ class LocalPluginEngine(
 ) {
     val preferences = PlatformPreferences(storage)
     internal val lxSources = LxRegistry(storage)
+    internal val playbackCache = PlaybackCache()
     private val hostMutex = Mutex()
     private val hosts = linkedMapOf<String, QuickJsPluginHost>()
     private val authInspectCache = ConcurrentHashMap<String, JSONObject>()
@@ -108,6 +109,7 @@ class LocalPluginEngine(
     private val pendingQr = mutableMapOf<String, QuickJsPluginHost>()
 
     private suspend fun retire(ids: Set<String>) {
+        playbackCache.invalidate()
         val obsolete = ids.flatMap { id ->
             authInspectCache.remove(id)
             listOfNotNull(hosts.remove(id), pendingQr.remove(id))
@@ -204,7 +206,7 @@ class LocalPluginEngine(
             reply.optCleanString("status") !in setOf("error", "failed", "expired", "denied")
     }
 
-    private fun loadAuthSession(sourceId: String): JSONObject? {
+    internal fun loadAuthSession(sourceId: String): JSONObject? {
         val raw = storage.getString("coda_plugin_auth_$sourceId")?.trim().orEmpty()
         if (raw.isEmpty()) return null
         return runCatching { JSONObject(raw) }.getOrNull()
@@ -217,6 +219,7 @@ class LocalPluginEngine(
         if (profile != null) obj.put("profile", profile)
         if (membership != null) obj.put("membership", membership)
         storage.putString("coda_plugin_auth_$sourceId", obj.toString())
+        playbackCache.invalidate()
     }
 
     suspend fun listPlatformAccounts(): List<PlatformAccountModel> = coroutineScope {
@@ -278,6 +281,7 @@ class LocalPluginEngine(
                     avatarUrl = DirectHttp.normalizeHttpsUrl(rawAvatar),
                     membershipLabel = mem?.optCleanString("label").orEmpty(),
                     qrChannels = channels,
+                    qualityCatalog = parseTrackQualitiesJson(null, rec.sourceId, rec.name, readPluginProfileJson(rec)),
                 )
             }
         }.awaitAll()
@@ -432,6 +436,7 @@ class LocalPluginEngine(
         val cred = extractCookieCredential(res).ifBlank { fallbackCredential }
         if (cred.isBlank()) return AuthActionResult(false, message = "未返回有效登录凭据，请重新授权")
         currentCoroutineContext().ensureActive()
+        playbackCache.invalidate()
         val restored = runCatching {
             host.invoke(sourceId, "auth@1", "restoreSession", JSONArray().put(JSONObject().put("cookie", cred)))
         }

@@ -31,6 +31,7 @@ internal fun SourceOptions(
     toggle: (PlatformAccountModel) -> Unit,
 ) {
     val id = source.sourceId
+    val tiers = source.qualityCatalog?.menuQualities ?: source.qualities
     var quality by remember(id) { mutableStateOf(prefs.quality(id)) }
     var show by remember(id) { mutableStateOf(false) }
     fun select(value: String) {
@@ -46,9 +47,9 @@ internal fun SourceOptions(
         }
         if (index < count - 1) TextButton({ move(id, index + 1) }, enabled = enabled) { Text("下移", color = spec.foregroundInk) }
         TextButton({ toggle(source) }, enabled = enabled) { Text(if (source.enabled) "停用" else "启用", color = spec.foregroundInk) }
-        if (source.qualities.isNotEmpty() || quality.isNotBlank()) {
-            val label = source.qualities.find { it.id == quality }?.label ?: "自动最高"
-            TextButton({ show = true }, enabled = enabled) { Text("优先音质 · $label", color = spec.foregroundInk) }
+        if (tiers.isNotEmpty() || quality.isNotBlank()) {
+            val label = tiers.find { it.id == quality }?.label ?: "自动最高"
+            TextButton({ quality = prefs.quality(id); show = true }, enabled = enabled) { Text("优先音质 · $label", color = spec.foregroundInk) }
         }
     }
     if (show) AlertDialog(
@@ -57,7 +58,7 @@ internal fun SourceOptions(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 TextButton({ select("") }) { Text("自动选择最高可用音质") }
-                source.qualities.forEach { tier ->
+                tiers.forEach { tier ->
                     TextButton({ select(tier.id) }, enabled = tier.available && tier.selectable) {
                         Text(listOf(tier.label, tier.tag, tier.reason.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "))
                     }

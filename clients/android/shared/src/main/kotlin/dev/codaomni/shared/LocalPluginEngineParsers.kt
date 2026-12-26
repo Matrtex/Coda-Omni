@@ -16,6 +16,16 @@ internal fun songToPluginJson(song: SongModel): JSONObject = JSONObject()
     .put("durationMs", song.durationMs)
     .put("coverUrl", song.coverUrl ?: "")
     .apply {
+        if (song.artistId.isNotEmpty()) put("artistId", song.artistId)
+        if (song.cid != 0L) put("cid", song.cid)
+        song.previewUrl?.let { put("previewUrl", it) }
+        // 数字 ID 与扩展字段按插件原类型回传，来源始终使用当前歌曲的来源。
+        song.pluginFieldsJson?.let { json ->
+            val fields = runCatching { JSONObject(json) }.getOrNull() ?: return@let
+            for (key in fields.keys()) {
+                if (key != "sourceId" && (key != "id" || fields.optString(key) == song.id)) put(key, fields.get(key))
+            }
+        }
         if (!song.extraJson.isNullOrBlank()) {
             runCatching {
                 val data = JSONObject(song.extraJson)
@@ -44,6 +54,14 @@ internal fun parsePluginSong(s: JSONObject, fallbackSource: String): SongModel {
         ?: ""
     val dataObj = s.optJSONObject("data") ?: JSONObject()
     s.optCleanStringOrNull("lxSource")?.let { dataObj.put("lxSource", it) }
+    val fields = JSONObject()
+    for (key in s.keys()) {
+        when (key) {
+            "sourceId", "title", "durationMs", "coverUrl", "data", "coverReferer" -> continue
+            "id" -> if (s.opt(key) !is Number) continue
+        }
+        fields.put(key, s.get(key))
+    }
     return SongModel(
         id = s.optCleanString("id"),
         sourceId = s.optCleanString("sourceId", fallbackSource),
@@ -55,6 +73,9 @@ internal fun parsePluginSong(s: JSONObject, fallbackSource: String): SongModel {
         artistId = s.optCleanString("artistId"),
         albumId = s.optCleanString("albumId", albumObj?.optCleanString("id").orEmpty()),
         extraJson = dataObj.takeIf { it.length() > 0 }?.toString(),
+        pluginFieldsJson = fields.takeIf { it.length() > 0 }?.toString(),
+        previewUrl = s.optCleanStringOrNull("previewUrl"),
+        cid = s.optLong("cid"),
         coverReferer = s.optCleanStringOrNull("coverReferer"),
     )
 }

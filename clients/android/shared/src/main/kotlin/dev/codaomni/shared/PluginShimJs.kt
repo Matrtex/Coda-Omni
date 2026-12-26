@@ -488,8 +488,19 @@ internal object PluginShimJs {
       return JSON.stringify({ ok: { songs: trio[0] || { items: [] }, artists: trio[1] || { items: [] }, albums: trio[2] || { items: [] } } });
     }
     var fn = cap[method];
+    if (capability === 'playback.audio@1' && method === 'getAudioSource' &&
+        typeof fn !== 'function' && typeof cap.resolve === 'function') {
+      fn = cap.resolve;
+      args = [args[0], { quality: args[1] }];
+    }
     if (typeof fn !== 'function') throw new Error('能力未实现方法: ' + capability + '.' + method);
-    var result = await Promise.resolve(fn.apply(cap, args));
+    var result;
+    try {
+      result = await Promise.resolve(fn.apply(cap, args));
+    } catch (e) {
+      if (capability !== 'playback.audio@1' || method === 'getTrackQualities') throw e;
+      result = { unavailable: true, reason: e && (e.reason || e.code), message: (e && e.message) || String(e) };
+    }
     return JSON.stringify({ ok: result === undefined ? null : result });
   };
 

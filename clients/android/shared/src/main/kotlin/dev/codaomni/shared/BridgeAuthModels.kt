@@ -49,6 +49,7 @@ data class PlatformAccountModel(
     val sessionError: String? = null,
     val installedVersion: String = "",
     val qualities: List<QualityTierOption> = emptyList(),
+    val qualityCatalog: TrackQualitiesModel? = null,
 )
 
 data class AuthActionResult(
@@ -175,11 +176,13 @@ suspend fun BridgeApiClient.fetchAuthSummary(): List<PlatformAccountModel> = wit
                             avatarUrl = DirectHttp.normalizeHttpsUrl(rawAvatar),
                             membershipLabel = mem?.optCleanString("label").orEmpty(),
                             qrChannels = channels,
+                            qualityCatalog = parseTrackQualitiesJson(src, srcId),
                         ),
                     )
                 }
             }
         }.getOrDefault(emptyList())
+        updateRemoteAccounts(remote)
         return@withContext pluginEngine.preferences.sorted(remote) { it.sourceId }
     }
     pluginEngine.listPlatformAccounts()

@@ -71,6 +71,8 @@ object OemPlaybackBridge {
     @Volatile
     var currentAudioHeaders: Map<String, String> = emptyMap()
 
+    internal var switchStream: (suspend (MediaItem, Map<String, String>, () -> Boolean) -> Boolean)? = null
+
     fun pushArtwork(mediaId: String, bytes: ByteArray) {
         onUpdateArtwork?.invoke(mediaId, bytes)
     }
