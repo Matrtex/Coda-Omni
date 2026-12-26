@@ -231,8 +231,7 @@ mod tests {
         assert!(invalid_null.get("popularity").is_none());
     }
 
-    #[tokio::test]
-    async fn library_like_handles_auth_unsupported_and_cache_invalidation() {
+    async fn install_like_fixture() -> (Arc<BridgeState>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!(
             "coda-bridge-like-test-{}",
             uuid::Uuid::new_v4().simple()
@@ -251,7 +250,8 @@ mod tests {
                 "main": "index.js",
                 "sources": [
                     {"id": "demo", "name": "Demo"},
-                    {"id": "readonly", "name": "ReadOnly"}
+                    {"id": "readonly", "name": "ReadOnly"},
+                    {"id": "invalid", "name": "Invalid"}
                 ]
             }"#,
         )
@@ -264,6 +264,7 @@ mod tests {
                     id: "demo",
                     name: "Demo",
                     capabilities: {
+                        "auth@1": { restoreSession() {} },
                         "library@1": {
                             setLiked(song, liked) {
                                 if (song && song.id === "reject") {
@@ -278,9 +279,18 @@ mod tests {
                     id: "readonly",
                     name: "ReadOnly",
                     capabilities: {
+                        "auth@1": { restoreSession() {} },
                         "library@1": {
                             getLikedSongs() { return { items: [] }; }
                         }
+                    }
+                });
+                coda.sources.register({
+                    id: "invalid",
+                    name: "Invalid",
+                    capabilities: {
+                        "auth@1": { restoreSession() {} },
+                        "library@1": { setLiked: true }
                     }
                 });
             };
@@ -293,6 +303,55 @@ mod tests {
             .await
             .unwrap();
         assert!(rec.active, "{:?}", rec.last_error);
+        (st, dir)
+    }
+
+    #[tokio::test]
+    async fn auth_summary_reports_callable_set_liked_per_source() {
+        use crate::domain::models::PluginEnableMode;
+        use crate::http::auth::get_auth_summary;
+
+        let (st, dir) = install_like_fixture().await;
+        for id in ["demo", "readonly", "invalid"] {
+            st.auth_store.save(
+                id,
+                HashMap::from([("cookie".to_string(), "sid=test".to_string())]),
+                None,
+                None,
+            );
+        }
+        let summary = || async {
+            let response = get_auth_summary(State(st.clone())).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = to_bytes(response.into_body(), 1 << 16).await.unwrap();
+            let data: Value = serde_json::from_slice(&bytes).unwrap();
+            data["platforms"].as_array().unwrap().clone()
+        };
+        let rows = summary().await;
+        assert_eq!(rows.len(), 3);
+        for (id, writable) in [("demo", true), ("readonly", false), ("invalid", false)] {
+            let row = rows.iter().find(|row| row["source"]["id"] == id).unwrap();
+            assert_eq!(row["auth"]["loggedIn"], true);
+            assert_eq!(row["auth"]["hasLibrary"], true);
+            assert_eq!(row["auth"]["supportsSetLiked"], writable);
+        }
+
+        st.plugin_manager
+            .set_plugin_mode("demo-like-plugin", PluginEnableMode::Disabled)
+            .await
+            .unwrap();
+        let disabled = summary().await;
+        assert_eq!(disabled.len(), 3);
+        for row in disabled {
+            assert_eq!(row["auth"]["enabled"], false);
+            assert_eq!(row["auth"]["supportsSetLiked"], false);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn library_like_handles_auth_unsupported_and_cache_invalidation() {
+        let (st, dir) = install_like_fixture().await;
 
         let call = |source_id: &str, song_id: &str, liked: bool| {
             let st_c = st.clone();
