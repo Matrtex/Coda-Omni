@@ -38,7 +38,7 @@ internal fun parsePluginSong(s: JSONObject, fallbackSource: String): SongModel {
         ?: s.optCleanStringOrNull("albumName")
         ?: (s.opt("album") as? String)?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }
         ?: ""
-    val dataObj = s.optJSONObject("data")
+    val dataObj = s.optJSONObject("data") ?: s.optJSONObject("extra")
     return SongModel(
         id = s.optCleanString("id"),
         sourceId = s.optCleanString("sourceId", fallbackSource),

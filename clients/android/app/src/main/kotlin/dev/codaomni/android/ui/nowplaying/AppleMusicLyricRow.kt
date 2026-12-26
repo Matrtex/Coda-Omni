@@ -40,6 +40,23 @@ import dev.codaomni.shared.LyricLineModel
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
+// 按字符簇分色，避免样式边界切开代理对、组合字与连字表情。
+internal fun lyricBoundaries(text: String): List<Pair<Int, Int>> {
+    val iterator = java.text.BreakIterator.getCharacterInstance()
+    iterator.setText(text)
+    return buildList {
+        var start = iterator.first()
+        var end = iterator.next()
+        while (end != java.text.BreakIterator.DONE) {
+            if (end == text.length || (text[end - 1] != '\u200D' && text[end] != '\u200D')) {
+                add(start to end)
+                start = end
+            }
+            end = iterator.next()
+        }
+    }
+}
+
 /** 严格单调递增的逐字软边亮度函数：与 Windows 端 1:1 对齐，彻底消除切字边界闪暗。 */
 internal fun computeMonotonicCharAlpha(charIndex: Int, cursorPos: Float, totalChars: Int): Float {
     if (totalChars <= 0 || cursorPos <= 0.005f) return 0.38f
@@ -130,7 +147,7 @@ internal fun AppleMusicLyricRow(
     val dist = if (focusIndex >= 0) abs(idx - focusIndex) else idx
 
     val targetScale = when {
-        isFocused -> 1.06f
+        isFocused -> 1f
         dist == 1 -> 0.96f
         else -> 0.93f
     }
@@ -189,7 +206,7 @@ internal fun AppleMusicLyricRow(
     // 仅当前演唱行内部启用 60fps 本地时钟平滑插值，零影响父页面重组频率
     var smoothCharCursor by remember(line.startMs, line.text) { mutableFloatStateOf(0f) }
     LaunchedEffect(isSingingActive, isPlaying, positionMs, lyricOffsetMs, cursor) {
-        if (!isSingingActive) return@LaunchedEffect
+        if (!isSingingActive || line.words.isEmpty()) return@LaunchedEffect
         val basePos = positionMs
         val anchorFrameMs = withFrameMillis { it }
         smoothCharCursor = computeLineCharCursor(line, cursor, basePos, lyricOffsetMs)
@@ -237,14 +254,15 @@ internal fun AppleMusicLyricRow(
             )
             .padding(vertical = 3.dp),
     ) {
-        if (isSingingActive) {
+        if (isSingingActive && line.words.isNotEmpty()) {
             val fullText = line.text
             val totalChars = fullText.length
+            val boundaries = remember(fullText) { lyricBoundaries(fullText) }
             val annotated = buildAnnotatedString {
-                for (i in 0 until totalChars) {
+                for ((i, end) in boundaries) {
                     val chAlpha = computeMonotonicCharAlpha(i, smoothCharCursor, totalChars)
                     withStyle(SpanStyle(color = Color.White.copy(alpha = chAlpha))) {
-                        append(fullText[i])
+                        append(fullText, i, end)
                     }
                 }
             }

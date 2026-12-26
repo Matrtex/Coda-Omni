@@ -263,24 +263,7 @@ private fun CodaOmniAndroidApp(
         onConsumeExternalAudio()
     }
 
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        uris.forEachIndexed { idx, uri ->
-            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "本地音轨 ${idx + 1}"
-            localTracks.add(
-                0,
-                SongModel(
-                    id = "android-${System.currentTimeMillis()}-$idx",
-                    sourceId = "local",
-                    title = name.substringBeforeLast('.'),
-                    artistText = "本机音频",
-                    localUri = uri.toString(),
-                ),
-            )
-        }
-        if (uris.isNotEmpty()) {
-            playback.showToast("已导入 ${uris.size} 首本机音频")
-        }
-    }
+    val importLocalAudio = rememberAudioImport(playback) { localTracks.addAll(0, it) }
 
     val navTabs = remember {
         listOf(
@@ -446,7 +429,7 @@ private fun CodaOmniAndroidApp(
                     onAuthChanged = { source ->
                         scope.launch { refreshEngineData(true, changedSource = source, resetAccounts = source == null) }
                     },
-                    onImportLocalAudio = { audioPicker.launch(arrayOf("audio/*")) },
+                    onImportLocalAudio = importLocalAudio,
                     onRefreshAll = { scope.launch { refreshEngineData(forceRefresh = true) } },
                     onPushSync = {
                         scope.launch {
@@ -495,7 +478,7 @@ private fun CodaOmniAndroidApp(
                     onAddToQueue = { song -> playback.addToQueue(song) },
                     onShowToast = { msg -> playback.showToast(msg) },
                     onOpenPlatforms = { activeTab = "plugins"; profileSubpage = ProfileSubpage.PLATFORM_MANAGER },
-                    onImportLocalAudio = { audioPicker.launch(arrayOf("audio/*")) },
+                    onImportLocalAudio = importLocalAudio,
                 )
             }
                     }

@@ -7,7 +7,6 @@ import android.graphics.Matrix
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -23,12 +22,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -55,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,13 +80,13 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.codaomni.android.ui.components.CodaSfGlyph
-import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.FluidColors
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
@@ -287,7 +284,7 @@ private val AndroidFilmGrainTile: ImageBitmap by lazy {
     Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
-/** iOS 26 晶透水滴进度条：按压或拖拽时轨道弹性膨大并浮现晶透高光水滴。 */
+/** 轻触和拖动共用一条手势链，预览期间显示圆点，正常松开时提交一次。 */
 @Composable
 internal fun FluidThinScrubber(
     fraction: Float,
@@ -295,32 +292,34 @@ internal fun FluidThinScrubber(
     trackFillColor: Color = Color.White.copy(alpha = 0.94f),
     onScrubStartOrMove: (Float) -> Unit,
     onScrubEnd: (Float) -> Unit,
+    onCancel: () -> Unit,
 ) {
+    val preview by rememberUpdatedState(onScrubStartOrMove)
+    val commit by rememberUpdatedState(onScrubEnd)
+    val cancelPreview by rememberUpdatedState(onCancel)
     val density = LocalDensity.current
     var widthPx by remember { mutableFloatStateOf(1f) }
     var currentFrac by remember { mutableFloatStateOf(fraction) }
     var isPressing by remember { mutableStateOf(false) }
-    var isDragging by remember { mutableStateOf(false) }
 
-    val interacting = isPressing || isDragging
     val trackHeight by animateDpAsState(
-        targetValue = if (interacting) 8.dp else 4.5.dp,
+        targetValue = if (isPressing) 8.dp else 4.5.dp,
         animationSpec = spring(dampingRatio = 0.70f, stiffness = 460f),
         label = "scrubberHeight",
     )
     val thumbScale by animateFloatAsState(
-        targetValue = if (interacting) 1f else 0f,
+        targetValue = if (isPressing) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = 440f),
         label = "dropletScale",
     )
     val thumbAlpha by animateFloatAsState(
-        targetValue = if (interacting) 1f else 0f,
+        targetValue = if (isPressing) 1f else 0f,
         animationSpec = tween(140),
         label = "dropletAlpha",
     )
 
     val safeFrac = fraction.coerceIn(0f, 1f)
-    val dropletWidth = 24.dp
+    val dropletWidth = 14.dp
     val dropletHeight = 14.dp
     val dropletWidthPx = with(density) { dropletWidth.toPx() }
     val dropletOffsetX = (safeFrac * widthPx - dropletWidthPx * 0.5f)
@@ -329,43 +328,35 @@ internal fun FluidThinScrubber(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(26.dp)
+            .height(32.dp)
+            .semantics { contentDescription = "播放进度" }
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = { offset ->
-                        isPressing = true
-                        currentFrac = (offset.x / widthPx).coerceIn(0f, 1f)
-                        tryAwaitRelease()
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    isPressing = true
+                    currentFrac = (down.position.x / widthPx).coerceIn(0f, 1f)
+                    preview(currentFrac)
+                    var released = false
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed) break
+                            currentFrac = (change.position.x / widthPx).coerceIn(0f, 1f)
+                            change.consume()
+                            if (!change.pressed) {
+                                released = true
+                                commit(currentFrac)
+                                break
+                            }
+                            preview(currentFrac)
+                        }
+                    } finally {
                         isPressing = false
-                    },
-                    onTap = { offset ->
-                        val f = (offset.x / widthPx).coerceIn(0f, 1f)
-                        onScrubEnd(f)
-                    },
-                )
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        isDragging = true
-                        currentFrac = (offset.x / widthPx).coerceIn(0f, 1f)
-                        onScrubStartOrMove(currentFrac)
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        currentFrac = (change.position.x / widthPx).coerceIn(0f, 1f)
-                        onScrubStartOrMove(currentFrac)
-                    },
-                    onDragEnd = {
-                        isDragging = false
-                        onScrubEnd(currentFrac)
-                    },
-                    onDragCancel = {
-                        isDragging = false
-                        onScrubEnd(currentFrac)
-                    },
-                )
+                        if (!released) cancelPreview()
+                    }
+                }
             },
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -374,7 +365,7 @@ internal fun FluidThinScrubber(
                 .fillMaxWidth()
                 .height(trackHeight)
                 .clip(IosSquircleShape(99.dp))
-                .background(if (interacting) trackBgColor.copy(alpha = (trackBgColor.alpha + 0.10f).coerceAtMost(1f)) else trackBgColor),
+                .background(if (isPressing) trackBgColor.copy(alpha = (trackBgColor.alpha + 0.10f).coerceAtMost(1f)) else trackBgColor),
         ) {
             Box(
                 modifier = Modifier
@@ -404,75 +395,26 @@ internal fun FluidThinScrubber(
                         spotColor = Color.Black.copy(alpha = 0.45f),
                     )
                     .clip(dropletShape)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.96f),
-                                Color(0xFFE5EEFF).copy(alpha = 0.80f),
-                            ),
-                        ),
-                    )
-                    .border(0.9.dp, Color.White.copy(alpha = 0.92f), dropletShape),
+                    .background(Color.White),
             )
         }
     }
 }
 
-/** 音质胶囊触发按钮：展示当前实时音质标签与弹性旋转箭头。 */
+/** 仅在存在可选档位时为音质文字提供点击入口。 */
 @Composable
 internal fun QualityPillTrigger(
     qualityLabel: String,
-    expanded: Boolean,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val chevronAngleState = animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        visibilityThreshold = 0.2f,
-        label = "qualityChevron",
+    Text(
+        qualityLabel.ifBlank { "当前音质" }, color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp,
+        modifier = modifier.then(
+            if (onClick == null) Modifier else Modifier.clickable(onClickLabel = "切换播放音质", onClick = onClick),
+        ).padding(vertical = 12.dp),
+        maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressGlowState = animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
-        visibilityThreshold = 0.001f,
-        label = "qualityPressGlow",
-    )
-    Row(
-        modifier = modifier
-            .iosLiquidGlass(
-                cornerRadius = 99.dp,
-                tintAlpha = if (expanded) 0.42f else 0.24f,
-                elevation = 4.dp,
-                isLight = false,
-                pressGlowProvider = { pressGlowState.value },
-            )
-            .then(if (onClick == null) Modifier else Modifier.clickable(interaction, null, onClick = onClick))
-            .padding(start = 11.dp, end = if (onClick == null) 11.dp else 7.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            text = qualityLabel.ifBlank { "当前音质" },
-            color = Color.White.copy(alpha = 0.92f),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (onClick != null) {
-            CodaSfIcon(
-                glyph = CodaSfGlyph.ChevronDown,
-                contentDescription = "切换播放音质",
-                tint = Color.White.copy(alpha = 0.84f),
-                size = 11.dp,
-                modifier = Modifier.graphicsLayer { rotationZ = chevronAngleState.value },
-            )
-        }
-    }
 }
 
 /** 音质胶囊正上方弹性展开的动态液态玻璃音质选择器（按来源平台能力目录动态渲染）。 */

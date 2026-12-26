@@ -2,6 +2,8 @@
 
 package dev.codaomni.shared
 
+import org.json.JSONObject
+
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -226,8 +228,13 @@ class SharedCoreTests {
                         path == "/api/recommend" -> "{\"tracks\":[{\"id\":\"r1\",\"sourceId\":\"demo-a\",\"title\":\"推荐曲\",\"artists\":[{\"name\":\"测试歌手\"}]}],\"playlists\":[{\"id\":\"pl1\",\"sourceId\":\"demo-a\",\"sourceName\":\"演示平台\",\"name\":\"每日推荐歌单\",\"coverUrl\":\"http://example.com/pl.jpg\",\"trackCount\":30,\"isPersonalized\":true}],\"albums\":[{\"id\":\"al1\",\"sourceId\":\"demo-a\",\"name\":\"示例专辑\",\"artistName\":\"测试歌手\",\"coverUrl\":\"http://example.com/al.jpg\",\"publishDate\":\"2026-01-01\",\"trackCount\":10}]}"
                         path == "/api/sources/demo-a/library" -> "{\"playlists\":[{\"id\":\"u1\",\"sourceId\":\"demo-a\",\"sourceName\":\"演示平台\",\"name\":\"我的红心歌单\",\"trackCount\":42,\"isCloud\":true}]}"
                         path == "/api/detail" -> "{\"detail\":{\"tracks\":[{\"id\":\"d1\",\"sourceId\":\"demo-a\",\"title\":\"歌单首曲\",\"artists\":[{\"name\":\"测试歌手\"}]}]}}"
+                        path == "/api/lyrics/resolve" ->
+                            """{"lyrics":{"main":"[00:01]行词","qrc":{"text":"[1000,500]桥(1000,500)"},"trans":"[00:01]译"}}"""
                         path == "/api/comments" -> {
                             lastCommentReq.set(reqBody)
+                            if (JSONObject(reqBody).optBoolean("countOnly")) {
+                                """{"total":61,"supported":true,"matchedSourceId":"demo-b","items":[]}"""
+                            } else
                             "{\"total\":22000,\"items\":[{\"id\":\"c1\",\"content\":\"评论不错\",\"likedCount\":12,\"user\":{\"nickname\":\"评委\",\"avatarUrl\":\"http://example.com/a.jpg\"}}]}"
                         }
                         path == "/api/sync" && method == "PUT" -> {
@@ -265,6 +272,18 @@ class SharedCoreTests {
             assertEquals(42, userPlaylists.firstOrNull()?.trackCount)
             val detailTracks = client.fetchPlaylistDetail("demo-a", "pl1", "每日推荐歌单")
             assertEquals("歌单首曲", detailTracks.firstOrNull()?.title)
+            val resolvedLyrics = client.loadLyricPayload(rec[0]).parse().single()
+            assertEquals("桥", resolvedLyrics.words.single().text)
+            assertEquals("译", resolvedLyrics.translation)
+            val count = client.fetchCommentPage(rec[0].copy(extraJson = """{"key":7}"""), countOnly = true)
+            val countRequest = JSONObject(lastCommentReq.get())
+            assertTrue(countRequest.getBoolean("countOnly"))
+            assertEquals(1, countRequest.getInt("limit"))
+            assertEquals(7, countRequest.getJSONObject("song").getJSONObject("data").getInt("key"))
+            assertEquals("demo-b", count.matchedSourceId)
+            assertEquals(61L, count.total)
+            client.fetchCommentPage(rec[0], "latest", offset = 50)
+            assertEquals(50, JSONObject(lastCommentReq.get()).getInt("offset"))
             val (latestCmts, totalCmts) = client.fetchCommentsWithTotal(rec[0], "latest")
             assertEquals(22_000L, totalCmts)
             assertEquals("https://example.com/a.jpg", latestCmts.firstOrNull()?.avatarUrl)
@@ -356,9 +375,14 @@ class SharedCoreTests {
                         return { url: 'https://cdn.example.invalid/' + song.id + '.' + q + '.flac', quality: q, bitrate: 999000, isTrial: false };
                       }
                     },
+                    'lyrics@1': {
+                      getLyrics: async function () {
+                        return { lrc: '[00:01]行词', yrc: '[1000,500](1000,500,0)字', tlyric: { text: '[00:01]译' } };
+                      }
+                    },
                     'coda.comments@1': {
                       getComments: async function (song, sort, off, lim) {
-                        return { total: 12800, items: [{ id: 'c1', content: sort + ':' + song.id + ':' + lim, likedCount: 88, user: { nickname: '听友丙' } }] };
+                        return { total: lim === 1 ? 61 : 12800, items: [{ id: String(off), content: sort + ':' + song.id + ':' + lim, likedCount: 88, user: { nickname: '听友丙' } }] };
                       }
                     },
                     'catalog@1': {
@@ -418,6 +442,15 @@ class SharedCoreTests {
         assertNotNull(audio)
         assertEquals("https://cdn.example.invalid/s200.lossless.flac", audio!!.url)
 
+        val directLyrics = engine.loadLyricPayload(found[0]).parse().single()
+        assertEquals("字", directLyrics.words.single().text)
+        assertEquals("译", directLyrics.translation)
+        val directCount = engine.commentPage(found[0], CommentQuery("hot", 0, true), false, null)
+        assertEquals(61L, directCount.total)
+        assertTrue(directCount.items.isEmpty())
+        val directMore = engine.commentPage(found[0], CommentQuery("latest", 25, false), false, null)
+        assertEquals("25", directMore.items.single().id)
+        assertEquals("latest:s200:25", directMore.items.single().content)
         val (cmts, total) = engine.fetchCommentsWithTotal(found[0], "latest")
         assertEquals(12_800L, total)
         assertTrue(cmts.first().content.startsWith("latest:s200:"))

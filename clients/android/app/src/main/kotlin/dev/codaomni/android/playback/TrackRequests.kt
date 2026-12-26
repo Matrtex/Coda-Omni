@@ -27,6 +27,7 @@ internal class TrackRequests(
         qualities: suspend () -> Unit,
         lyrics: suspend () -> Unit,
         loadComments: suspend () -> Boolean,
+        onReady: () -> Unit = {},
     ) {
         val skipping = resolving && !local
         cancel()
@@ -47,10 +48,11 @@ internal class TrackRequests(
 
             // 单插件共用串行沙盒。给连续切歌留一个短窗口，避免为路过的歌曲排队。
             if (!local) wait(150L)
-            readComments = loadComments
-            requestComments()
-            if (!local) launch { qualities() }
             launch { lyrics() }
+            if (!local) launch { qualities() }
+            readComments = loadComments
+            onReady()
+            requestComments()
         }
     }
 

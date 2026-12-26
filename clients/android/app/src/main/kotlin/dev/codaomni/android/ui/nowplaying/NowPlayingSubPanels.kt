@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -54,9 +57,10 @@ import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.iosLiquidGlass
 import dev.codaomni.shared.LyricCursorModel
 import dev.codaomni.shared.LyricLineModel
-import kotlinx.coroutines.delay
+import dev.codaomni.shared.LyricStatus
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private val AppleScrollEase = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
@@ -83,11 +87,11 @@ private fun shouldDefaultCenterLyrics(lyrics: List<LyricLineModel>): Boolean {
 @Composable
 internal fun NowPlayingLyricsPanel(
     lyrics: List<LyricLineModel>,
+    status: LyricStatus,
     cursor: LyricCursorModel,
     isPlaying: Boolean,
     lyricOffsetMs: Long,
     positionMs: Long = -1L,
-    showTools: Boolean = true,
     onAdjustLyricOffset: (Long) -> Unit,
     onSeek: (Long) -> Unit,
 ) {
@@ -95,8 +99,8 @@ internal fun NowPlayingLyricsPanel(
     val listState = rememberLazyListState()
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
     var viewportHeightPx by remember { mutableIntStateOf(0) }
-    var manualFocusIndex by remember { mutableStateOf<Int?>(null) }
-    var userScrollActive by remember { mutableStateOf(false) }
+    var manualFocusIndex by remember(lyrics) { mutableStateOf<Int?>(null) }
+    var userScrollActive by remember(lyrics) { mutableStateOf(false) }
     var isProgrammaticScroll by remember { mutableStateOf(false) }
     var hasInitialPositioned by remember(lyrics) { mutableStateOf(false) }
     var lastAutoScrolledIndex by remember(lyrics) { mutableIntStateOf(-1) }
@@ -120,9 +124,11 @@ internal fun NowPlayingLyricsPanel(
         with(density) { (if (viewportHeightPx > 0) viewportHeightPx * 0.24f else 110.dp.toPx()).toDp().coerceIn(72.dp, 180.dp) }
     }
     val bottomPadDp = remember(viewportHeightPx, density) {
-        with(density) { (if (viewportHeightPx > 0) viewportHeightPx * 0.42f else 180.dp.toPx()).toDp().coerceIn(140.dp, 300.dp) }
+        with(density) { (if (viewportHeightPx > 0) viewportHeightPx * 0.73f else 180.dp.toPx()).toDp().coerceAtLeast(100.dp) }
     }
 
+    // LazyColumn 的项坐标不含顶部留白，手动与自动定位使用同一个基准。
+    val focalInList = focalOffsetPx - with(density) { topPadDp.roundToPx() }
     suspend fun scrollLineToFocal(targetIdx: Int, instant: Boolean) {
         if (targetIdx !in lyrics.indices) return
         val layoutInfo = listState.layoutInfo
@@ -130,9 +136,9 @@ internal fun NowPlayingLyricsPanel(
         isProgrammaticScroll = true
         try {
             if (instant) {
-                listState.scrollToItem(index = targetIdx, scrollOffset = -focalOffsetPx)
+                listState.scrollToItem(index = targetIdx, scrollOffset = -focalInList)
             } else if (visibleTarget != null) {
-                val delta = (visibleTarget.offset - focalOffsetPx).toFloat()
+                val delta = (visibleTarget.offset - focalInList).toFloat()
                 if (abs(delta) > 2f) {
                     listState.animateScrollBy(
                         value = delta,
@@ -142,9 +148,9 @@ internal fun NowPlayingLyricsPanel(
             } else {
                 val firstVisible = layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
                 if (abs(targetIdx - firstVisible) > 10) {
-                    listState.scrollToItem(index = targetIdx, scrollOffset = -focalOffsetPx)
+                    listState.scrollToItem(index = targetIdx, scrollOffset = -focalInList)
                 } else {
-                    listState.animateScrollToItem(index = targetIdx, scrollOffset = -focalOffsetPx)
+                    listState.animateScrollToItem(index = targetIdx, scrollOffset = -focalInList)
                 }
             }
         } finally {
@@ -178,19 +184,29 @@ internal fun NowPlayingLyricsPanel(
     }
 
     // 停止手动滑动 2.8 秒后丝滑弹回正在演唱行并重新合拢光学景深
+    val currentIndex by rememberUpdatedState(cursor.lineIndex)
     LaunchedEffect(listState.isScrollInProgress, isUserDragging, userScrollActive, manualFocusIndex, isPlaying) {
-        if (!listState.isScrollInProgress && !isUserDragging && userScrollActive && manualFocusIndex != null && isPlaying) {
+        if (!listState.isScrollInProgress && !isUserDragging && userScrollActive && isPlaying && lyrics.firstOrNull()?.synced == true) {
             delay(2_800L)
             userScrollActive = false
             manualFocusIndex = null
-            if (cursor.lineIndex in lyrics.indices) {
-                scrollLineToFocal(cursor.lineIndex, instant = false)
+            if (currentIndex in lyrics.indices) {
+                lastAutoScrolledIndex = currentIndex
+                scrollLineToFocal(currentIndex, instant = false)
             }
         }
     }
 
     // 首次进入歌词页或切换曲目时立即精准落位，切句时触发 Apple Music 水波级联与丝滑缓出滚动
-    LaunchedEffect(cursor.lineIndex, lyrics, viewportHeightPx) {
+    val geometry = remember(viewportHeightPx, lyricOffsetMs, showTranslation, centerAligned) { Any() }
+    var layoutKey by remember { mutableStateOf<Any?>(null) }
+    LaunchedEffect(cursor.lineIndex, lyrics, geometry) {
+        if (layoutKey != geometry) {
+            layoutKey = geometry
+            userScrollActive = false
+            manualFocusIndex = null
+            hasInitialPositioned = false
+        }
         val targetIdx = cursor.lineIndex.takeIf { it in lyrics.indices } ?: if (lyrics.isNotEmpty()) 0 else -1
         if (targetIdx < 0 || viewportHeightPx <= 0) return@LaunchedEffect
         if (manualFocusIndex != null || userScrollActive) return@LaunchedEffect
@@ -211,7 +227,7 @@ internal fun NowPlayingLyricsPanel(
             waveStepDelta = step
             waveNonce += 1
         }
-        scrollLineToFocal(targetIdx, instant = false)
+        scrollLineToFocal(targetIdx, instant = !isPlaying || step !in 1..3)
     }
 
     val focusIndex = manualFocusIndex ?: cursor.lineIndex
@@ -239,18 +255,18 @@ internal fun NowPlayingLyricsPanel(
                         blendMode = BlendMode.DstIn,
                     )
                 },
-            contentPadding = PaddingValues(top = topPadDp, bottom = bottomPadDp, start = 6.dp, end = 6.dp),
+            contentPadding = PaddingValues(top = topPadDp, bottom = bottomPadDp, start = 12.dp, end = 12.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             if (lyrics.isEmpty()) {
                 item {
                     Text(
-                        text = "暂无同步歌词",
+                        text = status.message,
                         color = Color.White.copy(alpha = 0.60f),
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(top = 64.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             } else {
@@ -276,7 +292,7 @@ internal fun NowPlayingLyricsPanel(
                         onTap = {
                             userScrollActive = false
                             manualFocusIndex = null
-                            onSeek(line.startMs)
+                            if (line.synced) onSeek((line.startMs - lyricOffsetMs).coerceAtLeast(0L))
                         },
                     )
                 }
@@ -285,7 +301,7 @@ internal fun NowPlayingLyricsPanel(
 
         // 歌词视口底部悬浮角标：翻译开关 + 居中/左对齐切换 + 偏移微调
         AnimatedVisibility(
-            visible = showTools,
+            visible = lyrics.firstOrNull()?.synced == true,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -294,9 +310,9 @@ internal fun NowPlayingLyricsPanel(
                 .padding(bottom = 6.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (hasAnyTranslation) {
                     Box(

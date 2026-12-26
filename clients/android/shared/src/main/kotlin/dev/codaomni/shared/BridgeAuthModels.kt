@@ -200,7 +200,7 @@ suspend fun BridgeApiClient.pollQrLogin(sourceId: String, key: String): QrPollMo
         if (remote != null) return@withContext remote
     }
     pluginEngine.pollQrLogin(sourceId, key)
-}
+}.also { if (it?.status in listOf("success", "confirmed", "authorized")) accountVersion.incrementAndGet() }
 
 suspend fun BridgeApiClient.cancelQrLogin(sourceId: String, key: String) = withContext(Dispatchers.IO) {
     if (remoteBridgeOnline) {
@@ -251,7 +251,7 @@ suspend fun BridgeApiClient.smsLoginDetailed(
         }.getOrElse { AuthActionResult(false, message = it.message ?: "短信登录失败") }
     }
     pluginEngine.smsLogin(sourceId, phone, code, countryCode)
-}
+}.also { if (it.ok) accountVersion.incrementAndGet() }
 
 suspend fun BridgeApiClient.smsLogin(
     sourceId: String,
@@ -279,7 +279,7 @@ suspend fun BridgeApiClient.passwordLogin(
         }.getOrElse { AuthActionResult(false, message = it.message ?: "密码登录失败") }
     }
     pluginEngine.passwordLogin(sourceId, account, password, countryCode)
-}
+}.also { if (it.ok) accountVersion.incrementAndGet() }
 
 suspend fun BridgeApiClient.cookieLogin(
     sourceId: String,
@@ -309,7 +309,7 @@ suspend fun BridgeApiClient.cookieLogin(
         }.getOrNull()
     }
     pluginEngine.cookieLogin(sourceId, cookie, authorization?.platform)
-}
+}.also { if (it != null) accountVersion.incrementAndGet() }
 
 suspend fun BridgeApiClient.logoutAuth(sourceId: String): Boolean = withContext(Dispatchers.IO) {
     runCatching {
@@ -322,7 +322,7 @@ suspend fun BridgeApiClient.logoutAuth(sourceId: String): Boolean = withContext(
             true
         }
     }.getOrDefault(false)
-}
+}.also { if (it) accountVersion.incrementAndGet() }
 
 suspend fun BridgeApiClient.togglePlatform(sourceId: String, enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
     if (remoteBridgeOnline) {

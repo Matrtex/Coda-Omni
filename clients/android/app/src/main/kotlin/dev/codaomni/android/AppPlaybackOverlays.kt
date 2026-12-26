@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -49,6 +50,12 @@ internal fun AppPlaybackOverlays(
         onGoHome = onGoHome,
     )
 
+    val feed = playback.commentFeed
+    DisposableEffect(feed, nowPlayingOpen) {
+        feed.showStage(nowPlayingOpen)
+        onDispose { feed.showStage(false) }
+    }
+
     var nowPlayingSession by remember { mutableIntStateOf(0) }
     LaunchedEffect(nowPlayingOpen) {
         if (nowPlayingOpen) nowPlayingSession += 1
@@ -74,7 +81,6 @@ internal fun AppPlaybackOverlays(
                 fluidColors = playback.fluidColors,
                 isPlaying = playback.isPlaying,
                 isLiked = library.likes.any { it.songKey == song.songKey },
-                loopMode = playback.loopMode,
                 positionMs = playback.positionMs,
                 durationMs = playback.durationMs,
                 preferredQuality = playback.currentQualityId,
@@ -83,14 +89,13 @@ internal fun AppPlaybackOverlays(
                 qualitySourceName = playback.qualitySourceName,
                 lyrics = playback.lyrics,
                 cursor = cursor,
+                lyricStatus = playback.lyricStatus,
                 lyricOffsetMs = playback.lyricOffsetMs,
                 queue = playback.allQueueTracks,
                 currentQueueIndex = playback.currentQueueIndex,
                 loopModeLabel = playback.loopModeLabel(),
-                comments = playback.comments,
-                commentTotalCount = playback.commentTotalCount,
-                commentSort = playback.commentSort,
-                commentsLoading = playback.commentsLoading,
+                comments = feed.state,
+                onMoreComments = feed::next,
                 sleepMinutesLeft = playback.sleepMinutesLeft,
                 onDismiss = onDismissNowPlaying,
                 onTogglePlay = { playback.togglePlayPause() },
@@ -100,9 +105,12 @@ internal fun AppPlaybackOverlays(
                 onCycleLoopMode = { playback.cycleLoopMode() },
                 onCycleSleepTimer = { playback.cycleSleepTimer() },
                 onSelectQuality = { qualityId -> playback.switchQuality(qualityId) },
-                onCommentsVisibilityChanged = playback::showComments,
-                onSwitchCommentSort = { sort -> playback.switchCommentSort(sort) },
-                onSubmitCommentNote = { note -> playback.submitLocalCommentNote(note) },
+                onCommentsVisibilityChanged = feed::showPanel,
+                onSwitchCommentSort = feed::sort,
+                onSubmitCommentNote = {
+                    feed.addNote(it)
+                    playback.showToast("已记录听歌随笔")
+                },
                 onAdjustLyricOffset = { playback.adjustLyricOffset(it) },
                 onSelectQueueIndex = { playback.selectQueueIndex(it) },
                 onMoveQueueIndex = { from, to -> playback.moveQueueItem(from, to) },

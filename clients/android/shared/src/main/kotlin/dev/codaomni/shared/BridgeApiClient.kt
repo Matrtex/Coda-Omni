@@ -4,6 +4,7 @@ package dev.codaomni.shared
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -359,56 +360,50 @@ class BridgeApiClient(
     suspend fun resolveAudio(song: SongModel, quality: String = "lossless"): Pair<String, String>? =
         resolveAudioFull(song, quality)?.let { it.url to it.qualityLabel }
 
-    suspend fun resolveLyrics(song: SongModel): Triple<String?, String?, String?> = withContext(Dispatchers.IO) {
-        if (remoteBridgeOnline) {
-            return@withContext runCatching {
-                val body = JSONObject().put("song", songToJson(song)).put("allowCommunityFallback", true)
-                val lyr = requestMedia("/api/lyrics/resolve", body).second.optJSONObject("lyrics")
-                    ?: return@runCatching Triple<String?, String?, String?>(null, null, null)
-                val lrc = lyr.optJSONObject("main")?.optString("text")?.ifBlank { null }
-                    ?: lyr.optString("lrc").ifBlank { null }
-                Triple(lrc, lyr.optString("translation").ifBlank { null }, lyr.optString("romanization").ifBlank { null })
-            }.getOrDefault(Triple(null, null, null))
-        }
-        pluginEngine.resolveLyrics(song)
+    suspend fun loadLyricPayload(song: SongModel): LyricPayload = withContext(Dispatchers.IO) {
+        if (!remoteBridgeOnline) return@withContext pluginEngine.loadLyricPayload(song)
+        val body = JSONObject().put("song", songToJson(song)).put("allowCommunityFallback", true)
+        val response = requestMedia("/api/lyrics/resolve", body).second
+        check(response.has("lyrics") && response.isNull("error") && response.optBoolean("ok", true)) { "歌词响应异常" }
+        LyricPayload.extract(response)
     }
+
+    suspend fun resolveLyrics(song: SongModel): Triple<String?, String?, String?> =
+        runCatching { loadLyricPayload(song) }.getOrElse {
+            currentCoroutineContext().ensureActive()
+            LyricPayload()
+        }.let { Triple(it.main, it.translation, it.romanization) }
 
     suspend fun fetchComments(song: SongModel): List<CommentItemModel> = fetchCommentsWithTotal(song, "hot").first
 
     suspend fun fetchCommentsWithTotal(song: SongModel, sort: String = "hot"): Pair<List<CommentItemModel>, Long> =
-        withContext(Dispatchers.IO) {
-            if (remoteBridgeOnline) {
-                return@withContext runCatching {
-                    val normalizedSort = if (sort.equals("latest", ignoreCase = true)) "latest" else "hot"
-                    val body = JSONObject()
-                        .put("song", songToJson(song))
-                        .put("sort", normalizedSort)
-                        .put("limit", 25)
-                        .put("offset", 0)
-                    val root = requestMedia("/api/comments", body).second
-                    val arr = root.optJSONArray("items") ?: return@runCatching emptyList<CommentItemModel>() to 0L
-                    val rawTotal = root.optLong("total", 0L).coerceAtLeast(0L)
-                    val items = buildList {
-                        for (i in 0 until arr.length()) {
-                            val row = arr.getJSONObject(i)
-                            val user = row.optJSONObject("user")
-                            add(
-                                CommentItemModel(
-                                    id = row.optString("id"),
-                                    nickname = user?.optString("nickname", "听友")?.ifBlank { "听友" } ?: "听友",
-                                    content = row.optString("content"),
-                                    likedCount = row.optInt("likedCount", 0),
-                                    avatarUrl = DirectHttp.normalizeHttpsUrl(user?.optString("avatarUrl")?.ifBlank { null }),
-                                    timeLabel = row.optString("timeStr", ""),
-                                ),
-                            )
-                        }
-                    }
-                    items to maxOf(rawTotal, items.size.toLong())
-                }.getOrDefault(emptyList<CommentItemModel>() to 0L)
-            }
-            pluginEngine.fetchCommentsWithTotal(song, sort)
+        fetchCommentPage(song, sort).let { it.items to (it.total ?: it.items.size.toLong()) }
+
+    internal val accountVersion = java.util.concurrent.atomic.AtomicLong()
+    val commentSession: String
+        get() = "$remoteBridgeOnline:$baseUrl:${accountVersion.get()}"
+
+    suspend fun fetchCommentPage(
+        song: SongModel,
+        sort: String = "hot",
+        offset: Int = 0,
+        countOnly: Boolean = false,
+        allowCrossSourceFallback: Boolean = true,
+        pinnedSource: String? = null,
+    ): CommentPage = withContext(Dispatchers.IO) {
+        val query = CommentQuery(if (sort.equals("latest", true)) "latest" else "hot", offset, countOnly)
+        val allowFallback = allowCrossSourceFallback && pinnedSource != song.sourceId
+        if (!remoteBridgeOnline) {
+            return@withContext pluginEngine.commentPage(song, query, allowFallback, pinnedSource)
         }
+        // POST 保留插件的扩展曲目标识，计数和正文使用同一路由。
+        val body = JSONObject().put("song", songToJson(song)).put("sort", query.sort)
+            .put("limit", query.limit).put("offset", query.offset)
+            .put("countOnly", countOnly).put("allowCrossSourceFallback", allowFallback)
+        val root = requestMedia("/api/comments", body).second
+        val source = root.optCleanString("matchedSourceId").ifBlank { root.optCleanString("sourceId", song.sourceId) }
+        parseCommentPage(root, query, source, baseUrl)
+    }
 
     suspend fun checkAppUpdate(currentVersion: String = "0.1.17", platform: String = "android"): AppUpdateInfoModel? =
         withContext(Dispatchers.IO) {

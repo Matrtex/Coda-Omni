@@ -21,7 +21,7 @@ class QualityPickerTest {
     @Test
     fun undeclaredQualityIsReadOnly() {
         rule.setContent {
-            QualityPillTrigger("本地原声", expanded = false, onClick = null)
+            QualityPillTrigger("本地原声", onClick = null)
             QualityPickerDropdown(true, "", onSelectQuality = { error("空目录不可切换") })
         }
         rule.onNodeWithText("本地原声").assertIsDisplayed().assertHasNoClickAction()
