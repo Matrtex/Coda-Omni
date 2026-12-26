@@ -2,9 +2,10 @@
 
 pub(crate) use super::media_match::{is_suspiciously_short_audio_bytes, score_cross_match_candidate};
 use super::media_quality::{
-    build_platform_quality_tiers, classify_unavailable_error, qualities_from_profile,
+    build_platform_quality_tiers, classify_unavailable_for_auth, qualities_from_profile,
+    sanitize_unplayable_message, sanitize_unplayable_message_for_auth,
 };
-use super::{ok, BridgeState};
+use super::BridgeState;
 use crate::domain::models::{extract_artist_text, PluginEnableMode};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -12,9 +13,9 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use super::playback_session::PlaybackSession;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Deserialize)]
 pub(crate) struct PlaybackBody {
@@ -24,24 +25,8 @@ pub(crate) struct PlaybackBody {
     allow_cross_source_fallback: bool,
     #[serde(rename = "allowQualityDowngrade")]
     allow_quality_downgrade: Option<bool>,
-}
-
-fn attach_proxy_ticket(st: &BridgeState, audio: &mut Value) {
-    let Some(obj) = audio.as_object_mut() else { return };
-    let Some(url) = obj.get("url").and_then(|v| v.as_str()).map(|s| s.to_string()) else { return };
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return;
-    }
-    let mut map: HashMap<String, String> = HashMap::new();
-    if let Some(hdrs) = obj.get("headers").and_then(|v| v.as_object()) {
-        for (k, v) in hdrs {
-            if let Some(s) = v.as_str() {
-                map.insert(k.clone(), s.to_string());
-            }
-        }
-    }
-    let ticket = st.proxy_tickets.issue(url, map);
-    obj.insert("proxiedUrl".to_string(), Value::String(format!("/api/proxy/audio?ticket={ticket}")));
+    #[serde(rename = "preferHighestAvailable")]
+    prefer_highest_available: Option<bool>,
 }
 
 fn is_trial_audio(audio: &Value) -> bool {
@@ -49,10 +34,14 @@ fn is_trial_audio(audio: &Value) -> bool {
 }
 
 const SINGLE_AUDIO_TIMEOUT_MS: u64 = 4_500;
+const OVERSEAS_AUDIO_TIMEOUT_MS: u64 = 8_500;
 const FALLBACK_SEARCH_TIMEOUT_MS: u64 = 2_800;
-const FALLBACK_RESOLVE_TIMEOUT_MS: u64 = 3_200;
-const AUDIO_HEAD_PROBE_TIMEOUT_MS: u64 = 1_800;
-const PLAYBACK_CACHE_TTL_SECS: u64 = 180;
+const FALLBACK_RESOLVE_TIMEOUT_MS: u64 = 3_000;
+const OVERSEAS_FALLBACK_RESOLVE_TIMEOUT_MS: u64 = 5_500;
+const AUDIO_HEAD_PROBE_TIMEOUT_MS: u64 = 1_200;
+const OVERSEAS_HEAD_PROBE_TIMEOUT_MS: u64 = 2_200;
+const MAX_TIERS_PER_PLAYBACK: usize = 4;
+
 
 enum AudioProbeStatus {
     Valid,
@@ -60,11 +49,32 @@ enum AudioProbeStatus {
     Unusable,
 }
 
-/// 轻量 HEAD 校验远端音频流：拦截返回「仅在某平台播放」语音提示（<280KB）或未标注试听的短片段，同时对不支持 HEAD/本地测例保持放行。
+fn classify_probe_headers(headers: &reqwest::header::HeaderMap, target_duration_ms: i64) -> AudioProbeStatus {
+    if let Some(ct) = headers.get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) {
+        let ct_low = ct.to_ascii_lowercase();
+        if ct_low.contains("mpegurl") || ct_low.contains("dash+xml") {
+            return AudioProbeStatus::Valid;
+        }
+        if ct_low.contains("text/html") || ct_low.contains("application/json") || ct_low.starts_with("text/") {
+            return AudioProbeStatus::Unusable;
+        }
+    }
+    let content_len = headers.get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok())
+        .and_then(|s| s.rsplit('/').next()).and_then(|s| s.trim().parse::<u64>().ok()).filter(|&n| n > 0)
+        .or_else(|| headers.get(reqwest::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok()))
+        .unwrap_or(0);
+    if content_len > 0 && is_suspiciously_short_audio_bytes(content_len, target_duration_ms) {
+        return if content_len < 280_000 { AudioProbeStatus::Unusable } else { AudioProbeStatus::TrialClip };
+    }
+    AudioProbeStatus::Valid
+}
+
+/// 轻量校验远端音频流：支持海外代理，并在 HEAD 返回 403/405 时改用 Range 0-1 探测，避免误杀仅允许 GET 的签名 CDN。
 async fn probe_audio_stream_validity(
     st: &BridgeState,
     audio: &Value,
     target_duration_ms: i64,
+    overseas: bool,
 ) -> AudioProbeStatus {
     if is_trial_audio(audio) {
         return AudioProbeStatus::TrialClip;
@@ -76,63 +86,60 @@ async fn probe_audio_stream_validity(
     if !lower.starts_with("http://") && !lower.starts_with("https://") {
         return AudioProbeStatus::Valid;
     }
-    if lower.contains("://127.0.0.1")
-        || lower.contains("://localhost")
-        || lower.contains(".example.")
+    if !crate::runtime::cookie_jar::is_safe_external_url(url) {
+        return AudioProbeStatus::Unusable;
+    }
+    if lower.contains(".example.")
         || lower.contains(".invalid")
         || lower.contains(".m3u8")
         || lower.contains(".mpd")
     {
         return AudioProbeStatus::Valid;
     }
-    let client = st.http_for_url(url);
-    let mut req = client
-        .head(url)
-        .header(
-            reqwest::header::USER_AGENT,
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        )
-        .timeout(Duration::from_millis(AUDIO_HEAD_PROBE_TIMEOUT_MS));
-    if let Some(hdrs) = audio.get("headers").and_then(|v| v.as_object()) {
-        for (k, v) in hdrs {
-            if let Some(s) = v.as_str() {
-                req = req.header(k.as_str(), s);
+    let client = st.network.client_for_plugin(overseas, url);
+    let timeout = Duration::from_millis(if overseas { OVERSEAS_HEAD_PROBE_TIMEOUT_MS } else { AUDIO_HEAD_PROBE_TIMEOUT_MS });
+    let apply_headers = |mut req: reqwest::RequestBuilder| {
+        req = req
+            .header(reqwest::header::USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+            .timeout(timeout);
+        if let Some(hdrs) = audio.get("headers").and_then(|v| v.as_object()) {
+            for (k, v) in hdrs {
+                if let Some(s) = v.as_str() {
+                    req = req.header(k.as_str(), s);
+                }
             }
         }
-    }
-    let Ok(resp) = req.send().await else {
+        req
+    };
+    let Ok(resp) = apply_headers(client.head(url)).send().await else {
         return AudioProbeStatus::Valid;
     };
     let code = resp.status().as_u16();
-    if matches!(code, 403 | 404 | 410) {
+    if matches!(code, 404 | 410) {
         return AudioProbeStatus::Unusable;
     }
-    if code >= 400 {
-        return AudioProbeStatus::Valid;
-    }
-    if let Some(ct) = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) {
-        let ct_low = ct.to_ascii_lowercase();
-        if ct_low.contains("mpegurl") || ct_low.contains("dash+xml") {
+    if matches!(code, 403 | 405) {
+        let Ok(range_resp) = apply_headers(client.get(url)).header(reqwest::header::RANGE, "bytes=0-1").send().await else {
             return AudioProbeStatus::Valid;
-        }
-        if ct_low.contains("text/html") || ct_low.contains("application/json") || ct_low.starts_with("text/") {
+        };
+        let rcode = range_resp.status().as_u16();
+        if matches!(rcode, 403 | 404 | 410) {
             return AudioProbeStatus::Unusable;
         }
+        return if rcode >= 400 { AudioProbeStatus::Valid } else { classify_probe_headers(range_resp.headers(), target_duration_ms) };
     }
-    let content_len = resp
-        .headers()
-        .get(reqwest::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(0);
-    if content_len > 0 && is_suspiciously_short_audio_bytes(content_len, target_duration_ms) {
-        return if content_len < 280_000 {
-            AudioProbeStatus::Unusable
-        } else {
-            AudioProbeStatus::TrialClip
-        };
+    if code >= 400 { AudioProbeStatus::Valid } else { classify_probe_headers(resp.headers(), target_duration_ms) }
+}
+
+fn bound_quality_tiers(mut tiers: Vec<String>) -> Vec<String> {
+    if tiers.len() > MAX_TIERS_PER_PLAYBACK {
+        let last = tiers.pop();
+        tiers.truncate(MAX_TIERS_PER_PLAYBACK - 1);
+        if let Some(tail) = last.filter(|t| !tiers.contains(t)) {
+            tiers.push(tail);
+        }
     }
-    AudioProbeStatus::Valid
+    tiers
 }
 
 async fn resolve_from_single_plugin(
@@ -141,6 +148,7 @@ async fn resolve_from_single_plugin(
     song: &Value,
     requested: &str,
     allow_downgrade: bool,
+    best_available: bool,
     target_duration_ms: i64,
 ) -> Result<Value, (&'static str, String)> {
     let Some(rt) = st.plugin_manager.get_source_runtime(source_id) else {
@@ -149,7 +157,19 @@ async fn resolve_from_single_plugin(
     if !rt.capabilities.iter().any(|c| c == "playback.audio@1") {
         return Err(("unavailable", format!("{} 未提供音频播放能力", rt.name)));
     }
-    let mut tiers = build_platform_quality_tiers(rt.profile.as_ref(), requested, allow_downgrade);
+    let logged_in = st.auth_store.get(source_id).is_some();
+    let mut tiers = if best_available {
+        let vip = st.auth_store.get(source_id).and_then(|s| s.membership)
+            .is_some_and(|membership| membership["isVip"] == true);
+        let candidates = super::media_quality::preferred_tiers(rt.profile.as_ref(), requested, vip);
+        if !vip && candidates.as_ref().is_some_and(Vec::is_empty)
+            && super::media_quality::preferred_tiers(rt.profile.as_ref(), requested, true).is_some_and(|v| !v.is_empty()) {
+            return Err(("vip_required", "该曲目需平台 VIP 权限".to_string()));
+        }
+        candidates.unwrap_or_else(|| build_platform_quality_tiers(None, requested, true))
+    } else {
+        build_platform_quality_tiers(rt.profile.as_ref(), requested, allow_downgrade)
+    };
     // 单曲可以声明平台静态目录之外的专属档位，显式切换时按单曲结果校验。
     if tiers.is_empty() && !allow_downgrade {
         let payload = super::media_quality::resolve_track_qualities_payload(st, source_id, song).await;
@@ -162,14 +182,24 @@ async fn resolve_from_single_plugin(
     if tiers.is_empty() {
         return Err(("quality_unsupported", format!("{} 当前曲目不支持所选音质", rt.name)));
     }
-    let effective_dur = if target_duration_ms > 0 {
-        target_duration_ms
-    } else {
-        song.get("durationMs").and_then(Value::as_i64).unwrap_or(0)
-    };
+    if best_available { tiers = bound_quality_tiers(tiers); }
+    let effective_dur = if target_duration_ms > 0 { target_duration_ms } else { song.get("durationMs").and_then(Value::as_i64).unwrap_or(0) };
+    let started = Instant::now();
+    let total_budget = Duration::from_millis(if rt.overseas { 15_000 } else { 8_500 });
+    let first_timeout_ms = if rt.overseas { OVERSEAS_AUDIO_TIMEOUT_MS } else { SINGLE_AUDIO_TIMEOUT_MS };
+    let next_timeout_ms = if rt.overseas { OVERSEAS_FALLBACK_RESOLVE_TIMEOUT_MS } else { FALLBACK_RESOLVE_TIMEOUT_MS };
     let mut last_err: Option<String> = None;
+    let mut denied = None;
+    let mut trial = None;
+    let mut trial_retried = false;
+    let mut unavailable_retried = false;
+    let mut consecutive_timeouts = 0u8;
+    let total_tiers = tiers.len();
     for (idx, tier) in tiers.into_iter().enumerate() {
-        let timeout_ms = if idx == 0 { SINGLE_AUDIO_TIMEOUT_MS } else { FALLBACK_RESOLVE_TIMEOUT_MS };
+        if idx > 0 && started.elapsed() >= total_budget {
+            break;
+        }
+        let timeout_ms = if idx == 0 { first_timeout_ms } else { next_timeout_ms };
         let invoked = tokio::time::timeout(
             Duration::from_millis(timeout_ms),
             st.plugin_manager.invoke_capability(
@@ -182,33 +212,62 @@ async fn resolve_from_single_plugin(
         .await;
         match invoked {
             Ok(Ok(mut audio)) => {
+                consecutive_timeouts = 0;
                 if audio.get("unavailable").and_then(Value::as_bool) == Some(true) {
                     let raw = audio
                         .get("reason")
                         .and_then(Value::as_str)
                         .or_else(|| audio.get("message").and_then(Value::as_str))
                         .unwrap_or("unavailable");
-                    let (code, default_msg) = classify_unavailable_error(raw, &rt.name);
-                    let msg = audio
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.trim().is_empty())
-                        .map(str::to_string)
-                        .unwrap_or(default_msg);
+                    let (code, default_msg) = classify_unavailable_for_auth(raw, &rt.name, logged_in);
+                    let msg = if matches!(code, "vip_required" | "copyright_restricted" | "region_locked" | "login_required" | "network_error" | "drm_protected") {
+                        default_msg
+                    } else {
+                        audio
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| sanitize_unplayable_message_for_auth(s, &rt.name, logged_in))
+                            .unwrap_or(default_msg)
+                    };
+                    if best_available && matches!(code, "vip_required" | "quality_unsupported") {
+                        denied = Some((code, msg));
+                        continue;
+                    }
+                    if best_available && code == "unavailable" && !unavailable_retried && idx + 1 < total_tiers {
+                        unavailable_retried = true;
+                        denied = Some((code, msg));
+                        continue;
+                    }
                     return Err((code, msg));
                 }
                 if audio.get("url").and_then(Value::as_str).map(|u| !u.is_empty()).unwrap_or(false) {
                     if let Some(obj) = audio.as_object_mut() {
-                        obj.entry("quality").or_insert_with(|| Value::String(tier));
+                        let missing_or_same_case = obj
+                            .get("quality")
+                            .and_then(Value::as_str)
+                            .map_or(true, |q| q.trim().is_empty() || q.trim().eq_ignore_ascii_case(&tier));
+                        if missing_or_same_case {
+                            obj.insert("quality".to_string(), Value::String(tier));
+                        }
                         obj.entry("resolvedBy").or_insert_with(|| Value::String(rt.name.clone()));
                     }
-                    match probe_audio_stream_validity(st, &audio, effective_dur).await {
+                    match probe_audio_stream_validity(st, &audio, effective_dur, rt.overseas).await {
+                        AudioProbeStatus::Unusable if best_available => continue,
                         AudioProbeStatus::Unusable => {
                             return Err(("unavailable", format!("{} 返回的音频流无效或受版权限制", rt.name)));
                         }
                         AudioProbeStatus::TrialClip => {
                             if let Some(obj) = audio.as_object_mut() {
                                 obj.insert("isTrial".to_string(), Value::Bool(true));
+                            }
+                            if best_available {
+                                trial.get_or_insert(audio);
+                                if trial_retried {
+                                    break;
+                                }
+                                trial_retried = true;
+                                continue;
                             }
                             return Ok(audio);
                         }
@@ -217,14 +276,34 @@ async fn resolve_from_single_plugin(
                 }
             }
             Ok(Err(e)) => {
+                consecutive_timeouts = 0;
+                if best_available {
+                    let (code, msg) = classify_unavailable_for_auth(&e, &rt.name, logged_in);
+                    if matches!(
+                        code,
+                        "drm_protected" | "copyright_restricted" | "region_locked" | "login_required"
+                    ) {
+                        return Err((code, msg));
+                    }
+                }
                 last_err = Some(e);
             }
             Err(_) => {
                 last_err = Some("timeout".to_string());
+                consecutive_timeouts += 1;
+                if consecutive_timeouts >= 2 {
+                    break;
+                }
             }
         }
     }
-    Err(classify_unavailable_error(last_err.as_deref().unwrap_or(""), &rt.name))
+    if let Some(preview) = trial {
+        return Ok(preview);
+    }
+    if let Some(error) = denied {
+        return Err(error);
+    }
+    Err(classify_unavailable_for_auth(last_err.as_deref().unwrap_or(""), &rt.name, logged_in))
 }
 
 fn decorate_matched_audio(audio: &mut Value, cand_id: &str, cand_name: &str, hit: &Value) {
@@ -243,6 +322,7 @@ async fn resolve_ranked_batch(
     st: &Arc<BridgeState>,
     batch: Vec<(i32, String, String, Value)>,
     requested: &str,
+    allow_downgrade: bool,
     require_full_only: bool,
     target_duration_ms: i64,
 ) -> (Option<Value>, Option<Value>) {
@@ -251,7 +331,7 @@ async fn resolve_ranked_batch(
         let st_cl = st.clone();
         let req = requested.to_string();
         join_set.spawn(async move {
-            let audio = resolve_from_single_plugin(&st_cl, &cand_id, &hit, &req, false, target_duration_ms).await.ok()?;
+            let audio = resolve_from_single_plugin(&st_cl, &cand_id, &hit, &req, allow_downgrade, false, target_duration_ms).await.ok()?;
             Some((score, cand_id, cand_name, hit, audio))
         });
     }
@@ -269,6 +349,9 @@ async fn resolve_ranked_batch(
                 best_full = Some((score, audio));
             }
         } else if !require_full_only && trial_fallback.is_none() {
+            if let Some(obj) = audio.as_object_mut() {
+                obj.insert("matchedSourceId".to_owned(), Value::String(cand_id));
+            }
             trial_fallback = Some(audio);
         }
     }
@@ -280,6 +363,7 @@ async fn cross_match_plugins_audio(
     exclude_source_id: &str,
     song: &Value,
     requested: &str,
+    allow_downgrade: bool,
     require_full_only: bool,
 ) -> Option<Value> {
     let title = song.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -360,36 +444,21 @@ async fn cross_match_plugins_audio(
     // 优先并发抢答所有正版音乐平台最优候选，绝不让 UGC 抢在正版原唱之前
     let mut trial_fallback: Option<Value> = None;
     if !official_primary.is_empty() {
-        let (full, trial) =
-            resolve_ranked_batch(st, official_primary, requested, require_full_only, target_duration_ms).await;
-        if full.is_some() {
-            return full;
-        }
-        if trial_fallback.is_none() {
-            trial_fallback = trial;
-        }
+        let (full, trial) = resolve_ranked_batch(st, official_primary, requested, allow_downgrade, require_full_only, target_duration_ms).await;
+        if full.is_some() { return full; }
+        trial_fallback = trial_fallback.or(trial);
     }
     if !official_secondary.is_empty() {
-        let (full, trial) =
-            resolve_ranked_batch(st, official_secondary, requested, require_full_only, target_duration_ms).await;
-        if full.is_some() {
-            return full;
-        }
-        if trial_fallback.is_none() {
-            trial_fallback = trial;
-        }
+        let (full, trial) = resolve_ranked_batch(st, official_secondary, requested, allow_downgrade, require_full_only, target_duration_ms).await;
+        if full.is_some() { return full; }
+        trial_fallback = trial_fallback.or(trial);
     }
     if !ugc_hits.is_empty() {
         ugc_hits.sort_by(|a, b| b.0.cmp(&a.0));
         ugc_hits.truncate(2);
-        let (full, trial) =
-            resolve_ranked_batch(st, ugc_hits, requested, require_full_only, target_duration_ms).await;
-        if full.is_some() {
-            return full;
-        }
-        if trial_fallback.is_none() {
-            trial_fallback = trial;
-        }
+        let (full, trial) = resolve_ranked_batch(st, ugc_hits, requested, allow_downgrade, require_full_only, target_duration_ms).await;
+        if full.is_some() { return full; }
+        trial_fallback = trial_fallback.or(trial);
     }
     trial_fallback
 }
@@ -399,6 +468,7 @@ fn unavailable_resp(
     source_name: &str,
     reason: &str,
     message: String,
+    logged_in: bool,
     qualities: &[Value],
 ) -> Response {
     (
@@ -406,6 +476,7 @@ fn unavailable_resp(
         Json(json!({
             "status": "unavailable",
             "reason": reason,
+            "loggedIn": logged_in,
             "error": message,
             "message": message,
             "sourceId": source_id,
@@ -420,103 +491,67 @@ pub(crate) async fn resolve_playback(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<PlaybackBody>,
 ) -> Response {
-    let requested = body.quality.unwrap_or_else(|| "lossless".to_string());
-    let allow_cross = body.allow_cross_source_fallback;
     let allow_downgrade = body.allow_quality_downgrade.unwrap_or(true);
+    // 仅当调用方既未指定目标音质又未显式关闭 preferHighestAvailable 时，默认启用最高可用档位探测。
+    let prefer_highest = body.prefer_highest_available.unwrap_or(body.quality.is_none());
+    let best_available = prefer_highest && allow_downgrade;
+    let requested = body.quality.unwrap_or_else(|| if best_available { String::new() } else { "lossless".to_string() });
+    let allow_cross = body.allow_cross_source_fallback;
     let source_id = body.song.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
-    let song_id = body.song.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let song_id = body.song.get("id").and_then(|v| {
+        v.as_str().map(str::to_owned).or_else(|| v.as_i64().map(|n| n.to_string())).or_else(|| v.as_u64().map(|n| n.to_string()))
+    }).unwrap_or_default();
     let target_duration_ms = body.song.get("durationMs").and_then(Value::as_i64).unwrap_or(0);
     let rt = st.plugin_manager.get_source_runtime(source_id);
     let source_name = rt.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| source_id.to_string());
     let available_qualities = qualities_from_profile(rt.as_ref().and_then(|r| r.profile.as_ref()));
-    let mode_tag = if allow_cross { "cross" } else if allow_downgrade { "strict" } else { "exact" };
+    let session = PlaybackSession::new(&st, source_id, &source_name, &available_qualities, allow_cross);
+    let mode_tag = match (allow_cross, allow_downgrade) {
+        (true, true) => "cross",
+        (true, false) => "cross_exact",
+        (false, true) => "strict",
+        (false, false) => "exact",
+    };
+    let vip = best_available && st.auth_store.get(source_id).and_then(|s| s.membership)
+        .is_some_and(|m| m["isVip"] == true);
     let cache_key = (!source_id.is_empty() && !song_id.is_empty())
-        .then(|| format!("playback:{mode_tag}:{}:{}:{}", source_id.to_ascii_lowercase(), song_id, requested));
+        .then(|| json!(["playback", mode_tag, source_id, song_id, requested, best_available, vip]).to_string());
 
-    if let Some(key) = cache_key.as_deref() {
-        if let Some(mut cached) = st.media_cache.get(key) {
-            attach_proxy_ticket(&st, &mut cached);
-            let status = if is_trial_audio(&cached) { "trial_only" } else { "playable" };
-            return ok(json!({
-                "status": status,
-                "audio": cached,
-                "sourceId": source_id,
-                "sourceName": source_name,
-                "availableQualities": available_qualities,
-            }));
-        }
+    if let Some((cached, grant)) = cache_key.as_deref().and_then(|key| st.media_cache.get_scoped(key)) {
+        return session.respond(cached, grant, None);
     }
 
     // 1. 严格优先歌曲原来源插件：默认绝不跨平台或切 UGC 翻唱，避免曲目信息与音源错位
-    let primary = resolve_from_single_plugin(&st, source_id, &body.song, &requested, allow_downgrade, target_duration_ms).await;
-    match primary {
-        Ok(mut audio) => {
+    let primary = resolve_from_single_plugin(&st, source_id, &body.song, &requested, allow_downgrade, best_available, target_duration_ms).await;
+    let primary_err = match primary {
+        Ok(audio) => {
             if !is_trial_audio(&audio) {
-                if let Some(key) = cache_key {
-                    st.media_cache.insert(key, audio.clone(), Duration::from_secs(PLAYBACK_CACHE_TTL_SECS));
-                }
-                attach_proxy_ticket(&st, &mut audio);
-                return ok(json!({
-                    "status": "playable",
-                    "audio": audio,
-                    "sourceId": source_id,
-                    "sourceName": source_name,
-                    "availableQualities": available_qualities,
-                }));
+                return session.respond(audio, session.primary.clone(), cache_key);
             }
             if allow_cross {
-                if let Some(mut full) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, true).await {
-                    if let Some(key) = cache_key {
-                        st.media_cache.insert(key, full.clone(), Duration::from_secs(PLAYBACK_CACHE_TTL_SECS));
-                    }
-                    attach_proxy_ticket(&st, &mut full);
-                    return ok(json!({
-                        "status": "playable",
-                        "audio": full,
-                        "sourceId": source_id,
-                        "sourceName": source_name,
-                        "availableQualities": available_qualities,
-                    }));
+                if let Some(full) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, allow_downgrade, true).await {
+                    return session.matched(full, cache_key);
                 }
             }
-            attach_proxy_ticket(&st, &mut audio);
-            return ok(json!({
-                "status": "trial_only",
-                "reason": "trial_only",
-                "message": format!("{source_name} 当前仅返回试听片段（受平台版权或会员限制）"),
-                "audio": audio,
-                "sourceId": source_id,
-                "sourceName": source_name,
-                "availableQualities": available_qualities,
-            }));
+            return session.respond(audio, session.primary.clone(), None);
         }
         Err((reason, message)) if !allow_cross => {
+            if !session.primary.current() {
+                return super::err_resp(StatusCode::CONFLICT, "平台状态已变化，请重新解析");
+            }
             if rt.is_none() {
-                if let Some(mut lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
-                    attach_proxy_ticket(&st, &mut lx_audio);
-                    return ok(json!({ "status": "playable", "audio": lx_audio, "sourceId": source_id, "sourceName": source_name }));
+                if let Some(lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
+                    return session.respond(lx_audio, session.primary.clone(), None);
                 }
             }
-            return unavailable_resp(source_id, &source_name, reason, message, &available_qualities);
+            return unavailable_resp(source_id, &source_name, reason, message, st.auth_store.get(source_id).is_some(), &available_qualities);
         }
-        Err(_) => {}
-    }
+        Err(err) => Some(err),
+    };
 
     // 2. 仅当调用方显式开启 allowCrossSourceFallback 时，才尝试跨插件原唱匹配与自定义音源
-    if let Some(mut fallback) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, false).await {
-        if !is_trial_audio(&fallback) {
-            if let Some(key) = cache_key {
-                st.media_cache.insert(key, fallback.clone(), Duration::from_secs(PLAYBACK_CACHE_TTL_SECS));
-            }
-        }
-        attach_proxy_ticket(&st, &mut fallback);
-        return ok(json!({
-            "status": if is_trial_audio(&fallback) { "trial_only" } else { "playable" },
-            "audio": fallback,
-            "sourceId": source_id,
-            "sourceName": source_name,
-            "availableQualities": available_qualities,
-        }));
+    if let Some(fallback) = cross_match_plugins_audio(&st, source_id, &body.song, &requested, allow_downgrade, false).await {
+        return session.matched(fallback, cache_key);
     }
 
     for src in st.plugin_manager.list_foreign_playback_sources(source_id) {
@@ -540,22 +575,20 @@ pub(crate) async fn resolve_playback(
                 if let Some(obj) = audio.as_object_mut() {
                     obj.insert("resolvedBy".to_string(), Value::String(src.name));
                 }
-                attach_proxy_ticket(&st, &mut audio);
-                return ok(json!({ "status": "playable", "audio": audio, "sourceId": source_id, "sourceName": source_name }));
+                return session.foreign(audio, &src.source_id, None);
             }
         }
     }
 
-    if let Some(mut lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
-        attach_proxy_ticket(&st, &mut lx_audio);
-        return ok(json!({ "status": "playable", "audio": lx_audio, "sourceId": source_id, "sourceName": source_name }));
+    if let Some(lx_audio) = st.lx_manager.resolve_url(&body.song, &requested).await {
+        return session.respond(lx_audio, session.primary.clone(), None);
     }
 
-    unavailable_resp(
-        source_id,
-        &source_name,
-        "unavailable",
-        format!("{source_name} 暂无法解析该曲目的可用音频流"),
-        &available_qualities,
-    )
+    if !session.primary.current() {
+        return super::err_resp(StatusCode::CONFLICT, "平台状态已变化，请重新解析");
+    }
+    let (reason, message) = primary_err.unwrap_or_else(|| {
+        ("unavailable", sanitize_unplayable_message("", &source_name))
+    });
+    unavailable_resp(source_id, &source_name, reason, message, st.auth_store.get(source_id).is_some(), &available_qualities)
 }

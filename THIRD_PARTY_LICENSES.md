@@ -22,6 +22,7 @@ Coda-Omni 的核心音乐业务源码、算法、插件运行时、极简矢量�
 | Microsoft.Web.WebView2 SDK | BSD-3-Clause，见下方声明 | Windows 插件授权窗口专用，使用系统已安装的浏览器运行时 |
 | Symphonia 及其解码与容器模块 | MPL-2.0 | 未修改的音频解码器，原版源码和对应版本见随包 RUST-NOTICES.txt 中的 crates.io 下载链接 |
 | rodio、CPAL、rtrb、ureq | MIT 或 Apache-2.0，按各组件许可分发 | 音频解码、WASAPI 输出、无锁缓冲及本机音频流 |
+| webview2-com、quick-xml、encoding_rs | MIT 或 Apache-2.0，encoding_rs 另含 BSD-3-Clause | Windows 原生客户端独立授权窗口、歌词与字符集解析 |
 | lofty、rusqlite、SQLite | MIT、Apache-2.0 或公有领域，依组件而定 | 音频标签、曲库索引与全文检索 |
 | lzma-rust2、tar、windows、windows-registry、embed-resource、static_vcruntime | Apache-2.0、MIT 或 Zlib，依组件而定 | Windows 原生向导、压缩、注册表与构建资源 |
 
@@ -31,10 +32,10 @@ Windows Full 随附 RUST-NOTICES.txt，按锁定版本列出 Rust 构建依赖�
 
 | 生态参考 | 在 Coda-Omni 中的协议/思路应用 |
 | --- | --- |
-| `KRC` / `LRCX` / `YRC` / `AMLL TTML`（参考 Lyricify / Bodian / AMLL 开放格式） | 全端统一的逐字时间轴歌词解析器（`core/src/lyrics/parser.ts` 与 Windows/Apple/Android/Linux 原生解析器） |
+| `KRC` / `LRCX` / `YRC` / `AMLL TTML`（参考 Lyricify / Bodian / AMLL 开放格式） | 全端统一的逐字时间轴歌词解析器（`core/src/lyrics/parser.ts` 与 Windows/Android/Linux 原生解析器） |
 | `lyswht/lx-music-mobile` | 洛雪自定义音源脚本 `globalThis.lx` 扩展沙盒协议兼容 |
 | `chthollyphile/folia-major` / `.codaplugin` Format 1 | 插件能力清单与目录/检索/播放/详情接口契约 |
-| `jayfunc/BetterLyrics` / `youshen2/MeloX` | 封面氛围弥散背景、逐字聚焦与中心向两侧逐级虚化歌词动效、胶片颗粒质感与 iOS 弹性滚动思路 |
+| `jayfunc/BetterLyrics` / `youshen2/MeloX` | 封面氛围弥散背景、逐字聚焦与中心向两侧逐级虚化歌词动效、胶片颗粒质感与弹性滚动思路 |
 | `sparkle-project/Sparkle` | 应用内检查更新、版本清单元数据与原地热更新交互思路 |
 
 ## 4. Microsoft.Web.WebView2 SDK 1.0.3124.44

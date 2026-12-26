@@ -3,7 +3,7 @@
 #include <windows.h>
 #include "version.h"
 
-1 RT_MANIFEST "setup.manifest"
+1 RT_MANIFEST "product.manifest"
 1 ICON "../CodaOmni.Windows/Assets/app.ico"
 
 1 VERSIONINFO
@@ -17,10 +17,10 @@ BEGIN
     BLOCK "080404b0"
     BEGIN
       VALUE "CompanyName", "Coda-Omni Contributors (Noncommercial)"
-      VALUE "FileDescription", "Coda-Omni 离线安装与维护"
+      VALUE "FileDescription", SETUP_DESC
       VALUE "FileVersion", APP_VERSION
-      VALUE "OriginalFilename", "CodaOmniSetup.exe"
-      VALUE "ProductName", "Coda-Omni"
+      VALUE "OriginalFilename", SETUP_FILE
+      VALUE "ProductName", APP_PRODUCT
       VALUE "ProductVersion", APP_VERSION
     END
   END
@@ -30,25 +30,23 @@ BEGIN
   END
 END
 
-101 DIALOGEX 0, 0, 333, 224
+101 DIALOGEX 0, 0, 332, 152
 STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
-CAPTION "Coda-Omni  ·  离线安装"
-FONT 10, "Microsoft YaHei UI"
+CAPTION SETUP_TITLE
+FONT 9, "Microsoft YaHei UI"
 BEGIN
-  ICON 1, -1, 15, 11, 24, 24
-  LTEXT "Coda-Omni", 1000, 45, 9, 275, 15, SS_NOPREFIX
-  LTEXT "离线完整版  ·  仅为当前用户安装", 1001, 45, 26, 275, 13, SS_NOPREFIX
-  CONTROL "", -1, "Static", SS_ETCHEDHORZ, 14, 47, 305, 1
-  LTEXT "安装位置", 1002, 14, 57, 300, 12
-  EDITTEXT 1003, 14, 72, 249, 17, ES_AUTOHSCROLL
-  PUSHBUTTON "浏览(&B)…", 1004, 268, 71, 51, 19
-  AUTOCHECKBOX "开始菜单快捷方式(&M)", 1005, 14, 98, 147, 14
-  AUTOCHECKBOX "桌面快捷方式(&D)", 1006, 169, 98, 145, 14
-  AUTOCHECKBOX "完成后启动 Coda-Omni(&L)", 1007, 14, 117, 257, 14
-  CONTROL "", 1008, "msctls_progress32", WS_CHILD | WS_VISIBLE, 14, 139, 305, 7
-  LTEXT "请先退出正在运行的 Coda-Omni。", 1009, 14, 153, 305, 30, SS_NOPREFIX
-  CONTROL "", -1, "Static", SS_ETCHEDHORZ, 14, 185, 305, 1
-  PUSHBUTTON "卸载…", 1010, 14, 194, 58, 20
-  DEFPUSHBUTTON "安装(&I)", IDOK, 174, 194, 79, 20
-  PUSHBUTTON "取消", IDCANCEL, 259, 194, 60, 20
+  CONTROL "", 1011, "Static", SS_ICON | SS_REALSIZEIMAGE, 13, 10, 28, 24
+  LTEXT APP_PRODUCT, 1000, 49, 9, 270, 14, SS_NOPREFIX
+  LTEXT "", 1001, 49, 24, 270, 11, SS_NOPREFIX
+  LTEXT "安装位置(&P)", 1002, 14, 45, 304, 10, WS_GROUP
+  EDITTEXT 1003, 16, 59, 248, 9, ES_AUTOHSCROLL | NOT WS_BORDER
+  PUSHBUTTON "浏览(&B)…", 1004, 271, 56, 47, 14
+  AUTOCHECKBOX "在开始菜单中创建快捷方式(&M)", 1005, 14, 79, 304, 11, WS_GROUP
+  AUTOCHECKBOX "创建桌面快捷方式(&D)", 1006, 14, 92, 304, 11
+  AUTOCHECKBOX SETUP_START, 1007, 14, 105, 304, 11
+  LTEXT "", 1009, 14, 80, 304, 18, SS_NOPREFIX
+  CONTROL "", 1008, "msctls_progress32", WS_CHILD | WS_VISIBLE, 14, 100, 304, 7
+  PUSHBUTTON "卸载(&U)…", 1010, 14, 131, 50, 14, WS_GROUP
+  DEFPUSHBUTTON "安装(&I)", IDOK, 213, 131, 50, 14
+  PUSHBUTTON "取消", IDCANCEL, 268, 131, 50, 14
 END

@@ -56,6 +56,7 @@ pub struct SandboxState {
 
 impl SandboxState {
     pub fn push_log(&self, level: &str, message: String) {
+        let clean = crate::runtime::log_sanitize::sanitize_log_message(&message);
         if let Ok(mut logs) = self.logs.lock() {
             logs.insert(
                 0,
@@ -63,7 +64,7 @@ impl SandboxState {
                     timestamp: now_ms(),
                     plugin_id: self.plugin_id.clone(),
                     level: level.to_string(),
-                    message,
+                    message: clean,
                 },
             );
             if logs.len() > 300 {
@@ -119,6 +120,7 @@ fn dispatch_sync(state: &SandboxState, op: &str, args: &Value) -> Result<Value, 
             "mainEntry": state.main_entry,
             "rawScript": state.raw_script,
             "deviceId": state.device_id,
+            "platform": std::env::consts::OS,
             "locales": state.locales,
         })),
         "log" => {

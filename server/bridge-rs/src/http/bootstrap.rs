@@ -287,8 +287,8 @@ pub(crate) async fn get_bootstrap(
     Query(q): Query<BootstrapQuery>,
 ) -> Response {
     let force_refresh = matches!(
-        q.refresh.as_deref().map(|s| s.to_ascii_lowercase()).as_deref(),
-        Some("1") | Some("true") | Some("yes")
+        q.refresh.as_deref().map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("1") | Some("true") | Some("yes") | Some("on")
     );
     let cfg = read_bootstrap_config(&st.data_dir);
     let sources = st.plugin_manager.list_sources();
@@ -496,8 +496,11 @@ pub(crate) async fn connect_bootstrap_platforms(
         let dl_url = item.get("url").and_then(|v| v.as_str()).unwrap_or("");
         let sha = item.get("sha256").and_then(|v| v.as_str());
         match st.plugin_manager.install_from_catalog(dl_url, sha, Some((&id, version))).await {
-            Ok(rec) if rec.active => installed.push(rec.id),
-            Ok(rec) => failed.push(json!({ "id": id, "error": rec.last_error.unwrap_or_else(|| "插件激活失败".into()) })),
+            Ok(rec) => {
+                super::plugins::invalidate_plugin(&st, &rec);
+                if rec.active { installed.push(rec.id); }
+                else { failed.push(json!({ "id": id, "error": rec.last_error.unwrap_or_else(|| "插件激活失败".into()) })); }
+            }
             Err(e) => failed.push(json!({ "id": id, "error": e })),
         }
     }

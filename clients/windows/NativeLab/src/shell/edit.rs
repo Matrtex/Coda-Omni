@@ -1,0 +1,65 @@
+// 应用搜索范围、曲目笔记和歌单名称等原生编辑结果。
+use super::*;
+impl Model {
+    pub fn switch_search_scope(&mut self, local: bool) {
+        if self.mosaic.library_only == local {
+            return;
+        }
+        self.mosaic.library_only = local;
+        self.shell.search_section = 0;
+        self.mosaic.shuffle();
+        self.wall = (0., 0.);
+        if self.page == Page::Search {
+            self.scroll = 0.;
+            self.target = 0.;
+            self.shell.saved_search = None;
+            self.online.ensure_query(&self.shell.query, local);
+        }
+    }
+    pub fn submit(&mut self, kind: Edit, text: &str) {
+        let text = text.trim();
+        match kind {
+            Edit::Note(id) if self.index() == id && !text.is_empty() => {
+                self.online
+                    .local_notes
+                    .insert(0, format!("我的听歌笔记 · 仅本机可见    {text}"));
+                self.shell.scroll_to = 0.;
+                self.shell.notice("已添加本机听歌笔记");
+            }
+            Edit::Search => {
+                self.shell.fetch = None;
+                self.shell.saved_search = None;
+                self.mosaic.suggest.clear();
+                if text.is_empty() {
+                    self.clear_search_hub();
+                    return;
+                }
+                crate::wall::suggest::record_history(&mut self.shell.prefs.search_history, text);
+                self.save();
+                self.shell.search_section = 0;
+                self.shell.query = text.to_owned();
+                self.navigate(Page::Search);
+                self.shell.carousels = Default::default();
+                self.online.ensure_query(text, self.mosaic.library_only);
+            }
+            Edit::Create if !text.is_empty() => {
+                if let Some(p) = self.media.create_playlist(text) {
+                    if let Some(Panel::Add(i)) = self.shell.panel {
+                        self.media.add_to_playlist(p, i);
+                    }
+                    self.navigate(Page::Playlist(p));
+                } else {
+                    self.shell.notice("请使用其他歌单名称");
+                }
+            }
+            Edit::Rename(p) if !text.is_empty() => {
+                self.media.rename_playlist(p, text);
+            }
+            Edit::Proxy => self.online.set_proxy_url(text),
+            Edit::Hub => {
+                self.online.configure(text);
+            }
+            _ => {}
+        }
+    }
+}

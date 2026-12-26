@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use url::Url;
@@ -30,6 +31,7 @@ pub struct SourceRuntimeEntry {
     pub glyph: Option<String>,
     pub icon_url: Option<String>,
     pub order: i32,
+    pub overseas: bool,
     pub capabilities: Vec<String>,
     pub foreign_songs: bool,
     pub profile: Option<Value>,
@@ -47,6 +49,7 @@ pub struct PluginManager {
     sources: RwLock<HashMap<String, SourceRuntimeEntry>>,
     actors: RwLock<HashMap<String, Arc<PluginSlot>>>,
     logs: Arc<Mutex<Vec<PluginLogEntry>>>,
+    allow_loopback_catalog: AtomicBool,
 }
 
 fn sort_summaries(list: &mut [ActiveSourceSummary]) {
@@ -79,7 +82,21 @@ impl PluginManager {
             sources: RwLock::new(HashMap::new()),
             actors: RwLock::new(HashMap::new()),
             logs: Arc::new(Mutex::new(Vec::new())),
+            allow_loopback_catalog: AtomicBool::new(false),
         })
+    }
+
+    #[doc(hidden)]
+    pub fn allow_loopback_catalog_for_test(&self) {
+        self.allow_loopback_catalog.store(true, Ordering::Release);
+    }
+
+    fn is_allowed_catalog_url(&self, raw_url: &str) -> bool {
+        if crate::runtime::cookie_jar::is_safe_external_url(raw_url) {
+            return true;
+        }
+        self.allow_loopback_catalog.load(Ordering::Acquire)
+            && crate::http::network::is_loopback_url_for_catalog(raw_url)
     }
 
     fn save_registry(&self) {
@@ -91,8 +108,9 @@ impl PluginManager {
     }
 
     fn push_log(&self, plugin_id: &str, level: &str, msg: String) {
+        let clean = crate::runtime::log_sanitize::sanitize_log_message(&msg);
         if let Ok(mut logs) = self.logs.lock() {
-            logs.insert(0, PluginLogEntry { timestamp: now_ms(), plugin_id: plugin_id.to_string(), level: level.to_string(), message: msg });
+            logs.insert(0, PluginLogEntry { timestamp: now_ms(), plugin_id: plugin_id.to_string(), level: level.to_string(), message: clean });
             if logs.len() > 300 {
                 logs.truncate(300);
             }
@@ -132,7 +150,29 @@ impl PluginManager {
     }
 
     pub fn list_plugins(&self) -> Vec<InstalledPluginRecord> {
-        self.records.read().map(|m| m.values().cloned().collect()).unwrap_or_default()
+        let mut out: Vec<InstalledPluginRecord> =
+            self.records.read().map(|m| m.values().cloned().collect()).unwrap_or_default();
+        out.sort_by(|a, b| {
+            let order_of = |r: &InstalledPluginRecord| {
+                r.registered_sources
+                    .first()
+                    .map(|s| s.order)
+                    .or_else(|| r.manifest.get("order").and_then(|v| v.as_i64()).map(|v| v as i32))
+                    .unwrap_or(if r.format == PluginFormat::Qplug { 200 } else { 100 })
+            };
+            fn name_of(r: &InstalledPluginRecord) -> &str {
+                r.registered_sources
+                    .first()
+                    .map(|s| s.name.as_str())
+                    .or_else(|| r.manifest.get("name").and_then(|v| v.as_str()))
+                    .unwrap_or("")
+            }
+            order_of(a)
+                .cmp(&order_of(b))
+                .then_with(|| name_of(a).cmp(name_of(b)))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        out
     }
 
     /// 按远端最新目录的 order 权重同步已安装插件排序（不重置用户账号态或重新下载，冷启动/刷新即生效）。
@@ -165,7 +205,7 @@ impl PluginManager {
                 id: s.source_id.clone(), plugin_id: s.plugin_id.clone(), name: s.name.clone(), short_name: s.short_name.clone(),
                 mode, capabilities: s.capabilities.clone(), palette: s.palette.clone(), glyph: s.glyph.clone(),
                 icon_url: s.icon_url.clone(), brand_color: s.brand_color.clone(),
-                description: (!s.description.is_empty()).then(|| s.description.clone()), order: s.order, format: s.format,
+                description: (!s.description.is_empty()).then(|| s.description.clone()), order: s.order, overseas: s.overseas, format: s.format,
                 profile: s.profile.clone(),
             })
         }).collect();
@@ -202,6 +242,7 @@ impl PluginManager {
                         brand_color: parsed.brand_color.clone(),
                         description: (!parsed.description.is_empty()).then(|| parsed.description.clone()),
                         order: parsed.order,
+                        overseas: parsed.overseas,
                         format: rec.format,
                         profile: decl.profile,
                     });
@@ -362,6 +403,9 @@ impl PluginManager {
             if parsed.scheme() != "http" && parsed.scheme() != "https" {
                 return Err("仅支持 http/https 插件下载地址".to_string());
             }
+            if !self.is_allowed_catalog_url(&target) {
+                return Err("不允许从内网或受限地址下载插件（SSRF 防护）".to_string());
+            }
             match self.network.client_for_url(&target).get(&target).timeout(Duration::from_secs(30)).send().await {
                 Ok(res) if res.status().is_success() => match res.bytes().await {
                     Ok(bytes) => match self.install_checked_zip(&bytes, expected_sha256, catalog).await {
@@ -473,13 +517,10 @@ impl PluginManager {
 
     pub async fn fetch_repo_feed(&self, raw_url: &str) -> Result<Value, String> {
         let parsed = Url::parse(raw_url).map_err(|_| "无效的插件源地址".to_string())?;
-        let res = self
-            .network
-            .client_for_url(raw_url)
-            .get(raw_url)
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
+        if !self.is_allowed_catalog_url(raw_url) {
+            return Err("不允许拉取内网或受限插件源地址（SSRF 防护）".to_string());
+        }
+        let res = self.network.client_for_url(raw_url).get(raw_url).timeout(Duration::from_secs(15)).send().await
             .map_err(|e| format!("拉取插件源失败: {e}"))?;
         if !res.status().is_success() {
             return Err(format!("拉取插件源失败: HTTP {}", res.status().as_u16()));
@@ -494,15 +535,11 @@ impl PluginManager {
             .cloned()
             .map(|mut item| {
                 if let Some(obj) = item.as_object_mut() {
-                    if let Some(raw_u) = obj.get("url").or_else(|| obj.get("downloadUrl")).and_then(|v| v.as_str()).map(|s| s.to_string()) {
-                        if let Ok(abs) = parsed.join(&raw_u) {
-                            obj.insert("url".to_string(), Value::String(abs.to_string()));
-                        }
+                    if let Some(raw_u) = obj.get("url").or_else(|| obj.get("downloadUrl")).and_then(|v| v.as_str()).map(str::to_string) {
+                        if let Ok(abs) = parsed.join(&raw_u) { obj.insert("url".to_string(), Value::String(abs.to_string())); }
                     }
-                    if let Some(raw_i) = obj.get("iconUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string()) {
-                        if let Ok(abs) = parsed.join(&raw_i) {
-                            obj.insert("iconUrl".to_string(), Value::String(abs.to_string()));
-                        }
+                    if let Some(raw_i) = obj.get("iconUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string) {
+                        if let Ok(abs) = parsed.join(&raw_i) { obj.insert("iconUrl".to_string(), Value::String(abs.to_string())); }
                     }
                 }
                 item

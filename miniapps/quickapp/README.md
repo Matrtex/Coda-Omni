@@ -1,5 +1,7 @@
 # Coda-Omni 安卓快应用（QuickApp 原生轻应用）
 
+本分支支持 [Windows 和 Android](../../README.md#支持平台)。此目录保留快应用参考工程，联调时请查阅 [Bridge API 契约](../../docs/bridge-api-contract.md)。
+
 本目录为安卓主流厂商（小米、华为、OPPO、vivo、荣耀等）统一的 **快应用（QuickApp）纯原生 `.ux` 工程**，零 `<web>` 套壳，直接调用快应用原生接口：
 
 - `@system.audio`：原生系统音频播放引擎
@@ -15,7 +17,7 @@
    npm install
    npm run build
    ```
-2. 启动开发机或局域网中的 `Coda-Omni Bridge`（默认 `http://127.0.0.1:4318`），在首页输入网关地址即可连接使用。
+2. 启动设备可访问的 `Coda-Omni Bridge`（`http://127.0.0.1:4318` 仅适用于同机调试），在首页输入网关地址即可连接使用。
 
 ## 合规与非商业许可声明
 

@@ -33,7 +33,11 @@ impl Exclusive {
             let handle = Self(CreateMutexW(
                 None,
                 false,
-                &HSTRING::from(r"Local\CodaOmni.Setup"),
+                &HSTRING::from(if cfg!(feature = "native-lab") {
+                    r"Local\CodaNativeLab.Setup"
+                } else {
+                    r"Local\CodaOmni.Setup"
+                }),
             )?);
             ensure!(
                 GetLastError() != ERROR_ALREADY_EXISTS,
@@ -82,7 +86,9 @@ fn folder(id: &GUID) -> Result<PathBuf> {
 }
 
 pub fn default_dir() -> Result<PathBuf> {
-    Ok(folder(&FOLDERID_LocalAppData)?.join(r"Programs\Coda-Omni"))
+    Ok(folder(&FOLDERID_LocalAppData)?
+        .join("Programs")
+        .join(crate::PRODUCT))
 }
 
 #[derive(Clone, Copy)]
@@ -125,9 +131,9 @@ fn change(
         if wanted.is_some() || !belongs_to(&path, &target, args).unwrap_or(false) {
             return Ok(());
         }
+        drop(existing);
         let temp = batch.workspace(folder, ".coda-link-")?;
         batch.backup(&path, &temp.join(name), false)?;
-        drop(existing);
         return Ok(());
     }
     if wanted != Some(true) {
@@ -152,16 +158,22 @@ pub fn update(batch: &mut Batch, dir: &Path, links: Option<Links>) -> Result<()>
     let menu = links.map(|v| v.menu);
     let desktop = links.map(|v| v.desktop);
     if menu != Some(false) {
-        let folder = folder(&FOLDERID_Programs)?.join("Coda-Omni");
-        change(batch, dir, &folder, "Coda-Omni.lnk", APP, menu)?;
-        change(batch, dir, &folder, "卸载 Coda-Omni.lnk", UNINSTALL, menu)?;
+        let programs = folder(&FOLDERID_Programs)?;
+        let menu_dir = programs.join(crate::PRODUCT);
+        let app_link = format!("{}.lnk", crate::PRODUCT);
+        let remove_link = format!("卸载 {}.lnk", crate::PRODUCT);
+        change(batch, dir, &menu_dir, &app_link, APP, menu)?;
+        change(batch, dir, &menu_dir, &remove_link, UNINSTALL, menu)?;
+        if menu.is_none() {
+            batch.prune_parents(&menu_dir.join(app_link), &programs);
+        }
     }
     if desktop != Some(false) {
         change(
             batch,
             dir,
             &folder(&FOLDERID_Desktop)?,
-            "Coda-Omni.lnk",
+            &format!("{}.lnk", crate::PRODUCT),
             APP,
             desktop,
         )?;

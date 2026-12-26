@@ -1,10 +1,17 @@
 // Axum HTTP 网关路由主入口：纯插件沙盒桥接架构（零内置商业平台），统一装配插件下载/管理、鉴权、媒体聚合、代理与跨端同步路由。
 
+mod album_fallback;
 pub mod auth;
 pub mod bootstrap;
+pub mod desktop_auth;
 pub mod discovery;
+mod favorites_sort;
 mod image_cache;
+pub mod image_resize;
+mod library_like;
+mod liked_time;
 mod media;
+mod media_comments;
 mod media_detail_page;
 mod media_lyrics;
 mod media_match;
@@ -13,6 +20,8 @@ mod media_quality;
 mod media_recommend;
 mod media_search;
 pub mod network;
+mod network_sys;
+mod playback_session;
 mod plugins;
 pub mod proxy;
 mod sources;
@@ -20,28 +29,61 @@ mod sync;
 pub mod update;
 
 use crate::domain::auth_store::AuthSessionStore;
+use crate::domain::session_scope::Scope;
 use crate::domain::models::BRIDGE_VERSION;
+use crate::http::desktop_auth::{DesktopSession, StandaloneToken};
 use crate::http::network::NetworkProxyManager;
 use crate::http::proxy::ProxyTicketStore;
 use crate::http::update::UpdateManager;
 use crate::runtime::lx_manager::LxSourceManager;
 use crate::runtime::plugin_manager::PluginManager;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
+use serde::Deserializer;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tower_http::cors::{Any, CorsLayer};
+
+/// 兼容多端查询参数布尔格式（true/false/1/0/yes/no/on/off，大小写不敏感）。
+pub(crate) fn deserialize_flexible_bool<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct FlexBoolVisitor;
+    impl<'de> serde::de::Visitor<'de> for FlexBoolVisitor {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("boolean or 1/0/true/false/yes/no string")
+        }
+        fn visit_bool<E>(self, v: bool) -> Result<bool, E> {
+            Ok(v)
+        }
+        fn visit_i64<E>(self, v: i64) -> Result<bool, E> {
+            Ok(v != 0)
+        }
+        fn visit_u64<E>(self, v: u64) -> Result<bool, E> {
+            Ok(v != 0)
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<bool, E> {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => Ok(true),
+                "" | "0" | "false" | "no" | "off" => Ok(false),
+                other => Err(E::custom(format!("无效布尔参数: {other}"))),
+            }
+        }
+    }
+    deserializer.deserialize_any(FlexBoolVisitor)
+}
 
 /// 轻量并发安全内存 TTL 缓存，加速热搜词、详情与重复聚合检索，避免高频重复穿透慢速上游。
 pub struct MediaResponseCache {
-    entries: Mutex<HashMap<String, (Instant, Value)>>,
+    entries: Mutex<HashMap<String, (Instant, Value, Scope)>>,
     max_entries: usize,
 }
 
@@ -54,11 +96,15 @@ impl MediaResponseCache {
     }
 
     pub fn get(&self, key: &str) -> Option<Value> {
+        self.get_scoped(key).map(|(value, _)| value)
+    }
+
+    fn get_scoped(&self, key: &str) -> Option<(Value, Scope)> {
         let now = Instant::now();
         let mut map = self.entries.lock().ok()?;
-        if let Some((expires_at, val)) = map.get(key) {
-            if *expires_at > now {
-                return Some(val.clone());
+        if let Some((expires_at, val, scope)) = map.get(key) {
+            if *expires_at > now && scope.current() {
+                return Some((val.clone(), scope.clone()));
             }
             map.remove(key);
         }
@@ -66,10 +112,15 @@ impl MediaResponseCache {
     }
 
     pub fn insert(&self, key: String, value: Value, ttl: Duration) {
+        self.insert_scoped(key, value, ttl, Scope::default());
+    }
+
+    fn insert_scoped(&self, key: String, value: Value, ttl: Duration, scope: Scope) {
         let Ok(mut map) = self.entries.lock() else { return };
+        if !scope.current() { return; }
         let now = Instant::now();
         if map.len() >= self.max_entries {
-            map.retain(|_, (exp, _)| *exp > now);
+            map.retain(|_, (exp, _, scope)| *exp > now && scope.current());
             if map.len() >= self.max_entries {
                 let drop_n = (self.max_entries / 3).max(1);
                 let keys: Vec<String> = map.keys().take(drop_n).cloned().collect();
@@ -78,7 +129,7 @@ impl MediaResponseCache {
                 }
             }
         }
-        map.insert(key, (now + ttl, value));
+        map.insert(key, (now + ttl, value, scope));
     }
 
     pub fn clear(&self) {
@@ -105,6 +156,8 @@ pub struct BridgeState {
     pub network: Arc<NetworkProxyManager>,
     pub http_client: reqwest::Client,
     pub media_cache: MediaResponseCache,
+    pub desktop_session: Option<DesktopSession>,
+    pub standalone_token: Option<StandaloneToken>,
 }
 
 impl BridgeState {
@@ -121,6 +174,21 @@ impl BridgeState {
     }
 
     pub fn new(data_dir: PathBuf) -> Result<Arc<Self>, String> {
+        Self::new_with_auth(data_dir, None, None)
+    }
+
+    pub fn new_with_desktop_session(
+        data_dir: PathBuf,
+        desktop_session: Option<DesktopSession>,
+    ) -> Result<Arc<Self>, String> {
+        Self::new_with_auth(data_dir, desktop_session, None)
+    }
+
+    pub fn new_with_auth(
+        data_dir: PathBuf,
+        desktop_session: Option<DesktopSession>,
+        standalone_token: Option<StandaloneToken>,
+    ) -> Result<Arc<Self>, String> {
         fs::create_dir_all(&data_dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
         let network = Arc::new(NetworkProxyManager::new(&data_dir)?);
         let http_client = network.direct_client();
@@ -138,6 +206,8 @@ impl BridgeState {
             network,
             http_client,
             media_cache: MediaResponseCache::new(256),
+            desktop_session,
+            standalone_token,
         }))
     }
 
@@ -148,19 +218,8 @@ impl BridgeState {
 }
 
 pub fn create_router(state: Arc<BridgeState>) -> Router {
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PUT,
-            Method::PATCH,
-            Method::DELETE,
-            Method::OPTIONS,
-        ])
-        .allow_headers(Any);
-
-    Router::new()
+    let desktop_session = state.desktop_session.clone();
+    let router = Router::new()
         .route("/api/health", get(health))
         .route("/api/bootstrap", get(bootstrap::get_bootstrap))
         .route("/api/bootstrap/config", post(bootstrap::set_bootstrap_config))
@@ -188,6 +247,8 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/sources/{id}/invoke", post(sources::invoke_source))
         .route("/api/sources/{id}/library", get(sources::get_source_library))
         .route("/api/sources/{id}/liked-songs", get(sources::get_source_liked_songs_page))
+        .route("/api/favorites/liked-songs", get(favorites_sort::get_favorites_liked_songs_page))
+        .route("/api/library/like", post(library_like::set_track_liked))
         .route("/api/auth/summary", get(auth::get_auth_summary))
         .route("/api/sources/{id}/auth/state", get(auth::get_source_auth_state))
         .route("/api/sources/{id}/auth/qr/create", post(auth::create_qr_login))
@@ -207,7 +268,11 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/network/proxy/test", post(network::test_proxy_connectivity))
         .route("/api/recommend", get(media_recommend::aggregate_recommend))
         .route("/api/recommend/stream", get(media_recommend::recommend_stream))
-        .route("/api/comments", post(media::resolve_comments))
+        .route("/api/comments", post(media_comments::resolve_comments))
+        .route(
+            "/api/tracks/{source}/{id}/comments",
+            get(media_comments::get_track_comments),
+        )
         .route("/api/detail", post(media::resolve_detail))
         .route("/api/detail/page", post(media_detail_page::resolve_detail_page))
         .route("/api/search/hot", get(media_lyrics::hot_search_keywords))
@@ -223,9 +288,27 @@ pub fn create_router(state: Arc<BridgeState>) -> Router {
         .route("/api/update/download", post(update::download_update))
         .route("/api/update/status", get(update::get_update_status))
         .route("/api/update/hot-refresh", post(update::hot_refresh_runtime))
-        .layer(DefaultBodyLimit::max(25 * 1024 * 1024))
-        .layer(cors)
-        .with_state(state)
+        .layer(DefaultBodyLimit::max(25 * 1024 * 1024));
+
+    if let Some(session) = desktop_session {
+        router
+            .layer(axum::middleware::from_fn_with_state(
+                (session, state.clone()),
+                desktop_auth::guard,
+            ))
+            .with_state(state)
+    } else {
+        router
+            .layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                desktop_auth::standalone_guard,
+            ))
+            .with_state(state)
+    }
+}
+
+fn scoped_response(scope:&Scope,payload:Value)->Response {
+    if scope.current(){ok(payload)} else {err_resp(StatusCode::CONFLICT,"账号已变化，请重新载入")}
 }
 
 pub(crate) fn ok(val: Value) -> Response {
@@ -256,8 +339,12 @@ async fn health(State(st): State<Arc<BridgeState>>) -> Response {
         "playlistGrouping": true,
         "strictSourcePlayback": true,
         "pagedLibrary": true,
+        "sortedFavorites": true,
         "strictSourceDetail": true,
         "platformProfiles": true,
+        "imageResize": true,
+        "trackComments": true,
+        "cloudFavoriteWrite": true,
         "builtinPlatformCount": 0,
         "pluginCount": st.plugin_manager.list_plugins().len(),
         "residentPluginCount": st.plugin_manager.resident_plugin_count(),

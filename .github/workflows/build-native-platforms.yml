@@ -22,16 +22,11 @@ jobs:
         run: cargo test --manifest-path server/bridge-rs/Cargo.toml
 
   windows-native:
-    name: Windows 原生端 (.NET 10 WPF)
+    name: Windows 原生端 (Rust / Win32)
     runs-on: windows-latest
     steps:
       - name: 检出代码
         uses: actions/checkout@v5
-
-      - name: 安装 .NET 10 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "10.0.x"
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -58,7 +53,22 @@ jobs:
             }
           }
           $exe = (Get-Item "$env:RUNNER_TEMP/coda-full/*-Full-Setup.exe").FullName
-          Invoke-CodaInstaller $exe "/SILENT /DIR=""$dir"""
+          $legacy = Join-Path $env:RUNNER_TEMP 'coda-wpf-0.1.16.exe'
+          $url = 'https://github.com/Matrtex/Coda-Omni/releases/download/v0.1.16/Coda-Omni-0.1.16-Windows-x64-Full-Setup.exe'
+          Invoke-WebRequest -Uri $url -OutFile $legacy -MaximumRetryCount 3
+          $expected = '7128d830472ad9ff7377f1ed5d1def3bf7fdb6fe42c7d122e56099f050c199c3'
+          if ((Get-FileHash -LiteralPath $legacy -Algorithm SHA256).Hash -ne $expected) { throw '旧包校验失败' }
+          Invoke-CodaInstaller $legacy "/SILENT /DIR=""$dir"""
+          if (!(Test-Path "$dir/coreclr.dll")) { throw '旧版 WPF 基线缺失' }
+          Set-Content -LiteralPath "$dir/legacy-user.txt" -Value 'keep'
+          Invoke-CodaInstaller $exe '/VERYSILENT'
+          foreach ($file in 'coreclr.dll','CodaOmni.dll','coda_library.dll','coda_native.dll') {
+            if (Test-Path "$dir/$file") { throw "升级遗留 $file" }
+          }
+          foreach ($file in 'CodaOmni.exe','coda-bridge.exe') {
+            if (!(Test-Path "$dir/$file")) { throw "升级缺少 $file" }
+          }
+          if ((Get-Content "$dir/legacy-user.txt") -ne 'keep') { throw '升级丢失用户文件' }
           if ((Get-ItemProperty $key).InstallLocation -ne $dir -or !(Test-Path $menu)) { throw '安装登记失败' }
           if ((Get-Item "$dir/Uninstall.exe").Length -ge 2MB) { throw '卸载器不应携带完整安装包' }
           Set-Content -LiteralPath "$dir/user.txt" -Value 'keep'
@@ -66,6 +76,11 @@ jobs:
           Invoke-CodaInstaller "$dir/Uninstall.exe" '/UNINSTALL /SILENT'
           if ((Test-Path $key) -or (Test-Path $menu) -or (Test-Path "$dir/CodaOmni.exe")) { throw '卸载不完整' }
           if ((Get-Content "$dir/user.txt") -ne 'keep') { throw '用户文件未保留' }
+          $fresh = Join-Path $env:RUNNER_TEMP 'Coda 全新安装'
+          Invoke-CodaInstaller $exe "/SILENT /DIR=""$fresh"""
+          if ((Get-ItemProperty $key).InstallLocation -ne $fresh) { throw '全新安装登记失败' }
+          Invoke-CodaInstaller "$fresh/Uninstall.exe" '/UNINSTALL /SILENT'
+          if ((Test-Path $key) -or (Test-Path $menu) -or (Test-Path "$fresh/coda-bridge.exe")) { throw '全新安装清理失败' }
 
   linux-native:
     name: Linux 原生端 (Python / GTK4 核心单测)
@@ -133,37 +148,3 @@ jobs:
       - name: 运行共享单测并编译 Android & Wear OS Debug 包
         working-directory: clients/android
         run: gradle :shared:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :wear:assembleDebug
-
-  apple-native:
-    name: Apple 全端原生工程 (iOS 15+ / iPod touch / macOS / watchOS)
-    runs-on: macos-15
-    steps:
-      - name: 检出代码
-        uses: actions/checkout@v5
-
-      - name: 安装 XcodeGen
-        run: brew install xcodegen
-
-      - name: 生成 Xcode 工程并列出全部 Scheme
-        working-directory: apple
-        run: |
-          xcodegen generate
-          xcodebuild -project CodaOmni.xcodeproj -list
-
-      - name: 编译 macOS 原生端并运行 Swift XCTest 单元测试
-        working-directory: apple
-        run: |
-          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniMac -configuration Debug -derivedDataPath build/MacDD CODE_SIGNING_ALLOWED=NO build
-          python3 ../tools/check_apple_bundle.py build/MacDD/Build/Products/Debug/*.app
-          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniTests -destination "platform=macOS" -configuration Debug CODE_SIGNING_ALLOWED=NO test
-
-      - name: 编译 iOS / iPadOS / iPod touch (iOS 15+) 模拟器目标
-        working-directory: apple
-        run: |
-          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniIOS -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -configuration Debug -derivedDataPath build/iOSDD CODE_SIGNING_ALLOWED=NO build
-          python3 ../tools/check_apple_bundle.py build/iOSDD/Build/Products/Debug-iphonesimulator/*.app
-
-      - name: 编译 watchOS 原生伴侣端模拟器目标
-        working-directory: apple
-        run: |
-          xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniWatch -sdk watchsimulator -destination "generic/platform=watchOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build

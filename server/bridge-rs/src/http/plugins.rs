@@ -1,6 +1,7 @@
 // 插件管理、插件图标静态分发、订阅仓库、洛雪兼容音源脚本与沙盒日志 HTTP 路由。
 
 use super::{auth, err_resp, ok, BridgeState};
+use crate::domain::models::InstalledPluginRecord;
 use crate::domain::models::PluginEnableMode;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
@@ -10,6 +11,23 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
+
+// 优先使用实际注册来源，兼容停用态仅保留清单的插件，切勿把包名当成唯一来源。
+fn plugin_sources(plugin: &InstalledPluginRecord) -> std::collections::HashSet<String> {
+    let mut ids: std::collections::HashSet<_> = plugin.registered_sources.iter().map(|s| s.id.clone()).collect();
+    if let Some(items) = plugin.manifest["sources"].as_array() {
+        ids.extend(items.iter().filter_map(|s|s.get("id")?.as_str().map(str::to_owned)));
+    }
+    if ids.is_empty() { ids.insert(plugin.id.clone()); }
+    ids
+}
+
+pub(super) fn invalidate_plugin(st:&BridgeState, plugin:&InstalledPluginRecord) {
+    for source in plugin_sources(plugin) {
+        st.auth_store.invalidate(&source);
+    }
+    st.media_cache.remove_prefix("hot:aggregate");
+}
 
 pub(crate) async fn list_plugins(State(st): State<Arc<BridgeState>>) -> Response {
     ok(json!({ "plugins": st.plugin_manager.list_plugins() }))
@@ -45,7 +63,7 @@ pub(crate) async fn install_plugin_zip(
 ) -> Response {
     match st.plugin_manager.install_from_zip(&body, q.sha256.as_deref()).await {
         Ok(plugin) => {
-            st.media_cache.clear();
+            invalidate_plugin(&st, &plugin);
             auth::restore_saved_sessions(&st).await;
             ok(json!({ "plugin": plugin }))
         }
@@ -69,7 +87,7 @@ pub(crate) async fn install_plugin_url(
         .await
     {
         Ok(plugin) => {
-            st.media_cache.clear();
+            invalidate_plugin(&st, &plugin);
             auth::restore_saved_sessions(&st).await;
             ok(json!({ "plugin": plugin }))
         }
@@ -86,13 +104,22 @@ pub(crate) async fn install_plugin_dir(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<InstallDirBody>,
 ) -> Response {
+    let allow_dev_dir = std::env::var("CODA_ALLOW_DEV_INSTALL_DIR")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    if !allow_dev_dir {
+        return err_resp(
+            StatusCode::FORBIDDEN,
+            "未开启本地目录安装（需显式设置 CODA_ALLOW_DEV_INSTALL_DIR=1）",
+        );
+    }
     match st
         .plugin_manager
         .install_from_directory(std::path::Path::new(&body.directory), true)
         .await
     {
         Ok(plugin) => {
-            st.media_cache.clear();
+            invalidate_plugin(&st, &plugin);
             auth::restore_saved_sessions(&st).await;
             ok(json!({ "plugin": plugin }))
         }
@@ -112,7 +139,7 @@ pub(crate) async fn set_plugin_mode(
 ) -> Response {
     match st.plugin_manager.set_plugin_mode(&id, body.mode).await {
         Ok(plugin) => {
-            st.media_cache.clear();
+            invalidate_plugin(&st, &plugin);
             if body.mode != PluginEnableMode::Disabled {
                 auth::restore_saved_sessions(&st).await;
             }
@@ -130,12 +157,19 @@ pub(crate) async fn uninstall_plugin(
         .plugin_manager
         .find_plugin_id_by_source(&id)
         .unwrap_or_else(|| id.clone());
-    st.plugin_manager.uninstall_plugin(&plugin_id);
-    st.media_cache.clear();
-    st.auth_store.remove(&id);
-    if plugin_id != id {
-        st.auth_store.remove(&plugin_id);
+    let plugins = st.plugin_manager.list_plugins();
+    let Some(plugin) = plugins.iter().find(|p| p.id == plugin_id) else {
+        return err_resp(StatusCode::NOT_FOUND, "插件未安装");
+    };
+    let mut ids = plugin_sources(plugin);
+    ids.insert(plugin_id.clone());
+    // 其他包实际持有的来源不可一并撤销，例如来源名恰好与所删包同名。
+    for other in plugins.iter().filter(|p|p.id!=plugin_id) {
+        for s in &other.registered_sources { ids.remove(&s.id); }
     }
+    st.plugin_manager.uninstall_plugin(&plugin_id);
+    st.media_cache.remove_prefix("hot:aggregate");
+    st.auth_store.remove_many(ids);
     ok(json!({ "ok": true }))
 }
 

@@ -11,7 +11,7 @@ body:
         - Windows 原生
         - Linux 原生
         - Android 原生
-        - Wear OS / watchOS
+        - Wear OS
         - 小程序 / 轻应用
         - Bridge 插件桥接服务
     validations:

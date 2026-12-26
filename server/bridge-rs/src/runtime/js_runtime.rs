@@ -3,41 +3,130 @@
 use crate::runtime::host_net::{coda_fetch, handle_async_op};
 use crate::runtime::host_ops::{handle_sync_op, SandboxState};
 use crate::runtime::shims::{BASE_POLYFILL_JS, CODA_SHIM_JS, LX_SHIM_JS, QPLUG_SHIM_JS};
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use rquickjs::function::Async;
 use rquickjs::prelude::Func;
 use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Function, Promise};
 use serde_json::Value;
+use std::cell::RefCell;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, Notify};
 
 const MEMORY_LIMIT_BYTES: usize = 128 * 1024 * 1024;
 const DEFAULT_CALL_TIMEOUT_SECS: u64 = 20;
+const MAX_CONCURRENT_READS: usize = 6;
+const MAX_BACKGROUND_READS: usize = 4;
+const CANCEL_CLEANUP_TIMEOUT_MS: u64 = 500;
 
-tokio::task_local! {
-    static MEDIA_REQUEST: watch::Receiver<()>;
+fn is_high_priority_read(capability: &str, method: &str) -> bool {
+    matches!(
+        (capability, method),
+        ("playback.audio@1", "getAudioSource" | "getTrackQualities")
+            | ("catalog@1", _)
+            | ("playlist@1", _)
+            | ("album@1", _)
+            | ("artist@1", _)
+            | ("search@1", _)
+            | ("lyrics@1", "getLyrics")
+            | ("coda.comments@1", "getComments")
+            | ("comments@1", "getSongComments")
+    )
 }
 
-// 只约束当前曲目的网络读取，登录、资料库写入等操作仍按原顺序执行到结束。
-pub(super) fn media_request() -> Option<watch::Receiver<()>> {
-    MEDIA_REQUEST.try_with(Clone::clone).ok()
+fn is_concurrent_coda_read(kind: SandboxKind, capability: &str, method: &str) -> bool {
+    if kind != SandboxKind::Coda {
+        return false;
+    }
+    if is_high_priority_read(capability, method) {
+        return true;
+    }
+    matches!(
+        (capability, method),
+        ("recommendations@1", _)
+            | ("explore@1", _)
+            | (
+                "library@1",
+                "__playlistSummary"
+                    | "getUserLibrary"
+                    | "getUserPlaylists"
+                    | "getLikedSongs"
+                    | "getLikedSongsPage"
+                    | "getUserAlbums"
+                    | "getFollowedArtists"
+                    | "getRecentSongs"
+            )
+    )
 }
 
-async fn run_media_call<T>(
-    reply: &mut oneshot::Sender<Result<Value, String>>,
-    call: impl std::future::Future<Output = T>,
-) -> T {
-    let (lifetime, cancel) = watch::channel(());
-    let scoped = MEDIA_REQUEST.scope(cancel, call);
-    tokio::pin!(scoped);
-    tokio::select! {
-        biased;
-        _ = reply.closed() => {
-            // 让插件收到请求中止并执行自己的清理，避免丢下旧 Promise 与下一首歌共用上下文。
-            drop(lifetime);
-            scoped.await
+/// 仅在调用方显式断开时触发的单次调用取消令牌；正常返回不会触发取消，杜绝误伤并发调用。
+pub(super) struct CallCancel {
+    cancelled: AtomicBool,
+    notify: Notify,
+}
+
+impl CallCancel {
+    fn new() -> Self {
+        Self {
+            cancelled: AtomicBool::new(false),
+            notify: Notify::new(),
         }
-        result = &mut scoped => result,
+    }
+
+    pub(super) fn trigger(&self) {
+        if !self.cancelled.swap(true, Ordering::AcqRel) {
+            self.notify.notify_waiters();
+        }
+    }
+
+    pub(super) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    pub(super) async fn cancelled(&self) {
+        loop {
+            let notified = self.notify.notified();
+            if self.is_cancelled() {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+thread_local! {
+    static CURRENT_CALL_CANCEL: RefCell<Option<Arc<CallCancel>>> = const { RefCell::new(None) };
+}
+
+pub(super) fn current_call_cancel() -> Option<Arc<CallCancel>> {
+    CURRENT_CALL_CANCEL.with(|cell| cell.borrow().clone())
+}
+
+pub(super) struct CallCancelGuard {
+    prev: Option<Arc<CallCancel>>,
+}
+
+impl CallCancelGuard {
+    pub(super) fn enter(next: Option<Arc<CallCancel>>) -> Self {
+        let prev = CURRENT_CALL_CANCEL.with(|cell| cell.replace(next));
+        Self { prev }
+    }
+}
+
+impl Drop for CallCancelGuard {
+    fn drop(&mut self) {
+        CURRENT_CALL_CANCEL.with(|cell| {
+            let _ = cell.replace(self.prev.take());
+        });
+    }
+}
+
+pub(super) fn drain_ctx_jobs(ctx: &Ctx<'_>) {
+    while let Err(job_err) = ctx.drain_jobs() {
+        let _ = job_err.into_value(ctx);
     }
 }
 
@@ -70,7 +159,8 @@ enum ActorCommand {
 
 #[derive(Clone)]
 pub struct PluginActorHandle {
-    tx: mpsc::Sender<ActorCommand>,
+    high_tx: mpsc::Sender<ActorCommand>,
+    normal_tx: mpsc::Sender<ActorCommand>,
 }
 
 impl PluginActorHandle {
@@ -83,16 +173,20 @@ impl PluginActorHandle {
     ) -> Result<Value, String> {
         let args_json = serde_json::to_string(args).map_err(|e| e.to_string())?;
         let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(ActorCommand::InvokeCoda {
-                source_id: source_id.to_string(),
-                capability: capability.to_string(),
-                method: method.to_string(),
-                args_json,
-                reply: reply_tx,
-            })
-            .await
-            .map_err(|_| "插件沙盒 Actor 已关闭".to_string())?;
+        let tx = if is_high_priority_read(capability, method) {
+            &self.high_tx
+        } else {
+            &self.normal_tx
+        };
+        tx.send(ActorCommand::InvokeCoda {
+            source_id: source_id.to_string(),
+            capability: capability.to_string(),
+            method: method.to_string(),
+            args_json,
+            reply: reply_tx,
+        })
+        .await
+        .map_err(|_| "插件沙盒 Actor 已关闭".to_string())?;
 
         tokio::time::timeout(Duration::from_secs(DEFAULT_CALL_TIMEOUT_SECS), reply_rx)
             .await
@@ -102,7 +196,7 @@ impl PluginActorHandle {
 
     pub async fn inspect_auth(&self, source_id: &str) -> Result<Value, String> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
+        self.normal_tx
             .send(ActorCommand::InspectAuth {
                 source_id: source_id.to_string(),
                 reply: reply_tx,
@@ -124,7 +218,7 @@ impl PluginActorHandle {
     ) -> Result<Option<String>, String> {
         let music_info_json = serde_json::to_string(music_info).map_err(|e| e.to_string())?;
         let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
+        self.normal_tx
             .send(ActorCommand::ResolveLx {
                 source: source.to_string(),
                 quality: quality.to_string(),
@@ -171,7 +265,10 @@ pub async fn spawn_sandbox_actor(
     state: Arc<SandboxState>,
     entry_code: String,
 ) -> Result<PluginActorHandle, String> {
-    let (cmd_tx, mut cmd_rx) = mpsc::channel::<ActorCommand>(32);
+    // 绑定主多线程 Tokio 运行时，避免 reqwest 连接池落入短生命周期的插件 current_thread 运行时。
+    state.network.bind_io_handle(tokio::runtime::Handle::current());
+    let (high_tx, mut high_rx) = mpsc::channel::<ActorCommand>(32);
+    let (normal_tx, mut normal_rx) = mpsc::channel::<ActorCommand>(48);
     let (boot_tx, boot_rx) = oneshot::channel::<Result<(), String>>();
 
     std::thread::Builder::new()
@@ -283,99 +380,72 @@ pub async fn spawn_sandbox_actor(
                 }
                 let _ = boot_tx.send(Ok(()));
 
-                while let Some(cmd) = cmd_rx.recv().await {
-                    match cmd {
-                        ActorCommand::InvokeCoda {
-                            source_id,
-                            capability,
-                            method,
-                            args_json,
-                            mut reply,
-                        } => {
-                            if reply.is_closed() {
-                                continue;
+                let mut high_closed = false;
+                let mut normal_closed = false;
+                let mut pending_exclusive: Option<ActorCommand> = None;
+
+                // 整个 Actor 调度与并发读 Future 共享同一个 async_with，避免多任务覆盖 rquickjs 内部单一 AtomicWaker 导致丢唤醒。
+                loop {
+                    if high_closed && normal_closed && pending_exclusive.is_none() {
+                        break;
+                    }
+                    let outcome = js_ctx
+                        .async_with(async |ctx| {
+                            let mut in_flight: FuturesUnordered<Pin<Box<dyn Future<Output = bool> + '_>>> =
+                                FuturesUnordered::new();
+                            let mut active_reads: usize = 0;
+                            let mut active_bg: usize = 0;
+
+                            loop {
+                                if pending_exclusive.is_some() && in_flight.is_empty() {
+                                    if let Some(excl) = pending_exclusive.take() {
+                                        run_exclusive_command(&ctx, excl).await;
+                                    }
+                                    continue;
+                                }
+                                if in_flight.is_empty() && high_closed && normal_closed {
+                                    break;
+                                }
+                                let can_high = !high_closed
+                                    && pending_exclusive.is_none()
+                                    && active_reads < MAX_CONCURRENT_READS;
+                                let can_normal = !normal_closed
+                                    && pending_exclusive.is_none()
+                                    && active_reads < MAX_CONCURRENT_READS
+                                    && active_bg < MAX_BACKGROUND_READS;
+
+                                tokio::select! {
+                                    biased;
+                                    Some(is_high) = in_flight.next(), if !in_flight.is_empty() => {
+                                        active_reads = active_reads.saturating_sub(1);
+                                        if !is_high {
+                                            active_bg = active_bg.saturating_sub(1);
+                                        }
+                                    }
+                                    recv = high_rx.recv(), if can_high => match recv {
+                                        Some(cmd) => pending_exclusive = dispatch_command(
+                                            &ctx, kind, cmd, &mut in_flight, &mut active_reads, &mut active_bg,
+                                        ),
+                                        None => high_closed = true,
+                                    },
+                                    recv = normal_rx.recv(), if can_normal => match recv {
+                                        Some(cmd) => pending_exclusive = dispatch_command(
+                                            &ctx, kind, cmd, &mut in_flight, &mut active_reads, &mut active_bg,
+                                        ),
+                                        None => normal_closed = true,
+                                    },
+                                }
                             }
-                            let media_read = kind == SandboxKind::Coda && matches!(
-                                (capability.as_str(), method.as_str()),
-                                ("lyrics@1", "getLyrics")
-                                    | ("coda.comments@1", "getComments")
-                                    | ("comments@1", "getSongComments")
-                                    | ("playback.audio@1", "getTrackQualities" | "getAudioSource")
-                            );
-                            let call = js_ctx
-                                .async_with(async |ctx| {
-                                    let globals = ctx.globals();
-                                    let inv: Function = globals
-                                        .get("__codaInvoke")
-                                        .map_err(|e| format_js_error(&ctx, e))?;
-                                    let prom: Promise = inv
-                                        .call((source_id, capability, method, args_json))
-                                        .map_err(|e| format_js_error(&ctx, e))?;
-                                    let raw = run_promise_string(&ctx, prom).await?;
-                                    let wrapped: Value =
-                                        serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-                                    Ok::<Value, String>(wrapped.get("ok").cloned().unwrap_or(Value::Null))
-                                });
-                            let outcome = if media_read {
-                                run_media_call(&mut reply, call).await
-                            } else {
-                                call.await
-                            };
-                            let res = outcome.map_err(|e| format!("QuickJS 调用调度失败: {e:?}"))
-                                .and_then(|r| r);
-                            let _ = reply.send(res);
-                        }
-                        ActorCommand::InspectAuth { source_id, reply } => {
-                            let res: Result<Value, String> = js_ctx
-                                .async_with(async |ctx| {
-                                    let globals = ctx.globals();
-                                    let inv: Function = globals
-                                        .get("__codaInspectAuth")
-                                        .map_err(|e| format_js_error(&ctx, e))?;
-                                    let prom: Promise = inv
-                                        .call((source_id,))
-                                        .map_err(|e| format_js_error(&ctx, e))?;
-                                    let raw = run_promise_string(&ctx, prom).await?;
-                                    let wrapped: Value =
-                                        serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-                                    Ok::<Value, String>(
-                                        wrapped.get("ok").cloned().unwrap_or(wrapped),
-                                    )
+                        })
+                        .await;
+                    match outcome {
+                        Ok(()) => break,
+                        Err(job_err) => {
+                            js_ctx
+                                .with(|ctx| {
+                                    let _ = job_err.into_value(&ctx);
                                 })
-                                .await
-                                .map_err(|e| format!("QuickJS 登录探测失败: {e:?}"))
-                                .and_then(|r| r);
-                            let _ = reply.send(res);
-                        }
-                        ActorCommand::ResolveLx {
-                            source,
-                            quality,
-                            music_info_json,
-                            reply,
-                        } => {
-                            let res: Result<Option<String>, String> = js_ctx
-                                .async_with(async |ctx| {
-                                    let globals = ctx.globals();
-                                    let inv: Function = globals
-                                        .get("__lxResolve")
-                                        .map_err(|e| format_js_error(&ctx, e))?;
-                                    let prom: Promise = inv
-                                        .call((source, quality, music_info_json))
-                                        .map_err(|e| format_js_error(&ctx, e))?;
-                                    let raw = run_promise_string(&ctx, prom).await?;
-                                    let wrapped: Value =
-                                        serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-                                    Ok::<Option<String>, String>(
-                                        wrapped
-                                            .get("ok")
-                                            .and_then(|v| v.as_str())
-                                            .map(|s| s.to_string()),
-                                    )
-                                })
-                                .await
-                                .map_err(|e| format!("QuickJS 洛雪解析失败: {e:?}"))
-                                .and_then(|r| r);
-                            let _ = reply.send(res);
+                                .await;
                         }
                     }
                 }
@@ -388,5 +458,132 @@ pub async fn spawn_sandbox_actor(
         .map_err(|_| "插件初始化超时（8s）".to_string())?
         .map_err(|_| "插件沙盒线程提前退出".to_string())??;
 
-    Ok(PluginActorHandle { tx: cmd_tx })
+    Ok(PluginActorHandle { high_tx, normal_tx })
+}
+
+fn dispatch_command<'js>(
+    ctx: &Ctx<'js>,
+    kind: SandboxKind,
+    cmd: ActorCommand,
+    in_flight: &mut FuturesUnordered<Pin<Box<dyn Future<Output = bool> + 'js>>>,
+    active_reads: &mut usize,
+    active_bg: &mut usize,
+) -> Option<ActorCommand> {
+    match cmd {
+        ActorCommand::InvokeCoda {
+            source_id,
+            capability,
+            method,
+            args_json,
+            mut reply,
+        } => {
+            if reply.is_closed() {
+                return None;
+            }
+            if !is_concurrent_coda_read(kind, &capability, &method) {
+                return Some(ActorCommand::InvokeCoda {
+                    source_id,
+                    capability,
+                    method,
+                    args_json,
+                    reply,
+                });
+            }
+            let is_high = is_high_priority_read(&capability, &method);
+            let cancel = Arc::new(CallCancel::new());
+            drain_ctx_jobs(ctx);
+            let start_res: Result<Promise<'js>, String> = {
+                let _guard = CallCancelGuard::enter(Some(cancel.clone()));
+                let started = (|| {
+                    let globals = ctx.globals();
+                    let inv: Function = globals
+                        .get("__codaInvoke")
+                        .map_err(|e| format_js_error(ctx, e))?;
+                    inv.call((source_id, capability, method, args_json))
+                        .map_err(|e| format_js_error(ctx, e))
+                })();
+                drain_ctx_jobs(ctx);
+                started
+            };
+            let prom = match start_res {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = reply.send(Err(e));
+                    return None;
+                }
+            };
+            let ctx_cl = ctx.clone();
+            let prom_fut = prom.into_future::<String>();
+            *active_reads += 1;
+            if !is_high {
+                *active_bg += 1;
+            }
+            in_flight.push(Box::pin(async move {
+                let mut prom_fut = prom_fut;
+                tokio::select! {
+                    biased;
+                    _ = reply.closed() => {
+                        cancel.trigger();
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(CANCEL_CLEANUP_TIMEOUT_MS),
+                            &mut prom_fut,
+                        )
+                        .await;
+                    }
+                    raw = &mut prom_fut => {
+                        let res = raw
+                            .map_err(|e| format_js_error(&ctx_cl, e))
+                            .and_then(|s| {
+                                let wrapped: Value =
+                                    serde_json::from_str(&s).map_err(|e| e.to_string())?;
+                                Ok(wrapped.get("ok").cloned().unwrap_or(Value::Null))
+                            });
+                        let _ = reply.send(res);
+                    }
+                }
+                is_high
+            }));
+            None
+        }
+        other => Some(other),
+    }
+}
+
+async fn call_wrapped_json<'js, A: rquickjs::function::IntoArgs<'js>>(
+    ctx: &Ctx<'js>,
+    fn_name: &str,
+    args: A,
+) -> Result<Value, String> {
+    let inv: Function = ctx
+        .globals()
+        .get(fn_name)
+        .map_err(|e| format_js_error(ctx, e))?;
+    let prom: Promise = inv.call(args).map_err(|e| format_js_error(ctx, e))?;
+    let raw = run_promise_string(ctx, prom).await?;
+    serde_json::from_str(&raw).map_err(|e| e.to_string())
+}
+
+async fn run_exclusive_command<'js>(ctx: &Ctx<'js>, cmd: ActorCommand) {
+    drain_ctx_jobs(ctx);
+    let _guard = CallCancelGuard::enter(None);
+    match cmd {
+        ActorCommand::InvokeCoda { source_id, capability, method, args_json, reply } => {
+            let res = call_wrapped_json(ctx, "__codaInvoke", (source_id, capability, method, args_json))
+                .await
+                .map(|w| w.get("ok").cloned().unwrap_or(Value::Null));
+            let _ = reply.send(res);
+        }
+        ActorCommand::InspectAuth { source_id, reply } => {
+            let res = call_wrapped_json(ctx, "__codaInspectAuth", (source_id,))
+                .await
+                .map(|w| w.get("ok").cloned().unwrap_or(w));
+            let _ = reply.send(res);
+        }
+        ActorCommand::ResolveLx { source, quality, music_info_json, reply } => {
+            let res = call_wrapped_json(ctx, "__lxResolve", (source, quality, music_info_json))
+                .await
+                .map(|w| w.get("ok").and_then(|v| v.as_str()).map(|s| s.to_string()));
+            let _ = reply.send(res);
+        }
+    }
 }

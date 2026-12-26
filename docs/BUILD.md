@@ -1,6 +1,6 @@
 # 全平台原生构建与验证指南
 
-本指南覆盖 `Coda-Omni` 全部原生端点的环境要求、构建命令与自动化校验方式。
+当前分支支持 [Windows](../clients/windows/README.md) 和 [Android](../clients/android/README.md)。本指南也保留仓库内其他参考工程的构建与验证方法。
 
 ## 1. 全仓统一门禁与 Core / Bridge / Web（Node.js >= 20、Python >= 3.10、Rust Stable）
 
@@ -8,7 +8,7 @@
 # 安装工作区依赖
 npm install
 
-# 构建零依赖本地 Rust 桥接网关（支持多平台开箱发现、热门热搜与 QQ/微信/网易云/B 站合规扫码登录）
+# 测试并构建 Rust 本地网关，在线能力由用户安装的插件提供
 cargo test --manifest-path server/bridge-rs/Cargo.toml
 cargo build --release --manifest-path server/bridge-rs/Cargo.toml
 
@@ -30,7 +30,7 @@ npm run build                        # 构建 core、bridge 与 web 生产产物
 
 ## 2. Windows x64 离线完整版
 
-在 Windows 10/11 安装 MSVC C++ 构建工具、Windows SDK、Rust stable MSVC、.NET 10 SDK 和 Python 3.12 或更高版本。仓库根目录运行下列命令可执行四个 Rust 工程的测试、Windows 行为回归并生成 Full 安装包。构建需要联网获取依赖，安装和本地播放无需联网。
+在 Windows 10/11 安装 MSVC C++ 构建工具、含 fxc 的 Windows SDK、Rust stable MSVC 和 Python 3.12 或更高版本。在仓库根目录运行下列命令，测试播放器、音频引擎、曲库、Bridge 和安装器，生成 Full 安装包。构建需要联网获取依赖，安装和本地播放无需联网。
 
 ```powershell
 python tools/build_windows.py --test --out-dir "$env:TEMP/coda-release"
@@ -53,24 +53,10 @@ PYTHONPATH=clients/linux/src python -m coda_omni_linux.app
 
 ```bash
 cd clients/android
-gradle :shared:test :app:assembleDebug :wear:assembleDebug
+gradle :shared:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :wear:assembleDebug
 ```
 
-## 5. Apple 全端原生工程（`apple/` · macOS + Xcode 15+ + XcodeGen）
-
-支持 **iOS / iPadOS / iPod touch（最低 iOS 15.0，完整兼容末代 iPod touch 7 代）**、**macOS 13.0+** 与 **watchOS 9.0+**。
-
-```bash
-cd apple
-brew install xcodegen
-xcodegen generate
-xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniMac -configuration Debug CODE_SIGNING_ALLOWED=NO build
-xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniTests -destination "platform=macOS" -configuration Debug CODE_SIGNING_ALLOWED=NO test
-xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniIOS -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build
-xcodebuild -project CodaOmni.xcodeproj -scheme CodaOmniWatch -sdk watchsimulator -destination "generic/platform=watchOS Simulator" -configuration Debug CODE_SIGNING_ALLOWED=NO build
-```
-
-## 6. 全平台原生小程序（`miniapps/{wechat,alipay,douyin}/`）
+## 5. 全平台原生小程序（`miniapps/{wechat,alipay,douyin}/`）
 
 `miniapps/wechat/` 为唯一手工维护主源，修改后执行派生工具自动同步支付宝与抖音工程：
 
@@ -82,7 +68,7 @@ node --test tools/test_miniapps.mjs            # 运行微信/支付宝/抖音�
 
 随后分别使用微信开发者工具、支付宝小程序开发者工具、抖音开发者工具导入对应目录调试。
 
-## 7. 全平台原生轻应用（`miniapps/{quickapp,harmonyos-atomic}/`）
+## 6. 全平台原生轻应用（`miniapps/{quickapp,harmonyos-atomic}/`）
 
 - **安卓快应用（`miniapps/quickapp/`）**：使用 `hap-toolkit` 或「快应用 IDE」打开并运行 `npm install && npm run build`。
 - **鸿蒙元服务（`miniapps/harmonyos-atomic/`）**：使用 **DevEco Studio 5.0+（HarmonyOS NEXT API 12+）** 打开工程、配置签名并运行至模拟器或真机（同步支持 2×4 桌面元服务播控卡片）。

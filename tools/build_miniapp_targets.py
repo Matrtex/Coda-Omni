@@ -78,9 +78,16 @@ def build_alipay_page_json(wx_page_json: dict) -> str:
     return json.dumps(out, ensure_ascii=False, indent=2) + '\n'
 
 
+REFERENCE_NOTICE = (
+    '本分支支持 [Windows 和 Android](../../README.md#支持平台)。此目录保留小程序参考工程，'
+    '联调时请查阅 [Bridge API 契约](../../docs/bridge-api-contract.md)。\n\n'
+)
+
+
 def build_alipay_readme() -> str:
     return (
         '# Coda-Omni 支付宝原生小程序（自动派生）\n\n'
+        f'{REFERENCE_NOTICE}'
         '> 本目录由 `python tools/build_miniapp_targets.py` 从 `miniapps/wechat/` 自动派生生成，请勿直接手工修改。\n\n'
         '- 纯原生 AXML / ACSS / JS 实现，零 `<web-view>` 套壳。\n'
         '- 通过 `utils/platform.js` 自动切换至 `my.request`、`my.getStorageSync` 与原生后台音频接口。\n'
@@ -91,6 +98,7 @@ def build_alipay_readme() -> str:
 def build_douyin_readme() -> str:
     return (
         '# Coda-Omni 抖音原生小程序（自动派生）\n\n'
+        f'{REFERENCE_NOTICE}'
         '> 本目录由 `python tools/build_miniapp_targets.py` 从 `miniapps/wechat/` 自动派生生成，请勿直接手工修改。\n\n'
         '- 纯原生 TTML / TTSS / JS 实现，零 `<web-view>` 套壳。\n'
         '- 通过 `utils/platform.js` 自动切换至 `tt.request`、`tt.getStorageSync` 与 `tt.getBackgroundAudioManager()`。\n'

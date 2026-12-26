@@ -42,7 +42,7 @@
 
 - **Windows 插件更新（#43、#45）** 启动时检查已安装的插件，窗口可见时约每 30 分钟检查一次。侧栏显示可更新数量，悬停可查看版本差异，点击进入「音乐平台」选择更新。最小化或收入托盘后暂停定时检查，恢复窗口后按需补查。插件只在你确认后安装。
 - **Windows 静默托盘（#44）** 选择关闭到托盘后，播放器会静默隐藏，不再弹出 Windows 通知。仍可通过托盘图标恢复窗口。
-- **音质选择（#41）** Windows、Linux、Web、Android 和 Apple 客户端优先展示插件为当前歌曲提供的音质档位。没有单曲数据时，使用同一音源声明的档位。两者都没有时隐藏切换菜单。
+- **音质选择（#41）** Windows、Linux、Web 和 Android 客户端优先展示插件为当前歌曲提供的音质档位。没有单曲数据时，使用同一音源声明的档位。两者都没有时隐藏切换菜单。
 - **Windows 收藏与歌单（#42）** 「我喜欢」可从已登录且支持资料库的平台补充收藏，保留已有收藏并按来源和曲目去重。云歌单加载不完整时显示进度，重新打开或播放时可重试。
 - **搜索体验（#40）** Windows 搜索页跟随主题切换，空搜索框获得焦点时才显示热搜。Android 提高了搜索栏的文字对比度。
 - Windows 首次安装请下载 `Coda-Omni-0.1.14-Windows-x64-Full-Setup.exe`。手动升级前请先从托盘退出播放器。
@@ -51,7 +51,7 @@
 
 - **Plugin updates on Windows (#43, #45)** The app checks installed plugins at startup and about every 30 minutes while the window is visible. Hover over the sidebar count to compare versions, or click it to review and install updates in Music Platforms. Checks pause while minimized or in the tray and resume when due. Installation requires your confirmation.
 - **Quiet tray on Windows (#44)** Closing to the tray hides the player without a Windows notification. Click the tray icon to restore the window.
-- **Audio quality (#41)** Windows, Linux, Web, Android and Apple clients use the quality options the plugin reports for the current track. If unavailable, the menu uses options declared by the same source. The menu stays hidden when neither provides options.
+- **Audio quality (#41)** Windows, Linux, Web and Android clients use the quality options the plugin reports for the current track. If unavailable, the menu uses options declared by the same source. The menu stays hidden when neither provides options.
 - **Favorites and playlists on Windows (#42)** Import favorites from signed-in platforms that support libraries. Existing favorites are preserved and duplicates are matched by source and track ID. Incomplete cloud playlists show progress and can retry when reopened or played.
 - **Search (#40)** Windows search follows the current theme and shows trending queries only when the empty search field has focus. Android search text is easier to read over album art.
 - For a first Windows installation, download `Coda-Omni-0.1.14-Windows-x64-Full-Setup.exe`. Quit the player from the tray before a manual upgrade.
@@ -62,16 +62,16 @@
 
 ### 简体中文
 
-- **平台能力档案驱动动态音质与严格单源播放（#37）**：在 `@coda-omni/core`、Node / Rust Bridge、Android 与 Apple 本地插件引擎全面引入 `SourceProfile` 与 `/api/playback/qualities` 协议；默认严格按原平台播放，禁用静默跨源替换为翻唱或 UGC 音频并透传结构化不可播原因；Windows / Web / Android / Apple 全端接入平台动态音质选择器与防抖单飞切音质（同 URL 自动短路无缝续播），并加固 `core/native` 音频解码线程释放与并发安全。
-- **全端原生 QRC 逐字歌词解析与邻域双轨对齐（#37）**：`core`、Apple、Android、Windows、Linux 及五大原生小程序/快应用/元服务同步支持 QRC 逐字歌词解析；修复 YRC 括号保留、LRC 空时间戳截断、KRC 前导文本与纯音乐识别，并升级两阶段邻域约束双轨翻译/罗马音对齐算法。
+- **平台能力档案驱动动态音质与严格单源播放（#37）**：在 `@coda-omni/core`、Node / Rust Bridge、Android 本地插件引擎全面引入 `SourceProfile` 与 `/api/playback/qualities` 协议；默认严格按原平台播放，禁用静默跨源替换为翻唱或 UGC 音频并透传结构化不可播原因；Windows / Web / Android 全端接入平台动态音质选择器与防抖单飞切音质（同 URL 自动短路无缝续播），并加固 `core/native` 音频解码线程释放与并发安全。
+- **全端原生 QRC 逐字歌词解析与邻域双轨对齐（#37）**：`core`、Android、Windows、Linux 及五大原生小程序/快应用/元服务同步支持 QRC 逐字歌词解析；修复 YRC 括号保留、LRC 空时间戳截断、KRC 前导文本与纯音乐识别，并升级两阶段邻域约束双轨翻译/罗马音对齐算法。
 - **Windows 端零画质损失内存与显存专项优化（#37）**：治理封面缓存分层与按需解码尺寸、完善音频流与页面控件生命周期回收、重构共享右键菜单与专辑墙离屏卡片回收池，大幅降低运行时 Private Commit、Working Set 与 GPU VRAM 占用。
 - **Android 图标视觉居中与 Windows / Android 无限唱片墙（#37）**：修正 Android 全端播放三角形图标视觉重心；Windows 与 Android 搜索浏览态统一升级为 1:1 纯直角零缝隙黄金比例错行无限唱片墙（静止纯封面、桌面端悬停浮现信息胶囊），新增严格真实专辑过滤与封面去重（`AlbumWallFilter`），并为 Windows 搜索热词带新增边缘羽化渐隐与滚轮/拖拽横向滑动。
 - **Windows 离线安装**：首次安装请下载 `Coda-Omni-0.1.13-Windows-x64-Full-Setup.exe`，本地无损播放可离线使用。
 
 ### English
 
-- **Platform Capability Profiles, Dynamic Quality Picker & Strict Single-Source Playback (#37)**: Introduced `SourceProfile` and `/api/playback/qualities` across `@coda-omni/core`, Node/Rust Bridges, and Android/Apple local plugin engines. Enforced strict single-source playback by default to prevent silent cross-source fallback to covers or UGC audio while surfacing structured unavailable reasons; added platform-driven dynamic quality pickers and debounced single-flight quality switching (with same-URL short-circuit resume) across Windows, Web, Android, and Apple, and hardened `core/native` audio decoder cleanup and concurrency safety.
-- **Cross-Platform Native QRC Word-by-Word Lyrics & Neighborhood Dual-Track Alignment (#37)**: Added native QRC karaoke lyric parsing across `core`, Apple, Android, Windows, Linux, and all five native miniapp/quickapp/atomic targets; fixed YRC bracket preservation, empty-timestamp LRC truncation, KRC leading text, and instrumental detection, and upgraded dual-track translation/romanization alignment to a two-stage neighborhood-constrained algorithm.
+- **Platform Capability Profiles, Dynamic Quality Picker & Strict Single-Source Playback (#37)**: Introduced `SourceProfile` and `/api/playback/qualities` across `@coda-omni/core`, Node/Rust Bridges, and the Android local plugin engine. Enforced strict single-source playback by default to prevent silent cross-source fallback to covers or UGC audio while surfacing structured unavailable reasons; added platform-driven dynamic quality pickers and debounced single-flight quality switching (with same-URL short-circuit resume) across Windows, Web, and Android, and hardened `core/native` audio decoder cleanup and concurrency safety.
+- **Cross-Platform Native QRC Word-by-Word Lyrics & Neighborhood Dual-Track Alignment (#37)**: Added native QRC karaoke lyric parsing across `core`, Android, Windows, Linux, and all five native miniapp/quickapp/atomic targets; fixed YRC bracket preservation, empty-timestamp LRC truncation, KRC leading text, and instrumental detection, and upgraded dual-track translation/romanization alignment to a two-stage neighborhood-constrained algorithm.
 - **Windows Zero-Visual-Loss Memory & VRAM Optimization (#37)**: Added tiered artwork caching and decode-size caps, tightened audio stream and page lifecycle cleanup, shared context menus, and introduced an offscreen album-wall tile recycling pool to dramatically reduce Private Commit, Working Set, and GPU VRAM usage.
 - **Android Optical Play Icon Centering & Infinite Album Wall (#37)**: Optically centered Android play triangle icons across all playback controls; upgraded Windows and Android search browsing to a 1:1 sharp-corner zero-gap golden-ratio staggered pure-cover infinite album wall (pure artwork at rest with desktop hover caption pills), added strict real-album filtering and cover deduplication (`AlbumWallFilter`), and added edge fade plus wheel/drag horizontal scrolling to the Windows hot-keywords strip.
 - **Windows Offline Installation**: For a new installation, download `Coda-Omni-0.1.13-Windows-x64-Full-Setup.exe`. Local lossless playback works offline.
@@ -103,7 +103,6 @@
 - **Windows 歌词与浮层渲染（#33）**：重构逐字软边亮度与聚焦行景深渲染，消除切字与切行闪烁，修复高频渲染下的滚动饥饿与偶发卡死；冻结侧栏声源与音质浮层弹性展开期间的背景重算，消除闪屏。
 - **跨源播放提速与音源校验（#33）**：Rust 桥接与 Android 直连引擎并发化跨源检索、精简音质降级并增加解析缓存，大幅缩短切歌等待；加强原唱匹配并新增音频流物理体积校验，自动拦截仅含短语音提示或未申报试听的音频流。
 - **Android 播放大屏体验升级（#33）**：升级视口比例黄金焦带、等字号 GPU 缩放、水波级联弹簧与触控即清光学景深歌词动效；同步纯银盐胶片微颗粒背景；播放大屏默认保持常亮；竖屏歌词模式底部播控区改为手动「收起播控」按钮；音频输出浮层收窄为紧凑悬浮卡片。
-- **Apple 打包版本核对（#32）**：将工程版本号正确写入 Apple 应用包并在构建阶段校验产物元数据。
 - **Windows 离线安装**：首次安装请下载 `Coda-Omni-0.1.11-Windows-x64-Full-Setup.exe`，本地无损播放可离线使用。
 
 ### English
@@ -111,7 +110,6 @@
 - **Windows Lyrics & Overlay Rendering (#33)**: Rebuilt per-character soft-edge luminance and focused-line depth-of-field rendering to eliminate word and line flicker, and fixed scroll starvation and occasional stalls under high-frequency rendering. Frozen background recomputation while the sidebar source and quality popovers spring open to prevent screen flashing.
 - **Cross-Source Playback Speed & Stream Validation (#33)**: Parallelized cross-source lookups, streamlined quality fallback, and added resolution caching in the Rust bridge and Android direct engine to cut track-switching wait times. Strengthened original-vocal matching and added physical stream-size validation to filter out short voice prompts or undeclared preview clips.
 - **Android Now Playing Upgrade (#33)**: Upgraded lyrics motion with a viewport-proportional golden focus band, constant-size GPU scaling, ripple cascade springs, and touch-to-clear optical depth of field. Added the pure silver-halide film grain canvas, enabled keep-screen-on by default, replaced auto-collapse with a manual hide-controls button in portrait lyrics mode, and narrowed the audio output sheet into a compact floating card.
-- **Apple Bundle Version Check (#32)**: Embedded project versions properly into Apple app bundles and added build-phase artifact metadata verification.
 - **Windows Offline Installation**: For a new installation, download `Coda-Omni-0.1.11-Windows-x64-Full-Setup.exe`. Local lossless playback works offline.
 
 ---
@@ -121,14 +119,14 @@
 ### 简体中文
 
 - **Android 首页**　切换音乐平台时，按钮展开和滚动对齐同步完成。连续点按其他平台时，动画从当前位置继续，减少切换结束时的跳动。
-- **插件授权**　Windows、Android 手机与平板、iOS、iPadOS、macOS 和 Web 可以打开外部插件提供的授权页。插件运营方需先配置服务并发布兼容版本。授权范围由服务提供方决定。
+- **插件授权**　Windows、Android 手机与平板 和 Web 可以打开外部插件提供的授权页。插件运营方需先配置服务并发布兼容版本。授权范围由服务提供方决定。
 - **登录验证**　每次授权请求仅在五分钟内有效，回调只能使用一次。取消、超时或验证失败时，应用不会保存本次登录结果。
 - **Windows 离线安装**　首次安装请下载 `Coda-Omni-0.1.10-Windows-x64-Full-Setup.exe`。本地播放可离线使用。可选的网页授权需要联网和系统中的 Microsoft Edge WebView2 Runtime。
 
 ### English
 
 - **Android Home**　Source buttons expand and scroll into position together. Tapping another source mid-animation resumes from the current position to avoid a final jump.
-- **Plugin authorization**　Windows, Android phones and tablets, iOS, iPadOS, macOS and the web app can open an authorization page provided by an external plugin. The operator must configure the service and publish a compatible plugin. The provider determines the permissions available.
+- **Plugin authorization**　Windows, Android phones and tablets and the web app can open an authorization page provided by an external plugin. The operator must configure the service and publish a compatible plugin. The provider determines the permissions available.
 - **Sign-in checks**　Each request expires after five minutes and accepts one callback. The app discards the new sign-in result on cancellation, timeout or failed validation.
 - **Windows offline installation**　For a new installation, download `Coda-Omni-0.1.10-Windows-x64-Full-Setup.exe`. Local playback works offline. Optional web authorization requires internet access and the Microsoft Edge WebView2 Runtime on your system.
 
@@ -158,31 +156,31 @@
 
 ### 简体中文
 - **Apple Music 音源全局置顶（#23）**：全局提升 Apple Music 音源优先级至首位，全端跨源搜索与推荐排序自动同步。
-- **Rust Bridge / Apple JSC 沙盒 OOM 崩溃修复（#23）**：修复响应体同步解码导致的 OOM 崩溃，彻底解决 Apple Music 与汽水音乐偶发离线/空推荐问题；同步提升全端推荐超时与 Windows 单声源空态提示。
-- **聚合搜索「方案 A」平台识别微角标（#23）**：全端聚合搜索上线平台识别微角标（歌手肖像右下角 iOS 图标角标 + 轻副标，单曲与专辑同步微角标，单平台筛选时自动隐藏）。
+- **Rust Bridge 沙盒 OOM 崩溃修复（#23）**：修复响应体同步解码导致的 OOM 崩溃，彻底解决 Apple Music 与汽水音乐偶发离线/空推荐问题；同步提升全端推荐超时与 Windows 单声源空态提示。
+- **聚合搜索「方案 A」平台识别微角标（#23）**：全端聚合搜索上线平台识别微角标（歌手肖像右下角 图标角标 + 轻副标，单曲与专辑同步微角标，单平台筛选时自动隐藏）。
 - **Windows 侧栏液态玻璃选择器与胶片颗粒画布（#23）**：重构侧栏「音乐声源」为 Apple 极简液态玻璃下拉选择器，修复实时 GPU 折射首帧问题并升级纯银盐胶片颗粒画布。
-- **Android 胶囊弹性动效与全端锁屏切歌稳定性（#23）**：回归 Android 悬浮播放胶囊水珠弹性展开/收起物理动效，并修复 Android（含 vivo OriginOS 5–7 / HyperOS / ColorOS）与 iOS 锁屏媒体会话注册及后台切歌稳定性。
+- **Android 胶囊弹性动效与全端锁屏切歌稳定性（#23）**：回归 Android 悬浮播放胶囊水珠弹性展开/收起物理动效，并修复 Android（含 vivo OriginOS 5–7 / HyperOS / ColorOS）锁屏媒体会话注册及后台切歌稳定性。
 
 ### English
 - **Apple Music Priority Boost (#23)**: Globally elevated Apple Music to top source priority across cross-source search and recommendation ranking on all platforms.
-- **Rust Bridge / Apple JSC Sandbox OOM Fix (#23)**: Fixed synchronous response-body decoding OOM crashes that caused intermittent offline/empty recommendations for Apple Music and Soda Music; raised recommendation timeouts across clients and added Windows single-source empty-state hints.
-- **Unified Search "Plan A" Platform Micro-Badges (#23)**: Rolled out platform micro-badges in aggregated search across all clients (iOS-style corner badge + subtle subtitle on artist portraits, matching micro-badges on tracks and albums, auto-hidden when filtered to a single platform).
+- **Rust Bridge Sandbox OOM Fix (#23)**: Fixed synchronous response-body decoding OOM crashes that caused intermittent offline/empty recommendations for Apple Music and Soda Music; raised recommendation timeouts across clients and added Windows single-source empty-state hints.
+- **Unified Search "Plan A" Platform Micro-Badges (#23)**: Rolled out platform micro-badges in aggregated search across all clients (corner badge + subtle subtitle on artist portraits, matching micro-badges on tracks and albums, auto-hidden when filtered to a single platform).
 - **Windows Sidebar Liquid-Glass Picker & Film Grain Canvas (#23)**: Rebuilt the sidebar "Music Source" selector as a minimalist Apple liquid-glass dropdown, fixed first-frame live GPU refraction, and introduced a pure silver-halide film grain canvas.
-- **Android Droplet Pill Spring Physics & Lock-Screen Stability (#23)**: Restored Android floating mini-player droplet spring expand/collapse physics and fixed lock-screen media session registration and background track-switching stability on Android (including vivo OriginOS 5–7 / HyperOS / ColorOS) and iOS.
+- **Android Droplet Pill Spring Physics & Lock-Screen Stability (#23)**: Restored Android floating mini-player droplet spring expand/collapse physics and fixed lock-screen media session registration and background track-switching stability on Android (including vivo OriginOS 5–7 / HyperOS / ColorOS).
 
 ---
 
 ## v0.1.7 (2026-12-23)
 
 ### 简体中文
-- **「我的」个人主页极简重构（#21）**：Android 与 Apple 移动端移除臃肿技术信息卡片，将平台与设置收敛至右上角液态玻璃图标球，主屏清爽聚焦账号身份条、`我喜欢的 / 最近播放 / 本地音乐` 三宫格与「我的歌单」。
-- **设置与平台二级页重绘（#21）**：重绘「设置与关于」及「音乐平台与账号」二级跳转页，消除双顶栏叠层，升级为清爽的 iOS / OriginOS 7 分组列表布局；更新操作改为全宽主按钮 + 居中次级浏览器链接，彻底杜绝窄屏竖排挤压。
+- **「我的」个人主页极简重构（#21）**：Android 移动端移除臃肿技术信息卡片，将平台与设置收敛至右上角液态玻璃图标球，主屏清爽聚焦账号身份条、`我喜欢的 / 最近播放 / 本地音乐` 三宫格与「我的歌单」。
+- **设置与平台二级页重绘（#21）**：重绘「设置与关于」及「音乐平台与账号」二级跳转页，消除双顶栏叠层，升级为清爽的 OriginOS 7 分组列表布局；更新操作改为全宽主按钮 + 居中次级浏览器链接，彻底杜绝窄屏竖排挤压。
 - **纯净专注歌词模式（#21）**：切入歌词自动收起底部大块播控台与悬浮角标为 44dp 微光细丝底条（80%+ 屏幕专注歌词），轻点右下角 `^` 或上滑可随时唤醒完整播控并在 4.2 秒无操作后自动隐退。
 - **恒定高度 SDF 胶囊与收起闪烁修复（#21）**：重写悬浮播放胶囊为恒定 58dp 高度单 SDF 实景折射形变（彻底消除展开高度跳变），并修复正在播放页与全屏评论页下滑收起时闪回顶部重播收起动画的闪烁 Bug。
 
 ### English
-- **Minimalist Profile Hub Redesign (#21)**: Streamlined the Android and Apple mobile "Me" hub by removing bulky technical info cards, consolidating platforms and settings into top-right liquid-glass icon buttons, and focusing the main screen on the account bar, the `Favorites / Recent / Local` 3-tile grid, and "My Playlists".
-- **Settings & Platforms Subpage Refresh (#21)**: Redesigned the Settings & About and Music Platforms & Accounts subpages, removing stacked double headers in favor of clean iOS / OriginOS 7 grouped lists, and updating actions to a full-width primary button plus centered secondary browser link to prevent narrow-screen wrapping.
+- **Minimalist Profile Hub Redesign (#21)**: Streamlined the Android mobile "Me" hub by removing bulky technical info cards, consolidating platforms and settings into top-right liquid-glass icon buttons, and focusing the main screen on the account bar, the `Favorites / Recent / Local` 3-tile grid, and "My Playlists".
+- **Settings & Platforms Subpage Refresh (#21)**: Redesigned the Settings & About and Music Platforms & Accounts subpages, removing stacked double headers in favor of clean OriginOS 7 grouped lists, and updating actions to a full-width primary button plus centered secondary browser link to prevent narrow-screen wrapping.
 - **Focused Pure Lyrics Mode (#21)**: Switching to lyrics automatically collapses the bottom deck and floating badges into a 44dp glowing hairline bar (80%+ screen space for lyrics); tap the bottom-right `^` or swipe up to restore full controls, which auto-hide after 4.2s of idle time.
 - **Fixed-Height SDF Mini Player & Dismiss Flicker Fix (#21)**: Rewrote the floating mini player with a constant 58dp height single-SDF live refraction morph (eliminating expand height jumps) and fixed the flicker bug where dismissing Now Playing or full-screen comments snapped back to the top before replaying the collapse animation.
 
@@ -191,16 +189,16 @@
 ## v0.1.6 (2026-12-23)
 
 ### 简体中文
-- **黏性水珠可折叠悬浮播放胶囊（#19）**：Android 悬浮播放胶囊升级为 OriginOS 7 / iOS 26 AGSL Metaball 黏性水珠展开/收起形态（收起态 58dp 旋转黑胶液滴球，左侧点击透传，支持轻点与左右滑展开/收起）。
+- **黏性水珠可折叠悬浮播放胶囊（#19）**：Android 悬浮播放胶囊升级为 OriginOS 7 AGSL Metaball 黏性水珠展开/收起形态（收起态 58dp 旋转黑胶液滴球，左侧点击透传，支持轻点与左右滑展开/收起）。
 - **交互式音频输出浮层（#19）**：Android 正在播放页音频输出胶囊升级为可交互液态玻璃浮层，实时监听 `AudioDeviceCallback` 设备拔插，支持应用内媒体音量滑块、系统原生输出切换器与蓝牙快捷跳转。
 - **横屏 3D 播放列表封面流（#19）**：新增 Android 横屏正在播放 3D 播放列表封面流（Cover Flow）舞台：通宽从屏幕最左右边缘出发无缝环绕铺满、90° 垂直玻璃镜面反射底板、默认收起进度条与播控栏（轻点自底部浮现、闲置 4.2 秒自动收起），同步支持横屏左右分栏歌词。
-- **评论头部重构与全移动端多尺寸适配（#19）**：重构歌曲评论双行响应式头部彻底修复窄屏/大字号下 `999+` 竖排折行，并全量加固 Android 与 Apple 端窄屏多尺寸自适应布局。
+- **评论头部重构与全移动端多尺寸适配（#19）**：重构歌曲评论双行响应式头部彻底修复窄屏/大字号下 `999+` 竖排折行，并全量加固 Android 端窄屏多尺寸自适应布局。
 
 ### English
-- **Viscous Droplet Collapsible Mini Player (#19)**: Upgraded the Android floating mini player with an OriginOS 7 / iOS 26 AGSL Metaball viscous-droplet expand/collapse transition (58dp spinning vinyl droplet when collapsed with left-side touch pass-through, supporting tap and horizontal swipe).
+- **Viscous Droplet Collapsible Mini Player (#19)**: Upgraded the Android floating mini player with an OriginOS 7 AGSL Metaball viscous-droplet expand/collapse transition (58dp spinning vinyl droplet when collapsed with left-side touch pass-through, supporting tap and horizontal swipe).
 - **Interactive Audio Output Sheet (#19)**: Upgraded the Android Now Playing audio output pill into an interactive liquid-glass sheet listening to `AudioDeviceCallback` hot-plug events, with an in-app media volume slider, native output switcher, and Bluetooth shortcut.
 - **Landscape 3D Playlist Cover Flow Stage (#19)**: Added a full-bleed edge-to-edge 3D Cover Flow playlist stage for Android landscape Now Playing featuring a 90° vertical glass mirror deck, auto-hiding progress/transport controls (tap to reveal, auto-hide after 4.2s idle), and side-by-side landscape lyrics.
-- **Comments Header Refactor & Multi-Size Adaptive Layout (#19)**: Refactored the song comments header into a responsive two-row layout to eliminate `999+` vertical wrapping on narrow screens / large font scales, and hardened multi-size narrow-screen adaptive layouts across Android and Apple.
+- **Comments Header Refactor & Multi-Size Adaptive Layout (#19)**: Refactored the song comments header into a responsive two-row layout to eliminate `999+` vertical wrapping on narrow screens / large font scales, and hardened multi-size narrow-screen adaptive layouts on Android.
 
 ---
 
@@ -276,9 +274,9 @@
 - **纯插件零内置架构与去中心化社区扩展自动发现**：
   - **主仓库彻底清零商业平台内置代码、接口域名与静态图标**：开箱即作为纯净本地无损音乐播放器运行；所有音乐平台插件均由用户通过去中心化开放社区协议（`topic:coda-omni-plugin`）按需下载或手动导入 `.codaplugin` / `.qplug` / 洛雪 `globalThis.lx` 脚本，经首次确认与 SHA-256 校验后在本机隔离沙盒运行，支持一键启停与卸载。
   - **安全依赖升级**：升级 Rust `zip` 至 `9.10`（拦截符号链接与路径穿越）与 `rsa` 至 `0.10`，解决上游安全告警并补充完整密码学/ZIP 回归单测。
-- **全端 OriginOS 7 / iOS 26 物理液态玻璃统一与 Apple SF Symbols 圆润实心图标体系**：
-  - **Windows / Android / Apple 全端光学基准统一**：深浅双模式统一运行物理折射与微色散着色器（轻透空间模糊 + 紧凑外缘倒角折射 + 1px/1dp 45° 斜角边缘光 + 点触/悬停弥散光），彻底消除浅色模式黑边、深色模式 360° 白边与顶边宽糊带；全站侧栏水滴、抽屉操作胶囊、热搜/筛选标签、设置按钮、封面流控制与右键菜单全部对齐底部悬浮播放胶囊参数。
-  - **移动端（Android + Apple）全面重构**：底部导航极简重构为 **`3 + 1`（主页 · 新发现 · 我的 + 独立搜索球）**，新增 1:1 桌面级「新发现」、通顶沉浸式歌手详情头图（零底缝渐隐 + 统一液态玻璃浮球）、全应用 Apple SF Symbols 圆润实心矢量图标，以及横/纵向滚动位置持久化、叠加层保活导航与详情页 LRU 缓存（返回零重刷、封面首帧零闪屏）；修复 Android QuickJS 异步 `coda.net.fetch` 等待与插件解压 `fd.sync()` 落盘。
+- **全端 OriginOS 7 物理液态玻璃统一与 Apple SF Symbols 圆润实心图标体系**：
+  - **Windows / Android 全端光学基准统一**：深浅双模式统一运行物理折射与微色散着色器（轻透空间模糊 + 紧凑外缘倒角折射 + 1px/1dp 45° 斜角边缘光 + 点触/悬停弥散光），彻底消除浅色模式黑边、深色模式 360° 白边与顶边宽糊带；全站侧栏水滴、抽屉操作胶囊、热搜/筛选标签、设置按钮、封面流控制与右键菜单全部对齐底部悬浮播放胶囊参数。
+  - **移动端（Android）全面重构**：底部导航极简重构为 **`3 + 1`（主页 · 新发现 · 我的 + 独立搜索球）**，新增 1:1 桌面级「新发现」、通顶沉浸式歌手详情头图（零底缝渐隐 + 统一液态玻璃浮球）、全应用 Apple SF Symbols 圆润实心矢量图标，以及横/纵向滚动位置持久化、叠加层保活导航与详情页 LRU 缓存（返回零重刷、封面首帧零闪屏）；修复 Android QuickJS 异步 `coda.net.fetch` 等待与插件解压 `fd.sync()` 落盘。
 - **Windows 旗舰桌面端 Apple Music 级交互精修与全链路性能优化**：
   - **悬浮播放胶囊与进度/音量重塑**：升级 5 键 Apple 播控、封面悬停 4.5% 微放大渐显对角展开箭头、底部净空纯净磨砂进度聚焦、点击展开式内嵌磨砂音量药丸与边缘严丝合缝零露尾滑块。
   - **全屏歌词与桌面歌词体验升级**：修复 YRC / TTML / LRC 逐字进度实时同步解析、升级 60fps 物理惯性/左键拖拽滚动（保留连续光学景深虚化）、桌面歌词支持位置缓存持久化与紧凑自适应宽度；Cover Flow 翻转歌单、播放列表抽屉与正在播放队列全面新增 60fps「正在播放」三柱声波动效。
@@ -288,9 +286,9 @@
 - **Pure-Plugin Zero-Builtin Architecture & Decentralized Community Auto-Discovery**:
   - **Zero Built-In Commercial Adapters or Assets**: The host app runs out of the box as a clean local lossless player; users optionally discover community `.codaplugin` / `.qplug` / LX `globalThis.lx` packages via open `topic:coda-omni-plugin` feeds or manual import, verified with first-run consent and SHA-256 inside isolated local sandboxes with one-click toggle/uninstall.
   - **Security Dependency Upgrades**: Upgraded Rust `zip` to `9.10` (with symlink & path-traversal rejection) and `rsa` to `0.10`, resolving Dependabot alerts with full unit test coverage.
-- **Unified OriginOS 7 / iOS 26 Physical Liquid Glass & Apple SF Symbols Solid Iconography Across Platforms**:
-  - **Single Cross-Platform Optical Standard**: Both light and dark themes run unified physical bevel refraction, subtle RGB dispersion, and 1px/1dp 45° directional rim lighting across Windows, Android (AGSL), and Apple (SwiftUI), eliminating light-mode dark outlines and dark-mode 360° white rings across all pills, drawers, chips, dialogs, and context menus.
-  - **Android & Apple Mobile Overhaul**: Streamlined bottom navigation to **`3 + 1` (Home · Discover · Profile + Search Orb)**, added desktop-parity Discover and full-bleed Artist Hero views, unified solid rounded SF Symbols icons, and introduced horizontal/vertical scroll persistence, overlay route keep-alive, and LRU detail/artwork caching (zero reload on back navigation), alongside Android QuickJS async fetch & ZIP `fd.sync()` fixes.
+- **Unified OriginOS 7 Physical Liquid Glass & Apple SF Symbols Solid Iconography Across Platforms**:
+  - **Single Cross-Platform Optical Standard**: Both light and dark themes run unified physical bevel refraction, subtle RGB dispersion, and 1px/1dp 45° directional rim lighting across Windows and Android (AGSL), eliminating light-mode dark outlines and dark-mode 360° white rings across all pills, drawers, chips, dialogs, and context menus.
+  - **Android Mobile Overhaul**: Streamlined bottom navigation to **`3 + 1` (Home · Discover · Profile + Search Orb)**, added desktop-parity Discover and full-bleed Artist Hero views, unified solid rounded SF Symbols icons, and introduced horizontal/vertical scroll persistence, overlay route keep-alive, and LRU detail/artwork caching (zero reload on back navigation), alongside Android QuickJS async fetch & ZIP `fd.sync()` fixes.
 - **Windows Flagship UX Polish & End-to-End Performance Optimization**:
   - **Apple Music-Style Floating Player Bar & Lyrics**: Upgraded 5-button Apple transport controls, 4.5% cover hover zoom with expand glyph, frosted bottom-clearance progress scrubbing, click-to-expand inline volume pill, accurate YRC/TTML/LRC word-sync timing, 60fps inertial drag-scrolling lyrics preserving depth-of-field blur, persistent compact desktop lyrics, and 3-bar now-playing wave indicators in Cover Flow tracklists and Play Queues.
   - **Zero-Hitch 3D Cover Flow, Widescreen Responsive Grids & Bridge Caching**: Rewrote 3D Cover Flow with stable slot recycling and frozen paired reflection caches, added responsive widescreen column scaling and balanced Artist Hero framing, and introduced soft per-source timeouts, TTL response caching, and parallel `JoinSet` detail fallback in Rust Bridge.
@@ -301,26 +299,26 @@
 
 ### 简体中文
 - **内置七大合规音乐平台与全链路账号鉴权升级（B 站统一置底）**：
-  - **新增「酷我音乐 (`kuwo`)」与「汽水音乐 (`qishui`)」原生内置适配器**：开箱即可浏览酷我飙升/热歌榜、酷我精选歌单、汽水热歌榜与歌单详情、全曲库单曲/歌手/专辑/歌单检索、官方公开音频流、同步/逐字（YRC）歌词及汽水听友热评；全端同步新增干净室 iOS 微颗粒酷我与汽水官方风格图标。
+  - **新增「酷我音乐 (`kuwo`)」与「汽水音乐 (`qishui`)」原生内置适配器**：开箱即可浏览酷我飙升/热歌榜、酷我精选歌单、汽水热歌榜与歌单详情、全曲库单曲/歌手/专辑/歌单检索、官方公开音频流、同步/逐字（YRC）歌词及汽水听友热评；全端同步新增干净室 微颗粒酷我与汽水官方风格图标。
   - **酷狗音乐支持官方扫码登录**：接入酷狗 Web 签名官方二维码登录协议（`v2/qrcode` 与 `v2/get_userinfo_qrcode`），支持高清二维码实时渲染、轮询待扫/已扫/确认状态与头像昵称保存。
   - **Apple Music 升级官方 AMP API 与 Apple 官方页面登录**：直连官方 `amp-api.music.apple.com` 呈现 Apple Music 官方推荐歌单、榜单与专辑墙；新增 **「Apple 官方登录」** 流程（调用系统浏览器直达 `https://music.apple.com/cn/login`，零 WebView 套壳、零 DRM 破解），支持一键复制提取命令并实时校验 `media-user-token`，登录后同步个人 iCloud 资料库歌单、已收藏曲目、个人专属推荐与官方同步歌词（TTML）。
   - **全端平台顺序统一**：网易云音乐 → QQ 音乐 → 酷狗音乐 → 酷我音乐 → 汽水音乐 → Apple Music → 哔哩哔哩音乐（B 站调整至最末位）。
 - **Apple Music 级视觉体验、全端微颗粒纯色图标与搜索交互精修**：
   - **浅色悬浮播放条对齐 Apple Music Web 均匀霜雾磨砂与黄金占比**：重写浅色液态玻璃着色器，彻底消除顶部白边与内描边，悬浮播放条精确遵循主工作区 `0.618` 黄金比例（`540px–720px × 52px`）。
-  - **全平台应用 Logo 与全应用内小图标升级**：涵盖核心导航、播控、顶栏、托盘菜单、卡片播放钮与正在播放舞台的所有图标全面升级为 iOS 纯色实心剪影 + 细微银盐颗粒质感。
+  - **全平台应用 Logo 与全应用内小图标升级**：涵盖核心导航、播控、顶栏、托盘菜单、卡片播放钮与正在播放舞台的所有图标全面升级为 纯色实心剪影 + 细微银盐颗粒质感。
   - **Apple Music 风格单源全局搜索与「新发现」解耦**：保留侧栏唯一搜索框（`Ctrl+K` 直达、`×` 一键清空），移除右侧重复搜索框；主动检索关键词（如搜索歌手）时自动隐藏无关随机热词带，回到「新发现」随机探索态自动恢复。
   - **右上角窗口控制簇静息微点与悬停展开动画**：静息态仅保留与窗口圆角同心的三枚呼吸微点，鼠标悬停 120fps 弹性展开统一液态玻璃控制胶囊。
   - **底层稳定性修复**：修复 `IosSquircleBorder` 布局循环导致浅色播放列表抽屉与新发现页偶发布局失效的问题，并修复离线刷新热词误清空缓存列表的问题。
 
 ### English
 - **7 Built-In Compliant Music Platforms & Upgraded Official Auth Flows (Bilibili Moved Last)**:
-  - **New Native Adapters for Kuwo Music (`kuwo`) & Qishui / Soda Music (`qishui`)**: Out-of-the-box access to Kuwo Top/Rising Charts, curated playlists, full search, official public streams & synced lyrics, plus Qishui trending charts, playlist details, full catalog search, ByteDance VOD public streams, word-timed YRC lyrics, and listener comments — complete with clean-room iOS-style film-grain platform icons across all platforms.
+  - **New Native Adapters for Kuwo Music (`kuwo`) & Qishui / Soda Music (`qishui`)**: Out-of-the-box access to Kuwo Top/Rising Charts, curated playlists, full search, official public streams & synced lyrics, plus Qishui trending charts, playlist details, full catalog search, ByteDance VOD public streams, word-timed YRC lyrics, and listener comments — complete with clean-room film-grain platform icons across all platforms.
   - **Kugou Music Official QR Code Login**: Added signed Kugou Web QR login (`v2/qrcode` & `v2/get_userinfo_qrcode`) with live QR rendering, status polling, and profile/session persistence.
   - **Apple Music Official AMP API & Official Apple Login Page**: Upgraded Apple Music to live `amp-api.music.apple.com` charts, playlists, and albums; added an **Apple Official Login** flow launching `https://music.apple.com/cn/login` directly in the system browser (zero WebView wrappers, zero DRM circumvention) with live `media-user-token` validation to sync personal iCloud Library playlists, saved songs, recommendations, and official TTML synced lyrics.
   - **Unified Platform Order Across All Clients**: NetEase Cloud Music → QQ Music → Kugou → Kuwo → Qishui → Apple Music → Bilibili Music (placed last).
 - **Apple Music Web Frosted Glass Bar, All-App Film-Grain Solid Icons & Search UX Polish**:
   - **Zero-Rim Uniform Light Frosted Player Bar & Golden Ratio Proportions**: Rebuilt light glass shader to eliminate the top white rim, matching Apple Music Web's smooth neutral frost at golden-ratio `0.618` width (`540px–720px × 52px`).
-  - **All-Platform iOS Solid-Fill + Subtle Film-Grain Iconography**: Upgraded both brand/launcher icons and all in-app UI glyphs across Windows, Web, Apple, Android, Linux, and Mini-Apps.
+  - **All-Platform Solid-Fill + Subtle Film-Grain Iconography**: Upgraded both brand/launcher icons and all in-app UI glyphs across Windows, Web, Android, Linux, and Mini-Apps.
   - **Single-Source Global Search & Discover Decoupling**: Kept the sole sidebar search input (`Ctrl+K` shortcut, inline clear), renamed the discovery nav to Explore (`新发现`), and automatically hides unrelated hot-search chips during active keyword searches.
   - **Hover-Reveal Top-Right Window Controls & Core Layout Stability**: Concentric whisper dots expand smoothly at 120fps into a unified glass pill on hover; resolved WPF `IosSquircleBorder` arrange-cycle layout bug and offline hot-keyword cache wipe.
 
@@ -329,19 +327,19 @@
 ## Coda-Omni 0.1.0
 
 ### 简体中文
-- **全平台视觉与交互深度统一（iOS / iPadOS / iPod touch / macOS / watchOS / Android / Wear OS / Windows / Linux / Web / 小程序）**：
-  - **统一深浅双套液态玻璃单一光学基准**：全应用所有液态玻璃组件（悬浮播放胶囊、歌单/精选卡片播放按钮、居中 3 秒轻提示、右侧播放列表抽屉、音质弹性切换浮层、系统托盘菜单与进度水珠）共享唯一深色烟熏黑曜石与浅色 iPadOS 26 双区折光参数，零黑边、零独立参数漂移；全端焕新「破界飞跃双音」连续曲率应用图标。
+- **全平台视觉与交互深度统一（Android / Wear OS / Windows / Linux / Web / 小程序）**：
+  - **统一深浅双套液态玻璃单一光学基准**：全应用所有液态玻璃组件（悬浮播放胶囊、歌单/精选卡片播放按钮、居中 3 秒轻提示、右侧播放列表抽屉、音质弹性切换浮层、系统托盘菜单与进度水珠）共享唯一深色烟熏黑曜石与浅色 双区折光参数，零黑边、零独立参数漂移；全端焕新「破界飞跃双音」连续曲率应用图标。
   - **动态背景亮度检测与自适应对比度组件 (`AdaptiveContrast`)**：默认在深色/彩色光幕下保持纯净白字；当专辑封面或浅色界面背景偏白时自动微调前景文字、评论列表、输入框、待播队列与未登录引导按钮至高对比墨色体系，杜绝白底白字。
-  - **Apple Music 风格进度同步歌词变色与景深聚焦**：Windows、Web、Apple 与 Android 全端支持逐字（YRC / KRC / TTML）与标准 LRC 行内柔焦流光推进变色、对称向外高斯景深模糊、手动滚轮 38% 黄金区阅读聚焦与 3.2 秒自动回弹。
+  - **Apple Music 风格进度同步歌词变色与景深聚焦**：Windows、Web 与 Android 全端支持逐字（YRC / KRC / TTML）与标准 LRC 行内柔焦流光推进变色、对称向外高斯景深模糊、手动滚轮 38% 黄金区阅读聚焦与 3.2 秒自动回弹。
   - **开箱即用内置多平台合规适配与 Rust 轻量桥接引擎 (`server/bridge-rs/`)**：内置网易云音乐、QQ 音乐、哔哩哔哩音乐、酷狗音乐、Apple 音乐发现五大合规公开适配器与本地离线无损播放；新增 QQ 音乐官方 QQ 互联 OAuth2 + 微信开放平台双通道扫码登录、网易云/QQ/B 站真实头像与个人专属每日推荐歌单同步；完整保留 `.codaplugin` / `.qplug` / 洛雪 `globalThis.lx` 高级扩展沙盒。
   - **全新高频交互与随机发现体验**：单行水平轮播货架（支持滚轮横滑、纵向防误触锁与右侧柔焦渐隐引导）、全页带 `>` 区块标题（含我的歌单、推荐歌单、为你精选、为你挑选、热门唱片、单曲、歌手、专辑与歌手主页分区）均可一键进入完整集合浏览页、按平台动态随机拉取热门音乐搜索词与随机探索推荐（支持一键「↻ 换一批」与横向渐隐滚动）、卡片独立液态玻璃播放按钮与三柱律动声波、音质胶囊正下方 6 档弹性下拉切换、真实评论总数角标与同心圆角「热门/最新」排序、顶部下拉抓手随鼠标缩放收起、播放模式四态动态图标、鼠标悬停音量条滚轮微调音量。
   - **Windows 旗舰专属增强**：纯原生 WPF 硬件加速 3D `Cover Flow 封面流`（镜像倒影地板、方向键/滚轮翻阅与点击翻转曲目卡）、对标主流体验的原生液态玻璃系统托盘右键菜单（播控、音量滚轮、模式切换、桌面歌词与鼠标穿透锁定）、无底框纯透明液态水波进度桌面歌词、全站零 Win32 蓝框悬停与深浅圆角玻璃右键菜单、120fps GPU 离屏缓存大屏展开动效与全链路切歌并发防串扰保护。
 
 ### English
-- **Cross-Platform Flagship Visual & Interaction Unification (Apple, Android & Wear OS, Windows, Linux, Web/PWA, Mini-Apps)**:
+- **Cross-Platform Flagship Visual & Interaction Unification (Android & Wear OS, Windows, Linux, Web/PWA, Mini-Apps)**:
   - **Single-Spec Light & Dark Liquid Glass Architecture**: Unified optical glass parameters across floating player pill, card play buttons, 3s centered toasts, queue drawer, elastic quality dropdown, tray menu, and crystal progress droplet, paired with the refreshed continuous-curvature app icon set.
   - **Dynamic Background Luminance & Adaptive Contrast Component (`AdaptiveContrast`)**: Defaults to crisp white foreground over dark/colorful stage backdrops and automatically calibrates typography, comments, inputs, queue items, and sidebar auth cards to high-contrast ink whenever the backdrop luminance becomes bright.
-  - **Apple Music-Style Progress-Synced Karaoke Lyrics**: Smooth multi-line feathered sweep coloring for both word-timed (YRC/KRC/TTML) and standard LRC lyrics across Windows, Web, Apple, and Android, alongside symmetric depth-of-field blur and scroll-to-focus browsing.
+  - **Apple Music-Style Progress-Synced Karaoke Lyrics**: Smooth multi-line feathered sweep coloring for both word-timed (YRC/KRC/TTML) and standard LRC lyrics across Windows, Web, and Android, alongside symmetric depth-of-field blur and scroll-to-focus browsing.
   - **Out-of-the-Box Compliant Multi-Platform Adapters & Rust Lightweight Bridge (`server/bridge-rs/`)**: Built-in public/guest adapters for NetEase Cloud Music, QQ Music (with upgraded dual-channel QQ OAuth2 + WeChat QR login), Bilibili Music, Kugou Music, and Apple Music Discovery, plus local lossless playback and optional `.codaplugin` / `.qplug` / `globalThis.lx` extension sandbox.
   - **Refined Controls, 3D Cover Flow & Randomized Discovery**: Pure native WPF hardware-accelerated 3D Cover Flow with mirror reflections & flip tracklists, horizontal fading shelves with anti-hijack scroll guard, clickable `>` full collection views (songs, artists, albums, playlists), randomized live music hot-search & discovery feed with one-click shuffle, elastic 6-tier quality switcher, compact real comment count badges, 4-state dynamic play-mode icons, drag-down Now Playing dismiss, hover mouse-wheel volume adjustment, theme-aware Liquid Glass context menus & hover states (zero Win32 blue highlights), Windows native Liquid Glass tray menu, borderless liquid-wave desktop lyrics, and race-free track switching.
 
@@ -356,13 +354,12 @@
   - **Web / PWA 工作台 (`clients/web/`)**：React 19 + Vite + MIT WebGL2 液态玻璃材质、实时专辑封面四色呼吸流光提取、YRC / LRC / AMLL TTML 逐字渐变歌词、3D Cover Flow 封面流、24 小时听歌节奏分布与 PNG 分享卡片导出。
   - **Windows / Linux 桌面原生端**：Windows 采用 .NET 10 WPF + DWM Acrylic/Mica 与独立桌面悬浮歌词窗（支持系统媒体键）；Linux 采用 Python + GTK4 + Libadwaita + GStreamer + MPRIS2 D-Bus。
   - **Android & Wear OS 原生端 (`clients/android/`)**：Kotlin + Jetpack Compose + Media3 `ExoPlayer` 多模块工程，全面兼容手机、平板与独立 Wear OS 腕表端直连歌词播放。
-  - **Apple 全生态原生端 (`apple/`)**：纯 SwiftUI + `AVPlayer` + 本地 `JavaScriptCore` 沙盒，下探兼容 **iOS 15.0+（iPod touch 7 代 4 英寸 / 2GB 内存专项优化）**、iPhone、iPadOS、macOS 13+ 与独立 watchOS 9+ 腕表伴侣端。
   - **全平台小程序与原生轻应用 (`miniapps/`)**：微信小程序原生主源码配合自动化派生工具一键同步生成支付宝与抖音小程序（各 25 个源文件），覆盖快应用（QuickApp `.ux`）与鸿蒙元服务（HarmonyOS NEXT ArkTS Stage + 桌面万能卡片）。
 - **全端高清图标体系与双色实机视觉规范**：
-  - 新增 `tools/make_icon.py` 与 `tools/frame_screenshots.py`，统一生成并配置全端高精 Squircle 应用图标与多架构 `.ipa` / `.dmg` / `.exe` / `.apk` 自动发版产线。
+  - 新增 `tools/make_icon.py` 与 `tools/frame_screenshots.py`，统一生成并配置全端高精 Squircle 应用图标与多架构 `.exe` / `.apk` 自动发版产线。
 
 ### English
 - **Initial Cross-Platform Native Release (Zero-WebView Clean-Room Architecture)**:
   - Released under **PolyForm Noncommercial License 1.0.0** as a pure music player host without any built-in commercial streaming services or copyrighted media sources.
   - **Shared Core & Plugin Bridge**: Standardized `.codaplugin` (format 1) VM sandbox, `globalThis.lx` script compatibility layer, HTTP `Range` stream proxy, and `/api/sync` state synchronization.
-  - **Native Desktop, Mobile, Watch & Mini-Apps**: Pure native implementations spanning Web/PWA (React 19 + WebGL2 Liquid Glass), Windows (.NET 10 WPF), Linux (GTK4 + GStreamer), Android & Wear OS (Kotlin + Jetpack Compose + Media3), Apple platforms (SwiftUI + AVPlayer + JavaScriptCore targeting iOS 15+ / iPod touch / iPadOS / macOS / watchOS), WeChat/Alipay/Douyin Mini-Programs, Android QuickApp, and HarmonyOS Atomic Services.
+  - **Native Desktop, Mobile, Watch & Mini-Apps**: Pure native implementations spanning Web/PWA (React 19 + WebGL2 Liquid Glass), Windows (.NET 10 WPF), Linux (GTK4 + GStreamer), Android & Wear OS (Kotlin + Jetpack Compose + Media3), WeChat/Alipay/Douyin Mini-Programs, Android QuickApp, and HarmonyOS Atomic Services.

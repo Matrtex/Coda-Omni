@@ -68,6 +68,8 @@ pub struct ActiveSourceSummary {
     pub description: Option<String>,
     #[serde(default)]
     pub order: i32,
+    #[serde(default)]
+    pub overseas: bool,
     pub format: PluginFormat,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<Value>,

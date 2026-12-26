@@ -72,9 +72,19 @@ pub(crate) async fn resolve_lyrics(
                 .invoke_capability(source_id, "lyrics@1", "getLyrics", &[body.song.clone()])
                 .await
             {
-                let has_content = payload.get("instrumental").and_then(|v| v.as_bool()).unwrap_or(false)
-                    || payload.get("lrc").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false)
-                    || payload.get("main").and_then(|m| m.get("text")).and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
+                let non_empty_field = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(|v| v.as_str().or_else(|| v.get("text").and_then(Value::as_str)))
+                        .is_some_and(|s| !s.trim().is_empty())
+                };
+                let has_content = payload
+                    .get("instrumental")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                    || ["main", "yrc", "qrc", "krc", "ttml", "lrcx", "verbatim", "lrc"]
+                        .into_iter()
+                        .any(non_empty_field);
                 if has_content {
                     if let Some(obj) = payload.as_object_mut() {
                         obj.entry("provider").or_insert_with(|| Value::String(rt.name));
@@ -132,7 +142,9 @@ pub(crate) async fn hot_search_keywords(
         .collect();
 
     let mut handles = Vec::with_capacity(targets.len());
+    let mut scope=crate::domain::session_scope::Scope::default();
     for src in targets {
+        scope.include(&st.auth_store.scope(&src.id));
         let st_cl = st.clone();
         handles.push(tokio::spawn(async move {
             tokio::time::timeout(
@@ -168,9 +180,9 @@ pub(crate) async fn hot_search_keywords(
     }
     if !merged.is_empty() {
         let cache_val = Value::Array(merged.iter().cloned().map(Value::String).collect());
-        st.media_cache.insert(cache_key, cache_val, Duration::from_secs(180));
+        st.media_cache.insert_scoped(cache_key, cache_val, Duration::from_secs(180),scope.clone());
     }
     shuffle_slice(&mut merged);
     merged.truncate(24);
-    ok(json!({ "sourceId": source_id, "keywords": merged }))
+    super::scoped_response(&scope, json!({ "sourceId": source_id, "keywords": merged }))
 }

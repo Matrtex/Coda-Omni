@@ -246,3 +246,146 @@ async fn dropping_auth_caller_preserves_in_progress_session_restore() {
     fixture.gate.release.notify_one();
     assert_eq!(fixture.next_audio().await["restored"], true);
 }
+
+#[tokio::test]
+async fn concurrent_reads_on_same_plugin_do_not_lose_wakeups_or_cross_cancel() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let slow_started = Arc::new(Notify::new());
+    let slow_release = Arc::new(Notify::new());
+    let s1 = slow_started.clone();
+    let r1 = slow_release.clone();
+
+    let router = Router::new()
+        .route("/fast", get(|| async { r#"{"ok":true,"from":"fast"}"# }))
+        .route(
+            "/step1",
+            get(move || {
+                let s1 = s1.clone();
+                let r1 = r1.clone();
+                async move {
+                    s1.notify_one();
+                    r1.notified().await;
+                    r#"{"step":1}"#
+                }
+            }),
+        )
+        .route("/step2", get(|| async { r#"{"step":2}"# }));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let dir = std::env::temp_dir().join(format!("coda-concurrent-{}", uuid::Uuid::new_v4()));
+    let plugin = dir.join("fixture");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(dir.join("network-proxy.json"), r#"{"mode":"direct"}"#).unwrap();
+    let state = BridgeState::new(dir.clone()).unwrap();
+    let manifest = json!({
+        "coda": 1, "id": "concurrent-fixture", "name": "concurrent-fixture",
+        "version": "1.0.0", "main": "index.js",
+        "permissions": ["net"], "hosts": ["127.0.0.1"],
+        "sources": [{"id": "concurrent-fixture", "name": "concurrent-fixture"}]
+    });
+    let script = format!(
+        r#"
+module.exports.activate = coda => {{
+  const getJson = p => coda.net.fetch('http://{addr}/' + p).then(r => r.json());
+  coda.sources.register({{
+    id: 'concurrent-fixture',
+    capabilities: {{
+      'recommendations@1': {{
+        async getRecommendations() {{
+          const a = await getJson('step1');
+          const b = await getJson('step2');
+          return {{ songs: [{{ id: 's-' + a.step + '-' + b.step, title: '推荐曲' }}], playlists: [], albums: [] }};
+        }}
+      }},
+      'library@1': {{
+        async getUserPlaylists() {{
+          await getJson('fast');
+          return [{{ id: 'p1', name: '我的歌单' }}];
+        }}
+      }},
+      'lyrics@1': {{
+        async getLyrics() {{
+          const a = await getJson('step1');
+          const b = await getJson('step2');
+          return {{ lrc: '[00:00.00]step-' + a.step + '-' + b.step }};
+        }}
+      }}
+    }}
+  }});
+}};
+"#
+    );
+    std::fs::write(plugin.join("plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(plugin.join("index.js"), script).unwrap();
+    let record = state
+        .plugin_manager
+        .install_from_directory(&plugin, true)
+        .await
+        .unwrap();
+    assert!(record.active, "{:?}", record.last_error);
+
+    // 复现 NetEase 首页 + 侧栏歌单并发：慢速多跳推荐挂起期间，快速歌单先行完成并退出，
+    // 慢速推荐在放行后必须立即被唤醒且后续第二跳 fetch 绝不被误取消。
+    let rec_state = state.clone();
+    let rec_task = tokio::spawn(async move {
+        rec_state
+            .plugin_manager
+            .invoke_capability("concurrent-fixture", "recommendations@1", "getRecommendations", &[])
+            .await
+    });
+    timeout(LIMIT, slow_started.notified())
+        .await
+        .expect("推荐首跳未发起");
+
+    let playlists = timeout(
+        LIMIT,
+        state
+            .plugin_manager
+            .invoke_capability("concurrent-fixture", "library@1", "__playlistSummary", &[]),
+    )
+    .await
+    .expect("歌单摘要不应被慢速推荐阻塞")
+    .expect("歌单摘要应成功");
+    assert_eq!(playlists[0]["id"], "p1");
+
+    // 歌单完成后再放行推荐首跳，验证无丢唤醒且第二跳成功。
+    slow_release.notify_one();
+    let rec = timeout(LIMIT, rec_task)
+        .await
+        .expect("推荐调用丢失唤醒而卡死")
+        .unwrap()
+        .expect("推荐调用不应被已完成并发任务误取消");
+    assert_eq!(rec["songs"][0]["id"], "s-1-2");
+
+    // 同样验证切歌时歌词两跳与另一并发读互不干扰。
+    let lrc_state = state.clone();
+    let lrc_task = tokio::spawn(async move {
+        lrc_state
+            .plugin_manager
+            .invoke_capability("concurrent-fixture", "lyrics@1", "getLyrics", &[])
+            .await
+    });
+    timeout(LIMIT, slow_started.notified())
+        .await
+        .expect("歌词首跳未发起");
+    let _ = timeout(
+        LIMIT,
+        state
+            .plugin_manager
+            .invoke_capability("concurrent-fixture", "library@1", "__playlistSummary", &[]),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    slow_release.notify_one();
+    let lrc = timeout(LIMIT, lrc_task)
+        .await
+        .expect("歌词调用丢失唤醒而卡死")
+        .unwrap()
+        .expect("歌词调用不应被误取消");
+    assert_eq!(lrc["lrc"], "[00:00.00]step-1-2");
+
+    server.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}

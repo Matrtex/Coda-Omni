@@ -30,12 +30,16 @@ fn extract_string_map(val: &Value) -> HashMap<String, String> {
     out
 }
 
+fn detect_base64_image_mime(b64: &str) -> &'static str {
+    let t = b64.trim_start();
+    if t.starts_with("/9j/") { "image/jpeg" }
+    else if t.starts_with("UklGR") { "image/webp" }
+    else if t.starts_with("R0lGOD") { "image/gif" }
+    else { "image/png" }
+}
+
 fn strip_data_url_prefix(raw: &str) -> String {
-    if let Some(idx) = raw.find("base64,") {
-        raw[idx + 7..].trim().to_string()
-    } else {
-        raw.trim().to_string()
-    }
+    raw.find("base64,").map_or_else(|| raw.trim().to_string(), |idx| raw[idx + 7..].trim().to_string())
 }
 
 async fn fetch_profile_and_membership(
@@ -44,18 +48,8 @@ async fn fetch_profile_and_membership(
     creds: &HashMap<String, String>,
 ) -> (Option<Value>, Option<Value>) {
     let creds_val = serde_json::to_value(creds).unwrap_or_else(|_| json!({}));
-    let profile = st
-        .plugin_manager
-        .invoke_capability(source_id, "auth@1", "getProfile", std::slice::from_ref(&creds_val))
-        .await
-        .ok()
-        .filter(|v| !v.is_null());
-    let membership = st
-        .plugin_manager
-        .invoke_capability(source_id, "auth@1", "getMembership", &[creds_val])
-        .await
-        .ok()
-        .filter(|v| !v.is_null());
+    let profile = st.plugin_manager.invoke_capability(source_id, "auth@1", "getProfile", std::slice::from_ref(&creds_val)).await.ok().filter(|v| !v.is_null());
+    let membership = st.plugin_manager.invoke_capability(source_id, "auth@1", "getMembership", &[creds_val]).await.ok().filter(|v| !v.is_null());
     (profile, membership)
 }
 
@@ -103,10 +97,7 @@ pub async fn restore_saved_sessions(st: &BridgeState) {
             continue;
         }
         let creds_val = serde_json::to_value(&saved.credentials).unwrap_or_else(|_| json!({}));
-        let _ = st
-            .plugin_manager
-            .invoke_capability(&source_id, "auth@1", "restoreSession", &[creds_val])
-            .await;
+        let _ = st.plugin_manager.invoke_capability(&source_id, "auth@1", "restoreSession", &[creds_val]).await;
     }
 }
 
@@ -118,6 +109,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
     } else {
         json!({ "supported": false })
     };
+    let scope = st.auth_store.scope(source_id);
     let saved = st.auth_store.get(source_id);
     let mut logged_in = saved.is_some();
     let mut profile = saved.as_ref().and_then(|s| s.profile.clone());
@@ -136,7 +128,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
             {
                 let (p, m) = fetch_profile_and_membership(st, source_id, &sess.credentials).await;
                 if p.is_some() || m.is_some() {
-                    st.auth_store.update_profile(source_id, p.clone(), m.clone());
+                    st.auth_store.update_current_profile(source_id, &scope, p.clone(), m.clone());
                     profile = p.or(profile);
                     membership = m.or(membership);
                 }
@@ -161,6 +153,7 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
         .or_else(|| src.palette.as_ref().map(|p| p[0].as_str()))
         .unwrap_or("#5E9EFF");
 
+    if !scope.current() { return json!({ "enabled": enabled, "loggedIn": false }); }
     json!({
         "sourceId": source_id,
         "pluginId": src.plugin_id,
@@ -240,39 +233,14 @@ pub(crate) async fn create_qr_login(
         Some(ch) => vec![Value::String(ch)],
         None => Vec::new(),
     };
-    let raw = match st
-        .plugin_manager
-        .invoke_capability(&id, "auth@1", "createQr", &args)
-        .await
-    {
+    let raw = match st.plugin_manager.invoke_capability(&id, "auth@1", "createQr", &args).await {
         Ok(v) => v,
         Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
     };
-
-    let key = raw
-        .get("key")
-        .or_else(|| raw.get("sessionId"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let qr_url = raw
-        .get("url")
-        .or_else(|| raw.get("qrUrl"))
-        .or_else(|| raw.get("qrcode"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    let prompt = raw
-        .get("prompt")
-        .or_else(|| raw.get("message"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    let mut image_base64 = raw
-        .get("imageBase64")
-        .or_else(|| raw.get("qrImageBase64"))
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.trim().is_empty())
-        .map(strip_data_url_prefix);
+    let key = raw.get("key").or_else(|| raw.get("sessionId")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let qr_url = raw.get("url").or_else(|| raw.get("qrUrl")).or_else(|| raw.get("qrcode")).and_then(|v| v.as_str()).map(str::to_string);
+    let prompt = raw.get("prompt").or_else(|| raw.get("message")).and_then(|v| v.as_str()).map(str::to_string);
+    let mut image_base64 = raw.get("imageBase64").or_else(|| raw.get("qrImageBase64")).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(strip_data_url_prefix);
     let mut qr_svg: Option<String> = None;
 
     if let Some(ref content) = qr_url {
@@ -284,7 +252,7 @@ pub(crate) async fn create_qr_login(
 
     let image_data_url = image_base64
         .as_ref()
-        .map(|b64| format!("data:image/png;base64,{b64}"));
+        .map(|b64| format!("data:{};base64,{b64}", detect_base64_image_mime(b64)));
 
     ok(json!({
         "key": key,
@@ -541,20 +509,33 @@ pub(crate) async fn cookie_login(
         }
     }
 
-    let raw_cookie = creds.get("cookie").cloned().unwrap_or_default();
+    let has_cred_login = inspect.get("hasCredentialLogin").and_then(Value::as_bool).unwrap_or(false);
+    let raw_cookie = creds
+        .get("cookie")
+        .or_else(|| creds.get("qplugCredential"))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
     let method_val = body.method_id.map(Value::String).unwrap_or(Value::Null);
+    if !has_validate && has_cred_login && raw_cookie.is_empty() {
+        return err_resp(StatusCode::BAD_REQUEST, "请填写有效的 Cookie 或凭据内容");
+    }
     if !raw_cookie.is_empty() {
-        let _ = st
-            .plugin_manager
-            .invoke_capability(&id, "auth@1", "credentialLogin", &[Value::String(raw_cookie), method_val])
-            .await;
+        match st.plugin_manager.invoke_capability(&id, "auth@1", "credentialLogin", &[Value::String(raw_cookie), method_val]).await {
+            Ok(v) if v == false || v["ok"] == false => return err_resp(StatusCode::UNAUTHORIZED, "凭据校验未通过或已失效"),
+            Ok(v) => {
+                if let Some(extra) = v.get("credentials").map(extract_string_map) {
+                    creds.extend(extra);
+                }
+            }
+            Err(e) if has_cred_login || (!e.contains("未实现方法") && !e.contains("不支持能力")) => {
+                return err_resp(StatusCode::UNAUTHORIZED, format!("凭据校验未通过: {e}"));
+            }
+            Err(_) => {}
+        }
     }
 
-    match st
-        .plugin_manager
-        .invoke_capability(&id, "auth@1", "restoreSession", &[creds_val])
-        .await
-    {
+    let creds_val = serde_json::to_value(&creds).unwrap_or_else(|_| json!({}));
+    match st.plugin_manager.invoke_capability(&id, "auth@1", "restoreSession", &[creds_val]).await {
         Ok(value) if value != false && value["ok"] != false => {}
         _ => return err_resp(StatusCode::UNAUTHORIZED, "恢复登录会话失败"),
     }

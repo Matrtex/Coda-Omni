@@ -26,15 +26,10 @@
   - [x] `:app` 主端：Kotlin + Jetpack Compose 原生界面、Media3 / ExoPlayer 后台播放服务、正在播放沉浸页与逐行歌词
   - [x] `:wear` 手表端：Kotlin + Compose for Wear OS（表冠滚轮/紧凑播控与微歌词，已接入多端 CI）
 
-- [x] **Phase 5 · Apple 全端纯原生工程（`apple/`，干净室独立编写）**
-  - [x] `project.yml`（XcodeGen）与 `Shared/` 跨端 Swift 核心（模型、LRC 解析、`JavaScriptCore` 原生插件沙盒、`AVPlayer` + `MPNowPlayingInfoCenter`）
-  - [x] iOS / iPadOS / **iPod touch** 原生 SwiftUI 客户端（最低部署目标 **iOS 15.0** 支持末代 iPod touch 7 代；`DeviceProfile` 适配 4 英寸 320pt 小屏紧凑排版、横屏 Cover Flow 与 2GB 低内存流光降级）
-  - [x] macOS 原生 SwiftUI 桌面端与 watchOS 原生伴侣端（表冠音量调节 + 紧凑播控，已接入 macOS GitHub Actions CI）
-
-- [x] **Phase 6 · 全平台原生小程序（`miniapps/`）**
+- [x] **Phase 5 · 全平台原生小程序（`miniapps/`）**
   - [x] `miniapps/wechat/`：原生微信小程序主源（WXML / WXSS / JS，`BackgroundAudioManager` 后台播放、推荐/搜索/播放/听歌报告）
   - [x] `miniapps/alipay/` & `miniapps/douyin/`：通过 `tools/build_miniapp_targets.py` 自动派生多端原生小程序并纳入 `--check` 门禁
 
-- [x] **Phase 7 · 全平台原生轻应用（`miniapps/`）**
+- [x] **Phase 6 · 全平台原生轻应用（`miniapps/`）**
   - [x] `miniapps/quickapp/`：安卓快应用原生 `.ux` 工程（`@system.audio` / `@system.fetch` / `@system.storage`，零 WebView）
   - [x] `miniapps/harmonyos-atomic/`：鸿蒙元服务 ArkTS Stage 模型原生轻应用（`@kit.MediaKit` `AVPlayer` + 2×4 桌面原生播控卡片，零 WebView）

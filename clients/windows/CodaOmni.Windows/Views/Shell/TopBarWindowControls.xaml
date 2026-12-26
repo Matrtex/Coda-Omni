@@ -57,7 +57,7 @@
                                 Visibility="{Binding NotLyricsVisibility}">
                         <Button x:Name="BtnSettings" Style="{StaticResource WindowCaptionButtonStyle}"
                                 Width="28" Height="24" Margin="0,0,2,0"
-                                Click="OnSettingsClick" ToolTip="设置与关于（检查更新 / 热更新）">
+                                Click="OnSettingsClick" ToolTip="设置与关于（检查更新）">
                             <Image x:Name="SettingsToggleIcon" Width="14.5" Height="14.5"
                                    RenderOptions.BitmapScalingMode="HighQuality" />
                         </Button>

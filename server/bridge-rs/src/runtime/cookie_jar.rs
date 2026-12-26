@@ -1,8 +1,11 @@
 // 插件隔离 Cookie 罐、hosts/networkDomains 白名单与 SSRF 外链安全校验器。
 
 use crate::domain::models::now_ms;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde::{Deserialize, Serialize};
-use url::Url;
+use std::io;
+use std::net::{IpAddr, SocketAddr};
+use url::{Host, Url};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginCookie {
@@ -15,7 +18,51 @@ pub struct PluginCookie {
     pub expires: Option<i64>,
 }
 
-/// 拦截明显的内网/环回 SSRF 地址（用于音频/封面流代理）。
+/// 严格校验目标 IP 是否为允许访问的公网单播地址（拦截回环、私网、链路本地、CGNAT、ULA 与 IPv4 映射地址）。
+pub fn is_safe_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, _, _] = v4.octets();
+            let is_cgnat = a == 100 && (b & 0xc0) == 64;
+            let is_benchmark = a == 198 && (b & 0xfe) == 18;
+            let is_zero_net = a == 0;
+            let is_reserved = a >= 240;
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || is_cgnat
+                || is_benchmark
+                || is_zero_net
+                || is_reserved)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_safe_ip(IpAddr::V4(v4));
+            }
+            #[allow(deprecated)]
+            if let Some(v4) = v6.to_ipv4() {
+                if !v6.is_loopback() && !v6.is_unspecified() {
+                    return is_safe_ip(IpAddr::V4(v4));
+                }
+            }
+            let seg0 = v6.segments()[0];
+            let is_ula = (seg0 & 0xfe00) == 0xfc00;
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            let is_site_local = (seg0 & 0xffc0) == 0xfec0;
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || is_ula
+                || is_link_local
+                || is_site_local)
+        }
+    }
+}
+
+/// 拦截内网、回环、云元数据与非法协议的 SSRF 地址，同时避免误杀以 fc/fd 开头的合法公网域名。
 pub fn is_safe_external_url(raw: &str) -> bool {
     let Ok(u) = Url::parse(raw) else {
         return false;
@@ -23,31 +70,87 @@ pub fn is_safe_external_url(raw: &str) -> bool {
     if u.scheme() != "http" && u.scheme() != "https" {
         return false;
     }
-    let Some(host) = u.host_str() else {
-        return false;
-    };
-    let h = host.trim_matches(['[', ']']).to_ascii_lowercase();
-    if h == "localhost"
-        || h == "127.0.0.1"
-        || h == "::1"
-        || h == "0.0.0.0"
-        || h.starts_with("127.")
-        || h.starts_with("10.")
-        || h.starts_with("169.254.")
-        || h.starts_with("192.168.")
-        || h.starts_with("fc")
-        || h.starts_with("fd")
-    {
-        return false;
-    }
-    if let Some(rest) = h.strip_prefix("172.") {
-        if let Some(second) = rest.split('.').next().and_then(|s| s.parse::<u8>().ok()) {
-            if (16..=31).contains(&second) {
+    match u.host() {
+        Some(Host::Ipv4(v4)) => is_safe_ip(IpAddr::V4(v4)),
+        Some(Host::Ipv6(v6)) => is_safe_ip(IpAddr::V6(v6)),
+        Some(Host::Domain(dom)) => {
+            let h = dom.trim_end_matches('.').to_ascii_lowercase();
+            if h.is_empty()
+                || h == "localhost"
+                || h.ends_with(".localhost")
+                || h.starts_with("localhost.")
+                || h.ends_with(".local")
+                || h.ends_with(".internal")
+            {
                 return false;
             }
+            if let Ok(ip) = h.parse::<IpAddr>() {
+                return is_safe_ip(ip);
+            }
+            true
         }
+        None => false,
     }
-    true
+}
+
+/// 为外链 HTTP 客户端构造防 SSRF 的逐跳重定向策略，拒绝任意 3xx 跳转至内网/环回/元数据地址。
+pub fn safe_external_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("重定向次数过多");
+        }
+        if !is_safe_external_url(attempt.url().as_str()) {
+            return attempt.error("重定向目标地址不允许（SSRF 防护）");
+        }
+        attempt.follow()
+    })
+}
+
+/// 校验 DNS 解析后的所有目标地址，拦截任一私网/回环/链路本地/CGNAT/未指定 IP（阻断 nip.io 与 DNS Rebinding）。
+pub fn filter_safe_resolved_addrs(addrs: Vec<SocketAddr>) -> io::Result<Vec<SocketAddr>> {
+    if addrs.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::AddrNotAvailable, "DNS 未返回任何可用地址"));
+    }
+    if addrs.iter().any(|addr| !is_safe_ip(addr.ip())) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "DNS 解析目标地址不允许（SSRF 防护）",
+        ));
+    }
+    Ok(addrs)
+}
+
+/// 防 SSRF 与 DNS Rebinding 的异步 DNS 解析器：解析后校验所有返回 IP，同时放行用户显式配置的代理主机。
+#[derive(Debug, Default, Clone)]
+pub struct SafeExternalDnsResolver {
+    allowed_proxy_host: Option<String>,
+}
+
+impl SafeExternalDnsResolver {
+    pub fn new(allowed_proxy_host: Option<String>) -> Self {
+        let normalized = allowed_proxy_host
+            .map(|h| h.trim().trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase())
+            .filter(|h| !h.is_empty());
+        Self { allowed_proxy_host: normalized }
+    }
+}
+
+impl Resolve for SafeExternalDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        let allowed_proxy_host = self.allowed_proxy_host.clone();
+        Box::pin(async move {
+            let norm = host.trim_end_matches('.').to_ascii_lowercase();
+            let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            let addrs = if allowed_proxy_host.as_deref() == Some(norm.as_str()) {
+                resolved
+            } else {
+                filter_safe_resolved_addrs(resolved)?
+            };
+            let iter: Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
 }
 
 /// 校验目标 URL 是否符合 plugin.json 的 hosts / networkDomains 白名单。

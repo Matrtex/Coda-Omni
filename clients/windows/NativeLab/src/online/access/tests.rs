@@ -1,0 +1,142 @@
+// 验证插件登录方式解析、网页授权优先展示、过期提示过滤及登出状态清理。
+use super::*;
+use serde_json::json;
+
+fn plugin() -> Plugin {
+    Plugin {
+        id: "alpha".into(),
+        package: "test-pack".into(),
+        enabled: true,
+        ..Default::default()
+    }
+}
+
+fn summary(auth: Value) -> Value {
+    json!({"platforms":[{"source":{"id":"alpha","pluginId":"test-pack"},"auth":auth}]})
+}
+
+#[test]
+fn methods_are_strictly_declared_and_channeled() {
+    let mut p = plugin();
+    let state = summary(json!({
+        "loggedIn":false,"supported":true,"qr":true,
+        "qrChannels":[{"id":"one","label":"应用扫码"},{"id":"one","name":"重复"},{"id":"two","name":"网页扫码"},{"id":"../bad"}],
+        "localQuick":true, "password":true, "sms":true, "cookie":true,
+        "webLoginAuthorizeUrl":"https://login.example.test/",
+        "webLoginUrl":"https://official.example.test/login",
+        "webLoginHint":"请在官方页面完成授权。",
+        "webLoginTokenLabel":"官方授权凭据"
+    }));
+    assert!(account(&mut p, &state));
+    assert_eq!(
+        p.auth_hint(),
+        "网页授权 / 扫码 · 应用扫码 / 扫码 · 网页扫码 / 本机快捷登录 / 短信验证 / 账号密码 / 手动凭据"
+    );
+    assert_eq!(p.web_url, "https://official.example.test/login");
+    assert_eq!(p.web_hint, "请在官方页面完成授权。");
+    assert_eq!(p.web_token_label, "官方授权凭据");
+    assert!(p.can_login);
+    assert!(p
+        .methods
+        .contains(&Method::Qr("two".into(), "网页扫码".into())));
+    let local_only = summary(json!({"loggedIn":false,"supported":true,"localQuick":true}));
+    assert!(account(&mut p, &local_only));
+    assert!(p.can_login && p.methods == [Method::Local]);
+    let obsolete_hint = summary(json!({
+        "loggedIn":false,"supported":true,"cookie":true,
+        "webLoginHint":"按 F12 在控制台运行 document.cookie"
+    }));
+    assert!(account(&mut p, &obsolete_hint));
+    assert!(p.web_hint.is_empty());
+    let unsupported = summary(json!({"loggedIn":false,"supported":true,"localQuick":false,
+        "webLoginAuthorizeUrl":"http://example.test", "qr":true,"qrChannels":[{"id":".."}]}));
+    assert!(account(&mut p, &unsupported));
+    assert!(!p.can_login);
+    assert!(p.methods.is_empty());
+    let mut duplicate = state.clone();
+    duplicate["platforms"]
+        .as_array_mut()
+        .unwrap()
+        .push(state["platforms"][0].clone());
+    assert!(!account(&mut p, &duplicate));
+    assert!(!p.can_login);
+}
+
+#[test]
+fn public_profile_reset_on_logout_and_no_secret_fields_reflected() {
+    let mut p = plugin();
+    let state = summary(json!({
+        "loggedIn":true,"supported":true,"profile":{"id":"17","nickname":"试听\n用户","avatar":"http://images.example.test/avatar"},
+        "membership":{"label":"已订阅"},"description":"模拟资料","updatedAt":17,
+        "iconUrl":"file:///C:/demo.png","credentials":{"test":"fixture"},"password":true
+    }));
+    assert!(account(&mut p, &state));
+    assert_eq!(p.nickname, "试听用户");
+    assert_eq!(p.avatar, "https://images.example.test/avatar");
+    assert_eq!(p.membership, "已订阅");
+    assert!(p.icon.is_empty());
+    assert_eq!(
+        icon(&json!("/api/plugins/test-pack/icon"), "test-pack"),
+        "/api/plugins/test-pack/icon"
+    );
+    assert!(icon(&json!("/api/plugins/other/icon"), "test-pack").is_empty());
+    assert_eq!(p.auth_hint(), "账号密码");
+    let mut o = Online::default();
+    o.plugins.push(p);
+    o.invalidate("alpha");
+    let p = &o.plugins[0];
+    assert!(
+        !p.logged_in && p.nickname.is_empty() && p.avatar.is_empty() && p.membership.is_empty()
+    );
+    assert!(p.owner.is_empty() && p.epoch.is_empty());
+}
+
+#[test]
+fn disabled_methods_cannot_submit_and_sms_sender_excludes_code() {
+    let mut p = plugin();
+    let input = Input {
+        method: Method::Sms,
+        send_sms: true,
+        account: "13800000000".into(),
+        secret: "not-sent".into(),
+        country: "86".into(),
+    };
+    assert!(request(&p, &input).is_err());
+    assert!(account(
+        &mut p,
+        &summary(json!({"loggedIn":false,"supported":true,"sms":true}))
+    ));
+    let (path, body) = request(&p, &input).unwrap();
+    assert_eq!(path, "sms/send");
+    assert_eq!(
+        serde_json::to_value(body).unwrap(),
+        json!({"phone":"13800000000","countryCode":"86"})
+    );
+}
+
+#[test]
+fn web_login_opens_in_panel_before_launching_and_preserves_manual_fallback() {
+    let mut o = Online {
+        ready: true,
+        ..Default::default()
+    };
+    let mut p = plugin();
+    assert!(account(
+        &mut p,
+        &summary(json!({
+            "loggedIn": false,
+            "supported": true,
+            "cookie": true,
+            "webLoginAuthorizeUrl": "https://auth.example.test/consent",
+            "loginButtonLabel": "授权测试平台"
+        }))
+    ));
+    o.plugins.push(p);
+    o.login(0, false);
+    let view = o.sign_in.as_ref().expect("should open web login card");
+    assert_eq!(view.method, Some(0));
+    assert!(!view.busy);
+    assert_eq!(view.origin().as_deref(), Some("https://auth.example.test"));
+    assert_eq!(view.plugin.methods(), &[Method::Web, Method::Manual]);
+    assert!(!o.preparing_qr());
+}

@@ -24,9 +24,10 @@ fn move_once(source: &Path, dest: &Path) -> Result<()> {
     }
     .with_context(|| {
         format!(
-            "无法移动 {} 到 {}，请先退出 Coda-Omni。",
+            "无法移动 {} 到 {}，请先退出 {}。",
             source.display(),
-            dest.display()
+            dest.display(),
+            crate::PRODUCT
         )
     })
 }
@@ -198,9 +199,18 @@ pub fn run(operation: impl FnOnce(&mut Batch) -> Result<()>) -> Result<()> {
     batch.finish(result)
 }
 
-pub fn wait_for_exit(path: &Path) -> Result<()> {
+pub const LOCK_WAIT: Duration = Duration::from_secs(12);
+
+pub fn is_locked(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| matches!(e.raw_os_error(), Some(32 | 33)))
+    })
+}
+
+pub fn wait_for_exit_until(path: &Path, until: Instant) -> Result<()> {
     // 应用内热更新会自行退出。仅检查对应文件能否独占打开，不枚举、终止或向其他进程发送消息。
-    let until = Instant::now() + Duration::from_secs(12);
     loop {
         use std::os::windows::fs::OpenOptionsExt;
         match File::options()
@@ -213,12 +223,17 @@ pub fn wait_for_exit(path: &Path) -> Result<()> {
             Ok(_) => return Ok(()),
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
             Err(e) if matches!(e.raw_os_error(), Some(32 | 33)) && Instant::now() < until => {
-                thread::sleep(Duration::from_millis(250));
+                thread::sleep(
+                    until
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_millis(100)),
+                );
             }
             Err(e) => {
                 return Err(e).with_context(|| {
                     format!(
-                        "请退出 Coda-Omni 后重试，文件被占用或不可写：{}",
+                        "请退出 {} 后重试，文件被占用或不可写：{}",
+                        crate::PRODUCT,
                         path.display()
                     )
                 })

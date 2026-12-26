@@ -153,44 +153,83 @@ pub(super) fn coda_fetch<'js>(
     ctx: rquickjs::Ctx<'js>,
     state: Arc<SandboxState>,
 ) -> rquickjs::Result<rquickjs::Function<'js>> {
-    use rquickjs::{function::Async, prelude::Func, Ctx, Exception, Function, TypedArray};
+    use rquickjs::{prelude::Func, Ctx, Exception, Function, Promise, TypedArray};
 
-    Function::new(ctx, Async(move |ctx: Ctx<'js>, request: String| {
-        let state = state.clone();
-        let media_request = super::js_runtime::media_request();
-        async move {
-            let args = serde_json::from_str(&request).unwrap_or(Value::Null);
-            let fetch = run_coda_fetch(state, args);
-            let response = if let Some(mut cancel) = media_request {
-                // 取消优先，阻止旧曲目在 catch 中继续访问备用地址。
-                tokio::select! {
-                    biased;
-                    _ = cancel.changed() => Err(("cancelled", "当前曲目请求已取消".to_string())),
-                    result = fetch => result,
+    Function::new(
+        ctx,
+        move |ctx: Ctx<'js>, request: String| -> rquickjs::Result<Promise<'js>> {
+            let state = state.clone();
+            let cancel = super::js_runtime::current_call_cancel();
+            let (promise, resolve, reject) = Promise::new(&ctx)?;
+            let ctx_spawn = ctx.clone();
+            ctx.spawn(async move {
+                let response = if let Some(ref token) = cancel {
+                    if token.is_cancelled() {
+                        Err(("cancelled", "当前曲目请求已取消".to_string()))
+                    } else {
+                        let args = serde_json::from_str(&request).unwrap_or(Value::Null);
+                        let fetch = run_coda_fetch(state, args);
+                        // 取消优先，阻止旧曲目在 catch 中继续访问备用地址。
+                        tokio::select! {
+                            biased;
+                            _ = token.cancelled() => Err(("cancelled", "当前曲目请求已取消".to_string())),
+                            result = fetch => result,
+                        }
+                    }
+                } else {
+                    let args = serde_json::from_str(&request).unwrap_or(Value::Null);
+                    run_coda_fetch(state, args).await
+                };
+                // 先排空无关微任务，再在当前调用取消令牌下交付结果并排空其续体，确保重试不串台。
+                super::js_runtime::drain_ctx_jobs(&ctx_spawn);
+                let _guard = super::js_runtime::CallCancelGuard::enter(cancel);
+                match response {
+                    Ok((meta, body)) => {
+                        let built = (|| -> rquickjs::Result<rquickjs::Object<'js>> {
+                            let result = ctx_spawn
+                                .json_parse(meta.to_string())?
+                                .into_object()
+                                .ok_or(rquickjs::Error::Unknown)?;
+                            let data = Arc::new(body);
+                            let text = data.clone();
+                            result.set(
+                                "readText",
+                                Func::from(move |ctx: Ctx<'js>| {
+                                    rquickjs::String::from_str(
+                                        ctx,
+                                        &String::from_utf8_lossy(&text.bytes),
+                                    )
+                                }),
+                            )?;
+                            result.set(
+                                "readBytes",
+                                Func::from(move |ctx: Ctx<'js>| {
+                                    TypedArray::<u8>::new_copy(ctx, &data.bytes)
+                                }),
+                            )?;
+                            Ok(result)
+                        })();
+                        match built {
+                            Ok(result) => {
+                                let _ = resolve.call::<_, ()>((result,));
+                            }
+                            Err(e) => {
+                                let _ = reject.call::<_, ()>((e.to_string(),));
+                            }
+                        }
+                    }
+                    Err((code, message)) => {
+                        if let Ok(error) = Exception::from_message(ctx_spawn.clone(), &message) {
+                            let _ = error.set("code", code);
+                            let _ = reject.call::<_, ()>((error,));
+                        }
+                    }
                 }
-            } else {
-                fetch.await
-            };
-            let (meta, body) = match response {
-                Ok(data) => data,
-                Err((code, message)) => {
-                    let error = Exception::from_message(ctx.clone(), &message)?;
-                    error.set("code", code)?;
-                    return Err(error.throw());
-                }
-            };
-            let result = ctx.json_parse(meta.to_string())?.into_object().ok_or(rquickjs::Error::Unknown)?;
-            let data = Arc::new(body);
-            let text = data.clone();
-            result.set("readText", Func::from(move |ctx: Ctx<'js>| {
-                rquickjs::String::from_str(ctx, &String::from_utf8_lossy(&text.bytes))
-            }))?;
-            result.set("readBytes", Func::from(move |ctx: Ctx<'js>| {
-                TypedArray::<u8>::new_copy(ctx, &data.bytes)
-            }))?;
-            Ok(result)
-        }
-    }))
+                super::js_runtime::drain_ctx_jobs(&ctx_spawn);
+            });
+            Ok(promise)
+        },
+    )
 }
 
 async fn run_coda_fetch(
@@ -212,7 +251,8 @@ async fn run_coda_fetch(
     let final_url = parsed.to_string();
     if !is_host_allowed(&final_url, &state.hosts, false) {
         let host = parsed.host_str().unwrap_or("");
-        state.push_log("warn", format!("host-denied: {host} 不在 plugin.json 白名单中 ({final_url})"));
+        let safe_url = crate::runtime::log_sanitize::sanitize_url_for_log(&final_url);
+        state.push_log("warn", format!("host-denied: {host} 不在 plugin.json 白名单中 ({safe_url})"));
         return Err((
             "host-denied",
             format!("目标主机不在 plugin.json 白名单中: {host}"),
@@ -268,12 +308,7 @@ async fn run_coda_fetch(
         .get("insecureLocalTls")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let host_lower = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-    let is_loopback_host = host_lower == "localhost"
-        || host_lower == "127.0.0.1"
-        || host_lower == "::1"
-        || host_lower.starts_with("localhost.");
-    let insecure_local = req_insecure_local && is_loopback_host;
+    let insecure_local = req_insecure_local && is_insecure_local_tls_url(&parsed);
     let client = if !follow_redirects || insecure_local {
         state
             .network
@@ -306,22 +341,34 @@ async fn run_coda_fetch(
         req = req.body(bytes);
     }
 
-    let res = req.send().await.map_err(|e| ("network", format!("网络请求失败: {e}")))?;
-    let status = res.status().as_u16();
-    let status_text = res.status().canonical_reason().unwrap_or("").to_string();
-    let res_url = res.url().to_string();
-    let redirected = res_url != final_url;
-
-    let mut out_headers = Map::new();
-    let mut set_cookies = Vec::new();
-    for (k, v) in res.headers() {
-        if let Ok(vs) = v.to_str() {
-            if k.as_str().eq_ignore_ascii_case("set-cookie") {
-                set_cookies.push(vs.to_string());
+    let state_io = state.clone();
+    let final_url_io = final_url.clone();
+    let (status, status_text, res_url, out_headers, set_cookies, body) = state
+        .network
+        .run_io(async move {
+            let res = req
+                .send()
+                .await
+                .map_err(|e| ("network", format!("网络请求失败: {e}")))?;
+            let status = res.status().as_u16();
+            let status_text = res.status().canonical_reason().unwrap_or("").to_string();
+            let res_url = res.url().to_string();
+            let mut out_headers = Map::new();
+            let mut set_cookies = Vec::new();
+            for (k, v) in res.headers() {
+                if let Ok(vs) = v.to_str() {
+                    if k.as_str().eq_ignore_ascii_case("set-cookie") {
+                        set_cookies.push(vs.to_string());
+                    }
+                    out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
+                }
             }
-            out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
-        }
-    }
+            let body = state_io.body_budget.read(res).await?;
+            Ok((status, status_text, res_url, out_headers, set_cookies, body))
+        })
+        .await
+        .map_err(|e| ("network", e))??;
+    let redirected = res_url != final_url_io;
     if use_cookies && !set_cookies.is_empty() {
         if let Ok(mut jar) = state.cookie_jar.lock() {
             jar.ingest_set_cookie_headers(&res_url, &set_cookies);
@@ -329,7 +376,6 @@ async fn run_coda_fetch(
         }
     }
 
-    let body = state.body_budget.read(res).await?;
     Ok((json!({
         "status": status,
         "statusText": status_text,
@@ -346,8 +392,9 @@ async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, 
     }
     let raw_url = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
     if !is_host_allowed(raw_url, &state.hosts, true) {
-        state.push_log("warn", format!("host-denied: {raw_url} 不在 networkDomains 白名单中"));
-        return Err(("host-denied", format!("目标地址不在 networkDomains 白名单中: {raw_url}")));
+        let safe_url = crate::runtime::log_sanitize::sanitize_url_for_log(raw_url);
+        state.push_log("warn", format!("host-denied: {safe_url} 不在 networkDomains 白名单中"));
+        return Err(("host-denied", format!("目标地址不在 networkDomains 白名单中: {safe_url}")));
     }
     let method = reqwest::Method::from_bytes(
         args.get("method")
@@ -389,21 +436,32 @@ async fn run_qplug_http(state: Arc<SandboxState>, args: Value) -> Result<Value, 
         req = req.body(bytes);
     }
 
-    let res = req.send().await.map_err(|e| ("network", format!("QPlayer HTTP 请求失败: {e}")))?;
-    let status = res.status().as_u16();
-    let final_url = res.url().to_string();
-    let mut out_headers = Map::new();
-    let mut set_cookies = Vec::new();
-    for (k, v) in res.headers() {
-        if let Ok(vs) = v.to_str() {
-            if k.as_str().eq_ignore_ascii_case("set-cookie") {
-                set_cookies.push(Value::String(vs.to_string()));
-            } else {
-                out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
+    let state_io = state.clone();
+    let (status, final_url, out_headers, set_cookies, body) = state
+        .network
+        .run_io(async move {
+            let res = req
+                .send()
+                .await
+                .map_err(|e| ("network", format!("QPlayer HTTP 请求失败: {e}")))?;
+            let status = res.status().as_u16();
+            let final_url = res.url().to_string();
+            let mut out_headers = Map::new();
+            let mut set_cookies = Vec::new();
+            for (k, v) in res.headers() {
+                if let Ok(vs) = v.to_str() {
+                    if k.as_str().eq_ignore_ascii_case("set-cookie") {
+                        set_cookies.push(Value::String(vs.to_string()));
+                    } else {
+                        out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
+                    }
+                }
             }
-        }
-    }
-    let body = state.body_budget.read(res).await?;
+            let body = state_io.body_budget.read(res).await?;
+            Ok((status, final_url, out_headers, set_cookies, body))
+        })
+        .await
+        .map_err(|e| ("network", e))??;
     let bytes = &body.bytes;
     let include_b64 = args.get("includeBase64").and_then(|v| v.as_bool()).unwrap_or(false);
     let mut payload = json!({
@@ -457,16 +515,67 @@ async fn run_lx_http(state: Arc<SandboxState>, args: Value) -> Result<Value, (&'
             req = req.json(b);
         }
     }
-    let res = req.send().await.map_err(|e| ("network", format!("LX 请求失败: {e}")))?;
-    let status = res.status().as_u16();
-    let mut out_headers = Map::new();
-    for (k, v) in res.headers() {
-        if let Ok(vs) = v.to_str() {
-            out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
-        }
-    }
-    let body = state.body_budget.read(res).await?;
+    let state_io = state.clone();
+    let (status, out_headers, body) = state
+        .network
+        .run_io(async move {
+            let res = req
+                .send()
+                .await
+                .map_err(|e| ("network", format!("LX 请求失败: {e}")))?;
+            let status = res.status().as_u16();
+            let mut out_headers = Map::new();
+            for (k, v) in res.headers() {
+                if let Ok(vs) = v.to_str() {
+                    out_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(vs.to_string()));
+                }
+            }
+            let body = state_io.body_budget.read(res).await?;
+            Ok((status, out_headers, body))
+        })
+        .await
+        .map_err(|e| ("network", e))??;
     let text = String::from_utf8_lossy(&body.bytes);
     let parsed: Value = serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text.into_owned()));
     Ok(json!({ "statusCode": status, "headers": out_headers, "body": parsed }))
+}
+
+/// 仅对 HTTPS 回环地址（localhost、127.0.0.1、[::1]、localhost.*）允许本机自签名 TLS。
+fn is_insecure_local_tls_url(parsed: &Url) -> bool {
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    host == "localhost"
+        || host == "127.0.0.1"
+        || host == "::1"
+        || host == "[::1]"
+        || host.starts_with("localhost.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn insecure_local_tls_requires_https_and_matches_ipv6_loopback() {
+        for ok in [
+            "https://localhost:4301/check",
+            "https://localhost.ptlogin2.example:4301/check",
+            "https://127.0.0.1:4301/check",
+            "https://[::1]:4301/check",
+        ] {
+            let parsed = Url::parse(ok).unwrap();
+            assert!(is_insecure_local_tls_url(&parsed), "expected ok for {ok}");
+        }
+        for bad in [
+            "http://[::1]:4301/check",
+            "http://127.0.0.1:4301/check",
+            "http://localhost:4301/check",
+            "https://example.invalid:4301/check",
+        ] {
+            let parsed = Url::parse(bad).unwrap();
+            assert!(!is_insecure_local_tls_url(&parsed), "expected reject for {bad}");
+        }
+    }
 }

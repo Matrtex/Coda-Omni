@@ -313,9 +313,16 @@ pub const QPLUG_SHIM_JS: &str = r#"
           };
         },
         restoreSession: async function (creds) {
-          if (creds && creds.qplugCredential && h.login) {
-            try { await caps['auth@1'].credentialLogin(creds.qplugCredential); } catch (_e) {}
+          var raw = (creds && (creds.qplugCredential || creds.cookie)) || '';
+          if (raw) {
+            if (h.login) await caps['auth@1'].credentialLogin(raw);
+            return true;
           }
+          if (creds && creds.qplugSession === 'active' && h.account) {
+            var acc = await Promise.resolve(h.account({}));
+            if (acc && acc.loggedIn) return true;
+          }
+          throw new Error('缺少有效凭据');
         },
         getProfile: async function () {
           if (!h.account) return null;
@@ -408,6 +415,8 @@ pub const QPLUG_SHIM_JS: &str = r#"
         hasProfile: true,
         hasMembership: false,
         hasValidate: false,
+        hasCredentialLogin: !!(auth.credentialLogin),
+        hasRestoreSession: !!(auth.restoreSession),
         hasLogout: true,
         hasRevoke: false,
         hasLibrary: !!(unifiedCaps['library@1'])

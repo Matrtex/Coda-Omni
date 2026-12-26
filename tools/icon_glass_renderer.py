@@ -1,4 +1,4 @@
-"""Coda-Omni 02 破界飞跃双音图标渲染器：iOS 简洁纯色填充几何图形 + 播放大屏同源细腻胶片颗粒噪点质感。"""
+"""Coda-Omni 02 破界飞跃双音图标渲染器：简洁纯色填充几何图形 + 播放大屏同源细腻胶片颗粒噪点质感。"""
 
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ def sample_cubic_path(path_d: str, steps_per_curve: int = 48) -> list[tuple[floa
 
 
 def build_squircle_polygon(size: int, margin_ratio: float = 0.03125, n: float = 4.9, steps: int = 720) -> list[tuple[float, float]]:
-    """构造 Apple 连续曲率超椭圆（Lamé n=4.9）高精度轮廓多边形。"""
+    """构造 连续曲率超椭圆（Lamé n=4.9）高精度轮廓多边形。"""
     cx = cy = size / 2.0
     radius = size * (0.5 - margin_ratio)
     exponent = 2.0 / n
@@ -109,7 +109,7 @@ def rasterize_glyph_mask(path_d: str, out_size: int = MASTER_SIZE) -> np.ndarray
 
 
 def rasterize_squircle_mask(out_size: int = MASTER_SIZE, inset_ratio: float = 0.03125) -> tuple[np.ndarray, np.ndarray]:
-    """生成 Apple 超椭圆裁剪遮罩及其内部精确欧氏 SDF。"""
+    """生成 超椭圆裁剪遮罩及其内部精确欧氏 SDF。"""
     im = Image.new("L", (MASK_SS, MASK_SS), 0)
     pts = build_squircle_polygon(MASK_SS, margin_ratio=inset_ratio, n=4.9, steps=720)
     ImageDraw.Draw(im).polygon(pts, fill=255)
@@ -144,7 +144,7 @@ def _apply_finish(
     yy, xx = np.mgrid[0:sz, 0:sz].astype(np.float32) / (sz - 1)
     is_light = mode == "light"
 
-    # 极克制 iOS 柔和顶光与银盐细微颗粒质感（零浮夸亮斑、零脏灰雾）
+    # 极克制 柔和顶光与银盐细微颗粒质感（零浮夸亮斑、零脏灰雾）
     dome = np.clip(1.0 - ((xx - 0.5) * 1.45) ** 2 - (yy * 1.75) ** 2, 0.0, 1.0)
     out = canvas + dome[..., None] * (0.014 if is_light else 0.032)
     out = np.clip(out + grain_field[..., None] * grain_strength, 0.0, 1.0)
@@ -167,7 +167,7 @@ def _apply_finish(
 
 
 class IconMasterCache:
-    """缓存 1024px 贝塞尔遮罩与银盐颗粒场，统一渲染全平台 iOS 纯色填充 + 微颗粒噪点主图标。"""
+    """缓存 1024px 贝塞尔遮罩与银盐颗粒场，统一渲染全平台 纯色填充 + 微颗粒噪点主图标。"""
 
     def __init__(self) -> None:
         self.left_m = rasterize_glyph_mask(LEFT_NOTE_D, MASTER_SIZE)
@@ -204,7 +204,7 @@ class IconMasterCache:
             right_col = np.array([0.675, 0.692, 0.735], dtype=np.float32)
             grain = self.grain_dark
         else:
-            # 深色 iOS 纯净曜石哑光底板 + 清晰双阶铂银实心双音
+            # 深色 纯净曜石哑光底板 + 清晰双阶铂银实心双音
             bg = (
                 np.array([0.108, 0.110, 0.128], dtype=np.float32) * (1.0 - t_bg)
                 + np.array([0.045, 0.046, 0.056], dtype=np.float32) * t_bg
@@ -213,7 +213,7 @@ class IconMasterCache:
             right_col = np.array([0.620, 0.638, 0.682], dtype=np.float32)
             grain = self.grain_dark
 
-        # 音符下方极轻柔和接触影（仅增强微立体层次，保持 iOS 简洁纯色填充本质）
+        # 音符下方极轻柔和接触影（仅增强微立体层次，保持 简洁纯色填充本质）
         combined_glyph = np.clip(self.left_m + self.right_m, 0.0, 1.0)
         soft_sh = cv2.GaussianBlur(
             cv2.warpAffine(combined_glyph, np.float32([[1, 0, 0], [0, 1, 14]]), (MASTER_SIZE, MASTER_SIZE)),
@@ -244,7 +244,7 @@ class IconMasterCache:
         squircle: bool = True,
         inset_ratio: float = 0.03125,
     ) -> Image.Image:
-        """渲染 48px–1024px 主应用图标：iOS 简洁纯色填充 + 细微银盐颗粒质感。"""
+        """渲染 48px–1024px 主应用图标：简洁纯色填充 + 细微银盐颗粒质感。"""
         return self._compose_ios_solid_plate(
             mode,
             squircle=squircle,
@@ -269,7 +269,7 @@ class IconMasterCache:
         squircle: bool = True,
         inset_ratio: float = 0.03125,
     ) -> Image.Image:
-        """渲染 16px–32px 小尺寸应用图标：iOS 简洁纯色填充 + 轻克制颗粒防糊化。"""
+        """渲染 16px–32px 小尺寸应用图标：简洁纯色填充 + 轻克制颗粒防糊化。"""
         return self._compose_ios_solid_plate(
             mode,
             squircle=squircle,

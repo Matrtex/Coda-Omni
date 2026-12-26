@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const DETAIL_PAGE_TIMEOUT_MS: u64 = 10_000;
+const ARTIST_META_ENRICH_TIMEOUT_MS: u64 = 2_500;
 const DETAIL_PAGE_CACHE_TTL_SECS: u64 = 300;
 
 #[derive(Deserialize)]
@@ -31,7 +32,7 @@ pub(crate) struct DetailPageBody {
 fn page_spec(kind: &str) -> Option<(&'static str, &'static str, &'static [&'static str], usize)> {
     match kind {
         "playlist" => Some(("getPlaylistTracksPage", "playlist", &["items", "tracks", "songs"], 50)),
-        "artist_songs" => Some(("getArtistSongs", "artist", &["items", "hotSongs", "songs"], 50)),
+        "artist_songs" => Some(("getArtistSongs", "artist", &["items", "hotSongs", "songs", "tracks", "list"], 50)),
         "artist_albums" => Some(("getArtistAlbums", "artist", &["items", "albums"], 30)),
         "album" => Some(("getAlbumTracksPage", "album", &["items", "songs", "tracks"], 50)),
         _ => None,
@@ -42,16 +43,182 @@ fn extract_items(raw: &Value, fields: &[&str]) -> Option<Vec<Value>> {
     fields.iter().find_map(|key| raw.get(*key).and_then(Value::as_array).cloned())
 }
 
+fn first_non_empty<'a>(values: &[Option<&'a str>]) -> &'a str {
+    values
+        .iter()
+        .flatten()
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty())
+        .unwrap_or("")
+}
+
+fn find_str_in<'a>(containers: &[Option<&'a Value>], keys: &[&str]) -> &'a str {
+    for container in containers.iter().flatten() {
+        for key in keys {
+            if let Some(val) = container.get(*key).and_then(Value::as_str) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return trimmed;
+                }
+            }
+        }
+        if let Some(artwork_url) = container
+            .get("artwork")
+            .and_then(|a| a.get("url"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if keys.contains(&"coverUrl") {
+                return artwork_url;
+            }
+        }
+    }
+    ""
+}
+
+fn find_u64_in(containers: &[Option<&Value>], keys: &[&str]) -> u64 {
+    for container in containers.iter().flatten() {
+        for key in keys {
+            if let Some(n) = container.get(*key).and_then(Value::as_u64) {
+                if n > 0 {
+                    return n;
+                }
+            }
+        }
+    }
+    0
+}
+
 fn extract_meta(raw: &Value, kind: &str) -> Value {
-    if kind == "playlist" {
-        json!({
-            "name": raw.get("name").and_then(Value::as_str).unwrap_or(""),
-            "coverUrl": raw.get("coverUrl").and_then(Value::as_str).unwrap_or(""),
-            "description": raw.get("description").and_then(Value::as_str).unwrap_or(""),
-            "trackCount": raw.get("trackCount").or_else(|| raw.get("total")).and_then(Value::as_u64).unwrap_or(0),
-        })
+    if !matches!(kind, "playlist" | "artist_songs" | "artist_albums" | "album") {
+        return json!({});
+    }
+    let meta_obj = raw.get("meta");
+    let artist = raw.get("artist");
+    let playlist = raw.get("playlist");
+    let album = raw.get("album");
+    let info = raw.get("info");
+    let containers = match kind {
+        "artist_songs" | "artist_albums" => [meta_obj, artist, Some(raw), info, playlist, album],
+        "album" => [meta_obj, album, Some(raw), info, artist, playlist],
+        _ => [meta_obj, playlist, Some(raw), info, album, artist],
+    };
+
+    let raw_cover = find_str_in(
+        &containers,
+        &[
+            "avatarUrl",
+            "coverUrl",
+            "coverImgUrl",
+            "artworkUrl",
+            "picUrl",
+            "imgUrl",
+            "img",
+            "pic",
+            "logo",
+            "avatar",
+            "face",
+            "sizable_avatar",
+            "sizable_cover",
+        ],
+    );
+    let referer = find_str_in(&containers, &["coverReferer", "avatarReferer"]);
+    let normalized_cover = media::normalize_image_url(raw_cover);
+    let cover = if !referer.is_empty()
+        && (normalized_cover.starts_with("http://") || normalized_cover.starts_with("https://"))
+    {
+        format!(
+            "/api/proxy/image?url={}&referer={}",
+            urlencoding::encode(&normalized_cover),
+            urlencoding::encode(referer)
+        )
     } else {
-        json!({})
+        normalized_cover
+    };
+    let name = find_str_in(&containers, &["name", "title"]);
+    let description = find_str_in(
+        &containers,
+        &["briefDesc", "description", "bio", "intro", "desc", "summary", "profile"],
+    );
+    let total = find_u64_in(
+        &containers,
+        &["total", "trackCount", "musicSize", "songCount", "size", "albumSize"],
+    );
+    json!({
+        "name": name,
+        "coverUrl": cover,
+        "description": description,
+        "bio": description,
+        "trackCount": total,
+        "total": total,
+    })
+}
+
+fn finalize_meta(meta: &mut Value, total: usize, items: &[Value], kind: &str) {
+    let Some(obj) = meta.as_object_mut() else {
+        return;
+    };
+    let cur_total = obj
+        .get("total")
+        .or_else(|| obj.get("trackCount"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let effective_total = cur_total.max(total as u64);
+    obj.insert("total".to_string(), json!(effective_total));
+    obj.insert("trackCount".to_string(), json!(effective_total));
+
+    let desc = first_non_empty(&[
+        obj.get("description").and_then(Value::as_str),
+        obj.get("bio").and_then(Value::as_str),
+    ])
+    .to_string();
+    obj.insert("description".to_string(), Value::String(desc.clone()));
+    obj.insert("bio".to_string(), Value::String(desc));
+
+    let cover_missing = obj
+        .get("coverUrl")
+        .and_then(Value::as_str)
+        .is_none_or(|s| s.trim().is_empty());
+    if cover_missing && matches!(kind, "album" | "playlist") {
+        if let Some(first_cover) = items.iter().find_map(|item| {
+            item.get("coverUrl")
+                .or_else(|| item.get("picUrl"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        }) {
+            obj.insert("coverUrl".to_string(), Value::String(first_cover.to_string()));
+        }
+    }
+}
+
+fn merge_missing_meta(primary: &mut Value, fallback: &Value) {
+    let (Some(dst), Some(src)) = (primary.as_object_mut(), fallback.as_object()) else {
+        return;
+    };
+    for key in ["name", "coverUrl", "description", "bio"] {
+        let missing = dst
+            .get(key)
+            .and_then(Value::as_str)
+            .is_none_or(|s| s.trim().is_empty());
+        if missing {
+            if let Some(val) = src
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
+                dst.insert(key.to_string(), Value::String(val.to_string()));
+            }
+        }
+    }
+    for key in ["total", "trackCount"] {
+        let zero = dst.get(key).and_then(Value::as_u64).unwrap_or(0) == 0;
+        if zero {
+            if let Some(n) = src.get(key).and_then(Value::as_u64).filter(|&n| n > 0) {
+                dst.insert(key.to_string(), json!(n));
+            }
+        }
     }
 }
 
@@ -70,6 +237,7 @@ pub(crate) async fn resolve_detail_page(
     let src_name = rt.name.clone();
     let limit = body.limit.unwrap_or(default_limit).clamp(1, 200);
     let offset = body.offset;
+    let scope = st.auth_store.scope(&source_id);
     let epoch = if body.kind == "playlist" {
         st.auth_store.get(&source_id).map(|s| s.updated_at).unwrap_or(0)
     } else {
@@ -102,6 +270,9 @@ pub(crate) async fn resolve_detail_page(
         "artist": body.artist.as_deref().unwrap_or(""),
     });
 
+    let mut primary_timed_out = false;
+    let mut primary_empty_fallback: Option<Value> = None;
+
     // 1. 优先调用现代插件分页方法 catalog@1.{paged_method}(entity, offset, limit)
     if rt.capabilities.iter().any(|c| c == "catalog@1") {
         let called = tokio::time::timeout(
@@ -114,46 +285,114 @@ pub(crate) async fn resolve_detail_page(
             ),
         )
         .await;
-        if let Ok(Ok(raw)) = called {
-            if let Some(mut items) = extract_items(&raw, fields) {
-                for item in &mut items {
-                    media::tag_and_rewrite_item(item, &source_id, &src_name);
+        match called {
+            Ok(Ok(raw)) => {
+                if let Some(mut items) = extract_items(&raw, fields) {
+                    let mut meta = extract_meta(&raw, &body.kind);
+                    // 歌手歌曲首页若分页接口返回空列表，尝试回退 getArtistDetail 补齐热门曲目，避免酷狗等源空列表落库。
+                    if body.kind == "artist_songs" && offset == 0 && items.is_empty() {
+                        primary_empty_fallback = Some(meta);
+                    } else {
+                        for item in &mut items {
+                            media::tag_and_rewrite_item(item, &source_id, &src_name);
+                        }
+                        let count = items.len();
+                        let next_offset = raw
+                            .get("nextOffset")
+                            .and_then(Value::as_u64)
+                            .map(|v| v as usize)
+                            .unwrap_or(offset.saturating_add(count));
+                        let total = raw
+                            .get("total")
+                            .or_else(|| raw.get("trackCount"))
+                            .and_then(Value::as_u64)
+                            .map(|v| v as usize)
+                            .unwrap_or(next_offset)
+                            .max(next_offset);
+                        let has_more = raw
+                            .get("hasMore")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(count > 0 && next_offset < total);
+                        let need_artist_meta = matches!(body.kind.as_str(), "artist_songs" | "artist_albums")
+                            && offset == 0
+                            && (meta
+                                .get("coverUrl")
+                                .and_then(Value::as_str)
+                                .is_none_or(|s| s.trim().is_empty())
+                                || meta
+                                    .get("description")
+                                    .and_then(Value::as_str)
+                                    .is_none_or(|s| s.trim().is_empty()));
+                        if need_artist_meta {
+                            let full_key = format!(
+                                "detail:artist:{}:0:{}:{}:{}",
+                                source_id.to_ascii_lowercase(),
+                                body.id.trim(),
+                                body.name.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
+                                body.artist.as_deref().unwrap_or("").trim().to_ascii_lowercase(),
+                            );
+                            let detail_opt = if let Some(cached) =
+                                (!body.refresh).then(|| st.media_cache.get(&full_key)).flatten()
+                            {
+                                Some(cached)
+                            } else {
+                                let fetched = tokio::time::timeout(
+                                    Duration::from_millis(ARTIST_META_ENRICH_TIMEOUT_MS),
+                                    media::invoke_detail_on_source(
+                                        &st,
+                                        &source_id,
+                                        "artist",
+                                        body.id.trim(),
+                                        body.name.as_deref(),
+                                        body.artist.as_deref(),
+                                    ),
+                                )
+                                .await
+                                .ok()
+                                .flatten();
+                                if let Some(ref d) = fetched {
+                                    st.media_cache.insert_scoped(
+                                        full_key,
+                                        d.clone(),
+                                        Duration::from_secs(DETAIL_PAGE_CACHE_TTL_SECS),
+                                        scope.clone(),
+                                    );
+                                }
+                                fetched
+                            };
+                            if let Some(detail) = detail_opt {
+                                let fallback = extract_meta(&detail, &body.kind);
+                                merge_missing_meta(&mut meta, &fallback);
+                            }
+                        }
+                        finalize_meta(&mut meta, total, &items, &body.kind);
+                        let payload = json!({
+                            "sourceId": source_id,
+                            "kind": body.kind,
+                            "id": body.id.trim(),
+                            "items": items,
+                            "total": total,
+                            "offset": offset,
+                            "limit": limit,
+                            "nextOffset": next_offset,
+                            "hasMore": has_more,
+                            "meta": meta,
+                        });
+                        if !items.is_empty() || offset > 0 {
+                            st.media_cache.insert_scoped(
+                                cache_key,
+                                payload.clone(),
+                                Duration::from_secs(DETAIL_PAGE_CACHE_TTL_SECS),
+                                scope.clone(),
+                            );
+                        }
+                        return super::scoped_response(&scope, payload);
+                    }
                 }
-                let count = items.len();
-                let next_offset = raw
-                    .get("nextOffset")
-                    .and_then(Value::as_u64)
-                    .map(|v| v as usize)
-                    .unwrap_or(offset.saturating_add(count));
-                let total = raw
-                    .get("total")
-                    .or_else(|| raw.get("trackCount"))
-                    .and_then(Value::as_u64)
-                    .map(|v| v as usize)
-                    .unwrap_or(next_offset)
-                    .max(next_offset);
-                let has_more = raw
-                    .get("hasMore")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(count > 0 && next_offset < total);
-                let payload = json!({
-                    "sourceId": source_id,
-                    "kind": body.kind,
-                    "id": body.id.trim(),
-                    "items": items,
-                    "total": total,
-                    "offset": offset,
-                    "limit": limit,
-                    "nextOffset": next_offset,
-                    "hasMore": has_more,
-                    "meta": extract_meta(&raw, &body.kind),
-                });
-                st.media_cache.insert(
-                    cache_key,
-                    payload.clone(),
-                    Duration::from_secs(DETAIL_PAGE_CACHE_TTL_SECS),
-                );
-                return ok(payload);
+            }
+            Ok(Err(_)) => {}
+            Err(_) => {
+                primary_timed_out = true;
             }
         }
     }
@@ -170,7 +409,7 @@ pub(crate) async fn resolve_detail_page(
     let detail_opt = if let Some(cached) = (!body.refresh).then(|| st.media_cache.get(&full_key)).flatten() {
         Some(cached)
     } else {
-        let fetched = media::invoke_detail_on_source(
+        let mut fetched = media::invoke_detail_on_source(
             &st,
             &source_id,
             detail_kind,
@@ -179,28 +418,59 @@ pub(crate) async fn resolve_detail_page(
             body.artist.as_deref(),
         )
         .await;
+        if detail_kind == "album"
+            && offset == 0
+            && fetched.as_ref().is_none_or(|d| !super::album_fallback::detail_has_tracks(d))
+        {
+            if let Some(alt) = super::album_fallback::resolve_album_by_same_source_search(
+                &st,
+                &source_id,
+                body.id.trim(),
+                body.name.as_deref(),
+                body.artist.as_deref(),
+            )
+            .await
+            {
+                fetched = Some(alt);
+            }
+        }
         if let Some(ref d) = fetched {
             if detail_kind != "playlist" || media::playlist_complete(d) {
                 st.media_cache
-                    .insert(full_key, d.clone(), Duration::from_secs(DETAIL_PAGE_CACHE_TTL_SECS));
+                    .insert_scoped(full_key, d.clone(), Duration::from_secs(DETAIL_PAGE_CACHE_TTL_SECS), scope.clone());
             }
         }
         fetched
     };
 
     let Some(detail) = detail_opt else {
-        return ok(json!({
-            "sourceId": source_id,
-            "kind": body.kind,
-            "id": body.id.trim(),
-            "items": [],
-            "total": 0,
-            "offset": offset,
-            "limit": limit,
-            "nextOffset": offset,
-            "hasMore": false,
-            "meta": {},
-        }));
+        if let Some(meta) = primary_empty_fallback {
+            return super::scoped_response(
+                &scope,
+                json!({
+                    "sourceId": source_id,
+                    "kind": body.kind,
+                    "id": body.id.trim(),
+                    "items": [],
+                    "total": 0,
+                    "offset": offset,
+                    "limit": limit,
+                    "nextOffset": offset,
+                    "hasMore": false,
+                    "meta": meta,
+                }),
+            );
+        }
+        if primary_timed_out {
+            return err_resp(
+                StatusCode::GATEWAY_TIMEOUT,
+                format!("{src_name} 详情加载超时，请稍后重试"),
+            );
+        }
+        return err_resp(
+            StatusCode::BAD_GATEWAY,
+            format!("{src_name} 暂时无法加载详情内容，请稍后重试"),
+        );
     };
 
     let mut all = extract_items(&detail, fields).unwrap_or_default();
@@ -211,6 +481,11 @@ pub(crate) async fn resolve_detail_page(
     let start = offset.min(total);
     let end = start.saturating_add(limit).min(total);
     let slice = all[start..end].to_vec();
+    let mut meta = extract_meta(&detail, &body.kind);
+    if let Some(primary_meta) = primary_empty_fallback {
+        merge_missing_meta(&mut meta, &primary_meta);
+    }
+    finalize_meta(&mut meta, total, &slice, &body.kind);
     let payload = json!({
         "sourceId": source_id,
         "kind": body.kind,
@@ -221,12 +496,97 @@ pub(crate) async fn resolve_detail_page(
         "limit": limit,
         "nextOffset": end,
         "hasMore": end < total,
-        "meta": extract_meta(&detail, &body.kind),
+        "meta": meta,
     });
-    st.media_cache.insert(
-        cache_key,
-        payload.clone(),
-        Duration::from_secs(DETAIL_PAGE_CACHE_TTL_SECS),
-    );
-    ok(payload)
+    if !slice.is_empty() || offset > 0 {
+        st.media_cache.insert_scoped(
+            cache_key,
+            payload.clone(),
+            Duration::from_secs(DETAIL_PAGE_CACHE_TTL_SECS),
+            scope.clone(),
+        );
+    }
+    super::scoped_response(&scope, payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_meta_preserves_artist_portrait_and_description() {
+        let raw = json!({
+            "artist": {
+                "name": "示例歌手",
+                "avatarUrl": "http://img.example.test/softhead/{size}/p.jpg",
+                "description": "简介文本"
+            },
+            "musicSize": 120
+        });
+        let meta = extract_meta(&raw, "artist_songs");
+        assert_eq!(meta["name"], "示例歌手");
+        assert_eq!(meta["coverUrl"], "http://img.example.test/softhead/400/p.jpg");
+        assert_eq!(meta["description"], "简介文本");
+        assert_eq!(meta["bio"], "简介文本");
+        assert_eq!(meta["trackCount"], 120);
+        assert_eq!(meta["total"], 120);
+
+        let mut sparse = extract_meta(&json!({"items": []}), "artist_songs");
+        assert_eq!(sparse["coverUrl"], "");
+        merge_missing_meta(&mut sparse, &meta);
+        assert_eq!(sparse["coverUrl"], "http://img.example.test/softhead/400/p.jpg");
+        assert_eq!(sparse["description"], "简介文本");
+        assert_eq!(sparse["bio"], "简介文本");
+        assert_eq!(sparse["total"], 120);
+    }
+
+    #[test]
+    fn extract_meta_normalizes_all_platform_shapes_and_placeholders() {
+        // Apple Music 风格嵌套 album + artwork.{w}x{h} + protocol-relative
+        let apple_album = json!({
+            "album": {
+                "title": "Midnights",
+                "artwork": { "url": "//is1-ssl.mzstatic.com/image/thumb/a/{w}x{h}bb.jpg" },
+                "summary": "Studio album",
+                "size": 13
+            }
+        });
+        let m1 = extract_meta(&apple_album, "album");
+        assert_eq!(m1["name"], "Midnights");
+        assert_eq!(
+            m1["coverUrl"],
+            "https://is1-ssl.mzstatic.com/image/thumb/a/1000x1000bb.jpg"
+        );
+        assert_eq!(m1["description"], "Studio album");
+        assert_eq!(m1["bio"], "Studio album");
+        assert_eq!(m1["total"], 13);
+
+        // 歌单防盗链 Referer + 协议相对封面 + bio 同步
+        let bili_pl = json!({
+            "playlist": {
+                "name": "收藏夹",
+                "coverImgUrl": "//i0.hdslb.com/bfs/archive/x.jpg",
+                "coverReferer": "https://www.bilibili.com/",
+                "intro": "二次元精选"
+            }
+        });
+        let mut m2 = extract_meta(&bili_pl, "playlist");
+        finalize_meta(&mut m2, 42, &[], "playlist");
+        let cover = m2["coverUrl"].as_str().unwrap();
+        assert!(cover.starts_with("/api/proxy/image?url=https%3A%2F%2Fi0.hdslb.com"));
+        assert!(cover.contains("referer="));
+        assert_eq!(m2["bio"], "二次元精选");
+        assert_eq!(m2["total"], 42);
+
+        // 专辑无独立封面时回退至首曲封面
+        let mut no_cover = extract_meta(&json!({"name": "单曲集"}), "album");
+        finalize_meta(
+            &mut no_cover,
+            2,
+            &[json!({"coverUrl": "https://img.example.test/t1.jpg"})],
+            "album",
+        );
+        assert_eq!(no_cover["coverUrl"], "https://img.example.test/t1.jpg");
+        assert_eq!(no_cover["total"], 2);
+    }
 }

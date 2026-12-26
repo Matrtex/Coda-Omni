@@ -1,4 +1,4 @@
-// Windows 端检查更新与热更新 HTTP 客户端：对接 Bridge /api/update/* 路由完成版本检测、带进度下载与配置热刷新。
+// Windows 端检查与下载更新 HTTP 客户端：对接 Bridge /api/update/* 路由完成版本检测、带进度下载与配置热刷新。
 
 using System.Text.Json;
 

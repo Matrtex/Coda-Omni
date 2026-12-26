@@ -1,5 +1,7 @@
 # Coda-Omni 鸿蒙元服务（HarmonyOS Atomic Service）
 
+本分支支持 [Windows 和 Android](../../README.md#支持平台)。此目录保留鸿蒙元服务参考工程，联调时请查阅 [Bridge API 契约](../../docs/bridge-api-contract.md)。
+
 本目录为 **HarmonyOS NEXT（API 12+）纯原生 ArkTS Stage 模型元服务**（免安装即点即用），包含完整轻应用页面与 2×4 桌面元服务播控卡片，零 `Web` 组件套壳。
 
 ## 核心原生能力
@@ -13,7 +15,7 @@
 
 1. 使用 **DevEco Studio 5.0+** 打开 `miniapps/harmonyos-atomic/`。
 2. 确认配置签名信息后，点击 Run 运行至 HarmonyOS 模拟器或真机。
-3. 启动局域网或开发机的 `Coda-Omni Bridge`（默认 `http://127.0.0.1:4318`），在元服务首页填入地址即可连接。
+3. 启动设备可访问的 `Coda-Omni Bridge`（`http://127.0.0.1:4318` 仅适用于同机调试），在元服务首页填入地址即可连接。
 
 ## 合规与非商业许可声明
 

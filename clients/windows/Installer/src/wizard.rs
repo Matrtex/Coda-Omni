@@ -1,10 +1,15 @@
 // Win32 原生安装与维护向导，通过消息循环接收后台文件事务的进度和结果。
+mod appearance;
+#[cfg(test)]
+mod tests;
+
 use crate::{
     engine::{self, Request},
     registration::Entry,
-    shell,
+    shell, PRODUCT,
 };
 use anyhow::{ensure, Result};
+use appearance::Appearance;
 use std::{
     cell::Cell,
     mem::size_of,
@@ -12,19 +17,16 @@ use std::{
     sync::mpsc::{self, Receiver, Sender},
 };
 use windows::{
-    core::{w, HRESULT, HSTRING, PCWSTR},
+    core::{HRESULT, HSTRING, PCWSTR},
     Win32::{
         Foundation::{ERROR_CANCELLED, HINSTANCE, HWND, LPARAM, WPARAM},
-        Graphics::Gdi::{
-            CreateFontIndirectW, DeleteObject, GetObjectW, FW_SEMIBOLD, HFONT, HGDIOBJ, LOGFONTW,
-        },
         System::{
             Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
             LibraryLoader::GetModuleHandleW,
         },
         UI::{
             Controls::*,
-            Input::KeyboardAndMouse::EnableWindow,
+            Input::KeyboardAndMouse::{EnableWindow, SetFocus},
             Shell::{
                 FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
                 SIGDN_FILESYSPATH,
@@ -44,6 +46,7 @@ const START: i32 = 1007;
 const PROGRESS: i32 = 1008;
 const STATUS: i32 = 1009;
 const REMOVE: i32 = 1010;
+const LOGO: i32 = 1011;
 
 enum Update {
     Progress(usize, String),
@@ -54,7 +57,7 @@ struct Wizard {
     request: Request,
     version: Option<String>,
     removable: bool,
-    font: Cell<HFONT>,
+    appearance: Appearance,
     busy: Cell<bool>,
     sender: Sender<Update>,
     receiver: Receiver<Update>,
@@ -65,23 +68,14 @@ pub fn alert(message: &str) {
         MessageBoxW(
             None,
             &HSTRING::from(message),
-            w!("Coda-Omni"),
+            &HSTRING::from(PRODUCT),
             MB_ICONERROR | MB_OK,
         );
     }
 }
 
 pub fn show(request: Request, current: Option<&Entry>) -> Result<bool> {
-    let (sender, receiver) = mpsc::channel();
-    let state = Wizard {
-        request,
-        version: current.map(|entry| entry.version.clone()),
-        removable: current.is_some_and(|entry| entry.digests.is_some()),
-        font: Cell::default(),
-        busy: Cell::new(false),
-        sender,
-        receiver,
-    };
+    let state = Wizard::new(request, current);
     unsafe {
         InitCommonControlsEx(&INITCOMMONCONTROLSEX {
             dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
@@ -96,9 +90,6 @@ pub fn show(request: Request, current: Option<&Entry>) -> Result<bool> {
             Some(dialog),
             LPARAM(&state as *const _ as isize),
         );
-        if !state.font.get().is_invalid() {
-            let _ = DeleteObject(state.font.get().into());
-        }
         ensure!(result != -1, "无法打开安装向导。");
         Ok(result == 1)
     }
@@ -116,105 +107,140 @@ unsafe fn visible(win: HWND, id: i32, value: bool) {
 
 unsafe fn browse(win: HWND) -> Result<()> {
     let picker: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-    picker.SetTitle(w!("选择 Coda-Omni 安装位置"))?;
+    picker.SetTitle(&HSTRING::from(format!("选择 {PRODUCT} 安装位置")))?;
     picker.SetOptions(picker.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
     match picker.Show(Some(win)) {
         Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Ok(()),
         result => result?,
     }
     let mut path = shell::take_path(picker.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?)?;
-    if !path.ends_with("Coda-Omni") {
-        path.push("Coda-Omni");
+    if !path.ends_with(PRODUCT) {
+        path.push(PRODUCT);
     }
     text(win, LOCATION, &path.to_string_lossy());
     Ok(())
 }
 
 impl Wizard {
-    unsafe fn heading(&self, win: HWND) {
-        let base = SendMessageW(win, WM_GETFONT, None, None);
-        let mut info = LOGFONTW::default();
-        if GetObjectW(
-            HGDIOBJ(base.0 as _),
-            size_of::<LOGFONTW>() as i32,
-            Some((&mut info as *mut LOGFONTW).cast()),
-        ) != 0
-        {
-            info.lfWeight = FW_SEMIBOLD.0 as i32;
-            info.lfHeight = info.lfHeight * 5 / 4;
-            let font = CreateFontIndirectW(&info);
-            self.font.set(font);
-            SendDlgItemMessageW(win, HEADING, WM_SETFONT, WPARAM(font.0 as _), LPARAM(1));
-        }
-        if let Ok(module) = GetModuleHandleW(None) {
-            if let Ok(icon) = LoadIconW(Some(module.into()), PCWSTR(1 as _)) {
-                SendMessageW(win, WM_SETICON, Some(WPARAM(1)), Some(LPARAM(icon.0 as _)));
-            }
+    fn new(request: Request, current: Option<&Entry>) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        Self {
+            request,
+            version: current.map(|entry| entry.version.clone()),
+            removable: current.is_some_and(|entry| entry.digests.is_some()),
+            appearance: Appearance::default(),
+            busy: Cell::new(false),
+            sender,
+            receiver,
         }
     }
 
-    unsafe fn init(&self, win: HWND) {
-        self.heading(win);
-        let uninstall = self.request.uninstall;
+    unsafe fn caption(&self, win: HWND, uninstall: bool) {
         let version = env!("SETUP_VERSION");
-        let suffix = if uninstall {
-            "卸载"
-        } else if self.version.is_some() {
-            "更新"
-        } else {
-            "安装"
-        };
-        text(win, HEADING, &format!("{suffix} Coda-Omni  ·  v{version}"));
-        text(win, IDOK.0, suffix);
-        text(win, LOCATION, &self.request.target.to_string_lossy());
-        visible(win, REMOVE, self.removable && !uninstall);
-        visible(win, PROGRESS, false);
-        if let Some(old) = &self.version {
-            text(
-                win,
-                SUBTITLE,
-                &format!("当前版本 v{old}  ·  保留歌单、插件和个人设置"),
-            );
-            if !uninstall && !self.removable {
-                text(
-                    win,
-                    STATUS,
-                    "迁移旧版时，被替换的原文件将保留在安装位置下的 .coda-legacy-* 目录。",
-                );
+        let (action, key, detail) = if uninstall {
+            let installed = self.version.as_deref().unwrap_or(version);
+            (
+                "卸载",
+                "U",
+                format!("当前版本 {installed}   ·   仅卸载当前用户的应用"),
+            )
+        } else if let Some(old) = &self.version {
+            if !self.removable {
+                (
+                    "更新",
+                    "I",
+                    format!(
+                        "从 {old} 升级到 {version}，旧文件将备份到安装目录下的 .coda-legacy-*。"
+                    ),
+                )
+            } else if old == version {
+                (
+                    "重新安装",
+                    "I",
+                    format!("版本 {version}   ·   请先退出应用，歌单、插件和个人设置将保留"),
+                )
+            } else {
+                (
+                    "更新",
+                    "I",
+                    format!(
+                        "从 {old} 更新到 {version}   ·   请先退出应用，歌单、插件和个人设置将保留"
+                    ),
+                )
             }
-        }
+        } else {
+            (
+                "安装",
+                "I",
+                format!("版本 {version}   ·   离线完整版   ·   仅为当前用户安装"),
+            )
+        };
+        text(win, HEADING, &format!("{action} {PRODUCT}"));
+        text(win, SUBTITLE, &detail);
+        text(win, IDOK.0, &format!("{action}(&{key})"));
+        visible(win, REMOVE, self.removable && !uninstall);
+    }
+
+    unsafe fn init(&self, win: HWND) {
+        self.appearance.refresh(win);
+        let uninstall = self.request.uninstall;
+        text(win, LOCATION, &self.request.target.to_string_lossy());
         if uninstall || self.version.is_some() {
             SendDlgItemMessageW(win, LOCATION, EM_SETREADONLY, WPARAM(1), LPARAM(0));
             visible(win, BROWSE, false);
+            appearance::expand_location(win);
         }
         if uninstall {
-            let _ = SetWindowTextW(win, w!("Coda-Omni  ·  卸载"));
-            text(
-                win,
-                STATUS,
-                "仅移除校验通过的程序文件和本安装的快捷方式。已修改的文件及个人数据将保留。",
-            );
+            let _ = SetWindowTextW(win, &HSTRING::from(format!("{PRODUCT} 卸载程序")));
+            SendMessageW(win, DM_SETDEFID, Some(WPARAM(IDCANCEL.0 as _)), None);
         }
         for (id, enabled) in [
             (MENU, self.request.links.menu),
             (DESKTOP, self.request.links.desktop),
             (START, self.request.restart),
         ] {
-            visible(win, id, !uninstall);
             if enabled {
                 let _ = CheckDlgButton(win, id, BST_CHECKED);
             }
         }
+        self.set_busy(win, false);
     }
 
     unsafe fn set_busy(&self, win: HWND, value: bool) {
         self.busy.set(value);
+        if !value {
+            self.caption(win, self.request.uninstall);
+        }
+        for id in [MENU, DESKTOP, START] {
+            visible(win, id, !value && !self.request.uninstall);
+        }
+        if value {
+            SendDlgItemMessageW(win, PROGRESS, PBM_SETPOS, WPARAM(0), LPARAM(0));
+            text(win, STATUS, "正在准备…");
+        } else if self.request.uninstall {
+            text(
+                win,
+                STATUS,
+                "将移除校验通过的程序文件和快捷方式。\r\n歌单、插件、个人设置及已修改的文件将保留。",
+            );
+        }
+        visible(win, STATUS, value || self.request.uninstall);
         visible(win, PROGRESS, value);
         for id in [
             IDOK.0, IDCANCEL.0, LOCATION, BROWSE, MENU, DESKTOP, START, REMOVE,
         ] {
             if let Ok(item) = GetDlgItem(Some(win), id) {
                 let _ = EnableWindow(item, !value);
+            }
+        }
+        if !value {
+            let focus = if self.request.uninstall {
+                IDCANCEL
+            } else {
+                IDOK
+            };
+            if let Ok(button) = GetDlgItem(Some(win), focus.0) {
+                let _ = SetFocus(Some(button));
             }
         }
     }
@@ -224,8 +250,8 @@ impl Wizard {
         if uninstall
             && MessageBoxW(
                 Some(win),
-                w!("确定要卸载 Coda-Omni 吗？个人数据将保留。"),
-                w!("卸载 Coda-Omni"),
+                &HSTRING::from(format!("确定要卸载 {PRODUCT} 吗？个人数据将保留。")),
+                &HSTRING::from(format!("卸载 {PRODUCT}")),
                 MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2,
             ) != IDYES
         {
@@ -244,11 +270,18 @@ impl Wizard {
             "无法创建进度计时器。"
         );
         self.set_busy(win, true);
+        if uninstall && !self.request.uninstall {
+            self.caption(win, true);
+        }
         if let Err(e) = std::thread::Builder::new().spawn(move || {
             let completion = if request.uninstall {
                 Some("卸载已完成。个人数据已保留。")
             } else if !request.restart {
-                Some("安装已完成。现在可以启动 Coda-Omni。")
+                Some(concat!(
+                    "安装已完成。现在可以启动 ",
+                    env!("SETUP_PRODUCT"),
+                    "。"
+                ))
             } else {
                 None
             };
@@ -268,18 +301,17 @@ impl Wizard {
         while let Ok(update) = self.receiver.try_recv() {
             match update {
                 Update::Progress(percent, message) => {
-                    text(win, STATUS, &message);
+                    text(win, STATUS, &format!("{message}   {percent}%"));
                     SendDlgItemMessageW(win, PROGRESS, PBM_SETPOS, WPARAM(percent), LPARAM(0));
                 }
                 Update::Finished(result, completion) => {
                     let _ = KillTimer(Some(win), 1);
                     if let Err(error) = result {
                         self.set_busy(win, false);
-                        text(win, STATUS, "操作未完成，请检查提示后重试。");
                         MessageBoxW(
                             Some(win),
                             &HSTRING::from(format!("{error:#}")),
-                            w!("Coda-Omni"),
+                            &HSTRING::from(PRODUCT),
                             MB_ICONERROR,
                         );
                     } else {
@@ -287,7 +319,7 @@ impl Wizard {
                             MessageBoxW(
                                 Some(win),
                                 &HSTRING::from(message),
-                                w!("Coda-Omni"),
+                                &HSTRING::from(PRODUCT),
                                 MB_ICONINFORMATION,
                             );
                         }
@@ -305,13 +337,32 @@ unsafe extern "system" fn dialog(win: HWND, message: u32, wp: WPARAM, lp: LPARAM
     if message == WM_INITDIALOG {
         SetWindowLongPtrW(win, GWLP_USERDATA, lp.0);
         (*(lp.0 as *const Wizard)).init(win);
-        return 1;
+        return 0;
     }
     let Some(state) = (GetWindowLongPtrW(win, GWLP_USERDATA) as *const Wizard).as_ref() else {
         return 0;
     };
     match message {
+        WM_ERASEBKGND => appearance::background(win, wp),
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => return appearance::control_brush(wp, lp),
+        WM_DPICHANGED => {
+            // 先让系统按新屏幕的 DPI 重排原生对话框，再重建标题字体和图标。
+            let _ = PostMessageW(Some(win), WM_APP, WPARAM(0), LPARAM(0));
+            return 0;
+        }
+        WM_APP => {
+            state.appearance.refresh(win);
+            if state.request.uninstall || state.version.is_some() {
+                appearance::expand_location(win);
+            }
+        }
         WM_TIMER if wp.0 == 1 => state.poll(win),
+        WM_COMMAND
+            if wp.0 as u16 == LOCATION as u16
+                && matches!((wp.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) =>
+        {
+            appearance::invalidate_location(win);
+        }
         WM_CLOSE => {
             if !state.busy.get() {
                 let _ = EndDialog(win, 0);
@@ -333,7 +384,7 @@ unsafe extern "system" fn dialog(win: HWND, message: u32, wp: WPARAM, lp: LPARAM
                 MessageBoxW(
                     Some(win),
                     &HSTRING::from(format!("{error:#}")),
-                    w!("Coda-Omni"),
+                    &HSTRING::from(PRODUCT),
                     MB_ICONERROR,
                 );
             }

@@ -1,0 +1,416 @@
+// 平台偏好和更多操作跟随触发按钮，弹出时不改变卡片高度或列表滚动位置。
+use super::*;
+use crate::online::QualityOption;
+use crate::pages::hub::selected;
+
+const ROW: f32 = 43.;
+const HEADER: f32 = 40.;
+const FOOT: f32 = 36.;
+
+fn can_set_primary(m: &Model, i: usize) -> bool {
+    m.online
+        .plugins
+        .get(i)
+        .is_some_and(|p| p.enabled && !p.lx && m.online.primary_source_id() != Some(p.id.as_str()))
+}
+
+fn anchored(w: f32, h: f32, anchor: Rect, width: f32, height: f32) -> Rect {
+    let width = width.min((w - 24.).max(1.));
+    let x = (anchor.right - width).clamp(12., (w - width - 12.).max(12.));
+    let up = anchor.top - 20.;
+    let down = h - anchor.bottom - 20.;
+    let below = down >= height || down >= up;
+    let space = if below { down } else { up };
+    let height = height
+        .min(space.max(HEADER + FOOT + ROW * 2.))
+        .min((h - 24.).max(1.));
+    let y = if below {
+        anchor.bottom + 8.
+    } else {
+        anchor.top - 8. - height
+    };
+    rect(x, y.clamp(12., (h - 12. - height).max(12.)), width, height)
+}
+
+fn subtitle(q: &QualityOption) -> String {
+    if !q.available || !q.selectable {
+        return if q.reason.is_empty() {
+            "当前不可用".into()
+        } else {
+            q.reason.clone()
+        };
+    }
+    let text = if q.detail.is_empty() {
+        &q.badge
+    } else {
+        &q.detail
+    };
+    if q.requires_vip && !text.to_ascii_uppercase().contains("VIP") && !text.contains("会员") {
+        if text.is_empty() {
+            "会员".into()
+        } else {
+            format!("{text} · 会员")
+        }
+    } else {
+        text.clone()
+    }
+}
+
+impl Model {
+    // 菜单用逻辑行遍历，不能只轮换当前可见的热点，否则长列表末尾无法用键盘到达。
+    pub fn move_menu_focus(&mut self, reverse: bool) {
+        let mut entries = Vec::new();
+        let mut height = 0.;
+        let mut rows = 0;
+        match self.shell.panel {
+            Some(Panel::PlatformQuality) => {
+                let Some((i, p)) = self
+                    .online
+                    .plugins
+                    .iter()
+                    .enumerate()
+                    .find(|(_, p)| self.shell.editing_source.as_ref() == Some(&p.id))
+                else {
+                    return;
+                };
+                height = ROW;
+                rows = p.levels.len() + 1;
+                entries.push((0, Cmd::Prefer(i, None)));
+                for (n, level) in p.levels.iter().enumerate() {
+                    if level.selectable && level.available {
+                        entries.push((n + 1, Cmd::Prefer(i, Some(n))));
+                    }
+                }
+            }
+            Some(Panel::Qr)
+                if self
+                    .online
+                    .sign_in
+                    .as_ref()
+                    .is_some_and(|v| v.method.is_none()) =>
+            {
+                height = 46.;
+                rows = self.online.sign_in.as_ref().unwrap().plugin.methods().len();
+                entries.extend((0..rows).map(|i| (i, Cmd::LoginMethod(Some(i)))));
+            }
+            Some(Panel::Qr | Panel::PlatformActions) => {
+                for (_, action) in &self.hotspots {
+                    if let Action::Do(
+                        cmd @ (Cmd::LoginMethod(_)
+                        | Cmd::CopyQr(_)
+                        | Cmd::RefreshQr(_)
+                        | Cmd::SetPrimarySource(_)
+                        | Cmd::Enable(_)
+                        | Cmd::Pop(Panel::RemovePlugin(_))),
+                    ) = *action
+                    {
+                        if !entries.contains(&(0, cmd)) {
+                            entries.push((0, cmd));
+                        }
+                    }
+                }
+            }
+            _ => return,
+        }
+        if entries.is_empty() || self.shell.leaving {
+            return;
+        }
+        let s = &mut self.shell;
+        let len = entries.len();
+        let prev = entries
+            .iter()
+            .position(|&(_, c)| s.focus == Some(Action::Do(c)));
+        let next = if reverse {
+            (prev.unwrap_or(0) + len - 1) % len
+        } else {
+            prev.map_or(0, |i| (i + 1) % len)
+        };
+        let (row, cmd) = entries[next];
+        s.focus = Some(Action::Do(cmd));
+        if height > 0. && s.panel_limit > 0. {
+            let top = row as f32 * height;
+            let visible = (rows as f32 * height - s.panel_limit).max(height);
+            s.scroll_to = s
+                .scroll_to
+                .clamp(top + height - visible, top)
+                .clamp(0., s.panel_limit);
+            s.offset = s.scroll_to;
+        }
+    }
+}
+
+impl Scene {
+    pub(super) fn platform_menu_rect(&self, m: &Model, panel: Panel) -> Option<(usize, Rect)> {
+        if m.page != Page::Sources {
+            return None;
+        }
+        let id = m.shell.editing_source.as_ref()?;
+        let (i, p) = m
+            .online
+            .plugins
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.id == *id)?;
+        let anchor = m.shell.platform_anchor?;
+        let (w, h) = match panel {
+            Panel::PlatformQuality if p.enabled && !p.lx && p.levels.len() > 1 => (
+                278.,
+                HEADER + FOOT + ROW * (p.levels.len() + 1).min(8) as f32,
+            ),
+            Panel::PlatformActions => (152., if can_set_primary(m, i) { 126. } else { 88. }),
+            _ => return None,
+        };
+        Some((i, anchored(self.w, self.h, anchor, w, h)))
+    }
+
+    pub(super) fn platform_menu(&mut self, m: &mut Model, panel: Panel) -> Result<()> {
+        let Some((i, base)) = self.platform_menu_rect(m, panel) else {
+            m.hide_panel();
+            return Ok(());
+        };
+        let k = m.shell.fade.v;
+        if k < 0.001 {
+            return Ok(());
+        }
+        let slide = m.shell.slide.v.clamp(0., 1.);
+        let sign = if m
+            .shell
+            .platform_anchor
+            .is_some_and(|a| base.top >= a.bottom)
+        {
+            -1.
+        } else {
+            1.
+        };
+        let r = scaled(base, 1., sign * 6. * (1. - slide));
+        m.register(r, Action::Do(Cmd::Block));
+        self.gpu.surface(r, 18., m.light, k, Variant::Panel, 0.)?;
+        self.p.layer(r, 18., k)?;
+        let c = ink(m);
+        self.p
+            .fill(r, 18., if m.light { 0xffffff } else { 0x1a1b20 }, 0.64);
+        let result = if panel == Panel::PlatformQuality {
+            self.platform_levels(m, i, r)
+        } else {
+            let enabled = m.online.plugins[i].enabled;
+            let danger = if m.light { 0xcc2539 } else { 0xff606e };
+            let primary_col = if m.light { 0xd97706 } else { 0xffb340 };
+            let mut items = Vec::with_capacity(3);
+            if can_set_primary(m, i) {
+                items.push(("设为主音源", Cmd::SetPrimarySource(i), primary_col));
+            }
+            items.push((
+                if enabled {
+                    "停用平台"
+                } else {
+                    "启用平台"
+                },
+                Cmd::Enable(i),
+                c,
+            ));
+            items.push(("卸载插件", Cmd::Pop(Panel::RemovePlugin(i)), danger));
+            for (n, (name, cmd, tint)) in items.into_iter().enumerate() {
+                let item = rect(
+                    r.left + 6.,
+                    r.top + 6. + n as f32 * 38.,
+                    r.right - r.left - 12.,
+                    38.,
+                );
+                let a = Action::Do(cmd);
+                let (face, h, d) = m.effect(Kind::Row, a, item);
+                self.p.fill(face, 12., c, 0.06 * h + 0.1 * d);
+                self.p.text(name, face, 13., Center, tint, 0.94)?;
+                m.register(item, a);
+            }
+            Ok(())
+        };
+        self.p.pop();
+        result
+    }
+
+    fn platform_levels(&self, m: &mut Model, i: usize, r: Rect) -> Result<()> {
+        let c = ink(m);
+        let w = r.right - r.left;
+        let p = &m.online.plugins[i];
+        let current = selected(p, m.shell.prefs.platform_qualities.get(&p.id));
+        let count = p.levels.len() + 1;
+        let top = r.top + HEADER;
+        let bottom = r.bottom - FOOT;
+        self.p.text(
+            &format!("{} · 播放音质", p.name),
+            rect(r.left + 17., r.top + 4., w - 34., 34.),
+            12.,
+            Bold,
+            c,
+            0.66,
+        )?;
+        let clip = rect(r.left, top, w, bottom - top);
+        let opening = m.shell.panel_limit == 0.;
+        let mut offset = menu_scroll(m, clip, ROW * count as f32);
+        if opening && m.shell.panel_limit > 0. {
+            if let Some(index) = current {
+                offset = ((index + 2) as f32 * ROW - (bottom - top)).clamp(0., m.shell.panel_limit);
+                m.shell.scroll_to = offset;
+                m.shell.offset = offset;
+            }
+        }
+        self.p.clip(clip);
+        let start = (offset / ROW).floor() as usize;
+        for n in start..count {
+            let y = top + n as f32 * ROW - offset;
+            if y >= bottom {
+                break;
+            }
+            let opt = n.checked_sub(1);
+            let active = opt == current;
+            let action = Action::Do(Cmd::Prefer(i, opt));
+            let item = rect(r.left + 7., y, w - 14., ROW);
+            let q = opt.map(|idx| &m.online.plugins[i].levels[idx]);
+            let enabled = q.is_none_or(|v| v.available && v.selectable);
+            let detail = q.map_or_else(|| "自动匹配账号和歌曲".to_owned(), subtitle);
+            let (face, h, d) = if enabled {
+                let area = menu_hit(item, clip);
+                m.register(area, action);
+                m.effect(Kind::Row, action, item)
+            } else {
+                (item, 0., 0.)
+            };
+            let name = opt.map_or("最高可用", |idx| {
+                let lv = &m.online.plugins[i].levels[idx];
+                crate::stage::localized_quality_label(&lv.id, &lv.label)
+            });
+            let a = if enabled { 1. } else { 0.4 };
+            self.p.fill(
+                face,
+                11.,
+                c,
+                if active {
+                    0.095 + 0.04 * h + 0.065 * d
+                } else {
+                    0.062 * h + 0.07 * d
+                },
+            );
+            let single = detail.is_empty() || detail == name;
+            self.p.text(
+                name,
+                rect(
+                    face.left + 12.,
+                    face.top + if single { 0. } else { 2. },
+                    w - 64.,
+                    if single { ROW } else { 21. },
+                ),
+                13.,
+                if active { Bold } else { Text },
+                c,
+                a * 0.94,
+            )?;
+            if !single {
+                self.p.text(
+                    &detail,
+                    rect(face.left + 12., face.top + 21., w - 64., 18.),
+                    11.,
+                    Text,
+                    c,
+                    0.59 * a,
+                )?;
+            }
+            if active {
+                crate::glyphs::draw_checkmark(
+                    &self.p.dc,
+                    rect(face.right - 25., face.top + 16., 12., 11.),
+                    rgba(c, 0.92),
+                )?;
+            }
+        }
+        self.p.unclip();
+        menu_thumb(&self.p, m, clip);
+        self.p
+            .fill(rect(r.left + 16., bottom + 3., w - 32., 0.8), 0., c, 0.085);
+        self.p.text(
+            "账号或歌曲不支持时，自动降至可用音质",
+            rect(r.left + 16., bottom + 4., w - 32., 27.),
+            11.,
+            Text,
+            c,
+            0.59,
+        )?;
+        Ok(())
+    }
+}
+
+pub(super) fn menu_scroll(m: &mut Model, area: Rect, total: f32) -> f32 {
+    let s = &mut m.shell;
+    s.panel_limit = (total - (area.bottom - area.top)).max(0.);
+    s.scroll_to = s.scroll_to.clamp(0., s.panel_limit);
+    s.offset = s.offset.clamp(0., s.panel_limit);
+    s.offset
+}
+pub(super) fn menu_hit(r: Rect, clip: Rect) -> Rect {
+    Rect {
+        top: r.top.max(clip.top),
+        bottom: r.bottom.min(clip.bottom),
+        ..r
+    }
+}
+pub(super) fn menu_thumb(p: &Paint, m: &Model, r: Rect) {
+    let limit = m.shell.panel_limit;
+    if limit < 1. {
+        return;
+    }
+    let h = r.bottom - r.top;
+    let thumb = (h * h / (h + limit)).max(24.);
+    p.fill(
+        rect(
+            r.right - 5.,
+            r.top + (h - thumb) * m.shell.offset / limit,
+            3.,
+            thumb,
+        ),
+        1.5,
+        ink(m),
+        0.29,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn menu_flips_without_moving_its_trigger() {
+        let a = rect(740., 90., 156., 32.);
+        let b = rect(740., 550., 156., 32.);
+        let down = anchored(1000., 640., a, 278., 332.);
+        let up = anchored(1000., 640., b, 278., 332.);
+        assert_eq!((down.right, down.top), (a.right, a.bottom + 8.));
+        assert_eq!((up.right, up.bottom), (b.right, b.top - 8.));
+        let small = anchored(780., 430., rect(570., 212., 154., 32.), 278., 420.);
+        assert!(small.top >= 12. && small.bottom <= 418.);
+    }
+    #[test]
+    fn member_caption_does_not_repeat_plugin_badge() {
+        let mut q = QualityOption {
+            available: true,
+            selectable: true,
+            requires_vip: true,
+            detail: "FLAC 16bit（登录 VIP）".into(),
+            ..Default::default()
+        };
+        assert_eq!(subtitle(&q), q.detail);
+        q.selectable = false;
+        assert_eq!(subtitle(&q), "当前不可用");
+    }
+
+    #[test]
+    fn overflow_menu_offers_set_primary_only_for_non_primary_active_sources() {
+        let mut m = Model::new();
+        for (id, enabled) in [("itunes", true), ("alpha", true), ("off", false)] {
+            let mut p = crate::online::Plugin::default();
+            p.id = id.into();
+            p.enabled = enabled;
+            m.online.plugins.push(p);
+        }
+        assert!(!can_set_primary(&m, 0));
+        assert!(can_set_primary(&m, 1));
+        assert!(!can_set_primary(&m, 2));
+    }
+}

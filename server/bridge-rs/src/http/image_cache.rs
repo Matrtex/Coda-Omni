@@ -74,7 +74,11 @@ fn max_age(headers: &HeaderMap) -> Option<u64> {
     }
     for vary in headers.get_all(header::VARY) {
         for name in vary.to_str().ok()?.split(',') {
-            if !matches!(name.trim().to_ascii_lowercase().as_str(), "accept-encoding" | "referer") {
+            // 网关对上游不转发客户端 Accept 协商头，因此 Vary: Accept 返回的是固定格式，允许安全缓存。
+            if !matches!(
+                name.trim().to_ascii_lowercase().as_str(),
+                "accept" | "accept-encoding" | "referer" | "origin"
+            ) {
                 return None;
             }
         }
@@ -95,7 +99,7 @@ fn max_age(headers: &HeaderMap) -> Option<u64> {
         }
     }
     if !explicit && headers.contains_key(header::EXPIRES) {
-        return None;
+        lifetime = lifetime.min(300);
     }
     if let Some(value) = headers.get(header::AGE) {
         lifetime = lifetime.saturating_sub(value.to_str().ok()?.parse::<u64>().ok()?);
@@ -110,7 +114,13 @@ fn set_client_lifetime(headers: &mut HeaderMap, seconds: u64) {
 }
 
 impl ImageCache {
-    pub async fn start(&self, url: &str, referer: Option<&str>, headers: &HeaderMap) -> ImageRequest<'_> {
+    pub async fn start(
+        &self,
+        url: &str,
+        referer: Option<&str>,
+        size: Option<u32>,
+        headers: &HeaderMap,
+    ) -> ImageRequest<'_> {
         if [
             header::RANGE,
             header::AUTHORIZATION,
@@ -128,7 +138,10 @@ impl ImageCache {
         if url::Url::parse(url).map_or(true, |u| !u.username().is_empty() || u.password().is_some()) {
             return ImageRequest::Bypass;
         }
-        let key = sha256_hex(format!("{url}\0{}", referer.unwrap_or_default()).as_bytes());
+        let size_tag = size.map(|s| s.to_string()).unwrap_or_default();
+        let key = sha256_hex(
+            format!("{url}\0{}\0{size_tag}", referer.unwrap_or_default()).as_bytes(),
+        );
         let gate = {
             let Ok(mut index) = self.0.lock() else {
                 return ImageRequest::Bypass;

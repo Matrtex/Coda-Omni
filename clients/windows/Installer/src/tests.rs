@@ -156,7 +156,8 @@ fn reject_aliases_and_duplicate_keys() -> Result<()> {
     ] {
         assert!(local(Path::new(path)).is_err(), "{path}");
     }
-    for name in [APP, "codaomni.EXE", "../file", MANIFEST, UNINSTALL] {
+    let alias = APP.to_ascii_uppercase();
+    for name in [APP, alias.as_str(), "../file", MANIFEST, UNINSTALL] {
         let h = "a".repeat(64);
         let json = format!(r#"{{"version":"0.1.8","files":{{"{APP}":"{h}","{name}":"{h}"}}}}"#);
         assert!(Manifest::parse(json.as_bytes()).is_err(), "{name}");
@@ -326,4 +327,21 @@ fn rollback_restores_files_when_a_late_step_fails() -> Result<()> {
     assert_eq!(fs::read(dir.join(APP))?, b"previous");
     assert_eq!(fs::read_dir(dir)?.count(), 1);
     Ok(())
+}
+
+#[test]
+fn rejects_other_windows_edition() {
+    let other = if cfg!(feature = "native-lab") {
+        "CodaOmni.exe"
+    } else {
+        "CodaNativeLab.exe"
+    };
+    let h = "a".repeat(64);
+    let body = serde_json::json!({"version":"0.1.0","files":{(other):h}});
+    assert!(Manifest::parse(body.to_string().as_bytes()).is_err());
+    assert_ne!(APP, other);
+    assert_eq!(
+        crate::PRODUCT == "Coda-Omni NativeLab",
+        cfg!(feature = "native-lab")
+    );
 }

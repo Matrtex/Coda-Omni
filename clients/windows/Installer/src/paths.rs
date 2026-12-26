@@ -12,7 +12,11 @@ use windows::Win32::Storage::FileSystem::{
     FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
-pub const APP: &str = "CodaOmni.exe";
+pub const APP: &str = if cfg!(feature = "native-lab") {
+    "CodaNativeLab.exe"
+} else {
+    "CodaOmni.exe"
+};
 pub const MANIFEST: &str = "coda-manifest.json";
 pub const UNINSTALL: &str = "Uninstall.exe";
 
@@ -160,7 +164,7 @@ impl Directories {
         {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => bail!("无法读取 {}：{e}", path.display()),
+            Err(e) => return Err(e).with_context(|| format!("无法读取 {}", path.display())),
         };
         plain(&handle, path, false)?;
         Ok(Some(handle))

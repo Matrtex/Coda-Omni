@@ -5,15 +5,17 @@ use crate::{
     payload::{Payload, Progress},
     registration::{self, Entry},
     shell::{self, Apartment, Exclusive, Links},
-    transaction::{self, wait_for_exit, Batch},
+    transaction::{self, is_locked, wait_for_exit_until, Batch, LOCK_WAIT},
 };
 use anyhow::{ensure, Context, Result};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     env, fs,
     io::Seek,
     path::{Path, PathBuf},
     process::Command,
+    thread,
+    time::{Duration, Instant},
 };
 
 type Files = BTreeMap<String, String>;
@@ -70,6 +72,23 @@ fn preserve_unrecognized_legacy_files() {
     assert!(!legacy_setup(UNINSTALL, &"0".repeat(64)));
 }
 
+fn existing_waiting(batch: &mut Batch, path: &Path, until: Instant) -> Result<Option<fs::File>> {
+    loop {
+        match batch.dirs.existing(path) {
+            Ok(file) => return Ok(file),
+            Err(error) if is_locked(&error) && Instant::now() < until => {
+                thread::sleep(
+                    until
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_millis(100)),
+                );
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn swap(
     batch: &mut Batch,
     dir: &Path,
@@ -77,29 +96,61 @@ pub(crate) fn swap(
     new: Option<(&Path, &Files)>,
     legacy: bool,
 ) -> Result<()> {
-    let backup = batch.workspace(
+    swap_with(
+        batch,
         dir,
-        if legacy {
-            ".coda-legacy-"
-        } else {
-            ".coda-undo-"
-        },
-    )?;
+        old,
+        new,
+        legacy,
+        None,
+        Instant::now() + LOCK_WAIT,
+    )
+}
+
+pub(crate) fn swap_with(
+    batch: &mut Batch,
+    dir: &Path,
+    old: &Files,
+    new: Option<(&Path, &Files)>,
+    legacy: bool,
+    self_exe: Option<&Path>,
+    until: Instant,
+) -> Result<()> {
+    let old_ci: HashMap<String, (&String, &String)> = old
+        .iter()
+        .map(|(name, digest)| (name.to_uppercase(), (name, digest)))
+        .collect();
+    let new_ci: HashMap<String, (&String, &String)> = new
+        .map(|(_, files)| {
+            files
+                .iter()
+                .map(|(name, digest)| (name.to_uppercase(), (name, digest)))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut names: Vec<_> = old.keys().collect();
     if let Some((_, next)) = new {
-        names.extend(next.keys().filter(|n| !old.contains_key(*n)));
+        names.extend(
+            next.keys()
+                .filter(|n| !old_ci.contains_key(&n.to_uppercase())),
+        );
     }
     // 先移走旧主程序，最后放回新主程序，缩短可能启动半更新版本的时间。
     names.sort_by_key(|name| name.as_str() != APP);
     let mut changed = Vec::new();
     for name in names {
         let path = dir.join(name);
-        let next = new.and_then(|(_, files)| files.get(name));
-        if let Some(current) = batch.dirs.existing(&path)? {
+        let key = name.to_uppercase();
+        let prev = old_ci.get(&key).copied();
+        let next = new_ci.get(&key).copied();
+        if let Some(current) = existing_waiting(batch, &path, until)? {
             let actual = hash(&current)?;
             if legacy {
-                ensure!(name != MANIFEST, "旧版目录中存在未登记的清单");
-            } else if old.get(name) != Some(&actual) {
+                ensure!(
+                    !name.eq_ignore_ascii_case(MANIFEST),
+                    "旧版目录中存在未登记的清单"
+                );
+            } else if prev.map(|(_, digest)| digest.as_str()) != Some(actual.as_str()) {
                 ensure!(
                     next.is_none(),
                     "无法覆盖来源不明或已修改的文件：{}",
@@ -107,28 +158,49 @@ pub(crate) fn swap(
                 );
                 continue;
             }
-            if next == Some(&actual) {
+            if next
+                .is_some_and(|(next_name, next_digest)| next_name == name && next_digest == &actual)
+            {
                 continue;
             }
-            changed.push((name, actual));
+            changed.push((name, actual, next.is_none()));
         }
     }
-    for (name, expected) in changed {
+    // 在移走任何文件前先统一等待全部待替换或待删除文件解除占用，
+    // 避免先移走主程序后再因旧 DLL 等文件仍被占用而中断回滚。
+    for (name, _, _) in &changed {
         let path = dir.join(name);
-        let saved = if legacy && name == UNINSTALL {
-            backup.join("Uninstall.exe.bak")
-        } else {
-            backup.join(name)
-        };
-        // 无法确定归属的旧文件保留备份，已知安装包也要等事务成功后才移除。
-        batch.backup(&path, &saved, legacy && !legacy_setup(name, &expected))?;
-        if new.is_none() {
-            batch.prune_parents(&path, dir);
+        if self_exe.is_some_and(|exe| same(&path, exe)) {
+            continue;
         }
-        ensure!(
-            hash(batch.dirs.required(&saved)?)? == expected,
-            "安装过程中原文件发生变化：{name}"
-        );
+        wait_for_exit_until(&path, until)?;
+    }
+    if !changed.is_empty() {
+        let backup = batch.workspace(
+            dir,
+            if legacy {
+                ".coda-legacy-"
+            } else {
+                ".coda-undo-"
+            },
+        )?;
+        for (name, expected, removed) in changed {
+            let path = dir.join(name);
+            let saved = if legacy && name == UNINSTALL {
+                backup.join("Uninstall.exe.bak")
+            } else {
+                backup.join(name)
+            };
+            // 无法确定归属的旧文件保留备份，已知安装包也要等事务成功后才移除。
+            batch.backup(&path, &saved, legacy && !legacy_setup(name, &expected))?;
+            if removed {
+                batch.prune_parents(&path, dir);
+            }
+            ensure!(
+                hash(batch.dirs.required(&saved)?)? == expected,
+                "安装过程中原文件发生变化：{name}"
+            );
+        }
     }
     if let Some((stage, files)) = new {
         let mut order: Vec<_> = files.keys().collect();
@@ -196,11 +268,21 @@ fn install(
     let mut files = stage.manifest.files;
     files.insert(UNINSTALL.into(), stub.clone());
     files.insert(MANIFEST.into(), digest.clone());
+    let self_exe = env::current_exe().ok();
+    let deadline = Instant::now() + LOCK_WAIT;
     progress(78, "正在等待应用退出…");
-    wait_for_exit(&dir.join(APP))?;
-    wait_for_exit(&dir.join("coda-bridge.exe"))?;
+    wait_for_exit_until(&dir.join(APP), deadline)?;
+    wait_for_exit_until(&dir.join("coda-bridge.exe"), deadline)?;
     progress(82, "正在更新程序文件并复核 SHA-256…");
-    swap(batch, dir, &old, Some((&stage.path, &files)), legacy)?;
+    swap_with(
+        batch,
+        dir,
+        &old,
+        Some((&stage.path, &files)),
+        legacy,
+        self_exe.as_deref(),
+        deadline,
+    )?;
     progress(94, "正在设置快捷方式和卸载信息…");
     shell::update(batch, dir, Some(request.links))?;
     registration::register(dir, &stage.manifest.version, size, &digest, &stub)
@@ -209,12 +291,22 @@ fn install(
 fn uninstall(batch: &mut Batch, dir: &Path, current: &Entry, progress: Progress) -> Result<()> {
     progress(8, "正在核对已安装文件…");
     let files = owned(batch, current)?;
-    wait_for_exit(&dir.join(APP))?;
-    wait_for_exit(&dir.join("coda-bridge.exe"))?;
-    progress(25, "正在检查快捷方式的目标…");
-    shell::update(batch, dir, None)?;
+    let self_exe = env::current_exe().ok();
+    let deadline = Instant::now() + LOCK_WAIT;
+    wait_for_exit_until(&dir.join(APP), deadline)?;
+    wait_for_exit_until(&dir.join("coda-bridge.exe"), deadline)?;
     progress(35, "正在移除程序文件，保留个人数据…");
-    swap(batch, dir, &files, None, false)?;
+    swap_with(
+        batch,
+        dir,
+        &files,
+        None,
+        false,
+        self_exe.as_deref(),
+        deadline,
+    )?;
+    progress(82, "正在检查快捷方式的目标…");
+    shell::update(batch, dir, None)?;
     progress(92, "正在清理卸载信息…");
     registration::remove()
 }
@@ -248,12 +340,14 @@ pub fn execute(mut request: Request, progress: Progress) -> Result<()> {
         }
     })?;
     if request.restart && !request.uninstall {
-        let mut batch = Batch::default();
-        let entry = registration::installed()?.context("找不到新版本的安装记录")?;
-        let files = owned(&mut batch, &entry)?;
         let app = dir.join(APP);
-        let handle = batch.dirs.required(&app)?;
-        ensure!(hash(&handle)? == files[APP], "主程序校验失败，已取消启动");
+        {
+            let mut batch = Batch::default();
+            let entry = registration::installed()?.context("找不到新版本的安装记录")?;
+            let files = owned(&mut batch, &entry)?;
+            let handle = batch.dirs.required(&app)?;
+            ensure!(hash(&handle)? == files[APP], "主程序校验失败，已取消启动");
+        }
         Command::new(app)
             .current_dir(dir)
             .spawn()

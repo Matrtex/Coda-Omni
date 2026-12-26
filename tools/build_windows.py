@@ -9,20 +9,52 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = {
     'server/bridge-rs': 'coda-bridge.exe',
-    'core/native': 'coda_native.dll',
-    'core/library': 'coda_library.dll',
+    'clients/windows/NativeLab': 'CodaOmni.exe',
     'clients/windows/Installer': 'CodaOmniSetup.exe',
 }
 TARGET = 'x86_64-pc-windows-msvc'
 MANIFEST = 'coda-manifest.json'
 MAGIC = b'CODAFUL1'
+
+
+def configure_stdio() -> None:
+    """在 Windows 非 UTF-8 控制台下尽量切换为 UTF-8，避免中文日志触发编码异常。"""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding='utf-8', errors='replace')
+            except (AttributeError, OSError, ValueError):
+                pass
+
+
+def safe_print(*values: object, sep: str = ' ', end: str = '\n', file: Any = None, flush: bool = False) -> None:
+    """输出日志并在窄字符集流上安全降级，避免 cp1252 等环境下抛出 UnicodeEncodeError。"""
+    stream = sys.stdout if file is None else file
+    text = sep.join(str(value) for value in values) + end
+    try:
+        stream.write(text)
+    except UnicodeEncodeError:
+        encoding = getattr(stream, 'encoding', None) or 'ascii'
+        try:
+            fallback = text.encode(encoding, errors='replace').decode(encoding, errors='replace')
+        except LookupError:
+            fallback = text.encode('ascii', errors='replace').decode('ascii')
+        try:
+            stream.write(fallback)
+        except UnicodeEncodeError:
+            stream.write(text.encode('ascii', errors='replace').decode('ascii'))
+    if flush:
+        stream.flush()
 
 
 def digest(path: Path) -> str:
@@ -70,9 +102,12 @@ def verify(exe: Path, target: Path, expected: dict[str, str], base: Path | None 
         raise ValueError('安装器校验输出与输入包不一致')
 
 
-def package(folder: Path, stub: Path, out: Path, version: str, previous: Path | None = None) -> list[Path]:
+def package(
+    folder: Path, stub: Path, out: Path, version: str, previous: Path | None = None, *, native_lab: bool = False,
+) -> list[Path]:
     out.mkdir(exist_ok=True, parents=True)
-    prefix = f'Coda-Omni-{version}-Windows-x64'
+    product, exe = ('CodaNativeLab', 'CodaNativeLab.exe') if native_lab else ('Coda-Omni', 'CodaOmni.exe')
+    prefix = f'{product}-{version}-Windows-x64'
     full = out / f'{prefix}-Full-Setup.exe'
     manifest = out / f'{prefix}-manifest.json'
     files = hashes(folder)
@@ -90,7 +125,7 @@ def package(folder: Path, stub: Path, out: Path, version: str, previous: Path | 
             raise ValueError('安装清单不一致')
         # 以真实安装器验证缺少未变化文件时的重建路径，无需访问用户安装目录。
         test_base = dict(files)
-        test_base.pop('CodaOmni.exe')
+        test_base.pop(exe)
         make_payload(folder, payload, files, test_base)
         test_patch = temp / 'test-update.exe'
         assemble(stub, payload, test_patch)
@@ -104,14 +139,14 @@ def package(folder: Path, stub: Path, out: Path, version: str, previous: Path | 
                     assemble(stub, payload, patch)
                     outputs.append(patch)
     for output in outputs:
-        print(f'{output.name}  {output.stat().st_size / 1_000_000:.2f} MB')
+        safe_print(f'{output.name}  {output.stat().st_size / 1_000_000:.2f} MB')
     return outputs
 
 
-def bundle_notices(app: Path) -> None:
+def bundle_notices(app: Path, crates: tuple[str, ...] = tuple(CRATES)) -> None:
     # 从锁定的依赖版本收集许可原文，并保留对应源码下载位置，便于离线查阅和复核。
     packages = {}
-    for location in CRATES:
+    for location in crates:
         raw = subprocess.check_output([
             'cargo', 'metadata', '--format-version', '1', '--locked', '--filter-platform', TARGET,
             '--manifest-path', f'{location}/Cargo.toml',
@@ -141,24 +176,36 @@ def build_windows(
         env = (os.environ if build_env is None else build_env).copy()
         # 仅为目标平台静态链接 VC 运行库，宿主过程宏须保留动态链接。
         env['CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS'] = '-C target-feature=+crt-static'
+        app.mkdir()
         for location, name in CRATES.items():
             args = ['--target', TARGET, '--locked', '--manifest-path', f'{location}/Cargo.toml']
             if run_tests:
-                subprocess.run(['cargo', 'test', *args], cwd=ROOT, check=True, env=env)
+                subprocess.run(['cargo', 'test', *args, '--', '--test-threads=1'], cwd=ROOT, check=True, env=env)
             subprocess.run(['cargo', 'build', '--release', *args], cwd=ROOT, check=True, env=env)
             binaries[name] = ROOT / location / 'target' / TARGET / 'release' / name
         if run_tests:
-            env.pop('CODA_BRIDGE_EXE', None)
-            subprocess.run([
-                'dotnet', 'run', '--project', 'clients/windows/CodaOmni.Windows.Tests/CodaOmni.Windows.Tests.csproj',
-                '-c', 'Release', f'-p:NativeRelease={TARGET}/release',
-            ], cwd=ROOT, check=True, env=env)
-        subprocess.run([
-            'dotnet', 'publish', 'clients/windows/CodaOmni.Windows/CodaOmni.Windows.csproj',
-            '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
-            f'-p:NativeRelease={TARGET}/release', '-p:PublishSingleFile=false', '-p:DebugType=none', '-p:DebugSymbols=false',
-            '-p:EmbeddedBridgeBinaryPath=__NONE__', '-o', str(app),
-        ], cwd=ROOT, check=True)
+            # 用实际发布的子进程测试离线插件、会话隔离、分页和异常退出，不依赖 GPU 或扬声器。
+            bridge_env = {**env, 'TEST_LAB_BRIDGE': str(binaries['coda-bridge.exe'])}
+            subprocess.run(['cargo', 'test', '--locked', '--target', TARGET,
+                            '--manifest-path', 'clients/windows/NativeLab/Cargo.toml',
+                            'online::tests::', '--', '--ignored', '--test-threads=1'],
+                           cwd=ROOT, check=True, env=bridge_env)
+            for unit in ('core/native', 'core/library'):
+                subprocess.run(['cargo', 'test', '--locked', '--target', TARGET,
+                                '--manifest-path', f'{unit}/Cargo.toml'], cwd=ROOT, check=True, env=env)
+        # 正式包只分发播放器与桥接，音频引擎和曲库已静态链接至播放器。
+        if __package__:
+            from .measure_native_lab import inspect_pe
+            from .build_native_lab import check_brand_icon
+        else:
+            from measure_native_lab import inspect_pe
+            from build_native_lab import check_brand_icon
+        for name, binary in binaries.items():
+            info = inspect_pe(binary.read_bytes())
+            if info['clr_directory'] or info['dotnet_imports'] or info['vc_runtime_imports']:
+                raise ValueError(f'{name} 带有额外运行库依赖')
+        check_brand_icon(binaries['CodaOmni.exe'], 101)
+        check_brand_icon(binaries['CodaOmniSetup.exe'], 1)
         stub = binaries.pop('CodaOmniSetup.exe')
         for name, source in binaries.items():
             shutil.copyfile(source, app / name)
@@ -169,6 +216,7 @@ def build_windows(
 
 
 if __name__ == '__main__':
+    configure_stdio()
     parser = argparse.ArgumentParser(description='打包并验证 Windows x64 Full 离线安装程序')
     parser.add_argument('--out-dir', type=Path, required=True)
     parser.add_argument('--previous-manifest', type=Path)

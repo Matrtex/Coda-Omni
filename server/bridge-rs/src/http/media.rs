@@ -1,7 +1,7 @@
 // 纯插件媒体聚合、跨插件完整音源匹配、搜索、热搜、歌词回退、评论与详情路由。
 
 use super::{err_resp, ok, BridgeState};
-use crate::domain::models::{extract_artist_text, PluginEnableMode};
+use crate::domain::models::PluginEnableMode;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -39,27 +39,66 @@ pub(super) fn shuffle_slice<T>(items: &mut [T]) {
     }
 }
 
-/// 若插件返回了带 coverReferer 的封面地址，自动转为本地防盗链图片代理路径。
+/// 规范化图片 URL：补全协议相对地址（//）并展开常见的 {size} / {w} / {h} 尺寸模板占位。
+pub(crate) fn normalize_image_url(raw: &str) -> String {
+    super::image_resize::rewrite_image_url_for_size(raw, None)
+}
+
+fn rewrite_url_field(obj: &mut serde_json::Map<String, Value>, key: &str, referer: &str) {
+    let Some(raw) = obj.get(key).and_then(|v| v.as_str()).map(str::to_string) else {
+        return;
+    };
+    let normalized = normalize_image_url(&raw);
+    if normalized.is_empty() {
+        return;
+    }
+    let next = if !referer.is_empty()
+        && (normalized.starts_with("http://") || normalized.starts_with("https://"))
+    {
+        format!(
+            "/api/proxy/image?url={}&referer={}",
+            urlencoding::encode(&normalized),
+            urlencoding::encode(referer)
+        )
+    } else {
+        normalized
+    };
+    if next != raw {
+        obj.insert(key.to_string(), Value::String(next));
+    }
+}
+
+/// 规范化条目封面/头像字段；若插件返回了 coverReferer，自动转为本地防盗链图片代理路径。
 pub(crate) fn rewrite_item_cover_proxy(item: &mut Value) {
     let Some(obj) = item.as_object_mut() else {
         return;
     };
     let referer = obj
         .get("coverReferer")
+        .or_else(|| obj.get("avatarReferer"))
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    if referer.is_empty() {
-        return;
+    for key in [
+        "coverUrl",
+        "coverImgUrl",
+        "artworkUrl",
+        "avatarUrl",
+        "avatar",
+        "picUrl",
+        "imgUrl",
+        "pic",
+        "userPic",
+        "sizable_cover",
+        "sizable_avatar",
+    ] {
+        rewrite_url_field(obj, key, &referer);
     }
-    if let Some(cover) = obj.get("coverUrl").and_then(|v| v.as_str()).map(|s| s.to_string()) {
-        if cover.starts_with("http://") || cover.starts_with("https://") {
-            let proxied = format!(
-                "/api/proxy/image?url={}&referer={}",
-                urlencoding::encode(&cover),
-                urlencoding::encode(&referer)
-            );
-            obj.insert("coverUrl".to_string(), Value::String(proxied));
+    for nested in ["artist", "album", "user", "artwork"] {
+        if let Some(sub) = obj.get_mut(nested).and_then(Value::as_object_mut) {
+            for key in ["url", "coverUrl", "coverImgUrl", "artworkUrl", "avatarUrl", "avatar", "picUrl", "imgUrl", "pic"] {
+                rewrite_url_field(sub, key, &referer);
+            }
         }
     }
 }
@@ -71,6 +110,7 @@ pub(super) fn tag_and_rewrite_item(item: &mut Value, source_id: &str, source_nam
         obj.entry("sourceName")
             .or_insert_with(|| Value::String(source_name.to_string()));
     }
+    super::library_like::normalize_track_popularity(item);
     rewrite_item_cover_proxy(item);
 }
 
@@ -83,127 +123,6 @@ fn rewrite_detail_covers(detail: &mut Value, source_id: &str, source_name: &str)
             }
         }
     }
-}
-
-#[derive(Deserialize)]
-pub(crate) struct CommentsBody {
-    song: Value,
-    sort: Option<String>,
-    limit: Option<u64>,
-    offset: Option<u64>,
-}
-
-async fn invoke_comments_on_source(
-    st: &BridgeState,
-    source_id: &str,
-    song: &Value,
-    sort: &str,
-    limit: u64,
-    offset: u64,
-) -> Option<(Vec<Value>, u64, bool)> {
-    let rt = st.plugin_manager.get_source_runtime(source_id)?;
-    let raw = if rt.capabilities.iter().any(|c| c == "coda.comments@1") {
-        st.plugin_manager
-            .invoke_capability(
-                source_id,
-                "coda.comments@1",
-                "getComments",
-                &[song.clone(), Value::String(sort.to_string()), Value::from(offset), Value::from(limit)],
-            )
-            .await
-            .ok()?
-    } else if rt.capabilities.iter().any(|c| c == "comments@1") {
-        st.plugin_manager
-            .invoke_capability(
-                source_id,
-                "comments@1",
-                "getSongComments",
-                &[song.clone(), Value::from(limit), Value::from(offset)],
-            )
-            .await
-            .ok()?
-    } else {
-        return None;
-    };
-    let items = raw
-        .get("items")
-        .or_else(|| raw.get("comments"))
-        .or_else(|| raw.get("hotComments"))
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let total = raw.get("total").and_then(|v| v.as_u64()).unwrap_or(items.len() as u64);
-    let has_more = raw.get("hasMore").and_then(|v| v.as_bool()).unwrap_or(total > items.len() as u64);
-    Some((items, total, has_more))
-}
-
-/// 评论转发：优先原音源插件，若不支持评论则按歌名+歌手跨已安装支持评论的插件自动匹配。
-pub(crate) async fn resolve_comments(
-    State(st): State<Arc<BridgeState>>,
-    Json(body): Json<CommentsBody>,
-) -> Response {
-    let source_id = body.song.get("sourceId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let limit = body.limit.unwrap_or(20);
-    let offset = body.offset.unwrap_or(0);
-    let sort = body.sort.unwrap_or_else(|| "hot".to_string());
-
-    if let Some((items, total, has_more)) =
-        invoke_comments_on_source(&st, &source_id, &body.song, &sort, limit, offset).await
-    {
-        if !items.is_empty() {
-            return ok(json!({ "items": items, "total": total, "hasMore": has_more }));
-        }
-    }
-
-    let title = body.song.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
-    if !title.is_empty() {
-        let artist = extract_artist_text(&body.song);
-        let primary_artist = artist.split('/').next().unwrap_or("").trim();
-        let kw = if primary_artist.is_empty() || primary_artist == "未知歌手" {
-            title.to_string()
-        } else {
-            format!("{title} {primary_artist}")
-        };
-        for cand in st.plugin_manager.list_sources() {
-            if cand.id == source_id || cand.mode != PluginEnableMode::Enabled {
-                continue;
-            }
-            let has_comment = cand.capabilities.iter().any(|c| c == "coda.comments@1" || c == "comments@1");
-            let has_search = cand.capabilities.iter().any(|c| c == "search@1");
-            if !has_comment || !has_search {
-                continue;
-            }
-            if let Ok(page) = st
-                .plugin_manager
-                .invoke_capability(&cand.id, "search@1", "searchSongs", &[Value::String(kw.clone()), Value::from(5), Value::from(0)])
-                .await
-            {
-                let best_hit = page
-                    .get("items")
-                    .and_then(|v| v.as_array())
-                    .and_then(|arr| {
-                        arr.iter()
-                            .filter_map(|h| {
-                                super::media_playback::score_cross_match_candidate(&body.song, &cand.id, h, false)
-                                    .map(|sc| (sc, h))
-                            })
-                            .max_by_key(|(sc, _)| *sc)
-                            .map(|(_, h)| h)
-                    });
-                if let Some(matched) = best_hit {
-                    if let Some((items, total, has_more)) =
-                        invoke_comments_on_source(&st, &cand.id, matched, &sort, limit, offset).await
-                    {
-                        if !items.is_empty() {
-                            return ok(json!({ "items": items, "total": total, "hasMore": has_more }));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    ok(json!({ "items": [], "total": 0, "hasMore": false }))
 }
 
 #[derive(Deserialize)]
@@ -291,6 +210,7 @@ pub(crate) async fn resolve_detail(
         return err_resp(StatusCode::BAD_REQUEST, "未知详情类型 kind");
     }
     let req_source = body.source_id.trim();
+    let mut scope = st.auth_store.scope(req_source);
     let epoch = if body.kind == "playlist" {
         st.auth_store.get(req_source).map(|s| s.updated_at).unwrap_or(0)
     } else {
@@ -315,7 +235,7 @@ pub(crate) async fn resolve_detail(
         || req_source.eq_ignore_ascii_case("aggregate");
 
     if !req_source.is_empty() {
-        if let Some(detail) = invoke_detail_on_source(
+        let mut resolved = invoke_detail_on_source(
             &st,
             req_source,
             &body.kind,
@@ -323,14 +243,29 @@ pub(crate) async fn resolve_detail(
             body.name.as_deref(),
             body.artist.as_deref(),
         )
-        .await
+        .await;
+        if body.kind == "album"
+            && resolved.as_ref().is_none_or(|d| !super::album_fallback::detail_has_tracks(d))
         {
+            if let Some(alt) = super::album_fallback::resolve_album_by_same_source_search(
+                &st,
+                req_source,
+                body.id.trim(),
+                body.name.as_deref(),
+                body.artist.as_deref(),
+            )
+            .await
+            {
+                resolved = Some(alt);
+            }
+        }
+        if let Some(detail) = resolved {
             // 缺页结果仍可展示，下次打开时允许插件重试。
             if body.kind != "playlist" || playlist_complete(&detail) {
                 st.media_cache
-                    .insert(cache_key, detail.clone(), Duration::from_secs(DETAIL_CACHE_TTL_SECS));
+                    .insert_scoped(cache_key, detail.clone(), Duration::from_secs(DETAIL_CACHE_TTL_SECS), scope.clone());
             }
-            return ok(json!({ "detail": detail }));
+            return super::scoped_response(&scope, json!({ "detail": detail }));
         }
     }
 
@@ -348,16 +283,20 @@ pub(crate) async fn resolve_detail(
             let kind = body.kind.clone();
             let name = body.name.clone();
             let artist = body.artist.clone();
+            let provider = st_cl.auth_store.scope(&cid);
             join_set.spawn(async move {
                 invoke_detail_on_source(&st_cl, &cid, &kind, "", name.as_deref(), artist.as_deref()).await
+                    .map(|detail|(detail,provider))
             });
         }
         while let Some(res) = join_set.join_next().await {
-            if let Ok(Some(detail)) = res {
+            if let Ok(Some((detail,provider))) = res {
+                if !provider.current() { continue; }
+                scope.include(&provider);
                 join_set.abort_all();
                 st.media_cache
-                    .insert(cache_key, detail.clone(), Duration::from_secs(DETAIL_CACHE_TTL_SECS));
-                return ok(json!({ "detail": detail }));
+                    .insert_scoped(cache_key, detail.clone(), Duration::from_secs(DETAIL_CACHE_TTL_SECS), scope.clone());
+                return super::scoped_response(&scope, json!({ "detail": detail }));
             }
         }
     }
@@ -374,5 +313,29 @@ mod tests {
         assert!(!playlist_complete(&json!({ "tracks": [] })));
         assert!(playlist_complete(&json!({ "trackCount": 506, "tracks": vec![1; 506] })));
         assert!(playlist_complete(&json!({ "songs": [1, 2] })));
+    }
+
+    #[test]
+    fn rewrite_item_cover_proxy_normalizes_comment_and_artist_avatars() {
+        let mut comment = json!({
+            "content": "好听",
+            "user": { "nickname": "乐迷", "avatarUrl": "//img.example.test/u/{size}/a.jpg" }
+        });
+        rewrite_item_cover_proxy(&mut comment);
+        assert_eq!(
+            comment["user"]["avatarUrl"],
+            "https://img.example.test/u/400/a.jpg"
+        );
+
+        let mut artist = json!({
+            "name": "测试歌手",
+            "avatarUrl": "http://img.example.test/softhead/{size}/s.jpg",
+            "coverReferer": "https://ref.example.test/"
+        });
+        rewrite_item_cover_proxy(&mut artist);
+        let rewritten = artist["avatarUrl"].as_str().unwrap();
+        assert!(rewritten.starts_with("/api/proxy/image?url="));
+        assert!(rewritten.contains("400"));
+        assert!(rewritten.contains("referer="));
     }
 }

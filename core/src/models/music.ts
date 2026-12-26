@@ -61,6 +61,8 @@ export interface Song {
   coverUrl?: string;
   /** 1 表示需要会员权限 */
   fee?: number;
+  /** 添加到收藏/喜欢列表的 Unix 毫秒时间戳（平台提供时保留） */
+  likedAt?: number;
   kind?: 'song' | 'cloud' | 'local';
   /** 插件私有扩展数据，宿主原样保存并在后续回传 */
   data?: Record<string, JSONValue>;

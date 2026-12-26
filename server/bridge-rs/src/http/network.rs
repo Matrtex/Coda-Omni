@@ -1,5 +1,12 @@
 // 全局网络与代理管理模块：支持跟随系统代理（Windows/macOS/环境变量）、自定义 HTTP/SOCKS5 代理、智能分流与零重启实时生效及测速。
 
+use super::network_sys::{
+    build_http_client, detect_system_proxy_fresh, extract_proxy_host, is_loopback_url,
+    local_loopback_override, redact_proxy_url,
+};
+pub use super::network_sys::{
+    detect_system_proxy, is_loopback_url as is_loopback_url_for_catalog, is_overseas_host,
+};
 use super::{err_resp, ok, BridgeState};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -8,9 +15,18 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
+
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +43,8 @@ pub struct NetworkProxyConfig {
     pub username: String,
     #[serde(default)]
     pub password: String,
+    #[serde(default, rename = "clearPassword", skip_serializing)]
+    pub clear_password: bool,
     #[serde(default = "default_scope")]
     pub scope: String,
 }
@@ -46,6 +64,7 @@ impl Default for NetworkProxyConfig {
             port: default_port(),
             username: String::new(),
             password: String::new(),
+            clear_password: false,
             scope: default_scope(),
         }
     }
@@ -101,6 +120,7 @@ pub struct NetworkProxyManager {
     config: RwLock<NetworkProxyConfig>,
     direct_client: reqwest::Client,
     proxied_client: RwLock<reqwest::Client>,
+    io_handle: RwLock<Option<tokio::runtime::Handle>>,
 }
 
 impl NetworkProxyManager {
@@ -122,7 +142,34 @@ impl NetworkProxyManager {
             config: RwLock::new(loaded),
             direct_client,
             proxied_client: RwLock::new(proxied_client),
+            io_handle: RwLock::new(tokio::runtime::Handle::try_current().ok()),
         })
+    }
+
+    /// 绑定主多线程 Tokio 运行时句柄，确保所有共享 reqwest 连接都在同一 I/O 运行时上驱动与复用。
+    pub fn bind_io_handle(&self, handle: tokio::runtime::Handle) {
+        if let Ok(mut guard) = self.io_handle.write() {
+            if guard.is_none() {
+                *guard = Some(handle);
+            }
+        }
+    }
+
+    /// 在主多线程 Tokio 运行时上执行网络异步任务；调用方取消或丢弃时立即中止对应任务。
+    pub async fn run_io<F, T>(&self, fut: F) -> Result<T, String>
+    where
+        F: Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let handle = self.io_handle.read().ok().and_then(|g| g.clone());
+        if let Some(rt) = handle {
+            let mut guard = AbortOnDrop(rt.spawn(fut));
+            (&mut guard.0)
+                .await
+                .map_err(|e| format!("网络 I/O 任务中断: {e}"))
+        } else {
+            Ok(fut.await)
+        }
     }
 
     pub fn current_config(&self) -> NetworkProxyConfig {
@@ -161,6 +208,9 @@ impl NetworkProxyManager {
     }
 
     pub fn client_for_plugin(&self, overseas: bool, raw_url: &str) -> reqwest::Client {
+        if is_loopback_url(raw_url) {
+            return self.direct_client.clone();
+        }
         if overseas || is_overseas_host(raw_url) {
             self.overseas_client()
         } else {
@@ -177,23 +227,43 @@ impl NetworkProxyManager {
     ) -> Result<reqwest::Client, String> {
         let mut builder = reqwest::Client::builder()
             .user_agent("Coda-Omni/0.1 (Noncommercial)")
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(20))
             .no_proxy();
-        if !follow_redirects {
+        if !follow_redirects || insecure_local_tls {
             builder = builder.redirect(reqwest::redirect::Policy::none());
+        } else {
+            builder = builder.redirect(crate::runtime::cookie_jar::safe_external_redirect_policy());
         }
         if insecure_local_tls {
+            // 仅对本机回环自签名 TLS 生效，强制关闭重定向防止跳转至外部主机跳过证书校验。
             builder = builder.danger_accept_invalid_certs(true);
+            if let Some((host, addr)) = local_loopback_override(raw_url) {
+                builder = builder.resolve(&host, addr);
+            }
         } else {
-            let cfg = self.current_config();
-            let should_proxy = cfg.mode != "direct"
-                && (cfg.scope == "global" || overseas || is_overseas_host(raw_url));
-            if should_proxy {
-                if let Some(proxy_url) = resolve_effective_proxy_url(&cfg) {
-                    let proxy = reqwest::Proxy::all(&proxy_url)
-                        .map_err(|e| format!("代理地址无效 ({proxy_url}): {e}"))?;
-                    builder = builder.proxy(proxy);
+            let mut proxy_host = None;
+            if !is_loopback_url(raw_url) {
+                let cfg = self.current_config();
+                let should_proxy = cfg.mode != "direct"
+                    && (cfg.scope == "global" || overseas || is_overseas_host(raw_url));
+                if should_proxy {
+                    if let Some(proxy_url) = resolve_effective_proxy_url(&cfg) {
+                        proxy_host = extract_proxy_host(Some(&proxy_url));
+                        let mut proxy = reqwest::Proxy::all(&proxy_url)
+                            .map_err(|e| format!("代理地址无效 ({}): {e}", redact_proxy_url(&proxy_url)))?;
+                        if let Some(no_proxy) =
+                            reqwest::NoProxy::from_string("localhost,127.0.0.1,::1,0.0.0.0")
+                        {
+                            proxy = proxy.no_proxy(Some(no_proxy));
+                        }
+                        builder = builder.proxy(proxy);
+                    }
                 }
             }
+            builder = builder.dns_resolver(Arc::new(
+                crate::runtime::cookie_jar::SafeExternalDnsResolver::new(proxy_host),
+            ));
         }
         builder
             .build()
@@ -201,6 +271,9 @@ impl NetworkProxyManager {
     }
 
     pub fn client_for_url(&self, raw_url: &str) -> reqwest::Client {
+        if is_loopback_url(raw_url) {
+            return self.direct_client.clone();
+        }
         if is_overseas_host(raw_url) {
             self.overseas_client()
         } else {
@@ -209,8 +282,12 @@ impl NetworkProxyManager {
     }
 
     pub fn update_config(&self, incoming: NetworkProxyConfig) -> Result<NetworkProxyConfig, String> {
-        let cfg = incoming.normalized();
+        let prev = self.current_config();
+        let cfg = merge_saved_password(incoming, &prev);
         cfg.validate()?;
+        if cfg.mode == "system" {
+            let _ = detect_system_proxy_fresh();
+        }
         let effective = resolve_effective_proxy_url(&cfg);
         let new_client = build_http_client(effective.as_deref())?;
         if let Ok(mut guard) = self.proxied_client.write() {
@@ -228,6 +305,7 @@ impl NetworkProxyManager {
     pub fn refresh_system_proxy(&self) {
         let cfg = self.current_config();
         if cfg.mode == "system" {
+            let _ = detect_system_proxy_fresh();
             let effective = resolve_effective_proxy_url(&cfg);
             if let Ok(client) = build_http_client(effective.as_deref()) {
                 if let Ok(mut guard) = self.proxied_client.write() {
@@ -238,32 +316,22 @@ impl NetworkProxyManager {
     }
 }
 
-pub fn is_overseas_host(raw_url: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(raw_url) else {
-        return false;
-    };
-    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
-    host == "github.com"
-        || host.ends_with(".github.com")
-        || host.ends_with(".githubusercontent.com")
-        || host == "cloudflare.com"
-        || host.ends_with(".cloudflare.com")
-}
-
-fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
-        .user_agent("Coda-Omni/0.1 (Noncommercial)")
-        .no_proxy();
-    if let Some(raw) = proxy_url.filter(|s| !s.trim().is_empty()) {
-        let proxy = reqwest::Proxy::all(raw)
-            .map_err(|e| format!("代理地址无效 ({raw}): {e}"))?;
-        builder = builder.proxy(proxy);
+/// 合并客户端提交的代理表单与已保存密码：空串或掩码保留原密码，供 PUT 与测速接口共用。
+fn merge_saved_password(incoming: NetworkProxyConfig, prev: &NetworkProxyConfig) -> NetworkProxyConfig {
+    let mut cfg = incoming.normalized();
+    if cfg.clear_password || cfg.username.is_empty() {
+        cfg.password.clear();
+    } else if (cfg.password.is_empty() || cfg.password == "********")
+        && cfg.username == prev.username
+        && !prev.password.is_empty()
+    {
+        cfg.password = prev.password.clone();
     }
-    builder
-        .build()
-        .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))
+    cfg.clear_password = false;
+    cfg
 }
 
+/// 解析当前生效的代理地址。
 pub fn resolve_effective_proxy_url(cfg: &NetworkProxyConfig) -> Option<String> {
     match cfg.mode.as_str() {
         "direct" => None,
@@ -291,108 +359,43 @@ pub fn resolve_effective_proxy_url(cfg: &NetworkProxyConfig) -> Option<String> {
     }
 }
 
-fn normalize_detected_proxy(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed.contains("://") {
-        return Some(trimmed.to_string());
-    }
-    // 处理 Windows 多协议格式："http=127.0.0.1:7890;https=127.0.0.1:7890;socks=127.0.0.1:7891"
-    if trimmed.contains('=') {
-        let mut chosen_https = None;
-        let mut chosen_http = None;
-        let mut chosen_socks = None;
-        for part in trimmed.split(';') {
-            let Some((k, v)) = part.trim().split_once('=') else { continue };
-            let val = v.trim();
-            if val.is_empty() { continue; }
-            match k.trim().to_ascii_lowercase().as_str() {
-                "https" => chosen_https = Some(format!("http://{val}")),
-                "http" => chosen_http = Some(format!("http://{val}")),
-                "socks" | "socks5" => chosen_socks = Some(format!("socks5h://{val}")),
-                _ => {}
-            }
-        }
-        return chosen_https.or(chosen_http).or(chosen_socks);
-    }
-    Some(format!("http://{trimmed}"))
-}
-
-/// 探测本机系统代理（优先环境变量，再读取 Windows Internet Settings 注册表或 macOS scutil）。
-pub fn detect_system_proxy() -> Option<String> {
-    for key in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"] {
-        if let Ok(val) = std::env::var(key) {
-            if let Some(norm) = normalize_detected_proxy(&val) {
-                return Some(norm);
-            }
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(win_proxy) = detect_windows_registry_proxy() {
-            return Some(win_proxy);
-        }
-    }
-    None
-}
-
-#[cfg(target_os = "windows")]
-fn detect_windows_registry_proxy() -> Option<String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = std::process::Command::new("reg")
-        .args([
-            "query",
-            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut enabled = false;
-    let mut server = String::new();
-    for line in text.lines() {
-        let t = line.trim();
-        if t.starts_with("ProxyEnable") && (t.contains("0x1") || t.ends_with(" 1")) {
-            enabled = true;
-        } else if t.starts_with("ProxyServer") {
-            let parts: Vec<&str> = t.split_whitespace().collect();
-            if parts.len() >= 3 {
-                server = parts[2..].join(" ");
-            }
-        }
-    }
-    if enabled && !server.is_empty() {
-        normalize_detected_proxy(&server)
-    } else {
-        None
-    }
-}
-
 fn redact_proxy_display(raw: Option<String>) -> String {
-    let Some(s) = raw else { return String::new() };
-    if let Ok(mut parsed) = reqwest::Url::parse(&s) {
-        if parsed.password().is_some() {
-            let _ = parsed.set_password(Some("***"));
-        }
-        return parsed.to_string().trim_end_matches('/').to_string();
-    }
-    s
+    raw.map(|s| redact_proxy_url(&s)).unwrap_or_default()
+}
+
+/// 对外响应的脱敏代理配置 DTO：绝不向客户端回传明文 password，改以 hasPassword 与 maskedPassword 表达。
+fn redacted_config_json(cfg: &NetworkProxyConfig) -> serde_json::Value {
+    let has_password = !cfg.password.is_empty();
+    json!({
+        "mode": cfg.mode,
+        "protocol": cfg.protocol,
+        "host": cfg.host,
+        "port": cfg.port,
+        "username": cfg.username,
+        "password": "",
+        "hasPassword": has_password,
+        "maskedPassword": if has_password { "********" } else { "" },
+        "scope": cfg.scope,
+    })
 }
 
 pub(crate) async fn get_proxy_config(State(st): State<Arc<BridgeState>>) -> Response {
-    st.network.refresh_system_proxy();
-    let cfg = st.network.current_config();
-    let detected = detect_system_proxy();
-    let effective = resolve_effective_proxy_url(&cfg);
+    let net = st.network.clone();
+    let (cfg, detected, effective) = tokio::task::spawn_blocking(move || {
+        net.refresh_system_proxy();
+        let cfg = net.current_config();
+        let detected = detect_system_proxy();
+        let effective = resolve_effective_proxy_url(&cfg);
+        (cfg, detected, effective)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        let cfg = st.network.current_config();
+        (cfg, None, None)
+    });
     let effective_display = redact_proxy_display(effective);
     ok(json!({
-        "config": cfg,
+        "config": redacted_config_json(&cfg),
         "detectedSystemProxy": redact_proxy_display(detected),
         "effectiveProxy": effective_display,
         "active": !effective_display.is_empty(),
@@ -403,14 +406,22 @@ pub(crate) async fn update_proxy_config(
     State(st): State<Arc<BridgeState>>,
     Json(body): Json<NetworkProxyConfig>,
 ) -> Response {
-    match st.network.update_config(body) {
-        Ok(saved) => {
-            let detected = detect_system_proxy();
-            let effective = resolve_effective_proxy_url(&saved);
+    let net = st.network.clone();
+    let updated = tokio::task::spawn_blocking(move || {
+        let saved = net.update_config(body)?;
+        let detected = detect_system_proxy();
+        let effective = resolve_effective_proxy_url(&saved);
+        Ok::<_, String>((saved, detected, effective))
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("更新代理配置任务中断: {e}")));
+
+    match updated {
+        Ok((saved, detected, effective)) => {
             let effective_display = redact_proxy_display(effective);
             ok(json!({
                 "ok": true,
-                "config": saved,
+                "config": redacted_config_json(&saved),
                 "detectedSystemProxy": redact_proxy_display(detected),
                 "effectiveProxy": effective_display,
                 "active": !effective_display.is_empty(),
@@ -469,13 +480,17 @@ pub(crate) async fn test_proxy_connectivity(
     State(st): State<Arc<BridgeState>>,
     body: Option<Json<NetworkProxyConfig>>,
 ) -> Response {
+    let prev = st.network.current_config();
     let cfg = body
-        .map(|b| b.0.normalized())
-        .unwrap_or_else(|| st.network.current_config());
+        .map(|b| merge_saved_password(b.0, &prev))
+        .unwrap_or(prev);
     if let Err(msg) = cfg.validate() {
         return err_resp(StatusCode::BAD_REQUEST, msg);
     }
-    let effective = resolve_effective_proxy_url(&cfg);
+    let cfg_for_resolve = cfg.clone();
+    let effective = tokio::task::spawn_blocking(move || resolve_effective_proxy_url(&cfg_for_resolve))
+        .await
+        .unwrap_or(None);
     let proxied = match build_http_client(effective.as_deref()) {
         Ok(c) => c,
         Err(e) => return err_resp(StatusCode::BAD_REQUEST, e),
@@ -501,4 +516,82 @@ pub(crate) async fn test_proxy_connectivity(
         "effectiveProxy": redact_proxy_display(effective),
         "checks": [gh, intl, domestic],
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn insecure_local_tls_client_blocks_3xx_redirects() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 512];
+            let _ = socket.read(&mut buf).await;
+            let resp = "HTTP/1.1 302 Found\r\nLocation: https://example.invalid/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = socket.write_all(resp.as_bytes()).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "coda-net-redirect-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = NetworkProxyManager::new(&dir).unwrap();
+        let url = format!("http://127.0.0.1:{}/start", addr.port());
+        // 即使调用方传入 follow_redirects=true，insecure_local_tls=true 也必须阻断 3xx 重定向。
+        let client = mgr.build_specialized_client(false, &url, true, true).unwrap();
+        let res = client.get(&url).send().await.unwrap();
+        assert_eq!(res.status().as_u16(), 302);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn specialized_client_blocks_ssrf_redirects_when_following_redirects() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 512];
+            let _ = socket.read(&mut buf).await;
+            let resp = "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = socket.write_all(resp.as_bytes()).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!("coda-net-ssrf-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = NetworkProxyManager::new(&dir).unwrap();
+        let url = format!("http://127.0.0.1:{}/jump", addr.port());
+        let client = mgr.build_specialized_client(false, &url, true, false).unwrap();
+        let err = client.get(&url).send().await.unwrap_err();
+        assert!(err.to_string().contains("SSRF") || err.is_redirect(), "意外错误: {err}");
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn merge_saved_password_preserves_password_on_masked_or_empty_input() {
+        let prev = NetworkProxyConfig {
+            mode: "custom".into(),
+            protocol: "http".into(),
+            host: "127.0.0.1".into(),
+            port: 7890,
+            username: "alice".into(),
+            password: "Secret#123".into(),
+            clear_password: false,
+            scope: "overseas".into(),
+        };
+        let masked = NetworkProxyConfig { password: "********".into(), ..prev.clone() };
+        assert_eq!(merge_saved_password(masked, &prev).password, "Secret#123");
+
+        let omitted = NetworkProxyConfig { password: String::new(), ..prev.clone() };
+        assert_eq!(merge_saved_password(omitted, &prev).password, "Secret#123");
+
+        let cleared = NetworkProxyConfig { password: String::new(), clear_password: true, ..prev.clone() };
+        assert_eq!(merge_saved_password(cleared, &prev).password, "");
+    }
 }

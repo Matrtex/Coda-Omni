@@ -1,0 +1,337 @@
+// 系统代理探测缓存、回环直连绕过、海外媒体域名识别与底层 reqwest 客户端构建工具。
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+const SYS_PROXY_CACHE_TTL: Duration = Duration::from_secs(20);
+const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(20);
+const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1,::1,0.0.0.0";
+
+static SYS_PROXY_CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+
+fn host_matches_domain(host: &str, domain: &str) -> bool {
+    host == domain
+        || (host.len() > domain.len()
+            && host.ends_with(domain)
+            && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
+}
+
+/// 判断目标地址是否指向本机回环或本地地址，严格绕过一切代理。
+pub fn is_loopback_url(raw_url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(raw_url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let low = host.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    if low == "localhost" || low.starts_with("localhost.") || low == "::1" || low == "0.0.0.0" {
+        return true;
+    }
+    if let Ok(ip) = low.parse::<std::net::IpAddr>() {
+        return ip.is_loopback() || ip.is_unspecified();
+    }
+    false
+}
+
+/// 识别需优先走代理通道的海外平台与媒体 CDN 域名（封面/音频/更新源）。
+pub fn is_overseas_host(raw_url: &str) -> bool {
+    if is_loopback_url(raw_url) {
+        return false;
+    }
+    let Ok(parsed) = reqwest::Url::parse(raw_url) else {
+        return false;
+    };
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    const DOMAINS: &[&str] = &[
+        "github.com",
+        "githubusercontent.com",
+        "cloudflare.com",
+        "mzstatic.com",
+        "apple.com",
+        "scdn.co",
+        "spotify.com",
+        "spotifycdn.com",
+        "ytimg.com",
+        "ggpht.com",
+        "googleusercontent.com",
+        "googlevideo.com",
+        "youtube.com",
+        "sndcdn.com",
+        "soundcloud.com",
+        "tidal.com",
+        "dzcdn.net",
+        "deezer.com",
+    ];
+    DOMAINS.iter().any(|d| host_matches_domain(&host, d))
+}
+
+/// 脱敏代理 URL 中的认证密码，避免在接口返回值或错误文案中泄露明文凭据。
+pub fn redact_proxy_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Ok(mut parsed) = reqwest::Url::parse(trimmed) {
+        if parsed.password().is_some() {
+            let _ = parsed.set_password(Some("***"));
+        }
+        return parsed.to_string().trim_end_matches('/').to_string();
+    }
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        if let Some((userinfo, host)) = rest.rsplit_once('@') {
+            let user = userinfo.split(':').next().unwrap_or("");
+            if user.is_empty() {
+                return format!("{scheme}://***@{host}");
+            }
+            return format!("{scheme}://{user}:***@{host}");
+        }
+    }
+    trimmed.to_string()
+}
+
+/// 提取代理 URL 的主机名，供防 SSRF DNS 解析器在连接用户显式代理时放行该代理主机。
+pub fn extract_proxy_host(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    reqwest::Url::parse(trimmed)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+}
+
+/// 构建带连接超时、单次读取空闲超时、DNS 后置 IP 校验与逐跳 SSRF 重定向防护的客户端（不设总请求时长上限，避免长音频流中途断流）。
+pub fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
+    let proxy_host = extract_proxy_host(proxy_url);
+    let mut builder = reqwest::Client::builder()
+        .user_agent("Coda-Omni/0.1 (Noncommercial)")
+        .connect_timeout(HTTP_CONNECT_TIMEOUT)
+        .read_timeout(HTTP_READ_TIMEOUT)
+        .redirect(crate::runtime::cookie_jar::safe_external_redirect_policy())
+        .dns_resolver(std::sync::Arc::new(
+            crate::runtime::cookie_jar::SafeExternalDnsResolver::new(proxy_host),
+        ))
+        .no_proxy();
+    if let Some(raw) = proxy_url.filter(|s| !s.trim().is_empty()) {
+        let mut proxy = reqwest::Proxy::all(raw)
+            .map_err(|e| format!("代理地址无效 ({}): {e}", redact_proxy_url(raw)))?;
+        if let Some(no_proxy) = reqwest::NoProxy::from_string(LOOPBACK_NO_PROXY) {
+            proxy = proxy.no_proxy(Some(no_proxy));
+        }
+        builder = builder.proxy(proxy);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))
+}
+
+pub fn normalize_detected_proxy(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("://") {
+        return Some(trimmed.to_string());
+    }
+    // 处理 Windows 多协议格式："http=127.0.0.1:7890;https=127.0.0.1:7890;socks=127.0.0.1:7891"
+    if trimmed.contains('=') {
+        let mut chosen_https = None;
+        let mut chosen_http = None;
+        let mut chosen_socks = None;
+        for part in trimmed.split(';') {
+            let Some((k, v)) = part.trim().split_once('=') else {
+                continue;
+            };
+            let val = v.trim();
+            if val.is_empty() {
+                continue;
+            }
+            match k.trim().to_ascii_lowercase().as_str() {
+                "https" => chosen_https = Some(format!("http://{val}")),
+                "http" => chosen_http = Some(format!("http://{val}")),
+                "socks" | "socks5" => chosen_socks = Some(format!("socks5h://{val}")),
+                _ => {}
+            }
+        }
+        return chosen_https.or(chosen_http).or(chosen_socks);
+    }
+    Some(format!("http://{trimmed}"))
+}
+
+fn detect_system_proxy_uncached() -> Option<String> {
+    for key in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ] {
+        if let Ok(val) = std::env::var(key) {
+            if let Some(norm) = normalize_detected_proxy(&val) {
+                return Some(norm);
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(win_proxy) = detect_windows_registry_proxy() {
+            return Some(win_proxy);
+        }
+    }
+    None
+}
+
+/// 带短时 TTL 缓存的系统代理探测，避免高频请求在异步线程上反复阻塞调用 reg.exe。
+pub fn detect_system_proxy() -> Option<String> {
+    let now = Instant::now();
+    if let Ok(guard) = SYS_PROXY_CACHE.lock() {
+        if let Some((at, ref cached)) = *guard {
+            if now.duration_since(at) < SYS_PROXY_CACHE_TTL {
+                return cached.clone();
+            }
+        }
+    }
+    detect_system_proxy_fresh()
+}
+
+/// 强制重新探测系统代理并刷新缓存。
+pub fn detect_system_proxy_fresh() -> Option<String> {
+    let fresh = detect_system_proxy_uncached();
+    if let Ok(mut guard) = SYS_PROXY_CACHE.lock() {
+        *guard = Some((Instant::now(), fresh.clone()));
+    }
+    fresh
+}
+
+#[cfg(target_os = "windows")]
+fn detect_windows_registry_proxy() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new("reg")
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut enabled = false;
+    let mut server = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("ProxyEnable") && (t.contains("0x1") || t.ends_with(" 1")) {
+            enabled = true;
+        } else if t.starts_with("ProxyServer") {
+            let parts: Vec<&str> = t.split_whitespace().collect();
+            if parts.len() >= 3 {
+                server = parts[2..].join(" ");
+            }
+        }
+    }
+    if enabled && !server.is_empty() {
+        normalize_detected_proxy(&server)
+    } else {
+        None
+    }
+}
+
+/// 强制将 HTTPS `localhost` 与 `localhost.*` 的本机快捷协议域名直连到 127.0.0.1，避免 Fake-IP 代理干扰或 DNS 重绑定风险。
+pub fn local_loopback_override(raw_url: &str) -> Option<(String, std::net::SocketAddr)> {
+    let parsed = reqwest::Url::parse(raw_url).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host == "localhost" || host.starts_with("localhost.") {
+        let port = parsed.port_or_known_default().unwrap_or(443);
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        return Some((host, addr));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loopback_and_overseas_media_hosts_are_classified_cleanly() {
+        assert!(is_loopback_url("http://127.0.0.1:4318/api/health"));
+        assert!(is_loopback_url("http://localhost:4318/test"));
+        assert!(is_loopback_url("https://[::1]:8443/local"));
+        assert!(!is_loopback_url("https://is1-ssl.mzstatic.com/image/thumb/a.jpg"));
+
+        assert!(is_overseas_host("https://is1-ssl.mzstatic.com/image/thumb/a.jpg"));
+        assert!(is_overseas_host("https://api.music.apple.com/v1/catalog/us/songs"));
+        assert!(is_overseas_host("https://i.scdn.co/image/abc"));
+        assert!(!is_overseas_host("http://127.0.0.1:10808/api"));
+        assert!(!is_overseas_host("https://p1.music.126.net/cover.jpg"));
+    }
+
+    #[test]
+    fn local_loopback_override_pins_https_localhost_subdomains_only() {
+        let (host, addr) = local_loopback_override("https://localhost.example.test:4301/check")
+            .expect("should pin localhost subdomain");
+        assert_eq!(host, "localhost.example.test");
+        assert_eq!(addr, std::net::SocketAddr::from(([127, 0, 0, 1], 4301)));
+
+        let (plain_host, plain_addr) =
+            local_loopback_override("https://localhost/ping").expect("should pin localhost");
+        assert_eq!(plain_host, "localhost");
+        assert_eq!(plain_addr.port(), 443);
+
+        assert!(local_loopback_override("http://localhost:4301/check").is_none());
+        assert!(local_loopback_override("http://localhost.example.test:4301/check").is_none());
+        assert!(local_loopback_override("https://example.test:4301/check").is_none());
+        assert!(local_loopback_override("https://127.0.0.1:4301/check").is_none());
+    }
+
+    #[tokio::test]
+    async fn proxied_client_connects_through_loopback_proxy_with_safe_dns_resolver() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let proxy_server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let n = socket.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(
+                req.contains("audio-ssl.itunes.apple.com"),
+                "代理服务端应收到海外目标请求: {req}"
+            );
+            let resp = "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/x-m4p\r\nContent-Range: bytes 0-3/4\r\nContent-Length: 4\r\nConnection: close\r\n\r\nftyp";
+            let _ = socket.write_all(resp.as_bytes()).await;
+        });
+
+        let proxy_url = format!("http://127.0.0.1:{}", addr.port());
+        let client = build_http_client(Some(&proxy_url)).unwrap();
+        let resp = client
+            .get("http://audio-ssl.itunes.apple.com/preview.m4a")
+            .header("Range", "bytes=0-3")
+            .send()
+            .await
+            .expect("带 SafeExternalDnsResolver 的代理客户端应正常连通本机 127.0.0.1 代理");
+        assert_eq!(resp.status().as_u16(), 206);
+        assert_eq!(resp.bytes().await.unwrap().as_ref(), b"ftyp");
+        let _ = proxy_server.await;
+    }
+
+    #[tokio::test]
+    async fn safe_dns_resolver_still_blocks_direct_loopback_without_proxy() {
+        let client = build_http_client(None).unwrap();
+        let err = client
+            .get("http://localhost:1/blocked")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.is_connect() || err.to_string().contains("SSRF"), "直连回环域名必须被拦截: {err}");
+    }
+}
