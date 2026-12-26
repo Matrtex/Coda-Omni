@@ -25,10 +25,13 @@ import dev.codaomni.shared.fetchBootstrap
 import dev.codaomni.shared.PackageProgress
 import dev.codaomni.shared.PluginRepoEntryModel
 import dev.codaomni.shared.downloadPackages
+import dev.codaomni.shared.DiagnosticEvent
+import dev.codaomni.shared.LocalDiagnostics
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import dev.codaomni.shared.recommendations
 import java.util.concurrent.atomic.AtomicLong
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 
@@ -46,6 +49,9 @@ class AppFeedState(private val store: AndroidLocalStore) {
         accountRevision++
         discoverReqSeq.incrementAndGet()
         discoverInitialized = false
+        discoverLoading = false
+        discoverTopic = ""
+        discoverHotKeywords = emptyList()
         discoverSongs = emptyList()
         discoverArtists = emptyList()
         discoverAlbums = emptyList()
@@ -122,7 +128,8 @@ class AppFeedState(private val store: AndroidLocalStore) {
 
     var searchWallExtraAlbums by mutableStateOf<List<AlbumItemModel>>(emptyList())
     var searchWallSeed by mutableStateOf(0)
-    private val wallRequests = mutableSetOf<String>()
+    private val wallRequests = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+    fun wallLoading(id: String) = wallRequests[id] == true
     private var searchWallSeedCursor = 0
     private var lastSearchWallFetchMs = 0L
 
@@ -219,62 +226,68 @@ class AppFeedState(private val store: AndroidLocalStore) {
         }
 
         val reqId = discoverReqSeq.incrementAndGet()
-        if (forceShuffle || sourceChanged || !topicOverride.isNullOrBlank()) {
+        if (sourceChanged || (!topicOverride.isNullOrBlank() && topicOverride != discoverTopic)) {
             scrollRegistry.clearPrefix("discover:shelf:")
             discoverSongs = emptyList()
             discoverArtists = emptyList()
             discoverAlbums = emptyList()
         }
         discoverLoading = true
-        val keywords = if (sourceChanged || discoverHotKeywords.isEmpty() || forceShuffle) {
-            val fetched = runCatching { fetchSearchHotKeywordsCached(bridge, validSource) }.getOrDefault(emptyList())
-            if (fetched.isNotEmpty()) {
-                fetched
+        try {
+            val keywords = if (sourceChanged || discoverHotKeywords.isEmpty() || forceShuffle) {
+                val fetched = runCatching { fetchSearchHotKeywordsCached(bridge, validSource) }.getOrDefault(emptyList())
+                if (fetched.isNotEmpty()) {
+                    fetched
+                } else {
+                    homeBundle.tracks
+                        .flatMap { listOf(it.artistText.substringBefore('/').trim(), it.title) }
+                        .filter { it.isNotBlank() && it != "未知歌手" && it.length <= 14 }
+                        .distinct()
+                        .shuffled()
+                        .take(16)
+                }
             } else {
-                homeBundle.tracks
-                    .flatMap { listOf(it.artistText.substringBefore('/').trim(), it.title) }
-                    .filter { it.isNotBlank() && it != "未知歌手" && it.length <= 14 }
-                    .distinct()
-                    .shuffled()
-                    .take(16)
+                discoverHotKeywords
             }
-        } else {
-            discoverHotKeywords
-        }
 
-        if (discoverReqSeq.get() != reqId) return
-        val chosenTopic = topicOverride?.trim()?.takeIf { it.isNotEmpty() } ?: run {
-            val pool = keywords.filter { !it.equals(discoverTopic, ignoreCase = true) }.ifEmpty { keywords }
-            pool.randomOrNull().orEmpty()
-        }
-        discoverHotKeywords = keywords
-        discoverTopic = chosenTopic
+            if (discoverReqSeq.get() != reqId) return
+            val chosenTopic = topicOverride?.trim()?.takeIf { it.isNotEmpty() } ?: run {
+                val pool = keywords.filter { !it.equals(discoverTopic, ignoreCase = true) }.ifEmpty { keywords }
+                pool.randomOrNull().orEmpty()
+            }
+            discoverHotKeywords = keywords
+            discoverTopic = chosenTopic
 
-        if (chosenTopic.isEmpty()) {
-            discoverInitialized = true
-            discoverLoading = false
-            return
-        }
+            if (chosenTopic.isEmpty()) {
+                discoverInitialized = true
+                return
+            }
 
-        val finalBundle = bridge.aggregateSearchBundleStreaming(chosenTopic, validSource) { partial ->
-            if (discoverReqSeq.get() != reqId) return@aggregateSearchBundleStreaming
-            withContext(Dispatchers.Main) {
-                if (discoverReqSeq.get() != reqId) return@withContext
-                discoverSongs = partial.songs
-                discoverArtists = partial.artists
-                discoverAlbums = partial.albums
-                if (partial.songs.isNotEmpty() || partial.artists.isNotEmpty() || partial.albums.isNotEmpty()) {
-                    discoverLoading = false
+            val finalBundle = bridge.aggregateSearchBundleStreaming(chosenTopic, validSource) { partial ->
+                if (discoverReqSeq.get() != reqId) return@aggregateSearchBundleStreaming
+                withContext(Dispatchers.Main) {
+                    if (discoverReqSeq.get() != reqId) return@withContext
+                    if (partial.hasContent) {
+                        discoverSongs = partial.songs
+                        discoverArtists = partial.artists
+                        discoverAlbums = partial.albums
+                    }
                 }
             }
-        }
 
-        if (discoverReqSeq.get() != reqId) return
-        discoverSongs = finalBundle.songs
-        discoverArtists = finalBundle.artists
-        discoverAlbums = finalBundle.albums
-        discoverInitialized = true
-        discoverLoading = false
+            if (discoverReqSeq.get() != reqId) return
+            if (!finalBundle.hasContent) return
+            discoverSongs = finalBundle.songs
+            discoverArtists = finalBundle.artists
+            discoverAlbums = finalBundle.albums
+            discoverInitialized = true
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            LocalDiagnostics.record(DiagnosticEvent.REQUEST_ERROR, bridge.remoteBridgeOnline)
+        } finally {
+            if (discoverReqSeq.get() == reqId) discoverLoading = false
+        }
     }
 
     /** 搜索页无限专辑墙按需向在线插件增量发现真实音乐专辑（严剔个人歌单/UGC/重复封面，封顶 180 张）。 */
@@ -287,18 +300,23 @@ class AppFeedState(private val store: AndroidLocalStore) {
         if (sourceId == "library" || sourceId in wallRequests || searchWallExtraAlbums.size >= 180) return
         val now = System.currentTimeMillis()
         if (!force && now - lastSearchWallFetchMs < 1_200L) return
-        wallRequests.add(sourceId)
+        wallRequests[sourceId] = true
         lastSearchWallFetchMs = now
         try {
             val seeds = (hotKeywords + SEARCH_WALL_DISCOVERY_SEEDS).distinctBy { it.lowercase() }
             if (seeds.isEmpty()) return
             val picked = seeds[searchWallSeedCursor++ % seeds.size]
+            LocalDiagnostics.record(DiagnosticEvent.WALL_PAGE, bridge.remoteBridgeOnline, cursor = searchWallSeedCursor)
             val revision = accountRevision
             bridge.aggregateSearchBundleStreaming(picked, sourceId) { res ->
                 withContext(Dispatchers.Main) {
                     if (revision == accountRevision) appendWallAlbums(res)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            LocalDiagnostics.record(DiagnosticEvent.REQUEST_ERROR, bridge.remoteBridgeOnline)
         } finally {
             wallRequests.remove(sourceId)
         }

@@ -264,7 +264,11 @@ class BridgeApiClient(
                 }
             } else {
                 val hit = if (!alternate) cache.stream(song, quality, automatic) else null
-                hit ?: pluginEngine.resolveAudio(song, quality, alternate, automatic)?.also {
+                val scope = pluginEngine.audioScope(song.sourceId)
+                hit ?: pluginEngine.resolveAudio(song, quality, alternate, automatic)?.let { audio ->
+                    val sameAccount = !alternate && scope == pluginEngine.audioScope(song.sourceId)
+                    audio.copy(cacheAccountScope = scope.takeIf { sameAccount }.orEmpty())
+                }?.also {
                     if (!alternate) cache.saveStream(version, song, quality, automatic, it)
                 }
             }
@@ -311,6 +315,7 @@ class BridgeApiClient(
         allowCrossSourceFallback: Boolean = true,
         pinnedSource: String? = null,
     ): CommentPage = withContext(Dispatchers.IO) {
+        LocalDiagnostics.record(DiagnosticEvent.COMMENTS_PAGE, remoteBridgeOnline, cursor = offset)
         val query = CommentQuery(if (sort.equals("latest", true)) "latest" else "hot", offset, countOnly)
         val allowFallback = allowCrossSourceFallback && pinnedSource != song.sourceId
         if (!remoteBridgeOnline) {

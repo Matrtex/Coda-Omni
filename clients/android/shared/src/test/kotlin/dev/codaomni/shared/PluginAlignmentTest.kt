@@ -163,6 +163,18 @@ class PluginAlignmentTest {
     }
 
     @Test
+    fun streamingSearchRespectsEachSourceInOnePackage() = runBlocking {
+        engine.installPluginZipBytes(dualPackage())
+        engine.preferences.move(listOf("alpha", "beta"), "beta", 0)
+        val results = engine.searchBundleStreaming("x") {}
+        assertEquals(listOf("beta:7", "alpha:7"), results.songs.map { it.songKey })
+        assertEquals(7, songToPluginJson(results.songs.first()).get("id"))
+        engine.togglePlatform("beta", false)
+        assertEquals(listOf("alpha:7"), engine.searchBundleStreaming("x") {}.songs.map { it.songKey })
+        assertTrue(engine.searchBundleStreaming("x", "beta") {}.songs.isEmpty())
+    }
+
+    @Test
     fun directScriptLifecycleAndErrors() = runBlocking {
         val bridge = BridgeApiClient(storage = storage)
         assertTrue(bridge.importLxScript("let = ;").message.contains("语法"))

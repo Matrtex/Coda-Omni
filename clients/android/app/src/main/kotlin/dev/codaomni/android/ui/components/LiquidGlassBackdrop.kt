@@ -162,7 +162,7 @@ internal const val ORIGIN_LIQUID_GLASS_AGSL = """
 
         if (uIsLight > 0.5) {
             // 浅色晶透玻璃：清澈通透（告别浑浊灰白膜），暗底经过时温和提亮护字
-            float adaptiveVeil = clamp(uTintAlpha + 0.22 * (1.0 - luma), 0.16, 0.46);
+            float adaptiveVeil = clamp(0.54 + uTintAlpha + 0.08 * (1.0 - luma), 0.78, 0.90);
             float3 crystalTint = float3(0.968, 0.974, 0.986);
             rgb = mix(rgb, crystalTint, adaptiveVeil);
             // 最外缘 1.2dp 极轻玻璃厚度收敛，白底上轮廓自然独立
@@ -170,7 +170,7 @@ internal const val ORIGIN_LIQUID_GLASS_AGSL = """
             rgb -= float3(rimShade);
         } else {
             // 深色液态水晶：保留背后多彩封面鲜活透出，仅在背后高亮时柔和压暗护字
-            float adaptiveShade = clamp(uTintAlpha + 0.24 * smoothstep(0.32, 0.88, luma), 0.16, 0.46);
+            float adaptiveShade = clamp(0.56 + uTintAlpha + 0.08 * smoothstep(0.32, 0.88, luma), 0.78, 0.90);
             float3 obsidianTint = float3(0.050, 0.055, 0.070);
             rgb = mix(rgb, obsidianTint, adaptiveShade);
             rgb += float3(0.018, 0.022, 0.030) * (1.0 - bevelSlope * 0.5);
@@ -182,7 +182,7 @@ internal const val ORIGIN_LIQUID_GLASS_AGSL = """
         float cornerTopLeft = pow(max(dot(n, lightDir), 0.0), 5.0);
         float cornerBotRight = pow(max(dot(n, -lightDir), 0.0), 6.0);
         // 极微全周切角基底（让曲线连贯但绝不形成白边）+ 45° 宝石切面斜角高光
-        float specularMask = 0.12 + cornerTopLeft * 0.88 + cornerBotRight * 0.48;
+        float specularMask = cornerTopLeft * 0.88 + cornerBotRight * 0.48;
         float3 envLight = mix(float3(0.92, 0.95, 1.0), clamp(rgb * 1.45 + 0.22, 0.0, 1.0), 0.55);
         float rimPower = (uIsLight > 0.5) ? 0.36 : 0.22;
         rgb += envLight * (crispRim * specularMask * rimPower);
@@ -288,7 +288,7 @@ internal fun DrawScope.drawLiveOriginLiquidGlass(
         drawLayer(blurLayer)
     }
     drawRoundRect(
-        color = if (spec.isLight) Color(0x52F6F8FC) else Color(0x4A0E1016),
+        color = if (spec.isLight) Color(0xD8F6F8FC) else Color(0xD80E1016),
         cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
     )
     drawRoundRect(

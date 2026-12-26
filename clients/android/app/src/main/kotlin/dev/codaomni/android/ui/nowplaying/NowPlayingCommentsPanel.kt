@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,7 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.codaomni.android.playback.CommentState
-import dev.codaomni.android.ui.components.ArtworkCache
+import dev.codaomni.android.ui.components.rememberCachedArtwork
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.FluidColors
@@ -90,6 +89,7 @@ internal fun FullScreenCommentsOverlay(
     onSubmitNote: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val config = LocalConfiguration.current
@@ -149,7 +149,7 @@ internal fun FullScreenCommentsOverlay(
                     scaleY = scale
                 }
                 .clip(IosSquircleShape(corner))
-                .background(Color(0xFF0E1017))
+                .background(panel.pageCanvas)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -157,13 +157,13 @@ internal fun FullScreenCommentsOverlay(
                 ),
         ) {
             NowPlayingBackdrop(artwork = artwork, fluidColors = fluidColors)
-            Box(modifier = Modifier.fillMaxSize().background(Color(0xA80B0C12)))
+            Box(modifier = Modifier.fillMaxSize().background(panel.pageCanvas.copy(alpha = 0.90f)))
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .navigationBarsPadding().imePadding()
                     .padding(horizontal = 20.dp)
                     .padding(top = 6.dp, bottom = 14.dp),
             ) {
@@ -184,7 +184,7 @@ internal fun FullScreenCommentsOverlay(
                             .width(42.dp)
                             .height(5.dp)
                             .clip(IosSquircleShape(99.dp))
-                            .background(Color.White.copy(alpha = 0.42f)),
+                            .background(panel.activeAccent.copy(alpha = 0.42f)),
                     )
                 }
 
@@ -216,6 +216,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
     onSubmitNote: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
     var draftNote by remember(songKey) { mutableStateOf("") }
     val totalBadge = comments.total?.let(MusicFormatters::formatCommentCountCompact).orEmpty()
 
@@ -243,7 +244,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(IosSquircleShape(10.dp))
-                    .background(Color.White.copy(alpha = 0.12f)),
+                    .background(panel.activeAccent.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center,
             ) {
                 if (artwork != null) {
@@ -256,7 +257,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                 } else {
                     CodaSfIcon(
                         glyph = CodaSfGlyph.MusicNote,
-                        tint = Color.White.copy(alpha = 0.56f),
+                        tint = panel.secondaryInk,
                         size = 18.dp,
                     )
                 }
@@ -268,7 +269,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                 ) {
                     Text(
                         text = "歌曲评论",
-                        color = Color.White,
+                        color = panel.activeAccent,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -278,12 +279,12 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                         Box(
                             modifier = Modifier
                                 .clip(IosSquircleShape(99.dp))
-                                .background(Color.White.copy(alpha = 0.16f))
+                                .background(panel.activeAccent.copy(alpha = 0.16f))
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                         ) {
                             Text(
                                 text = totalBadge,
-                                color = Color.White.copy(alpha = 0.90f),
+                                color = panel.activeAccent.copy(alpha = 0.90f),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -295,7 +296,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                 if (songTitle.isNotBlank()) {
                     Text(
                         text = if (songArtist.isNotBlank()) "$songTitle · $songArtist" else songTitle,
-                        color = Color.White.copy(alpha = 0.62f),
+                        color = panel.secondaryInk,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -307,13 +308,13 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                 modifier = Modifier
                     .size(30.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.14f))
+                    .background(panel.activeAccent.copy(alpha = 0.14f))
                     .clickable(onClick = onClose),
                 contentAlignment = Alignment.Center,
             ) {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.ChevronDown,
-                    tint = Color.White.copy(alpha = 0.90f),
+                    tint = panel.activeAccent.copy(alpha = 0.90f),
                     size = 15.dp,
                     contentDescription = "收起评论",
                 )
@@ -327,7 +328,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
         ) {
             Text(
                 text = "听友评论",
-                color = Color.White.copy(alpha = 0.54f),
+                color = panel.secondaryInk,
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -339,8 +340,8 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
             Row(
                 modifier = Modifier
                     .clip(outerShape)
-                    .background(Color.White.copy(alpha = 0.10f))
-                    .border(0.75.dp, Color.White.copy(alpha = 0.15f), outerShape)
+                    .background(panel.activeAccent.copy(alpha = 0.10f))
+                    .border(0.75.dp, panel.activeAccent.copy(alpha = 0.15f), outerShape)
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -349,13 +350,13 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                     Box(
                         modifier = Modifier
                             .clip(IosSquircleShape(13.dp))
-                            .background(if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                            .background(if (selected) panel.activeAccent.copy(alpha = 0.22f) else Color.Transparent)
                             .clickable { onSwitchSort(id) }
                             .padding(horizontal = 11.dp, vertical = 4.dp),
                     ) {
                         Text(
                             text = label,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
+                            color = if (selected) panel.activeAccent else panel.secondaryInk,
                             fontSize = 11.5.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = 1,
@@ -367,37 +368,39 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
         }
     }
 
-    HorizontalDivider(color = Color.White.copy(alpha = 0.12f), thickness = 0.7.dp)
+    HorizontalDivider(color = panel.activeAccent.copy(alpha = 0.12f), thickness = 0.7.dp)
 
     key(songKey, comments.sort) {
         LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (comments.notes.isNotEmpty()) {
-                item { Text("本机随笔", color = Color.White, modifier = Modifier.padding(top = 12.dp)) }
+                item { Text("本机随笔", color = panel.foregroundInk, modifier = Modifier.padding(top = 12.dp)) }
                 itemsIndexed(comments.notes) { _, note -> CommentRowItem(note) }
             }
             if (comments.supported && comments.source != null) {
                 item {
                     Text(
                         listOfNotNull("来源 · ${comments.source}", comments.total?.let { "共 $it 条" }).joinToString("  "),
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = panel.secondaryInk,
                         fontSize = 13.sp, modifier = Modifier.padding(vertical = 10.dp),
                     )
                 }
             }
             itemsIndexed(comments.items) { _, comment ->
                 CommentRowItem(comment)
-                HorizontalDivider(color = Color.White.copy(alpha = 0.10f), thickness = 0.7.dp)
+                HorizontalDivider(color = panel.activeAccent.copy(alpha = 0.10f), thickness = 0.7.dp)
             }
             item {
                 Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                     when {
-                        comments.loading -> CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
+                        comments.loading && comments.items.isEmpty() ->
+                            dev.codaomni.android.ui.components.TrackListSkeleton(count = 4, isLight = panel.isLight)
+                        comments.loading -> dev.codaomni.android.ui.components.LoadingTail(panel)
                         comments.failed || comments.more -> Text(
                             if (comments.failed) "加载失败，点击重试" else "加载更多",
-                            modifier = Modifier.clickable(onClick = onMore).padding(12.dp), color = Color.White,
+                            modifier = Modifier.clickable(onClick = onMore).padding(12.dp), color = panel.foregroundInk,
                         )
-                        !comments.supported -> Text("当前来源不支持评论", color = Color.White)
-                        comments.items.isEmpty() -> Text("当前曲目暂无公开听友评论", color = Color.White)
+                        !comments.supported -> Text("当前来源不支持评论", color = panel.foregroundInk)
+                        comments.items.isEmpty() -> Text("当前曲目暂无公开听友评论", color = panel.foregroundInk)
                     }
                 }
             }
@@ -416,8 +419,8 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
             .imePadding()
             .padding(top = 8.dp)
             .clip(inputShape)
-            .background(Color.White.copy(alpha = 0.10f))
-            .border(0.75.dp, Color.White.copy(alpha = 0.16f), inputShape)
+            .background(panel.activeAccent.copy(alpha = 0.10f))
+            .border(0.75.dp, panel.activeAccent.copy(alpha = 0.16f), inputShape)
             .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -426,7 +429,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
             if (draftNote.isEmpty()) {
                 Text(
                     text = "写下此刻听歌随笔…",
-                    color = Color.White.copy(alpha = 0.46f),
+                    color = panel.secondaryInk,
                     fontSize = 13.sp,
                 )
             }
@@ -434,8 +437,8 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
                 value = draftNote,
                 onValueChange = { draftNote = it },
                 singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                cursorBrush = SolidColor(Color.White),
+                textStyle = TextStyle(color = panel.activeAccent, fontSize = 13.sp),
+                cursorBrush = SolidColor(panel.activeAccent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(
                     onSend = {
@@ -452,7 +455,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
             modifier = Modifier
                 .size(30.dp)
                 .clip(CircleShape)
-                .background(if (draftNote.isNotBlank()) Color.White else Color.White.copy(alpha = 0.14f))
+                .background(if (draftNote.isNotBlank()) panel.activeAccent else panel.activeAccent.copy(alpha = 0.14f))
                 .clickable(enabled = draftNote.isNotBlank()) {
                     onSubmitNote(draftNote)
                     draftNote = ""
@@ -461,7 +464,7 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
         ) {
             CodaSfIcon(
                 glyph = CodaSfGlyph.SendUp,
-                tint = if (draftNote.isNotBlank()) Color(0xFF0E0F12) else Color.White.copy(alpha = 0.45f),
+                tint = if (draftNote.isNotBlank()) panel.primaryCtaFg else panel.activeAccent.copy(alpha = 0.45f),
                 size = 15.dp,
                 contentDescription = "发送随笔",
             )
@@ -471,12 +474,8 @@ internal fun ColumnScope.NowPlayingCommentsPanel(
 
 @Composable
 private fun CommentRowItem(comment: CommentItemModel) {
-    var avatarBmp by remember(comment.avatarUrl) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(comment.avatarUrl) {
-        if (!comment.avatarUrl.isNullOrBlank()) {
-            avatarBmp = ArtworkCache.loadBitmapAndPalette(comment.avatarUrl, "cmt-${comment.id}").first
-        }
-    }
+    val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
+    val avatarBmp = rememberCachedArtwork(comment.avatarUrl, "cmt-${comment.id}", 40)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -487,12 +486,12 @@ private fun CommentRowItem(comment: CommentItemModel) {
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.16f)),
+                .background(panel.activeAccent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center,
         ) {
             if (avatarBmp != null) {
                 Image(
-                    bitmap = avatarBmp!!,
+                    bitmap = avatarBmp,
                     contentDescription = comment.nickname,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -500,7 +499,7 @@ private fun CommentRowItem(comment: CommentItemModel) {
             } else {
                 Text(
                     text = comment.nickname.take(1).uppercase().ifEmpty { "乐" },
-                    color = Color.White.copy(alpha = 0.90f),
+                    color = panel.activeAccent.copy(alpha = 0.90f),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -515,7 +514,7 @@ private fun CommentRowItem(comment: CommentItemModel) {
             ) {
                 Text(
                     text = comment.nickname,
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = panel.activeAccent.copy(alpha = 0.92f),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -526,10 +525,10 @@ private fun CommentRowItem(comment: CommentItemModel) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text("${comment.likedCount}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp, maxLines = 1, softWrap = false)
+                    Text("${comment.likedCount}", color = panel.secondaryInk, fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                     CodaSfIcon(
                         glyph = CodaSfGlyph.ThumbUp,
-                        tint = Color.White.copy(alpha = 0.56f),
+                        tint = panel.secondaryInk,
                         size = 12.5.dp,
                     )
                 }
@@ -537,7 +536,7 @@ private fun CommentRowItem(comment: CommentItemModel) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = comment.content,
-                color = Color.White.copy(alpha = 0.90f),
+                color = panel.activeAccent.copy(alpha = 0.90f),
                 fontSize = 13.5.sp,
                 lineHeight = 20.sp,
             )
@@ -545,7 +544,7 @@ private fun CommentRowItem(comment: CommentItemModel) {
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = comment.timeLabel,
-                    color = Color.White.copy(alpha = 0.44f),
+                    color = panel.secondaryInk,
                     fontSize = 11.sp,
                 )
             }

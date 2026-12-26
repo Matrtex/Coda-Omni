@@ -36,11 +36,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -49,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -358,12 +355,9 @@ private fun QueueSheetRow(
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var thumb by remember(song.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(song.coverUrl) {
-        if (!song.coverUrl.isNullOrBlank()) {
-            thumb = ArtworkCache.loadBitmapAndPalette(song.coverUrl, song.songKey).first
-        }
-    }
+    val thumb = dev.codaomni.android.ui.components.rememberCachedArtwork(
+        song.coverUrl, song.songKey, referer = song.coverReferer,
+    )
     val rowShape = IosSquircleShape(13.dp)
     Row(
         modifier = modifier
@@ -391,7 +385,7 @@ private fun QueueSheetRow(
         ) {
             if (thumb != null) {
                 Image(
-                    bitmap = thumb!!,
+                    bitmap = thumb,
                     contentDescription = song.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

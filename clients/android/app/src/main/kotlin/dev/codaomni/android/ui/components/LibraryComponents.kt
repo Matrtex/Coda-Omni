@@ -100,7 +100,7 @@ fun HorizontalPlaylistRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(playlists, key = { idx, pl -> "${pl.playlistKey}-$idx" }) { idx, pl ->
-            val thumb = rememberCachedArtwork(pl.coverUrl, pl.playlistKey)
+            val thumb = rememberCachedArtwork(pl.coverUrl, pl.playlistKey, 144)
             val shape = IosSquircleShape(14.dp)
             Column(
                 modifier = Modifier
@@ -208,7 +208,7 @@ fun AppleMusicEditorialRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(songs.take(16)) { idx, song ->
-            val thumb = rememberCachedArtwork(song.coverUrl, song.songKey, song.coverReferer)
+            val thumb = rememberCachedArtwork(song.coverUrl, song.songKey, 172, song.coverReferer)
             val shape = IosSquircleShape(16.dp)
             Column(
                 modifier = Modifier
@@ -305,7 +305,7 @@ fun AppleMusicSquareDiscoveryRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(songs.take(16)) { idx, song ->
-            val thumb = rememberCachedArtwork(song.coverUrl, song.songKey, song.coverReferer)
+            val thumb = rememberCachedArtwork(song.coverUrl, song.songKey, 138, song.coverReferer)
             val shape = IosSquircleShape(14.dp)
             Column(
                 modifier = Modifier
@@ -411,7 +411,7 @@ fun TrackItemRow(
     showSourceBadge: Boolean = false,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
-    val thumb = rememberCachedArtwork(song.coverUrl, song.songKey, song.coverReferer)
+    val thumb = rememberCachedArtwork(song.coverUrl, song.songKey, referer = song.coverReferer)
     val thumbShape = IosSquircleShape(10.dp)
     Column {
         Row(

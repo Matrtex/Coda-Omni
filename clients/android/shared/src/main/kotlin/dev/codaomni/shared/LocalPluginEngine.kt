@@ -212,9 +212,15 @@ class LocalPluginEngine(
         return runCatching { JSONObject(raw) }.getOrNull()
     }
 
+    internal fun audioScope(sourceId: String): String {
+        val session = loadAuthSession(sourceId) ?: return "guest"
+        return session.optCleanString("cacheScope").ifBlank { session.optCleanString("updatedAt") }
+    }
+
     private fun saveAuthSession(sourceId: String, credential: String, profile: JSONObject?, membership: JSONObject?) {
         val obj = JSONObject()
             .put("credential", credential)
+            .put("cacheScope", java.util.UUID.randomUUID().toString())
             .put("updatedAt", System.currentTimeMillis())
         if (profile != null) obj.put("profile", profile)
         if (membership != null) obj.put("membership", membership)

@@ -42,6 +42,8 @@ data class ResolvedAudioModel(
     val sourceName: String = "",
     val mimeType: String? = null,
     val catalog: TrackQualitiesModel? = null,
+    val cacheAllowed: Boolean = false,
+    val cacheAccountScope: String = "",
 ) {
     /** 手动切换只接受所选档位的完整流，旧插件可省略实际档位。 */
     fun qualitySwitchIssue(target: QualityTierOption): String? = when {

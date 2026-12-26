@@ -66,7 +66,6 @@ fun DiscoverScreen(
 
     onEnqueueNext: (SongModel) -> Unit,
 
-
     onOpenPlatforms: () -> Unit,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
@@ -286,6 +285,9 @@ fun DiscoverScreen(
                     }
                 }
             }
+        }
+        if (hasAny && feedState.discoverLoading) item("discover-tail") {
+            dev.codaomni.android.ui.components.LoadingTail(spec)
         }
         }
     }

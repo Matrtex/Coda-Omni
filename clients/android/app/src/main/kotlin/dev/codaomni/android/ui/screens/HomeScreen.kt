@@ -58,7 +58,6 @@ fun HomeScreen(
 
     onEnqueueNext: (SongModel) -> Unit,
 
-
     onOpenPlatforms: () -> Unit,
     onImportLocalAudio: () -> Unit,
 ) {

@@ -1,4 +1,4 @@
-// Android 极简 iOS / OriginOS 7 分组列表风格设置与关于页：清爽版本更新（支持应用内一键下载覆盖安装）、播控权限与可折叠设备详情。
+// 抽屉内的设置与关于页共用一层玻璃，分组仅用标题和细线分隔。
 
 package dev.codaomni.android.ui.screens
 
@@ -6,19 +6,18 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -47,14 +46,11 @@ import androidx.compose.ui.unit.sp
 import dev.codaomni.android.playback.OemMediaCompat
 import dev.codaomni.android.storage.ApkInstallLaunchResult
 import dev.codaomni.android.storage.AppUpdateInstaller
-import dev.codaomni.android.ui.components.CodaIcon
-import dev.codaomni.android.ui.components.CodaIconKind
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
-import dev.codaomni.android.ui.components.rememberPageBottomInset
 import dev.codaomni.shared.BridgeApiClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -100,8 +96,8 @@ fun SettingsScreen(
     var hasUpdate by remember { mutableStateOf(false) }
     var showCompatNotes by remember { mutableStateOf(false) }
 
-    val okGreen = if (isLight) Color(0xFF15803D) else Color(0xFF4ADE80)
-    val warnAmber = if (isLight) Color(0xFFD97706) else Color(0xFFFBBF24)
+    val okGreen = if (isLight) Color(0xFF0D622D) else Color(0xFF4ADE80)
+    val warnAmber = if (isLight) Color(0xFF854507) else Color(0xFFFBBF24)
 
     fun triggerApkInstall(file: File) {
         statusText = when (AppUpdateInstaller.launchApkInstall(context, file)) {
@@ -141,20 +137,23 @@ fun SettingsScreen(
             downloading = true
             downloadProgress = -1f
             statusText = "正在下载 v$latestVersion 安装包…"
-            val result = AppUpdateInstaller.downloadApk(context, downloadUrl) { done, total ->
-                val doneMb = done / (1024.0 * 1024.0)
-                val msg = if (total > 0L) {
-                    val totalMb = total / (1024.0 * 1024.0)
-                    val pct = ((done * 100L) / total).coerceIn(0L, 100L)
-                    downloadProgress = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                    String.format(Locale.US, "正在下载 %.1f / %.1f MB (%d%%)", doneMb, totalMb, pct)
-                } else {
-                    String.format(Locale.US, "正在下载 %.1f MB…", doneMb)
+            val result = try {
+                AppUpdateInstaller.downloadApk(context, downloadUrl) { done, total ->
+                    val doneMb = done / (1024.0 * 1024.0)
+                    val msg = if (total > 0L) {
+                        val totalMb = total / (1024.0 * 1024.0)
+                        val pct = ((done * 100L) / total).coerceIn(0L, 100L)
+                        downloadProgress = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        String.format(Locale.US, "正在下载 %.1f / %.1f MB (%d%%)", doneMb, totalMb, pct)
+                    } else {
+                        String.format(Locale.US, "正在下载 %.1f MB…", doneMb)
+                    }
+                    scope.launch(Dispatchers.Main) { if (downloading) statusText = msg }
                 }
-                scope.launch(Dispatchers.Main) { statusText = msg }
+            } finally {
+                downloading = false
             }
             withContext(Dispatchers.Main) {
-                downloading = false
                 result.onSuccess { file ->
                     downloadedApk = file
                     triggerApkInstall(file)
@@ -167,69 +166,16 @@ fun SettingsScreen(
 
     val scrollState = rememberScrollState()
     SyncLiquidGlassScroll(scrollState)
-    val bottomInset = rememberPageBottomInset()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(top = 8.dp, bottom = bottomInset),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+            .padding(top = 16.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 顶部精简品牌标识头：无开发术语堆积
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(IosSquircleShape(13.dp))
-                    .background(spec.surfaceCardBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                CodaIcon(kind = CodaIconKind.Library, tint = spec.foregroundInk, size = 22.dp, active = true)
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "Coda-Omni",
-                        color = spec.foregroundInk,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(IosSquircleShape(99.dp))
-                            .background(if (hasUpdate) okGreen.copy(alpha = 0.16f) else spec.surfaceCardBg)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = if (hasUpdate) "有新版本 v$latestVersion" else "v$installedVersion",
-                            color = if (hasUpdate) okGreen else spec.secondaryInk,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-                Text(
-                    text = statusText.ifBlank { "跨平台纯净无损音乐播放器" },
-                    color = spec.secondaryInk,
-                    fontSize = 12.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        if (statusText.isNotBlank()) {
+            Text(statusText, color = spec.secondaryInk, fontSize = 13.sp)
         }
 
         // 分组 1：应用更新与数据
@@ -314,10 +260,9 @@ fun SettingsScreen(
                 }
             }
 
-            HorizontalDivider(color = spec.dividerColor, thickness = 0.5.dp, modifier = Modifier.padding(start = 14.dp))
 
             SettingsActionRow(
-                label = "刷新歌单与推荐缓存",
+                label = "歌单与推荐",
                 value = "立即刷新",
                 spec = spec,
                 onClick = {
@@ -326,6 +271,8 @@ fun SettingsScreen(
                 },
             )
         }
+
+        MediaSettings(spec) { statusText = it }
 
         // 分组 2：系统播放与后台权限
         SettingsSectionGroup(title = "播放与系统权限", spec = spec) {
@@ -336,7 +283,6 @@ fun SettingsScreen(
                 showChevron = false,
                 onClick = null,
             )
-            HorizontalDivider(color = spec.dividerColor, thickness = 0.5.dp, modifier = Modifier.padding(start = 14.dp))
             SettingsActionRow(
                 label = "通知与锁屏播控",
                 value = if (notifGranted) "已开启" else "去开启",
@@ -344,7 +290,6 @@ fun SettingsScreen(
                 spec = spec,
                 onClick = { OemMediaCompat.openNotificationSettings(context) },
             )
-            HorizontalDivider(color = spec.dividerColor, thickness = 0.5.dp, modifier = Modifier.padding(start = 14.dp))
             SettingsActionRow(
                 label = "后台播放保活",
                 value = if (batteryOk) "已允许" else "去设置",
@@ -357,11 +302,9 @@ fun SettingsScreen(
         // 分组 3：关于与设备信息（简洁键值行，兼容说明默认折叠）
         SettingsSectionGroup(title = "关于", spec = spec) {
             SettingsActionRow(label = "系统环境", value = "${oemProfile.romName} · $abiText", spec = spec, showChevron = false, onClick = null)
-            HorizontalDivider(color = spec.dividerColor, thickness = 0.5.dp, modifier = Modifier.padding(start = 14.dp))
             SettingsActionRow(label = "开源许可", value = "PolyForm Noncommercial", spec = spec, showChevron = false, onClick = null)
-            HorizontalDivider(color = spec.dividerColor, thickness = 0.5.dp, modifier = Modifier.padding(start = 14.dp))
             SettingsActionRow(
-                label = "锁屏与状态栏播控说明",
+                label = "锁屏播控说明",
                 value = if (showCompatNotes) "收起" else "展开",
                 spec = spec,
                 onClick = { showCompatNotes = !showCompatNotes },
@@ -380,33 +323,26 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsSectionGroup(
+internal fun SettingsSectionGroup(
     title: String,
     spec: LiquidGlassSpec,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = IosSquircleShape(16.dp)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth()) {
         Text(
             text = title,
-            color = spec.mutedInk,
+            color = spec.secondaryInk,
             fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 6.dp),
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(bottom = 6.dp),
         )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(spec.surfaceCardBg)
-                .then(if (!spec.isLight) Modifier.border(0.7.dp, spec.surfaceBorder, shape) else Modifier),
-            content = content,
-        )
+        HorizontalDivider(color = spec.dividerColor, thickness = 0.5.dp)
+        content()
     }
 }
 
 @Composable
-private fun SettingsActionRow(
+internal fun SettingsActionRow(
     label: String,
     value: String,
     spec: LiquidGlassSpec,
@@ -418,26 +354,25 @@ private fun SettingsActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .heightIn(min = 48.dp).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
             text = label,
             color = spec.foregroundInk,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Text(
+            modifier = Modifier.widthIn(max = 118.dp),
             text = value,
             color = valueColor,
             fontSize = 12.5.sp,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
         if (showChevron && onClick != null) {

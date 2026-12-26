@@ -108,7 +108,7 @@ class AlbumSearchBarTest {
                 session = remember { SearchSession() }, activeSongKey = null, activePlaylistKey = null,
                 isPlaying = false, isLight = false, onSearch = { submitted.add(query.value) },
                 onClearSearch = { query.value = "" }, onPlayList = { _, _, _ -> },
-                onTogglePlayPause = {}, onEnqueueNext = {}, onAddToQueue = {}, onShowToast = {},
+                onEnqueueNext = {}, onShowToast = {},
             )
         }
         val input = rule.onNode(hasSetTextAction())
@@ -140,8 +140,8 @@ class AlbumSearchBarTest {
                 keyword = "样本", onKeywordChange = {}, selectedSourceId = "aggregate",
                 onSelectSourceId = {}, session = session, activeSongKey = null, activePlaylistKey = null,
                 isPlaying = false, isLight = false, onSearch = {}, onClearSearch = {},
-                onPlayList = { _, _, _ -> }, onTogglePlayPause = {}, onEnqueueNext = {},
-                onAddToQueue = {}, onShowToast = {},
+                onPlayList = { _, _, _ -> }, onEnqueueNext = {},
+                onShowToast = {},
             )
         }
         rule.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("单曲"))).performScrollToIndex(12)
@@ -166,7 +166,7 @@ class AlbumSearchBarTest {
         rule.setContent {
             if (open.value) {
                 Box(Modifier.width(400.dp).height(260.dp).testTag("flow")) {
-                    LandscapePlaylistCoverFlow(queue, active.value, art.value, false, {}) { active.value = it }
+                    LandscapePlaylistCoverFlow(queue, active.value, art.value, {}) { active.value = it }
                 }
             }
         }

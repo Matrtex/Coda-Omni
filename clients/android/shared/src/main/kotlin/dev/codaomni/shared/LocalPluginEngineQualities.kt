@@ -10,6 +10,14 @@ import java.io.File
 internal fun JSONObject.resolvedQualityId(requested: String): String =
     optCleanString("quality").ifBlank { optCleanString("qualityId", requested) }
 
+// 不从请求档位或成功播放推断缓存许可，旧插件未明确声明时只允许在线播放。
+internal fun JSONObject.permitsAudioCache(): Boolean {
+    val flags = listOf("cacheAllowed", "allowCache", "cacheable").filter { has(it) }
+    return flags.isNotEmpty() && flags.all { opt(it) == true } &&
+        resolvedQualityId("").isNotBlank() && !isTrialAudio() &&
+        !optBoolean("drm") && !optBoolean("preview") && !optBoolean("unavailable")
+}
+
 internal fun JSONObject.isTrialAudio(): Boolean =
     optBoolean("isTrial", false) || optBoolean("trial", false) || optBoolean("isPreview", false) ||
         optString("status") == "trial_only" || optString("reason") == "trial_only"

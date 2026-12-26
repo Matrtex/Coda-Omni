@@ -14,6 +14,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import dev.codaomni.android.storage.MediaDiskCache
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -56,52 +64,125 @@ data class FluidColors(
 object ArtworkCache {
     private const val BROWSER_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
-    private val memoryCache = LruCache<String, Bitmap>(160)
+    private val memoryCache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 8).coerceIn(8L shl 20, 48L shl 20).toInt(),
+    ) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+    private val requests = SharedRequests<Bitmap?>(CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    private val visible = Semaphore(4)
+    private val background = Semaphore(2)
+    private const val MAX_FILE = 12L * 1024 * 1024
+    private lateinit var disk: MediaDiskCache
 
-    fun getCachedBitmap(urlString: String?): Bitmap? =
-        if (urlString.isNullOrBlank()) null else memoryCache.get(urlString)
+    @Synchronized
+    fun initialize(cacheDir: File) {
+        if (!::disk.isInitialized) disk = MediaDiskCache(File(cacheDir, "artwork"), 96L shl 20)
+    }
 
-    fun getCachedImageBitmap(urlString: String?): ImageBitmap? =
-        getCachedBitmap(urlString)?.asImageBitmap()
+    fun getCachedBitmap(url: String?, referer: String? = null, size: Int = 1024): Bitmap? =
+        url?.let { memoryCache.get(artworkKey(it, referer, size)) }
+
+    fun preview(url: String?, referer: String?): Bitmap? {
+        if (url.isNullOrBlank()) return null
+        for (size in listOf(1024, 768, 512, 256, 160, 96)) {
+            getCachedBitmap(url, referer, size)?.let { return it }
+        }
+        return null
+    }
+
+    private fun decode(input: java.io.FileInputStream, size: Int, preview: ((Bitmap) -> Unit)?): Bitmap? = input.use {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeStream(it, null, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+        options.inJustDecodeBounds = false
+        val sample = sampleSize(options.outWidth, options.outHeight, size)
+        if (preview != null && maxOf(options.outWidth, options.outHeight) > 320) {
+            options.inSampleSize = sampleSize(options.outWidth, options.outHeight, 160)
+            it.channel.position(0)
+            BitmapFactory.decodeStream(it, null, options)?.let(preview)
+        }
+        options.inSampleSize = sample
+        it.channel.position(0)
+        BitmapFactory.decodeStream(it, null, options)
+    }
+
+    private fun load(url: String, referer: String?, size: Int, key: String, preview: ((Bitmap) -> Unit)?): Bitmap? {
+        if (url.startsWith("file://", true)) {
+            return decode(File(android.net.Uri.parse(url).path ?: return null).inputStream(), size, preview)
+        }
+        disk.open(key)?.let {
+            runCatching { decode(it, size, preview) }.getOrNull()?.let { bitmap -> return bitmap }
+            disk.discard(key)
+        }
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8_000
+            readTimeout = 10_000
+            useCaches = false
+            setRequestProperty("User-Agent", BROWSER_UA)
+            if (!referer.isNullOrBlank()) setRequestProperty("Referer", referer)
+        }
+        try {
+            if (conn.responseCode != 200 || conn.contentLengthLong > MAX_FILE) return null
+            val entry = disk.begin(key, -1, MAX_FILE) ?: return null
+            try {
+                conn.inputStream.use { source ->
+                    val sink = object : java.io.OutputStream() {
+                        override fun write(b: Int) = entry.append(byteArrayOf(b.toByte()), 0, 1)
+                        override fun write(b: ByteArray, off: Int, len: Int) = entry.append(b, off, len)
+                    }
+                    sink.buffered().use { stripEmptyApp1(source, it) }
+                }
+                if (!entry.seal()) return null
+                val decoded = decode(entry.file.inputStream(), size, preview) ?: return null
+                if (!conn.getHeaderField("Cache-Control").orEmpty().contains("no-store", true)) entry.publish()
+                return decoded
+            } finally {
+                entry.abort()
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    suspend fun bitmap(
+        url: String?,
+        referer: String?,
+        size: Int,
+        playback: Boolean = false,
+        wall: Boolean = false,
+        onPreview: ((Bitmap) -> Unit)? = null,
+    ): Bitmap? {
+        if (url.isNullOrBlank()) return null
+        val key = artworkKey(url, referer, size)
+        memoryCache.get(key)?.let { return it }
+        return requests.await(key) {
+            fun fetch(): Bitmap? = memoryCache.get(key) ?: load(url, referer, size, key, onPreview)?.also { memoryCache.put(key, it) }
+            try {
+                when {
+                    playback -> fetch()
+                    wall -> background.withPermit { fetch() }
+                    else -> visible.withPermit { fetch() }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
 
     suspend fun loadBitmapAndPalette(
         urlString: String?,
         seedKey: String,
         referer: String? = null,
-    ): Pair<ImageBitmap?, FluidColors> =
-        withContext(Dispatchers.IO) {
-            if (urlString.isNullOrBlank()) {
-                return@withContext (null to FluidColors.seeded(seedKey))
-            }
-            memoryCache.get(urlString)?.let { cached ->
-                return@withContext (cached.asImageBitmap() to extractColors(cached, seedKey))
-            }
-            val downloaded = runCatching {
-                if (urlString.startsWith("file://", ignoreCase = true)) {
-                    val file = File(urlString.removePrefix("file://"))
-                    if (!file.isFile) return@runCatching null
-                    return@runCatching BitmapFactory.decodeFile(file.absolutePath)
-                }
-                val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8_000
-                    readTimeout = 10_000
-                    setRequestProperty("User-Agent", BROWSER_UA)
-                    if (!referer.isNullOrBlank()) {
-                        setRequestProperty("Referer", referer)
-                    }
-                }
-                try {
-                    if (conn.responseCode !in 200..299) return@runCatching null
-                    val bytes = conn.inputStream.use { it.readBytes() }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                } finally {
-                    conn.disconnect()
-                }
-            }.getOrNull() ?: return@withContext (null to FluidColors.seeded(seedKey))
-
-            memoryCache.put(urlString, downloaded)
-            downloaded.asImageBitmap() to extractColors(downloaded, seedKey)
-        }
+        size: Int = 160,
+        playback: Boolean = false,
+        onPreview: ((Bitmap) -> Unit)? = null,
+    ): Pair<ImageBitmap?, FluidColors> = withContext(Dispatchers.Default) {
+        val image = bitmap(urlString, referer, size, playback, onPreview = onPreview)
+        image?.asImageBitmap() to (image?.let { extractColors(it, seedKey) } ?: FluidColors.seeded(seedKey))
+    }
 
     /** 1:1 对齐 core/src/color/palette.ts：4-bit 桶量化 + 饱和度/中间亮度鲜活加权 + RGB 距离 >= 42 去重。 */
     private fun extractColors(bitmap: Bitmap, seedKey: String): FluidColors {
@@ -219,12 +300,21 @@ object ArtworkCache {
 
 /** 同步首帧命中内存缓存的封面加载器：返回详情页或切 Tab 时零灰块闪烁。 */
 @Composable
-fun rememberCachedArtwork(urlString: String?, seedKey: String, referer: String? = null): ImageBitmap? {
-    var bmp by remember(urlString) { mutableStateOf(ArtworkCache.getCachedImageBitmap(urlString)) }
-    LaunchedEffect(urlString, referer) {
-        if (bmp == null && !urlString.isNullOrBlank()) {
-            bmp = ArtworkCache.loadBitmapAndPalette(urlString, seedKey, referer).first
-        }
+fun rememberCachedArtwork(
+    urlString: String?,
+    seedKey: String,
+    targetDp: Int = 56,
+    referer: String? = null,
+    wall: Boolean = false,
+): ImageBitmap? {
+    val px = with(LocalDensity.current) { targetDp.dp.roundToPx() }
+    val size = listOf(96, 160, 256, 512, 768, 1024, 1536).firstOrNull { it >= px } ?: 1536
+    var bmp by remember(urlString, referer, size) {
+        mutableStateOf((ArtworkCache.getCachedBitmap(urlString, referer, size)
+            ?: ArtworkCache.preview(urlString, referer))?.asImageBitmap())
+    }
+    LaunchedEffect(urlString, referer, size, seedKey) {
+        ArtworkCache.bitmap(urlString, referer, size, wall = wall)?.let { bmp = it.asImageBitmap() }
     }
     return bmp
 }

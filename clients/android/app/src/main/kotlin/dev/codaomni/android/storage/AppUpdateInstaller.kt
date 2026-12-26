@@ -3,6 +3,8 @@
 package dev.codaomni.android.storage
 
 import android.content.Context
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -82,6 +84,7 @@ object AppUpdateInstaller {
                 activeConn.inputStream.use { input ->
                     FileOutputStream(partFile).use { output ->
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val read = input.read(buf)
                             if (read <= 0) break
                             output.write(buf, 0, read)
@@ -97,7 +100,7 @@ object AppUpdateInstaller {
                 }
                 onProgress(downloaded, totalBytes)
 
-                if (downloaded < MIN_VALID_APK_BYTES || !hasZipMagic(partFile)) {
+                if ((totalBytes > 0 && downloaded != totalBytes) || downloaded < MIN_VALID_APK_BYTES || !hasZipMagic(partFile)) {
                     partFile.delete()
                     error("下载到的文件不是有效的 Android APK 安装包")
                 }

@@ -17,7 +17,8 @@ internal fun AlbumItemModel.target() = DetailTarget(sourceId, id, name, DetailKi
 internal fun PlaylistItemModel.target() = DetailTarget(sourceId, id, name, DetailKind.PLAYLIST, coverUrl, count = trackCount)
 
 internal class DetailRows(val target: DetailTarget, bridge: BridgeApiClient) {
-    private val reader = DetailReader(bridge, target)
+    private val bridge = bridge
+    private var reader = DetailReader(bridge, target)
     private val mutex = Mutex()
     var meta by mutableStateOf<DetailPage?>(null)
         private set
@@ -48,6 +49,17 @@ internal class DetailRows(val target: DetailTarget, bridge: BridgeApiClient) {
         } catch (_: Exception) {
             // 补图失败时保留已加载的作品与分页位置。
         }
+    }
+
+    suspend fun retryEmpty() {
+        mutex.withLock {
+            if (songs.isNotEmpty() || albums.isNotEmpty() || (next == 0 && !error)) return
+            reader = DetailReader(bridge, target)
+            meta = null
+            error = false
+            next = 0
+        }
+        load(0)
     }
 
     suspend fun load(offset: Int) = mutex.withLock {

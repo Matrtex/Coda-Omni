@@ -1,4 +1,4 @@
-// Android「我的」极简个人中心主视图：清爽身份条、三宫格个人音乐资产（喜欢/最近/本地）与歌单优先展示，平台与设置收敛至右上角小图标跳转屏。
+// 个人中心展示账号、音乐资产与歌单，系统设置统一由主界面抽屉承载。
 
 package dev.codaomni.android.ui.screens
 
@@ -56,7 +56,6 @@ import dev.codaomni.android.ui.components.ProfileIdentityStrip
 import dev.codaomni.android.ui.components.ProfilePlaylistListRow
 import dev.codaomni.android.ui.components.ProfileQuickAssetStrip
 import dev.codaomni.android.ui.components.ProfileSubpage
-import dev.codaomni.android.ui.components.ProfileSubpageHeader
 import dev.codaomni.android.ui.components.ProfileTrackCollectionSubpage
 import dev.codaomni.android.ui.components.SyncLiquidGlassScroll
 import dev.codaomni.android.ui.components.rememberPageScrollPadding
@@ -175,14 +174,6 @@ fun PlatformsScreen(
             label = "profileSubpageNav",
         ) { subpage ->
             when (subpage) {
-                ProfileSubpage.SETTINGS -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        ProfileSubpageHeader(title = "设置与关于", isLight = isLight, spec = spec, onBack = { onChangeSubpage(ProfileSubpage.NONE) })
-                        SettingsScreen(bridge = bridge, isLight = isLight, onRefreshBridge = onRefreshAll)
-                    }
-                    return@AnimatedContent
-                }
-
                 ProfileSubpage.LIKED -> {
                     var count by remember(listing) { mutableStateOf(50) }
                     val visible = remember(listing, count) { listing.visible(count) }

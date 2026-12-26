@@ -1,0 +1,28 @@
+// 对黑白封面叠加静态回退和实时模糊蒙层，验证正文与次级正文均达到 4.5:1。
+package dev.codaomni.android.ui.components
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GlassContrastTest {
+    @Test
+    fun bothThemesRemainReadableOnExtremeCovers() {
+        for (spec in listOf(LiquidGlassSpec.Light, LiquidGlassSpec.Dark)) {
+            val veil = spec.pageCanvas.copy(alpha = 0.78f)
+            for (fill in listOf(spec.fallbackFillTop, spec.fallbackFillBottom, veil)) {
+                for (cover in listOf(Color.White, Color.Black)) {
+                    val ground = fill.compositeOver(cover)
+                    for (ink in listOf(spec.foregroundInk, spec.secondaryInk, spec.mutedInk)) {
+                        val a = ink.compositeOver(ground).luminance()
+                        val b = ground.luminance()
+                        val ratio = (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
+                        assertTrue("light=${spec.isLight} ink=$ink ratio=$ratio", ratio >= 4.5f)
+                    }
+                }
+            }
+        }
+    }
+}

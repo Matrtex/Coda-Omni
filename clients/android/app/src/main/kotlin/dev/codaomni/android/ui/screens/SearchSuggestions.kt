@@ -32,7 +32,10 @@ internal fun SearchSuggestions(
 ) {
     var suggestions by remember(keyword, hot) { mutableStateOf(emptyList<String>()) }
     val likes = feed.library.likes
-    val playlists = feed.library.playlists
+    val localLists = dev.codaomni.android.LocalActions.current?.store?.lists.orEmpty()
+    val playlists = feed.library.playlists + localLists.map {
+        dev.codaomni.shared.PlaylistItemModel(it.id, name = it.title, isCloud = false)
+    }
     LaunchedEffect(keyword, hot, likes, playlists, tracks.size, feed.cachedSearch, feed.homeBundle) {
         if (keyword.isBlank()) return@LaunchedEffect
         delay(SUGGEST_DELAY_MS)
@@ -41,7 +44,7 @@ internal fun SearchSuggestions(
         val cache = feed.cachedSearch + home.albums.map { it.name } + feed.discoverArtists.map { it.name }
         val history = feed.history
         suggestions = withContext(Dispatchers.Default) {
-            localSuggestions(keyword, history, hot, local + likes + home.tracks, playlists + home.playlists, cache)
+            localSuggestions(keyword, history, hot, local + likes + home.tracks + localLists.flatMap { it.songs }, playlists + home.playlists, cache)
         }
     }
     val visible = if (keyword.isBlank()) hot.distinct() else suggestions

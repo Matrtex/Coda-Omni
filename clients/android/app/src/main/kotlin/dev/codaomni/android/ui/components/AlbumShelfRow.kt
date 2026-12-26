@@ -57,7 +57,7 @@ fun HorizontalAlbumRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         itemsIndexed(albums.distinctBy { it.albumKey }, key = { _, al -> al.albumKey }) { _, album ->
-            val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey)
+            val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey, 156)
             val pf = platformLookup[album.sourceId]
             val badgeLabel = pf?.shortName?.ifBlank { pf.name } ?: album.sourceId
             val shape = IosSquircleShape(14.dp)

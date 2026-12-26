@@ -21,21 +21,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.codaomni.android.ui.components.ArtworkCache
+import dev.codaomni.android.ui.components.rememberCachedArtwork
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
@@ -59,6 +56,7 @@ fun HomePlaylistDetail(
     isLight: Boolean,
     backLabel: String = "返回主页",
     onBack: () -> Unit,
+    onRetry: () -> Unit,
     onPlayAll: () -> Unit,
     onAddAllToQueue: () -> Unit,
     onPlayTrackIndex: (Int) -> Unit,
@@ -67,12 +65,7 @@ fun HomePlaylistDetail(
     tail: @Composable () -> Unit,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
-    var coverBmp by remember(playlist.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(playlist.coverUrl) {
-        if (!playlist.coverUrl.isNullOrBlank()) {
-            coverBmp = ArtworkCache.loadBitmapAndPalette(playlist.coverUrl, playlist.playlistKey, referer).first
-        }
-    }
+    val coverBmp = rememberCachedArtwork(playlist.coverUrl, playlist.playlistKey, 256, referer)
 
     val listState = dev.codaomni.android.ui.components.rememberPersistentLazyListState("playlist:${playlist.playlistKey}")
     SyncLiquidGlassScroll(listState)
@@ -146,7 +139,7 @@ fun HomePlaylistDetail(
                     ) {
                         if (coverBmp != null) {
                             Image(
-                                bitmap = coverBmp!!,
+                                bitmap = coverBmp,
                                 contentDescription = playlist.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
@@ -241,17 +234,17 @@ fun HomePlaylistDetail(
         if (playlist.copywriter.isNotBlank()) item {
             Text(playlist.copywriter, color = spec.secondaryInk, fontSize = 12.sp, maxLines = 3)
         }
-        if (loading) {
+        if (loading && tracks.isEmpty()) {
             item(key = "playlist-loading") {
                 TrackListSkeleton(count = 7, isLight = isLight, modifier = Modifier.padding(top = 6.dp))
             }
         } else if (tracks.isEmpty()) {
             item(key = "playlist-empty") {
                 Text(
-                    text = "暂未获取到该歌单曲目，请检查网络连接或对应平台账号状态。",
+                    text = "暂未获取到该歌单曲目，请检查账号后点按重试。",
                     color = spec.secondaryInk,
                     fontSize = 13.sp,
-                    modifier = Modifier.padding(vertical = 24.dp, horizontal = 6.dp),
+                    modifier = Modifier.clickable(onClick = onRetry).padding(vertical = 24.dp, horizontal = 6.dp),
                 )
             }
         } else {

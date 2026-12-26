@@ -15,12 +15,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.platform.LocalDensity
+import dev.codaomni.android.ui.components.LocalForeground
+import dev.codaomni.android.ui.components.LocalMotion
+import dev.codaomni.android.ui.components.LocalGlassSpec
+import dev.codaomni.android.ui.components.rememberVisualPolicy
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Surface
@@ -39,7 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -49,15 +56,19 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import dev.codaomni.android.playback.OemMediaCompat
+import dev.codaomni.android.playback.PlayedAudioCache
+import dev.codaomni.shared.LocalDiagnostics
+import dev.codaomni.shared.DiagnosticEvent
 import dev.codaomni.android.playback.rememberPlaybackCoordinator
 import dev.codaomni.android.storage.AndroidLocalStore
+import dev.codaomni.android.ui.components.AppNavigationDrawer
 import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.CenterLiquidToast
 import dev.codaomni.android.ui.components.CodaIconKind
 import dev.codaomni.android.ui.components.FloatingMiniPlayer
 import dev.codaomni.android.ui.components.LiquidDockItem
 import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
-import dev.codaomni.android.ui.components.LiquidGlassFloatingDock
+import dev.codaomni.android.ui.components.LiquidGlassDock
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.LocalBackdropScrollNotifier
 import dev.codaomni.android.ui.components.LocalImmersiveHeroSetter
@@ -74,16 +85,11 @@ import dev.codaomni.android.ui.screens.SearchScreen
 import dev.codaomni.shared.BridgeApiClient
 import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PluginSummaryModel
-import dev.codaomni.shared.SearchBundleResult
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.withLibraryLoader
-import dev.codaomni.shared.aggregateSearchBundleStreaming
 import dev.codaomni.shared.fetchAuthSummaryOrNull
 import dev.codaomni.shared.fetchPlaylistSummary
 import dev.codaomni.shared.isDeviceAudio
-import dev.codaomni.shared.ranked
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -93,6 +99,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        ArtworkCache.initialize(cacheDir)
+        PlayedAudioCache.initialize(this)
         captureAudioIntent(intent)
         setContent {
             Surface(modifier = Modifier.fillMaxSize(), color = LiquidGlassSpec.Dark.pageCanvas) {
@@ -127,11 +136,12 @@ private fun CodaOmniAndroidApp(
     val scope = rememberCoroutineScope()
     val localStore = remember { AndroidLocalStore(context) }
     val bridge = remember { BridgeApiClient(initialBaseUrl = localStore.loadBridgeUrl(), storage = localStore) }
-    val playback = rememberPlaybackCoordinator(context, bridge, localStore)
+    val (foreground, eco) = rememberVisualPolicy()
 
     var activeTab by remember { mutableStateOf("home") }
     var profileSubpage by remember { mutableStateOf(ProfileSubpage.NONE) }
     var nowPlayingOpen by remember { mutableStateOf(false) }
+    val playback = rememberPlaybackCoordinator(context, bridge, localStore, foreground, eco, nowPlayingOpen)
     var queueSheetOpen by remember { mutableStateOf(false) }
     var miniPlayerExpanded by remember { mutableStateOf(true) }
     var isDarkTheme by remember { mutableStateOf(localStore.loadDarkTheme(true)) }
@@ -148,7 +158,6 @@ private fun CodaOmniAndroidApp(
     val search = remember { SearchSession() }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var authPlatforms by remember { mutableStateOf<List<PlatformAccountModel>>(emptyList()) }
-    var headerAvatarBmp by remember { mutableStateOf<ImageBitmap?>(null) }
 
     val localTracks = remember {
         mutableStateListOf<SongModel>().apply {
@@ -180,6 +189,7 @@ private fun CodaOmniAndroidApp(
     val loggedInAccount = remember(authPlatforms) { authPlatforms.firstOrNull { it.enabled && it.loggedIn } }
 
     LaunchedEffect(activeTab) {
+        if (activeTab != "search") search.cancel()
         immersiveHeroActive = false
         if (activeTab != "plugins") profileSubpage = ProfileSubpage.NONE
     }
@@ -194,14 +204,9 @@ private fun CodaOmniAndroidApp(
         }
     }
 
-    LaunchedEffect(loggedInAccount?.avatarUrl, loggedInAccount?.sourceId) {
-        val url = loggedInAccount?.avatarUrl
-        headerAvatarBmp = if (!url.isNullOrBlank()) {
-            ArtworkCache.loadBitmapAndPalette(url, "header-avatar-${loggedInAccount.sourceId}").first
-        } else {
-            null
-        }
-    }
+    val headerAvatarBmp = dev.codaomni.android.ui.components.rememberCachedArtwork(
+        loggedInAccount?.avatarUrl, "header-avatar-${loggedInAccount?.sourceId}", 48,
+    )
 
     suspend fun refreshEngineData(
         forceRefresh: Boolean = false,
@@ -211,6 +216,7 @@ private fun CodaOmniAndroidApp(
         val refreshId = ++refreshNonce
         val ticket = library.beginSync(changedSource, resetAccounts)
         if (changedSource != null || resetAccounts) {
+            PlayedAudioCache.invalidate()
             feedState.clearAccountCaches()
             search.reset()
             authPlatforms = emptyList()
@@ -223,7 +229,9 @@ private fun CodaOmniAndroidApp(
                 feedState.home.unavailable()
                 return
             }
+            val started = System.nanoTime()
             val nextPlatforms = bridge.fetchAuthSummaryOrNull()
+            LocalDiagnostics.record(DiagnosticEvent.AUTH_SUMMARY, online, started)
             if (refreshId != refreshNonce) return
             if (nextPlatforms == null) {
                 feedState.home.unavailable()
@@ -232,14 +240,17 @@ private fun CodaOmniAndroidApp(
             if (authPlatforms.isNotEmpty() &&
                 !sameHomeAccounts(authPlatforms, nextPlatforms)
             ) {
+                PlayedAudioCache.invalidate()
                 feedState.clearAccountCaches()
                 search.reset()
             }
             bridgeOnline = online
+            if (nextPlatforms.any { it.loggedIn }) LocalDiagnostics.record(DiagnosticEvent.LOGIN_SUCCESS, online)
             authPlatforms = nextPlatforms
             coroutineScope {
                 launch {
-                    val nextPlugins = if (online) bridge.listPlugins() else emptyList()
+                    val nextPlugins = bridge.listPlugins()
+                    nextPlugins.forEach { LocalDiagnostics.record(DiagnosticEvent.PLUGIN, online, version = it.version) }
                     if (refreshId == refreshNonce) {
                         plugins.clear()
                         plugins.addAll(nextPlugins)
@@ -307,291 +318,266 @@ private fun CodaOmniAndroidApp(
         backdropHost.notifyChanged()
     }
 
-    CompositionLocalProvider(LocalActions provides actions) {
-    Box(modifier = Modifier.fillMaxSize().background(spec.pageCanvas)) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithContent {
-                    rootCaptureLayer.record { this@drawWithContent.drawContent() }
-                    drawLayer(rootCaptureLayer)
-                },
-        ) {
-            // 全屏通顶通底页面内容层：移除底部 148dp 硬裁切，让所有卡片与曲目自然穿行于悬浮液态玻璃胶囊之下
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(spec.pageCanvas)
-                    .onGloballyPositioned { coords ->
-                        backdropHost.originInRoot = coords.positionInRoot()
-                        backdropHost.sizePx = coords.size
-                    }
-                    .drawWithContent {
-                        pageBackdropLayer.record { this@drawWithContent.drawContent() }
-                        drawLayer(pageBackdropLayer)
-                    },
-            ) {
-                CompositionLocalProvider(
-                    LocalBackdropScrollNotifier provides { backdropHost.notifyChanged() },
-                    LocalImmersiveHeroSetter provides { immersiveHeroActive = it },
-                    LocalScrollPositionRegistry provides feedState.scrollRegistry,
+    AppNavigationDrawer(
+        spec = spec,
+        backdrop = backdropHost.takeIf { foreground && !eco },
+        bridge = bridge,
+        onRefresh = { scope.launch { refreshEngineData(forceRefresh = true) } },
+        onNavigate = { destination ->
+            navigation.stack.clear()
+            activeTab = "plugins"
+            profileSubpage = destination
+        },
+    ) { openDrawer, drawerVisible ->
+        val pageMotion = foreground && !eco && !nowPlayingOpen && !queueSheetOpen && !drawerVisible
+        val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val safeSides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+        Box(modifier = Modifier.fillMaxSize().background(spec.pageCanvas)) {
+            CompositionLocalProvider(LocalActions provides actions, LocalForeground provides foreground, LocalGlassSpec provides spec, LocalMotion provides pageMotion) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            rootCaptureLayer.record { this@drawWithContent.drawContent() }
+                            drawLayer(rootCaptureLayer)
+                        },
                 ) {
+                    // 页面可滚动至玻璃栏后方，横屏侧边避让系统触区。
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = if (immersiveHeroActive || activeTab == "search") 0.dp else 18.dp),
+                            .background(spec.pageCanvas)
+                            .onGloballyPositioned { coords ->
+                                backdropHost.originInRoot = coords.positionInRoot()
+                                backdropHost.sizePx = coords.size
+                            }
+                            .drawWithContent {
+                                pageBackdropLayer.record { this@drawWithContent.drawContent() }
+                                drawLayer(pageBackdropLayer)
+                            },
                     ) {
-            when (activeTab) {
-                "discover" -> DiscoverScreen(
-                    bridge = bridge,
-                    feedState = feedState,
-                    listState = discoverListState,
-                    authPlatforms = authPlatforms,
-                    activeSongKey = playback.currentSong?.songKey,
-                    activePlaylistKey = playback.activePlaylistKey,
-                    isPlaying = playback.isPlaying,
-                    isLight = isLight,
-                    onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
+                        CompositionLocalProvider(
+                            LocalBackdropScrollNotifier provides if (pageMotion) backdropHost::notifyChanged else null,
+                            LocalImmersiveHeroSetter provides { immersiveHeroActive = it },
+                            LocalScrollPositionRegistry provides feedState.scrollRegistry,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .windowInsetsPadding(safeSides).imePadding()
+                                    .padding(horizontal = if (immersiveHeroActive || activeTab == "search") 0.dp else 18.dp),
+                            ) {
+                                when (activeTab) {
+                                    "discover" -> DiscoverScreen(
+                                        bridge = bridge,
+                                        feedState = feedState,
+                                        listState = discoverListState,
+                                        authPlatforms = authPlatforms,
+                                        activeSongKey = playback.currentSong?.songKey,
+                                        activePlaylistKey = playback.activePlaylistKey,
+                                        isPlaying = playback.isPlaying,
+                                        isLight = isLight,
+                                        onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
+                                        onEnqueueNext = { song -> playback.enqueueNext(song) },
+                                        onOpenPlatforms = { activeTab = "plugins" },
+                                    )
 
-                    onEnqueueNext = { song -> playback.enqueueNext(song) },
+                                    "search" -> SearchScreen(
+                                        bridge = bridge,
+                                        feedState = feedState,
+                                        authPlatforms = authPlatforms,
+                                        localTracks = localTracks,
+                                        keyword = searchKeyword,
+                                        onKeywordChange = {
+                                            if (it != searchKeyword) search.reset()
+                                            searchKeyword = it
+                                        },
+                                        selectedSourceId = searchSourceId,
+                                        onSelectSourceId = {
+                                            if (it != searchSourceId) search.reset()
+                                            searchSourceId = it
+                                        },
+                                        session = search,
+                                        activeSongKey = playback.currentSong?.songKey,
+                                        activePlaylistKey = playback.activePlaylistKey,
+                                        isPlaying = playback.isPlaying,
+                                        isLight = isLight,
+                                        onShowToast = playback::showToast,
+                                        onSearch = { targetSource ->
+                                            search.search(searchKeyword, targetSource, localTracks, scope,
+                                                bridge, feedState, authPlatforms, actions.store.lists)
+                                        },
+                                        onClearSearch = { search.reset(); searchKeyword = "" },
+                                        onPlayList = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
+                                        onEnqueueNext = { song -> playback.enqueueNext(song) },
+                                    )
 
+                                    "plugins" -> PlatformsScreen(
+                                        bridge = bridge,
+                                        feedState = feedState,
+                                        initialPlatforms = authPlatforms,
+                                        activeSubpage = profileSubpage,
+                                        onChangeSubpage = { profileSubpage = it },
+                                        bridgeUrlInput = bridgeUrlInput,
+                                        onBridgeUrlChange = { bridgeUrlInput = it },
+                                        onConnectBridge = {
+                                            feedState.catalogRevision++
+                                            feedState.hubCatalog = dev.codaomni.shared.BootstrapCatalogModel(false)
+                                            feedState.download = null
+                                            bridge.baseUrl = bridgeUrlInput
+                                            localStore.saveBridgeUrl(bridgeUrlInput)
+                                            scope.launch {
+                                                refreshEngineData(forceRefresh = true, resetAccounts = true)
+                                                playback.showToast(when {
+                                                    bridgeOnline -> "已连接自托管 Bridge"
+                                                    bridge.hasConfiguredBridge -> "Bridge 不可达，当前使用端上直连"
+                                                    else -> "已切换回端上直连模式"
+                                                })
+                                            }
+                                        },
+                                        plugins = plugins,
+                                        localTracks = localTracks,
+                                        recentTracks = remember(playback.records.size) { playback.records.map { it.song }.distinctBy { it.songKey } },
+                                        activeSongKey = playback.currentSong?.songKey,
+                                        activePlaylistKey = playback.activePlaylistKey,
+                                        isPlaying = playback.isPlaying,
+                                        syncStatus = syncStatus,
+                                        loggedInAccount = loggedInAccount,
+                                        headerAvatarBmp = headerAvatarBmp,
+                                        isLight = isLight,
+                                        onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
+                                        onEnqueueNext = { song -> playback.enqueueNext(song) },
+                                        onStatusMessage = { msg -> syncStatus = msg; playback.showToast(msg) },
+                                        onAuthChanged = { source ->
+                                            scope.launch { refreshEngineData(true, changedSource = source, resetAccounts = source == null) }
+                                        },
+                                        onImportLocalAudio = importLocalAudio,
+                                        onRefreshAll = { scope.launch { refreshEngineData(forceRefresh = true) } },
+                                        onPushSync = {
+                                            scope.launch {
+                                                val msg = if (bridge.pushSyncSnapshot(library.local)) "已推送 ${library.local.size} 首本机收藏" else "需先连接自托管 Bridge 服务才可跨端同步"
+                                                syncStatus = msg; playback.showToast(msg)
+                                            }
+                                        },
+                                        onPullSync = {
+                                            scope.launch {
+                                                val refreshId = refreshNonce
+                                                val pulled = bridge.pullSyncLikedSongs()
+                                                if (refreshId != refreshNonce) return@launch
+                                                val msg = "已合并 ${library.importLocal(pulled)} 首至本机收藏"
+                                                syncStatus = msg; playback.showToast(msg)
+                                            }
+                                        },
+                                        onInstallPluginUrl = { url -> scope.launch { if (bridge.installPluginFromUrl(url)) refreshEngineData(true, resetAccounts = true) } },
+                                        onTogglePluginMode = { p ->
+                                            val nextMode = if (p.mode == "enabled") "match-only" else "enabled"
+                                            scope.launch { if (bridge.setPluginMode(p.id, nextMode)) refreshEngineData(true, resetAccounts = true) }
+                                        },
+                                    )
 
-                    onOpenPlatforms = { activeTab = "plugins" },
-                )
-
-                "search" -> SearchScreen(
-                    bridge = bridge,
-                    feedState = feedState,
-                    authPlatforms = authPlatforms,
-                    localTracks = localTracks,
-                    keyword = searchKeyword,
-                    onKeywordChange = {
-                        if (it != searchKeyword) search.reset()
-                        searchKeyword = it
-                    },
-                    selectedSourceId = searchSourceId,
-                    onSelectSourceId = {
-                        if (it != searchSourceId) search.reset()
-                        searchSourceId = it
-                    },
-                    session = search,
-                    activeSongKey = playback.currentSong?.songKey,
-                    activePlaylistKey = playback.activePlaylistKey,
-                    isPlaying = playback.isPlaying,
-                    isLight = isLight,
-                    onShowToast = playback::showToast,
-                    onSearch = { targetSource ->
-                        val kw = searchKeyword.trim()
-                        feedState.scrollRegistry.clearPrefix("search:shelf:")
-                        feedState.scrollRegistry.clearPrefix("search:main")
-                        val ticket = search.begin(kw, targetSource, library.playlists)
-                        if (kw.isEmpty()) return@SearchScreen
-                        feedState.recordSearch(kw)
-                        val order = authPlatforms.filter { it.enabled }.mapIndexed { i, pf -> pf.sourceId.lowercase() to i }.toMap()
-                        val primary = feedState.primarySearchSource
-                        val local = SearchBundleResult().ranked(
-                            kw, targetSource, order, primary, localTracks.toList() + library.likes,
-                        )
-                        search.publish(ticket, local)
-                        if (search.streaming) search.job = scope.launch {
-                            try {
-                                bridge.aggregateSearchBundleStreaming(kw, targetSource) { batch ->
-                                    val snapshot = batch.ranked(kw, targetSource, order, primary, local.songs)
-                                    withContext(Dispatchers.Main) {
-                                        search.publish(ticket, snapshot)
-                                        if (search.generation == ticket) feedState.cacheSearch(snapshot)
-                                    }
+                                    else -> HomeScreen(
+                                        feedState = feedState,
+                                        homeListState = homeListState,
+                                        authPlatforms = authPlatforms,
+                                        localTracks = localTracks,
+                                        activeSongKey = playback.currentSong?.songKey,
+                                        activePlaylistKey = playback.activePlaylistKey,
+                                        isPlaying = playback.isPlaying,
+                                        isLight = isLight,
+                                        onSelectSource = { sid ->
+                                            scope.launch { feedState.loadHome(bridge, authPlatforms, sid) }
+                                        },
+                                        onRetry = { scope.launch { refreshEngineData(forceRefresh = true) } },
+                                        onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
+                                        onEnqueueNext = { song -> playback.enqueueNext(song) },
+                                        onOpenPlatforms = { activeTab = "plugins"; profileSubpage = ProfileSubpage.PLATFORM_MANAGER },
+                                        onImportLocalAudio = importLocalAudio,
+                                    )
                                 }
-                            } finally {
-                                search.finish(ticket)
                             }
+                            dev.codaomni.android.ui.screens.DetailHost(navigation, isLight)
                         }
-                    },
-                    onClearSearch = { search.reset(); searchKeyword = "" },
-                    onPlayList = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
-
-                    onEnqueueNext = { song -> playback.enqueueNext(song) },
-
-
-                )
-
-                "plugins" -> PlatformsScreen(
-                    bridge = bridge,
-                    feedState = feedState,
-                    initialPlatforms = authPlatforms,
-                    activeSubpage = profileSubpage,
-                    onChangeSubpage = { profileSubpage = it },
-                    bridgeUrlInput = bridgeUrlInput,
-                    onBridgeUrlChange = { bridgeUrlInput = it },
-                    onConnectBridge = {
-                        feedState.catalogRevision++
-                        feedState.hubCatalog = dev.codaomni.shared.BootstrapCatalogModel(false)
-                        feedState.download = null
-                        bridge.baseUrl = bridgeUrlInput
-                        localStore.saveBridgeUrl(bridgeUrlInput)
-                        scope.launch {
-                            refreshEngineData(forceRefresh = true, resetAccounts = true)
-                            playback.showToast(when {
-                                bridgeOnline -> "已连接自托管 Bridge"
-                                bridge.hasConfiguredBridge -> "Bridge 不可达，当前使用端上直连"
-                                else -> "已切换回端上直连模式"
-                            })
-                        }
-                    },
-                    plugins = plugins,
-                    localTracks = localTracks,
-                    recentTracks = remember(playback.records.size) { playback.records.map { it.song }.distinctBy { it.songKey } },
-                    activeSongKey = playback.currentSong?.songKey,
-                    activePlaylistKey = playback.activePlaylistKey,
-                    isPlaying = playback.isPlaying,
-                    syncStatus = syncStatus,
-                    loggedInAccount = loggedInAccount,
-                    headerAvatarBmp = headerAvatarBmp,
-                    isLight = isLight,
-                    onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
-
-                    onEnqueueNext = { song -> playback.enqueueNext(song) },
-
-                    onStatusMessage = { msg -> syncStatus = msg; playback.showToast(msg) },
-                    onAuthChanged = { source ->
-                        scope.launch { refreshEngineData(true, changedSource = source, resetAccounts = source == null) }
-                    },
-                    onImportLocalAudio = importLocalAudio,
-                    onRefreshAll = { scope.launch { refreshEngineData(forceRefresh = true) } },
-                    onPushSync = {
-                        scope.launch {
-                            val msg = if (bridge.pushSyncSnapshot(library.local)) "已推送 ${library.local.size} 首本机收藏" else "需先连接自托管 Bridge 服务才可跨端同步"
-                            syncStatus = msg; playback.showToast(msg)
-                        }
-                    },
-                    onPullSync = {
-                        scope.launch {
-                            val refreshId = refreshNonce
-                            val pulled = bridge.pullSyncLikedSongs()
-                            if (refreshId != refreshNonce) return@launch
-                            val msg = "已合并 ${library.importLocal(pulled)} 首至本机收藏"
-                            syncStatus = msg; playback.showToast(msg)
-                        }
-                    },
-                    onInstallPluginUrl = { url -> scope.launch { if (bridge.installPluginFromUrl(url)) refreshEngineData(true, resetAccounts = true) } },
-                    onTogglePluginMode = { p ->
-                        val nextMode = if (p.mode == "enabled") "match-only" else "enabled"
-                        scope.launch { if (bridge.setPluginMode(p.id, nextMode)) refreshEngineData(true, resetAccounts = true) }
-                    },
-                )
-
-                else -> HomeScreen(
-                    feedState = feedState,
-                    homeListState = homeListState,
-                    authPlatforms = authPlatforms,
-                    localTracks = localTracks,
-                    activeSongKey = playback.currentSong?.songKey,
-                    activePlaylistKey = playback.activePlaylistKey,
-                    isPlaying = playback.isPlaying,
-                    isLight = isLight,
-                    onSelectSource = { sid ->
-                        scope.launch { feedState.loadHome(bridge, authPlatforms, sid) }
-                    },
-                    onRetry = { scope.launch { refreshEngineData(forceRefresh = true) } },
-                    onPlayTracks = { list, idx, plKey -> playback.playSongList(list, idx, playlistKey = plKey) },
-
-                    onEnqueueNext = { song -> playback.enqueueNext(song) },
-
-
-                    onOpenPlatforms = { activeTab = "plugins"; profileSubpage = ProfileSubpage.PLATFORM_MANAGER },
-                    onImportLocalAudio = importLocalAudio,
-                )
-            }
                     }
-                    dev.codaomni.android.ui.screens.DetailHost(navigation, isLight)
+
+                    CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdropHost) {
+                        val showMainHeader = !immersiveHeroActive && !(activeTab == "plugins" && profileSubpage != ProfileSubpage.NONE)
+                        if (showMainHeader) {
+                            MainHeaderBar(
+                                activeTab = activeTab,
+                                isDarkTheme = isDarkTheme,
+                                isLight = isLight,
+                                onThemeButtonPositioned = { themeBtnCenter = it },
+                                onOpenPlatformManager = { profileSubpage = ProfileSubpage.PLATFORM_MANAGER },
+                                onOpenDrawer = openDrawer,
+                                onToggleTheme = {
+                                    val nextDark = !isDarkTheme
+                                    scope.launch {
+                                        themeWaveController.toggleWithWave(
+                                            captureLayer = rootCaptureLayer,
+                                            origin = themeBtnCenter,
+                                            toLight = !nextDark,
+                                        ) {
+                                            isDarkTheme = nextDark; localStore.saveDarkTheme(nextDark)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(safeSides),
+                            )
+                        }
+
+                        if (!keyboard) LiquidGlassDock(
+                            items = navTabs,
+                            activeTab = activeTab,
+                            onSelectTab = { navigation.stack.clear(); activeTab = it },
+                            isLight = isLight,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        ) {
+                            FloatingMiniPlayer(
+                                song = playback.currentSong,
+                                artwork = playback.currentArtwork,
+                                isPlaying = playback.isPlaying,
+                                isLoading = playback.isResolvingTrack,
+                                expanded = miniPlayerExpanded,
+                                onToggleExpanded = { miniPlayerExpanded = !miniPlayerExpanded },
+                                isLight = isLight,
+                                onOpenNowPlaying = {
+                                    if (playback.currentSong != null) {
+                                        nowPlayingOpen = true
+                                    } else {
+                                        playback.showToast("当前暂无正在播放的曲目，请先选择歌曲")
+                                    }
+                                },
+                                onTogglePlay = { playback.togglePlayPause() },
+                                onNext = { playback.playNext(manual = true) },
+                                onOpenQueue = { queueSheetOpen = true },
+                            )
+                        }
+                    }
+
+                    CompositionLocalProvider(LocalMotion provides (foreground && !eco && nowPlayingOpen)) {
+                        AppPlaybackOverlays(
+                            playback = playback,
+                            library = library,
+                            actions = actions,
+                            queueSheetOpen = queueSheetOpen,
+                            nowPlayingOpen = nowPlayingOpen,
+                            isLight = isLight,
+                            onDismissQueue = { queueSheetOpen = false },
+                            onDismissNowPlaying = { nowPlayingOpen = false },
+                            onGoHome = { navigation.stack.clear(); activeTab = "home" },
+                        )
+                    }
+                    CenterLiquidToast(
+                        message = playback.toastMessage,
+                        toastId = playback.toastId,
+                        isLight = isLight,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
                 }
+
+                ThemeWaveTransitionOverlay(controller = themeWaveController)
+                PlaylistEditor(actions)
             }
-
-            CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdropHost) {
-                val showMainHeader = !immersiveHeroActive && !(activeTab == "plugins" && profileSubpage != ProfileSubpage.NONE)
-                if (showMainHeader) {
-                    MainHeaderBar(
-                        activeTab = activeTab,
-                        isDarkTheme = isDarkTheme,
-                        isLight = isLight,
-                        onThemeButtonPositioned = { themeBtnCenter = it },
-                        onOpenPlatformManager = { profileSubpage = ProfileSubpage.PLATFORM_MANAGER },
-                        onOpenSettings = { profileSubpage = ProfileSubpage.SETTINGS },
-                        onToggleTheme = {
-                            val nextDark = !isDarkTheme
-                            scope.launch {
-                                themeWaveController.toggleWithWave(
-                                    captureLayer = rootCaptureLayer,
-                                    origin = themeBtnCenter,
-                                    toLight = !nextDark,
-                                ) {
-                                    isDarkTheme = nextDark; localStore.saveDarkTheme(nextDark)
-                                }
-                            }
-                        },
-                        modifier = Modifier.align(Alignment.TopCenter),
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    FloatingMiniPlayer(
-                        song = playback.currentSong,
-                        artwork = playback.currentArtwork,
-                        isPlaying = playback.isPlaying,
-                        isLoading = playback.isResolvingTrack,
-                        expanded = miniPlayerExpanded,
-                        onToggleExpanded = { miniPlayerExpanded = !miniPlayerExpanded },
-                        isLight = isLight,
-                        onOpenNowPlaying = {
-                            if (playback.currentSong != null) {
-                                nowPlayingOpen = true
-                            } else {
-                                playback.showToast("当前暂无正在播放的曲目，请先选择歌曲")
-                            }
-                        },
-                        onTogglePlay = { playback.togglePlayPause() },
-                        onNext = { playback.playNext(manual = true) },
-                        onOpenQueue = { queueSheetOpen = true },
-                    )
-
-                    LiquidGlassFloatingDock(
-                        items = navTabs,
-                        activeTab = activeTab,
-                        onSelectTab = { navigation.stack.clear(); activeTab = it },
-                        isLight = isLight,
-                    )
-                }
-            }
-
-            AppPlaybackOverlays(
-                playback = playback,
-                library = library,
-                actions = actions,
-                queueSheetOpen = queueSheetOpen,
-                nowPlayingOpen = nowPlayingOpen,
-                isLight = isLight,
-                onDismissQueue = { queueSheetOpen = false },
-                onDismissNowPlaying = { nowPlayingOpen = false },
-                onGoHome = { navigation.stack.clear(); activeTab = "home" },
-            )
-
-            CenterLiquidToast(
-            message = playback.toastMessage,
-            toastId = playback.toastId,
-            isLight = if (nowPlayingOpen) false else isLight,
-            modifier = Modifier.align(Alignment.Center),
-        )
         }
-
-        ThemeWaveTransitionOverlay(controller = themeWaveController)
-        PlaylistEditor(actions)
-    }
     }
 }

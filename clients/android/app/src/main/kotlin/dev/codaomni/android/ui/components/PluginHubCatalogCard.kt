@@ -30,7 +30,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -267,14 +265,7 @@ private fun UnifiedPlatformItemCard(
     onUninstall: () -> Unit,
 ) {
     val acc = item.account
-    var userAvatarBmp by remember(acc?.avatarUrl, acc?.loggedIn) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(acc?.avatarUrl, acc?.loggedIn) {
-        if (acc != null && acc.loggedIn && !acc.avatarUrl.isNullOrBlank()) {
-            userAvatarBmp = ArtworkCache.loadBitmapAndPalette(acc.avatarUrl, "pf-${acc.sourceId}").first
-        } else {
-            userAvatarBmp = null
-        }
-    }
+    val userAvatarBmp = rememberCachedArtwork(acc?.takeIf { it.loggedIn }?.avatarUrl, "pf-${acc?.sourceId}", 44)
 
     val itemShape = IosSquircleShape(14.dp)
     val isBusy = busyPluginId == item.id
@@ -365,7 +356,7 @@ private fun UnifiedPlatformItemCard(
                 ) {
                     if (userAvatarBmp != null) {
                         Image(
-                            bitmap = userAvatarBmp!!,
+                            bitmap = userAvatarBmp,
                             contentDescription = acc.nickname,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),

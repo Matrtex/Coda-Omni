@@ -50,6 +50,13 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean) {
     val active = playback.currentSong?.songKey
     val playing = playback.isPlaying
     val loading = rows.next == 0 && !rows.error
+    val scope = rememberCoroutineScope()
+    val retry: () -> Unit = {
+        scope.launch {
+            rows.retryEmpty()
+            if (albums != null) rows.fillArtist()
+        }
+    }
     BackHandler { nav.back() }
     key(entry) {
         LaunchedEffect(rows) {
@@ -89,10 +96,10 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean) {
                             avatarUrl = meta?.cover ?: albums.meta?.cover ?: t.cover,
                             briefDesc = meta?.description.orEmpty().ifBlank { albums.meta?.description.orEmpty() },
                             musicSize = rows.total, albumSize = albums.total, hotSongs = rows.songs, albums = albums.albums),
-                        loading && albums.albums.isEmpty(), active, playing, isLight, nav::back, nav::album,
+                        loading && albums.albums.isEmpty(), active, playing, isLight, nav::back, retry, nav::album,
                         { _, i -> nav.play(rows, i) }, playback::enqueueNext,
                         { nav.expand(rows) }, { nav.expand(albums) }, meta?.referer,
-                        { if (rows.error || rows.next == 0) DetailTail(rows, spec) },
+                        { if (rows.error && rows.songs.isNotEmpty()) DetailTail(rows, spec) },
                         { if (albums.error || albums.next == 0) DetailTail(albums, spec) },
                     )
                 }
@@ -100,15 +107,15 @@ internal fun DetailHost(nav: DetailNavigation, isLight: Boolean) {
                     name, t.artist, t.cover,
                     AlbumDetailModel(t.id, t.source, name, m?.artist ?: t.artist, m?.artistId ?: t.artistId,
                         m?.cover, m?.publishDate.orEmpty(), m?.company.orEmpty(), m?.description.orEmpty(), rows.songs),
-                    loading, active, playing, isLight, nav::back, nav::artist, { _, i -> nav.play(rows, i) },
+                    loading, active, playing, isLight, nav::back, retry, nav::artist, { _, i -> nav.play(rows, i) },
                     { nav.play(rows, append = true) }, playback::enqueueNext, rows.total, m?.referer,
-                ) { DetailTail(rows, spec) }
+                ) { if (rows.songs.isNotEmpty()) DetailTail(rows, spec) }
                 else -> HomePlaylistDetail(
                     PlaylistItemModel(t.id, t.source, sourceName = t.source, name = name, coverUrl = m?.cover ?: t.cover,
                         copywriter = m?.description.orEmpty(), trackCount = rows.total),
-                    rows.songs, loading, active, playing, isLight, "返回", nav::back, { nav.play(rows) },
+                    rows.songs, loading, active, playing, isLight, "返回", nav::back, retry, { nav.play(rows) },
                     { nav.play(rows, append = true) }, { nav.play(rows, it) }, playback::enqueueNext, m?.referer,
-                ) { DetailTail(rows, spec) }
+                ) { if (rows.songs.isNotEmpty()) DetailTail(rows, spec) }
             }
         }
     }

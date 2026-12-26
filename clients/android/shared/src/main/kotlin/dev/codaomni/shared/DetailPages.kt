@@ -142,7 +142,11 @@ class DetailReader(private val bridge: BridgeApiClient, private val target: Deta
             val (_, host) = bridge.pluginEngine.findHostForSource(target.source) ?: error("来源不可用")
             if (host.supports(target.source, "catalog@1", kind.method)) {
                 val args = JSONArray().put(entity).put(offset).put(kind.limit).put(false)
-                host.invoke(target.source, "catalog@1", kind.method, args) as JSONObject
+                when (val response = host.invoke(target.source, "catalog@1", kind.method, args)) {
+                    is JSONArray -> JSONObject().put("items", response)
+                    is JSONObject -> response
+                    else -> error("缺少详情列表")
+                }
             } else {
                 val method = "get" + kind.entity.replaceFirstChar { it.uppercase() } + "Detail"
                 val cap = listOf("catalog@1", "${kind.entity}@1", "detail@1").first {

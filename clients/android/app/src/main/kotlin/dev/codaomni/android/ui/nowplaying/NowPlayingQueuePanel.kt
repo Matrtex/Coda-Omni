@@ -42,7 +42,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -51,7 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,7 +61,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.codaomni.android.ui.components.AnimatedEqualizerWave
-import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
 import dev.codaomni.android.ui.components.IosSquircleShape
@@ -86,6 +83,7 @@ internal fun BoxScope.NowPlayingQueueOverlay(
     onRemoveQueueIndex: (Int) -> Unit,
     onClose: () -> Unit,
 ) {
+    val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
     AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
         Box(
             modifier = Modifier
@@ -107,7 +105,7 @@ internal fun BoxScope.NowPlayingQueueOverlay(
                 .fillMaxSize(0.82f)
                 .navigationBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 10.dp)
-                .iosLiquidGlass(cornerRadius = 26.dp, tintAlpha = 0.94f, elevation = 24.dp, isLight = false)
+                .iosLiquidGlass(cornerRadius = 26.dp, tintAlpha = 0.94f, elevation = 24.dp, isLight = panel.isLight)
                 .background(Color(0xCC13151C), IosSquircleShape(26.dp))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -144,6 +142,7 @@ internal fun ColumnScope.NowPlayingQueuePanel(
     onRemoveQueueIndex: (Int) -> Unit,
     onClose: () -> Unit,
 ) {
+    val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
     val listState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     var draggingIndex by remember { mutableIntStateOf(-1) }
@@ -179,7 +178,7 @@ internal fun ColumnScope.NowPlayingQueuePanel(
         ) {
             Text(
                 text = "待播队列",
-                color = Color.White,
+                color = panel.activeAccent,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -190,12 +189,12 @@ internal fun ColumnScope.NowPlayingQueuePanel(
             Box(
                 modifier = Modifier
                     .clip(IosSquircleShape(99.dp))
-                    .background(Color.White.copy(alpha = 0.14f))
+                    .background(panel.activeAccent.copy(alpha = 0.14f))
                     .padding(horizontal = 8.dp, vertical = 2.dp),
             ) {
                 Text(
                     text = "${queue.size} 首",
-                    color = Color.White.copy(alpha = 0.86f),
+                    color = panel.activeAccent.copy(alpha = 0.86f),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -211,13 +210,13 @@ internal fun ColumnScope.NowPlayingQueuePanel(
             Box(
                 modifier = Modifier
                     .clip(IosSquircleShape(99.dp))
-                    .background(Color.White.copy(alpha = 0.12f))
+                    .background(panel.activeAccent.copy(alpha = 0.12f))
                     .clickable(onClick = onCycleLoopMode)
                     .padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text(
                     text = loopModeLabel,
-                    color = Color.White.copy(alpha = 0.90f),
+                    color = panel.activeAccent.copy(alpha = 0.90f),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -228,13 +227,13 @@ internal fun ColumnScope.NowPlayingQueuePanel(
                 Box(
                     modifier = Modifier
                         .clip(IosSquircleShape(99.dp))
-                        .background(Color.White.copy(alpha = 0.10f))
+                        .background(panel.activeAccent.copy(alpha = 0.10f))
                         .clickable(onClick = onClearQueue)
                         .padding(horizontal = 9.dp, vertical = 5.dp),
                 ) {
                     Text(
                         text = "清空",
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = panel.secondaryInk,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -246,13 +245,13 @@ internal fun ColumnScope.NowPlayingQueuePanel(
                 modifier = Modifier
                     .size(30.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.14f))
+                    .background(panel.activeAccent.copy(alpha = 0.14f))
                     .clickable(onClick = onClose),
                 contentAlignment = Alignment.Center,
             ) {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.ChevronDown,
-                    tint = Color.White.copy(alpha = 0.90f),
+                    tint = panel.activeAccent.copy(alpha = 0.90f),
                     size = 15.dp,
                     contentDescription = "收起队列",
                 )
@@ -260,7 +259,7 @@ internal fun ColumnScope.NowPlayingQueuePanel(
         }
     }
 
-    HorizontalDivider(color = Color.White.copy(alpha = 0.12f), thickness = 0.7.dp)
+    HorizontalDivider(color = panel.activeAccent.copy(alpha = 0.12f), thickness = 0.7.dp)
     Spacer(modifier = Modifier.height(6.dp))
 
     if (queue.isEmpty()) {
@@ -273,10 +272,10 @@ internal fun ColumnScope.NowPlayingQueuePanel(
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.MusicNote,
-                    tint = Color.White.copy(alpha = 0.42f),
+                    tint = panel.activeAccent.copy(alpha = 0.42f),
                     size = 32.dp,
                 )
-                Text("待播队列暂无歌曲", color = Color.White.copy(alpha = 0.68f), fontSize = 14.sp)
+                Text("待播队列暂无歌曲", color = panel.secondaryInk, fontSize = 14.sp)
             }
         }
     } else {
@@ -364,12 +363,10 @@ private fun NowPlayingQueueRow(
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var thumb by remember(song.coverUrl) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(song.coverUrl) {
-        if (!song.coverUrl.isNullOrBlank()) {
-            thumb = ArtworkCache.loadBitmapAndPalette(song.coverUrl, song.songKey).first
-        }
-    }
+    val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
+    val thumb = dev.codaomni.android.ui.components.rememberCachedArtwork(
+        song.coverUrl, song.songKey, referer = song.coverReferer,
+    )
 
     val rowShape = IosSquircleShape(14.dp)
     Row(
@@ -392,13 +389,13 @@ private fun NowPlayingQueueRow(
             .background(
                 when {
                     isDragged -> Color(0xE6252836)
-                    isCurrent -> Color.White.copy(alpha = 0.18f)
-                    else -> Color.White.copy(alpha = 0.06f)
+                    isCurrent -> panel.activeAccent.copy(alpha = 0.18f)
+                    else -> panel.activeAccent.copy(alpha = 0.06f)
                 },
             )
             .then(
                 if (isDragged || isCurrent) {
-                    Modifier.border(0.9.dp, Color.White.copy(alpha = if (isDragged) 0.44f else 0.28f), rowShape)
+                    Modifier.border(0.9.dp, panel.activeAccent.copy(alpha = if (isDragged) 0.44f else 0.28f), rowShape)
                 } else {
                     Modifier
                 },
@@ -411,12 +408,12 @@ private fun NowPlayingQueueRow(
             modifier = Modifier
                 .size(46.dp)
                 .clip(IosSquircleShape(10.dp))
-                .background(Color.White.copy(alpha = 0.10f)),
+                .background(panel.activeAccent.copy(alpha = 0.10f)),
             contentAlignment = Alignment.Center,
         ) {
             if (thumb != null) {
                 Image(
-                    bitmap = thumb!!,
+                    bitmap = thumb,
                     contentDescription = song.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -424,7 +421,7 @@ private fun NowPlayingQueueRow(
             } else {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.MusicNote,
-                    tint = Color.White.copy(alpha = 0.42f),
+                    tint = panel.activeAccent.copy(alpha = 0.42f),
                     size = 18.dp,
                 )
             }
@@ -436,11 +433,11 @@ private fun NowPlayingQueueRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isPlaying) {
-                        AnimatedEqualizerWave(color = Color.White, size = 16.dp)
+                        AnimatedEqualizerWave(color = panel.activeAccent, size = 16.dp)
                     } else {
                         Text(
                             text = "${index + 1}",
-                            color = Color.White,
+                            color = panel.activeAccent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                         )
@@ -458,7 +455,7 @@ private fun NowPlayingQueueRow(
             ) {
                 Text(
                     text = song.title,
-                    color = Color.White,
+                    color = panel.activeAccent,
                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                     fontSize = 14.sp,
                     maxLines = 1,
@@ -469,12 +466,12 @@ private fun NowPlayingQueueRow(
                     Box(
                         modifier = Modifier
                             .clip(IosSquircleShape(99.dp))
-                            .background(Color.White.copy(alpha = 0.22f))
+                            .background(panel.activeAccent.copy(alpha = 0.22f))
                             .padding(horizontal = 6.dp, vertical = 1.dp),
                     ) {
                         Text(
                             text = "播放中",
-                            color = Color.White,
+                            color = panel.activeAccent,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -485,7 +482,7 @@ private fun NowPlayingQueueRow(
             }
             Text(
                 text = song.artistText,
-                color = Color.White.copy(alpha = 0.64f),
+                color = panel.secondaryInk,
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -495,7 +492,7 @@ private fun NowPlayingQueueRow(
         if (song.durationMs > 0L) {
             Text(
                 text = MusicFormatters.formatDuration(song.durationMs),
-                color = Color.White.copy(alpha = 0.46f),
+                color = panel.secondaryInk,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
@@ -510,7 +507,7 @@ private fun NowPlayingQueueRow(
         ) {
             CodaSfIcon(
                 glyph = CodaSfGlyph.DragHandle,
-                tint = Color.White.copy(alpha = if (isDragged) 0.96f else 0.50f),
+                tint = panel.activeAccent.copy(alpha = if (isDragged) 0.96f else 0.50f),
                 size = 16.dp,
                 contentDescription = "按住拖动排序",
             )
@@ -521,12 +518,12 @@ private fun NowPlayingQueueRow(
                 modifier = Modifier
                     .size(21.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.10f)),
+                    .background(panel.activeAccent.copy(alpha = 0.10f)),
                 contentAlignment = Alignment.Center,
             ) {
                 CodaSfIcon(
                     glyph = CodaSfGlyph.Close,
-                    tint = Color.White.copy(alpha = 0.68f),
+                    tint = panel.secondaryInk,
                     size = 11.dp,
                     contentDescription = "从队列移除",
                 )

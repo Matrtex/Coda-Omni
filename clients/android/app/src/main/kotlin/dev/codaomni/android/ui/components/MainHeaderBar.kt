@@ -1,4 +1,4 @@
-// Android 移动端极简顶部标题栏与无缝溶解雾幕：「我的」页右上角收敛平台与设置两枚精致液态玻璃图标球，其余页仅留主题切换球。
+// Android 主页面顶栏提供左侧抽屉入口和右侧主题切换。
 
 package dev.codaomni.android.ui.components
 
@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,7 +35,7 @@ fun MainHeaderBar(
     onThemeButtonPositioned: (Offset) -> Unit,
     onToggleTheme: () -> Unit,
     onOpenPlatformManager: (() -> Unit)? = null,
-    onOpenSettings: (() -> Unit)? = null,
+    onOpenDrawer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
@@ -60,7 +63,15 @@ fun MainHeaderBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
+            LiquidGlassOrbButton(
+                size = 40.dp,
+                isLight = isLight,
+                onClick = onOpenDrawer,
+            ) {
+                Icon(Icons.Default.Menu, "打开导航菜单", tint = spec.foregroundInk)
+            }
             Text(
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                 text = when (activeTab) {
                     "discover" -> "新发现"
                     "search" -> "搜索"
@@ -89,21 +100,6 @@ fun MainHeaderBar(
                             kind = CodaIconKind.AllPlatforms,
                             tint = spec.foregroundInk,
                             size = 17.dp,
-                        )
-                    }
-                }
-
-                if (activeTab == "plugins" && onOpenSettings != null) {
-                    LiquidGlassOrbButton(
-                        size = 38.dp,
-                        isLight = isLight,
-                        modifier = Modifier.semantics { contentDescription = "设置与关于" },
-                        onClick = onOpenSettings,
-                    ) {
-                        CodaIcon(
-                            kind = CodaIconKind.Settings,
-                            tint = spec.foregroundInk,
-                            size = 18.dp,
                         )
                     }
                 }

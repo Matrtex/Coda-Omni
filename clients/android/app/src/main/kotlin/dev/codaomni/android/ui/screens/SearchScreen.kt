@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.LinearProgressIndicator
+import dev.codaomni.android.ui.components.LoadingTail
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -88,14 +89,15 @@ internal fun SearchScreen(
 
     onEnqueueNext: (SongModel) -> Unit,
 
-
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val scope = rememberCoroutineScope()
+    val store = dev.codaomni.android.LocalActions.current?.store
     val results = session.result.songs
     val artistResults = session.result.artists
     val albumResults = session.result.albums
     val searching = session.searching
+    val failed = session.failed
     val streamingMore = session.streaming
     val listState = key(session.generation) { rememberPersistentLazyListState("search:main:${session.generation}") }
     val focus = LocalFocusManager.current
@@ -264,16 +266,16 @@ internal fun SearchScreen(
                             )
                         }
                         if (!streamingMore && hasResults) Spacer(Modifier.height(10.dp))
-                        if (searching) {
+                        if (searching && !hasResults) {
                             TrackListSkeleton(count = 6, isLight = isLight, modifier = Modifier.padding(top = 6.dp))
                         } else if (!session.submitted) {
                             Spacer(Modifier.height(8.dp))
                         } else if (!hasResults) {
                             Text(
-                                text = "暂无匹配结果，请尝试更换关键词",
+                                text = if (failed) "加载失败，点按重试" else "暂无匹配结果，点按重新搜索",
                                 color = spec.secondaryInk,
                                 fontSize = 13.sp,
-                                modifier = Modifier.padding(top = 18.dp, start = 4.dp),
+                                modifier = Modifier.clickable { onSearch(selectedSourceId) }.padding(top = 18.dp, start = 4.dp),
                             )
                         } else {
                             val isAggregate = selectedSourceId == "aggregate" || selectedSourceId == "library"
@@ -290,7 +292,13 @@ internal fun SearchScreen(
                                         Text(
                                             "${playlist.name} · ${playlist.resolvedSourceName}",
                                             color = spec.foregroundInk,
-                                            modifier = Modifier.fillMaxWidth().clickable { focus.clearFocus(); feedState.details.playlist(playlist) }.padding(12.dp),
+                                            modifier = Modifier.fillMaxWidth().clickable {
+                                                focus.clearFocus()
+                                                if (!playlist.isCloud && store != null) {
+                                                    store.selected = playlist.id
+                                                    store.open = true
+                                                } else feedState.details.playlist(playlist)
+                                             }.padding(12.dp),
                                         )
                                     }
                                 }
@@ -356,6 +364,11 @@ internal fun SearchScreen(
                                         )
                                     }
                                 }
+                                if (streamingMore) item("search-tail") { LoadingTail(spec) }
+                                if (failed) item("search-retry") {
+                                    Text("部分内容未能加载，点按重试", Modifier.clickable { onSearch(selectedSourceId) },
+                                        color = spec.secondaryInk)
+                                }
                             }
                         }
                     }
@@ -372,6 +385,10 @@ internal fun SearchScreen(
                     )
                 }
             }
+        }
+
+        if (showWallBrowse && feedState.wallLoading(selectedSourceId)) {
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset)) { LoadingTail(spec) }
         }
     }
 }

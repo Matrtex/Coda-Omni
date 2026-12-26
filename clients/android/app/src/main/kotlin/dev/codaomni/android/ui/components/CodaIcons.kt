@@ -10,9 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -20,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.ContentScale
@@ -173,17 +170,10 @@ fun PlatformLogoIcon(
     val effectiveBrandHex = brandColorHex?.takeIf { it.isNotBlank() } ?: cachedMeta?.brandColorHex
     val effectiveGlyph = glyph?.takeIf { it.isNotBlank() } ?: cachedMeta?.glyph
 
-    var logoBmp by remember(effectiveIconUrl) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(effectiveIconUrl) {
-        logoBmp = if (!effectiveIconUrl.isNullOrBlank()) {
-            ArtworkCache.loadBitmapAndPalette(effectiveIconUrl, "icon-$sourceId").first
-        } else {
-            null
-        }
-    }
+    val logoBmp = rememberCachedArtwork(effectiveIconUrl, "icon-$sourceId", size.value.toInt())
     if (logoBmp != null) {
         Image(
-            bitmap = logoBmp!!,
+            bitmap = logoBmp,
             contentDescription = name,
             contentScale = ContentScale.Crop,
             modifier = Modifier

@@ -2,7 +2,6 @@
 
 package dev.codaomni.shared
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -38,20 +37,18 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
 ): SearchBundleResult = coroutineScope {
     val kw = keyword.trim()
     if (kw.isEmpty()) return@coroutineScope SearchBundleResult()
-    val hosts = enabledHosts()
-    val targets = if (sourceId.isBlank() || sourceId.equals("aggregate", true)) {
-        hosts
-    } else {
-        hosts.filter { it.first.sourceId.equals(sourceId, true) }
-    }.filter { it.second.hasCapability(it.first.sourceId, "search@1") }
-
-    if (targets.isEmpty()) return@coroutineScope SearchBundleResult()
-
-    val order = targets.mapIndexed { i, pair -> pair.first.sourceId.lowercase() to i }.toMap()
+    val targets = listInstalledSources().filter {
+        it.enabled && (sourceId.isBlank() || sourceId.equals("aggregate", true) || it.sourceId.equals(sourceId, true))
+    }
+    val order = targets.mapIndexed { i, rec -> rec.sourceId.lowercase() to i }.toMap()
     val mergeLock = Mutex()
     var snapshot = SearchBundleResult()
-    val jobs = targets.map { (rec, host) ->
+    val jobs = targets.map { rec ->
         async(Dispatchers.IO) {
+            // 各音源独立启动和恢复会话，避免慢源阻塞其他平台的首批结果。
+            val host = withTimeoutOrNull(SEARCH_SOURCE_TIMEOUT_MS) {
+                findHostForSource(rec.sourceId)?.second?.takeIf { it.hasCapability(rec.sourceId, "search@1") }
+            } ?: return@async
             val cache = host.searchCache
             val cacheKey = kw.lowercase()
             val now = System.currentTimeMillis()
@@ -97,18 +94,6 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
     snapshot
 }
 
-private fun JSONObject.searchBatch(id: String): SearchBundleResult {
-    fun items(name: String): List<JSONObject> {
-        val data = optJSONArray(name) ?: return emptyList()
-        return (0 until data.length()).mapNotNull { data.optJSONObject(it) }
-    }
-    return SearchBundleResult(
-        items("songs").map { parsePluginSong(it, id) },
-        items("artists").mapNotNull { parseArtistSummaryJson(it, id, optString("sourceName")) },
-        items("albums").mapNotNull { parseAlbumSummaryJson(it, id) },
-    ).onlySource(id)
-}
-
 suspend fun BridgeApiClient.aggregateSearchBundleStreaming(
     keyword: String,
     sourceId: String = "aggregate",
@@ -124,27 +109,18 @@ suspend fun BridgeApiClient.aggregateSearchBundleStreaming(
     val lock = Mutex()
     suspend fun publish(batch: SearchBundleResult) = lock.withLock {
         currentCoroutineContext().ensureActive()
-        val next = (snapshot + batch).ranked(keyword, sourceId, order)
+        val next = snapshot.append(batch).ranked(keyword, sourceId, order)
         if (next != snapshot) {
             snapshot = next
             onPartial(next)
         }
     }
-    val streamed = try {
-        readStream("/api/aggregate/search/stream", body) { line ->
-            val id = line.optCleanString("sourceId")
-            if (id.isNotBlank() && (aggregate || id.equals(sourceId, true))) {
-                order[id.lowercase()] = line.optInt("order", order[id.lowercase()] ?: order.size)
-                publish(line.searchBatch(id))
-            }
+    val streamed = readStream("/api/aggregate/search/stream", body) { line ->
+        val id = line.optCleanString("sourceId")
+        if (id.isNotBlank() && (aggregate || id.equals(sourceId, true))) {
+            order[id.lowercase()] = line.optInt("order", order[id.lowercase()] ?: order.size)
+            publish(searchBatch(line, id))
         }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: java.io.IOException) {
-        // 断流保留已经显示的来源，避免重发全部请求。
-        true
-    } catch (_: IllegalStateException) {
-        true
     }
     if (!streamed) {
         val ids = if (aggregate) {

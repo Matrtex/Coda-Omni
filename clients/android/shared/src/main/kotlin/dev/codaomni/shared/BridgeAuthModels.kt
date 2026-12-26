@@ -205,6 +205,7 @@ suspend fun BridgeApiClient.fetchAuthSummaryOrNull(): List<PlatformAccountModel>
 
 suspend fun BridgeApiClient.createQrLogin(sourceId: String, channel: String? = null): QrSessionModel? =
     withContext(Dispatchers.IO) {
+        LocalDiagnostics.record(DiagnosticEvent.QR_CREATE, remoteBridgeOnline)
         if (remoteBridgeOnline) {
             val remote = runCatching {
                 val enc = URLEncoder.encode(sourceId, "UTF-8")
@@ -223,6 +224,7 @@ suspend fun BridgeApiClient.createQrLogin(sourceId: String, channel: String? = n
     }
 
 suspend fun BridgeApiClient.pollQrLogin(sourceId: String, key: String): QrPollModel? = withContext(Dispatchers.IO) {
+    LocalDiagnostics.record(DiagnosticEvent.QR_POLL, remoteBridgeOnline)
     if (remoteBridgeOnline) {
         val remote = runCatching {
             val enc = URLEncoder.encode(sourceId, "UTF-8")
@@ -281,6 +283,7 @@ suspend fun BridgeApiClient.smsLoginDetailed(
     code: String,
     countryCode: String = "86",
 ): AuthActionResult = withContext(Dispatchers.IO) {
+    LocalDiagnostics.record(DiagnosticEvent.SMS, remoteBridgeOnline)
     if (remoteBridgeOnline) {
         return@withContext runCatching {
             val enc = URLEncoder.encode(sourceId, "UTF-8")
@@ -309,6 +312,7 @@ suspend fun BridgeApiClient.passwordLogin(
     password: String,
     countryCode: String = "86",
 ): AuthActionResult = withContext(Dispatchers.IO) {
+    LocalDiagnostics.record(DiagnosticEvent.PASSWORD, remoteBridgeOnline)
     if (remoteBridgeOnline) {
         return@withContext runCatching {
             val enc = URLEncoder.encode(sourceId, "UTF-8")
@@ -329,6 +333,7 @@ suspend fun BridgeApiClient.cookieLogin(
     cookie: String,
     authorization: PluginWebAuthorization? = null,
 ): String? = withContext(Dispatchers.IO) {
+    LocalDiagnostics.record(DiagnosticEvent.COOKIE, remoteBridgeOnline)
     if (cookie.isBlank()) return@withContext null
     if (authorization != null && !authorization.matches(this@cookieLogin, sourceId)) return@withContext null
     if (remoteBridgeOnline) {
@@ -355,6 +360,7 @@ suspend fun BridgeApiClient.cookieLogin(
 }.also { if (it != null) accountVersion.incrementAndGet() }
 
 suspend fun BridgeApiClient.logoutAuth(sourceId: String): Boolean = withContext(Dispatchers.IO) {
+    LocalDiagnostics.record(DiagnosticEvent.LOGOUT, remoteBridgeOnline)
     runCatching {
         if (remoteBridgeOnline) {
             val enc = URLEncoder.encode(sourceId, "UTF-8")

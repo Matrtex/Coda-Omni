@@ -88,5 +88,9 @@ internal fun parseAudioResponse(
         else -> tiers?.currentLabel(quality, formatted) ?: formatted
     }
     return ResolvedAudioModel(url, label, headers, trial, quality, sourceName = sourceName,
-        mimeType = audio.optCleanStringOrNull("mimeType"), catalog = tiers)
+        mimeType = audio.optCleanStringOrNull("mimeType"), catalog = tiers,
+        cacheAllowed = audio.permitsAudioCache() && !trial &&
+            listOf("cacheAllowed", "allowCache", "cacheable").none { root.opt(it) == false },
+        cacheAccountScope = audio.optCleanString("cacheAccountScope").ifBlank { root.optCleanString("cacheAccountScope") },
+    )
 }

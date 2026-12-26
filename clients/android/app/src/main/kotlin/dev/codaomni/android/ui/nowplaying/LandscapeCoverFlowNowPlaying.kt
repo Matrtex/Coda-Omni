@@ -66,8 +66,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.codaomni.android.ui.components.CodaSfGlyph
 import dev.codaomni.android.ui.components.CodaSfIcon
-import dev.codaomni.android.ui.components.iosLiquidGlass
-import dev.codaomni.android.ui.components.IosSquircleShape
 import dev.codaomni.android.ui.components.rememberCachedArtwork
 import dev.codaomni.shared.LyricCursorModel
 import dev.codaomni.shared.LyricLineModel
@@ -76,7 +74,6 @@ import dev.codaomni.shared.SongModel
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 
 /** 横屏正在播放舞台：封面流与分栏歌词共用底部播放台。 */
 @Composable
@@ -338,7 +335,7 @@ private fun CoverFlowAlbumCard(
     zOrder: Float,
     onTap: () -> Unit,
 ) {
-    val cachedArtwork = if (overrideArtwork == null) rememberCachedArtwork(track.coverUrl, track.songKey) else null
+    val cachedArtwork = if (overrideArtwork == null) rememberCachedArtwork(track.coverUrl, track.songKey, 280, track.coverReferer) else null
     val bmp = overrideArtwork ?: cachedArtwork
     val coverShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
 

@@ -102,6 +102,7 @@ internal fun NowPlayingBackdropStage(
     artwork: ImageBitmap?,
     fluidColors: FluidColors,
     modifier: Modifier = Modifier,
+    driftEnabled: Boolean,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val bgLayer = rememberGraphicsLayer()
@@ -122,7 +123,7 @@ internal fun NowPlayingBackdropStage(
                     drawLayer(bgLayer)
                 },
         ) {
-            NowPlayingBackdrop(artwork = artwork, fluidColors = fluidColors)
+            NowPlayingBackdrop(artwork = artwork, fluidColors = fluidColors, driftEnabled = driftEnabled)
         }
         CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdropHost) {
             content()
@@ -135,15 +136,18 @@ internal fun NowPlayingBackdropStage(
 internal fun NowPlayingBackdrop(
     artwork: ImageBitmap?,
     fluidColors: FluidColors,
+    driftEnabled: Boolean = false,
 ) {
-    val drift = rememberInfiniteTransition(label = "bokehDrift")
-    val swirlAngleState = drift.animateFloat(
+    val drift = if (driftEnabled && dev.codaomni.android.ui.components.LocalMotion.current) {
+        rememberInfiniteTransition(label = "bokehDrift")
+    } else null
+    val swirlAngleState = drift?.animateFloat(
         initialValue = -22f,
         targetValue = -10f,
         animationSpec = infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Reverse),
         label = "swirlAngle",
     )
-    val swirlShiftState = drift.animateFloat(
+    val swirlShiftState = drift?.animateFloat(
         initialValue = -1f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(26_000, easing = LinearEasing), RepeatMode.Reverse),
@@ -180,10 +184,10 @@ internal fun NowPlayingBackdrop(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val shift = swirlShiftState.value
+                        val shift = swirlShiftState?.value ?: 0f
                         scaleX = 1.65f
                         scaleY = 1.55f
-                        rotationZ = swirlAngleState.value
+                        rotationZ = swirlAngleState?.value ?: -16f
                         translationX = 48f + shift * 42f
                         translationY = -36f - shift * 34f
                         alpha = 0.48f
@@ -196,7 +200,7 @@ internal fun NowPlayingBackdrop(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val shift = swirlShiftState.value
+            val shift = swirlShiftState?.value ?: 0f
             val dx = shift * w * 0.08f
             val dy = shift * h * 0.05f
             drawRect(
@@ -235,9 +239,9 @@ internal fun NowPlayingBackdrop(
                 .fillMaxSize()
                 .background(
                     Brush.linearGradient(
-                        0.0f to Color(if (isBrightCover) 0x5E11131C else 0x2E11131C),
-                        0.5f to Color(if (isBrightCover) 0x740F111A else 0x460F111A),
-                        1.0f to Color(if (isBrightCover) 0x900B0D14 else 0x6A0B0D14),
+                        0.0f to Color(if (isBrightCover) 0xB811131C else 0x8511131C),
+                        0.5f to Color(if (isBrightCover) 0xBA0F111A else 0x8A0F111A),
+                        1.0f to Color(if (isBrightCover) 0xC00B0D14 else 0x960B0D14),
                     ),
                 ),
         )
@@ -427,6 +431,7 @@ internal fun QualityPickerDropdown(
     onSelectQuality: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val panel = dev.codaomni.android.ui.components.LocalGlassSpec.current
     if (qualities.size < 2) return
     val headerTitle = if (sourceName.isNotBlank()) "$sourceName · 播放音质" else "选择播放音质"
     AnimatedVisibility(
@@ -453,7 +458,7 @@ internal fun QualityPickerDropdown(
                     cornerRadius = 18.dp,
                     tintAlpha = 0.88f,
                     elevation = 20.dp,
-                    isLight = false,
+                    isLight = panel.isLight,
                 )
                 .padding(horizontal = 8.dp, vertical = 8.dp)
                 .verticalScroll(rememberScrollState()),
@@ -461,7 +466,7 @@ internal fun QualityPickerDropdown(
         ) {
             Text(
                 text = headerTitle,
-                color = Color.White.copy(alpha = 0.56f),
+                color = panel.secondaryInk,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -471,12 +476,12 @@ internal fun QualityPickerDropdown(
             qualities.forEach { tier ->
                 val canSelect = tier.available && tier.selectable
                 val selected = preferredQuality == tier.id
-                val rowAlpha = if (canSelect) 1f else 0.42f
+                val rowAlpha = if (canSelect) 1f else 0.78f
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(IosSquircleShape(11.dp))
-                        .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                        .background(if (selected) panel.activeAccent.copy(alpha = 0.16f) else Color.Transparent)
                         .clickable(enabled = canSelect) { onSelectQuality(tier.id) }
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -488,13 +493,13 @@ internal fun QualityPickerDropdown(
                                 modifier = Modifier
                                     .size(5.5.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White),
+                                    .background(panel.activeAccent),
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                         }
                         Text(
                             text = tier.label,
-                            color = (if (selected) Color.White else Color.White.copy(alpha = 0.88f)).copy(alpha = rowAlpha),
+                            color = (if (selected) panel.activeAccent else panel.activeAccent.copy(alpha = 0.88f)).copy(alpha = rowAlpha),
                             fontSize = 12.5.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
@@ -503,7 +508,7 @@ internal fun QualityPickerDropdown(
                     }
                     Text(
                         text = if (canSelect) tier.tag else (tier.reason ?: "不可用"),
-                        color = Color.White.copy(alpha = if (selected && canSelect) 0.86f else 0.48f),
+                        color = if (selected && canSelect) panel.activeAccent else panel.secondaryInk,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,

@@ -429,7 +429,7 @@ internal fun ArtistLatestReleaseCard(
     modifier: Modifier = Modifier,
     showLabel: Boolean = true,
 ) {
-    val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey)
+    val thumb = rememberCachedArtwork(album.coverUrl, album.albumKey, 156)
     val coverShape = IosSquircleShape(14.dp)
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (showLabel) Text("最新发行", color = spec.foregroundInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
