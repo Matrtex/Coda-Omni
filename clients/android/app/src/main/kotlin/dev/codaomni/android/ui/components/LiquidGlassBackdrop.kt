@@ -10,13 +10,13 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,21 +77,19 @@ fun SyncLiquidGlassScroll(listState: LazyListState) {
     }
 }
 
-/** 全屏通顶通底滚动区统一安全内边距：顶部避让标题栏与柔和雾幕，底部留足悬浮播放胶囊+底栏穿行高度。 */
+// 底栏实测高度已包含播放器和系统安全区。键盘弹出时由页面的 imePadding 接管。
+internal val LocalPageDockHeight = compositionLocalOf { 0.dp }
+
 @Composable
-fun rememberPageScrollPadding(extraTop: Dp = 68.dp, extraBottom: Dp = 166.dp): PaddingValues {
-    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    return PaddingValues(top = topInset + extraTop, bottom = bottomInset + extraBottom)
-}
+fun rememberPageScrollPadding(extraTop: Dp = 68.dp, extraBottom: Dp = 12.dp): PaddingValues =
+    PaddingValues(top = rememberPageTopInset(extraTop), bottom = rememberPageBottomInset(extraBottom))
 
 @Composable
 fun rememberPageTopInset(extraTop: Dp = 68.dp): Dp =
     WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + extraTop
 
 @Composable
-fun rememberPageBottomInset(extraBottom: Dp = 166.dp): Dp =
-    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + extraBottom
+fun rememberPageBottomInset(extraBottom: Dp = 12.dp): Dp = LocalPageDockHeight.current + extraBottom
 
 /** 将普通 ScrollState 滚动同步至悬浮液态玻璃取景器。 */
 @Composable

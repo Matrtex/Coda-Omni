@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -50,6 +51,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -64,15 +66,14 @@ import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.AppNavigationDrawer
 import dev.codaomni.android.ui.components.ArtworkCache
 import dev.codaomni.android.ui.components.CenterLiquidToast
-import dev.codaomni.android.ui.components.CodaIconKind
 import dev.codaomni.android.ui.components.FloatingMiniPlayer
-import dev.codaomni.android.ui.components.LiquidDockItem
 import dev.codaomni.android.ui.components.LiquidGlassBackdropHost
 import dev.codaomni.android.ui.components.LiquidGlassDock
 import dev.codaomni.android.ui.components.LiquidGlassSpec
 import dev.codaomni.android.ui.components.LocalBackdropScrollNotifier
 import dev.codaomni.android.ui.components.LocalImmersiveHeroSetter
 import dev.codaomni.android.ui.components.LocalLiquidGlassBackdrop
+import dev.codaomni.android.ui.components.LocalPageDockHeight
 import dev.codaomni.android.ui.components.LocalScrollPositionRegistry
 import dev.codaomni.android.ui.components.MainHeaderBar
 import dev.codaomni.android.ui.components.ProfileSubpage
@@ -98,7 +99,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // 旧版 Android 默认在导航栏上加遮罩，图标明暗由应用主题同步控制。
+        val transparent = android.graphics.Color.TRANSPARENT
+        enableEdgeToEdge(navigationBarStyle = SystemBarStyle.auto(transparent, transparent))
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         ArtworkCache.initialize(cacheDir)
         PlayedAudioCache.initialize(this)
@@ -298,14 +301,6 @@ private fun CodaOmniAndroidApp(
 
     val importLocalAudio = rememberAudioImport(playback) { rows, folder -> localStore.importAudio(rows, localTracks, folder) }
 
-    val navTabs = remember {
-        listOf(
-            LiquidDockItem("home", "主页", CodaIconKind.Home),
-            LiquidDockItem("discover", "新发现", CodaIconKind.Explore),
-            LiquidDockItem("plugins", "我的", CodaIconKind.Platforms),
-        )
-    }
-
     BackHandler(enabled = queueSheetOpen || (!nowPlayingOpen && activeTab != "home")) {
         if (queueSheetOpen) {
             queueSheetOpen = false
@@ -330,7 +325,9 @@ private fun CodaOmniAndroidApp(
         },
     ) { openDrawer, drawerVisible ->
         val pageMotion = foreground && !eco && !nowPlayingOpen && !queueSheetOpen && !drawerVisible
-        val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val density = LocalDensity.current
+        val keyboard = WindowInsets.ime.getBottom(density) > 0
+        var dockHeightPx by remember { mutableIntStateOf(0) }
         val safeSides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
         Box(modifier = Modifier.fillMaxSize().background(spec.pageCanvas)) {
             CompositionLocalProvider(LocalActions provides actions, LocalForeground provides foreground, LocalGlassSpec provides spec, LocalMotion provides pageMotion) {
@@ -360,6 +357,7 @@ private fun CodaOmniAndroidApp(
                             LocalBackdropScrollNotifier provides if (pageMotion) backdropHost::notifyChanged else null,
                             LocalImmersiveHeroSetter provides { immersiveHeroActive = it },
                             LocalScrollPositionRegistry provides feedState.scrollRegistry,
+                            LocalPageDockHeight provides if (keyboard) 0.dp else with(density) { dockHeightPx.toDp() },
                         ) {
                             Box(
                                 modifier = Modifier
@@ -526,11 +524,11 @@ private fun CodaOmniAndroidApp(
                         }
 
                         if (!keyboard) LiquidGlassDock(
-                            items = navTabs,
+                            playerExpanded = miniPlayerExpanded,
                             activeTab = activeTab,
                             onSelectTab = { navigation.stack.clear(); activeTab = it },
                             isLight = isLight,
-                            modifier = Modifier.align(Alignment.BottomCenter),
+                            modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeightPx = it.height },
                         ) {
                             FloatingMiniPlayer(
                                 song = playback.currentSong,

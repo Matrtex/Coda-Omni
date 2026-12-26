@@ -8,6 +8,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GlassContrastTest {
+    private fun assertReadable(ink: Color, ground: Color) {
+        val a = ink.compositeOver(ground).luminance()
+        val b = ground.luminance()
+        val ratio = (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
+        assertTrue("ink=$ink ground=$ground ratio=$ratio", ratio >= 4.5f)
+    }
+
+    @Test
+    fun dockLabelsAndPlayerRemainReadableOverTintedGlass() {
+        for (spec in listOf(LiquidGlassSpec.Light, LiquidGlassSpec.Dark)) {
+            val veil = spec.pageCanvas.copy(alpha = 0.78f)
+            val blur = if (spec.isLight) Color(0xD8F6F8FC) else Color(0xD80E1016)
+            for (cover in listOf(Color.Black, Color.White)) {
+                for (fill in listOf(spec.fallbackFillTop, spec.fallbackFillBottom, veil, blur)) {
+                    val glass = spec.dockTint.compositeOver(fill.compositeOver(cover))
+                    for (ink in listOf(spec.activeAccent, spec.mutedInk, spec.foregroundInk, spec.secondaryInk)) {
+                        assertReadable(ink, glass)
+                    }
+                }
+            }
+        }
+    }
+
     @Test
     fun bothThemesRemainReadableOnExtremeCovers() {
         for (spec in listOf(LiquidGlassSpec.Light, LiquidGlassSpec.Dark)) {
@@ -16,10 +39,7 @@ class GlassContrastTest {
                 for (cover in listOf(Color.White, Color.Black)) {
                     val ground = fill.compositeOver(cover)
                     for (ink in listOf(spec.foregroundInk, spec.secondaryInk, spec.mutedInk)) {
-                        val a = ink.compositeOver(ground).luminance()
-                        val b = ground.luminance()
-                        val ratio = (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
-                        assertTrue("light=${spec.isLight} ink=$ink ratio=$ratio", ratio >= 4.5f)
+                        assertReadable(ink, ground)
                     }
                 }
             }

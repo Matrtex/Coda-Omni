@@ -1,4 +1,4 @@
-// Android 1:1 极清液态玻璃光学引擎：严格对齐 Windows PC 终版深浅双套唯一 LiquidGlassSpec 基准、实景折射与悬浮底栏。
+// Android 双主题液态玻璃材质、实时折射与独立控制球。
 
 package dev.codaomni.android.ui.components
 
@@ -7,30 +7,12 @@ import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -51,11 +33,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /** 全应用唯一液态玻璃深浅双套光学参数基准（1:1 对齐 Windows LiquidGlassMaterial.cs）。 */
 @Immutable
@@ -177,13 +156,14 @@ fun Modifier.iosLiquidGlass(
     val shape = IosSquircleShape(cornerRadius)
     val backdrop = LocalLiquidGlassBackdrop.current.takeIf { LocalMotion.current }
     var myOriginInRoot by remember { mutableStateOf(Offset.Unspecified) }
-    val blurCacheKey = remember { mutableStateOf("") }
 
     val blurLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         rememberGraphicsLayer()
     } else {
         null
     }
+    // 恢复前台或重新开启动效时，新的模糊层尚未录制，不能复用旧层的缓存键。
+    val blurCacheKey = remember(blurLayer) { mutableStateOf("") }
     val lensLayer = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         rememberGraphicsLayer()
     } else {
@@ -320,107 +300,4 @@ fun LiquidGlassOrbButton(
         contentAlignment = Alignment.Center,
         content = content,
     )
-}
-
-data class LiquidDockItem(val id: String, val label: String, val icon: CodaIconKind)
-
-/** 玻璃底板延伸到屏幕边缘，安全区只作用于三个标签和独立搜索触区。 */
-@Composable
-fun LiquidGlassDock(
-    items: List<LiquidDockItem>,
-    activeTab: String,
-    onSelectTab: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    isLight: Boolean = false,
-    miniPlayer: @Composable () -> Unit,
-) {
-    val spec = LiquidGlassSpec.of(isLight)
-    val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
-    val base = Modifier.fillMaxWidth()
-        .iosLiquidGlass(cornerRadius = 0.dp, tintAlpha = 0.86f, elevation = 0.dp, isLight = isLight)
-        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        // 宽屏并排使用同一底板，避免两层控件挤占横屏滚动视口。
-        if (maxWidth >= 680.dp && maxWidth > maxHeight) {
-            Row(base.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1.2f)) { miniPlayer() }
-                DockActions(items, activeTab, onSelectTab, spec, Modifier.weight(1f))
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Box(Modifier.windowInsetsPadding(sides).padding(horizontal = 12.dp)) { miniPlayer() }
-                DockActions(items, activeTab, onSelectTab, spec, base)
-            }
-        }
-    }
-}
-
-@Composable
-private fun DockActions(
-    items: List<LiquidDockItem>,
-    activeTab: String,
-    onSelectTab: (String) -> Unit,
-    spec: LiquidGlassSpec,
-    modifier: Modifier,
-) {
-    Row(
-        modifier = modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items.forEach { tab ->
-                val selected = activeTab == tab.id
-                val itemInk = if (selected) spec.activeAccent else spec.secondaryInk
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (selected) spec.activePillBg else Color.Transparent)
-                        .clickable { onSelectTab(tab.id) }
-                        .heightIn(min = 48.dp)
-                        .padding(vertical = 5.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    CodaIcon(
-                        kind = tab.icon,
-                        tint = itemInk,
-                        size = 19.dp,
-                        active = selected,
-                    )
-                    Text(
-                        text = tab.label,
-                        color = itemInk,
-                        fontSize = 10.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        Box(
-            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(24.dp))
-                .background(if (activeTab == "search") spec.activePillBg else spec.secondaryCtaBg)
-                .semantics { contentDescription = "搜索" }
-                .clickable { onSelectTab("search") },
-            contentAlignment = Alignment.Center,
-        ) {
-            CodaIcon(
-                kind = CodaIconKind.Search,
-                tint = if (activeTab == "search") spec.activeAccent else spec.secondaryInk,
-                size = 21.dp,
-                active = activeTab == "search",
-            )
-        }
-    }
 }
