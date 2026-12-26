@@ -2,6 +2,89 @@
 use super::*;
 
 #[test]
+fn pacing_wait_keeps_all_input_and_excludes_timers() {
+    use windows::Win32::UI::WindowsAndMessaging::{QS_INPUT, QS_SENDMESSAGE};
+    let required = QS_INPUT.0 | QS_SENDMESSAGE.0;
+    assert_eq!(PACING_WAKE_MASK.0 & required, required);
+    assert_eq!(PACING_WAKE_MASK.0 & QS_TIMER.0, 0);
+}
+
+#[test]
+fn unfocused_pacer_keeps_deadlines_during_frequent_mouse_wakes() {
+    let mut pacer = FramePacer::new();
+    pacer.set_foreground(false);
+    let start = Instant::now();
+    let mut frames = 0;
+    // 模拟每毫秒提前唤醒一次。失焦窗口应继续按原来的 30 Hz 截止时间放行。
+    for ms in 0..1000 {
+        let now = start + Duration::from_millis(ms);
+        if pacer.pending_wait(now).is_none() {
+            frames += 1;
+            pacer.record_frame_tiered(now, now, true, WaitOutcome::Skipped, false);
+        }
+    }
+    assert_eq!(frames, 30);
+}
+
+/// 无需音频、显卡或真实输入，单独验证失焦动画的等待策略能否被系统识别为响应中。
+#[test]
+#[ignore = "需要交互式 Windows 桌面，连续采样 8 秒，结果受系统挂起阈值影响"]
+fn quiet_animation_window_stays_responsive() {
+    use windows::{
+        core::w,
+        Win32::{
+            Foundation::{HWND, LPARAM, WPARAM},
+            UI::WindowsAndMessaging::*,
+        },
+    };
+
+    unsafe {
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            w!("Coda.FramePacingTest"),
+            WS_POPUP,
+            0,
+            0,
+            32,
+            32,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        // 只在开始时投递一次，后续探测不能用 SendMessage，以免改变系统判定。
+        PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)).unwrap();
+        let raw = hwnd.0 as isize;
+        let observer = std::thread::spawn(move || {
+            let mut hung = 0;
+            for _ in 0..80 {
+                std::thread::sleep(Duration::from_millis(100));
+                hung += u32::from(IsHungAppWindow(HWND(raw as _)).as_bool());
+            }
+            hung
+        });
+        let mut msg = MSG::default();
+        let mut rounds = 0;
+        let mut messages = 0;
+        while !observer.is_finished() {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                messages += 1;
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            rounds += 1;
+            wait_pacing(UNFOCUSED_PERIOD);
+        }
+        DestroyWindow(hwnd).unwrap();
+        let hung = observer.join().unwrap();
+        eprintln!("rounds={rounds} messages={messages} hung={hung}/80");
+        assert_eq!(hung, 0);
+    }
+}
+
+#[test]
 fn pace_frame_returns_immediately_when_budget_elapsed() {
     let past = Instant::now() - Duration::from_millis(32);
     assert_eq!(frame_remaining_ms(past, 16), 0);
@@ -240,7 +323,10 @@ fn animation_fps_modes_switch_immediately_and_deserialize_tolerantly() {
     assert_eq!(active_sync_interval_for(60, AnimationFps::Fps60), 1);
     assert_eq!(active_sync_interval_for(120, AnimationFps::Fps60), 2);
     assert_eq!(active_sync_interval_for(239, AnimationFps::Fps60), 4);
-    assert!(active_ceiling_period_for(239, AnimationFps::Fps60).unwrap() >= Duration::from_micros(16_000));
+    assert!(
+        active_ceiling_period_for(239, AnimationFps::Fps60).unwrap()
+            >= Duration::from_micros(16_000)
+    );
 
     // 2. 120 Hz 默认模式：165 Hz 及以下原生同步，180 Hz+ 限顶 ~120 Hz。
     assert_eq!(AnimationFps::default(), AnimationFps::Fps120);
