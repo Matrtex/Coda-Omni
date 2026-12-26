@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.ceil
@@ -36,6 +37,7 @@ import kotlin.math.roundToInt
 internal fun CapsuleLiquidGlassBox(
     isLight: Boolean,
     modifier: Modifier = Modifier,
+    cornerRadius: Dp? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val spec = LiquidGlassSpec.of(isLight)
@@ -67,6 +69,7 @@ internal fun CapsuleLiquidGlassBox(
                 val pillHalfH = h * 0.5f
                 val pillCx = w * 0.5f
                 val cy = h * 0.5f
+                val radiusPx = cornerRadius?.toPx()?.coerceAtMost(pillHalfH) ?: pillHalfH
 
                 if (
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -102,7 +105,7 @@ internal fun CapsuleLiquidGlassBox(
                     shader.setFloatUniform("uSize", w, h)
                     shader.setFloatUniform("uPillCenter", pillCx, cy)
                     shader.setFloatUniform("uPillHalf", pillHalfW, pillHalfH)
-                    shader.setFloatUniform("uPillR", pillHalfH)
+                    shader.setFloatUniform("uPillR", radiusPx)
                     shader.setFloatUniform("uExpand", 1f)
                     shader.setFloatUniform("uTension", 0f)
                     shader.setFloatUniform("uFlowDir", 1f)
@@ -131,7 +134,7 @@ internal fun CapsuleLiquidGlassBox(
                         brush = fillBrush,
                         topLeft = Offset(pillCx - pillHalfW, cy - pillHalfH),
                         size = Size(pillHalfW * 2f, pillHalfH * 2f),
-                        cornerRadius = CornerRadius(pillHalfH, pillHalfH),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
                     )
                 }
             },

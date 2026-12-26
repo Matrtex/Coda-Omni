@@ -2,6 +2,8 @@
 package dev.codaomni.android.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,10 +26,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -61,10 +67,10 @@ internal fun LiquidGlassDock(
 ) {
     val spec = LiquidGlassSpec.of(isLight)
     val sides = safeInsets.only(WindowInsetsSides.Horizontal)
-    // 去掉旧的全宽底板背景，播放器胶囊与导航胶囊各自使用同款液态玻璃。
+    // 去掉旧的灰色底板；播放器仍是独立胶囊，底部导航填满底部并复用同款液态玻璃。
+    val bottomInset = safeInsets.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
     val container = Modifier.fillMaxWidth()
-        .windowInsetsPadding(safeInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-        .padding(horizontal = 12.dp)
+        .windowInsetsPadding(safeInsets.only(WindowInsetsSides.Horizontal))
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val padding = sides.asPaddingValues()
@@ -74,22 +80,24 @@ internal fun LiquidGlassDock(
             Row(container, verticalAlignment = Alignment.CenterVertically) {
                 // 收起时只给唱片留位，导航可使用其余宽度。
                 val player = if (playerExpanded) Modifier.weight(1.2f) else Modifier.width(80.dp)
-                Box(player) { miniPlayer() }
+                Box(player.padding(horizontal = 12.dp)) { miniPlayer() }
                 CapsuleLiquidGlassBox(
                     isLight = isLight,
-                    modifier = Modifier.weight(1f).padding(start = 8.dp).height(60.dp),
+                    cornerRadius = 0.dp,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp).height(60.dp + bottomInset),
                 ) {
-                    DockActions(activeTab, onSelectTab, spec, Modifier.fillMaxSize())
+                    DockActions(activeTab, onSelectTab, spec, Modifier.fillMaxSize().padding(bottom = bottomInset))
                 }
             }
         } else {
             Column(container, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.fillMaxWidth()) { miniPlayer() }
+                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { miniPlayer() }
                 CapsuleLiquidGlassBox(
                     isLight = isLight,
-                    modifier = Modifier.fillMaxWidth().height(60.dp),
+                    cornerRadius = 0.dp,
+                    modifier = Modifier.fillMaxWidth().height(60.dp + bottomInset),
                 ) {
-                    DockActions(activeTab, onSelectTab, spec, Modifier.fillMaxSize())
+                    DockActions(activeTab, onSelectTab, spec, Modifier.fillMaxSize().padding(bottom = bottomInset))
                 }
             }
         }
@@ -113,11 +121,34 @@ private fun DockActions(
             }
             val selected = activeTab == item.id
             val ink = if (selected) spec.activeAccent else spec.mutedInk
+            val interaction = remember { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
             Column(
                 modifier = Modifier.weight(1f)
-                    .selectable(selected, role = Role.Tab, onClick = { onSelectTab(item.id) })
+                    .selectable(
+                        selected = selected,
+                        interactionSource = interaction,
+                        indication = null,
+                        role = Role.Tab,
+                        onClick = { onSelectTab(item.id) },
+                    )
                     .heightIn(min = 54.dp)
                     .drawBehind {
+                        // Apple 灰按压反馈，替代默认蓝紫水波纹。
+                        if (pressed || selected) {
+                            val gray = if (spec.isLight) Color(0xFF8E8E93) else Color(0xFF8E8E93)
+                            val alpha = when {
+                                pressed -> if (spec.isLight) 0.22f else 0.30f
+                                else -> if (spec.isLight) 0.12f else 0.16f
+                            }
+                            val corner = 12.dp.toPx()
+                            drawRoundRect(
+                                color = gray.copy(alpha = alpha),
+                                topLeft = Offset.Zero,
+                                size = Size(size.width, size.height),
+                                cornerRadius = CornerRadius(corner, corner),
+                            )
+                        }
                         if (selected) {
                             val y = 1.dp.toPx()
                             val half = 12.dp.toPx()

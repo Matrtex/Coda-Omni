@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -71,16 +73,15 @@ internal fun AppNavigationDrawer(
         gesturesEnabled = state.isOpen,
         scrimColor = Color.Black.copy(alpha = 0.18f),
         drawerContent = {
-            // 菜单只占左上角三行高度，进入设置后为长内容留出独立滚动区。
+            // 全高模态抽屉弹窗：从左侧滑出，覆盖整屏高度，不再使用左上角小卡片。
             BoxWithConstraints(
-                Modifier.safeDrawingPadding().padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+                Modifier.fillMaxSize().safeDrawingPadding(),
             ) {
-                val width = if (settings) minOf(304.dp, maxWidth * 0.80f) else minOf(224.dp, maxWidth * 0.60f)
-                val height = if (settings) maxHeight * 0.76f else maxHeight
+                val width = if (settings) minOf(324.dp, maxWidth * 0.86f) else minOf(292.dp, maxWidth * 0.80f)
                 CompositionLocalProvider(LocalLiquidGlassBackdrop provides backdrop.takeIf { visible }) {
                     Column(
-                        Modifier.width(width).heightIn(max = height)
-                            .iosLiquidGlass(cornerRadius = 22.dp, tintAlpha = 0.32f, elevation = 8.dp, isLight = spec.isLight),
+                        Modifier.fillMaxHeight().width(width)
+                            .iosLiquidGlass(cornerRadius = 0.dp, tintAlpha = 0.52f, elevation = 8.dp, isLight = spec.isLight),
                     ) {
                         Row(
                             Modifier.fillMaxWidth().padding(start = if (settings) 0.dp else 10.dp, end = 2.dp, top = 2.dp),
