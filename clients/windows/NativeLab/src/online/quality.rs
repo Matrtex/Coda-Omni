@@ -205,6 +205,10 @@ impl Online {
         self.quality_state.lyrics_settled_key = Some(song_key(song));
     }
 
+    pub fn starting_sources(&self) -> bool {
+        self.is_starting() || (self.plugins.is_empty() && self.group_active(Group::Sources))
+    }
+
     pub fn play(&mut self, song: Song, quality: &str) { self.resolve_song(song, quality, false); }
 
     /// 切歌时优先交付播放地址，音频确认后再顺序拉取歌词，避免串行插件阻塞起播。
@@ -225,7 +229,10 @@ impl Online {
             self.status = "该音源已停用或被移除".into();
             if switching {
                 self.quality_state.error = Some(self.status.clone());
-            } else if self.ready {
+            } else {
+                if !self.ready {
+                    self.status = "插件服务尚未就绪，请稍后重试".into();
+                }
                 self.quality_state.lyrics_settled_key = Some(active_key.clone());
                 self.quality_state.playback_error = Some((active_key, self.status.clone()));
             }
@@ -239,7 +246,7 @@ impl Online {
         let lyrics_request = payload.clone();
         let context = (self.plugin_ver, self.account_ver, source_id.clone());
         self.status = if switching { "正在切换音质…" } else { "" }.into();
-        self.submit(Group::Playback, move |task| {
+        let submitted = self.submit(Group::Playback, move |task| {
             let automatic = requested.is_empty();
             let root = match task.http.post_with_error_body(
                 "/api/playback/resolve",
@@ -347,6 +354,14 @@ impl Online {
                 }
             })
         });
+        if !submitted {
+            let error = "无法提交播放请求，请稍后重试".to_owned();
+            if switching {
+                self.quality_state.error = Some(error);
+            } else {
+                self.quality_state.playback_error = Some((self.quality_state.song_key.clone(), error));
+            }
+        }
     }
 
     /// 歌词解析使用独立 Group::Lyrics 通道，避免慢速歌词上游阻塞起播与切歌；无论有词、空词或失败都显式结算当前曲目键。

@@ -313,7 +313,7 @@ fn unresolved_streams_only_schedule_and_logout_is_scoped() {
     assert_eq!(media.prepare_stream("source-a:1", online_item("甲")), first);
     assert!(media.tracks[first].path.as_os_str().is_empty() && media.player.is_none());
     media.play_list(&[first, other, 0], first);
-    assert!(!media.playing && media.player.is_none());
+    assert!(media.waiting_for_stream() && !media.is_playback_started());
     assert_eq!(media.take_pending_stream(), Some(first));
     assert_eq!(media.take_pending_stream(), None);
     media.play(other);
@@ -356,7 +356,7 @@ fn automatic_advance_waits_for_bridge_instead_of_opening_empty_path() {
     wait(&mut m, |m| m.started);
     m.seek(2.85);
     wait(&mut m, |m| m.current == id);
-    assert!(!m.playing && m.player.is_none());
+    assert!(m.waiting_for_stream() && !m.is_playback_started());
     assert_eq!(m.take_pending_stream(), Some(id));
     assert_eq!(m.queue, [0, id]);
 }

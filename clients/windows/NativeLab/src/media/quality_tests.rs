@@ -156,6 +156,50 @@ fn quality_reseek_handles_remote_drift_without_looping_and_resyncs_user_seek() {
 }
 
 #[test]
+#[ignore = "使用回环票据与临时全零 WAV 验证过渡期暂停、恢复和实际输出时钟"]
+fn resumed_ticket_opens_only_the_last_track_and_obeys_pause_before_ready() {
+    use crate::model::{Action, Model};
+    use crate::online::{Playback, Song};
+    let server = Server::new();
+    let mut m = Model::new();
+    m.media.set_volume(0.);
+    for id in ["first", "second"] {
+        let mut song = Song::default();
+        song.source = "demo".into();
+        song.id = id.into();
+        let i = m.prepare_catalog_song(song);
+        m.media.enqueue(i);
+    }
+    let ticket = |song| Playback {
+        song,
+        url: server.range.clone(),
+        lrc: String::new(),
+        quality: String::new(),
+        is_preview: false,
+    };
+    m.click(Action::Step(1));
+    m.dispatch_pending_stream();
+    m.click(Action::Toggle);
+    m.accept_resolution(ticket(m.shell.streams[&1].clone()));
+    assert!(!m.playing() && m.media.player.is_none() && server.count() == 0);
+    m.click(Action::Toggle);
+    m.dispatch_pending_stream();
+    m.accept_resolution(ticket(m.shell.streams[&1].clone()));
+    assert!(m.playing() && m.media.player.is_some());
+    m.click(Action::Toggle);
+    wait(&mut m.media, |media| media.position_synced_at.is_some());
+    assert!(!m.playing() && m.media.history.is_empty());
+    let paused = m.media.position;
+    thread::sleep(Duration::from_millis(120));
+    m.media.poll();
+    assert_eq!(m.media.position, paused);
+    m.click(Action::Toggle);
+    wait(&mut m.media, |media| media.position > paused + 0.1);
+    assert!(m.playing() && m.media.is_playback_started());
+    assert_eq!(m.media.history, [1]);
+}
+
+#[test]
 #[ignore = "回环 HTTP 与本机静音设备，验证 206 和 200 的音质切换"]
 fn switch_waits_for_pcm_keeps_latest_seek_pause_and_records() {
     let server = Server::new();
@@ -249,6 +293,6 @@ fn stepping_after_candidate_ready_never_restores_previous_track() {
     thread::sleep(Duration::from_millis(80));
     m.poll();
     assert_eq!(m.current, new_track);
-    assert!(!m.playing && m.player.is_none() && m.take_quality().is_none());
+    assert!(m.waiting_for_stream() && m.take_quality().is_none());
     assert_eq!(m.history, [0]);
 }

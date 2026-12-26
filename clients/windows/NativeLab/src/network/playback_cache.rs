@@ -43,7 +43,7 @@ impl Model {
                 "audio-cache",
                 "cached track missing or corrupt; evicted and falling back to online stream",
             );
-            if idx == self.index() && self.media.queue.contains(&idx) {
+            if idx == self.index() && self.media.waiting_for_stream() && self.media.queue.contains(&idx) {
                 if let Some(song) = self.shell.streams.get(&idx).cloned() {
                     self.shell.resolve = Some((idx, None));
                     let preferred = self

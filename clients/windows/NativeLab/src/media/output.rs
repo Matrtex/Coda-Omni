@@ -351,6 +351,81 @@ fn run_system_worker(shared: &Arc<SystemShared>, path: &Path, ticket: Option<&st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media::PlayMode;
+    use crate::model::{Action, Model};
+
+    fn opening_track() -> (Model, Arc<SystemShared>) {
+        let mut m = Model::new();
+        for id in ["first", "second"] {
+            let mut song = crate::online::Song::default();
+            song.id = id.into();
+            song.source = "demo".into();
+            let i = m.prepare_catalog_song(song);
+            m.media.enqueue(i);
+        }
+        m.click(Action::Step(1));
+        assert_eq!(m.media.take_pending_stream(), Some(1));
+        let shared = Arc::new(SystemShared::new());
+        m.media.player = Some(Output::Windows(SystemPlayer { shared: shared.clone() }));
+        (m, shared)
+    }
+
+    #[test]
+    fn opening_and_ready_output_obey_last_toggle_without_starting_history_early() {
+        let (mut m, shared) = opening_track();
+        for n in 0..101 {
+            m.click(Action::Toggle);
+            assert_eq!(m.playing(), n % 2 == 1);
+            assert_eq!(shared.paused.load(Ordering::Acquire), !m.playing());
+        }
+        shared.state.store(READY, Ordering::Release);
+        m.media.poll();
+        assert!(!m.playing() && !m.media.is_playback_started() && m.media.history.is_empty());
+        m.click(Action::Toggle);
+        m.media.poll();
+        assert!(m.playing() && m.media.is_playback_started());
+        assert!(!shared.paused.load(Ordering::Acquire));
+        assert_eq!(m.media.history, [1]);
+        m.click(Action::Toggle);
+        assert!(!m.playing() && shared.paused.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn paused_open_failure_never_restarts_via_cache_or_auto_skip() {
+        for cached in [false, true] {
+            let (mut m, shared) = opening_track();
+            m.media.cached_playback = cached.then(|| (1, "cache".into()));
+            m.click(Action::Toggle);
+            shared.state.store(FAILED, Ordering::Release);
+            m.tick(0.01);
+            assert!(!m.playing() && m.media.player.is_none());
+            assert!(m.shell.resolve.is_none() && m.shell.auto_skip.pending.is_none());
+            assert!(shared.stopped.load(Ordering::Acquire));
+            m.click(Action::Toggle);
+            assert!(m.media.has_pending_stream() && m.playing());
+        }
+    }
+
+    #[test]
+    fn only_unpaused_end_advances_and_sequence_stops_at_tail() {
+        for (mode, paused, target) in [
+            (PlayMode::RepeatAll, false, Some(0)),
+            (PlayMode::RepeatOne, false, Some(1)),
+            (PlayMode::Sequence, false, None),
+            (PlayMode::RepeatAll, true, None),
+        ] {
+            let (mut m, shared) = opening_track();
+            m.media.mode = mode;
+            if paused {
+                m.click(Action::Toggle);
+            }
+            shared.state.store(ENDED, Ordering::Release);
+            m.media.poll();
+            assert_eq!(m.playing(), target.is_some());
+            assert_eq!(m.media.take_pending_stream(), target);
+            assert!(shared.stopped.load(Ordering::Acquire));
+        }
+    }
 
     #[test]
     fn system_player_handle_drop_is_non_blocking_atomic_flip() {

@@ -213,7 +213,11 @@ impl Media {
         if self.queue.is_empty() {
             self.clear_queue();
         } else if i == self.current {
+            let resume = self.playing;
             self.select(self.queue[pos.min(self.queue.len() - 1)]);
+            if resume {
+                self.start_playback();
+            }
         }
     }
 
@@ -297,18 +301,21 @@ impl Media {
         if self.current != i || !self.queue.contains(&i) {
             self.select(i);
         }
-        if !self.playing {
-            self.toggle();
-        }
+        self.start_playback();
     }
 
-    pub fn step(&mut self, delta: i32) {
+    /// 仅在有目标时切换并请求起播。顺序队尾保留当前仍在途的解析。
+    pub fn step(&mut self, delta: i32) -> bool {
         if let Some(i) = self.destination(delta, false) {
             self.select(i);
         } else if delta < 0 && self.mode == PlayMode::Shuffle && !self.queue.is_empty() {
             // 随机播放历史已达起点时，上一首优雅重播当前曲目，绝不随机跳转。
             self.seek(0.);
+        } else {
+            return false;
         }
+        self.start_playback();
+        true
     }
 
     /// 判断当前队列是否存在可自动切换的下一首（顺序播放到达队尾时返回 false）。

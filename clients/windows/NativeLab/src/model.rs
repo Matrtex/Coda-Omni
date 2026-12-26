@@ -256,14 +256,14 @@ impl Model {
     }
     pub fn click(&mut self, a: Action) {
         let old = self.index();
-        let auto_play_on_step = self.shell.auto_skip.pending.is_some()
+        let failed_track = self.shell.auto_skip.pending.is_some()
             || self.shell.auto_skip.failed_track == Some(old);
         if matches!(a, Action::Step(_) | Action::Toggle | Action::Select(_)) {
             self.shell.auto_skip.cancel();
             self.online.cancel_pending_card();
             self.shell.flow.cancel_play();
         }
-        if matches!(a, Action::Step(_)) && auto_play_on_step && self.shell.toast.contains("自动切换") {
+        if matches!(a, Action::Step(_)) && failed_track && self.shell.toast.contains("自动切换") {
             self.shell.ttl = 0.;
         }
         if !matches!(a, Action::Toggle) && self.press.is_some() {
@@ -315,42 +315,38 @@ impl Model {
                 if self.demo() {
                     self.running = !self.running
                 } else {
+                    if self.media.waiting_for_stream() {
+                        self.cancel_resolution();
+                    }
                     self.media.toggle()
                 }
             }
             Action::Step(delta) => {
-                let pending = self.media.has_pending_stream()
-                    || matches!(self.shell.resolve, Some((i, None)) if i == old);
-                self.cancel_resolution();
                 if self.demo() {
                     self.demo = (self.demo as i32 + delta).rem_euclid(ALBUMS.len() as i32) as usize;
                     self.clock = 0.;
-                    if auto_play_on_step {
-                        self.running = true;
-                    }
-                } else {
-                    self.media.step(delta);
-                    let switched = self.index() != old;
-                    if (pending || (auto_play_on_step && switched)) && !self.media.queue.is_empty() {
-                        self.media.play(self.index());
-                    }
+                    self.running = true;
+                } else if self.media.step(delta) {
+                    self.cancel_resolution();
                 }
             }
             Action::Select(i) => {
                 if i >= self.count() {
                     return;
                 }
-                if i != old {
-                    if self.demo() {
+                if self.demo() {
+                    if i != old {
                         self.demo = i;
                         self.clock = 18.2;
-                    } else {
-                        self.cancel_resolution();
-                        self.media.select(i)
                     }
+                } else if i != old || !self.playing() {
+                    self.cancel_resolution();
+                    self.media.play(i);
                 }
                 self.stage.set_open(true);
-                self.prefetch_stage_comment_count();
+                if i == old {
+                    self.prefetch_stage_comment_count();
+                }
             }
             Action::Lyric(i) => {
                 if let Some((t, _)) = self.lines().get(i) {
@@ -365,7 +361,9 @@ impl Model {
             self.previous = old;
             self.crossfade = 0.;
             self.lyrics.reset(self.active() as f32 * ROW);
-            if self.stage.open && !self.media.has_pending_stream() {
+            if self.stage.open {
+                // 先提交播放请求，再预取评论，避免解析初始化清掉新曲目的预取。
+                self.dispatch_pending_stream();
                 self.prefetch_stage_comment_count();
             }
         }
