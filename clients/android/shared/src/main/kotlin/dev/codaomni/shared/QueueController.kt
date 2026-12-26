@@ -48,6 +48,12 @@ class QueueController {
     }
 
     /** 追加曲目到队尾（已存在同 songKey 时保持原位不重复添加）。 */
+    fun appendPage(songs: List<SongModel>) {
+        val seen = tracks.mapTo(hashSetOf()) { it.songKey }
+        tracks = tracks + songs.filter { seen.add(it.songKey) }
+        if (cursor < 0 && tracks.isNotEmpty()) cursor = 0
+    }
+
     fun addToQueue(song: SongModel): Int {
         if (tracks.isEmpty()) {
             tracks = listOf(song)

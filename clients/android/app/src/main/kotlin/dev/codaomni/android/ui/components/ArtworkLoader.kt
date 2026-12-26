@@ -219,11 +219,11 @@ object ArtworkCache {
 
 /** 同步首帧命中内存缓存的封面加载器：返回详情页或切 Tab 时零灰块闪烁。 */
 @Composable
-fun rememberCachedArtwork(urlString: String?, seedKey: String): ImageBitmap? {
+fun rememberCachedArtwork(urlString: String?, seedKey: String, referer: String? = null): ImageBitmap? {
     var bmp by remember(urlString) { mutableStateOf(ArtworkCache.getCachedImageBitmap(urlString)) }
-    LaunchedEffect(urlString) {
+    LaunchedEffect(urlString, referer) {
         if (bmp == null && !urlString.isNullOrBlank()) {
-            bmp = ArtworkCache.loadBitmapAndPalette(urlString, seedKey).first
+            bmp = ArtworkCache.loadBitmapAndPalette(urlString, seedKey, referer).first
         }
     }
     return bmp

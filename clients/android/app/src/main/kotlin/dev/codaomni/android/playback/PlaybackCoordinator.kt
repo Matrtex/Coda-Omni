@@ -93,6 +93,10 @@ class PlaybackCoordinator(
         private set
     var commentSort by mutableStateOf("hot")
         private set
+    var commentOffset by mutableStateOf<Int?>(0)
+        private set
+    var commentError by mutableStateOf<String?>(null)
+        private set
     var commentsLoading by mutableStateOf(false)
         private set
     var lyricOffsetMs by mutableLongStateOf(0L)
@@ -139,12 +143,23 @@ class PlaybackCoordinator(
         }
     }
 
+    var queueRevision = 0L
+        private set
+
+    fun appendPage(songs: List<SongModel>) {
+        if (songs.isEmpty()) return
+        if (queue.allTracks.isEmpty()) return playSongList(songs, 0)
+        queue.appendPage(songs)
+        syncQueueSnapshot()
+    }
+
     fun playSongList(songs: List<SongModel>, startIndex: Int, playlistKey: String? = null) {
         if (songs.isEmpty()) {
             showToast("当前列表暂无可播放曲目")
             return
         }
         flushListeningRecord()
+        queueRevision++
         queue.setQueue(songs, startIndex)
         syncQueueSnapshot()
         activePlaylistKey = playlistKey
@@ -158,6 +173,8 @@ class PlaybackCoordinator(
         positionMs = 0L
         durationMs = song.durationMs
         lyrics = emptyList()
+        commentOffset = 0
+        commentError = null
         comments = emptyList()
         commentTotalCount = 0L
         commentSort = "hot"
@@ -345,21 +362,42 @@ class PlaybackCoordinator(
         val normalized = if (sort.equals("latest", true)) "latest" else "hot"
         if (commentSort == normalized && (commentsLoading || comments.isNotEmpty())) return
         commentSort = normalized
+        commentError = null
+        commentOffset = 0
+        commentTotalCount = 0
+        comments = comments.filter { it.id.startsWith("local-") }
+        commentsLoading = false
         requests.changeCommentSort()
     }
 
+    fun moreComments() {
+        if (commentOffset != null && !commentsLoading) requests.moreComments()
+    }
+
     private suspend fun loadComments(song: SongModel): Boolean {
+        val offset = commentOffset ?: return true
+        val sort = commentSort
         commentsLoading = true
+        commentError = null
         try {
-            val (fetched, total) = bridge.fetchCommentsWithTotal(song, commentSort)
+            val page = bridge.fetchCommentPage(song, sort, offset)
             currentCoroutineContext().ensureActive()
-            val notes = comments.filter { it.id.startsWith("local-") }
-            comments = notes + fetched
-            commentTotalCount = total + notes.size
+            if (sort != commentSort || currentSong?.songKey != song.songKey) return false
+            val merged = (comments + page.items).distinctBy { it.id }
+            check(page.next == null || merged.size > comments.size)
+            comments = merged
+            commentOffset = page.next
+            commentTotalCount = page.total.coerceAtLeast(0)
             return true
         } catch (e: CancellationException) {
             throw e
+        } catch (_: UnsupportedOperationException) {
+            commentError = "当前来源不支持评论"
+            commentOffset = null
+            return true
         } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            commentError = "评论加载失败，点击重试"
             return false
         } finally {
             if (currentCoroutineContext().isActive) commentsLoading = false
@@ -379,7 +417,6 @@ class PlaybackCoordinator(
             timeLabel = "刚刚",
         )
         comments = listOf(note) + comments
-        commentTotalCount += 1L
         showToast("已记录听歌随笔")
     }
 
@@ -411,6 +448,7 @@ class PlaybackCoordinator(
         val nextSong = queue.removeAt(index)
         syncQueueSnapshot()
         if (nextSong == null) {
+            queueRevision++
             stopAndResetState()
             return
         }
@@ -427,6 +465,7 @@ class PlaybackCoordinator(
 
     fun clearQueue() {
         flushListeningRecord()
+        queueRevision++
         queue.clear()
         syncQueueSnapshot()
         activePlaylistKey = null
@@ -548,6 +587,8 @@ class PlaybackCoordinator(
         positionMs = 0L
         durationMs = 0L
         lyrics = emptyList()
+        commentOffset = 0
+        commentError = null
         comments = emptyList()
         commentTotalCount = 0L
         commentsLoading = false

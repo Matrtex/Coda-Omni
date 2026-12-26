@@ -47,25 +47,7 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
     if (targets.isEmpty()) return@coroutineScope SearchBundleResult()
 
     val mergeLock = Mutex()
-    val orderedIds = targets.map { it.first.sourceId }
-    val songBuckets = HashMap<String, List<SongModel>>()
-    val artistBuckets = HashMap<String, List<ArtistItemModel>>()
-    val albumBuckets = HashMap<String, List<AlbumItemModel>>()
-
-    fun buildSnapshot(): SearchBundleResult {
-        // 严格按插件 manifest.order 权重交错合并，防止响应慢的海外高质量声源（如 Apple Music）被挤到队尾
-        val songs = interleaveSearchBuckets(orderedIds.mapNotNull { songBuckets[it] })
-        val seenAr = HashSet<String>()
-        val artists = interleaveSearchBuckets(orderedIds.mapNotNull { artistBuckets[it] })
-            .filter { seenAr.add("${it.sourceId}:${it.id}:${it.name.lowercase()}") }
-            .take(28)
-        val seenAl = HashSet<String>()
-        val albums = interleaveSearchBuckets(orderedIds.mapNotNull { albumBuckets[it] })
-            .filter { seenAl.add("${it.sourceId}:${it.id}") }
-            .take(30)
-        return SearchBundleResult(songs = songs, artists = artists, albums = albums)
-    }
-
+    var snapshot = SearchBundleResult()
     val jobs = targets.map { (rec, host) ->
         async(Dispatchers.IO) {
             val cacheKey = "${rec.sourceId.lowercase()}:${kw.lowercase()}"
@@ -100,17 +82,14 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
             } ?: return@async
 
             if (bundle.songs.isEmpty() && bundle.artists.isEmpty() && bundle.albums.isEmpty()) return@async
-            val snap = mergeLock.withLock {
-                if (bundle.songs.isNotEmpty()) songBuckets[rec.sourceId] = bundle.songs
-                if (bundle.artists.isNotEmpty()) artistBuckets[rec.sourceId] = bundle.artists
-                if (bundle.albums.isNotEmpty()) albumBuckets[rec.sourceId] = bundle.albums
-                buildSnapshot()
+            mergeLock.withLock {
+                snapshot = snapshot.append(bundle)
+                onPartial(snapshot)
             }
-            onPartial(snap)
         }
     }
     jobs.awaitAll()
-    mergeLock.withLock { buildSnapshot() }
+    snapshot
 }
 
 suspend fun BridgeApiClient.aggregateSearchBundleStreaming(
@@ -119,6 +98,7 @@ suspend fun BridgeApiClient.aggregateSearchBundleStreaming(
     onPartial: suspend (SearchBundleResult) -> Unit,
 ): SearchBundleResult = withContext(Dispatchers.IO) {
     if (remoteBridgeOnline) {
+        streamSearch(keyword, sourceId, onPartial)?.let { return@withContext it }
         val (songs, artists, albums) = coroutineScope {
             val s = async { aggregateSearchSongs(keyword, sourceId) }
             val ar = async { aggregateSearchArtists(keyword, sourceId) }
@@ -273,7 +253,7 @@ internal fun parseArtistSummaryJson(
     if (a == null) return null
     val name = a.optString("name").trim()
     if (name.isEmpty()) return null
-    val id = a.opt("id")?.toString()?.trim().orEmpty()
+    val id = a.optCleanString("id")
     val rawAvatar = a.optString("avatarUrl").ifBlank {
         a.optString("coverUrl").ifBlank { a.optString("picUrl") }
     }.ifBlank { null }
@@ -290,7 +270,7 @@ internal fun parseArtistSummaryJson(
 
 internal fun parseAlbumSummaryJson(a: JSONObject?, fallbackSource: String): AlbumItemModel? {
     if (a == null) return null
-    val id = a.opt("id")?.toString()?.trim().orEmpty()
+    val id = a.optCleanString("id")
     val name = a.optString("name").ifBlank { a.optString("title") }.trim()
     if (id.isEmpty() || name.isEmpty()) return null
     var artistName = a.optString("artistName").trim()

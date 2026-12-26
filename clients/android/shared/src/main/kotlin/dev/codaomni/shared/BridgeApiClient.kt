@@ -157,104 +157,17 @@ class BridgeApiClient(
     suspend fun fetchSourcePlaylists(sourceId: String): List<PlaylistItemModel> =
         fetchAccountLibrary(sourceId)?.playlists.orEmpty()
 
-    suspend fun fetchPlaylistDetail(sourceId: String, playlistId: String, name: String = ""): List<SongModel> =
-        withContext(Dispatchers.IO) {
-            if (remoteBridgeOnline) {
-                return@withContext runCatching {
-                    val body = JSONObject()
-                        .put("sourceId", sourceId)
-                        .put("kind", "playlist")
-                        .put("id", playlistId)
-                        .put("name", name)
-                    val root = request("POST", "/api/detail", body.toString())
-                    val detail = root.optJSONObject("detail") ?: return@runCatching emptyList()
-                    val arr = detail.optJSONArray("tracks") ?: detail.optJSONArray("songs") ?: return@runCatching emptyList()
-                    buildList {
-                        for (i in 0 until arr.length()) {
-                            val song = parseSongObject(arr.getJSONObject(i), sourceId)
-                            if (song.id.isNotBlank() && song.title.isNotBlank()) add(song)
-                        }
-                    }
-                }.getOrDefault(emptyList())
-            }
-            pluginEngine.fetchPlaylistDetail(sourceId, playlistId, name)
+    suspend fun fetchPlaylistDetail(sourceId: String, playlistId: String, name: String = ""): List<SongModel> {
+        val reader = DetailReader(this, DetailTarget(sourceId, playlistId, name, DetailKind.PLAYLIST))
+        val songs = mutableListOf<SongModel>()
+        var offset = 0
+        while (true) {
+            val page = reader.read(offset)
+            songs.addAll(page.songs)
+            offset = page.next ?: break
         }
-
-    suspend fun fetchAlbumDetail(sourceId: String, albumId: String, name: String = "", artist: String = ""): AlbumDetailModel? =
-        withContext(Dispatchers.IO) {
-            if (remoteBridgeOnline) {
-                return@withContext runCatching {
-                    val body = JSONObject()
-                        .put("sourceId", sourceId)
-                        .put("kind", "album")
-                        .put("id", albumId)
-                        .put("name", name)
-                        .put("artist", artist)
-                    val detail = request("POST", "/api/detail", body.toString()).optJSONObject("detail") ?: return@runCatching null
-                    val arr = detail.optJSONArray("songs") ?: detail.optJSONArray("tracks")
-                    val cover = DirectHttp.normalizeHttpsUrl(detail.optString("coverUrl").ifBlank { detail.optString("cover") })
-                    val tracks = buildList {
-                        if (arr != null) {
-                            for (i in 0 until arr.length()) {
-                                val s = parseSongObject(arr.getJSONObject(i), sourceId)
-                                add(if (s.coverUrl.isNullOrBlank()) s.copy(coverUrl = cover) else s)
-                            }
-                        }
-                    }
-                    AlbumDetailModel(
-                        id = detail.optString("id").ifBlank { albumId },
-                        sourceId = sourceId,
-                        name = detail.optString("name").ifBlank { name },
-                        artistName = detail.optString("artistName").ifBlank { artist.ifBlank { "未知歌手" } },
-                        artistId = detail.optString("artistId", ""),
-                        coverUrl = cover,
-                        publishDate = detail.optString("publishDate", ""),
-                        company = detail.optString("company", ""),
-                        description = detail.optString("description", ""),
-                        tracks = tracks,
-                    )
-                }.getOrNull()
-            }
-            pluginEngine.fetchAlbumDetail(sourceId, albumId, name, artist)
-        }
-
-    suspend fun fetchArtistDetail(sourceId: String, artistId: String, name: String): ArtistDetailModel? =
-        withContext(Dispatchers.IO) {
-            if (remoteBridgeOnline) {
-                return@withContext runCatching {
-                    val body = JSONObject()
-                        .put("sourceId", sourceId)
-                        .put("kind", "artist")
-                        .put("id", artistId)
-                        .put("name", name)
-                    val detail = request("POST", "/api/detail", body.toString()).optJSONObject("detail") ?: return@runCatching null
-                    val songsArr = detail.optJSONArray("hotSongs") ?: detail.optJSONArray("songs")
-                    val hotSongs = buildList {
-                        if (songsArr != null) {
-                            for (i in 0 until songsArr.length()) add(parseSongObject(songsArr.getJSONObject(i), sourceId))
-                        }
-                    }
-                    val albumsArr = detail.optJSONArray("albums")
-                    val albums = buildList {
-                        if (albumsArr != null) {
-                            for (i in 0 until albumsArr.length()) parseAlbumObject(albumsArr.optJSONObject(i), sourceId)?.let { add(it) }
-                        }
-                    }
-                    ArtistDetailModel(
-                        id = detail.optString("id").ifBlank { artistId },
-                        sourceId = detail.optString("sourceId").ifBlank { sourceId },
-                        name = detail.optString("name").ifBlank { name },
-                        avatarUrl = DirectHttp.normalizeHttpsUrl(detail.optString("avatarUrl").ifBlank { detail.optString("coverUrl") }),
-                        briefDesc = detail.optString("briefDesc", ""),
-                        musicSize = detail.optInt("musicSize", hotSongs.size),
-                        albumSize = detail.optInt("albumSize", albums.size),
-                        hotSongs = hotSongs,
-                        albums = albums,
-                    )
-                }.getOrNull()
-            }
-            pluginEngine.fetchArtistDetail(sourceId, artistId, name)
-        }
+        return songs.distinctBy { it.songKey }
+    }
 
     suspend fun aggregateSearchSongs(keyword: String, sourceId: String = "aggregate"): List<SongModel> =
         withContext(Dispatchers.IO) {
@@ -376,39 +289,15 @@ class BridgeApiClient(
     suspend fun fetchComments(song: SongModel): List<CommentItemModel> = fetchCommentsWithTotal(song, "hot").first
 
     suspend fun fetchCommentsWithTotal(song: SongModel, sort: String = "hot"): Pair<List<CommentItemModel>, Long> =
-        withContext(Dispatchers.IO) {
-            if (remoteBridgeOnline) {
-                return@withContext runCatching {
-                    val normalizedSort = if (sort.equals("latest", ignoreCase = true)) "latest" else "hot"
-                    val body = JSONObject()
-                        .put("song", songToJson(song))
-                        .put("sort", normalizedSort)
-                        .put("limit", 25)
-                        .put("offset", 0)
-                    val root = requestMedia("/api/comments", body).second
-                    val arr = root.optJSONArray("items") ?: return@runCatching emptyList<CommentItemModel>() to 0L
-                    val rawTotal = root.optLong("total", 0L).coerceAtLeast(0L)
-                    val items = buildList {
-                        for (i in 0 until arr.length()) {
-                            val row = arr.getJSONObject(i)
-                            val user = row.optJSONObject("user")
-                            add(
-                                CommentItemModel(
-                                    id = row.optString("id"),
-                                    nickname = user?.optString("nickname", "听友")?.ifBlank { "听友" } ?: "听友",
-                                    content = row.optString("content"),
-                                    likedCount = row.optInt("likedCount", 0),
-                                    avatarUrl = DirectHttp.normalizeHttpsUrl(user?.optString("avatarUrl")?.ifBlank { null }),
-                                    timeLabel = row.optString("timeStr", ""),
-                                ),
-                            )
-                        }
-                    }
-                    items to maxOf(rawTotal, items.size.toLong())
-                }.getOrDefault(emptyList<CommentItemModel>() to 0L)
-            }
-            pluginEngine.fetchCommentsWithTotal(song, sort)
-        }
+        fetchCommentPage(song, sort, 0).let { it.items to it.total }
+
+    suspend fun fetchCommentPage(song: SongModel, sort: String, offset: Int): CommentPage = withContext(Dispatchers.IO) {
+        val order = if (sort.equals("latest", true)) "latest" else "hot"
+        if (!remoteBridgeOnline) return@withContext pluginEngine.commentPage(song, order, offset)
+        val body = JSONObject().put("song", songToJson(song)).put("sort", order)
+            .put("limit", 25).put("offset", offset).put("allowCrossSourceFallback", false)
+        parseCommentPage(requestMedia("/api/comments", body).second, offset)
+    }
 
     suspend fun checkAppUpdate(currentVersion: String = "0.1.17", platform: String = "android"): AppUpdateInfoModel? =
         withContext(Dispatchers.IO) {

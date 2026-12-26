@@ -4,6 +4,8 @@ package dev.codaomni.shared
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,36 +42,111 @@ internal fun parseAccountLibrary(
     return AccountLibrary(playlists, liked)
 }
 
+internal suspend fun QuickJsPluginHost.supports(source: String, capability: String, method: String): Boolean =
+    hasCapability(source, capability) && invoke(source, capability, "__hasMethod", JSONArray().put(method)) == true
+
+private suspend fun <T> optional(block: suspend () -> T): T? = try {
+    block()
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    null
+}
+
+// 同一轮只发布完整结果。短暂掉线时按原游标重试，不能把首批或重复页当成完整列表。
+internal suspend fun collectLikes(
+    sources: List<String>,
+    page: suspend (Int) -> JSONObject,
+): Map<String, List<SongModel>> {
+    val result = linkedMapOf<String, SongModel>()
+    val successful = sources.toMutableSet()
+    var offset = 0
+    var duplicates = 0
+    while (true) {
+        val data = try {
+            page(offset)
+        } catch (_: java.io.IOException) {
+            page(offset)
+        }
+        val rows = data.optJSONArray("items") ?: data.optJSONArray("songs") ?: error("缺少喜欢列表")
+        data.optJSONArray("failedSources")?.let { failed ->
+            for (i in 0 until failed.length()) successful.remove(failed.optString(i))
+        }
+        data.optJSONArray("sources")?.let { ok -> successful.retainAll((0 until ok.length()).map { ok.getString(it) }.toSet()) }
+        val before = result.size
+        for (i in 0 until rows.length()) {
+            val song = parsePluginSong(rows.getJSONObject(i), sources.singleOrNull().orEmpty())
+            require(song.sourceId in sources && song.id.isNotBlank() && song.title.isNotBlank())
+            result.putIfAbsent(song.songKey, song)
+        }
+        duplicates = if (result.size == before) duplicates + 1 else 0
+        val next = data.nextCursor(offset, rows.length(), 200)
+        if (next == null) {
+            require(data.optInt("total", 0) <= offset + rows.length() || data.optInt("nextOffset") >= data.optInt("total"))
+            break
+        }
+        require(duplicates < 2) { "连续返回重复页" }
+        offset = next
+    }
+    return successful.associateWith { id -> result.values.filter { it.sourceId == id } }
+}
+
 internal suspend fun LocalPluginEngine.fetchAccountLibrary(sourceId: String): AccountLibrary? {
     val (rec, host) = findHostForSource(sourceId) ?: return null
     if (!host.hasCapability(rec.sourceId, "library@1")) return null
-    suspend fun invoke(method: String): Any? = try {
-        host.invoke(rec.sourceId, "library@1", method, JSONArray())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
+    suspend fun invoke(method: String): Any? = optional { host.invoke(rec.sourceId, "library@1", method) }
+    val paged = host.supports(sourceId, "library@1", "getLikedSongsPage")
+    val lists = invoke("getUserPlaylists")
+    val root = if (lists == null || !paged) invoke("getUserLibrary") as? JSONObject ?: JSONObject() else JSONObject()
+    if (lists != null) root.put("playlists", lists)
+    if (!paged && !root.has("likedSongs")) root.put("likedSongs", invoke("getLikedSongs"))
+    val summary = parseAccountLibrary(root, rec.sourceId) { parsePluginPlaylist(it, rec) }
+    if (!paged) return summary
+    val songs = optional {
+        collectLikes(listOf(sourceId)) { offset ->
+            val args = JSONArray().put(offset).put(200).put(offset == 0)
+            host.invoke(sourceId, "library@1", "getLikedSongsPage", args) as JSONObject
+        }[sourceId]
     }
+    return AccountLibrary(summary?.playlists, songs)
+}
 
-    val full = invoke("getUserLibrary") as? JSONObject
-    val result = full ?: JSONObject()
-        .put("playlists", invoke("getUserPlaylists"))
-        .put("likedSongs", invoke("getLikedSongs"))
-    return parseAccountLibrary(result, rec.sourceId) { parsePluginPlaylist(it, rec) }
+private suspend fun BridgeApiClient.remoteLikes(ids: List<String>, endpoint: String): Map<String, List<SongModel>> {
+    val encoded = URLEncoder.encode(ids.joinToString(","), "UTF-8")
+    val route = if (ids.size == 1) "/api/sources/$encoded/liked-songs?" else "/api/favorites/liked-songs?sources=$encoded&"
+    return collectLikes(ids) { offset ->
+        request("GET", "${route}sort=platform&limit=200&offset=$offset&refresh=${offset == 0}",
+            readTimeoutMs = 60_000, expectedBaseUrl = endpoint)
+    }
+}
+
+private fun BridgeApiClient.remoteLibrary(source: String, endpoint: String): AccountLibrary? {
+    val encoded = URLEncoder.encode(source, "UTF-8")
+    val data = request("GET", "/api/sources/$encoded/library?summary=true", expectedBaseUrl = endpoint)
+    return parseAccountLibrary(data, source) { parsePlaylistObject(it, source) }
 }
 
 suspend fun BridgeApiClient.fetchAccountLibrary(sourceId: String): AccountLibrary? = withContext(Dispatchers.IO) {
-    try {
-        if (remoteBridgeOnline) {
-            val encoded = URLEncoder.encode(sourceId, "UTF-8")
-            val data = request("GET", "/api/sources/$encoded/library", expectedBaseUrl = baseUrl)
-            parseAccountLibrary(data, sourceId) { parsePlaylistObject(it, sourceId) }
-        } else {
-            pluginEngine.fetchAccountLibrary(sourceId)
-        }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
+    if (!remoteBridgeOnline) return@withContext optional { pluginEngine.fetchAccountLibrary(sourceId) }
+    val endpoint = baseUrl
+    val summary = optional { remoteLibrary(sourceId, endpoint) }
+    val songs = optional { remoteLikes(listOf(sourceId), endpoint)[sourceId] }
+    AccountLibrary(summary?.playlists, songs)
+}
+
+// 聚合请求共享一次全量拉取，失败的平台保留上次快照，可通过单源接口单独重试。
+suspend fun BridgeApiClient.withLibraryLoader(
+    platforms: List<PlatformAccountModel>,
+    onPlaylists: (String, List<PlaylistItemModel>) -> Unit = { _, _ -> },
+    sync: suspend (suspend (String) -> AccountLibrary?) -> Unit,
+) = coroutineScope {
+    val ids = platforms.filter { it.enabled && it.loggedIn && it.hasLibrary }.map { it.sourceId }.distinct()
+    if (!remoteBridgeOnline || ids.isEmpty()) return@coroutineScope sync(::fetchAccountLibrary)
+    val endpoint = baseUrl
+    val songs = async(Dispatchers.IO) { optional { remoteLikes(ids, endpoint) } }
+    sync { source ->
+        val lists = withContext(Dispatchers.IO) { optional { remoteLibrary(source, endpoint) } }
+        lists?.playlists?.let { onPlaylists(source, it) }
+        AccountLibrary(lists?.playlists, songs.await()?.get(source))
     }
 }

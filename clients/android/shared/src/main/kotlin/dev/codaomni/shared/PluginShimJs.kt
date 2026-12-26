@@ -462,6 +462,7 @@ internal object PluginShimJs {
     var cap = src.capabilities[capability];
     if (!cap) throw new Error('音源不支持能力: ' + capability);
     var args = JSON.parse(argsJson || '[]');
+    if (method === '__hasMethod') return JSON.stringify({ ok: typeof cap[args[0]] === 'function' });
     if (capability === 'search@1' && method === '__bundle') {
       var kw = String(args[0] || '');
       var songLim = Number(args[1] || 20) || 20;
@@ -521,7 +522,8 @@ internal object PluginShimJs {
         hasCredentialLogin: typeof auth.credentialLogin === 'function',
         hasLogout: typeof auth.logout === 'function',
         hasRevoke: typeof auth.revoke === 'function',
-        hasLibrary: !!(src.capabilities['library@1'])
+        hasLibrary: !!(src.capabilities['library@1']),
+        supportsSetLiked: typeof (src.capabilities['library@1'] || {}).setLiked === 'function'
       }
     });
   };

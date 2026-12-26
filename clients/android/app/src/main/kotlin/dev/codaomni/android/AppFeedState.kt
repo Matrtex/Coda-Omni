@@ -1,4 +1,4 @@
-// Android 全局持久化页面数据、详情 LRU 缓存与横/纵向滚动位置宿主：彻底消除切页重建、返回重刷与重复请求。
+// 管理 Android 页面数据、详情返回栈和跨页面滚动位置。
 
 package dev.codaomni.android
 
@@ -8,9 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.codaomni.android.storage.AndroidLocalStore
 import dev.codaomni.android.ui.components.ScrollPositionRegistry
-import dev.codaomni.shared.AlbumDetailModel
 import dev.codaomni.shared.AlbumItemModel
-import dev.codaomni.shared.ArtistDetailModel
 import dev.codaomni.shared.ArtistItemModel
 import dev.codaomni.shared.BootstrapCatalogModel
 import dev.codaomni.shared.BridgeApiClient
@@ -25,14 +23,18 @@ import java.util.concurrent.atomic.AtomicLong
 
 @Stable
 class AppFeedState(store: AndroidLocalStore) {
-    internal val library = AccountLibraryState(store.loadLocalLikes(), store.loadLegacyLikes(), store::saveLocalLikes)
+    internal val library = AccountLibraryState(store.loadLocalLikes(), store.loadLegacyLikes(), store::saveLocalLikes).apply {
+        select(dev.codaomni.shared.LikeSort.entries.firstOrNull { it.name == store.getString("likes_sort") }
+            ?: dev.codaomni.shared.LikeSort.NEWEST)
+        saveSort = { store.putString("likes_sort", it.name) }
+    }
     var accountRevision by mutableStateOf(0L)
         private set
 
     fun clearAccountCaches() {
         accountRevision++
         homeReqSeq.incrementAndGet()
-        playlistDetailCache.clear()
+        details.clear()
         homeSourceCache.clear()
         homeBundle = RecommendBundleModel()
         homeLoading = true
@@ -72,17 +74,9 @@ class AppFeedState(store: AndroidLocalStore) {
     private var searchWallSeedCursor = 0
     private var lastSearchWallFetchMs = 0L
 
-    // 详情页、按源主页与热搜词会话级内存 LRU 缓存
+    // 主页与热搜词按源缓存，详情数据绑定到各自的返回栈条目。
     private val homeSourceCache = HashMap<String, RecommendBundleModel>()
-    private val artistDetailCache = object : LinkedHashMap<String, ArtistDetailModel>(48, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtistDetailModel>?): Boolean = size > 40
-    }
-    private val albumDetailCache = object : LinkedHashMap<String, AlbumDetailModel>(48, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AlbumDetailModel>?): Boolean = size > 40
-    }
-    private val playlistDetailCache = object : LinkedHashMap<String, List<SongModel>>(48, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<SongModel>>?): Boolean = size > 40
-    }
+    internal val details = DetailNavigation()
     private val hotKeywordsCache = HashMap<String, List<String>>()
 
     private val homeReqSeq = AtomicLong(0L)
@@ -94,73 +88,7 @@ class AppFeedState(store: AndroidLocalStore) {
         homeLoading = false
     }
 
-    fun artistCacheKey(sourceId: String, artistId: String, artistName: String): String =
-        "${sourceId.lowercase()}:${artistId.ifBlank { artistName.trim().lowercase() }}"
-
-    fun albumCacheKey(sourceId: String, albumId: String, albumName: String): String =
-        "${sourceId.lowercase()}:${albumId.ifBlank { albumName.trim().lowercase() }}"
-
-    fun playlistCacheKey(sourceId: String, playlistId: String): String =
-        "${sourceId.lowercase()}:$playlistId"
-
-    fun getCachedArtistDetail(sourceId: String, artistId: String, artistName: String): ArtistDetailModel? =
-        artistDetailCache[artistCacheKey(sourceId, artistId, artistName)]
-
-    fun getCachedAlbumDetail(sourceId: String, albumId: String, albumName: String): AlbumDetailModel? =
-        albumDetailCache[albumCacheKey(sourceId, albumId, albumName)]
-
-    fun getCachedPlaylistDetail(sourceId: String, playlistId: String): List<SongModel>? =
-        playlistDetailCache[playlistCacheKey(sourceId, playlistId)]
-
     fun getCachedHotKeywords(sourceId: String): List<String>? = hotKeywordsCache[sourceId]
-
-    suspend fun fetchArtistDetailCached(
-        bridge: BridgeApiClient,
-        sourceId: String,
-        artistId: String,
-        artistName: String,
-    ): ArtistDetailModel? {
-        val key = artistCacheKey(sourceId, artistId, artistName)
-        artistDetailCache[key]?.let { return it }
-        val loaded = runCatching { bridge.fetchArtistDetail(sourceId, artistId, artistName) }.getOrNull()
-        if (loaded != null && (loaded.hotSongs.isNotEmpty() || loaded.albums.isNotEmpty() || !loaded.avatarUrl.isNullOrBlank())) {
-            artistDetailCache[key] = loaded
-        }
-        return loaded
-    }
-
-    suspend fun fetchAlbumDetailCached(
-        bridge: BridgeApiClient,
-        sourceId: String,
-        albumId: String,
-        albumName: String,
-        artistName: String,
-    ): AlbumDetailModel? {
-        val key = albumCacheKey(sourceId, albumId, albumName)
-        albumDetailCache[key]?.let { return it }
-        val loaded = runCatching { bridge.fetchAlbumDetail(sourceId, albumId, albumName, artistName) }.getOrNull()
-        if (loaded != null && loaded.tracks.isNotEmpty()) {
-            albumDetailCache[key] = loaded
-        }
-        return loaded
-    }
-
-    suspend fun fetchPlaylistDetailCached(
-        bridge: BridgeApiClient,
-        sourceId: String,
-        playlistId: String,
-        name: String,
-    ): List<SongModel> {
-        val key = playlistCacheKey(sourceId, playlistId)
-        playlistDetailCache[key]?.let { return it }
-        val revision = accountRevision
-        val loaded = runCatching { bridge.fetchPlaylistDetail(sourceId, playlistId, name) }.getOrDefault(emptyList())
-        if (accountRevision != revision) return emptyList()
-        if (loaded.isNotEmpty()) {
-            playlistDetailCache[key] = loaded
-        }
-        return loaded
-    }
 
     suspend fun fetchSearchHotKeywordsCached(bridge: BridgeApiClient, sourceId: String): List<String> {
         hotKeywordsCache[sourceId]?.takeIf { it.isNotEmpty() }?.let { return it }

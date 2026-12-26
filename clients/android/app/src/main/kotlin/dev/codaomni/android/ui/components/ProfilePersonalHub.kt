@@ -192,7 +192,7 @@ fun ProfileIdentityStrip(
 /** 极简三宫格个人音乐资产入口（我喜欢的 / 最近播放 / 本地音乐）：轻盈平铺无外框嵌套，零截断。 */
 @Composable
 fun ProfileQuickAssetStrip(
-    likedCount: Int,
+    likedCount: String,
     recentCount: Int,
     localCount: Int,
     isLight: Boolean,
@@ -207,7 +207,7 @@ fun ProfileQuickAssetStrip(
     ) {
         ProfileAssetTile(
             title = "我喜欢的",
-            countText = "$likedCount 首",
+            countText = likedCount,
             icon = CodaIconKind.Liked,
             tint = if (isLight) Color(0xFFE11D48) else Color(0xFFFB7185),
             spec = spec,
@@ -301,6 +301,7 @@ fun ProfileTrackCollectionSubpage(
     onEnqueueNext: (SongModel) -> Unit,
     onImportLocal: (() -> Unit)? = null,
     headerContent: @Composable () -> Unit = {},
+    onMore: (() -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     SyncLiquidGlassScroll(listState)
@@ -405,6 +406,9 @@ fun ProfileTrackCollectionSubpage(
                         onEnqueueNext = { onEnqueueNext(song) },
                         showDivider = idx + 1 < tracks.size,
                     )
+                }
+                if (onMore != null) item(key = "more") {
+                    androidx.compose.runtime.LaunchedEffect(tracks.size) { onMore() }
                 }
             }
         }
