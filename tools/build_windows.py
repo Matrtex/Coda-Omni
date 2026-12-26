@@ -9,9 +9,11 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = {
@@ -22,6 +24,37 @@ CRATES = {
 TARGET = 'x86_64-pc-windows-msvc'
 MANIFEST = 'coda-manifest.json'
 MAGIC = b'CODAFUL1'
+
+
+def configure_stdio() -> None:
+    """在 Windows 非 UTF-8 控制台下尽量切换为 UTF-8，避免中文日志触发编码异常。"""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding='utf-8', errors='replace')
+            except (AttributeError, OSError, ValueError):
+                pass
+
+
+def safe_print(*values: object, sep: str = ' ', end: str = '\n', file: Any = None, flush: bool = False) -> None:
+    """输出日志并在窄字符集流上安全降级，避免 cp1252 等环境下抛出 UnicodeEncodeError。"""
+    stream = sys.stdout if file is None else file
+    text = sep.join(str(value) for value in values) + end
+    try:
+        stream.write(text)
+    except UnicodeEncodeError:
+        encoding = getattr(stream, 'encoding', None) or 'ascii'
+        try:
+            fallback = text.encode(encoding, errors='replace').decode(encoding, errors='replace')
+        except LookupError:
+            fallback = text.encode('ascii', errors='replace').decode('ascii')
+        try:
+            stream.write(fallback)
+        except UnicodeEncodeError:
+            stream.write(text.encode('ascii', errors='replace').decode('ascii'))
+    if flush:
+        stream.flush()
 
 
 def digest(path: Path) -> str:
@@ -106,7 +139,7 @@ def package(
                     assemble(stub, payload, patch)
                     outputs.append(patch)
     for output in outputs:
-        print(f'{output.name}  {output.stat().st_size / 1_000_000:.2f} MB')
+        safe_print(f'{output.name}  {output.stat().st_size / 1_000_000:.2f} MB')
     return outputs
 
 
@@ -183,6 +216,7 @@ def build_windows(
 
 
 if __name__ == '__main__':
+    configure_stdio()
     parser = argparse.ArgumentParser(description='打包并验证 Windows x64 Full 离线安装程序')
     parser.add_argument('--out-dir', type=Path, required=True)
     parser.add_argument('--previous-manifest', type=Path)

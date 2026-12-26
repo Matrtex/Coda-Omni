@@ -12,10 +12,10 @@ import tomllib
 from pathlib import Path
 
 if __package__:
-    from .build_windows import ROOT, TARGET, bundle_notices, digest, package
+    from .build_windows import ROOT, TARGET, bundle_notices, configure_stdio, digest, package, safe_print
     from .measure_native_lab import inspect_pe
 else:
-    from build_windows import ROOT, TARGET, bundle_notices, digest, package
+    from build_windows import ROOT, TARGET, bundle_notices, configure_stdio, digest, package, safe_print
     from measure_native_lab import inspect_pe
 
 LAB = ROOT / 'clients/windows/NativeLab'
@@ -62,7 +62,7 @@ def check_brand_icon(image: Path, group: int) -> None:
             if (original[src:src + 12] != directory[dst:dst + 12]
                     or resource(3, number) != original[start:start + size]):
                 raise ValueError(f'{image.name} 第 {i + 1} 档应用图标不匹配')
-        print(f'{image.name} 应用图标逐帧一致，共 {count} 档')
+        safe_print(f'{image.name} 应用图标逐帧一致，共 {count} 档')
     finally:
         kernel.FreeLibrary(module)
 
@@ -81,7 +81,7 @@ def build(out: Path) -> None:
         info = inspect_pe(path.read_bytes())
         if info['clr_directory'] or info['dotnet_imports'] or info['vc_runtime_imports']:
             raise ValueError(f'{name} 带有额外运行库依赖')
-        print(name, info['raw_bytes'], info['sha256'])
+        safe_print(name, info['raw_bytes'], info['sha256'])
         binaries[name] = path
     stub = binaries.pop('CodaOmniSetup.exe')
     app = out / 'app'
@@ -96,10 +96,11 @@ def build(out: Path) -> None:
     files = package(app, stub, out, version, native_lab=True)
     check_brand_icon(app / 'CodaNativeLab.exe', 101)
     check_brand_icon(files[0], 1)
-    print('Full SHA-256', digest(files[0]))
+    safe_print('Full SHA-256', digest(files[0]))
 
 
 if __name__ == '__main__':
+    configure_stdio()
     parser = argparse.ArgumentParser(description='构建与正式版隔离的 NativeLab x64 Full 测试包')
     parser.add_argument('--out-dir', type=Path, required=True, help='新的输出目录')
     build(parser.parse_args().out_dir.resolve())

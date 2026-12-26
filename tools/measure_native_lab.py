@@ -13,9 +13,9 @@ import tempfile
 from pathlib import Path
 
 if __package__:
-    from .build_windows import MAGIC, MANIFEST, ROOT, make_payload
+    from .build_windows import MAGIC, MANIFEST, ROOT, configure_stdio, make_payload, safe_print
 else:
-    from build_windows import MAGIC, MANIFEST, ROOT, make_payload
+    from build_windows import MAGIC, MANIFEST, ROOT, configure_stdio, make_payload, safe_print
 
 # Windows 10/11 提供 ucrtbase、msvcrt 和 msvcp_win，版本化 VC 运行时必须另外提供。
 VC_RUNTIME = re.compile(r'(?:(?:vcruntime|msvc[pr]|vccorlib|vcomp|concrt|vcamp|mfcm?|atl)\d+\w*|ucrtbased)\.dll')
@@ -133,6 +133,7 @@ def measure(client: Path, bridge: Path | None, stub: Path | None) -> dict:
 
 
 def main() -> int:
+    configure_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('client', type=Path, help='Release 实验客户端 x64 exe')
     parser.add_argument('--bridge', type=Path, help='可选的 Rust Bridge x64 exe')
@@ -141,9 +142,9 @@ def main() -> int:
     try:
         result = measure(args.client, args.bridge, args.stub)
     except (OSError, ValueError, struct.error, lzma.LZMAError) as error:
-        print(f'无法测量指定文件，{error}', file=sys.stderr)
+        safe_print(f'无法测量指定文件，{error}', file=sys.stderr)
         return 2
-    print(json.dumps(result, indent=2))
+    safe_print(json.dumps(result, indent=2))
     return 1 if result['runtime_flags'] else 0
 
 

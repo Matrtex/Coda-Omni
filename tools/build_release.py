@@ -12,13 +12,13 @@ import zipfile
 from pathlib import Path
 
 from build_linux_deb import build_linux_deb
-from build_windows import build_windows
+from build_windows import build_windows, configure_stdio, safe_print
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def run_cmd(cmd: list[str], env: dict[str, str] | None = None) -> None:
-    print(f'[RUN] {" ".join(cmd)}')
+    safe_print(f'[RUN] {" ".join(cmd)}')
     subprocess.run(cmd, cwd=ROOT, env=env, check=True)
 
 
@@ -40,6 +40,7 @@ def sha256_file(path: Path) -> str:
 
 
 def main() -> int:
+    configure_stdio()
     parser = argparse.ArgumentParser(description='构建 Coda-Omni 全平台正式安装包')
     parser.add_argument('--out-dir', required=True, help='输出发行目录（建议放在仓库外）')
     parser.add_argument('--bootstrap-repo', default='', help='可选：发布期注入的默认云端音乐平台目录 URL')
@@ -53,9 +54,9 @@ def main() -> int:
     bootstrap_url = args.bootstrap_repo.strip() or env.get('CODA_BOOTSTRAP_REPO_URL', '').strip()
     if bootstrap_url:
         env['CODA_BOOTSTRAP_REPO_URL'] = bootstrap_url
-        print(f'[INFO] 已注入发布期云端默认平台目录: {bootstrap_url}')
+        safe_print(f'[INFO] 已注入发布期云端默认平台目录: {bootstrap_url}')
     else:
-        print('[INFO] 构建 Coda-Omni 全平台原生安装包（纯插件模式与热更新支持）')
+        safe_print('[INFO] 构建 Coda-Omni 全平台原生安装包（纯插件模式与热更新支持）')
 
     # 1. Windows 仅发离线完整版，依赖运行时随应用分发一次。
     win_artifacts = build_windows(out_dir, build_env=env)
@@ -79,10 +80,10 @@ def main() -> int:
     lines = [f'{sha256_file(p)}  {p.name}' for p in artifacts]
     (out_dir / 'SHA256SUMS.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
-    print('\n[OK] Coda-Omni 全平台安装包构建完成：')
+    safe_print('\n[OK] Coda-Omni 全平台安装包构建完成：')
     for p in artifacts:
         size_mb = p.stat().st_size / (1024 * 1024)
-        print(f'  - {p.name} ({size_mb:.2f} MB)')
+        safe_print(f'  - {p.name} ({size_mb:.2f} MB)')
     return 0
 
 
