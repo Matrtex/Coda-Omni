@@ -9,7 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -30,13 +30,37 @@ internal data class RegisteredSourceMeta(
 
 internal class QuickJsPluginHost(
     val plugin: InstalledLocalPlugin,
-    private val storage: DirectStorage,
+    private var storage: DirectStorage,
+    private val inlineCode: String? = null,
 ) {
     private val mutex = Mutex()
+    val sessionMutex = Mutex()
+    val searchCache = java.util.concurrent.ConcurrentHashMap<String, CachedSourceSearch>()
+    @Volatile var sessionRestored = false
+    @Volatile var invalidated = false
+        private set
+
+    @Volatile var qrKey = ""
+
+    suspend fun attachStorage(target: DirectStorage) = mutex.withLock {
+        storage = target
+        saveCookies()
+        saveKv()
+        saveSecrets()
+    }
+
+    fun invalidate() {
+        invalidated = true
+        mediaRequest?.cancel()
+    }
+
+    fun checkCurrent() = check(!invalidated) { "音源已停用或会话已变更" }
+
     // QuickJS 在自己的协程中执行宿主回调，不能依赖回调继承调用方的 Job。
     @Volatile private var mediaRequest: Job? = null
     @Volatile private var qjs: QuickJs? = null
     private val sources = linkedMapOf<String, RegisteredSourceMeta>()
+    private val timers = java.util.concurrent.ConcurrentHashMap<Int, CompletableDeferred<Unit>>()
     private val cookies = mutableListOf<JSONObject>()
     private val kvMap = linkedMapOf<String, Any?>()
     private val secretsMap = linkedMapOf<String, String>()
@@ -57,16 +81,18 @@ internal class QuickJsPluginHost(
 
     suspend fun ensureBooted() {
         // 已启动的宿主只在执行脚本时排队，避免查找和调用各自再等一次前序网络请求。
+        checkCurrent()
         if (qjs != null) return
         mutex.withLock {
+            checkCurrent()
             if (qjs == null) withContext(Dispatchers.IO) { boot() }
         }
     }
 
     private suspend fun boot() {
         val entryFile = File(plugin.dirPath, plugin.entry)
-        if (!entryFile.isFile) throw IllegalStateException("插件入口文件缺失：${plugin.entry}")
-        val code = entryFile.readText(Charsets.UTF_8)
+        if (inlineCode == null && !entryFile.isFile) throw IllegalStateException("插件入口文件缺失：${plugin.entry}")
+        val code = inlineCode ?: entryFile.readText(Charsets.UTF_8)
 
         val runtime = QuickJs.create(Dispatchers.IO)
         runtime.memoryLimit = 128L * 1024L * 1024L
@@ -122,6 +148,7 @@ internal class QuickJsPluginHost(
             if (parsed.has("__err")) {
                 throw IllegalStateException(parsed.optString("message", parsed.optString("__err")))
             }
+            checkCurrent()
             val ok = parsed.opt("ok")
             if (ok === JSONObject.NULL) null else ok
         }
@@ -166,6 +193,7 @@ internal class QuickJsPluginHost(
     }
 
     suspend fun close() = mutex.withLock {
+        invalidate()
         runCatching { qjs?.close() }
         qjs = null
     }
@@ -175,6 +203,11 @@ internal class QuickJsPluginHost(
             val p = if (payloadStr.isBlank()) JSONObject() else JSONObject(payloadStr)
             val res: Any? = when (op) {
                 "log" -> true
+                "timer_start" -> {
+                    timers[p.getInt("id")] = CompletableDeferred()
+                    true
+                }
+                "timer_cancel" -> timers[p.getInt("id")]?.complete(Unit) ?: false
                 "get_manifest_info" -> JSONObject()
                     .put("id", plugin.id)
                     .put("version", plugin.version)
@@ -273,7 +306,15 @@ internal class QuickJsPluginHost(
                 "sleep" -> {
                     val ms = p.optLong("ms", 0L).coerceIn(0L, 30_000L)
                     // 取消后拒绝定时器，防止退避回调立即执行并反复重试。
-                    if (signal == null) delay(ms) else withTimeoutOrNull(ms) { signal.join() }
+                    val id = p.getInt("id")
+                    val timer = timers.getValue(id)
+                    val listener = signal?.invokeOnCompletion { timer.complete(Unit) }
+                    try {
+                        withTimeoutOrNull(ms) { timer.await() }
+                    } finally {
+                        listener?.dispose()
+                        timers.remove(id)
+                    }
                     signal?.ensureActive()
                     true
                 }
@@ -463,7 +504,7 @@ internal class QuickJsPluginHost(
         }?.optString("value") ?: JSONObject.NULL
     }
 
-    private fun setCookie(obj: JSONObject) = synchronized(cookies) {
+    private fun setCookie(obj: JSONObject): Unit = synchronized(cookies) {
         val name = obj.optString("name").trim()
         val domain = obj.optString("domain").trim().trimStart('.')
         if (name.isEmpty()) return
@@ -488,12 +529,12 @@ internal class QuickJsPluginHost(
 
     private fun loadPersistedState() {
         runCatching {
-            val rawC = storage.getString("coda_plugin_cookies_${plugin.id}") ?: "[]"
+            val rawC = storage.getString("coda_plugin_cookies_${plugin.stateId}") ?: "[]"
             val arr = JSONArray(rawC)
             for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { cookies.add(it) }
         }
         runCatching {
-            val rawKv = storage.getString("coda_plugin_kv_${plugin.id}") ?: "{}"
+            val rawKv = storage.getString("coda_plugin_kv_${plugin.stateId}") ?: "{}"
             val obj = JSONObject(rawKv)
             val ks = obj.keys()
             while (ks.hasNext()) {
@@ -502,7 +543,7 @@ internal class QuickJsPluginHost(
             }
         }
         runCatching {
-            val rawSec = storage.getString("coda_plugin_sec_${plugin.id}") ?: "{}"
+            val rawSec = storage.getString("coda_plugin_sec_${plugin.stateId}") ?: "{}"
             val obj = JSONObject(rawSec)
             val ks = obj.keys()
             while (ks.hasNext()) {
@@ -515,19 +556,19 @@ internal class QuickJsPluginHost(
     private fun saveCookies() {
         val arr = JSONArray()
         cookies.forEach { arr.put(it) }
-        storage.putString("coda_plugin_cookies_${plugin.id}", arr.toString())
+        storage.putString("coda_plugin_cookies_${plugin.stateId}", arr.toString())
     }
 
     private fun saveKv() {
         val obj = JSONObject()
         kvMap.forEach { (k, v) -> obj.put(k, v ?: JSONObject.NULL) }
-        storage.putString("coda_plugin_kv_${plugin.id}", obj.toString())
+        storage.putString("coda_plugin_kv_${plugin.stateId}", obj.toString())
     }
 
     private fun saveSecrets() {
         val obj = JSONObject()
         secretsMap.forEach { (k, v) -> obj.put(k, v) }
-        storage.putString("coda_plugin_sec_${plugin.id}", obj.toString())
+        storage.putString("coda_plugin_sec_${plugin.stateId}", obj.toString())
     }
 
     private fun loadOrCreateDeviceId(): String {

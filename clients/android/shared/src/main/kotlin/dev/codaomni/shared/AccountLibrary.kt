@@ -12,6 +12,7 @@ import java.net.URLEncoder
 data class AccountLibrary(
     val playlists: List<PlaylistItemModel>?,
     val likedSongs: List<SongModel>?,
+    val restricted: Boolean = false,
 )
 
 internal fun parseAccountLibrary(
@@ -19,6 +20,10 @@ internal fun parseAccountLibrary(
     sourceId: String,
     parsePlaylist: (JSONObject) -> PlaylistItemModel?,
 ): AccountLibrary? {
+    if (root.optBoolean("restricted") || root.optString("status") in listOf("forbidden", "unauthorized") ||
+        root.optString("code") in listOf("401", "403", "permission_denied", "login_required")) {
+        return AccountLibrary(null, null, restricted = true)
+    }
     fun rows(key: String): JSONArray? {
         val page = root.optJSONObject(key)
         return root.optJSONArray(key) ?: page?.optJSONArray("items")
@@ -43,11 +48,13 @@ internal fun parseAccountLibrary(
 internal suspend fun LocalPluginEngine.fetchAccountLibrary(sourceId: String): AccountLibrary? {
     val (rec, host) = findHostForSource(sourceId) ?: return null
     if (!host.hasCapability(rec.sourceId, "library@1")) return null
+    var denied = false
     suspend fun invoke(method: String): Any? = try {
         host.invoke(rec.sourceId, "library@1", method, JSONArray())
     } catch (e: CancellationException) {
         throw e
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        if (e.message?.contains(Regex("权限|未登录|forbidden|unauthorized|permission_denied|\\b40[13]\\b", RegexOption.IGNORE_CASE)) == true) denied = true
         null
     }
 
@@ -55,6 +62,7 @@ internal suspend fun LocalPluginEngine.fetchAccountLibrary(sourceId: String): Ac
     val result = full ?: JSONObject()
         .put("playlists", invoke("getUserPlaylists"))
         .put("likedSongs", invoke("getLikedSongs"))
+    if (denied) return AccountLibrary(null, null, restricted = true)
     return parseAccountLibrary(result, rec.sourceId) { parsePluginPlaylist(it, rec) }
 }
 
@@ -62,7 +70,9 @@ suspend fun BridgeApiClient.fetchAccountLibrary(sourceId: String): AccountLibrar
     try {
         if (remoteBridgeOnline) {
             val encoded = URLEncoder.encode(sourceId, "UTF-8")
-            val data = request("GET", "/api/sources/$encoded/library", expectedBaseUrl = baseUrl)
+            val (status, data) = requestRaw("GET", "/api/sources/$encoded/library", expectedBaseUrl = baseUrl)
+            if (status == 401 || status == 403) return@withContext AccountLibrary(null, null, restricted = true)
+            if (status !in 200..299) return@withContext null
             parseAccountLibrary(data, sourceId) { parsePlaylistObject(it, sourceId) }
         } else {
             pluginEngine.fetchAccountLibrary(sourceId)

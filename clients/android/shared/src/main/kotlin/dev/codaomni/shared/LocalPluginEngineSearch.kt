@@ -12,7 +12,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 
 data class SearchBundleResult(
     val songs: List<SongModel> = emptyList(),
@@ -20,12 +19,11 @@ data class SearchBundleResult(
     val albums: List<AlbumItemModel> = emptyList(),
 )
 
-private data class CachedSourceSearch(
+internal data class CachedSourceSearch(
     val expiresAtMs: Long,
     val bundle: SearchBundleResult,
 )
 
-private val sourceSearchCache = ConcurrentHashMap<String, CachedSourceSearch>()
 private const val SEARCH_CACHE_TTL_MS = 120_000L
 private const val SEARCH_SOURCE_TIMEOUT_MS = 6_000L
 
@@ -68,9 +66,10 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
 
     val jobs = targets.map { (rec, host) ->
         async(Dispatchers.IO) {
-            val cacheKey = "${rec.sourceId.lowercase()}:${kw.lowercase()}"
+            val cache = host.searchCache
+            val cacheKey = kw.lowercase()
             val now = System.currentTimeMillis()
-            val cached = sourceSearchCache[cacheKey]?.takeIf { it.expiresAtMs > now }?.bundle
+            val cached = cache[cacheKey]?.takeIf { it.expiresAtMs > now }?.bundle
             val bundle = cached ?: withTimeoutOrNull(SEARCH_SOURCE_TIMEOUT_MS) {
                 val res = runCatching {
                     host.invoke(
@@ -94,11 +93,12 @@ suspend fun LocalPluginEngine.searchBundleStreaming(
                 }
                 SearchBundleResult(songs, artists, albums).also { b ->
                     if (b.songs.isNotEmpty() || b.artists.isNotEmpty() || b.albums.isNotEmpty()) {
-                        sourceSearchCache[cacheKey] = CachedSourceSearch(now + SEARCH_CACHE_TTL_MS, b)
+                        cache[cacheKey] = CachedSourceSearch(now + SEARCH_CACHE_TTL_MS, b)
                     }
                 }
             } ?: return@async
 
+            if (host.invalidated) return@async
             if (bundle.songs.isEmpty() && bundle.artists.isEmpty() && bundle.albums.isEmpty()) return@async
             val snap = mergeLock.withLock {
                 if (bundle.songs.isNotEmpty()) songBuckets[rec.sourceId] = bundle.songs

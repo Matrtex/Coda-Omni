@@ -7,16 +7,13 @@ plugins {
 
 android {
     namespace = "dev.codaomni.shared"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         minSdk = 26
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
     }
     testOptions {
         unitTests.all { testTask ->
@@ -29,10 +26,16 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("io.github.dokar3:quickjs-kt:1.0.0-alpha13")
-    testImplementation("io.github.dokar3:quickjs-kt-jvm:1.0.0-alpha13")
+    implementation("io.github.dokar3:quickjs-kt:1.0.1")
+    testImplementation("io.github.dokar3:quickjs-kt-jvm:1.0.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

@@ -65,8 +65,8 @@ import dev.codaomni.shared.PlatformAccountModel
 import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.PluginSummaryModel
 import dev.codaomni.shared.SongModel
-import dev.codaomni.shared.connectBootstrapPlatforms
-import dev.codaomni.shared.fetchBootstrap
+import dev.codaomni.shared.togglePlatform
+import dev.codaomni.shared.PluginRepoEntryModel
 import dev.codaomni.shared.fetchAccountLibrary
 import dev.codaomni.shared.groupUserPlaylistsByPlatform
 import dev.codaomni.shared.logoutAuth
@@ -106,13 +106,11 @@ fun PlatformsScreen(
     onPushSync: () -> Unit,
     onPullSync: () -> Unit,
     onInstallPluginUrl: (String) -> Unit,
-    onInstallLxScript: (String) -> Unit,
     onTogglePluginMode: (PluginSummaryModel) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val spec = LiquidGlassSpec.of(isLight)
-    var hubUrlInput by remember { mutableStateOf(bridge.pluginEngine.getHubUrl()) }
-    var busyPluginId by remember { mutableStateOf<String?>(null) }
+    var hubUrlInput by remember(bridge.baseUrl) { mutableStateOf(if (bridge.remoteBridgeOnline) "" else bridge.pluginEngine.getHubUrl()) }
     var pluginUrlInput by remember { mutableStateOf("") }
     var lxScriptInput by remember { mutableStateOf("") }
     val platforms = initialPlatforms
@@ -126,6 +124,9 @@ fun PlatformsScreen(
     var detailLoading by remember { mutableStateOf(false) }
     var pendingPlayJob by remember { mutableStateOf<Job?>(null) }
 
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { feedState.hubBusy = null }
+    }
     val hubCatalog = feedState.hubCatalog
     val userPlaylists = library.playlists
     val playlistGroups = remember(userPlaylists) { groupUserPlaylistsByPlatform(userPlaylists) }
@@ -158,13 +159,18 @@ fun PlatformsScreen(
     val primaryBtnColors = ButtonDefaults.buttonColors(containerColor = spec.primaryCtaBg, contentColor = spec.primaryCtaFg)
     val secondaryBtnColors = ButtonDefaults.buttonColors(containerColor = spec.secondaryCtaBg, contentColor = spec.secondaryCtaFg)
 
-    LaunchedEffect(plugins.size, bridge.baseUrl) {
-        val cat = bridge.fetchBootstrap()
-        if (cat.items.isNotEmpty() || !feedState.hubCatalogInitialized) {
-            feedState.hubCatalog = cat
-            feedState.hubCatalogInitialized = true
-        }
+    LaunchedEffect(activeSubpage, bridge.baseUrl, bridge.remoteBridgeOnline) {
+        if (activeSubpage != ProfileSubpage.PLATFORM_MANAGER) return@LaunchedEffect
+        val cat = feedState.loadCatalog(bridge)
         if (cat.repoUrl.isNotBlank() && hubUrlInput.isBlank()) hubUrlInput = cat.repoUrl
+    }
+
+    fun download(entries: List<PluginRepoEntryModel>) {
+        scope.launch {
+            val result = feedState.installPackages(bridge, entries) ?: return@launch
+            if (result.completed > 0) onAuthChanged(null)
+            onStatusMessage("已完成 ${result.completed}/${result.total}，失败 ${result.failures.size}")
+        }
     }
 
     fun openPlaylistDetail(playlist: PlaylistItemModel) {
@@ -275,7 +281,7 @@ fun PlatformsScreen(
                         onHubUrlChange = { hubUrlInput = it },
                         hubCatalog = hubCatalog,
                         platforms = platforms,
-                        busyPluginId = busyPluginId,
+                        busyPluginId = feedState.hubBusy,
                         showAdvanced = showAdvanced,
                         onToggleAdvanced = { showAdvanced = !showAdvanced },
                         bridgeUrlInput = bridgeUrlInput,
@@ -297,112 +303,101 @@ fun PlatformsScreen(
                         onBack = { onChangeSubpage(ProfileSubpage.NONE) },
                         onRefreshDiscovery = {
                             scope.launch {
-                                busyPluginId = "__refresh__"
-                                val res = bridge.fetchBootstrap(refresh = true)
-                                feedState.hubCatalog = res
-                                feedState.hubCatalogInitialized = true
-                                onRefreshAll()
-                                onStatusMessage("已刷新「${res.catalogName}」，发现 ${res.items.size} 个扩展")
-                                busyPluginId = null
+                                feedState.hubBusy = "__refresh__"
+                                try {
+                                    onStatusMessage(feedState.loadCatalog(bridge, true).feedback)
+                                } finally {
+                                    feedState.hubBusy = null
+                                }
                             }
                         },
                         onConnectHub = {
                             scope.launch {
-                                busyPluginId = "__hub__"
+                                feedState.hubBusy = "__hub__"
+                                feedState.catalogRevision++
+                                feedState.download = null
                                 runCatching { bridge.setBootstrapConfig(hubUrlInput.trim()) }
                                     .onSuccess { res ->
                                         feedState.hubCatalog = res
                                         feedState.hubCatalogInitialized = true
                                         if (res.repoUrl.isNotBlank()) hubUrlInput = res.repoUrl
-                                        onStatusMessage("已切换「${res.catalogName}」，发现 ${res.items.size} 个扩展")
+                                        onStatusMessage(res.feedback)
                                     }
                                     .onFailure { onStatusMessage("连接自定义源失败：${it.message ?: "请检查网络与地址"}") }
-                                busyPluginId = null
+                                feedState.hubBusy = null
                             }
                         },
                         onResetDiscovery = {
                             scope.launch {
-                                busyPluginId = "__hub__"
+                                feedState.hubBusy = "__hub__"
+                                feedState.catalogRevision++
+                                feedState.download = null
                                 runCatching { bridge.setBootstrapConfig("", reset = true) }
                                     .onSuccess { res ->
                                         feedState.hubCatalog = res
                                         feedState.hubCatalogInitialized = true
                                         hubUrlInput = ""
-                                        onStatusMessage("已恢复社区自动发现，发现 ${res.items.size} 个扩展")
+                                        onStatusMessage(res.feedback)
                                     }
                                     .onFailure { onStatusMessage("恢复自动发现失败：${it.message}") }
-                                busyPluginId = null
+                                feedState.hubBusy = null
                             }
                         },
-                        onDownloadAll = {
-                            val pending = hubCatalog.items.filter { !it.installed || it.updateAvailable }
-                            if (pending.isEmpty()) return@PlatformManagerSubpage
+                        bridge = bridge,
+                        progress = feedState.download,
+                        messages = library.messages,
+                        onMove = { id, index ->
+                            bridge.pluginEngine.preferences.move(platforms.map { it.sourceId }, id, index)
+                            onRefreshAll()
+                        },
+                        onToggle = { pf ->
                             scope.launch {
-                                busyPluginId = "__all__"
-                                runCatching {
-                                    bridge.connectBootstrapPlatforms(
-                                        pending.map { it.id },
-                                        force = pending.any { it.updateAvailable },
-                                        acceptDisclaimer = true,
-                                    )
-                                }.onSuccess { cnt ->
-                                    onAuthChanged(null)
-                                    feedState.hubCatalog = bridge.fetchBootstrap()
-                                    onStatusMessage("已完成 $cnt 个平台插件的本地沙盒安装")
-                                }.onFailure { onStatusMessage("批量下载失败：${it.message}") }
-                                busyPluginId = null
+                                if (bridge.togglePlatform(pf.sourceId, !pf.enabled)) onAuthChanged(pf.sourceId)
+                                else onStatusMessage("切换失败，请重试")
                             }
                         },
-                        onDownloadOne = { entry ->
-                            scope.launch {
-                                busyPluginId = entry.id
-                                runCatching {
-                                    bridge.connectBootstrapPlatforms(listOf(entry.id), force = entry.updateAvailable, acceptDisclaimer = true)
-                                }.onSuccess {
-                                    onAuthChanged(null)
-                                    feedState.hubCatalog = bridge.fetchBootstrap()
-                                    onStatusMessage("「${entry.name}」已下载并在本机沙盒激活")
-                                }.onFailure { onStatusMessage("下载「${entry.name}」失败：${it.message}") }
-                                busyPluginId = null
-                            }
+                        onDownloadAll = { download(hubCatalog.items.filter { !it.installed || it.updateAvailable }) },
+                        onRetry = {
+                            val failedIds = feedState.download?.failures.orEmpty().map { it.id }
+                            download(hubCatalog.items.filter { it.id in failedIds && (!it.installed || it.updateAvailable) })
                         },
+                        onDownloadOne = { download(listOf(it)) },
                         onLoginAccount = { pf -> loginTarget = pf },
                         onSyncLikedAccount = { pf ->
                             if (!library.syncing) scope.launch {
                                 val ticket = library.beginSync()
                                 library.sync(ticket, platforms, pf.sourceId, bridge::fetchAccountLibrary)
                                 if (library.isCurrent(ticket)) {
-                                    onStatusMessage(if (library.failed) "喜欢列表同步失败" else "已同步「${pf.name}」喜欢列表")
+                                    onStatusMessage(library.messages[pf.sourceId] ?: "资料库同步失败")
                                 }
                             }
                         },
                         onLogoutAccount = { pf ->
                             scope.launch {
-                                busyPluginId = pf.pluginId
+                                feedState.hubBusy = pf.pluginId
                                 if (bridge.logoutAuth(pf.sourceId)) {
                                     onAuthChanged(pf.sourceId)
                                     onStatusMessage("已退出「${pf.name}」账号")
                                 } else {
                                     onStatusMessage("退出失败，请重试")
                                 }
-                                busyPluginId = null
+                                feedState.hubBusy = null
                             }
                         },
                         onUninstallById = { pluginId, name ->
                             scope.launch {
-                                busyPluginId = pluginId
+                                feedState.hubBusy = pluginId
                                 if (bridge.uninstallPlugin(pluginId)) {
                                     onAuthChanged(null)
-                                    feedState.hubCatalog = bridge.fetchBootstrap()
+                                    feedState.loadCatalog(bridge)
                                     onStatusMessage("已卸载「$name」")
                                 }
-                                busyPluginId = null
+                                feedState.hubBusy = null
                             }
                         },
                         onPushSync = onPushSync,
                         onPullSync = onPullSync,
                         onInstallPluginUrl = onInstallPluginUrl,
-                        onInstallLxScript = onInstallLxScript,
                         onTogglePluginMode = onTogglePluginMode,
                     )
                     return@AnimatedContent

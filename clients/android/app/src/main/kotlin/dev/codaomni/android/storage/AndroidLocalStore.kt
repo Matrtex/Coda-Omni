@@ -35,12 +35,6 @@ class AndroidLocalStore(context: Context) : DirectStorage {
         prefs.edit().putBoolean("pref_dark_theme", isDark).apply()
     }
 
-    fun loadPreferredQuality(): String = prefs.getString("pref_quality", "lossless") ?: "lossless"
-
-    fun savePreferredQuality(quality: String) {
-        prefs.edit().putString("pref_quality", quality).apply()
-    }
-
     fun loadBridgeUrl(): String = prefs.getString("pref_bridge_url", "") ?: ""
 
     fun saveBridgeUrl(url: String) {

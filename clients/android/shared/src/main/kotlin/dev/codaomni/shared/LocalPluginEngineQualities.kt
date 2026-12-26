@@ -19,7 +19,15 @@ internal fun parseTrackQualityOption(obj: JSONObject?): QualityTierOption? {
     if (id.isEmpty()) return null
     val label = obj.optCleanString("label")
         .ifBlank { obj.optCleanString("title") }
-        .ifBlank { MusicFormatters.formatQualityLabel(id) }
+        .let { name ->
+            val key = name.ifBlank { id }
+            val formatted = MusicFormatters.formatQualityLabel(key)
+            when {
+                formatted != key -> formatted
+                key.equals(id, true) && key.matches(Regex("[a-zA-Z0-9_-]+")) -> "未知音质"
+                else -> key
+            }
+        }
     val tag = obj.optCleanString("badge")
         .ifBlank { obj.optCleanString("tag") }
         .ifBlank { obj.optCleanString("detail") }
@@ -103,3 +111,6 @@ suspend fun LocalPluginEngine.getTrackQualities(song: SongModel): TrackQualities
     }
     return parseTrackQualitiesJson(response, rec.sourceId, rec.name, profile)
 }
+
+internal fun readSourceQualities(rec: InstalledLocalPlugin): List<QualityTierOption> =
+    readPluginProfileJson(rec)?.optJSONArray("qualities").parseTiers()

@@ -79,7 +79,6 @@ import dev.codaomni.shared.PluginSummaryModel
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.aggregateSearchBundleStreaming
 import dev.codaomni.shared.fetchAuthSummary
-import dev.codaomni.shared.fetchBootstrap
 import dev.codaomni.shared.fetchAccountLibrary
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -201,12 +200,16 @@ private fun CodaOmniAndroidApp(
         val refreshId = ++refreshNonce
         val ticket = library.beginSync(changedSource, resetAccounts)
         if (changedSource != null || resetAccounts) {
+            searchJob?.cancel()
+            searchResults.clear()
+            searchAlbumResults.clear()
+            searchArtistResults.clear()
             feedState.clearAccountCaches()
             localStore.remove("home_bundle_snapshot_v1")
         }
         try {
             val online = bridge.checkHealth()
-            val nextPlugins = if (online) bridge.listPlugins() else emptyList()
+            val nextPlugins = bridge.listPlugins()
             val nextPlatforms = bridge.fetchAuthSummary()
             if (refreshId != refreshNonce) return
             if (authPlatforms.isNotEmpty() && authPlatforms != nextPlatforms) feedState.clearAccountCaches()
@@ -224,18 +227,9 @@ private fun CodaOmniAndroidApp(
         } finally {
             library.finish(ticket)
         }
-        if (refreshId != refreshNonce || feedState.hubCatalogInitialized) return
-        scope.launch {
-            val cat = runCatching { bridge.fetchBootstrap() }.getOrNull() ?: return@launch
-            if (refreshId != refreshNonce) return@launch
-            feedState.hubCatalog = cat
-            feedState.hubCatalogInitialized = true
-            val synced = bridge.fetchAuthSummary()
-            if (refreshId == refreshNonce && synced.map { it.sourceId to it.order } != authPlatforms.map { it.sourceId to it.order }) {
-                authPlatforms = synced
-            }
-        }
     }
+
+    ForegroundCatalogChecks(bridge, feedState, authPlatforms.isNotEmpty())
 
     val notificationPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -422,10 +416,18 @@ private fun CodaOmniAndroidApp(
                     bridgeUrlInput = bridgeUrlInput,
                     onBridgeUrlChange = { bridgeUrlInput = it },
                     onConnectBridge = {
-                        bridge.baseUrl = bridgeUrlInput; localStore.saveBridgeUrl(bridgeUrlInput)
+                        feedState.catalogRevision++
+                        feedState.hubCatalog = dev.codaomni.shared.BootstrapCatalogModel(false)
+                        feedState.download = null
+                        bridge.baseUrl = bridgeUrlInput
+                        localStore.saveBridgeUrl(bridgeUrlInput)
                         scope.launch {
                             refreshEngineData(forceRefresh = true, resetAccounts = true)
-                            playback.showToast(if (bridgeOnline) "已连接自托管 Bridge" else "已切换回端上直连模式")
+                            playback.showToast(when {
+                                bridgeOnline -> "已连接自托管 Bridge"
+                                bridge.hasConfiguredBridge -> "Bridge 不可达，当前使用端上直连"
+                                else -> "已切换回端上直连模式"
+                            })
                         }
                     },
                     plugins = plugins,
@@ -464,11 +466,6 @@ private fun CodaOmniAndroidApp(
                         }
                     },
                     onInstallPluginUrl = { url -> scope.launch { if (bridge.installPluginFromUrl(url)) refreshEngineData(true, resetAccounts = true) } },
-                    onInstallLxScript = { code ->
-                        scope.launch {
-                            if (bridge.installLxScript(code)) { syncStatus = "已安装洛雪自定义音源"; playback.showToast("已安装洛雪自定义音源") }
-                        }
-                    },
                     onTogglePluginMode = { p ->
                         val nextMode = if (p.mode == "enabled") "match-only" else "enabled"
                         scope.launch { if (bridge.setPluginMode(p.id, nextMode)) refreshEngineData(true, resetAccounts = true) }

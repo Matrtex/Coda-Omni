@@ -33,6 +33,8 @@ internal class AccountLibraryState(
     private var generation = 0L
     var syncing by mutableStateOf(false)
         private set
+    var messages by mutableStateOf(emptyMap<String, String>())
+        private set
     var failed by mutableStateOf(false)
         private set
 
@@ -48,10 +50,12 @@ internal class AccountLibraryState(
         syncing = true
         failed = false
         if (resetAll) {
+            messages = emptyMap()
             snapshots = emptyMap()
             hidden = emptySet()
             accounts = emptyMap()
         } else if (changedSourceId != null) {
+            messages = messages - changedSourceId
             snapshots = snapshots - changedSourceId
             hidden = hidden.filterNot { it.startsWith("$changedSourceId:", ignoreCase = true) }.toSet()
             accounts = accounts - changedSourceId
@@ -76,6 +80,7 @@ internal class AccountLibraryState(
         val active = platforms.filter { it.enabled && it.loggedIn && it.hasLibrary }.associateBy { it.sourceId }
         val unchanged = active.keys.filter { active[it] == accounts[it] }.toSet()
         hidden = hidden.filter { it.substringBefore(':') in unchanged }.toSet()
+        messages = messages.filterKeys { it in unchanged && onlySourceId != null && it != onlySourceId }
         accounts = active
         snapshots = active.keys.associateWith { id ->
             snapshots[id]?.takeIf { id in unchanged } ?: AccountLibrary(null, null)
@@ -93,11 +98,22 @@ internal class AccountLibraryState(
                             null
                         }
                         if (!isCurrent(ticket)) return@async
-                        if (data == null || data.likedSongs == null) failed = true
+                        val playlists = data?.playlists
+                        val liked = data?.likedSongs
+                        val message = when {
+                            data?.restricted == true -> "账号权限受限，请检查授权"
+                            data == null -> "资料库同步失败，请重试"
+                            playlists == null -> "歌单同步失败，请重试"
+                            liked == null -> "喜欢列表同步失败，请重试"
+                            playlists.isEmpty() && liked.isEmpty() -> "资料库为空"
+                            else -> "已同步 ${playlists.size} 个歌单、${liked.size} 首喜欢"
+                        }
+                        messages = messages + (source to message)
+                        failed = messages.values.any { "失败" in it || "受限" in it }
                         val previous = snapshots[source] ?: return@async
                         snapshots = snapshots + (source to AccountLibrary(
-                            data?.playlists ?: previous.playlists,
-                            data?.likedSongs ?: previous.likedSongs,
+                            if (data?.restricted == true) null else data?.playlists ?: previous.playlists,
+                            if (data?.restricted == true) null else data?.likedSongs ?: previous.likedSongs,
                         ))
                     }
                 }.awaitAll()

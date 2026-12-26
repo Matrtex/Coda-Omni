@@ -2,6 +2,9 @@
 
 package dev.codaomni.shared
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -75,34 +78,56 @@ internal object CommunityPluginDiscovery {
         }.getOrDefault(candidate)
     }
 
-    fun discover(storage: DirectStorage, forceRefresh: Boolean = false): BootstrapCatalogModel {
-        val disclaimer = isDisclaimerAccepted(storage)
-        if (!forceRefresh) {
-            loadCached(storage)?.takeIf { it.first && it.second.items.isNotEmpty() }?.let {
-                return enrichInstalledState(storage, it.second.copy(disclaimerAccepted = disclaimer))
-            }
+    fun discover(
+        storage: DirectStorage,
+        forceRefresh: Boolean = false,
+        url: String = "",
+        job: Job? = null,
+        repository: (String, String) -> BootstrapCatalogModel? = { name, branch ->
+            fetchRepository(storage, name, branch, job)
+        },
+    ): BootstrapCatalogModel {
+        val cached = loadCached(storage, url)
+        val custom = url.isNotBlank()
+        val key = cacheKey(url) + "_failure"
+        val failure = storage.getString(key)
+        if (!forceRefresh && cached?.first == true) {
+            val model = cached.second
+            return enrichInstalledState(storage, if (failure == null) model else model.failed(failure))
         }
-
-        val fresh = runCatching { fetchLiveDiscovery(storage, disclaimer) }.getOrNull()
-        if (fresh != null && fresh.items.isNotEmpty()) {
+        return try {
+            val result = if (custom) PluginZipInstaller.fetchHubCatalog(storage, url)
+                else fetchLiveDiscovery(storage, isDisclaimerAccepted(storage), job, repository)
+            job?.ensureActive()
+            val fresh = result.copy(fetchedAt = System.currentTimeMillis())
             saveCache(storage, fresh)
-            return fresh
+            storage.remove(key)
+            fresh
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            job?.ensureActive()
+            val reason = (e as? IllegalStateException)?.message ?: "目录响应无效，请检查地址或网络"
+            storage.putString(key, reason)
+            val fallback = cached?.second ?: BootstrapCatalogModel(
+                configured = custom, repoUrl = url,
+                catalogName = if (custom) "自定义扩展目录" else "社区扩展目录",
+                discoveryMode = if (custom) "custom" else "community",
+                disclaimerAccepted = isDisclaimerAccepted(storage),
+            )
+            enrichInstalledState(storage, fallback.failed(reason))
         }
-
-        loadCached(storage)?.let {
-            return enrichInstalledState(storage, it.second.copy(disclaimerAccepted = disclaimer))
-        }
-        return fresh ?: BootstrapCatalogModel(
-            configured = false,
-            repoUrl = "",
-            catalogName = "社区扩展目录",
-            items = emptyList(),
-            discoveryMode = "community",
-            disclaimerAccepted = disclaimer,
-        )
     }
 
-    private fun fetchLiveDiscovery(storage: DirectStorage, disclaimer: Boolean): BootstrapCatalogModel {
+    private fun cacheKey(url: String) =
+        if (url.isEmpty()) CACHE_KEY else "coda_custom_catalog_" + DirectHttp.sha256Hex(url.toByteArray())
+
+    private fun fetchLiveDiscovery(
+        storage: DirectStorage,
+        disclaimer: Boolean,
+        job: Job?,
+        repository: (String, String) -> BootstrapCatalogModel?,
+    ): BootstrapCatalogModel {
         val apiUrl = System.getProperty("coda.discovery.api.url")?.trim()?.ifEmpty { null } ?: DEFAULT_DISCOVERY_API
         val resp = DirectHttp.get(
             apiUrl,
@@ -116,46 +141,30 @@ internal object CommunityPluginDiscovery {
         if (resp.code !in 200..299) throw IllegalStateException("社区扩展发现接口 HTTP ${resp.code}")
 
         val root = resp.jsonOrNull() ?: throw IllegalStateException("无效发现响应")
-        val itemsArr = root.optJSONArray("items") ?: JSONArray()
+        val itemsArr = root.optJSONArray("items") ?: error("发现响应缺少仓库列表")
         val seenIds = LinkedHashSet<String>()
         val merged = mutableListOf<PluginRepoEntryModel>()
         var primaryName = "社区扩展目录"
 
+        var successful = 0
         var repoCount = 0
         for (i in 0 until itemsArr.length()) {
             if (repoCount >= 6) break
-            val repo = itemsArr.optJSONObject(i) ?: continue
+            val repo = itemsArr.optJSONObject(i) ?: error("仓库信息无效")
             if (repo.optBoolean("archived", false) || repo.optBoolean("disabled", false)) continue
             val fullName = repo.optString("full_name").trim()
-            if (fullName.isEmpty() || !fullName.contains('/')) continue
+            if (fullName.isEmpty() || !fullName.contains('/')) error("仓库名称无效")
             val branch = repo.optString("default_branch").trim().ifEmpty { "main" }
             repoCount++
 
-            val headSha = resolveBranchHeadSha(fullName, branch)
-            val candidates = buildList {
-                if (headSha != null) {
-                    add("https://cdn.jsdelivr.net/gh/$fullName@$headSha/dist/catalog.json")
-                    add("https://raw.githubusercontent.com/$fullName/$headSha/dist/catalog.json")
-                }
-                add("https://cdn.jsdelivr.net/gh/$fullName@$branch/dist/catalog.json")
-                add("https://cdn.jsdelivr.net/gh/$fullName@$branch/catalog.json")
-                add("https://raw.githubusercontent.com/$fullName/$branch/dist/catalog.json")
-                add("https://raw.githubusercontent.com/$fullName/$branch/catalog.json")
-            }
-            for (url in candidates) {
-                val cat = runCatching { PluginZipInstaller.fetchHubCatalog(storage, url) }.getOrNull()
-                if (cat != null && cat.items.isNotEmpty()) {
-                    if (primaryName == "社区扩展目录" && cat.catalogName.isNotBlank()) {
-                        primaryName = cat.catalogName
-                    }
-                    for (entry in cat.items) {
-                        if (seenIds.add(entry.id)) merged.add(entry)
-                    }
-                    break
-                }
-            }
+            job?.ensureActive()
+            val cat = repository(fullName, branch) ?: continue
+            successful++
+            if (primaryName == "社区扩展目录" && cat.catalogName.isNotBlank()) primaryName = cat.catalogName
+            merged.addAll(cat.items.filter { seenIds.add(it.id) })
         }
 
+        if (repoCount > 0 && successful == 0) error("社区仓库目录不可达或响应无效")
         merged.sortWith(compareBy({ it.order }, { it.id }))
         PluginZipInstaller.syncInstalledOrders(storage, merged)
         return BootstrapCatalogModel(
@@ -166,6 +175,27 @@ internal object CommunityPluginDiscovery {
             discoveryMode = "community",
             disclaimerAccepted = disclaimer,
         )
+    }
+
+    private fun fetchRepository(
+        storage: DirectStorage, fullName: String, branch: String, job: Job?,
+    ): BootstrapCatalogModel? {
+        val headSha = resolveBranchHeadSha(fullName, branch)
+        val candidates = buildList {
+            if (headSha != null) {
+                add("https://cdn.jsdelivr.net/gh/$fullName@$headSha/dist/catalog.json")
+                add("https://raw.githubusercontent.com/$fullName/$headSha/dist/catalog.json")
+            }
+            add("https://cdn.jsdelivr.net/gh/$fullName@$branch/dist/catalog.json")
+            add("https://cdn.jsdelivr.net/gh/$fullName@$branch/catalog.json")
+            add("https://raw.githubusercontent.com/$fullName/$branch/dist/catalog.json")
+            add("https://raw.githubusercontent.com/$fullName/$branch/catalog.json")
+        }
+        for (url in candidates) {
+            job?.ensureActive()
+            runCatching { PluginZipInstaller.fetchHubCatalog(storage, url) }.getOrNull()?.let { return it }
+        }
+        return null
     }
 
     private fun resolveBranchHeadSha(fullName: String, branch: String): String? {
@@ -203,19 +233,19 @@ internal object CommunityPluginDiscovery {
             )
         }
         val payload = JSONObject()
-            .put("fetchedAt", System.currentTimeMillis())
+            .put("fetchedAt", model.fetchedAt)
             .put("catalogName", model.catalogName)
             .put("plugins", arr)
-        storage.putString(CACHE_KEY, payload.toString())
+        storage.putString(cacheKey(model.repoUrl), payload.toString())
     }
 
-    private fun loadCached(storage: DirectStorage): Pair<Boolean, BootstrapCatalogModel>? {
-        val raw = storage.getString(CACHE_KEY)?.trim().orEmpty()
+    private fun loadCached(storage: DirectStorage, url: String): Pair<Boolean, BootstrapCatalogModel>? {
+        val raw = storage.getString(cacheKey(url))?.trim().orEmpty()
         if (raw.isEmpty()) return null
         return runCatching {
             val root = JSONObject(raw)
             val fetchedAt = root.optLong("fetchedAt", 0L)
-            val fresh = (System.currentTimeMillis() - fetchedAt) < CACHE_TTL_MS
+            val fresh = System.currentTimeMillis() - fetchedAt in 0 until CACHE_TTL_MS
             val name = root.optString("catalogName", "社区扩展目录")
             val arr = root.optJSONArray("plugins") ?: JSONArray()
             val items = buildList {
@@ -252,11 +282,12 @@ internal object CommunityPluginDiscovery {
                 }
             }.sortedWith(compareBy({ it.order }, { it.id }))
             fresh to BootstrapCatalogModel(
-                configured = items.isNotEmpty(),
-                repoUrl = "",
+                configured = url.isNotEmpty() || items.isNotEmpty(),
+                repoUrl = url,
+                fetchedAt = fetchedAt,
                 catalogName = name,
                 items = items,
-                discoveryMode = "community",
+                discoveryMode = if (url.isEmpty()) "community" else "custom",
                 disclaimerAccepted = isDisclaimerAccepted(storage),
             )
         }.getOrNull()
@@ -270,7 +301,7 @@ internal object CommunityPluginDiscovery {
             item.copy(
                 installed = inst != null,
                 installedVersion = inst?.version.orEmpty(),
-                updateAvailable = inst != null && PluginZipInstaller.compareSemver(item.version, inst.version) > 0,
+                updateAvailable = !model.stale && inst != null && PluginZipInstaller.compareSemver(item.version, inst.version) > 0,
                 enabled = inst?.enabled ?: false,
             )
         }

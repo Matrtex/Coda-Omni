@@ -19,6 +19,10 @@ import dev.codaomni.shared.PlaylistItemModel
 import dev.codaomni.shared.RecommendBundleModel
 import dev.codaomni.shared.SongModel
 import dev.codaomni.shared.aggregateSearchBundleStreaming
+import dev.codaomni.shared.fetchBootstrap
+import dev.codaomni.shared.PackageProgress
+import dev.codaomni.shared.PluginRepoEntryModel
+import dev.codaomni.shared.downloadPackages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
@@ -32,7 +36,16 @@ class AppFeedState(store: AndroidLocalStore) {
     fun clearAccountCaches() {
         accountRevision++
         homeReqSeq.incrementAndGet()
+        discoverReqSeq.incrementAndGet()
+        searchWallExtraAlbums = emptyList()
+        hotKeywordsCache.clear()
+        artistDetailCache.clear()
+        albumDetailCache.clear()
         playlistDetailCache.clear()
+        discoverInitialized = false
+        discoverSongs = emptyList()
+        discoverArtists = emptyList()
+        discoverAlbums = emptyList()
         homeSourceCache.clear()
         homeBundle = RecommendBundleModel()
         homeLoading = true
@@ -54,6 +67,34 @@ class AppFeedState(store: AndroidLocalStore) {
     // 社区扩展目录持久化状态（进入「我的」首帧即显零空白）
     var hubCatalog by mutableStateOf(BootstrapCatalogModel(false))
     var hubCatalogInitialized by mutableStateOf(false)
+    internal val checks = CatalogSchedule()
+    var hubBusy by mutableStateOf<String?>(null)
+    var download by mutableStateOf<PackageProgress?>(null)
+    var catalogRevision = 0
+
+    suspend fun installPackages(bridge: BridgeApiClient, entries: List<PluginRepoEntryModel>): PackageProgress? {
+        if (entries.isEmpty() || hubBusy != null) return null
+        hubBusy = entries.singleOrNull()?.id ?: "__all__"
+        catalogRevision++
+        return try {
+            val result = bridge.downloadPackages(entries) { download = it }
+            loadCatalog(bridge)
+            result
+        } finally {
+            hubBusy = null
+        }
+    }
+
+    suspend fun loadCatalog(bridge: BridgeApiClient, refresh: Boolean = false): BootstrapCatalogModel {
+        val revision = ++catalogRevision
+        val model = bridge.fetchBootstrap(refresh)
+        if (revision == catalogRevision) {
+            hubCatalog = model
+            hubCatalogInitialized = true
+            if (refresh) checks.checked(android.os.SystemClock.elapsedRealtime())
+        }
+        return model
+    }
 
     // 新发现页持久化状态（1:1 对齐 Windows 新发现：热词、平台筛选、流式并发单曲/歌手/专辑）
     var discoverSourceId by mutableStateOf("aggregate")
@@ -315,7 +356,9 @@ class AppFeedState(store: AndroidLocalStore) {
             val seeds = (hotKeywords + SEARCH_WALL_DISCOVERY_SEEDS).distinctBy { it.lowercase() }
             if (seeds.isEmpty()) return
             val picked = seeds[searchWallSeedCursor++ % seeds.size]
+            val revision = accountRevision
             val res = runCatching { bridge.aggregateSearchBundleStreaming(picked, sourceId) {} }.getOrNull() ?: return
+            if (revision != accountRevision) return
             val directAlbums = dev.codaomni.android.ui.components.AlbumWallFilter.filterRealAlbums(res.albums)
             val incoming = if (directAlbums.size >= 6) {
                 directAlbums

@@ -201,13 +201,16 @@ internal object PluginShimJs {
   globalThis.setTimeout = function (fn, ms) {
     var id = timerSeq++;
     var args = Array.prototype.slice.call(arguments, 2);
-    asyncCall('sleep', { ms: Math.max(0, Math.min(Number(ms) || 0, 30000)) }).then(function () {
+    syncCall('timer_start', { id: id });
+    asyncCall('sleep', { id: id, ms: Math.max(0, Math.min(Number(ms) || 0, 30000)) }).then(function () {
       if (!cancelledTimers[id] && typeof fn === 'function') fn.apply(null, args);
       delete cancelledTimers[id];
     });
     return id;
   };
-  globalThis.clearTimeout = function (id) { cancelledTimers[id] = true; };
+  globalThis.clearTimeout = function (id) {
+    if (syncCall('timer_cancel', { id: id })) cancelledTimers[id] = true;
+  };
 
   globalThis.Buffer = {
     from: function (input, enc) {
