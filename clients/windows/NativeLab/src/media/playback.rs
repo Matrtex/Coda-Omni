@@ -27,6 +27,7 @@ impl Media {
 
     pub fn stream_failed(&mut self, reason: &str) {
         if self.waiting_for_stream() {
+            self.shuffle_failed();
             self.pending_stream = None;
             self.playing = false;
             self.status = reason.into();

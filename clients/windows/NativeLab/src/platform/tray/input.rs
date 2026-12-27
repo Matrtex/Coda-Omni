@@ -296,6 +296,34 @@ mod tests {
     }
 
     #[test]
+    fn shuffle_tray_hotkey_and_media_key_share_the_main_navigation_path() {
+        use windows::Win32::Foundation::WPARAM;
+        use windows::Win32::UI::WindowsAndMessaging::{MSG, WM_HOTKEY, WM_KEYDOWN};
+        let mut m = Model::new();
+        let mut desktop = Desktop::default();
+        for id in ["a", "b", "c"] {
+            let mut song = crate::online::Song::default();
+            song.source = "demo".into();
+            song.id = id.into();
+            m.prepare_catalog_song(song);
+        }
+        m.media.toggle_shuffle();
+        m.media.play_list(&[1, 0, 2], 2);
+        activate(Control::Prev, &mut m, &mut desktop);
+        assert_eq!(m.index(), 0);
+        let mut msg = MSG { message: WM_HOTKEY, wParam: WPARAM(82), ..Default::default() };
+        assert!(crate::window_input::dispatch(HWND::default(), &msg, &mut m, 96, 0., 0., 0.));
+        assert_eq!(m.index(), 1);
+        msg.message = WM_KEYDOWN;
+        msg.wParam = WPARAM(VK_MEDIA_NEXT_TRACK.0 as usize);
+        assert!(crate::platform::media_key(&msg, &mut m));
+        assert_eq!(m.index(), 0);
+        m.click(Action::Step(1));
+        assert_eq!(m.index(), 2);
+        assert_eq!(m.media.take_pending_stream(), Some(2));
+    }
+
+    #[test]
     fn keyboard_navigation_and_volume_slider_accessibility() {
         let mut m = model_with_track();
         let mut desktop = Desktop::default();

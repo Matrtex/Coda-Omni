@@ -209,10 +209,15 @@ fn isolated_offline_plugin_lifecycle() {
     drain(&mut o);
     assert!(o.take_playback().is_none());
     assert!(o.take_lyrics().is_none());
+    // 连点切回相同来源、相同曲目时，旧请求即使已入队也不得覆盖最后一次点播。
+    let mut old = song.clone();
+    old.title = "已取消的点播".into();
+    o.play(old, "");
     o.play(song.clone(), "");
     o.comments(song, true);
     drain(&mut o);
     let p = o.take_playback().unwrap_or_else(|| panic!("{}", o.status));
+    assert_eq!(p.song.title, "离线测试");
     assert_eq!(o.current_quality_id, "basic");
     assert!(p.url.starts_with("http://127.0.0.1:"));
     assert!(p.url.contains("/api/proxy/audio?ticket="));

@@ -371,6 +371,58 @@ mod tests {
     }
 
     #[test]
+    fn shuffle_only_commits_ready_outputs_and_retraces_natural_end() {
+        use crate::shell::Cmd;
+        let mut m = Model::new();
+        for id in ["a", "b", "c", "d", "e"] {
+            let mut song = crate::online::Song::default();
+            song.source = "demo".into();
+            song.id = id.into();
+            let i = m.prepare_catalog_song(song);
+            m.media.enqueue(i);
+        }
+        let open = |m: &mut Model| {
+            assert_eq!(m.media.take_pending_stream(), Some(m.index()));
+            let shared = Arc::new(SystemShared::new());
+            m.media.player = Some(Output::Windows(SystemPlayer { shared: shared.clone() }));
+            shared
+        };
+        let ready = |m: &mut Model| {
+            let shared = open(m);
+            shared.state.store(READY, Ordering::Release);
+            m.media.poll();
+            assert!(m.media.is_playback_started());
+            shared
+        };
+        m.media.toggle_shuffle();
+        m.command(Cmd::QueuePlay(3));
+        let first = ready(&mut m);
+        m.command(Cmd::QueuePlay(1));
+        let skipped = open(&mut m);
+        m.command(Cmd::QueuePlay(4));
+        assert!(first.stopped.load(Ordering::Acquire) && skipped.stopped.load(Ordering::Acquire));
+        skipped.state.store(READY, Ordering::Release);
+        first.state.store(ENDED, Ordering::Release);
+        m.media.poll();
+        assert_eq!(m.index(), 4);
+        assert_eq!(m.media.history, [3]);
+        ready(&mut m);
+        m.click(Action::Step(-1));
+        assert_eq!(m.index(), 3);
+        let replay = ready(&mut m);
+        replay.state.store(ENDED, Ordering::Release);
+        m.media.poll();
+        assert_eq!(m.index(), 4);
+        let last = ready(&mut m);
+        last.state.store(ENDED, Ordering::Release);
+        m.media.poll();
+        assert_ne!(m.index(), 4);
+        m.click(Action::Step(-1));
+        assert_eq!(m.index(), 4);
+        assert_eq!(m.media.history, [4, 3]);
+    }
+
+    #[test]
     fn opening_and_ready_output_obey_last_toggle_without_starting_history_early() {
         let (mut m, shared) = opening_track();
         for n in 0..101 {
