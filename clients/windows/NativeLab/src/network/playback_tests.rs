@@ -106,6 +106,8 @@ fn response(m: &Model, i: usize) -> Playback {
         quality: String::new(),
         is_preview: false,
         lx: false,
+        switching: false,
+        options: Vec::new(),
     }
 }
 

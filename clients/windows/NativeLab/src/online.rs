@@ -253,6 +253,15 @@ impl Song {
 }
 
 impl Online {
+    pub fn preview_message(&self) -> &'static str {
+        if self.plugins.iter().any(|p| p.id == self.playing_source && !p.vip
+            && p.levels.iter().any(|q| q.requires_vip)) {
+            "试听 · 会员权益未确认"
+        } else {
+            "试听 · 平台仅返回片段"
+        }
+    }
+
     pub fn loading_search(&self) -> bool {
         self.group_active(engine::Group::Search)
     }
@@ -380,6 +389,8 @@ pub struct Playback {
     pub quality: String,
     pub is_preview: bool,
     pub lx: bool,
+    pub(crate) switching: bool,
+    pub(crate) options: Vec<QualityOption>,
 }
 
 #[derive(Default)]

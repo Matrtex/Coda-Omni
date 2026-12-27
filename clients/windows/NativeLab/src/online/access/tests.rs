@@ -63,6 +63,24 @@ fn methods_are_strictly_declared_and_channeled() {
 }
 
 #[test]
+fn membership_requires_an_explicit_boolean_for_the_active_login() {
+    let mut p = plugin();
+    for (logged, flag, expected) in [
+        (true, json!(true), true),
+        (true, json!(null), false),
+        (true, json!("true"), false),
+        (true, json!(false), false),
+        (false, json!(true), false),
+    ] {
+        assert!(account(&mut p, &summary(json!({
+            "loggedIn":logged, "supported":true,
+            "profile":{"isVip":true}, "membership":{"label":"VIP", "isVip":flag}
+        }))));
+        assert_eq!(p.vip, expected);
+    }
+}
+
+#[test]
 fn public_profile_reset_on_logout_and_no_secret_fields_reflected() {
     let mut p = plugin();
     let state = summary(json!({

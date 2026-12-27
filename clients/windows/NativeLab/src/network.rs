@@ -98,6 +98,7 @@ impl Model {
     }
     pub fn cancel_resolution(&mut self) {
         self.shell.resolve = None;
+        self.shell.current = None;
         self.shell.pending_cache = None;
         if let Some(cache) = &self.shell.audio_cache { cache.cancel_download(); }
         self.media.cancel_quality();
@@ -237,7 +238,7 @@ impl Model {
                     if !recommend && self.page == Page::Remote {
                         self.online.remember_card(self.shell.detail.clone());
                     }
-                    self.cancel_resolution();
+                    self.prepare_selection(id);
                     self.media.play_list(&ids, id);
                 }
             }
@@ -485,6 +486,7 @@ impl Model {
             }
         }
         if let Some(error) = self.online.take_quality_error() {
+            self.online.status.clear();
             if self.shell.resolve.as_ref().is_some_and(|(_, q)| q.is_some()) {
                 self.shell.resolve = None;
             }
@@ -500,8 +502,8 @@ impl Model {
             dirty = true;
         }
         if let Some(quality) = self.media.take_quality() {
-            self.online.current_preview = false;
             self.online.current_quality_id = quality;
+            self.online.current_preview = false;
             let label = crate::stage::quality_badge_text(self, true);
             self.shell.bump_ui_rev();
             if let Some(label) = label {

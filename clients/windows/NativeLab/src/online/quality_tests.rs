@@ -1,4 +1,4 @@
-// 验证单曲音质、缓存与试听票据约束。
+// 验证单曲音质、缓存、播放回执与试听票据约束。
 use super::*;
 
 #[test]
@@ -76,12 +76,15 @@ fn proxy_and_quality_must_match_request() {
     assert!(ticket(&row, 56000, "test", "lossless").is_ok());
     assert!(ticket(&row, 56000, "other", "lossless").is_err());
     assert!(ticket(&row, 56000, "test", "higher").is_err());
-    row["audio"]["isPreview"] = json!(true);
-    assert!(ticket(&row, 56000, "test", "lossless").is_err());
-    row["audio"]["isPreview"] = json!(false);
     row["status"] = json!("trial_only");
     assert!(ticket(&row, 56000, "test", "lossless").is_err());
     assert!(ticket(&row, 56000, "test", "").is_ok());
+    row["status"] = json!("playable");
+    row["audio"]["isPreview"] = json!(true);
+    assert!(ticket(&row, 56000, "test", "lossless").is_err());
+    row["audio"]["isPreview"] = json!(false);
+    row["isPreview"] = json!(true);
+    assert!(ticket(&row, 56000, "test", "lossless").is_err());
     row["audio"]["proxiedUrl"] = json!("http://example.invalid/audio");
     assert!(ticket(&row, 56000, "test", "").is_err());
 }
@@ -105,4 +108,43 @@ fn fixed_profile_stays_locked_until_dynamic_switch_is_confirmed() {
     o.current_preview = true;
     o.cancel_playback();
     assert!(!o.current_preview);
+}
+
+#[test]
+fn preview_status_survives_catalog_refresh_until_an_actual_replacement() {
+    let mut o = Online::default();
+    let song = Song {
+        source: "unit".into(),
+        id: "1".into(),
+        ..Default::default()
+    };
+    let mut p = Playback {
+        song: song.clone(),
+        url: String::new(),
+        lrc: String::new(),
+        quality: "higher".into(),
+        is_preview: true,
+        lx: false,
+        switching: false,
+        options: parse_options(&json!({"qualities":[{"id":"higher"}]}), "qualities"),
+    };
+    o.playing_source = song.source.clone();
+    o.activate_playback(&mut p);
+    assert!(o.current_preview && o.qualities.is_empty());
+    assert_eq!(o.preview_message(), "试听 · 平台仅返回片段");
+    let catalog = parse_catalog(&json!({
+        "qualities":[{"id":"studio","requiresVip":true,"selectable":false}],
+        "profile":{"qualities":[{"id":"studio","label":"录音室","selectable":true}]}
+    }));
+    o.apply_quality_catalog(catalog, (0, 0, song.source.clone()));
+    assert_eq!(o.quality_options[0].label, "录音室");
+    assert!(o.quality_options[0].requires_vip && o.qualities.is_empty());
+    assert_eq!(o.current_quality_id, "higher");
+    assert!(o.current_preview);
+    o.bind_cached_song(&song, "basic".into());
+    assert!(!o.current_preview && o.quality_options.is_empty());
+    assert_eq!(o.current_quality_id, "basic");
+    assert_eq!(o.playing_source, "unit");
+    o.cancel_playback();
+    assert!(o.current_quality_id.is_empty() && o.playing_source.is_empty());
 }

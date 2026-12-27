@@ -482,6 +482,9 @@ impl Model {
         let old = self.index();
         let sleeping = self.media.sleep_left() > 0;
         let mut dirty = self.media.poll();
+        if old != self.index() {
+            self.cancel_resolution();
+        }
         if self.media.take_playback_ready() {
             self.shell.auto_skip.reset_streak();
         }
@@ -492,7 +495,7 @@ impl Model {
             }
         }
         if sleeping && self.media.sleep_left() == 0 {
-            self.cancel_resolution();
+            self.prepare_selection(self.index());
             self.online.stop_card_queue();
             self.shell.flow.cancel_play();
         }

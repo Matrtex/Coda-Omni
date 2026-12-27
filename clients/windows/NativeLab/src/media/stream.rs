@@ -27,6 +27,12 @@ pub(super) fn valid_ticket(url: &str) -> bool {
 }
 
 impl Media {
+    /// 已经打开的在线播放器在暂停、恢复和同曲重选时保持同一实例。
+    pub(crate) fn reuses_stream(&self, i: usize) -> bool {
+        self.current == i && self.player.is_some() && self.streams.contains_key(&i)
+            && self.queue.contains(&i)
+    }
+
     pub fn stream_index(&self, key: &str) -> Option<usize> {
         self.stream_keys.get(key).copied()
     }

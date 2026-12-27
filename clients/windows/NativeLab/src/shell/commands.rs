@@ -455,7 +455,7 @@ impl Model {
                 self.shell.notice("已添加到播放队列");
             }
             QueuePlay(i) => {
-                self.cancel_resolution();
+                self.prepare_selection(i);
                 self.media.play(i);
             }
             Remove(i) => {
@@ -484,7 +484,7 @@ impl Model {
                     self.click(Action::Select(i));
                     return;
                 }
-                self.cancel_resolution();
+                self.prepare_selection(i);
                 if self.shell.selection.contains(&i) {
                     self.media.play_list(&self.shell.selection, i);
                     self.online.likes.extend_queue = self.page == Page::Favorites;
@@ -503,12 +503,12 @@ impl Model {
                     self.shell.notice("歌单里还没有歌曲");
                     return;
                 };
-                self.cancel_resolution();
                 let start = if self.media.mode == crate::media::PlayMode::Shuffle {
                     ids[self.media.random_index(ids.len())]
                 } else {
                     ids[0]
                 };
+                self.prepare_selection(start);
                 self.media.play_list(&ids, start);
             }
             PlayShelf(i, result) => {

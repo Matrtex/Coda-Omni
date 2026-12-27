@@ -217,7 +217,8 @@ fn isolated_offline_plugin_lifecycle() {
     o.play(song.clone(), "");
     o.comments(song, true);
     drain(&mut o);
-    let p = o.take_playback().unwrap_or_else(|| panic!("{}", o.status));
+    let mut p = o.take_playback().unwrap_or_else(|| panic!("{}", o.status));
+    o.activate_playback(&mut p);
     assert_eq!(p.song.title, "离线测试");
     assert_eq!(o.current_quality_id, "basic");
     assert!(p.url.starts_with("http://127.0.0.1:"));
@@ -362,7 +363,7 @@ module.exports.activate = c => {
       validate: creds => creds.cookie==='dummy-test',
       restoreSession: creds => creds.cookie==='dummy-test',
       getProfile: creds => creds.cookie==='dummy-test' ? {id:'local-1',nickname:'虚构用户',avatarUrl:'https://images.example.test/avatar'} : null,
-      getMembership: () => ({label:'模拟会员'}),
+      getMembership: () => ({label:'模拟会员',isVip:true}),
       logout: () => true
   }}});
 };
@@ -444,6 +445,7 @@ fn simulated_login_methods_and_interrupted_bridge() {
         assert!(o.plugins[0].logged_in, "{}", o.status);
         assert_eq!(o.plugins[0].nickname, "虚构用户");
         assert_eq!(o.plugins[0].membership, "模拟会员");
+        assert!(o.plugins[0].vip, "标准会员布尔声明应完整传递到客户端");
         assert_eq!(o.plugins[0].avatar, "https://images.example.test/avatar");
         assert!(o.take_invalidated_source().is_none());
         if o.last_restart.is_none() {

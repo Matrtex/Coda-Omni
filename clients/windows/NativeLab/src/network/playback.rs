@@ -19,13 +19,7 @@ impl Model {
             self.media.stream_failed("音乐来源暂不可用，请稍后重试");
             return;
         };
-        let preferred = self
-            .shell
-            .prefs
-            .platform_qualities
-            .get(&song.source)
-            .cloned()
-            .unwrap_or_default();
+        let preferred = self.preferred_quality().to_owned();
         if !self.try_play_cached_online(i, &song, &preferred) {
             self.shell.resolve = Some((i, None));
             self.online.play(song, &preferred);
@@ -57,27 +51,27 @@ impl Model {
         }
     }
 
-    pub(crate) fn accept_resolution(&mut self, p: Playback) {
-        let song = p.song;
-        let identity = key(&song);
-        if !self.matches_resolution(&identity) {
-            return;
-        }
-        let Some((i, quality)) = self.shell.resolve.take() else {
+    pub(crate) fn accept_resolution(&mut self, mut p: Playback) {
+        let Some((i, quality)) = self.matching_resolution(&p) else {
             return;
         };
         if let Some(requested) = quality {
+            self.online.status.clear();
             self.media.switch_quality(&p.url, requested);
             return;
         }
+        let identity = key(&p.song);
         if self
             .media
-            .play_stream(&identity, track(&song), &p.url, &p.lrc)
+            .play_stream(&identity, track(&p.song), &p.url, &p.lrc)
             != Some(i)
+            || !self.media.reuses_stream(i)
         {
             self.media.stream_failed("播放地址无效，请稍后重试");
             return;
         }
+        self.online.activate_playback(&mut p);
+        let song = p.song;
         if !song.cover.is_empty() {
             self.media.set_stream_cover(i, &song.cover);
             self.shell.set_cover(i, song.cover.clone());

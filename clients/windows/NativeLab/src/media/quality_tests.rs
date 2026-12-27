@@ -215,6 +215,8 @@ fn resumed_ticket_opens_only_the_last_track_and_obeys_pause_before_ready() {
         quality: String::new(),
         is_preview: false,
         lx: false,
+        switching: false,
+        options: Vec::new(),
     };
     m.click(Action::Step(1));
     m.dispatch_pending_stream();

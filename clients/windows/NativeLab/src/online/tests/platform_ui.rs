@@ -4,6 +4,8 @@ mod favorite;
 #[path = "login.rs"]
 mod login;
 use super::*;
+#[path = "playback.rs"]
+mod playback;
 use crate::{
     model::{Action, Model, Page},
     shell::{Cmd, Panel},

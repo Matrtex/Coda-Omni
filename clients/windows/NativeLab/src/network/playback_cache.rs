@@ -2,6 +2,32 @@
 use crate::{model::Model, online::Song};
 
 impl Model {
+    /// 仅在换曲或需要重新解析时撤销旧请求，同曲恢复不清空现有音质。
+    pub(crate) fn prepare_selection(&mut self, i: usize) {
+        if !self.media.reuses_stream(i) {
+            self.cancel_resolution();
+        }
+    }
+
+    /// 旧曲目、旧档位的回执不能拿走当前请求。相同曲目的不同批次由引擎取消票据区分。
+    pub(crate) fn matching_resolution(
+        &mut self, p: &crate::online::Playback,
+    ) -> Option<(usize, Option<String>)> {
+        let (i, requested) = self.shell.resolve.as_ref()?;
+        let song = self.shell.streams.get(i)?;
+        if *i != self.index()
+            || !self.media.queue.contains(i)
+            || (requested.is_none() && !self.media.waiting_for_stream())
+            || song.id != p.song.id
+            || song.source != p.song.source
+            || requested.is_some() != p.switching
+            || requested.as_ref().is_some_and(|q| q != &p.quality)
+        {
+            return None;
+        }
+        self.shell.resolve.take()
+    }
+
     /// 待播在线曲目优先尝试零网络等待的本地磁盘 LRU 缓存；未命中时返回 false 由调用方走桥接解析。
     pub(super) fn try_play_cached_online(&mut self, i: usize, song: &Song, preferred: &str) -> bool {
         let Some(cache) = self.shell.audio_cache.as_ref() else {
@@ -21,8 +47,8 @@ impl Model {
         {
             return false;
         }
-        self.online.current_preview = false;
-        self.online.current_quality_id = quality;
+        self.shell.resolve = None;
+        self.online.bind_cached_song(song, quality);
         self.shell.current = Some((i, song.clone()));
         self.shell.pending_cache = None;
         self.online.ensure_lyrics(song);

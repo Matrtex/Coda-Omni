@@ -116,6 +116,14 @@ pub(super) fn parse_catalog(root: &Value) -> QualityCatalog {
     let profile = &root["profile"];
     if options.is_empty() && profile.is_object() {
         options = parse_options(profile, "qualities");
+    } else if profile.is_object() {
+        // 动态项只有内部编号时仅补同源名称，不改变可选性或会员要求。
+        let levels = parse_options(profile, "qualities");
+        for opt in options.iter_mut().filter(|q| q.label.eq_ignore_ascii_case(&q.id)) {
+            if let Some(level) = levels.iter().find(|l| l.id == opt.id) {
+                opt.label.clone_from(&level.label);
+            }
+        }
     }
     let policy = root
         .get("supportsQualitySwitch")
@@ -162,7 +170,10 @@ pub(super) fn ticket(root: &Value, port: u16, source: &str, quality: &str) -> Re
         return Err("该音乐源暂时无法播放");
     }
     let returned = string(&audio["quality"]);
-    if !quality.is_empty() && (returned != quality.trim() || is_preview(root)) {
+    if !quality.is_empty() && is_preview(root) {
+        return Err("所选档位仅返回试听，已保留当前播放");
+    }
+    if !quality.is_empty() && returned != quality.trim() {
         return Err("当前曲目暂不支持所选音质");
     }
     let path = audio["proxiedUrl"].as_str().unwrap_or_default();
@@ -251,7 +262,6 @@ impl Online {
         let allow_lx = self.plugins.iter().any(|p| p.lx && p.enabled);
         let payload = song.request();
         let lyrics_request = payload.clone();
-        let context = (self.plugin_ver, self.account_ver, source_id.clone());
         self.status = if switching { "正在切换音质…" } else { "" }.into();
         let submitted = self.submit(Group::Playback, move |task| {
             let automatic = requested.is_empty();
@@ -313,7 +323,6 @@ impl Online {
                 }
             };
             let lx = root["audio"]["lxSourceId"].is_string();
-            let has_qualities = root["availableQualities"].is_array();
             let parsed_options = parse_options(&root, "availableQualities");
             let actual_quality = string(&root["audio"]["quality"]);
             let trial = is_preview(&root);
@@ -331,36 +340,14 @@ impl Online {
             .map(|s| super::normalize_image_url(&s))
             .unwrap_or_default();
             let key_for_audio = active_key.clone();
-            let ctx_for_audio = context.clone();
             task.deliver(move |o| {
                 if o.quality_state.song_key != key_for_audio {
                     return;
                 }
-                o.quality_state.lx = lx;
-                if !switching {
-                    o.current_preview = trial;
-                }
-                if lx { o.cancel(Group::Qualities); }
                 let mut song = song;
                 if song.cover.is_empty() && !resolved_cover.is_empty() {
                     song.cover = resolved_cover;
                 }
-                if !switching && !actual_quality.is_empty() {
-                    o.current_quality_id.clone_from(&actual_quality);
-                }
-                let dynamic = o.quality_state.is_fresh(&key_for_audio, &ctx_for_audio);
-                if (lx || !dynamic) && (!switching || (has_qualities && !parsed_options.is_empty())) {
-                    o.apply_fallback_qualities(parsed_options, ctx_for_audio);
-                }
-                o.status = if trial && has_player {
-                    "当前仅试听，整曲请在官方播放器中确认订阅与可用性"
-                } else if trial {
-                    "平台提供的是试听片段"
-                } else {
-                    ""
-                }
-                .into();
-                o.resolved = true;
                 o.playback = Some(Playback {
                     song,
                     url,
@@ -368,6 +355,8 @@ impl Online {
                     quality: actual_quality,
                     is_preview: trial,
                     lx,
+                    switching,
+                    options: parsed_options,
                 });
                 if !switching {
                     o.fetch_lyrics(key_for_audio, lyrics_request);
@@ -417,16 +406,49 @@ impl Online {
         });
     }
 
+    /// 只有实际接纳的起播回执才能更新音质，切档仍等待播放器确认。
+    pub(crate) fn activate_playback(&mut self, p: &mut Playback) {
+        self.quality_state.lx = p.lx;
+        if p.lx {
+            self.cancel(Group::Qualities);
+        }
+        self.current_quality_id.clone_from(&p.quality);
+        self.current_preview = p.is_preview;
+        self.resolved = true;
+        let key = song_key(&p.song);
+        let context = (self.plugin_ver, self.account_ver, p.song.source.clone());
+        let dynamic = self.quality_state.is_fresh(&key, &context);
+        if p.lx || !dynamic {
+            self.apply_fallback_qualities(std::mem::take(&mut p.options), context);
+        }
+        self.status = if p.is_preview && self.player_target(&p.song).is_some() {
+            "当前仅试听，整曲请在官方播放器中确认订阅与可用性".to_owned()
+        } else if p.is_preview {
+            self.preview_message().to_owned()
+        } else {
+            String::new()
+        };
+    }
+
+    pub(crate) fn bind_cached_song(&mut self, song: &Song, quality: String) {
+        self.cancel_playback();
+        self.playing_source.clone_from(&song.source);
+        self.quality_state.song_key = song_key(song);
+        self.current_quality_id = quality;
+        self.resolved = true;
+        self.status.clear();
+    }
+
     fn apply_fallback_qualities(
         &mut self,
         options: Vec<QualityOption>,
         context: (u64, u64, String),
     ) {
-        // 起播响应只有静态档位，不得抢在单曲查询前开放已禁用的音质切换。
+        // 起播响应只有静态档位，固定档位或试听时不得抢在单曲查询前开放音质切换。
         let fixed = !self.quality_state.lx && self.plugins.iter().any(|p| {
             p.id == context.2 && p.enabled && !p.lx && p.fixed_quality
         });
-        let supports = !fixed && options.iter().any(|q| q.available && q.selectable);
+        let supports = !fixed && !self.current_preview && options.iter().any(|q| q.available && q.selectable);
         self.quality_state.playback_fallback = options.clone();
         self.quality_state.context = context;
         self.quality_options = options;
@@ -460,6 +482,7 @@ impl Online {
                 // 查询失败时仅在当前尚无列表时回退到起播返回的档位。
                 return task.deliver(move |o| {
                     if o.quality_state.song_key == key
+                        && (o.plugin_ver, o.account_ver, o.playing_source.clone()) == context
                         && o.quality_options.is_empty()
                         && !o.quality_state.playback_fallback.is_empty()
                     {

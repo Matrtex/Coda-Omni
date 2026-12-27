@@ -234,7 +234,7 @@ mod tests {
         m.online.current_preview = true;
         assert_eq!(
             crate::stage::quality_badge_text(&m, true).as_deref(),
-            Some("试听")
+            Some("试听 · 平台仅返回片段")
         );
         assert!(m.shell.pending.is_none());
         assert!(m.player_url(0).is_some());
