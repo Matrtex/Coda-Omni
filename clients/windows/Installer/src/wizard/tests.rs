@@ -25,6 +25,7 @@ fn fixture(uninstall: bool, old: Option<&str>, legacy: bool) -> Wizard {
     Wizard::new(
         Request {
             target,
+            interactive: true,
             uninstall,
             restart: !uninstall,
             links: shell::Links {
