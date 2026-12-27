@@ -149,8 +149,10 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
         p.web_url = web_url;
     }
     p.web_title = plain(&string(&a["webLoginTitle"]), 48);
-    p.web_hint = sanitize_web_hint(&string(&a["webLoginHint"]));
-    p.web_token_label = plain(&string(&a["webLoginTokenLabel"]), 48);
+    if p.player_origin.is_none() {
+        p.web_hint = sanitize_web_hint(&string(&a["webLoginHint"]));
+        p.web_token_label = plain(&string(&a["webLoginTokenLabel"]), 48);
+    }
     p.login_label = plain(&string(&a["loginButtonLabel"]), 48);
     if a["qr"] == true {
         let mut explicit = false;
@@ -184,7 +186,8 @@ pub(super) fn account(p: &mut Plugin, root: &Value) -> bool {
     if a["password"] == true {
         p.methods.push(Method::Password);
     }
-    if a["cookie"] == true {
+    // 官方播放器的浏览器会话留在浏览器，只提供独立的正常授权方式。
+    if a["cookie"] == true && p.player_origin.is_none() {
         p.methods.push(Method::Manual);
     }
     p.can_login = !p.methods.is_empty();

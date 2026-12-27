@@ -245,6 +245,10 @@ impl Model {
                 self.hide_panel();
             }
             ReleaseNotes | CopyQr(_) => self.shell.pending = Some(c),
+            OpenPlayer(_) => {
+                self.dismiss_track_menu_now();
+                self.shell.pending = Some(c);
+            }
             RefreshQr(id) => self.online.refresh_qr(id),
             DesktopUpdate(refresh) => self.online.update_desktop(refresh),
             SyncLikes => self.online.sync_likes_sorted(self.shell.prefs.favorites_sort),

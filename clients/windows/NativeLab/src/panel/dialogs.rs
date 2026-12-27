@@ -83,6 +83,14 @@ pub(super) fn track_menu_entries(m: &Model, i: usize) -> Vec<Option<TrackMenuIte
             tone: TrackItemTone::Normal,
         }),
     ];
+    if m.player_url(i).is_some() {
+        entries.insert(1, Some(TrackMenuItem {
+            label: "打开官方播放器",
+            glyph: "\u{e8a7}",
+            cmd: Cmd::OpenPlayer(i),
+            tone: TrackItemTone::Normal,
+        }));
+    }
     if let Page::Playlist(pl) = m.page {
         entries.push(Some(TrackMenuItem {
             label: "从歌单移除",

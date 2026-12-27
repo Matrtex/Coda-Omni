@@ -497,6 +497,7 @@ impl Model {
             dirty = true;
         }
         if let Some(quality) = self.media.take_quality() {
+            self.online.current_preview = false;
             self.online.current_quality_id = quality;
             let label = crate::stage::quality_badge_text(self, true);
             self.shell.bump_ui_rev();

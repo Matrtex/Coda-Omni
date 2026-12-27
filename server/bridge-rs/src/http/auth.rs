@@ -90,14 +90,19 @@ async fn finalize_login_session(
 pub async fn restore_saved_sessions(st: &BridgeState) {
     let ids = st.auth_store.list_ids();
     for source_id in ids {
-        let Some(saved) = st.auth_store.get(&source_id) else {
+        let scope = st.auth_store.scope(&source_id);
+        let Some(saved) = st.auth_store.for_restore(&source_id) else {
             continue;
         };
-        if st.plugin_manager.get_source_runtime(&source_id).is_none() {
+        let Some(rt) = st.plugin_manager.get_source_runtime(&source_id) else {
             continue;
-        }
+        };
         let creds_val = serde_json::to_value(&saved.credentials).unwrap_or_else(|_| json!({}));
-        let _ = st.plugin_manager.invoke_capability(&source_id, "auth@1", "restoreSession", &[creds_val]).await;
+        let result = st.plugin_manager.invoke_capability(&source_id, "auth@1", "restoreSession", &[creds_val]).await;
+        if rt.profile.is_some_and(|p| p["playback"]["webPlayer"].is_object()) {
+            let restored = result.is_ok_and(|v| v != false && v["ok"] != false);
+            st.auth_store.record_restore(&source_id, &scope, restored);
+        }
     }
 }
 
@@ -133,7 +138,8 @@ async fn build_source_auth_state(st: &BridgeState, src: &ActiveSourceSummary) ->
                     membership = m.or(membership);
                 }
             }
-        } else if inspect.get("hasProfile").and_then(|v| v.as_bool()).unwrap_or(false) {
+        } else if st.auth_store.for_restore(source_id).is_none()
+            && inspect.get("hasProfile").and_then(|v| v.as_bool()).unwrap_or(false) {
             if let Ok(p) = st
                 .plugin_manager
                 .invoke_capability(source_id, "auth@1", "getProfile", &[json!({})])

@@ -23,6 +23,9 @@ pub struct SavedAuthSession {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub membership: Option<Value>,
     pub updated_at: i64,
+    // 插件更新后可能拒绝旧会话，只暂停本进程的授权，不覆盖磁盘记录。
+    #[serde(skip)]
+    restore_failed: bool,
 }
 
 pub struct AuthSessionStore {
@@ -65,7 +68,23 @@ impl AuthSessionStore {
     }
 
     pub fn get(&self, source_id: &str) -> Option<SavedAuthSession> {
+        self.for_restore(source_id).filter(|s| !s.restore_failed)
+    }
+
+    pub(crate) fn for_restore(&self, source_id: &str) -> Option<SavedAuthSession> {
         self.sessions.read().ok()?.get(source_id).cloned()
+    }
+
+    pub(crate) fn record_restore(&self, source_id: &str, scope: &Scope, restored: bool) {
+        if let Ok(mut map) = self.sessions.write() {
+            if let Some(entry) = map.get_mut(source_id) {
+                let failed = !restored;
+                if scope.current() && entry.restore_failed != failed {
+                    self.invalidate(source_id);
+                    entry.restore_failed = failed;
+                }
+            }
+        }
     }
 
     pub fn list_ids(&self) -> Vec<String> {
@@ -91,6 +110,7 @@ impl AuthSessionStore {
                     profile,
                     membership,
                     updated_at: now_ms(),
+                    restore_failed: false,
                 },
             );
         }

@@ -107,6 +107,7 @@ pub enum Cmd {
     Sync(bool),
     DesktopUpdate(bool),
     ReleaseNotes,
+    OpenPlayer(usize),
     CopyQr(usize),
     RefreshQr(usize),
     More,

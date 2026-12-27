@@ -31,8 +31,8 @@ pub(crate) struct PlaybackBody {
     prefer_highest_available: Option<bool>,
 }
 
-fn is_trial_audio(audio: &Value) -> bool {
-    audio.get("isTrial").and_then(|v| v.as_bool()).unwrap_or(false)
+pub(super) fn is_trial_audio(audio: &Value) -> bool {
+    audio["isTrial"] == true || audio["isPreview"] == true
 }
 
 const SINGLE_AUDIO_TIMEOUT_MS: u64 = 4_500;
@@ -43,7 +43,6 @@ const OVERSEAS_FALLBACK_RESOLVE_TIMEOUT_MS: u64 = 5_500;
 const AUDIO_HEAD_PROBE_TIMEOUT_MS: u64 = 1_200;
 const OVERSEAS_HEAD_PROBE_TIMEOUT_MS: u64 = 2_200;
 const MAX_TIERS_PER_PLAYBACK: usize = 4;
-
 
 enum AudioProbeStatus {
     Valid,
@@ -504,7 +503,6 @@ pub(crate) async fn resolve_playback(
     let prefer_highest = body.prefer_highest_available.unwrap_or(body.quality.is_none());
     let best_available = prefer_highest && allow_downgrade;
     let requested = body.quality.unwrap_or_else(|| if best_available { String::new() } else { "lossless".to_string() });
-    let allow_cross = body.allow_cross_source_fallback;
     let source_id = body.song.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
     let song_id = body.song.get("id").and_then(|v| {
         v.as_str().map(str::to_owned).or_else(|| v.as_i64().map(|n| n.to_string())).or_else(|| v.as_u64().map(|n| n.to_string()))
@@ -512,7 +510,9 @@ pub(crate) async fn resolve_playback(
     let target_duration_ms = body.song.get("durationMs").and_then(Value::as_i64).unwrap_or(0);
     let rt = st.plugin_manager.get_source_runtime(source_id);
     let source_name = rt.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| source_id.to_string());
-    let available_qualities = qualities_from_profile(rt.as_ref().and_then(|r| r.profile.as_ref()));
+    let profile = rt.as_ref().and_then(|r| r.profile.as_ref());
+    let (allow_cross, allow_lx) = super::media_quality::fallback_policy(profile, body.allow_cross_source_fallback, body.allow_lx_fallback);
+    let available_qualities = qualities_from_profile(profile);
     let session = PlaybackSession::new(&st, source_id, &source_name, &available_qualities, allow_cross);
     let mode_tag = match (allow_cross, allow_downgrade) {
         (true, true) => "cross",
@@ -530,7 +530,7 @@ pub(crate) async fn resolve_playback(
     }
 
     // 1. 严格优先歌曲原来源插件：默认绝不跨平台或切 UGC 翻唱，避免曲目信息与音源错位
-    let primary = resolve_from_single_plugin(&st, source_id, &body.song, &requested, allow_downgrade, best_available, target_duration_ms, body.allow_lx_fallback).await;
+    let primary = resolve_from_single_plugin(&st, source_id, &body.song, &requested, allow_downgrade, best_available, target_duration_ms, allow_lx).await;
     let primary_err = match primary {
         Ok(audio) => {
             if !is_trial_audio(&audio) {
@@ -547,7 +547,7 @@ pub(crate) async fn resolve_playback(
             if !session.primary.current() {
                 return super::err_resp(StatusCode::CONFLICT, "平台状态已变化，请重新解析");
             }
-            if rt.is_none() || (body.allow_lx_fallback && matches!(reason, "unavailable" | "network_error" | "quality_unsupported")) {
+            if rt.is_none() || (allow_lx && matches!(reason, "unavailable" | "network_error" | "quality_unsupported")) {
                 if let Some(response) = session.lx(&body.song, &requested, allow_downgrade).await { return response; }
             }
             return unavailable_resp(source_id, &source_name, reason, message, st.auth_store.get(source_id).is_some(), &available_qualities);

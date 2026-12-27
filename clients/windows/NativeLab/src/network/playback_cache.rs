@@ -21,6 +21,7 @@ impl Model {
         {
             return false;
         }
+        self.online.current_preview = false;
         self.online.current_quality_id = quality;
         self.shell.current = Some((i, song.clone()));
         self.shell.pending_cache = None;

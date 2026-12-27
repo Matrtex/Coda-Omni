@@ -378,6 +378,15 @@ impl Host {
                     }
                 }
             }
+            Some(Cmd::OpenPlayer(i)) => {
+                let opened = m.player_url(i).is_some_and(|url| {
+                    let target = HSTRING::from(url);
+                    ShellExecuteW(Some(self.hwnd), w!("open"), &target, None, None, SW_SHOWNORMAL).0 as isize > 32
+                });
+                if !opened {
+                    m.shell.notice("无法打开官方播放器，请检查插件状态和默认浏览器");
+                }
+            }
             Some(Cmd::ReleaseNotes) => {
                 let result = ShellExecuteW(
                     Some(self.hwnd),

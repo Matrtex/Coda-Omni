@@ -22,6 +22,74 @@ fn build_zip(files: &[(&str, &str)]) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn web_player_rejects_stale_session_and_returns_only_declared_preview() {
+    let dir = std::env::temp_dir().join(format!("coda-player-{}", uuid::Uuid::new_v4()));
+    let state = BridgeState::new(dir.clone()).unwrap();
+    let app = create_router(state.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/api", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    state.auth_store.save("demo", Default::default(), None, Some(json!({"isVip":true})));
+    let manifest = json!({
+        "coda":1, "id":"demo", "name":"离线测试", "version":"1.3.0", "main":"main.js",
+        "permissions":["ui.web"], "hosts":["player.example.test"],
+        "sources":[{"id":"demo", "name":"示例", "profile":{
+            "supportsQualitySwitch":false, "defaultQuality":"preview",
+            "playback":{"strictSourceOnly":true, "webPlayer":{"openOrigin":"https://player.example.test"}},
+            "qualities":[{"id":"full","available":false,"selectable":false},{"id":"preview"}]
+        }}]
+    }).to_string();
+    let script = r#"
+module.exports.activate = coda => coda.sources.register({
+  id: 'demo',
+  capabilities: {
+    'auth@1': { restoreSession() { throw Error('旧授权已失效'); }, getProfile() { return {nickname:'旧账号'}; } },
+    'playback.audio@1': {
+      getTrackQualities() { return {supportsQualitySwitch:false, qualities:[{id:'preview'}]}; },
+      getAudioSource(song, quality) {
+        if (quality !== 'preview') throw Error('不可用档位不应调用');
+        return {url:'https://sample.invalid/clip', isPreview:true, quality};
+      }
+    }
+  }
+});
+"#;
+    let zip = build_zip(&[("plugin.json", &manifest), ("main.js", script)]);
+    let installed: Value = client.post(format!("{base}/plugins/install-zip")).body(zip)
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(installed["plugin"]["active"], true);
+    let auth: Value = client.get(format!("{base}/sources/demo/auth/state"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(auth["loggedIn"], false);
+    assert!(auth["profile"].is_null() && auth["membership"].is_null());
+    assert!(state.auth_store.get("demo").is_none());
+    assert_eq!(state.auth_store.list_ids(), ["demo"]);
+    let song = json!({"sourceId":"demo","id":"123","title":"示例"});
+    let options: Value = client.post(format!("{base}/playback/qualities")).json(&json!({"song":song}))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(options["supportsQualitySwitch"], false);
+    assert_eq!(options["qualities"].as_array().unwrap().len(), 1);
+    for (body, status) in [
+        (json!({"song":song,"allowCrossSourceFallback":true}), "trial_only"),
+        (json!({"song":song,"quality":"full","allowQualityDowngrade":false,"allowLxFallback":true}), "unavailable"),
+    ] {
+        let response: Value = client.post(format!("{base}/playback/resolve")).json(&body)
+            .send().await.unwrap().json().await.unwrap();
+        assert_eq!(response["status"], status);
+        if status == "unavailable" {
+            assert_eq!(response["reason"], "quality_unsupported");
+        } else {
+            assert_eq!(response["audio"]["isTrial"], true);
+            assert_eq!(response["audio"]["quality"], "preview");
+        }
+    }
+    state.auth_store.save("demo", Default::default(), None, None);
+    assert!(state.auth_store.get("demo").is_some());
+    server.abort();
+}
+
+#[tokio::test]
 async fn test_pure_plugin_mode_zero_builtins_and_toggle_uninstall() {
     let dir = std::env::temp_dir().join(format!(
         "coda-omni-pure-plugin-test-{}",

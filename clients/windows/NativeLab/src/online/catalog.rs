@@ -416,7 +416,9 @@ pub(super) fn installed(plugins: &Value, lx: &Value) -> Result<Vec<Plugin>> {
             });
             if let Some(profile) = profile {
                 p.levels = super::quality::parse_catalog(profile).options;
+                p.fixed_quality = profile["supportsQualitySwitch"] == false;
             }
+            p.player_origin = super::web_player::declared_origin(manifest, &id);
             p.id = id;
             p.order = super::results::parse_order(&source["order"], order);
             let title = string(&source["name"]);

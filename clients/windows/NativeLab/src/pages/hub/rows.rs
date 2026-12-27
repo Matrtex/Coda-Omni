@@ -41,6 +41,8 @@ fn status(plugin: &Plugin) -> String {
         } else {
             "未登录 · 点击登录同步歌单".into()
         }
+    } else if plugin.player_origin.is_some() {
+        "未登录 · 可在官方播放器中登录".into()
     } else {
         plugin.description.clone()
     }

@@ -27,6 +27,7 @@ mod session;
 mod snapshot;
 mod transport;
 mod updates;
+mod web_player;
 
 pub use artwork::CoverSize;
 pub(crate) use ops::LikeResult;
@@ -56,6 +57,8 @@ pub struct Plugin {
     pub membership: String,
     pub vip: bool,
     pub levels: Vec<QualityOption>,
+    pub(crate) player_origin: Option<String>,
+    fixed_quality: bool,
     pub avatar: String,
     pub description: String,
     pub icon: String,
@@ -91,6 +94,8 @@ impl Default for Plugin {
             membership: String::new(),
             vip: false,
             levels: Vec::new(),
+            player_origin: None,
+            fixed_quality: false,
             avatar: String::new(),
             description: String::new(),
             icon: String::new(),
@@ -324,6 +329,7 @@ impl Online {
         self.images.revision().hash(h);
         self.selected.hash(h);
         self.status.hash(h);
+        self.current_preview.hash(h);
         self.lx_status.hash(h);
         self.hub.hash(h);
         self.explore_topic.hash(h);
@@ -425,6 +431,7 @@ pub struct Online {
     pub quality_options: Vec<QualityOption>,
     pub supports_quality_switch: bool,
     pub current_quality_id: String,
+    pub current_preview: bool,
     pub page_total: Option<usize>,
     quality_state: quality::QualityState,
     search_cache: cache::SearchCache,

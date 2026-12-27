@@ -115,7 +115,7 @@ impl<'a> PlaybackSession<'a> {
         if !scope.current() || !self.primary.current() {
             return expired();
         }
-        let trial = audio["isTrial"] == true;
+        let trial = super::media_playback::is_trial_audio(&audio);
         if let Some(key) = key.filter(|_| !trial) {
             self.st.media_cache.insert_scoped(
                 key,
