@@ -292,7 +292,6 @@ pub(super) unsafe fn show(
         sync_timer: false,
     };
     let mut state = MenuState::from_model(m, desktop.locked());
-    let start = Instant::now();
     // 首帧保留微弱可见度，避免 0 透明度分层窗在首帧前无法命中。
     (state.anim_opacity, state.anim_scale, state.anim_offset_y) = entrance_transform(16.0);
 
@@ -308,6 +307,7 @@ pub(super) unsafe fn show(
 
     // 首帧渲染成功才显示弹窗，任何异常立即交回上层回退原 Win32 菜单。
     renderer.present(hwnd, pos, &state)?;
+    let start = Instant::now();
     let _ = ShowWindow(hwnd, if keep_ime { SW_SHOWNOACTIVATE } else { SW_SHOW });
     let _ = SetWindowPos(
         hwnd,

@@ -33,6 +33,9 @@ pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 pub fn inside(r: Rect, x: f32, y: f32) -> bool {
     x >= r.left && y >= r.top && x < r.right && y < r.bottom
 }
+pub fn workspace_color(light: bool) -> u32 {
+    if light { 0xfafafb } else { 0x0b0b0d }
+}
 pub fn rgba(v: u32, a: f32) -> D2D1_COLOR_F {
     let c = |s: u32| ((v >> s) & 255) as f32 / 255.;
     D2D1_COLOR_F {

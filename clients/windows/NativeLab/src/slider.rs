@@ -218,7 +218,6 @@ pub fn draw(p: &Paint, m: &mut Model, r: Rect, style: Style, light: bool) -> Res
     if span <= 0.5 {
         return Ok(());
     }
-    let cy = (r.top + r.bottom) * 0.5;
     let metrics = layout(
         style,
         span,
@@ -233,14 +232,43 @@ pub fn draw(p: &Paint, m: &mut Model, r: Rect, style: Style, light: bool) -> Res
     } else {
         0.
     };
+    paint_slider(r, tone, metrics, active, |bounds, radius, color, alpha| {
+        p.fill(bounds, radius, color, alpha);
+        Ok(())
+    })
+}
+
+// 分层窗使用自己的 D2D 目标，几何、颜色和绘制顺序与主窗口音量控件一致。
+pub(crate) fn draw_volume(
+    r: Rect,
+    light: bool,
+    volume: f32,
+    hover: bool,
+    drag: bool,
+    fill: impl FnMut(Rect, f32, u32, f32) -> Result<()>,
+) -> Result<()> {
+    let active = u8::from(hover || drag) as f32;
+    let metrics = layout(Style::Volume, r.right - r.left, volume, true, active, u8::from(drag) as f32, 0.);
+    paint_slider(r, tone_for(Style::Volume, light), metrics, active, fill)
+}
+
+fn paint_slider(
+    r: Rect,
+    tone: Tone,
+    metrics: Metrics,
+    active: f32,
+    mut fill: impl FnMut(Rect, f32, u32, f32) -> Result<()>,
+) -> Result<()> {
+    let span = r.right - r.left;
+    let cy = (r.top + r.bottom) * 0.5;
     let track_r = metrics.track_h * 0.5;
     let rail_a = tone.rail_rest + (tone.rail_active - tone.rail_rest) * active;
-    p.fill(
+    fill(
         rect(r.left, cy - track_r, span, metrics.track_h),
         track_r,
         tone.rail_col,
         rail_a,
-    );
+    )?;
     let a = metrics.bead_alpha;
     let (w, h) = (metrics.bead_w, metrics.bead_h);
     let show_thumb = a >= 0.001 && w >= 3.;
@@ -253,7 +281,7 @@ pub fn draw(p: &Paint, m: &mut Model, r: Rect, style: Style, light: bool) -> Res
             (1.2, 0.6, tone.shadow_outer * a),
             (0.4, 0.3, tone.shadow_inner * a),
         ] {
-            p.fill(
+            fill(
                 rect(
                     bead.left - expand,
                     bead.top + dy - expand,
@@ -263,22 +291,22 @@ pub fn draw(p: &Paint, m: &mut Model, r: Rect, style: Style, light: bool) -> Res
                 radius + expand,
                 0x000000,
                 alpha,
-            );
+            )?;
         }
     }
     if metrics.fill > 0. {
         let fill_a = tone.fill_rest + (tone.fill_active - tone.fill_rest) * active;
-        p.fill(
+        fill(
             rect(r.left, cy - track_r, metrics.fill, metrics.track_h),
             track_r,
             tone.fill_col,
             fill_a,
-        );
+        )?;
     }
     if show_thumb {
         // 实心不透明滑块：快速收敛至 100% 不透明，与已播轨道无缝衔接，零透底切割或金属反光。
         let solid_a = (a * 2.2).clamp(0., 1.);
-        p.fill(bead, radius, tone.thumb_col, solid_a);
+        fill(bead, radius, tone.thumb_col, solid_a)?;
     }
     Ok(())
 }

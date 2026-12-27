@@ -1,5 +1,15 @@
 # 缺陷跟踪
 
+## WIN-TRAY-02 · Windows 托盘右键菜单透字与控件层次
+
+**状态**　开放，待验收。基线 `e4d6457`。在有文字的窗口上方右键托盘图标，播放控制条和退出行后能辨认底层文字或图标。音量与切歌键间距紧，状态标签和退出项的红色强调抢眼。
+
+**改动**　原卡片手绘半透明渐变，退出项文字常红，悬停时另有红底。托盘改用主窗口的工作区底色和 `Gpu::capture_backdrop`、`Gpu::surface(Variant::Panel)`，在透明目标写入统一着色器的覆盖率，按 DPI 和主题缓存面板。播控与音量分组，共用主窗口的音量滑杆和拖动映射。状态文字右对齐，退出项只在交互时强调电源图标。
+
+**隔离回归**　在仓库根目录运行 `cargo test --locked --manifest-path clients/windows/NativeLab/Cargo.toml -- platform::tray:: slider:: glass:: gpu::tests::gpu_material_against_wpf gpu::tests::capture_preserves_foreground_and_is_scoped gpu::tests::gpu_frame_continuity --include-ignored --test-threads=1`。可设置 `CODA_QA_FRAMES` 指向空目录，保存隐藏分层窗提交的预乘 BGRA 帧。默认设备选择与强制 WARP 均通过。亮暗各测 100%、125%、150%、200%，检查卡片内部不透明、窗角透明、长标题不侵入收藏键、退出悬停、播控、静音、音量、键盘与滚轮。无封面样例连续 60 次同步均未请求重绘。
+
+**待验收**　在实际通知区域右键打开，核对当前曲目和封面、不同屏幕缩放下的定位、可读性及操作反馈。
+
 ## Windows 透明桌面歌词的双语显示
 
 **状态**　已用自创文本验证。基线 `974f33d` 已读取对齐后的译文，但字号只有原文的约一半，缺译时回退到音译，重复行也会撑高窗口。截图没有附带歌曲的歌词响应，无法据此判断当时是否有可用译文。

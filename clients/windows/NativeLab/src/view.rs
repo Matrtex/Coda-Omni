@@ -335,7 +335,7 @@ impl Scene {
         m.shell.panel_thumb = None;
         m.shell.carousels.begin_frame();
         self.p.matrix(transform(1., 0., 0.));
-        let bg_color = if m.light { 0xfafafb } else { 0x0b0b0d };
+        let bg_color = workspace_color(m.light);
         let show_browse = f.opacity < 1. || f.scale < 1. || f.y.abs() > 0.001;
         if !can_retain_sidebar {
             self.gpu.profile_begin(GpuStage::ClearCanvas);
