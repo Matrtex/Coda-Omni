@@ -2,6 +2,70 @@
 use super::*;
 use crate::desktop::{layout, tests::bilingual, Overlay};
 
+#[test]
+#[ignore = "需要 DirectWrite 和隐藏分层窗"]
+fn sweep_across_words_keeps_last_word_visible_and_translation_static() -> Result<()> {
+    let mut win = Overlay::open(None)?;
+    let mut m = crate::model::Model::new();
+    let packet = serde_json::json!({
+        "main": concat!(
+            "[1000,5000](1000,500,0)茶(1500,500,0)壶(2000,500,0)数(2500,500,0)雨",
+            "(3000,500,0)小(3500,500,0)碗(4000,500,0)听(4500,1500,0)风"
+        ),
+        "translation": "[00:01]A teapot counts the rain, a bowl listens to the wind"
+    });
+    crate::desktop::tests::select_fixture(&mut m, "茶具", &packet.to_string());
+    let mut c = Canvas::new(96, 820.)?;
+    for mode in ["hover", "locked", "bilingual"] {
+        win.lock(mode == "locked");
+        win.frame.hover = if mode == "hover" { 1. } else { 0. };
+        win.frame.playing = true;
+        m.shell.prefs.show_lyrics = mode == "bilingual";
+        let mut last: Option<(f32, Vec<u8>)> = None;
+        let mut initial = Vec::new();
+        let mut right = 0;
+        for ms in [
+            1000, 1250, 1750, 2250, 2750, 3250, 3750, 4250, 4750, 5250, 5550, 5850, 6000,
+        ] {
+            m.media.seek(ms as f64 / 1000.);
+            let line = layout::current_line(&m);
+            assert_eq!(
+                c.measure(line.text, line.translation)?,
+                last.is_none() && mode != "locked"
+            );
+            let p = c.pixel_progress_for_span(line.span.unwrap());
+            win.frame.progress = p;
+            c.present(win.hwnd, POINT::default(), &win.frame)?;
+            let frame = pixels(&c, &format!("{mode}-{ms}"));
+            let split = 83 * c.size.cx as usize * 4;
+            if ms == 1000 {
+                initial = frame[..split].to_vec();
+            } else {
+                // 比较同一窗口的未唱帧，排除工具栏与译文，只统计蓝通道显著增亮的原文字形。
+                let edge = frame[..split]
+                    .chunks_exact(4)
+                    .zip(initial.chunks_exact(4))
+                    .enumerate()
+                    .filter(|(_, (now, base))| now[0].saturating_sub(base[0]) > 24)
+                    .map(|(i, _)| i % c.size.cx as usize)
+                    .max()
+                    .unwrap();
+                let expected = (c.width - c.primary.width) * 0.5 + c.primary.width * p;
+                assert!(edge as f32 <= expected + 2., "{mode} {ms} 提前点亮");
+                assert!(edge >= right, "{mode} {ms} 扫光倒退");
+                right = edge;
+            }
+            if let Some((prior, ref bytes)) = last {
+                assert!(p > prior);
+                assert!(frame[..split] != bytes[..split], "{mode} {ms} 原文未推进");
+                assert!(frame[split..] == bytes[split..], "{mode} {ms} 译文发生变化");
+            }
+            last = Some((p, frame));
+        }
+    }
+    Ok(())
+}
+
 fn pixels(canvas: &Canvas, name: &str) -> Vec<u8> {
     let mut bitmap = BITMAP::default();
     let (w, h) = (canvas.size.cx, canvas.size.cy);

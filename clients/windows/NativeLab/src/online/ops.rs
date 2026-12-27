@@ -145,21 +145,6 @@ pub(super) fn parse_popularity(v: &serde_json::Value) -> Option<u8> {
         .map(|n| n as u8)
 }
 
-fn looks_verbatim(text: &str) -> bool {
-    let trimmed = text.trim_start();
-    if trimmed.starts_with('<') {
-        return true;
-    }
-    trimmed.lines().take(24).any(|line| {
-        let l = line.trim();
-        let Some((head, body)) = l.strip_prefix('[').and_then(|s| s.split_once(']')) else {
-            return false;
-        };
-        (head.contains(',') && (body.contains('(') || body.contains('<')))
-            || (body.contains('<') && body.contains('>'))
-    })
-}
-
 fn pick_str(v: &serde_json::Value) -> String {
     let direct = string(v);
     if !direct.is_empty() {
@@ -180,36 +165,17 @@ pub(super) fn extract_lyrics_payload(root: &serde_json::Value) -> Option<String>
         return None;
     }
     let main_text = pick_str(&lyrics["main"]);
-    let main_fmt = string(&lyrics["main"]["format"]).to_ascii_lowercase();
-    let main_is_verbatim = !main_text.is_empty()
-        && (matches!(
-            main_fmt.as_str(),
-            "yrc" | "qrc" | "krc" | "ttml" | "lrcx" | "enhanced" | "verbatim"
-        ) || looks_verbatim(&main_text));
-
-    let verbatim_field = ["yrc", "qrc", "krc", "ttml", "lrcx", "verbatim"]
-        .into_iter()
-        .map(|k| pick_str(&lyrics[k]))
-        .find(|s| !s.is_empty());
-
     let lrc = pick_str(&lyrics["lrc"]);
-    let chosen = if main_is_verbatim {
-        &main_text
-    } else if let Some(v) = &verbatim_field {
-        v
-    } else if !main_text.is_empty() {
-        &main_text
-    } else {
-        &lrc
-    };
-    if chosen.is_empty() || chosen.len() > crate::media::MAX_LRC {
-        return None;
-    }
+    // 插件格式声明与实际时间片可能不符。仅在多轨竞争时，用后台解析器验证后再缓存。
+    let fields =
+        ["yrc", "qrc", "krc", "ttml", "lrcx", "verbatim"].map(|key| pick_str(&lyrics[key]));
+    let (chosen, embedded) =
+        crate::media::preferred_lyrics(std::iter::once(&main_text).chain(&fields).chain([&lrc]))?;
     let translation = ["translation", "tlyric", "trans"]
         .into_iter()
         .map(|k| pick_str(&lyrics[k]))
         .find(|s| !s.is_empty())
-        .unwrap_or_default();
+        .unwrap_or(embedded);
     let romanization = ["romanization", "romalrc", "roma"]
         .into_iter()
         .map(|k| pick_str(&lyrics[k]))
@@ -248,6 +214,35 @@ pub(super) fn extract_lyrics_payload(root: &serde_json::Value) -> Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sweep_prefers_actual_timestamps_over_a_format_hint() {
+        let yrc = "[1000,1000](1000,250,0)数(1250,750,0)雨";
+        let payload = json!({"lyrics":{
+            "main":{"format":"yrc","text":"[00:01]数雨"},
+            "ttml":"<tt><p begin='1s'>数雨</p></tt>",
+            "qrc":"[1000,1000]数雨",
+            "yrc":yrc,
+            "translation":"[00:01]Count the rain"
+        }});
+        let raw = extract_lyrics_payload(&payload).unwrap();
+        let packet: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(packet["main"], yrc);
+        assert_eq!(packet["translation"], "[00:01]Count the rain");
+        let mixed = json!({"lyrics":{
+            "main":"<tt><p begin='1s'>数雨<span role='x-translation'>Count the rain</span></p></tt>",
+            "yrc":yrc
+        }});
+        let raw = extract_lyrics_payload(&mixed).unwrap();
+        let packet: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(packet["main"], yrc);
+        assert_eq!(packet["translation"], "[0:01.000]Count the rain\n");
+        let plain = json!({"lyrics":{"yrc":"invalid","lrc":"[00:01]数雨"}});
+        assert_eq!(
+            extract_lyrics_payload(&plain).as_deref(),
+            Some("[00:01]数雨")
+        );
+    }
 
     #[test]
     fn credits_survive_selection_stream_cache_and_stage_scroll() {

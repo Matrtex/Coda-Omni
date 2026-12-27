@@ -386,18 +386,34 @@ fn from_disk(path: &Path) -> Timeline {
     if !regular(path).is_some_and(|m| m.is_file()) {
         return Timeline::default();
     }
+    // 同名普通 LRC 常与逐字文件共存。保留首个可用轨作降级，直到找到带正文时间片的轨道。
+    let mut selected = Timeline::default();
+    let mut headers = None;
     for ext in ["lrc", "ttml", "yrc", "krc", "qrc", "lrcx"] {
-        if let Some(raw) = sidecar(&path.with_extension(ext)) {
-            let mut rows = parse(&raw);
-            if !rows.rows.is_empty() {
-                for (suffix, roman) in [("trans.lrc", false), ("roma.lrc", true)] {
-                    if let Some(aux) = sidecar(&path.with_extension(suffix)) {
-                        rows.align(&aux, roman);
-                    }
-                }
-                return rows;
+        let Some(raw) = sidecar(&path.with_extension(ext)) else {
+            continue;
+        };
+        let mut rows = parse_with_headers(&raw, headers.as_ref());
+        if rows.has_timed_body() {
+            rows.align(&selected.translation_track(), false);
+            selected = rows;
+            break;
+        }
+        if selected.rows.is_empty() && !rows.rows.is_empty() {
+            let credits = credit_headers(&raw);
+            if !credits.is_empty() {
+                headers = Some(serde_json::json!(credits));
+            }
+            selected = rows;
+        }
+    }
+    if !selected.rows.is_empty() {
+        for (suffix, roman) in [("trans.lrc", false), ("roma.lrc", true)] {
+            if let Some(aux) = sidecar(&path.with_extension(suffix)) {
+                selected.align(&aux, roman);
             }
         }
+        return selected;
     }
     // 标签按需读取，曲库扫描阶段不解码图片和内嵌歌词。
     let options = ParseOptions::new()
@@ -419,6 +435,65 @@ fn from_disk(path: &Path) -> Timeline {
 }
 
 pub(super) fn parse(raw: &str) -> Timeline {
+    parse_with_headers(raw, None)
+}
+
+impl Timeline {
+    fn has_timed_body(&self) -> bool {
+        self.words.iter().enumerate().any(|(i, words)| {
+            !words.is_empty()
+                && self.backing.binary_search(&i).is_err()
+                && !credits::is_credit(&self.rows[i].1)
+        })
+    }
+
+    // 换用逐字主轨时，保留原行级 TTML 内嵌的译文，按原时间交给现有对齐逻辑。
+    fn translation_track(&self) -> String {
+        use std::fmt::Write;
+        let mut track = String::new();
+        for ((begin, _), text) in self.rows.iter().zip(&self.translations) {
+            if !text.is_empty() {
+                let ms = (begin * 1000.).round() as u64;
+                let text = text.replace(['\n', '\r'], " ");
+                let _ = writeln!(
+                    track,
+                    "[{}:{:02}.{:03}]{}",
+                    ms / 60000,
+                    ms / 1000 % 60,
+                    ms % 1000,
+                    text
+                );
+            }
+        }
+        track
+    }
+}
+
+pub(crate) fn preferred_lyrics<'a>(
+    candidates: impl Iterator<Item = &'a String>,
+) -> Option<(&'a String, String)> {
+    let mut candidates = candidates
+        .filter(|s| !s.is_empty() && s.len() <= MAX_LRC)
+        .peekable();
+    let first = candidates.next()?;
+    if candidates.peek().is_none() {
+        return Some((first, String::new()));
+    }
+    let mut fallback: Option<(&String, Timeline)> = None;
+    for raw in std::iter::once(first).chain(candidates) {
+        let rows = parse(raw);
+        if rows.has_timed_body() {
+            let aux = fallback.map_or_else(String::new, |(_, prior)| prior.translation_track());
+            return Some((raw, aux));
+        }
+        if fallback.is_none() && !rows.rows.is_empty() {
+            fallback = Some((raw, rows));
+        }
+    }
+    Some((fallback.map_or(first, |(raw, _)| raw), String::new()))
+}
+
+fn parse_with_headers(raw: &str, headers: Option<&serde_json::Value>) -> Timeline {
     let mut rows = Timeline::default();
     if raw.len() > MAX_LRC {
         return rows;
@@ -436,7 +511,7 @@ pub(super) fn parse(raw: &str) -> Timeline {
     credits::merge(
         &mut lines,
         main,
-        packet.as_ref().and_then(|p| p.get("credits")),
+        packet.as_ref().and_then(|p| p.get("credits")).or(headers),
     );
     for line in lines {
         rows.push(line);

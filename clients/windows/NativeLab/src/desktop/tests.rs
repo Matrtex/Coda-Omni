@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn select_fixture(m: &mut Model, key: &str, data: &str) {
+pub(super) fn select_fixture(m: &mut Model, key: &str, data: &str) {
     let id = m.media.prepare_stream(
         key,
         crate::media::Track {
@@ -164,20 +164,7 @@ fn follows_wave_snaps_on_pause_or_line_change_and_keeps_completed_edge() {
     assert_eq!(next_progress(0.4, 0.5, 0.016, false, false), 0.5);
     assert_eq!(next_progress(0.8, 0.1, 0.016, true, true), 0.1);
     assert!((next_progress(0.4, 0.5, 0.016, false, true) - progress).abs() < 1e-6);
-
-    for p in [0.01_f32, 0.5, 0.92, 0.96, 0.99, 1.0] {
-        let stops = render::body_stops(p);
-        for pair in stops.windows(2) {
-            assert!(pair[0].0.clamp(0., 1.) <= pair[1].0.clamp(0., 1.));
-        }
-    }
-    let almost = render::body_stops(0.95);
-    assert!(
-        (almost[5].1 >> 24) > 0x40 && (almost[5].1 >> 24) < 0xFF,
-        "接近句末时尾部透明度应平滑过渡"
-    );
-    let done = render::body_stops(1.0);
-    assert_eq!(done[5].1 >> 24, 0xFF, "唱完的歌词末尾不应出现透明截断");
+    assert_eq!(next_progress(0.92, 1., 0.016, false, true), 1.);
 }
 
 #[test]
@@ -249,6 +236,8 @@ fn quantized_progress_and_adaptive_timer_skip_empty_repaints() {
     // 极微小子像素抖动归入同一量化桶，避免无意义 60fps 空重绘。
     assert_eq!(quantize_progress(0.5000, 300.), quantize_progress(0.5004, 300.));
     assert_ne!(quantize_progress(0.50, 300.), quantize_progress(0.51, 300.));
+    assert_ne!(quantize_progress(0.9999, 300.), quantize_progress(1., 300.));
+    assert_ne!(quantize_progress(0.0001, 300.), quantize_progress(0., 300.));
     // 悬停过渡 16ms，稳态逐字推进 33ms，句末/句首静止间歇 120ms，暂停停表 0ms。
     assert_eq!(timer_interval_ms(true, true, 0.5, 0.5), 16);
     assert_eq!(timer_interval_ms(false, true, 0.4, 0.45), 33);
@@ -286,6 +275,25 @@ fn paused_bilingual_does_not_present_again_until_translation_toggle() -> Result<
         win.update(&m, false, 0, 0, false, false)?;
         assert_eq!(win.clock, presented);
     }
+    let paused = win.frame.progress;
+    m.media.playing = true;
+    m.media.position += 0.2;
+    win.update(&m, false, 0, 0, false, false)?;
+    assert!(win.frame.progress > paused);
+    assert_eq!(win.timer_ms, 33);
+    m.media.playing = false;
+    win.update(&m, false, 0, 0, false, false)?;
+    assert_eq!(win.timer_ms, 0);
+    select_fixture(&mut m, "普通", "[00:00]白瓷杯");
+    m.media.playing = true;
+    win.update(&m, false, 0, 0, false, false)?;
+    assert_eq!(win.frame.progress, 1.);
+    assert_eq!(win.timer_ms, 120);
+    let presented = win.clock;
+    m.media.position += 0.5;
+    std::thread::sleep(Duration::from_millis(40));
+    win.update(&m, false, 0, 0, false, false)?;
+    assert_eq!(win.clock, presented);
     Ok(())
 }
 

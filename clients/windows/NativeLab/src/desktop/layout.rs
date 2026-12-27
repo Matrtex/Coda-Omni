@@ -158,7 +158,15 @@ pub(super) fn hover_from_cursor(
 }
 
 pub(super) fn quantize_progress(progress: f32, pixel_width: f32) -> u32 {
-    (progress.clamp(0., 1.) * pixel_width.clamp(64., 1024.)).round() as u32
+    // 起止帧使用不同画笔，不能和相邻的亚像素进度合并，否则末字可能停留在蓝色。
+    let steps = pixel_width.clamp(64., 1024.).round();
+    if progress <= 0. {
+        0
+    } else if progress >= 1. {
+        steps as u32
+    } else {
+        (progress * steps).round().clamp(1., steps - 1.) as u32
+    }
 }
 
 pub(super) fn quantize_hover(opacity: f32) -> u8 {
@@ -370,7 +378,7 @@ pub(super) fn next_progress(
     playing: bool,
 ) -> f32 {
     let target = target.clamp(0., 1.);
-    if line_changed || !playing {
+    if line_changed || !playing || target == 0. || target == 1. {
         target
     } else {
         follow(current, target, dt)

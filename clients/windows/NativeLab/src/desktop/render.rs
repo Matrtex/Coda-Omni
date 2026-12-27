@@ -27,33 +27,6 @@ const TRANSLATION_Y: f32 = 96.;
 #[cfg(test)]
 mod tests;
 
-fn lerp_argb(a: u32, b: u32, t: f32) -> u32 {
-    let t = t.clamp(0., 1.);
-    let mix = |shift: u32| -> u32 {
-        let ca = ((a >> shift) & 0xff) as f32;
-        let cb = ((b >> shift) & 0xff) as f32;
-        ((ca + (cb - ca) * t).round() as u32).min(0xff) << shift
-    };
-    mix(24) | mix(16) | mix(8) | mix(0)
-}
-
-pub(super) fn body_stops(p: f32) -> [(f32, u32); 6] {
-    let p = p.clamp(0., 1.);
-    let front = -0.02 + p * 1.06;
-    // 接近句末平滑过渡尾部不透明度，消除 0.999 处突变闪跳并确保唱完不截断。
-    let tail = ((p - 0.90) / 0.10).clamp(0., 1.);
-    let post = lerp_argb(0xb0c8dcff, 0xffffffff, tail);
-    let end = lerp_argb(0x00ffffff, 0xffffffff, tail);
-    [
-        (0., 0xffffffff),
-        ((front - 0.09).clamp(0., 1.), 0xf6eff8ff),
-        ((front - 0.036).clamp(0., 1.), 0xffa8ecff),
-        (front.clamp(0., 1.), 0xffffffff),
-        ((front + 0.028).clamp(0., 1.), post),
-        ((front + 0.056).clamp(0., 1.), end),
-    ]
-}
-
 fn point(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
@@ -307,13 +280,12 @@ impl Canvas {
         from: Vector2,
         to: Vector2,
         stops: &[(f32, u32)],
-        alpha: f32,
     ) -> Result<ID2D1LinearGradientBrush> {
         let list: Vec<_> = stops
             .iter()
             .map(|&(pos, argb)| D2D1_GRADIENT_STOP {
                 position: pos.clamp(0., 1.),
-                color: color(argb, alpha),
+                color: color(argb, 1.),
             })
             .collect();
         unsafe {
@@ -415,7 +387,7 @@ impl Canvas {
         Ok(())
     }
 
-    // 字体、底色与柔化阴影只在换行时重新栅格化，逐帧只调整波峰所在的渐变层。
+    // 字体、底色与柔化阴影只在换行时重新栅格化，逐帧只调整原文的扫光遮罩。
     fn cache_text(&self) -> Result<ID2D1Bitmap> {
         unsafe {
             let t = self.target.CreateCompatibleRenderTarget(
@@ -428,7 +400,7 @@ impl Canvas {
             t.BeginDraw();
             t.Clear(Some(&rgba(0, 0.)));
             for (label, y, base, halo_r, halo_a, blur, depth, strength) in [
-                (&self.primary, PRIMARY_Y, 0xb8c8d4e4, 1.3, 0.24_f32, 9.5, 1.6, 0.88_f32),
+                (&self.primary, PRIMARY_Y, 0xb0b3c1d7, 1.3, 0.36_f32, 9.5, 1.6, 0.88_f32),
                 (&self.translation, TRANSLATION_Y, 0xfff0f6ff, 1.35, 0.58_f32, 7., 1.3, 0.80_f32),
             ] {
                 if label.text.is_empty() {
@@ -489,58 +461,34 @@ impl Canvas {
             PRIMARY_Y - self.primary.height * 0.5,
         );
         let p = f.progress.clamp(0., 1.);
-        if p <= 0.002 {
+        if p <= 0. {
             return Ok(());
         }
-        let front = -0.02 + p * 1.06;
-        let from = point(at.X, at.Y + 0.34 * self.primary.height);
-        let to = point(at.X + self.primary.width, at.Y + 0.66 * self.primary.height);
-        let stops = body_stops(p);
-        let body = self.gradient(from, to, &stops, 1.)?;
-        let intensity = 0.25 + 0.75 * (p * std::f32::consts::PI).sin();
-        let crest = self.gradient(
-            from,
-            to,
-            &[
-                (front - 0.055, 0x008ce6ff),
-                (front, 0xe6ffffff),
-                (front + 0.055, 0x009ee8ff),
-            ],
-            intensity,
-        )?;
+        let t = &self.target;
         unsafe {
-            let draw = |pos, b: &ID2D1LinearGradientBrush| {
-                self.target.DrawTextLayout(
-                    pos,
+            // 纯行级歌词和已唱完的行用纯色，避免在末字留下静止的伪波峰。
+            if p >= 1. {
+                t.DrawTextLayout(
+                    at,
                     &self.primary.glyphs,
-                    b,
+                    &self.solid(0xffffffff, 1.)?,
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
-                )
-            };
-            draw(at, &body);
-            let glow = self.gradient(
-                from,
-                to,
-                &[
-                    (front - 0.055, 0x0074d8ff),
-                    (front, 0xff74d8ff),
-                    (front + 0.055, 0x0074d8ff),
-                ],
-                0.10 * intensity,
-            )?;
-            for (dx, dy) in [
-                (-2.0, 0.0),
-                (2.0, 0.0),
-                (0.0, -2.0),
-                (0.0, 2.0),
-                (-1.4, -1.4),
-                (1.4, -1.4),
-                (-1.4, 1.4),
-                (1.4, 1.4),
-            ] {
-                draw(point(at.X + dx, at.Y + dy), &glow);
+                );
+                return Ok(());
             }
-            draw(at, &crest);
+            // 以字形命中点为边界，固定 DIP 宽的亮带只跟随当前音节，不提前点亮整行末尾。
+            let x = at.X + self.primary.width * p;
+            let body = self.gradient(
+                point(x - 19., at.Y),
+                point(x + 1., at.Y),
+                &[
+                    (0., 0xffffffff),
+                    (0.58, 0xff8ceaff),
+                    (0.90, 0xff48d9ff),
+                    (1., 0x0048d9ff),
+                ],
+            )?;
+            t.DrawTextLayout(at, &self.primary.glyphs, &body, D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
         Ok(())
     }

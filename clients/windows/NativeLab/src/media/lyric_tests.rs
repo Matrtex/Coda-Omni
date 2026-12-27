@@ -3,6 +3,90 @@
 use super::*;
 
 #[test]
+#[ignore = "共享输出设备，使用临时全零 PCM 和本地缓存的合成时间轴"]
+fn sweep_cached_silent_audio_clock_pauses_resumes_and_seeks() {
+    let dir = Fixture::new();
+    let path = dir.wav_seconds("小碗", 8);
+    let track = || Track {
+        title: "小碗".into(),
+        artist: String::new(),
+        album: String::new(),
+        duration: 8.,
+        path: PathBuf::new(),
+    };
+    let mut m = Media::default();
+    m.set_volume(0.);
+    let id = m.prepare_stream("bowl", track());
+    m.select(id);
+    m.apply_lyrics(
+        &serde_json::json!({
+            "main":"[0,8000](0,2000,0)纸(2000,2000,0)碗(4000,2000,0)听(6000,2000,0)风",
+            "translation":"[00:00]A paper bowl listens"
+        })
+        .to_string(),
+    );
+    wait(&mut m, |m| m.lyrics_settled());
+    assert_eq!(
+        m.play_cached_stream("bowl", track(), &path, "bowl".into(), ""),
+        Some(id)
+    );
+    wait(&mut m, |m| {
+        m.lyrics_settled() && m.is_playback_started() && m.smooth_position() > 0.12
+    });
+    assert_eq!(m.translations, ["A paper bowl listens"]);
+    let progress = |m: &Media| m.word_progress(0, m.smooth_position()).unwrap();
+    let start = progress(&m);
+    wait(&mut m, |m| progress(m) > start + 0.025);
+    m.toggle();
+    std::thread::sleep(Duration::from_millis(90));
+    m.poll();
+    let pause = progress(&m);
+    std::thread::sleep(Duration::from_millis(150));
+    m.poll();
+    assert_eq!(progress(&m), pause);
+    m.seek(4.5);
+    assert_eq!(
+        m.verbatim_span(0, m.smooth_position()).unwrap().utf16_start,
+        2
+    );
+    m.toggle();
+    wait(&mut m, |m| progress(m) > 0.59);
+    m.toggle();
+    eprintln!(
+        "静音缓存音轨进度：起播 {start:.4}，暂停 {pause:.4}，跳转恢复 {:.4}",
+        progress(&m)
+    );
+}
+
+#[test]
+fn sweep_prefers_real_word_times_over_plain_sidecar_and_keeps_credits() {
+    let dir = Fixture::new();
+    let track = dir.wav("茶壶");
+    fs::write(
+        track.with_extension("lrc"),
+        "[00:00]作词：小碗\n[00:01]数雨",
+    )
+    .unwrap();
+    fs::write(
+        track.with_extension("ttml"),
+        "<tt><p begin='1s'>数雨</p></tt>",
+    )
+    .unwrap();
+    fs::write(
+        track.with_extension("yrc"),
+        "[1000,1000](1000,250,0)数(1250,750,0)雨",
+    )
+    .unwrap();
+    fs::write(track.with_extension("trans.lrc"), "[00:01]Count the rain").unwrap();
+    let mut m = Media::default();
+    m.import(vec![track]);
+    wait(&mut m, |m| !m.importing && m.lyrics_settled());
+    assert_eq!(m.lyrics, [(0., "作词：小碗".into()), (1., "数雨".into())]);
+    assert_eq!(m.translations, ["", "Count the rain"]);
+    assert_eq!(m.word_progress(1, 1.125), Some(0.25));
+}
+
+#[test]
 fn credits_keep_simultaneous_roles_and_never_take_the_first_word_or_translation() {
     let data = serde_json::json!({
         "main": concat!(
