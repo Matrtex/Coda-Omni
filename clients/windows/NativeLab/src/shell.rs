@@ -163,6 +163,7 @@ pub struct Shell {
     pub fetch: Option<crate::network::Fetch>,
     pub saved_search: Option<crate::network::SearchState>,
     pub edit: Option<Edit>,
+    pub edit_focused: bool,
     pub force_tray: bool,
     pub folder: Option<PathBuf>,
     pub prefs: Prefs,

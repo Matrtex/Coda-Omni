@@ -1,20 +1,15 @@
 // 同步原生输入框与窗口坐标。仅在没有文本与输入法预编辑时透出背后的占位符。
 use super::*;
 pub(super) unsafe fn layer(hwnd: HWND, empty: bool) -> Result<()> {
-    let bg = if FIELD_LIGHT.get() {
-        0xffffff
-    } else {
-        0x181312
-    };
     SetLayeredWindowAttributes(
         hwnd,
-        COLORREF(bg),
+        field_colors().1,
         255,
         if empty { LWA_COLORKEY } else { LWA_ALPHA },
     )
 }
 impl Host {
-    pub unsafe fn sync_search(&mut self, m: &mut Model) -> bool {
+    pub unsafe fn sync_field(&mut self, m: &mut Model) -> bool {
         let Some(field) = self.field.as_mut() else {
             return false;
         };
@@ -50,22 +45,25 @@ impl Host {
         }
         let mut r = RECT::default();
         let _ = GetClientRect(self.hwnd, &mut r);
-        let bounds = if field.kind == Edit::Search {
-            search_geometry(r.right, dpi, margin(self.hwnd))
-        } else {
-            let (w, h) = (442 * dpi / 96, 35 * dpi / 96);
-            [(r.right - w) / 2, (r.bottom - h) / 2, w, h]
-        };
+        let bounds = field_geometry(field.kind, r, dpi, margin(self.hwnd));
         let changed = bounds != field.geometry;
         if changed {
             let [x, y, w, h] = bounds;
             let _ = SetWindowPos(field.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
             field.geometry = bounds;
         }
-        if field.kind != Edit::Search {
-            return changed;
-        }
+        let theme_changed = FIELD_LIGHT.replace(m.light) != m.light;
         let blurred = GetFocus() != field.hwnd;
+        if field.kind != Edit::Search {
+            if theme_changed {
+                // 仅重刷原生文字区，不重建 EDIT 或写回文字，以保留选区和 IME 上下文。
+                let _ = InvalidateRect(Some(field.hwnd), None, true);
+            }
+            let focused = !blurred;
+            let focus_changed = m.shell.edit_focused != focused;
+            m.shell.edit_focused = focused;
+            return changed || theme_changed || focus_changed;
+        }
         let focus_changed = blurred != m.mosaic.search_blurred;
         m.mosaic.search_blurred = blurred;
         if blurred {
@@ -88,9 +86,8 @@ impl Host {
             };
             draft_changed = m.mosaic.suggest.set_draft(&draft);
         }
-        if CUSTOM.get() && (field.transparent != empty || FIELD_LIGHT.get() != m.light) {
-            FIELD_LIGHT.set(m.light);
-            if layer(field.hwnd, empty).is_ok() {
+        if theme_changed || (CUSTOM.get() && field.transparent != empty) {
+            if CUSTOM.get() && layer(field.hwnd, empty).is_ok() {
                 field.transparent = empty;
             }
             let _ = InvalidateRect(Some(field.hwnd), None, true);
@@ -100,7 +97,7 @@ impl Host {
         if empty && !before && !m.mosaic.library_only {
             m.online.load_hot_words();
         }
-        before != empty || changed || focus_changed || draft_changed
+        before != empty || changed || focus_changed || draft_changed || theme_changed
     }
 
     /// 处理搜索框专属的上下键选择联想、回车提交选中项、Esc 收起下拉与点击联想项。

@@ -20,6 +20,16 @@ pub(crate) use popovers::{build_quality_rows, quality_source_name};
 use popovers::*;
 use windows::core::Result;
 
+pub(crate) fn input_pill(w: f32, h: f32) -> Rect {
+    rect((w - 442.) * 0.5, (h - 40.) * 0.5, 442., 40.)
+}
+
+pub(crate) fn draw_dialog_input(p: &Paint, m: &Model, w: f32, h: f32) -> Result<()> {
+    use crate::wall::hub::{draw_input_pill, SearchHubPalette};
+    let palette = SearchHubPalette::for_theme(m.light);
+    draw_input_pill(p, input_pill(w, h), &palette, u8::from(m.shell.edit_focused) as f32, true)
+}
+
 fn volume_pill_rect(bar: Option<Rect>, w: f32, h: f32, slide: f32) -> Rect {
     let fallback = rect(w - 220., h - 68., 180., 52.);
     let b = bar.unwrap_or(fallback);

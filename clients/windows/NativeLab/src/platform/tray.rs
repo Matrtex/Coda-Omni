@@ -62,6 +62,7 @@ const VOLUME_PRESETS: [(usize, u32, &str); 5] = [
 pub enum Outcome {
     None,
     Restore,
+    Theme,
     Settings,
     Exit,
 }
@@ -246,7 +247,7 @@ pub fn dispatch(cmd: usize, m: &mut Model, desktop: &mut Desktop) -> Outcome {
                 m.shell.notice("桌面歌词已解锁");
             }
         }
-        CMD_THEME => m.command(Cmd::Theme),
+        CMD_THEME => return Outcome::Theme,
         CMD_SETTINGS => {
             m.command(Cmd::Go(Page::Settings));
             return Outcome::Settings;
@@ -468,7 +469,7 @@ impl Tray {
                 let mut pt = POINT::default();
                 let _ = GetCursorPos(&mut pt);
                 if let Ok(outcome) = popup::show(hwnd, pt, m, desktop) {
-                    apply_outcome(hwnd, outcome);
+                    apply_outcome(hwnd, outcome, m);
                     self.sync_tooltip(hwnd, m);
                     return;
                 }
@@ -491,7 +492,7 @@ impl Tray {
             }
             _ => 0,
         };
-        apply_outcome(hwnd, dispatch(cmd, m, desktop));
+        apply_outcome(hwnd, dispatch(cmd, m, desktop), m);
         self.sync_tooltip(hwnd, m);
     }
 
@@ -502,8 +503,26 @@ impl Tray {
     }
 }
 
-unsafe fn apply_outcome(hwnd: HWND, outcome: Outcome) {
+fn switch_theme(m: &mut Model, origin: Option<(f32, f32)>) {
+    m.command(Cmd::Theme);
+    // 沿用主窗口动效决策与帧率，仅替换触发位置。隐藏时只更新主题。
+    m.wave = m.wave.zip(origin).map(|((_, _, k), (x, y))| (x, y, k));
+}
+
+unsafe fn apply_outcome(hwnd: HWND, outcome: Outcome, m: &mut Model) {
     match outcome {
+        Outcome::Theme => {
+            // 托盘位置在窗口外，采用内容区右下角作为波纹原点，不改动鼠标状态。
+            let mut r = RECT::default();
+            let visible = IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool()
+                && GetClientRect(hwnd, &mut r).is_ok();
+            let origin = visible.then(|| {
+                let dip = 96. / super::GetDpiForWindow(hwnd).max(96) as f32;
+                let inset = super::margin(hwnd) * 2;
+                ((r.right - inset) as f32 * dip, (r.bottom - inset) as f32 * dip)
+            });
+            switch_theme(m, origin);
+        }
         Outcome::Restore | Outcome::Settings => {
             let mode = if IsIconic(hwnd).as_bool() {
                 SW_RESTORE

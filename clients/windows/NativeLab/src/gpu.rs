@@ -470,8 +470,18 @@ impl Gpu {
         capture: Option<&Path>,
         keep_frame: bool,
     ) -> Result<FrameOutcome> {
+        self.finish_with_overlay(wave, capture, keep_frame, None)
+    }
+
+    pub fn finish_with_overlay(
+        &mut self,
+        wave: Option<(f32, f32, f32)>,
+        capture: Option<&Path>,
+        keep_frame: bool,
+        overlay: Option<&dyn Fn() -> Result<()>>,
+    ) -> Result<FrameOutcome> {
         let (outcome, bmp) =
-            self.finish_inner(wave, capture.is_some(), keep_frame, self.sync_interval)?;
+            self.finish_inner(wave, capture.is_some(), keep_frame, self.sync_interval, overlay)?;
         if let (Some(path), Some(bytes)) = (capture, bmp) {
             std::fs::write(path, bytes)?;
         }
@@ -480,7 +490,7 @@ impl Gpu {
 
     /// 同步缩放首帧立即呈现并在 Present 之后原子提交 DirectComposition，避免白屏或瞬时消失。
     pub fn finish_sync(&mut self, keep_frame: bool) -> Result<FrameOutcome> {
-        let (outcome, _) = self.finish_inner(None, false, keep_frame, 0)?;
+        let (outcome, _) = self.finish_inner(None, false, keep_frame, 0, None)?;
         Ok(outcome)
     }
 
@@ -490,7 +500,7 @@ impl Gpu {
         wave: Option<(f32, f32, f32)>,
         keep_frame: bool,
     ) -> Result<Vec<u8>> {
-        self.finish_inner(wave, true, keep_frame, 1)?
+        self.finish_inner(wave, true, keep_frame, 1, None)?
             .1
             .ok_or_else(Error::empty)
     }
@@ -506,6 +516,7 @@ impl Gpu {
         readback: bool,
         keep_frame: bool,
         sync_interval: u32,
+        overlay: Option<&dyn Fn() -> Result<()>>,
     ) -> Result<(FrameOutcome, Option<Vec<u8>>)> {
         unsafe { self.dc.EndDraw(None, None)? };
         self.in_d2d.set(false);
@@ -514,6 +525,12 @@ impl Gpu {
         } else {
             self.transition = None;
             self.frozen = None;
+        }
+        if let Some(draw) = overlay {
+            unsafe { self.dc.BeginDraw() };
+            let result = draw();
+            unsafe { self.dc.EndDraw(None, None)? };
+            result?;
         }
         let has_chrome = self.chrome.is_some();
         let remember = keep_frame || readback || wave.is_some();

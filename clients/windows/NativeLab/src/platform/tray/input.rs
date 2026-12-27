@@ -130,10 +130,8 @@ pub(super) fn activate(control: Control, m: &mut Model, desktop: &mut Desktop) -
             let _ = desktop.sync(m);
             None
         }
-        Control::Theme => {
-            m.command(Cmd::Theme);
-            None
-        }
+        // 先退出托盘的嵌套循环，避免 TIMER_SYNC 在主窗口呈帧前耗尽主题波纹。
+        Control::Theme => Some(Outcome::Theme),
         Control::Settings => {
             m.command(Cmd::Go(Page::Settings));
             Some(Outcome::Settings)
