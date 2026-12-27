@@ -4,6 +4,70 @@ use crate::desktop::{layout, tests::bilingual, Overlay};
 
 #[test]
 #[ignore = "需要 DirectWrite 和隐藏分层窗"]
+fn bilingual_outline_stays_next_to_the_glyphs() -> Result<()> {
+    let mut win = Overlay::open(None)?;
+    win.frame.playing = true;
+    win.frame.progress = 1.;
+    for dpi in [96, 120, 144, 192] {
+        let mut c = Canvas::new(dpi, 820.)?;
+        assert!(c.measure("同步样例 ABC", "对唱 v20")?);
+        win.lock(false);
+        win.frame.hover = 1.;
+        c.present(win.hwnd, POINT::default(), &win.frame)?;
+        pixels(&c, "edge-hover");
+        win.lock(true);
+        win.frame.hover = 0.;
+        assert!(!c.measure("同步样例 ABC", "对唱 v20")?);
+        c.present(win.hwnd, POINT::default(), &win.frame)?;
+        let locked = pixels(&c, "edge-locked");
+
+        // 以同一字形在同一位置单独绘制的覆盖范围为准，排除字体与缩放对字边的影响。
+        unsafe {
+            c.target.BeginDraw();
+            c.target.Clear(Some(&rgba(0, 0.)));
+            let ink = c.solid(0xffffffff, 1.)?;
+            for (label, y) in [(&c.primary, PRIMARY_Y), (&c.translation, TRANSLATION_Y)] {
+                c.target.DrawTextLayout(
+                    point((c.width - label.width) * 0.5, y - label.height * 0.5),
+                    &label.glyphs,
+                    &ink,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+            }
+            c.target.EndDraw(None, None)?;
+        }
+        let mask = pixels(&c, "edge-mask");
+        let width = c.size.cx as usize;
+        let radius = dpi.div_ceil(96) as usize;
+        for (row, a, b) in [("原文", 38, 80), ("译文", 80, 124)] {
+            let mut outside = 0;
+            let mut outline = 0;
+            for y in a * dpi as usize / 96..b * dpi as usize / 96 {
+                for x in radius..width - radius {
+                    let i = (y * width + x) * 4 + 3;
+                    if mask[i] != 0 || locked[i] <= 1 {
+                        continue;
+                    }
+                    let nearby = (y - radius..=(y + radius).min(c.size.cy as usize - 1)).any(|v| {
+                        (x - radius..=x + radius).any(|u| mask[(v * width + u) * 4 + 3] > 0)
+                    });
+                    if nearby {
+                        outline += 1;
+                    } else {
+                        outside += 1;
+                    }
+                }
+            }
+            eprintln!("dpi={dpi} row={row} outline={outline} outside={outside}");
+            assert!(outline > 0, "{dpi} DPI {row} 缺少白底轮廓");
+            assert_eq!(outside, 0, "{dpi} DPI {row} 的阴影超出一 DIP 字边");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 DirectWrite 和隐藏分层窗"]
 fn sweep_across_words_keeps_last_word_visible_and_translation_static() -> Result<()> {
     let mut win = Overlay::open(None)?;
     let mut m = crate::model::Model::new();

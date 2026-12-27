@@ -387,7 +387,7 @@ impl Canvas {
         Ok(())
     }
 
-    // 字体、底色与柔化阴影只在换行时重新栅格化，逐帧只调整原文的扫光遮罩。
+    // 字体、底色与细轮廓只在换行时重新栅格化，逐帧只调整原文的扫光遮罩。
     fn cache_text(&self) -> Result<ID2D1Bitmap> {
         unsafe {
             let t = self.target.CreateCompatibleRenderTarget(
@@ -399,35 +399,22 @@ impl Canvas {
             t.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             t.BeginDraw();
             t.Clear(Some(&rgba(0, 0.)));
-            for (label, y, base, halo_r, halo_a, blur, depth, strength) in [
-                (&self.primary, PRIMARY_Y, 0xb0b3c1d7, 1.3, 0.36_f32, 9.5, 1.6, 0.88_f32),
-                (&self.translation, TRANSLATION_Y, 0xfff0f6ff, 1.35, 0.58_f32, 7., 1.3, 0.80_f32),
+            for (label, y, base, edge, opacity) in [
+                (&self.primary, PRIMARY_Y, 0xb0b3c1d7, 1.0, 0.60),
+                (&self.translation, TRANSLATION_Y, 0xfff0f6ff, 0.8, 0.50),
             ] {
                 if label.text.is_empty() {
                     continue;
                 }
                 let x = (self.width - label.width) * 0.5;
                 let y = y - label.height * 0.5;
-                // 贴边深色描边轮廓确保浅色/纯白窗口上方仍保持高可读性，再用柔和投影还原纵深。
-                let halo = self.solid(0xff080b12, halo_a)?;
-                for i in 0..8 {
-                    let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                // 对称贴边，保留白底可见的轮廓，避免小号译文的笔画间隙被投影填满。
+                let outline = self.solid(0xff202936, opacity)?;
+                for (dx, dy) in [(-edge, 0.), (edge, 0.), (0., -edge), (0., edge)] {
                     t.DrawTextLayout(
-                        point(x + halo_r * cos, y + halo_r * sin + 0.5),
+                        point(x + dx, y + dy),
                         &label.glyphs,
-                        &halo,
-                        D2D1_DRAW_TEXT_OPTIONS_NONE,
-                    );
-                }
-                let shade = self.solid(0xff080b12, 1. - (1. - strength).powf(1. / 24.))?;
-                for i in 0..24 {
-                    let u = (i as f32 + 0.5) / 24.;
-                    let r = blur / 3. * (-2. * u.ln()).sqrt();
-                    let (sin, cos) = (i as f32 * 2.3999631).sin_cos();
-                    t.DrawTextLayout(
-                        point(x + r * cos, y + r * sin + depth),
-                        &label.glyphs,
-                        &shade,
+                        &outline,
                         D2D1_DRAW_TEXT_OPTIONS_NONE,
                     );
                 }
