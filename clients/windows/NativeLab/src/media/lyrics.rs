@@ -1,5 +1,7 @@
 // 在后台解析本地或远程歌词，保留逐字时间、双语对齐、声部和间奏边界。
 
+#[path = "credits.rs"]
+mod credits;
 #[path = "timed.rs"]
 mod timed;
 #[path = "ttml.rs"]
@@ -19,7 +21,8 @@ use std::sync::Arc;
 use std::thread;
 use unicode_segmentation::UnicodeSegmentation;
 
-pub(super) const MAX_LRC: usize = 1024 * 1024;
+pub(crate) use credits::credit_headers;
+pub(crate) const MAX_LRC: usize = 1024 * 1024;
 const MAX_LINES: usize = 8192;
 const MAX_CHARS: usize = 512;
 
@@ -139,14 +142,22 @@ impl Timeline {
             &mut self.translations
         };
         let mut used = vec![false; lines.len()];
-        // 先保留精确命中，再在相邻辅助行之间查找未消费的主行。
-        for exact in [true, false] {
+        let intro = self
+            .rows
+            .iter()
+            .take_while(|(_, text)| credits::is_credit(text))
+            .count();
+        // 先在同类行中精确、就近对齐，最后保留未标角色的同刻署名译文。
+        for (window, fallback) in [(0.0005, false), (0.6, false), (0.0005, true)] {
+            if fallback && intro == 0 {
+                break;
+            }
             for (i, line) in lines.iter().enumerate() {
                 if used[i] {
                     continue;
                 }
                 let t = line.begin;
-                let window = if exact { 0.0005 } else { 0.6 };
+                let credit = intro > 0 && credits::is_credit(&line.text);
                 let min = if i == 0 {
                     t - window
                 } else {
@@ -159,7 +170,7 @@ impl Timeline {
                 let to = self.rows.partition_point(|(ts, _)| *ts <= max);
                 if let Some(j) = (from..to)
                     .take(128)
-                    .filter(|&j| target[j].is_empty())
+                    .filter(|&j| target[j].is_empty() && (j < intro) == (credit || fallback))
                     .min_by(|&a, &b| {
                         (self.rows[a].0 - t)
                             .abs()
@@ -337,7 +348,13 @@ pub(super) fn parse(raw: &str) -> Timeline {
         .as_ref()
         .and_then(|p| p["main"].as_str())
         .unwrap_or(raw);
-    for line in parse_lines(main) {
+    let mut lines = parse_lines(main);
+    credits::merge(
+        &mut lines,
+        main,
+        packet.as_ref().and_then(|p| p.get("credits")),
+    );
+    for line in lines {
         rows.push(line);
     }
     if let Some(p) = packet {

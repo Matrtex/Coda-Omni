@@ -165,7 +165,12 @@ fn pick_str(v: &serde_json::Value) -> String {
     if !direct.is_empty() {
         return direct;
     }
-    string(&v["text"])
+    let text = string(&v["text"]);
+    if text.is_empty() {
+        string(&v["lyric"])
+    } else {
+        text
+    }
 }
 
 /// 从 `/api/lyrics/resolve` 载荷提取歌词，严格优先保留逐字格式（YRC/QRC/KRC/TTML/LRCX），避免被降级为纯行级 LRC。
@@ -187,16 +192,17 @@ pub(super) fn extract_lyrics_payload(root: &serde_json::Value) -> Option<String>
         .map(|k| pick_str(&lyrics[k]))
         .find(|s| !s.is_empty());
 
-    let mut chosen = if main_is_verbatim {
-        main_text
-    } else if let Some(v) = verbatim_field {
+    let lrc = pick_str(&lyrics["lrc"]);
+    let chosen = if main_is_verbatim {
+        &main_text
+    } else if let Some(v) = &verbatim_field {
         v
     } else if !main_text.is_empty() {
-        main_text
+        &main_text
     } else {
-        pick_str(&lyrics["lrc"])
+        &lrc
     };
-    if chosen.is_empty() || chosen.len() > 2 << 20 {
+    if chosen.is_empty() || chosen.len() > crate::media::MAX_LRC {
         return None;
     }
     let translation = ["translation", "tlyric", "trans"]
@@ -209,20 +215,127 @@ pub(super) fn extract_lyrics_payload(root: &serde_json::Value) -> Option<String>
         .map(|k| pick_str(&lyrics[k]))
         .find(|s| !s.is_empty())
         .unwrap_or_default();
-    if !translation.is_empty() || !romanization.is_empty() {
-        chosen = json!({
-            "main": chosen,
-            "translation": translation,
-            "romanization": romanization
-        })
-        .to_string();
+    let credits: Vec<_> = [&main_text, &lrc]
+        .into_iter()
+        .filter(|raw| !raw.is_empty() && *raw != chosen)
+        .flat_map(|raw| crate::media::credit_headers(raw))
+        .collect();
+    if credits.is_empty() && translation.is_empty() && romanization.is_empty() {
+        return Some(chosen.clone());
     }
-    Some(chosen)
+    let mut packet = json!({
+        "main": chosen,
+        "translation": translation,
+        "romanization": romanization
+    });
+    if !credits.is_empty() {
+        packet["credits"] = json!(credits);
+        let merged = packet.to_string();
+        if merged.len() <= crate::media::MAX_LRC {
+            return Some(merged);
+        }
+        packet.as_object_mut()?.remove("credits");
+    }
+    if !translation.is_empty() || !romanization.is_empty() {
+        let bilingual = packet.to_string();
+        if bilingual.len() <= crate::media::MAX_LRC {
+            return Some(bilingual);
+        }
+    }
+    Some(chosen.clone())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credits_survive_selection_stream_cache_and_stage_scroll() {
+        use crate::{
+            media::Track,
+            model::{Model, ROW},
+        };
+        use std::time::{Duration, Instant};
+        let payload = json!({"lyrics":{
+            "main":{"format":"yrc","text":"{\"t\":0,\"c\":[{\"tx\":\"作词：\"},{\"tx\":\"甲\"}]}\n[5000,1000](5000,500,0)丙(5500,500,0)丁"},
+            "lrc":"[00:00]作词 : 甲\n[00:01]作曲：乙\n[00:04.9]不合并普通正文",
+            "translation":"[00:05]译文",
+            "romanization":"[00:05]pin"
+        }});
+        let packet = extract_lyrics_payload(&payload).unwrap();
+        assert!(!packet.contains("不合并普通正文"));
+        let mut m = Model::new();
+        m.stage.open = true;
+        let i = m.media.prepare_stream(
+            "fixture",
+            Track {
+                path: Default::default(),
+                title: "样例".into(),
+                artist: String::new(),
+                album: String::new(),
+                duration: 15.,
+            },
+        );
+        m.media.queue = vec![i];
+        m.media.apply_lyrics(&packet);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !m.media.lyrics_settled() {
+            m.media.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            m.lines(),
+            &[
+                (0., "作词：甲".into()),
+                (1., "作曲：乙".into()),
+                (5., "丙丁".into())
+            ]
+        );
+        assert_eq!(m.media.translations, ["", "", "译文"]);
+        assert_eq!(m.media.romanizations, ["", "", "pin"]);
+        assert_eq!(m.media.word_progress(2, 5.25), Some(0.25));
+        for (at, active) in [(0., 0), (2., 1), (4.999, 1), (5., 2), (0., 0)] {
+            m.media.position = at;
+            assert_eq!(m.active(), active);
+            for _ in 0..120 {
+                m.tick(1. / 60.);
+            }
+            assert!((m.lyrics.offset - active as f32 * ROW).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn credits_only_supplement_explicit_roles_and_respect_the_stream_budget() {
+        let yrc = "[5000,1000](5000,1000,0)甲";
+        let mut payload = json!({"lyrics":{
+            "main":{"format":"lrc","text":"[00:00]标题\n[00:05]甲"},
+            "yrc":{"lyric": yrc},
+            "lrc":{"lyric":"[00:00]歌手\n[00:05]甲"}
+        }});
+        assert_eq!(extract_lyrics_payload(&payload).as_deref(), Some(yrc));
+        payload["lyrics"]["main"]["text"] = json!("[00:00]作曲：甲\n[00:05]甲");
+        payload["lyrics"]["lrc"]["lyric"] = json!("[00:01]编曲：乙\n[00:05]甲");
+        let packet = extract_lyrics_payload(&payload).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&packet).unwrap();
+        assert_eq!(
+            parsed["credits"],
+            json!([[0, "作曲：甲"], [1000, "编曲：乙"]])
+        );
+        assert_eq!(parsed["main"], yrc);
+
+        let large = "x".repeat(crate::media::MAX_LRC - 128);
+        payload["lyrics"]["translation"] = json!(large);
+        payload["lyrics"]["lrc"] = json!(format!("[00:01]编曲：{}", "乙".repeat(128)));
+        let packet = extract_lyrics_payload(&payload).unwrap();
+        assert!(packet.len() <= crate::media::MAX_LRC);
+        let parsed: serde_json::Value = serde_json::from_str(&packet).unwrap();
+        assert_eq!(
+            parsed["translation"].as_str().map(str::len),
+            Some(large.len())
+        );
+        assert_eq!(parsed["main"], yrc);
+    }
 
     #[test]
     fn extract_lyrics_payload_prefers_verbatim_yrc_qrc_krc_over_plain_lrc() {
@@ -266,4 +379,3 @@ mod tests {
         assert_eq!(parse_popularity(&serde_json::Value::Null), None);
     }
 }
-

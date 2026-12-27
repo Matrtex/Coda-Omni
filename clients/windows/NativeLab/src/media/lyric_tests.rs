@@ -3,6 +3,109 @@
 use super::*;
 
 #[test]
+fn credits_keep_simultaneous_roles_and_never_take_the_first_word_or_translation() {
+    let data = serde_json::json!({
+        "main": concat!(
+            "{\"t\":0,\"c\":[{\"tx\":\"作词：甲\"}]}\n",
+            "{\"t\":0,\"c\":[{\"tx\":\"作曲：乙\"}]}\n",
+            "[00:00]作词 : 甲\n",
+            "[0,800](0,800,0)正文\n[1000,800](1000,800,0)正文"),
+        "translation":"[00:00]译一\n[00:01]译二",
+        "romanization":"[00:00.1]pin"
+    });
+    let parsed = lyrics::parse(&data.to_string());
+    assert_eq!(
+        parsed.rows,
+        [
+            (0., "作词：甲".into()),
+            (0., "作曲：乙".into()),
+            (0., "正文".into()),
+            (1., "正文".into())
+        ]
+    );
+    assert_eq!(parsed.translations, ["", "", "译一", "译二"]);
+    assert_eq!(parsed.romanizations, ["", "", "pin", ""]);
+    assert_eq!(parsed.ends, [0., 0., 0.8, 1.8]);
+}
+
+#[test]
+fn credits_ignore_invalid_headers_and_keep_plain_rows_without_inventing_metadata() {
+    let raw = concat!(
+        "{\"t\":0,\"c\":[{\"tx\":\"标签\"}]}\n",
+        "{\"t\":-1,\"c\":[{\"tx\":\"作词：甲\"}]}\n",
+        "{\"t\":0,\"c\":[{\"tx\":\"作曲：\"}]}\n",
+        "{\"t\":0,\"c\":null}\n",
+        "{\"t\":99999,\"c\":[{\"tx\":\"作曲：乙\"}]}\n",
+        "[00:06]正文\n[00:07]正文"
+    );
+    assert_eq!(
+        lyrics::parse(raw).rows,
+        [(6., "正文".into()), (7., "正文".into())]
+    );
+    let raw = "\u{feff}{\"t\":250,\"c\":[{\"tx\":\"编曲：甲\"}]}\n[00:01]作曲：乙\n[00:04]正文";
+    assert_eq!(
+        lyrics::parse(raw).rows,
+        [
+            (0.25, "编曲：甲".into()),
+            (1., "作曲：乙".into()),
+            (4., "正文".into())
+        ]
+    );
+}
+
+#[test]
+fn credits_preserve_translated_names_without_stealing_nearby_body_text() {
+    let data = serde_json::json!({
+        "main":"[00:00]作词：甲\n[00:01]作曲：乙\n[00:01.2]正文",
+        "translation":"[00:00]Author A\n[00:01]译文",
+        "romanization":"[00:00]jia\n[00:01.2]pin"
+    });
+    let parsed = lyrics::parse(&data.to_string());
+    assert_eq!(parsed.translations, ["Author A", "", "译文"]);
+    assert_eq!(parsed.romanizations, ["jia", "", "pin"]);
+}
+
+#[test]
+fn credits_keep_primary_timing_and_distinct_people_when_reloading_cached_stream() {
+    let packet = serde_json::json!({
+        "main":"[0,600](0,600,0)作词：甲\n[2000,500](2000,500,0)丙",
+        "credits":[[0,"作词 : 甲"],[0,"作词：乙"],[2500,"作曲：丁"]],
+        "translation":"[00:02]译文"
+    });
+    let mut media = Media::default();
+    let track = Track {
+        path: PathBuf::new(),
+        title: "样例".into(),
+        artist: String::new(),
+        album: String::new(),
+        duration: 5.,
+    };
+    let index = media.prepare_stream("fixture", track);
+    media.queue.push(index);
+    media.apply_lyrics(&packet.to_string());
+    wait(&mut media, |m| m.lyrics_settled());
+    let revision = media.lyrics_revision;
+    media.request_lyrics();
+    wait(&mut media, |m| m.lyrics_settled());
+    assert_ne!(media.lyrics_revision, revision);
+    assert_eq!(
+        media.lyrics,
+        [
+            (0., "作词：甲".into()),
+            (0., "作词：乙".into()),
+            (2., "丙".into())
+        ]
+    );
+    assert_eq!(media.word_progress(0, 0.3), Some(0.5));
+    assert_eq!(media.lyric_end, [0.6, 2., 2.5]);
+    assert_eq!(media.translations, ["", "", "译文"]);
+    media.apply_lyrics("[00:02]丙");
+    wait(&mut media, |m| m.lyrics_settled());
+    assert_eq!(media.lyrics, [(2., "丙".into())]);
+    assert!(!media.has_word_timing(0));
+}
+
+#[test]
 fn timed_formats_keep_token_positions_mid_word_and_in_silence() {
     for raw in [
         "[1000,2000](1000,500,0)甲(2000,1000,0)乙",
@@ -46,7 +149,10 @@ fn yrc_verbatim_spans_distinguish_word_timed_from_plain_line_lrc() {
     assert_eq!((s0.utf16_start, s0.utf16_len, s0.completed), (0, 1, false));
     assert!((s0.frac - 0.5).abs() < 0.02);
     let s_u = m.verbatim_span(0, 2.05).unwrap();
-    assert_eq!((s_u.utf16_start, s_u.utf16_len, s_u.completed), (3, 1, false));
+    assert_eq!(
+        (s_u.utf16_start, s_u.utf16_len, s_u.completed),
+        (3, 1, false)
+    );
     assert!((s_u.frac - 0.5).abs() < 0.02);
     let s_done = m.verbatim_span(0, 2.5).unwrap();
     assert!(s_done.completed);

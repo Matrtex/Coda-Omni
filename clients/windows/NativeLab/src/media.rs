@@ -29,6 +29,7 @@ use profile::{Profile, Session};
 pub use audio_cache::AudioCache;
 pub use favorites::{parse_liked_at, FavoriteMeta, FavoriteSort};
 pub use lyrics::VerbatimSpan;
+pub(crate) use lyrics::{credit_headers, MAX_LRC};
 pub(crate) use favorites::FavoritesCacheKey;
 pub use queue::{ListeningRecord, PlayMode, Playlist};
 use std::collections::{HashMap, HashSet, VecDeque};
