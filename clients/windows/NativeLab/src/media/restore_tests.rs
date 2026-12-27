@@ -431,9 +431,22 @@ fn restores_minimal_online_references_without_any_playable_credentials() {
 }
 
 #[test]
-#[ignore = "仅回环 HTTP 200 与临时静音 WAV，需 Windows 系统媒体引擎"]
-fn loopback_ticket_without_ranges_falls_back_to_windows() {
+#[ignore = "仅回环 HTTP 200 与临时静音 WAV，需音频设备"]
+fn bounded_loopback_ticket_without_ranges_stays_native() {
     let server = super::quality_tests::Server::new();
+    let mut m = Media::default();
+    m.set_volume(0.);
+    m.play_stream("4:demo:123", online_item("静音"), &server.full, "")
+        .unwrap();
+    wait(&mut m, |m| !m.playing || m.position >= 0.15);
+    assert!(m.started && m.playing && matches!(m.player, Some(Output::Native(..))));
+    assert_eq!(server.count(), 1);
+}
+
+#[test]
+#[ignore = "仅回环 HTTP 200 与临时静音 WAV，需 Windows 系统媒体引擎"]
+fn loopback_ticket_without_length_falls_back_to_windows() {
+    let server = super::quality_tests::Server::missing_length();
     assert!(Output::system(std::path::Path::new(""), Some("http://example.invalid")).is_none());
     let mut m = Media::default();
     m.set_volume(0.);

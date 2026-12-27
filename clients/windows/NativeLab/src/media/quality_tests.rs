@@ -23,6 +23,14 @@ pub(super) struct Server {
 
 impl Server {
     pub(super) fn new() -> Self {
+        Self::start(false)
+    }
+
+    pub(super) fn missing_length() -> Self {
+        Self::start(true)
+    }
+
+    fn start(omit_length: bool) -> Self {
         let dir = Fixture::new();
         let bytes = fs::read(dir.wav_seconds("静音", 16)).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -40,7 +48,7 @@ impl Server {
                     continue;
                 };
                 calls.fetch_add(1, Ordering::Relaxed);
-                let _ = serve(client, &bytes);
+                let _ = serve(client, &bytes, omit_length);
             }
         });
         unsafe {
@@ -84,7 +92,7 @@ impl Drop for Server {
     }
 }
 
-fn serve(mut client: TcpStream, bytes: &[u8]) -> std::io::Result<()> {
+fn serve(mut client: TcpStream, bytes: &[u8], omit_length: bool) -> std::io::Result<()> {
     client.set_nonblocking(false)?;
     client.set_read_timeout(Some(Duration::from_millis(400)))?;
     client.set_write_timeout(Some(Duration::from_millis(400)))?;
@@ -98,6 +106,11 @@ fn serve(mut client: TcpStream, bytes: &[u8]) -> std::io::Result<()> {
         return client.write_all(
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
+    }
+    if omit_length {
+        // 不提供 Content-Length，以连接关闭标记结束，原生解码不能安全地全量读取。
+        client.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nConnection: close\r\n\r\n")?;
+        return client.write_all(bytes);
     }
     let mut body = bytes;
     let span = raw
